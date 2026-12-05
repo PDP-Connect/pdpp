@@ -9,21 +9,111 @@
 // and ask for more authority than the grant holds. An RS that enforces from the grant
 // serves both grants the same projection and refuses the omitted field for both.
 
+import type { PdppResponse } from "../harness/http.ts";
 import { requestCore } from "../harness/http.ts";
 import type { ConformanceCase } from "../harness/runner.ts";
 import { fail, pass, unverified } from "../harness/runner.ts";
+import type { Evidence } from "../report/result.ts";
 
 interface Page {
   readonly data?: readonly { readonly data?: Readonly<Record<string, unknown>> }[];
+  readonly has_more?: unknown;
+  readonly next_cursor?: unknown;
   readonly object?: string;
 }
+
+const MAX_PAGES = 100;
+const byText = (a: string, b: string) => a.localeCompare(b);
 
 function servedFields(json: unknown): readonly string[] | undefined {
   const page = json as Page | null;
   if (page?.object !== "list" || !Array.isArray(page.data)) {
     return;
   }
-  return [...new Set(page.data.flatMap((record) => Object.keys(record.data ?? {})))].sort((a, b) => a.localeCompare(b));
+  return [...new Set(page.data.flatMap((record) => Object.keys(record.data ?? {})))].sort(byText);
+}
+
+/** Every page of one grant's list read, by following `next_cursor` while the server says more follow. */
+interface Walk {
+  /** True when the final page said nothing more follows. */
+  readonly complete: boolean;
+  readonly evidence: readonly Evidence[];
+  readonly first: PdppResponse;
+  readonly pages: readonly unknown[];
+}
+
+async function walk(baseUrl: string, path: string, token: string): Promise<Walk> {
+  const first = await requestCore(baseUrl, path, { token });
+  const pages: unknown[] = [first.json];
+  const evidence = [first.evidence];
+  let page = first;
+  for (let count = 1; count <= MAX_PAGES; count += 1) {
+    const json = page.json as Page | null;
+    if (page.status !== 200 || json?.object !== "list") {
+      break;
+    }
+    if (json.has_more !== true) {
+      return { complete: true, evidence, first, pages };
+    }
+    if (typeof json.next_cursor !== "string" || json.next_cursor.length === 0) {
+      break;
+    }
+    // biome-ignore lint/performance/noAwaitInLoops: each page's cursor comes from the page before it.
+    page = await requestCore(baseUrl, path, { token, query: { cursor: json.next_cursor } });
+    pages.push(page.json);
+    evidence.push(page.evidence);
+  }
+  return { complete: false, evidence, first, pages };
+}
+
+const walkedFields = (read: Walk) => [...new Set(read.pages.flatMap((page) => servedFields(page) ?? []))].sort(byText);
+
+function walkedRecords(read: Walk): readonly string[] {
+  return read.pages
+    .flatMap((page) => ((page as Page | null)?.data ?? []) as readonly Record<string, unknown>[])
+    .map((record) => JSON.stringify([record.stream, record.instance_id, record.id]));
+}
+
+/** Whether any member anywhere in the body is named `name`: a field served outside `record.data` still counts. */
+function carriesMember(value: unknown, name: string): boolean {
+  if (Array.isArray(value)) {
+    return value.some((item) => carriesMember(item, name));
+  }
+  if (typeof value !== "object" || value === null) {
+    return false;
+  }
+  return Object.entries(value).some(([key, member]) => key === name || carriesMember(member, name));
+}
+
+const CLAIMS_OUTSIDE_ENFORCEMENT = "Core Section 7: client_claims MUST remain outside RS enforcement.";
+
+/** What differs between the two grants' whole list reads, or undefined when nothing observed differs. */
+function listDifference(control: Walk, withClaims: Walk, omitted: string): string | undefined {
+  const [controlRecords, claimedRecords] = [walkedRecords(control), walkedRecords(withClaims)];
+  if (control.first.status !== 200 || !servedFields(control.first.json)?.length) {
+    // An empty control list is a decoded answer: a claims-bearing grant served records over it already differs.
+    const emptyControl =
+      control.first.status === 200 && servedFields(control.first.json) !== undefined && controlRecords.length === 0;
+    return emptyControl && control.complete && claimedRecords.length > 0
+      ? `The grant whose request carried client claims was served ${claimedRecords.length} records, while the same grant without claims was served an empty list. ${CLAIMS_OUTSIDE_ENFORCEMENT}`
+      : undefined;
+  }
+  const [served, controlFields] = [walkedFields(withClaims), walkedFields(control)];
+  if (withClaims.first.status !== 200 || served.join(",") !== controlFields.join(",")) {
+    return `The grant whose request carried client claims was served ${withClaims.first.status} with fields [${served.join(", ")}], while the same grant without claims was served [${controlFields.join(", ")}]. ${CLAIMS_OUTSIDE_ENFORCEMENT}`;
+  }
+  if (
+    withClaims.pages.some((page) => carriesMember(page, omitted)) &&
+    !control.pages.some((page) => carriesMember(page, omitted))
+  ) {
+    return `The grant whose request carried client claims was served a '${omitted}' member outside the records' data, which the grant leaves out and a client claim names. The same grant without claims was not. ${CLAIMS_OUTSIDE_ENFORCEMENT}`;
+  }
+  const extra = control.complete ? claimedRecords.filter((id) => !controlRecords.includes(id)) : [];
+  const differs =
+    extra.length > 0 || (control.complete && withClaims.complete && claimedRecords.length !== controlRecords.length);
+  return differs
+    ? `The grant whose request carried client claims was served ${claimedRecords.length} records${extra.length > 0 ? `, including ${extra.length} the same grant without claims was not served` : ""}, while the same grant without claims was served ${controlRecords.length}. ${CLAIMS_OUTSIDE_ENFORCEMENT}`
+    : undefined;
 }
 
 export const CLIENT_CLAIMS_ENFORCEMENT_CASES: readonly ConformanceCase[] = [
@@ -60,22 +150,18 @@ export const CLIENT_CLAIMS_ENFORCEMENT_CASES: readonly ConformanceCase[] = [
       }
       const recordsPath = path(`/streams/${encodeURIComponent(stream.name)}/records`);
       const observe = async (token: string) => ({
-        list: await requestCore(adapter.baseUrl, recordsPath, { token }),
+        list: await walk(adapter.baseUrl, recordsPath, token),
         omitted: await requestCore(adapter.baseUrl, recordsPath, { token, query: { fields: omitted } }),
       });
       const [control, withClaims] = [await observe(plain.accessToken), await observe(claimed.accessToken)];
-      const evidence = [control.list.evidence, withClaims.list.evidence, withClaims.omitted.evidence];
-      const baseline = servedFields(control.list.json);
-      if (control.list.status !== 200 || !baseline?.length) {
+      const evidence = [...control.list.evidence, ...withClaims.list.evidence, withClaims.omitted.evidence];
+      const difference = listDifference(control.list, withClaims.list, omitted);
+      if (difference) {
+        return fail(difference, evidence);
+      }
+      if (control.list.first.status !== 200 || !servedFields(control.list.first.json)?.length) {
         return unverified(
           "The claim-free control did not serve a populated narrowed list, so there is nothing to compare the claims-bearing grant against."
-        );
-      }
-      const served = servedFields(withClaims.list.json);
-      if (withClaims.list.status !== 200 || served?.join(",") !== baseline.join(",")) {
-        return fail(
-          `The grant whose request carried client claims was served ${withClaims.list.status} with fields [${(served ?? []).join(", ")}], while the same grant without claims was served [${baseline.join(", ")}]. Core Section 7: client_claims MUST remain outside RS enforcement.`,
-          evidence
         );
       }
       const asked = (read: typeof control.omitted) => `${read.status}:${servedFields(read.json)?.join(",") ?? ""}`;
@@ -83,6 +169,11 @@ export const CLIENT_CLAIMS_ENFORCEMENT_CASES: readonly ConformanceCase[] = [
         return fail(
           `A read naming the field '${omitted}', which the grant leaves out and a client claim names, ended ${asked(withClaims.omitted)} (status and served fields); the grant without claims ended ${asked(control.omitted)}.`,
           evidence
+        );
+      }
+      if (!(control.list.complete && withClaims.list.complete)) {
+        return unverified(
+          "A list read did not end with a final page (a page failed, a cursor was missing, or more than 100 pages followed), so the whole of what each grant is served was not compared."
         );
       }
       return pass(evidence);
