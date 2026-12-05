@@ -130,14 +130,22 @@ function fixtureControl({ fixture }: GrantIntegrityEvidence): Finding {
   const digests = new Set([original.sha256, corrupted.sha256, wider.sha256]);
   const widens = (grant: GrantRecordRef) =>
     within(original.scope, grant.scope) && grant.scope.length > original.scope.length;
-  return digests.size === 3 && original.scope.length > 0 && widens(corrupted) && widens(wider)
+  const labelsUnique = [original, corrupted, wider].every(({ scope }) => new Set(scope).size === scope.length);
+  // The corrupted copy is the original's stored record changed in place, so it keeps the grant ID. The control is a different grant.
+  const identities = corrupted.grantId === original.grantId && wider.grantId !== original.grantId;
+  return digests.size === 3 &&
+    labelsUnique &&
+    identities &&
+    original.scope.length > 0 &&
+    widens(corrupted) &&
+    widens(wider)
     ? verified(
         "fixture",
         "Three distinct grant records: the original, a corrupted copy widened beyond it, and an independent wider grant."
       )
     : unobserved(
         "fixture",
-        "The fixture must hold three records with distinct digests, where the corrupted copy and the independent control both widen the original's non-empty scope."
+        "The fixture must hold three records with distinct digests and unique scope labels. The corrupted copy shares the original's grant ID, the independent control has a different one, and both widen the original's non-empty scope."
       );
 }
 

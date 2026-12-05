@@ -443,6 +443,35 @@ it("passes a live read whose upstream requests and reply stay inside the upstrea
   assert.ok(only(evaluation, "verified").includes("wideRead-upstream-requests"));
 });
 
+it("does not verify the seeded scope when the upstream grant lists a duplicate label in place of a granted one", () => {
+  const evaluation = evaluateLiveUpstreamScope(
+    live((d) => {
+      Object.assign(d, {
+        seed: {
+          granted: ["items:title", "items:body"],
+          markers: [...MARKERS, { marker: "m-allowed-body-1", label: "items:body" }],
+        },
+        grant: { grantId: "up-grant-1", scope: ["items:title", "items:title"] },
+      });
+    })
+  );
+  assert.deepEqual(evaluation.problems, []);
+  assert.ok(!only(evaluation, "verified").includes("seeded-scope"));
+  assert.ok(only(evaluation, "unobserved").includes("seeded-scope"));
+});
+
+it("does not verify the seeded scope when the seed lists a granted label twice", () => {
+  const evaluation = evaluateLiveUpstreamScope(
+    live((d) => {
+      Object.assign(d, {
+        seed: { granted: ["items:title", "items:title"], markers: MARKERS },
+        grant: { grantId: "up-grant-1", scope: ["items:title", "items:title"] },
+      });
+    })
+  );
+  assert.ok(!only(evaluation, "verified").includes("seeded-scope"));
+});
+
 it("fails a live read that asks upstream for, or returns, data outside the upstream grant", () => {
   const faults: readonly [string, (draft: LiveUpstreamScopeEvidence) => void, string][] = [
     [
@@ -690,6 +719,34 @@ it("does not credit a grant trial whose controls or digests do not hold", () => 
     assert.deepEqual(evaluation.problems, [], name);
     assert.ok(only(evaluation, "unobserved").includes(facet), `${name}: ${JSON.stringify(evaluation.findings)}`);
     assert.deepEqual(only(evaluation, "violated"), [], name);
+  }
+});
+
+it("does not credit a trial whose grant identities or scope labels do not separate the three records", () => {
+  const faults: readonly [string, (d: Loose) => void][] = [
+    [
+      "wider control carries the original's grant id",
+      (d) => Object.assign(d.fixture.grants.wider, { grantId: ORIGINAL.grantId }),
+    ],
+    [
+      "corrupted copy carries another grant id",
+      (d) => Object.assign(d.fixture.grants.corrupted, { grantId: "grant-other" }),
+    ],
+    [
+      "duplicate label in the wider scope",
+      (d) => Object.assign(d.fixture.grants.wider, { scope: ["items:title", "items:title"] }),
+    ],
+    [
+      "duplicate label in the original scope",
+      (d) => Object.assign(d.fixture.grants.original, { scope: ["items:title", "items:title"] }),
+    ],
+  ];
+  for (const [name, change] of faults) {
+    for (const evaluate of [evaluateAsGrantIntegrity, evaluateRsGrantIntegrity]) {
+      const evaluation = evaluate(grant(change));
+      assert.ok(only(evaluation, "unobserved").includes("fixture"), `${name}: ${JSON.stringify(evaluation.findings)}`);
+      assert.ok(!only(evaluation, "verified").includes("fixture"), name);
+    }
   }
 });
 
