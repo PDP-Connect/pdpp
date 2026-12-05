@@ -10,6 +10,9 @@ import { test } from "node:test";
 const WHITESPACE = /\s+/u;
 const REFUSED = /different build|does not match/u;
 const ALREADY = /already running/u;
+const TRAILING_SEMICOLON = /;$/u;
+const PORT_8421 = /^const PORT = 8421;$/mu;
+const PORT_ENV_NAME = /PDPP_VANA_PORT/u;
 const SCRIPT = fileURLToPath(new URL("../scripts/vana-target.sh", import.meta.url));
 const SCRATCH = path.join(homedir(), ".tmp");
 
@@ -208,6 +211,41 @@ test("a worktree whose HEAD is not the recorded built head is not reused", () =>
     sourced("remove_run_worktree", { PDPP_VANA_STATE_DIR: state, PDPP_VANA_PS: ps });
     rmSync(state, { force: true, recursive: true });
     rmSync(ps, { force: true, recursive: true });
+  }
+});
+
+test("the boot file carries a state directory with quotes and shell syntax as data, not code", () => {
+  const state = scratch("vsh-boot-state-");
+  const hostile = path.join(state, 'a"b$(touch pwned)`x`\\y;z');
+  try {
+    const r = sourced(
+      'mkdir -p "$RUN_DIR" || exit 11\nwrite_boot_file || exit 12\ncat "$RUN_DIR/$BOOT_FILE_NAME"',
+      { PDPP_VANA_STATE_DIR: hostile, PDPP_VANA_PS: "/nonexistent", PDPP_VANA_PORT: "8421" },
+    );
+    assert.equal(r.status, 0, r.stderr);
+    const line = r.stdout.split("\n").find((l) => l.startsWith("const STATE = "));
+    assert.ok(line, "boot file declares STATE");
+    assert.equal(JSON.parse(line.slice("const STATE = ".length).replace(TRAILING_SEMICOLON, "")), hostile);
+    assert.match(r.stdout, PORT_8421);
+  } finally {
+    rmSync(state, { force: true, recursive: true });
+  }
+});
+
+test("a port that is not a plain decimal port number is refused before anything is generated", () => {
+  for (const port of ["1;process.exit(1)", "0", "65536", "08", "0x10", "8420 ", "-1"]) {
+    const state = scratch("vsh-port-state-");
+    try {
+      const r = spawnSync("bash", [SCRIPT, "status"], {
+        env: { ...process.env, PDPP_VANA_STATE_DIR: state, PDPP_VANA_PORT: port },
+        encoding: "utf8",
+        timeout: 20_000,
+      });
+      assert.notEqual(r.status, 0, `port ${JSON.stringify(port)} accepted`);
+      assert.match(r.stderr, PORT_ENV_NAME, port);
+    } finally {
+      rmSync(state, { force: true, recursive: true });
+    }
   }
 });
 
