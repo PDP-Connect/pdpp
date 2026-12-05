@@ -910,6 +910,9 @@ export function createAuthorizationStandIn(
         elections.set(clientId, election);
         return true;
       },
+      async identifierForElection(clientId) {
+        return elections.get(clientId) === "chosen" ? CHOSEN_IDENTIFIER : null;
+      },
       async publishNextDeclaration() {
         const addedField = "next_revision_field";
         const version = "selection-v2";

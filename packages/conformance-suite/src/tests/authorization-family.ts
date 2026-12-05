@@ -4,13 +4,13 @@
 import { isDeepStrictEqual } from "node:util";
 import type { Detail } from "../harness/client-selection.ts";
 import { DATA_ACCESS, LIFECYCLE_RECOVERY } from "../harness/client-selection.ts";
+import { isNonDecision } from "../harness/http.ts";
 import type { FamilyCase } from "../harness/runner.ts";
 import { MissingFamilyInput } from "../harness/runner.ts";
 import { SELECTION_FIXTURE as FIXTURE } from "../harness/selection-fixture.ts";
 import type { AssertionOutcome, AssessedAssertion } from "../report/result.ts";
 import { requirementRecords } from "../requirements/records/index.ts";
 import { AUTHORIZATION_ADMISSION_CASES } from "./authorization-family-admission.ts";
-import { judged } from "./case-judgements.ts";
 import { AUTHORIZATION_GRANT_CASES, issue } from "./authorization-family-grants.ts";
 import { AUTHORIZATION_PUSHED_REQUEST_CASES } from "./authorization-family-pushed-requests.ts";
 import { AUTHORIZATION_REVIEW_CASES } from "./authorization-family-review.ts";
@@ -27,6 +27,7 @@ import {
   selection,
   shapeCase,
 } from "./authorization-family-support.ts";
+import { judged } from "./case-judgements.ts";
 import { DATE_RANGE, INSTANT_RANGE, PURPOSE_DESCRIPTION } from "./selection-request-shape.ts";
 
 import { LEAP_SECOND_RANGE } from "./selection-resolution.ts";
@@ -149,7 +150,13 @@ export const AUTHORIZATION_CASES: readonly FamilyCase<"authorization">[] = [
     const metadata = await discovery(family);
     const supported = metadata.pdpp_processing_permissions_supported;
     const client = await oauth(family);
-    const control = await accepted(await client.submit([selection({ processing_permissions: [] })]));
+    const controlResponse = await client.submit([selection({ processing_permissions: [] })]);
+    if (isNonDecision(controlResponse.status)) {
+      throw new MissingFamilyInput(
+        `A decoded decision for the ordinary permission control (HTTP ${controlResponse.status})`
+      );
+    }
+    const control = await accepted(controlResponse);
     const refused = await Promise.all(
       [
         [processing],
@@ -159,15 +166,31 @@ export const AUTHORIZATION_CASES: readonly FamilyCase<"authorization">[] = [
         [55],
         processing,
         null,
-      ].map(async (processing_permissions) =>
-        publicRefusal(await client.submit([selection({ processing_permissions })]))
-      )
+      ].map(async (processing_permissions) => client.submit([selection({ processing_permissions })]))
     );
+    const acceptedUnsupported = (await Promise.all(refused.map(accepted))).some(Boolean);
+    const rejected = await Promise.all(refused.map(publicRefusal));
+    const decodedWrongRefusal = refused.some((response, index) => response.status === 400 && !rejected[index]);
+    if (acceptedUnsupported || decodedWrongRefusal) {
+      return observed(
+        "Unsupported processing-permission probes",
+        false,
+        "",
+        "The AS accepted or misclassified a malformed, duplicate, reserved, or unregistered processing permission."
+      );
+    }
+    if (refused.some(({ status }) => isNonDecision(status))) {
+      throw new MissingFamilyInput("A decoded decision for each unsupported-permission probe");
+    }
+    const advertisedSupported =
+      Array.isArray(supported) &&
+      !supported.includes(processing) &&
+      !supported.includes("https://conformance.invalid/processing/unregistered");
     return observed(
       "RFC 8414 metadata and pushed requests",
-      Array.isArray(supported) && supported.length === 0 && control && refused.every(Boolean),
-      "The empty advertised set and request pass. Unsupported, repeated and malformed permissions are refused.",
-      "The AS advertised authority beyond the fixture's empty inventory, refused ordinary access, or accepted a bad permission."
+      advertisedSupported && control && rejected.every(Boolean),
+      "The advertisement excludes Core's reserved and unregistered permissions, the ordinary control passes, and unsupported requests are refused.",
+      "The AS advertised a Core-reserved or unregistered permission, refused ordinary access, or accepted a bad permission."
     );
   }),
   shapeCase(

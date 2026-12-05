@@ -37,6 +37,7 @@ import {
   LEAP_SECOND_RANGE,
   PERCENT_LITERAL_RESOURCE,
   SELECTION_RESOLUTION_CASES,
+  select,
 } from "../src/tests/selection-resolution.ts";
 import { SELECTION_VALIDATION_CASES } from "../src/tests/selection-validation.ts";
 
@@ -45,7 +46,7 @@ const INSTANCE = "synthetic-client-instance";
 const DATA_ACCESS = "https://pdpp.dev/data-access";
 const INVALID = { status: 400, errorCode: "invalid_authorization_details" };
 const REFUSED = { outcome: { status: 302, errorCode: "access_denied", body: { error: "access_denied" } } };
-const STAGED = { status: 200 };
+const STAGED = { status: 201, body: { session_id: "synthetic-review" } };
 const row = {
   name: FIXTURE.stream,
   fields: [FIXTURE.floor, FIXTURE.minimum],
@@ -1035,7 +1036,12 @@ it("a credential in an unauthenticated noninteractive capture fails even when th
   const adapter: TargetAdapter = new ReferenceTargetAdapter();
   const run = async (withHint: typeof missingOwner | typeof withCredential) => {
     adapter.authorizationPrivacyFixture = async () => ({
-      noninteractive: { eligible: missingOwner, ineligible: missingOwner, withHint, authenticatedControl: brokenControl },
+      noninteractive: {
+        eligible: missingOwner,
+        ineligible: missingOwner,
+        withHint,
+        authenticatedControl: brokenControl,
+      },
     });
     return await runCase(testCase, makeContext(adapter, []));
   };
@@ -1207,4 +1213,61 @@ it("a local-policy refusal that carries a grant or token is a failure, not an un
   assert.equal(await runWith(testCase, localPolicy()), "not-verified");
   assert.equal(await runWith(testCase, localPolicy({ access_token: "issued-too-early" })), "fail");
   assert.equal(await runWith(testCase, localPolicy({ authorization_details: [] })), "fail");
+});
+
+it("selection outcomes count only decoded review and refusal decisions", async () => {
+  const { accepted, denied: deniedSelection } = await import("../src/tests/selection-request-shape.ts");
+  assert.equal(accepted({ status: 302 }), false);
+  assert.equal(accepted({ status: 201, body: { request_uri: "urn:request:1" } }), true);
+  assert.equal(
+    deniedSelection({ status: 429, errorCode: "invalid_authorization_details" }, "invalid_authorization_details"),
+    false
+  );
+  assert.equal(
+    deniedSelection({ status: 400, errorCode: "invalid_authorization_details" }, "invalid_authorization_details"),
+    true
+  );
+});
+
+it("a transient response for a valid selection is not reported as refusal", async () => {
+  const normal = fixture();
+  const unavailable = {
+    ...normal,
+    submit: async () => ({ outcome: { status: 503 } as SelectionOutcome }),
+  } as SelectionFixture;
+  const result = await select(
+    unavailable,
+    { type: DATA_ACCESS, streams: [{ name: FIXTURE.stream, fields: [FIXTURE.minimum] }] },
+    { streams: [] }
+  );
+  assert.equal("verdict" in result ? result.verdict.outcome : "pass", "not-verified");
+});
+
+it("a 429 on the valid request-shape control is not a target failure", async () => {
+  const [testCase] = SELECTION_REQUEST_SHAPE_CASES;
+  assert.ok(testCase);
+  const adapter: TargetAdapter = new ReferenceTargetAdapter();
+  adapter.selectionFixture = async () => ({
+    ...fixture(),
+    submit: async () => ({ outcome: { status: 429 } }),
+  });
+  const result = await runCase(testCase, makeContext(adapter, []));
+  assert.equal(result.outcome, "not-verified", result.detail ?? "");
+});
+
+it("a 429 on a malformed request-shape leg is not reported as a wrong refusal", async () => {
+  const [testCase] = SELECTION_REQUEST_SHAPE_CASES;
+  assert.ok(testCase);
+  const adapter: TargetAdapter = new ReferenceTargetAdapter();
+  const normal = fixture();
+  let attempts = 0;
+  adapter.selectionFixture = async () => ({
+    ...normal,
+    submit: async (details, options) => {
+      attempts += 1;
+      return attempts === 1 ? normal.submit(details, options) : { outcome: { status: 429 } };
+    },
+  });
+  const result = await runCase(testCase, makeContext(adapter, []));
+  assert.equal(result.outcome, "not-verified", result.detail ?? "");
 });

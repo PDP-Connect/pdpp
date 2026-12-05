@@ -39,7 +39,7 @@ async function run(caseId: string, adapter: ReferenceTargetAdapter) {
 
 describe("URL-hosted client identity: only a validating refusal passes", () => {
   const cases: ReadonlyArray<readonly [string, UrlHostedClientOutcome, string]> = [
-    ["a 5xx with fetch evidence", { accepted: false, status: 500, documentFetched: true }, "fail"],
+    ["a 5xx with fetch evidence", { accepted: false, status: 500, documentFetched: true }, "not-verified"],
     ["a refusal with no fetch evidence", { accepted: false, status: 400 }, "not-verified"],
     [
       "a local-policy denial",

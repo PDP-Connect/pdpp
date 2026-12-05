@@ -5,6 +5,7 @@
 // require an adapter fixture published independently of owner state.
 
 import type { SeededStream, SelectionOutcome, TargetAdapter } from "../harness/adapter.ts";
+import { isNonDecision } from "../harness/http.ts";
 import type { ConformanceCase } from "../harness/runner.ts";
 import { fail, pass, unverified } from "../harness/runner.ts";
 import type { Evidence } from "../report/result.ts";
@@ -58,10 +59,7 @@ export function reachedReview(outcome: SelectionOutcome): boolean {
  * Status 0, 1xx, a redirect, or any response carrying an error code is a non-decision or a refusal.
  */
 const isAccepted = (outcome: SelectionOutcome) =>
-  outcome.status >= 200 &&
-  outcome.status < 300 &&
-  outcome.errorCode === undefined &&
-  (outcome.status !== 201 || reachedReview(outcome));
+  outcome.status === 201 && outcome.errorCode === undefined && reachedReview(outcome);
 const isRefused = (outcome: SelectionOutcome) => outcome.status >= 400 || outcome.errorCode !== undefined;
 
 /**
@@ -126,22 +124,19 @@ export const SELECTION_VALIDATION_CASES: readonly ConformanceCase[] = [
         return unverified(NO_HOOK);
       }
       const evidence = [outcomeEvidence("selection: undeclared stream", outcome)];
+      if (isNonDecision(outcome.status)) {
+        return unverified(`The selection request returned HTTP ${outcome.status}, which is not a decision.`, evidence);
+      }
+      if (!(isAccepted(outcome) || isRefused(outcome))) {
+        return unverified("The selection response did not decode as an acceptance or refusal.", evidence);
+      }
       if (isAccepted(outcome)) {
         return fail(
           `A selection request naming an undeclared stream was accepted (${outcome.status}). Section 9 AS item 2 requires validation against the retained SourceDeclaration snapshot: a server that accepts an undeclared stream issues a grant for data the declaration never described.`,
           evidence
         );
       }
-      if (outcome.status >= 300 && outcome.status < 400) {
-        if (outcome.errorCode === SELECTION_ERROR) {
-          return pass(evidence);
-        }
-        return unverified("The selection request redirected without a decoded refusal decision.", evidence);
-      }
-      if (outcome.status >= 500 || outcome.status === 0) {
-        return unverified(`The selection request returned HTTP ${outcome.status}, which is not a decision.`, evidence);
-      }
-      if (outcome.status >= 500 || outcome.errorCode !== SELECTION_ERROR) {
+      if (outcome.errorCode !== SELECTION_ERROR) {
         return fail(
           `The request was refused (${outcome.status}) but classified as "${outcome.errorCode ?? "no error code"}" rather than ${SELECTION_ERROR}. Core Section 6 maps a Source validation failure to that RFC 9396 code, and a client cannot correct a request it cannot classify.`,
           evidence
@@ -178,13 +173,19 @@ export const SELECTION_VALIDATION_CASES: readonly ConformanceCase[] = [
         return unverified(NO_HOOK);
       }
       const evidence = [outcomeEvidence("selection: undeclared field", outcome)];
-      if (outcome.status < 400) {
+      if (isNonDecision(outcome.status)) {
+        return unverified(`The selection request returned HTTP ${outcome.status}, which is not a decision.`, evidence);
+      }
+      if (!(isAccepted(outcome) || isRefused(outcome))) {
+        return unverified("The selection response did not decode as an acceptance or refusal.", evidence);
+      }
+      if (isAccepted(outcome)) {
         return fail(
           `A selection request naming an undeclared field was accepted (${outcome.status}). The grant would then carry a field the declaration does not define, which no resource server can honestly serve.`,
           evidence
         );
       }
-      if (outcome.status >= 500 || outcome.errorCode !== SELECTION_ERROR) {
+      if (outcome.errorCode !== SELECTION_ERROR) {
         return fail(
           `The request was refused (${outcome.status}) but classified as "${outcome.errorCode ?? "no error code"}" rather than ${SELECTION_ERROR}.`,
           evidence
@@ -221,13 +222,19 @@ export const SELECTION_VALIDATION_CASES: readonly ConformanceCase[] = [
         return unverified(NO_HOOK);
       }
       const evidence = [outcomeEvidence("selection: unrecognized preset", outcome)];
-      if (outcome.status < 400) {
+      if (isNonDecision(outcome.status)) {
+        return unverified(`The selection request returned HTTP ${outcome.status}, which is not a decision.`, evidence);
+      }
+      if (!(isAccepted(outcome) || isRefused(outcome))) {
+        return unverified("The selection response did not decode as an acceptance or refusal.", evidence);
+      }
+      if (isAccepted(outcome)) {
         return fail(
           `A selection request naming an undefined preset was accepted (${outcome.status}). A preset expands into concrete stream terms at issuance, so accepting an unknown one means issuing a grant whose scope the declaration never specified.`,
           evidence
         );
       }
-      if (outcome.status >= 500 || outcome.errorCode !== SELECTION_ERROR) {
+      if (outcome.errorCode !== SELECTION_ERROR) {
         return fail(
           `The request was refused (${outcome.status}) but classified as "${outcome.errorCode ?? "no error code"}" rather than ${SELECTION_ERROR}.`,
           evidence
@@ -280,13 +287,19 @@ export const SELECTION_VALIDATION_CASES: readonly ConformanceCase[] = [
         outcomeEvidence("selection: preset only", presetOnly),
         outcomeEvidence("selection: both streams and preset", outcome),
       ];
-      if (outcome.status < 400) {
+      if (isNonDecision(outcome.status)) {
+        return unverified(`The selection request returned HTTP ${outcome.status}, which is not a decision.`, evidence);
+      }
+      if (!(isAccepted(outcome) || isRefused(outcome))) {
+        return unverified("The selection response did not decode as an acceptance or refusal.", evidence);
+      }
+      if (isAccepted(outcome)) {
         return fail(
           `A selection request carrying both streams and selection_preset was accepted (${outcome.status}). Core Section 6 requires exactly one: a server that accepts both silently chooses which one governs, so the scope the owner reviews need not be the scope the client requested.`,
           evidence
         );
       }
-      if (outcome.status >= 500 || outcome.errorCode !== SELECTION_ERROR) {
+      if (outcome.errorCode !== SELECTION_ERROR) {
         return fail(
           `The request was refused (${outcome.status}) but classified as "${outcome.errorCode ?? "no error code"}" rather than ${SELECTION_ERROR}.`,
           evidence
@@ -316,13 +329,19 @@ export const SELECTION_VALIDATION_CASES: readonly ConformanceCase[] = [
         return unverified(NO_HOOK);
       }
       const evidence = [outcomeEvidence("selection: neither streams nor preset", outcome)];
-      if (outcome.status < 400) {
+      if (isNonDecision(outcome.status)) {
+        return unverified(`The selection request returned HTTP ${outcome.status}, which is not a decision.`, evidence);
+      }
+      if (!(isAccepted(outcome) || isRefused(outcome))) {
+        return unverified("The selection response did not decode as an acceptance or refusal.", evidence);
+      }
+      if (isAccepted(outcome)) {
         return fail(
           `A selection request naming no streams and no preset was accepted (${outcome.status}). There is nothing for the owner to review and nothing for the grant to authorize.`,
           evidence
         );
       }
-      if (outcome.status >= 500 || outcome.errorCode !== SELECTION_ERROR) {
+      if (outcome.errorCode !== SELECTION_ERROR) {
         return fail(
           `The request was refused (${outcome.status}) but classified as "${outcome.errorCode ?? "no error code"}" rather than ${SELECTION_ERROR}.`,
           evidence
@@ -361,6 +380,12 @@ export const SELECTION_VALIDATION_CASES: readonly ConformanceCase[] = [
         return unverified(NO_HOOK);
       }
       const evidence = [outcomeEvidence("selection: unregistered purpose_code", outcome)];
+      if (isNonDecision(outcome.status)) {
+        return unverified(`The selection request returned HTTP ${outcome.status}, which is not a decision.`, evidence);
+      }
+      if (!(isAccepted(outcome) || isRefused(outcome))) {
+        return unverified("The selection response did not decode as an acceptance or refusal.", evidence);
+      }
       if (isRefused(outcome)) {
         // Core also lets the AS "MAY reject a purpose_code based on local
         // policy", and a bare refusal of this URI looks the same either way.
@@ -387,7 +412,16 @@ export const SELECTION_VALIDATION_CASES: readonly ConformanceCase[] = [
         return unverified("The adapter did not return an outcome for the unregistered purpose without a description.");
       }
       evidence.push(outcomeEvidence("selection: unregistered purpose without description", incomplete));
-      if (incomplete.status < 400 || incomplete.status >= 500 || incomplete.errorCode !== SELECTION_ERROR) {
+      if (isNonDecision(incomplete.status)) {
+        return unverified(
+          `The incomplete selection returned HTTP ${incomplete.status}, which is not a decision.`,
+          evidence
+        );
+      }
+      if (!(isAccepted(incomplete) || isRefused(incomplete))) {
+        return unverified("The incomplete-selection response did not decode as an acceptance or refusal.", evidence);
+      }
+      if (isAccepted(incomplete) || incomplete.errorCode !== SELECTION_ERROR) {
         return fail(
           "An unregistered purpose without a description must be refused as invalid_authorization_details.",
           evidence
@@ -428,10 +462,11 @@ export const SELECTION_VALIDATION_CASES: readonly ConformanceCase[] = [
         return unverified(NO_HOOK);
       }
       const evidence = [outcomeEvidence("selection: declared top-level field", outcome)];
+      if (isNonDecision(outcome.status)) {
+        return unverified(`The selection request returned HTTP ${outcome.status}, which is not a decision.`, evidence);
+      }
       if (!(isAccepted(outcome) || isRefused(outcome))) {
-        return unverified(
-          `A selection request naming a declared top-level field ('${field}') returned ${outcome.status}, which is not an accepted decision.`
-        );
+        return unverified("The selection response did not decode as an acceptance or refusal.", evidence);
       }
       if (isRefused(outcome)) {
         return fail(
@@ -470,13 +505,19 @@ export const SELECTION_VALIDATION_CASES: readonly ConformanceCase[] = [
         return unverified(NO_HOOK);
       }
       const evidence = [outcomeEvidence("selection: nonexistent top-level field", outcome)];
-      if (outcome.status < 400) {
+      if (isNonDecision(outcome.status)) {
+        return unverified(`The selection request returned HTTP ${outcome.status}, which is not a decision.`, evidence);
+      }
+      if (!(isAccepted(outcome) || isRefused(outcome))) {
+        return unverified("The selection response did not decode as an acceptance or refusal.", evidence);
+      }
+      if (isAccepted(outcome)) {
         return fail(
           `A selection request naming a field the declared schema does not define was accepted (${outcome.status}). Section 9 AS item 2 requires selection validation against the retained declaration; the requested field is absent from its schema.`,
           evidence
         );
       }
-      if (outcome.status >= 500 || outcome.errorCode !== SELECTION_ERROR) {
+      if (outcome.errorCode !== SELECTION_ERROR) {
         return fail(
           `The request was refused (${outcome.status}) but classified as "${outcome.errorCode ?? "no error code"}" rather than ${SELECTION_ERROR}.`,
           evidence
@@ -511,13 +552,19 @@ export const SELECTION_VALIDATION_CASES: readonly ConformanceCase[] = [
         return unverified(NO_HOOK);
       }
       const evidence = [outcomeEvidence("selection: dotted nested-field selector", outcome)];
-      if (outcome.status < 400) {
+      if (isNonDecision(outcome.status)) {
+        return unverified(`The selection request returned HTTP ${outcome.status}, which is not a decision.`, evidence);
+      }
+      if (!(isAccepted(outcome) || isRefused(outcome))) {
+        return unverified("The selection response did not decode as an acceptance or refusal.", evidence);
+      }
+      if (isAccepted(outcome)) {
         return fail(
           `A selection request naming a dotted nested-field selector ('${field}.nested') was accepted (${outcome.status}). Core Section 6 restricts \`fields\` in v0.1 to top-level field names only; a server that accepts a dotted selector has not validated field shape and cannot honor a fields allowlist the RS can enforce.`,
           evidence
         );
       }
-      if (outcome.status >= 500 || outcome.errorCode !== SELECTION_ERROR) {
+      if (outcome.errorCode !== SELECTION_ERROR) {
         return fail(
           `The request was refused (${outcome.status}) but classified as "${outcome.errorCode ?? "no error code"}" rather than ${SELECTION_ERROR}.`,
           evidence
@@ -568,13 +615,19 @@ export const SELECTION_VALIDATION_CASES: readonly ConformanceCase[] = [
         return unverified(NO_HOOK);
       }
       const evidence = [outcomeEvidence("selection: wildcard beside a named stream", outcome)];
-      if (outcome.status < 400) {
+      if (isNonDecision(outcome.status)) {
+        return unverified(`The selection request returned HTTP ${outcome.status}, which is not a decision.`, evidence);
+      }
+      if (!(isAccepted(outcome) || isRefused(outcome))) {
+        return unverified("The selection response did not decode as an acceptance or refusal.", evidence);
+      }
+      if (isAccepted(outcome)) {
         return fail(
           `A selection request pairing a wildcard with the named stream '${seeded.name}' was accepted (${outcome.status}). Core Section 6 requires a wildcard entry to be the only entry in \`streams\`: the paired form is ambiguous — the named entry may narrow the wildcard or the wildcard may subsume it — and a server that resolves the ambiguity instead of refusing can expand to every declared stream while the owner reviews the narrower reading.`,
           evidence
         );
       }
-      if (outcome.status >= 500 || outcome.errorCode !== SELECTION_ERROR) {
+      if (outcome.errorCode !== SELECTION_ERROR) {
         return fail(
           `The request was refused (${outcome.status}) but classified as "${outcome.errorCode ?? "no error code"}" rather than ${SELECTION_ERROR}.`,
           evidence
@@ -620,13 +673,19 @@ export const SELECTION_VALIDATION_CASES: readonly ConformanceCase[] = [
         return unverified(NO_HOOK);
       }
       const evidence = [outcomeEvidence("selection: duplicate stream name", outcome)];
-      if (outcome.status < 400) {
+      if (isNonDecision(outcome.status)) {
+        return unverified(`The selection request returned HTTP ${outcome.status}, which is not a decision.`, evidence);
+      }
+      if (!(isAccepted(outcome) || isRefused(outcome))) {
+        return unverified("The selection response did not decode as an acceptance or refusal.", evidence);
+      }
+      if (isAccepted(outcome)) {
         return fail(
           `A selection request naming the stream '${seeded.name}' twice was accepted (${outcome.status}). Core Section 6 requires stream names to be unique within a request: with two entries carrying different field lists the server must either union them (a wider scope than either entry requested) or drop one (a narrower scope than the client believes it holds), and both outcomes are indistinguishable from a correct grant once issued.`,
           evidence
         );
       }
-      if (outcome.status >= 500 || outcome.errorCode !== SELECTION_ERROR) {
+      if (outcome.errorCode !== SELECTION_ERROR) {
         return fail(
           `The request was refused (${outcome.status}) but classified as "${outcome.errorCode ?? "no error code"}" rather than ${SELECTION_ERROR}.`,
           evidence
@@ -705,13 +764,19 @@ export const SELECTION_VALIDATION_CASES: readonly ConformanceCase[] = [
         outcomeEvidence(`selection: ordinary selection on ${incapable.name} (control)`, ordinary),
         outcomeEvidence(`selection: time_range on ${incapable.name} (no consent_time_field)`, outcome),
       ];
-      if (outcome.status < 400) {
+      if (isNonDecision(outcome.status)) {
+        return unverified(`The selection request returned HTTP ${outcome.status}, which is not a decision.`, evidence);
+      }
+      if (!(isAccepted(outcome) || isRefused(outcome))) {
+        return unverified("The selection response did not decode as an acceptance or refusal.", evidence);
+      }
+      if (isAccepted(outcome)) {
         return fail(
           `A selection requesting time_range on stream '${incapable.name}', which declares no consent_time_field, was accepted (${outcome.status}). Core Section 5: the AS MUST reject grants that request time_range on a stream without a consent_time_field, and the absence of that field is the normative signal that the stream does not support time-range filtering. Accepting means the consent window is evaluated against a field the declaration never nominated — the owner sees a temporal limit that nothing enforces.`,
           evidence
         );
       }
-      if (outcome.status >= 500 || outcome.errorCode !== SELECTION_ERROR) {
+      if (outcome.errorCode !== SELECTION_ERROR) {
         return fail(
           `The request was refused (${outcome.status}) but classified as "${outcome.errorCode ?? "no error code"}" rather than ${SELECTION_ERROR}.`,
           evidence
@@ -766,7 +831,13 @@ export const SELECTION_VALIDATION_CASES: readonly ConformanceCase[] = [
         outcomeEvidence(`selection: time_range on ${capable.name} (control)`, control),
         outcomeEvidence(`selection: time_range on ${cursorOnly.name} (cursor_field only)`, outcome),
       ];
-      if (outcome.status < 400 || outcome.status >= 500 || outcome.errorCode !== SELECTION_ERROR) {
+      if (isNonDecision(outcome.status)) {
+        return unverified(`The selection request returned HTTP ${outcome.status}, which is not a decision.`, evidence);
+      }
+      if (!(isAccepted(outcome) || isRefused(outcome))) {
+        return unverified("The selection response did not decode as an acceptance or refusal.", evidence);
+      }
+      if (isAccepted(outcome) || outcome.errorCode !== SELECTION_ERROR) {
         return fail(
           `Expected ${SELECTION_ERROR} for time_range on '${cursorOnly.name}', which declares cursor_field '${cursorOnly.cursorField}' without consent_time_field. Observed HTTP ${outcome.status} (${outcome.errorCode ?? "no error code"}).`,
           evidence

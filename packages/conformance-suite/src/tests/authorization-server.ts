@@ -23,12 +23,12 @@ import { isDeepStrictEqual } from "node:util";
 import type { TargetAdapter } from "../harness/adapter.ts";
 import { grantSchemaViolations } from "../harness/grant-schema.ts";
 import type { PdppResponse } from "../harness/http.ts";
-import { request } from "../harness/http.ts";
+import { isNonDecision, request } from "../harness/http.ts";
 import type { ConformanceCase } from "../harness/runner.ts";
 import { advisory, arrange, fail, pass } from "../harness/runner.ts";
 import { unverified } from "./held-data.ts";
-import { reachedReview } from "./selection-validation.ts";
 import { isRegisteredProcessingPermission } from "./processing-profiles.ts";
+import { reachedReview } from "./selection-validation.ts";
 
 /** Trailing slash on an issuer path, stripped before the well-known suffix. */
 const TRAILING_SLASH = /\/$/u;
@@ -548,15 +548,18 @@ export const AUTHORIZATION_SERVER_CASES: readonly ConformanceCase[] = [
       if (!grant) {
         return unverified("The target could not issue a grant for a seeded stream.");
       }
-      // Deliberately no credential: RFC 7662 requires the AS to authenticate the
-      // caller. An open introspection endpoint turns any leaked token string into
-      // a lookup oracle for the grant it carries.
       const endpoint = adapter.authorizationServerUrl
         ? await discoverIntrospectionEndpoint(adapter.authorizationServerUrl)
         : null;
       if (!endpoint) {
         return unverified(
           "The target declares a separated deployment but publishes no introspection_endpoint in its RFC 8414 authorization server metadata."
+        );
+      }
+      const authenticated = await introspect(endpoint, grant.accessToken, adapter.introspectionCredentials);
+      if (!(authenticated.status === 200 && (authenticated.json as IntrospectionBody | undefined)?.active === true)) {
+        return unverified(
+          "The same introspection endpoint did not return a decoded active grant to its authenticated control."
         );
       }
       // Deliberately no credential: RFC 7662 requires the AS to authenticate the
@@ -566,6 +569,9 @@ export const AUTHORIZATION_SERVER_CASES: readonly ConformanceCase[] = [
         headers: { "content-type": "application/x-www-form-urlencoded" },
         body: `token=${encodeURIComponent(grant.accessToken)}`,
       });
+      if (isNonDecision(response.status)) {
+        return unverified(`Unauthenticated introspection returned HTTP ${response.status}, which is not a decision.`);
+      }
       if (response.status === 401 || response.status === 403) {
         return pass([response.evidence]);
       }
@@ -624,7 +630,13 @@ export const AUTHORIZATION_SERVER_CASES: readonly ConformanceCase[] = [
           response: { status: denied.status, headers: {}, body: JSON.stringify({ error: denied.errorCode }) },
         },
       ];
-      if (denied.status < 400 || denied.status >= 500 || denied.errorCode !== "invalid_authorization_details") {
+      if (isNonDecision(denied.status)) {
+        return unverified(`The reserved-permission request returned HTTP ${denied.status}, which is not a decision.`);
+      }
+      if (denied.status < 400) {
+        return unverified("The reserved-permission response decoded as neither acceptance nor refusal.");
+      }
+      if (denied.status >= 500 || denied.status !== 400 || denied.errorCode !== "invalid_authorization_details") {
         return fail("The reserved training permission must be refused as invalid_authorization_details.", evidence);
       }
       return pass(evidence);

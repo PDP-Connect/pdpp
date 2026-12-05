@@ -562,6 +562,10 @@ export const AUTHORIZATION_ADMISSION_CASES = [
   defineAuthorizationCase(["7.4-4"], "chosen-identifier-binding", async (family) => {
     const choose = input(family.controls?.setIdentifierElection, "Owner identifier election control");
     const arranged = await choose(family.client.id, "chosen");
+    const expectedIdentifier = input(
+      await family.controls?.identifierForElection?.(family.client.id),
+      "Independent witness for the identifier selected by the owner"
+    );
     const approved = await issue(family, selection());
     const id = text(record(approved.grant.subject).id);
     const retained = await approved.review.retained();
@@ -570,6 +574,7 @@ export const AUTHORIZATION_ADMISSION_CASES = [
       arranged &&
         !!id &&
         id.startsWith("did:") &&
+        id === expectedIdentifier &&
         [approved.review.shown, approved.review.artifact, retained].every(
           (terms) => terms?.subjectId === id && terms.clientId === family.client.id
         ),

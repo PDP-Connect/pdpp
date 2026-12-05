@@ -22,6 +22,7 @@ import type {
   ResourcesFamily,
   ResourceWrite,
 } from "../harness/families/resources.ts";
+import { ObservedConformanceFailure } from "../harness/observed-conformance-failure.ts";
 import { MissingFamilyInput } from "../harness/runner.ts";
 import { DEFAULT_NAMES, resourceData } from "../harness/standins/resources-data.ts";
 
@@ -341,7 +342,15 @@ export function vanaResources(config: VanaResourcesConfig, http: Fetch = fetch):
     const reviewed = await review(session.sessionId, bearer);
     const shown = reviewShowsSelection(reviewed, streams);
     if (shown !== undefined) {
-      throw new MissingFamilyInput(`A client grant whose review matches the selection requested (${shown})`);
+      throw new ObservedConformanceFailure(
+        `The decoded owner review did not preserve the requested selection (${shown}).`,
+        [
+          {
+            request: { method: "GET", url: "owner review: requested selection", headers: {} },
+            response: { status: 200, headers: {}, body: JSON.stringify(reviewed) },
+          },
+        ]
+      );
     }
     const approved = await http(`${base}/pdpp/v1/authorize/${encodeURIComponent(session.sessionId)}/approve`, {
       method: "POST",

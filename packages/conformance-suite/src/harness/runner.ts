@@ -37,6 +37,7 @@ import type { ClientUnderTest } from "./client-adapter.ts";
 import type { FamilyAdapters } from "./family.ts";
 import { CoreContractUnavailable } from "./http.ts";
 import { IncompleteExchange } from "./incomplete-exchange.ts";
+import { ObservedConformanceFailure } from "./observed-conformance-failure.ts";
 
 /** The records a family case asserts: at least one, each taken from the inventory. */
 export type CaseRecords = readonly [RequirementRecord, ...RequirementRecord[]];
@@ -117,6 +118,20 @@ export async function runFamilyCase<Kind extends keyof FamilyAdapters>(
       .find((result) => result.outcome === "not-verified" && outcome.outcome === "not-applicable");
     return refused ?? { caseId, ...outcome };
   } catch (error) {
+    if (error instanceof ObservedConformanceFailure) {
+      const [observed] = error.evidence;
+      return {
+        caseId,
+        outcome: "fail",
+        detail: error.message,
+        evidence: [
+          {
+            source: observed?.request.url ?? "wire response",
+            observation: error.message,
+          },
+        ],
+      };
+    }
     return unjudged(caseId, error);
   }
 }
@@ -142,8 +157,22 @@ export async function runFamilyAssertions<Kind extends keyof FamilyAdapters>(
   try {
     outcome = await testCase.run(family);
   } catch (error) {
-    const unjudgedCase = unjudged(testCase.caseId, error);
-    return testCase.requirements.map((record) => ({ ...unjudgedCase, caseId: assertionId(testCase, record) }));
+    if (error instanceof ObservedConformanceFailure) {
+      const [observed] = error.evidence;
+      outcome = {
+        outcome: "fail",
+        detail: error.message,
+        evidence: [
+          {
+            source: observed?.request.url ?? "wire response",
+            observation: error.message,
+          },
+        ],
+      };
+    } else {
+      const unjudgedCase = unjudged(testCase.caseId, error);
+      return testCase.requirements.map((record) => ({ ...unjudgedCase, caseId: assertionId(testCase, record) }));
+    }
   }
   return testCase.requirements.map((record): AssertionResult => {
     const caseId = assertionId(testCase, record);
@@ -540,7 +569,9 @@ export async function runCase(conformanceCase: ConformanceCase, rawContext: Case
   } catch (error) {
     // A step that could not arrange the case's precondition is missing evidence,
     // not a verdict on the target.
-    if (error instanceof CoreContractUnavailable) {
+    if (error instanceof ObservedConformanceFailure) {
+      verdict = { outcome: "fail", detail: error.message, evidence: error.evidence };
+    } else if (error instanceof CoreContractUnavailable) {
       verdict = {
         outcome: "not-verified",
         detail: error.message,

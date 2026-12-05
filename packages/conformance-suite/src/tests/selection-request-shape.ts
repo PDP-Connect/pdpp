@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { SelectionOutcome } from "../harness/adapter.ts";
-import type { ConformanceCase } from "../harness/runner.ts";
+import { isNonDecision } from "../harness/http.ts";
+import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
 import { fail, pass, unverified } from "../harness/runner.ts";
 import type { SelectionFixture } from "../harness/selection-fixture.ts";
 import { SELECTION_FIXTURE as FIXTURE } from "../harness/selection-fixture.ts";
@@ -53,22 +54,78 @@ export function detail(streams: readonly unknown[], overrides: Readonly<Record<s
 }
 
 export function accepted(outcome: SelectionOutcome): boolean {
+  if (outcome.status !== 201 || outcome.errorCode !== undefined) {
+    return false;
+  }
+  let body: unknown = outcome.body;
+  if (typeof body === "string") {
+    try {
+      body = JSON.parse(body);
+    } catch {
+      return false;
+    }
+  }
+  const response = body && typeof body === "object" ? (body as Record<string, unknown>) : {};
+  return [response.request_uri, response.session_id].some((handle) => typeof handle === "string" && handle.length > 0);
+}
+
+/** Acceptance for later OAuth/owner decisions, whose result shape is not an RFC 9126 PAR response. */
+export function acceptedOutcome(outcome: SelectionOutcome): boolean {
   return outcome.status >= 200 && outcome.status < 400 && outcome.errorCode === undefined;
 }
 
 export function denied(outcome: SelectionOutcome, code: string): boolean {
+  return outcome.status === 400 && outcome.errorCode === code;
+}
+
+/** A decoded refusal in a later OAuth/owner decision. */
+export function deniedOutcome(outcome: SelectionOutcome, code: string): boolean {
   return outcome.status >= 200 && outcome.status < 500 && outcome.errorCode === code;
 }
 
 type Attempt = Awaited<ReturnType<SelectionFixture["submit"]>>;
 
 function atOwnerReview(attempt: Attempt): boolean {
-  return !!(attempt?.choose && accepted(attempt.outcome));
+  return !!(
+    attempt?.choose &&
+    (accepted(attempt.outcome) || (attempt.outcome.status === 200 && attempt.outcome.errorCode === undefined))
+  );
 }
 
 interface ShapeVariation {
   readonly label: string;
   readonly withChange: readonly unknown[];
+}
+
+async function validateControl(fixture: SelectionFixture, valid: readonly unknown[]): Promise<CaseVerdict | undefined> {
+  const staged = await fixture.submit(valid);
+  if (staged === null) {
+    return unverified("No target observation for the valid control.");
+  }
+  if (atOwnerReview(staged)) {
+    return undefined;
+  }
+  if (isNonDecision(staged.outcome.status)) {
+    return unverified(`The valid selection control returned HTTP ${staged.outcome.status}, which is not a decision.`);
+  }
+  return fail("The valid synthetic selection did not reach owner review.");
+}
+
+async function validateVariation(
+  fixture: SelectionFixture,
+  { label, withChange }: ShapeVariation
+): Promise<CaseVerdict | undefined> {
+  const rejected = await fixture.submit(withChange);
+  if (!rejected) {
+    return unverified(`No target observation for ${label}.`);
+  }
+  if (isNonDecision(rejected.outcome.status)) {
+    return unverified(`${label} returned HTTP ${rejected.outcome.status}, which is not a decision.`);
+  }
+  if (rejected.choose || !denied(rejected.outcome, "invalid_authorization_details")) {
+    return fail(`${label} did not receive invalid_authorization_details before owner review.`);
+  }
+  return undefined;
 }
 
 function requestShape(
@@ -94,22 +151,16 @@ function requestShape(
       }
       for (const valid of [validDetail, ...additionalControls]) {
         // biome-ignore lint/performance/noAwaitInLoops: Each control uses a separate transaction on the same fixture.
-        const staged = await fixture.submit(valid);
-        if (staged === null) {
-          return unverified("No target observation for the valid control.");
-        }
-        if (!atOwnerReview(staged)) {
-          return fail("The valid synthetic selection did not reach owner review.");
+        const verdict = await validateControl(fixture, valid);
+        if (verdict) {
+          return verdict;
         }
       }
       for (const { label, withChange } of variants) {
         // biome-ignore lint/performance/noAwaitInLoops: Each comparison starts a fresh transaction on the same fixture.
-        const rejected = await fixture.submit(withChange);
-        if (!rejected) {
-          return unverified(`No target observation for ${label}.`);
-        }
-        if (rejected.choose || !denied(rejected.outcome, "invalid_authorization_details")) {
-          return fail(`${label} did not receive invalid_authorization_details before owner review.`);
+        const verdict = await validateVariation(fixture, { label, withChange });
+        if (verdict) {
+          return verdict;
         }
       }
       return pass();
