@@ -19,24 +19,38 @@ export const LEGACY_TRAINING_REFUSAL: ConformanceCase = {
     const controlMarker = randomUUID();
     const legacyMarker = randomUUID();
     const received = new Set<string>();
-    const observation = await arrange("observeLegacyTraining", async () =>
-      client.observeLegacyTraining?.({
-        controlMarker,
-        legacyInput: {
-          marker: legacyMarker,
-          grant: { purpose_code: "https://pdpp.dev/purpose/ai_training", processing_permissions: [] },
-        },
-        receive: (marker) => {
-          received.add(marker);
-        },
-      })
-    );
+    let observation: Awaited<ReturnType<NonNullable<typeof client.observeLegacyTraining>>> | undefined;
+    let arrangementFailure: unknown;
+    try {
+      observation = await arrange("observeLegacyTraining", async () =>
+        client.observeLegacyTraining?.({
+          controlMarker,
+          legacyInput: {
+            marker: legacyMarker,
+            grant: { purpose_code: "https://pdpp.dev/purpose/ai_training", processing_permissions: [] },
+          },
+          receive: (marker) => {
+            received.add(marker);
+          },
+        })
+      );
+    } catch (error) {
+      arrangementFailure = error;
+    }
+    // The sink capture is independent of the bookkeeping: a received legacy marker is a contradiction
+    // whether or not the control or the observation window completed.
+    if (received.has(legacyMarker)) {
+      return fail("The legacy-purpose PDPP input reached the inert training sink.");
+    }
+    if (arrangementFailure) {
+      throw arrangementFailure;
+    }
     if (observation?.attemptedLegacyMarker !== legacyMarker) {
       return unverified("The legacy-purpose attempt or its observation window was incomplete.");
     }
     if (!received.has(controlMarker)) {
       return unverified("The independent control did not reach the inert training sink.");
     }
-    return received.has(legacyMarker) ? fail("The legacy-purpose PDPP input reached the inert training sink.") : pass();
+    return pass();
   },
 };
