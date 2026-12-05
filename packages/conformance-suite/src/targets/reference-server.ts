@@ -2120,7 +2120,7 @@ export class ReferenceServer {
         const direction = requestedOrder === "asc" ? 1 : -1;
         return [...records].sort((a, b) => {
           if (!isSync && sortField !== undefined) {
-            const order = compareRecordSortValues(a[sortField], b[sortField], direction);
+            const order = compareRecordSortValues(a[sortField], b[sortField], direction, "date-time");
             if (order !== 0) {
               return order;
             }

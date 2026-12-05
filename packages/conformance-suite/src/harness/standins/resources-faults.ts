@@ -285,7 +285,7 @@ export const FAULTS: Readonly<Record<ResourceFault, Fault>> = {
         (entry) => entry.stream === row.stream && entry.instance_id === row.instance_id && entry.id === row.id
       )?.data.created_at;
     };
-    const data = [...body.data].sort((a, b) => compareRecordSortValues(created(a), created(b), direction));
+    const data = [...body.data].sort((a, b) => compareRecordSortValues(created(a), created(b), direction, "date-time"));
     return withJson(reply, { ...body, data });
   },
 

@@ -432,7 +432,7 @@ export function createFixtureResources(
     );
     return [...visible, ...tombstones].sort(
       (a, b) =>
-        (sort ? compareRecordSortValues(a.row.data[sort], b.row.data[sort], direction) : 0) ||
+        (sort ? compareRecordSortValues(a.row.data[sort], b.row.data[sort], direction, "date-time") : 0) ||
         direction * keyOrder(a.row, b.row)
     );
   }
