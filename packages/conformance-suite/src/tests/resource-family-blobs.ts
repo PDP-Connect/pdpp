@@ -101,7 +101,6 @@ const blobReadable = defineCase("blob-served-only-through-a-readable-reference",
       `After the referencing record was removed the blob got ${gone.status}.`
     );
   }).then((outcome) =>
-    // Without the stored bytes, a 200 shows only that something was served; a failure seen above still stands.
     witnessMissing && outcome.outcome === "pass"
       ? {
           outcome: "not-verified" as const,
@@ -138,11 +137,8 @@ const selfExport = defineCase("owner-reads-records-without-a-grant", ["RS-13"], 
 });
 
 /**
- * Member names that carry the introspection subject (Core 2591: it never reaches a client). Core names the
- * member `subject_id`; a store that renames it still discloses it. Names are compared without case or
- * separators, at any depth.
- */
-const SUBJECT_MEMBERS: ReadonlySet<string> = new Set([
+/** Subject identity is private across every client response, including refused and undecodable surfaces. */
+const SUBJECT_MEMBERS = new Set([
   "subjectid",
   "subject",
   "subjectidentifier",
@@ -151,17 +147,20 @@ const SUBJECT_MEMBERS: ReadonlySet<string> = new Set([
   "owner",
   "ownersubject",
 ]);
-
-const memberKey = (name: string) => name.toLowerCase().replace(NON_ALPHANUMERIC, "");
 const NON_ALPHANUMERIC = /[^a-z0-9]/gu;
+const memberKey = (name: string) => name.toLowerCase().replace(NON_ALPHANUMERIC, "");
 
-function disclosesSubject(value: unknown): boolean {
+function disclosesSubject(value: unknown, inPayload = false): boolean {
   if (Array.isArray(value)) {
-    return value.some(disclosesSubject);
+    return value.some((entry) => disclosesSubject(entry, inPayload));
   }
-  return typeof value === "object" && value !== null
-    ? Object.entries(value).some(([name, member]) => SUBJECT_MEMBERS.has(memberKey(name)) || disclosesSubject(member))
-    : false;
+  if (value === null || typeof value !== "object") {
+    return false;
+  }
+  return Object.entries(value).some(([name, member]) => {
+    const payload = inPayload || name === "data" || name === "schema";
+    return (!payload && SUBJECT_MEMBERS.has(memberKey(name))) || disclosesSubject(member, payload);
+  });
 }
 
 const subjectPrivate = defineCase("subject-id-never-reaches-a-client", ["RS-12b"], (family) => {
@@ -178,11 +177,6 @@ const subjectPrivate = defineCase("subject-id-never-reaches-a-client", ["RS-12b"
         `The ${label} (${response.status}) disclosed a subject identifier.`
       );
     const streams = await seen.get(family, "/streams", { token });
-    seen.expect(
-      streams.status === 200,
-      "The stream listing was served.",
-      `The response to /streams returned ${streams.status}.`
-    );
     clean("stream listing", streams);
     const list = await seen.get(family, `/streams/${names.primary}/records`, { token, query: { limit: "100" } });
     clean("record list", list);
@@ -193,22 +187,19 @@ const subjectPrivate = defineCase("subject-id-never-reaches-a-client", ["RS-12b"
       query: instanceQuery(family, instances.first),
     });
     clean("record detail", detail);
-    // A refusal is a response a client receives too: an identifier in its body is a disclosure.
     const absent = await seen.get(family, `/streams/${names.primary}/records/${records.absent}`, {
       token,
       query: instanceQuery(family, instances.first),
     });
     clean("not-found error", absent);
-    // Privacy is judged only on surfaces the store served and the suite decoded: a refusal, an empty body or an
-    // envelope for another record or stream shows nothing to disclose, so none of them is a clean observation.
-    if (list.status !== 200 || !dataOf(list).some((row) => row.id === records.shared)) {
-      throw new MissingFamilyInput(
-        `A successful record list of ${names.primary} that holds ${records.shared} (the list returned ${list.status})`
-      );
-    }
     if (streams.status !== 200 || !dataOf(streams).some((row) => row.name === names.primary)) {
       throw new MissingFamilyInput(
         `A decoded stream listing that names ${names.primary} (the listing returned ${streams.status})`
+      );
+    }
+    if (list.status !== 200 || !dataOf(list).some((row) => row.id === records.shared)) {
+      throw new MissingFamilyInput(
+        `A successful record list of ${names.primary} that holds ${records.shared} (the list returned ${list.status})`
       );
     }
     if (metadata.status !== 200 || object(metadata.json).name !== names.primary) {

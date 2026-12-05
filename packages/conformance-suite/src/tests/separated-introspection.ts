@@ -512,6 +512,9 @@ export const SEPARATED_INTROSPECTION_CASES = [
           "The independent fixture did not distinguish the stated source, instance and pairwise scopes."
         );
       }
+      if (![client, repeatedClient, otherClient, otherSource].every(issuanceMatches)) {
+        return fail("At least one consent or introspection capture changed its independent grant or instance binding.");
+      }
       if (coreGrant(client.tokenResult.body)?.grant_id === coreGrant(repeatedClient.tokenResult.body)?.grant_id) {
         return unverified("The repeated-consent capture did not contain a distinct issued grant.");
       }

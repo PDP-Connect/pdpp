@@ -343,25 +343,42 @@ const caseNamed = (caseId: string) => {
   return found;
 };
 
-it("4.7-9 needs a recognized-type unbound vector before it certifies a reader that ignores unknown types", async () => {
+it("4.7-9 requires a recognized-type unbound vector, while an observed unknown-type failure still wins", async () => {
   const c = caseNamed("4.7-9/unverifiable-binding-supplies-no-provenance");
   const client = await createPdppClientUnderTest();
   const context = { ...makeContext(new ReferenceTargetAdapter(), []), client };
   try {
     const run = (defect: string | undefined, omitUnbound: boolean) =>
       runCase(c, { ...context, client: { ...client, openRecordReader: openReader(defect, omitUnbound) } });
+    const control = await run(undefined, false);
+    assert.equal(control.outcome, "pass", control.detail ?? "");
     const without = await run(undefined, true);
     assert.equal(without.outcome, "not-verified", without.detail ?? "");
     assert.ok((without.detail ?? "").includes("recognized-type"), without.detail ?? "");
-    assert.equal((await run(undefined, false)).outcome, "pass");
-    // An inference the unknown-type item already shows is still a failure without the vector.
-    assert.equal((await run("infer-provenance-from-unverified", true)).outcome, "fail");
+    // An inference already seen on the unknown-type vector stays a failure without the recognized-type vector.
+    const observed = await run("infer-provenance-from-unverified", true);
+    assert.equal(observed.outcome, "fail", observed.detail ?? "");
   } finally {
     await client.fixture.close();
   }
 });
 
-/** A reader whose reads from the `after`-th on deliver no record to its caller, though the request succeeded. */
+it("4.7-10 keeps an observed failure on the unknown-type control when no recognized-type vector exists", async () => {
+  const c = caseNamed("4.7-10/delivered-evidence-is-not-verification");
+  const client = await createPdppClientUnderTest();
+  const context = { ...makeContext(new ReferenceTargetAdapter(), []), client };
+  try {
+    const result = await runCase(c, {
+      ...context,
+      client: { ...client, openRecordReader: openReader("trust-verified-member", true) },
+    });
+    assert.equal(result.outcome, "fail", result.detail ?? "");
+  } finally {
+    await client.fixture.close();
+  }
+});
+
+/** A reader whose later variant reads succeed but deliver no record to its caller. */
 function withholdingFrom(after: number, omitUnbound = false): OpenRecordReader {
   return async (options) => {
     const reader = await openReader(undefined, omitUnbound)(options);

@@ -85,13 +85,10 @@ export const CLIENT_VIEW_CASES: readonly ConformanceCase[] = [
         }
         if (sent.length === 0) {
           if (!plainSent) {
-            // Nothing yet shows the application selects by view. Keep going: a later identifier can still
-            // be observed rewritten, and an observed rewrite decides the case.
+            // Keep going until an ordinary view proves the app can select by view; a later rewrite still decides this case.
             unresolved ??= `No captured authorization request carried the selected view ${JSON.stringify(view)}. Whether the application cannot select by view, refused this identifier or dropped it is not a decision about how it treats the identifier.`;
             continue;
           }
-          // The plain identifier already showed the application selects by view, so a later identifier that
-          // never reached the wire was refused or dropped because of what it looks like.
           return fail(
             `The application sent view ${JSON.stringify(VIEW_IDENTIFIERS[0])} but dropped or refused the selected view ${JSON.stringify(view)}. Core Section 5: implementations MUST treat unrecognized view URIs as opaque identifiers, so a client sends a URI-like identifier as it sends any other.`
           );

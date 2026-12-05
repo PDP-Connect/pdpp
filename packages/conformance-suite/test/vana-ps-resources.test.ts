@@ -48,6 +48,7 @@ function fakeServer() {
   const store = new Map<string, Record<string, unknown>>();
   const sessions: { streams: Record<string, unknown>[] }[] = [];
   let refuse = (_streams: readonly Record<string, unknown>[]): boolean => false;
+  let reviewDrift: Record<string, unknown> = {};
   const http = ((input: Parameters<typeof fetch>[0], init?: RequestInit) => {
     const request = new Request(input, init);
     return request.text().then((body) => {
@@ -67,7 +68,14 @@ function fakeServer() {
         return Response.json({ session_id: `s${sessions.length}` }, { status: 201 });
       }
       if (path.endsWith("/review")) {
-        return Response.json({ review: { review_digest: "digest", data: { streams: [{ instance_ids: [HANDLE] }] } } });
+        const session = sessions[Number(path.split("/").at(-2)?.slice(1)) - 1];
+        const streams = (session?.streams ?? []).map((stream) => ({
+          name: stream.name,
+          fields: stream.fields,
+          instance_ids: stream.instance_ids ?? [HANDLE],
+          ...reviewDrift,
+        }));
+        return Response.json({ review: { review_digest: "digest", data: { streams } } });
       }
       if (path.endsWith("/approve")) {
         return Response.json({ redirect_uri: "https://app.example.com/callback?code=the-code", grant_id: "g1" });
@@ -109,6 +117,9 @@ function fakeServer() {
     store,
     refuseWhen: (rule: typeof refuse) => {
       refuse = rule;
+    },
+    reviewShows: (drift: Record<string, unknown>) => {
+      reviewDrift = drift;
     },
   };
 }
@@ -295,4 +306,69 @@ test("every resource case without a prepared family reads Not verified, none pas
   const resourceCases = report.required.filter(({ caseId }) => caseId.startsWith("RS-"));
   assert.ok(resourceCases.length > 0);
   assert.ok(resourceCases.every(({ outcome }) => outcome === "not-verified"));
+});
+
+test("a reseed removes every record an earlier case wrote that the fixture does not hold", async () => {
+  const { family, server } = await seeded();
+  const { cast } = family.fixture;
+  const write = family.controls?.write;
+  assert.ok(write);
+  await write({
+    kind: "upsert",
+    stream: cast.streams.primary,
+    instanceId: HANDLE,
+    id: "stray-record",
+    data: { title: "Stray", created_at: "2026-04-01T00:00:00Z" },
+  });
+  assert.ok(server.store.has(`notes/${HANDLE}/stray-record`));
+  await family.grant([{ name: cast.streams.primary, fields: ["id"], instanceIds: [HANDLE] }]);
+  assert.equal(server.store.has(`notes/${HANDLE}/stray-record`), false);
+});
+
+test("a grant whose review shows a broader selection than the one requested is a missing input", async () => {
+  const { family, server } = await seeded();
+  const { cast } = family.fixture;
+  server.reviewShows({ fields: ["id", "title", "body"] });
+  await assert.rejects(
+    family.grant([{ name: cast.streams.primary, fields: ["id"], instanceIds: [HANDLE] }]),
+    MissingFamilyInput
+  );
+  server.reviewShows({ instance_ids: [HANDLE, `${HANDLE}-other`] });
+  await assert.rejects(
+    family.grant([{ name: cast.streams.primary, fields: ["id"], instanceIds: [HANDLE] }]),
+    MissingFamilyInput
+  );
+  server.reviewShows({ name: "other_stream" });
+  await assert.rejects(
+    family.grant([{ name: cast.streams.primary, fields: ["id"], instanceIds: [HANDLE] }]),
+    MissingFamilyInput
+  );
+});
+
+test("a grant whose review names no streams cannot be checked and is a missing input", async () => {
+  const { family, server } = await seeded();
+  const { cast } = family.fixture;
+  server.reviewShows({ fields: undefined });
+  await assert.rejects(
+    family.grant([{ name: cast.streams.primary, fields: ["id"], instanceIds: [HANDLE] }]),
+    MissingFamilyInput
+  );
+});
+
+test("a patch whose current record could not be read is a missing input, not a patch over nothing", async () => {
+  const { family, server } = await seeded();
+  const { cast } = family.fixture;
+  const write = family.controls?.write;
+  assert.ok(write);
+  server.store.delete(`notes/${HANDLE}/${cast.records.shared}`);
+  await assert.rejects(
+    write({
+      kind: "patch",
+      stream: cast.streams.primary,
+      instanceId: HANDLE,
+      id: cast.records.shared,
+      data: { title: "x" },
+    }),
+    MissingFamilyInput
+  );
 });

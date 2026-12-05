@@ -327,8 +327,7 @@ export const AUTHORIZATION_REVIEW_PRIVACY_CASES: readonly ConformanceCase[] = [
         );
       }
       const { authenticatedControl, eligible, ineligible, withHint } = captures;
-      // A credential in a response to a request with no owner session contradicts the requirement
-      // whatever the authenticated control showed, so it is judged before the control.
+      // A credential response contradicts the requirement on its own; judge it before the authenticated control.
       if ([eligible, ineligible, withHint].some((capture) => clientOutcome(capture).credential !== undefined)) {
         return fail("A noninteractive request without an owner session returned an authorization credential.");
       }

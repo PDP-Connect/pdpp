@@ -55,7 +55,7 @@ function policyFault(fixture: ProvenancePolicyFixture, pinned: string | undefine
   if (known.accessToken === unknown.accessToken) {
     return "The sibling grants share one token.";
   }
-  // A read of another instance is refused or missing for that reason, whatever the grant's kind says.
+  // Another instance can explain a refusal without the source kind being relevant.
   return known.instanceId === unknown.instanceId
     ? undefined
     : "The sibling grants name different instances, so a refusal of one need not come from its kind.";
@@ -93,11 +93,10 @@ export const PROVENANCE_POLICY_CASES: readonly ConformanceCase[] = [
       }
       const known = await readAs(context, fixture, fixture.siblings.known);
       const knownPath = `${KNOWN_PREFIX}${fixture.knownPath}`;
-      const evidence = [known.response.evidence];
-      // The unrecognized sibling is read whether or not the control held: a read the RS routed down the
-      // known-only path is a violation that a missing control cannot excuse.
+      const knownEvidence = [known.response.evidence];
+      // Judge the unrecognized sibling even when the positive control is missing.
       const unknown = await readAs(context, fixture, fixture.siblings.unknown);
-      evidence.push(unknown.response.evidence);
+      const evidence = [...knownEvidence, unknown.response.evidence];
       const { routing } = unknown;
       if (routing?.startsWith(KNOWN_PREFIX)) {
         return fail(
@@ -123,8 +122,7 @@ export const PROVENANCE_POLICY_CASES: readonly ConformanceCase[] = [
           evidence
         );
       }
-      // A 401 means the token was not accepted (expired, revoked, unknown) and a 404 that nothing was found;
-      // neither shows that a live grant was refused for its kind. Only a structured authorization refusal does.
+      // Only a structured 403 proves a live grant was refused for its authorization class.
       if (
         routing === "refused" &&
         !(unknown.response.status === 403 && typeof errorBody(unknown.response)?.code === "string")

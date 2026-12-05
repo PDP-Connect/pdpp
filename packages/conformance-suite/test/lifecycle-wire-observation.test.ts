@@ -202,7 +202,7 @@ const recoveryRows: Row[] = [
   {
     id: "recovered-ok",
     credentialId: "pub-recovery",
-    claims: { method: "POST", operation: "query", url: ENDPOINT },
+    claims: { method: "POST", operation: "query", url: ENDPOINT, form: form({ grantIds: ["grant-1"] }) },
     status: 200,
     at: T + 90_000,
   },

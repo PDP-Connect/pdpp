@@ -47,6 +47,8 @@ interface Options {
   /** What the RS answers when it refuses the unrecognized kind. Defaults to a structured 403. */
   readonly refusal?: { readonly status: number; readonly body: unknown };
   readonly unknownData?: unknown;
+  /** Makes the unrecognized sibling answer with this status and structured error. */
+  readonly unknownRefusal?: { readonly status: number; readonly code: string };
   readonly unknownStatus?: number;
 }
 
@@ -75,6 +77,9 @@ async function run(treatment: Treatment, options: Options = {}) {
       label = { "as-known": "known:resource-binding", "as-unknown": "unknown-class", refuse: "refused" }[treatment];
     }
     routed.set(token, label);
+    if (unknown && options.unknownRefusal !== undefined) {
+      return reply(options.unknownRefusal.status, { error: { code: options.unknownRefusal.code } });
+    }
     if (unknown && options.unknownStatus !== undefined) {
       return reply(options.unknownStatus, { error: { code: "unavailable" } });
     }
@@ -260,6 +265,11 @@ describe("6.7-3 the sibling grants must differ only in source.kind", () => {
       // biome-ignore lint/performance/noAwaitInLoops: each refusal needs a fresh loopback RS.
       await skipped("refuse", { refusal }, "did not establish an authorization refusal");
     }
-    assert.equal((await run("refuse")).outcome, "pass");
+    const invalidToken = await run("refuse", { unknownRefusal: { status: 401, code: "invalid_token" } });
+    assert.equal(invalidToken.outcome, "not-verified", invalidToken.detail ?? "");
+    assert.equal(
+      (await run("refuse", { unknownRefusal: { status: 403, code: "insufficient_scope" } })).outcome,
+      "pass"
+    );
   });
 });

@@ -10,10 +10,10 @@ import { assertionId, makeContext, runCases, runFamilyAssertions, unverified } f
 import { assessPlan, buildAssessmentPlan } from "./report/plan.ts";
 import type { AssertionResult, AssessmentReport, ConformanceReport } from "./report/result.ts";
 import { assertCaseScope, buildReport, validateTargetRoles } from "./report/result.ts";
-import { byCode } from "./report/subject.ts";
 import type { ReviewEvidenceInput } from "./report/review-evidence.ts";
 import { readTargetReviewIdentity } from "./report/review-evidence.ts";
 import { digest } from "./report/shareable.ts";
+import { byCode } from "./report/subject.ts";
 import { DEFAULT_SPEC_VERSION } from "./requirements/matrix.ts";
 import { readSuiteRevision } from "./suite-revision.ts";
 import { AUTHORIZATION_REVIEW_PRIVACY_CASES } from "./tests/authorization-review-privacy.ts";
@@ -167,18 +167,20 @@ export function coveredRequirementIds(cases: readonly ConformanceCase[] = ALL_CA
   return [...new Set(cases.flatMap((c) => c.requirementId ?? []))].sort((a, b) => a.localeCompare(b));
 }
 
-/** The same pins, whatever the order of their artifact digests. */
-function pinsKey(pins: { readonly artifactSha256: readonly string[] } | undefined) {
+/** Pins are equal regardless of artifact digest order. */
+function pinKey(pins: { readonly artifactSha256: readonly string[] } | undefined): string {
   return JSON.stringify(pins && { ...pins, artifactSha256: [...pins.artifactSha256].sort(byCode) });
 }
 
-/** Whether a factory target is the target the report names: same subject, production release and role scope. */
-function namesSameScope(target: TargetAdapter, scope: ConformanceReport["target"]) {
-  const roles = (list: readonly string[]) => JSON.stringify([...new Set(list)].sort(byCode));
+/** Whether a fresh target names the report's subject, release and validated role scope. */
+function servesReportedTarget(target: TargetAdapter, scope: ConformanceReport["target"]): boolean {
+  const roles = validateTargetRoles(target.roles).toSorted(byCode);
+  const named = validateTargetRoles(scope.roles).toSorted(byCode);
   return (
-    pinsKey(target.subject) === pinsKey(scope.subject) &&
-    pinsKey(target.production) === pinsKey(scope.production) &&
-    roles(target.roles) === roles(scope.roles)
+    roles.length === named.length &&
+    roles.every((role, index) => role === named[index]) &&
+    pinKey(target.subject) === pinKey(scope.subject) &&
+    pinKey(target.production) === pinKey(scope.production)
   );
 }
 
@@ -223,9 +225,9 @@ function isolateAccessorCases(
             !client ||
             fixtures.has(client.fixture) ||
             !target.roles.includes("client") ||
+            !servesReportedTarget(target, scope) ||
             target.targetId !== scope.id ||
             target.targetVersion !== scope.version ||
-            !namesSameScope(target, scope) ||
             identity?.deploymentSha256 !== scope.reviewIdentity?.deploymentSha256 ||
             identity?.adapterFixtureSha256 !== scope.reviewIdentity?.adapterFixtureSha256
           ) {

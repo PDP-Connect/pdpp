@@ -63,7 +63,7 @@ async function control(context: CaseContext, semantics: "append_only" | "mutable
 }
 
 /** An observed conflict or replacement is a failure whether or not the controls showed their behavior. */
-function observedInterpretation(probe: Probe, evidence: readonly Evidence[]): CaseVerdict | undefined {
+function knownBehavior(probe: Probe, evidence: readonly Evidence[]): CaseVerdict | undefined {
   if (probe.rewrite === "conflict") {
     return fail("A differing rewrite on the unrecognized stream reported the append-only conflict outcome.", evidence);
   }
@@ -78,6 +78,7 @@ function observedInterpretation(probe: Probe, evidence: readonly Evidence[]): Ca
 
 function judgeRefusal(probe: Probe, evidence: readonly Evidence[]): CaseVerdict {
   const { insert, rewrite, stored } = probe;
+  // A rewrite refusal counts only for a record the producer path itself accepted; otherwise the path is unproven.
   if (
     (insert === "rejected" && stored === "absent") ||
     (insert === "accepted" && rewrite === "rejected" && stored === "original")
@@ -125,16 +126,16 @@ export const UNRECOGNIZED_SEMANTICS_CASES: readonly ConformanceCase[] = [
       }
       const appendOnly = await control(context, "append_only");
       const mutable = await control(context, "mutable_state");
-      // The owner must be able to read the stream, empty, before a write on it means anything.
+      // The stream must be owner-readable and empty before this fixture write can isolate its semantics.
       const opening = terminal(await ownerReads(context, unrecognized).sync("beginning"));
       if (opening?.records.length !== 0) {
         return unverified("The unrecognized stream is not owner-readable and empty, so a probe on it proves nothing.");
       }
       const probe = await rewriteProbe(context, unrecognized, "unrecognized-semantics");
       const evidence = [appendOnly?.evidence, mutable?.evidence, probe.evidence].filter(
-        (item): item is Evidence => item !== undefined
+        (entry): entry is Evidence => entry !== undefined
       );
-      const observed = observedInterpretation(probe, evidence);
+      const observed = knownBehavior(probe, evidence);
       if (observed) {
         return observed;
       }

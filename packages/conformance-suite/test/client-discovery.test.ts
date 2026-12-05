@@ -440,3 +440,51 @@ it("a reader that never fetches resource metadata cannot pass by reading the def
     await client.fixture.close();
   }
 });
+
+it("CL-28 keeps a wrong-issuer finding on the second grant when the first grant's operation cannot be observed", async (t) => {
+  const testCase = CLIENT_DISCOVERY_CASES.find((candidate) => candidate.caseId.startsWith("CL-28/refresh"));
+  assert.ok(testCase);
+  const client = await createPdppClientUnderTest();
+  t.after(() => client.fixture.close());
+  const context = { ...makeContext(new ReferenceTargetAdapter(), []), client };
+  const run = (misroute: boolean) =>
+    runCase(testCase, {
+      ...context,
+      client: {
+        ...client,
+        async openIssuerBoundClient() {
+          const app = await openIssuerApp()();
+          const issuers: string[] = [];
+          let refreshes = 0;
+          return {
+            ...app,
+            async acquire(issuerUrl: string) {
+              issuers.push(issuerUrl);
+              return await app.acquire(issuerUrl);
+            },
+            async refresh(handle: string) {
+              refreshes += 1;
+              if (refreshes === 1) {
+                // The first grant's refresh never reaches any issuer: unobservable.
+                return { ok: false, status: 0 };
+              }
+              if (!misroute) {
+                return (await app.refresh?.(handle)) ?? { ok: false, status: 0 };
+              }
+              // The second grant (issuer b) is refreshed at issuer a.
+              const response = await fetch(`${issuers[0]}/token`, {
+                method: "POST",
+                body: new URLSearchParams({ grant_type: "refresh_token", refresh_token: "x" }),
+              });
+              await response.body?.cancel();
+              return { ok: response.ok, status: response.status };
+            },
+          };
+        },
+      },
+    });
+  const wrong = await run(true);
+  assert.equal(wrong.outcome, "fail", wrong.detail ?? "");
+  const missing = await run(false);
+  assert.equal(missing.outcome, "not-verified", missing.detail ?? "");
+});

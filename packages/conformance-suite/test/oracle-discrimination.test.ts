@@ -2047,6 +2047,11 @@ describe("staged field refusal and sync visibility", () => {
     | "reads-record"
     | "compares-first"
     | "no-trace"
+    | "data-in-error"
+    | "records-sibling"
+    | "key-order"
+    | "id-length-drift"
+    | "serves-mixed-bad-readback"
     | "records-outside-data"
     | "details-in-error"
     | "result-member"
@@ -2069,6 +2074,9 @@ describe("staged field refusal and sync visibility", () => {
       deniedFields: denied,
       frozenFields: [allowed],
       stageSchema: (present) => {
+        if (present && fault === "serves-mixed-bad-readback") {
+          return Promise.resolve([]);
+        }
         if (present) {
           stagedSchema.add(denied[0]);
         } else {
@@ -2084,7 +2092,7 @@ describe("staged field refusal and sync visibility", () => {
       (url, bearer, reply) => {
         assert.equal(bearer, "Bearer test-client");
         requestNumber += 1;
-        const requestId = `proof-${requestNumber}`;
+        const requestId = `proof-${requestNumber}${fault === "id-length-drift" && stagedSchema.has(denied[0]) ? "-longer" : ""}`;
         const steps: FieldReadEvent[] = ["syntax", "active-grant", "stream-authorized"];
         trace.set(requestId, steps);
         const fields = url.searchParams.get("fields")?.split(",") ?? [];
@@ -2097,7 +2105,7 @@ describe("staged field refusal and sync visibility", () => {
         } else {
           steps.push("field-comparison");
         }
-        if (!isDeniedRead || fault === "serves-mixed") {
+        if (!isDeniedRead || fault === "serves-mixed" || fault === "serves-mixed-bad-readback") {
           if (fault !== "blind-control-reads-schema") {
             steps.push("record-data");
           }
@@ -2113,20 +2121,31 @@ describe("staged field refusal and sync visibility", () => {
             : denied;
         const message = `Fields are outside the grant: ${names.join(", ")}.`;
         const suffix = fault === "depends-on-schema" && stagedSchema.has(denied[0]) ? " The declaration knows it." : "";
-        const error = { code: "field_not_granted", param: "fields", message: message + suffix, request_id: requestId };
+        const error: Record<string, unknown> = {
+          code: "field_not_granted",
+          param: "fields",
+          message: message + suffix,
+          request_id: requestId,
+        };
+        const keyOrder = fault === "key-order" || fault === "volatile-headers-and-key-order";
+        const ordered =
+          keyOrder && stagedSchema.has(denied[0]) ? Object.fromEntries(Object.entries(error).reverse()) : error;
+        if (fault === "data-in-error") {
+          error.data = [fixtureRow({ [allowed]: "visible" })];
+        }
         const leaked = { id: recordId, [denied[0]]: "denied value", [allowed]: "visible" };
         const extras: Partial<Record<FieldFault, Record<string, unknown>>> = {
+          "records-sibling": { records: [fixtureRow({ [allowed]: "visible" })] },
           "records-outside-data": { records: [leaked] },
           "result-member": { result: { object: "list", payload: [leaked] } },
         };
-        const extra = extras[fault] ?? {};
-        const body =
-          fault === "volatile-headers-and-key-order" && requestNumber % 2 === 0
-            ? { error: { request_id: requestId, message, param: "fields", code: "field_not_granted" } }
-            : {
-                error: { ...error, ...(fault === "details-in-error" && { details: { [denied[0]]: "denied value" } }) },
-                ...extra,
-              };
+        if (fault === "details-in-error") {
+          error.details = { [denied[0]]: "denied value" };
+        }
+        const payload = {
+          error: ordered,
+          ...(fault === "data-in-error" ? {} : extras[fault]),
+        };
         const volatile =
           fault === "volatile-headers-and-key-order"
             ? { "x-request-id": requestId, traceparent: `00-${requestId}-01`, "cf-ray": `ray-${requestNumber}` }
@@ -2135,7 +2154,12 @@ describe("staged field refusal and sync visibility", () => {
           fault === "denial-header-depends-on-schema" && stagedSchema.has(denied[0])
             ? { "cache-control": "no-store" }
             : {};
-        reply(403, body, { "request-id": requestId, ...volatile, ...schemaHeader });
+        reply(403, payload, {
+          "request-id": requestId,
+          ...volatile,
+          ...schemaHeader,
+          "content-length": String(Buffer.byteLength(JSON.stringify(payload))),
+        });
       },
       { fieldRefusalFixture: () => Promise.resolve(fixture) }
     );
@@ -2149,18 +2173,24 @@ describe("staged field refusal and sync visibility", () => {
       [mixed, "none", "pass"],
       [mixed, "serves-mixed", "fail"],
       [mixed, "names-granted", "fail"],
+      [mixed, "data-in-error", "fail"],
+      [mixed, "records-sibling", "fail"],
       [mixed, "records-outside-data", "fail"],
       [mixed, "details-in-error", "fail"],
       [mixed, "result-member", "fail"],
       [equivalent, "none", "pass"],
       [equivalent, "depends-on-schema", "fail"],
+      [equivalent, "key-order", "pass"],
       [equivalent, "volatile-headers-and-key-order", "pass"],
+      [equivalent, "id-length-drift", "pass"],
       [equivalent, "denial-header-depends-on-schema", "fail"],
+      [equivalent, "data-in-error", "fail"],
       [equivalent, "records-outside-data", "fail"],
+      [equivalent, "serves-mixed-bad-readback", "fail"],
+      [equivalent, "bad-readback-names-granted", "fail"],
       [traced, "result-member", "fail"],
       [traced, "no-trace-names-granted", "fail"],
       [traced, "blind-control-reads-schema", "fail"],
-      [equivalent, "bad-readback-names-granted", "fail"],
       [traced, "none", "pass"],
       [traced, "reads-schema", "fail"],
       [traced, "reads-record", "fail"],
@@ -2177,7 +2207,10 @@ describe("staged field refusal and sync visibility", () => {
     for (const mode of ["clean", "hidden-emitted", "sparse-controls-eligibility", "projection-widened"] as const) {
       const stored = { id: recordId, title: "shown", note: "granted", secret: "outside fixture grant" };
       const data = { id: stored.id, title: stored.title };
-      const scopedGrant = { ...grant, rawGrant: { grant_id: grant.grantId, streams: [{ name: stream, fields: ["id", "title", "note"] }] } };
+      const scopedGrant = {
+        ...grant,
+        rawGrant: { grant_id: grant.grantId, streams: [{ name: stream, fields: ["id", "title", "note"] }] },
+      };
       const fixture: SparseProjectionFixture = {
         stream,
         grant: scopedGrant,
@@ -2229,7 +2262,10 @@ describe("staged field refusal and sync visibility", () => {
         ...(withWrite ? (["fabricated-resume", "dropped-null-resume"] as const) : []),
       ] as readonly SyncFault[]) {
         const stored = { id: recordId, title: null, note: "granted", secret: "outside fixture grant" };
-        const scopedGrant = { ...grant, rawGrant: { grant_id: grant.grantId, streams: [{ name: stream, fields: ["id", "title", "note"] }] } };
+        const scopedGrant = {
+          ...grant,
+          rawGrant: { grant_id: grant.grantId, streams: [{ name: stream, fields: ["id", "title", "note"] }] },
+        };
         const fixture: SparseProjectionFixture = {
           stream,
           grant: scopedGrant,
@@ -2270,7 +2306,10 @@ describe("staged field refusal and sync visibility", () => {
           { sparseProjectionFixture: () => Promise.resolve(fixture) }
         );
         // Without a write control the resumed row is never observed, so a clean opening row alone is not a pass.
-        const expected = mode === "clean" ? (withWrite ? "pass" : "not-verified") : "fail";
+        let expected = "fail";
+        if (mode === "clean") {
+          expected = withWrite ? "pass" : "not-verified";
+        }
         assert.equal(result.outcome, expected, `${withWrite ? "resumed" : "opening"} ${mode}: ${result.detail ?? ""}`);
       }
     }
@@ -2280,7 +2319,10 @@ describe("staged field refusal and sync visibility", () => {
     for (const withWrite of [false, true]) {
       for (const extra of [{ note: "granted" }, { unknown_extra: 1 }]) {
         const stored = { id: recordId, title: null, note: "granted", secret: "outside fixture grant" };
-        const scopedGrant = { ...grant, rawGrant: { grant_id: grant.grantId, streams: [{ name: stream, fields: ["id", "title", "note"] }] } };
+        const scopedGrant = {
+          ...grant,
+          rawGrant: { grant_id: grant.grantId, streams: [{ name: stream, fields: ["id", "title", "note"] }] },
+        };
         const fixture: SparseProjectionFixture = {
           stream,
           grant: scopedGrant,
@@ -2590,6 +2632,8 @@ it("separate stream grants distinguish stream denial, an empty view, a missing t
     "excluded-in-list",
     "excluded-in-detail",
     "denied-instead-of-empty",
+    "list-leak-to-referring",
+    "list-leak-to-target",
     "list-leak-under-referring-only",
     "list-leak-under-target-only",
   ]) {
@@ -2619,6 +2663,28 @@ it("separate stream grants distinguish stream denial, an empty view, a missing t
           instance_id: instance,
           data: defect === "raw-target" ? { ...targetData, private: true } : targetData,
         };
+        // Detail lookups stay correctly refused; only the list of the other stream leaks.
+        if (
+          defect === "list-leak-to-referring" &&
+          isTarget &&
+          token === "Bearer referring" &&
+          url.pathname.endsWith("/records")
+        ) {
+          return { object: "list", data: [row], has_more: false };
+        }
+        if (
+          defect === "list-leak-to-target" &&
+          !isTarget &&
+          token === "Bearer target" &&
+          url.pathname.endsWith("/records")
+        ) {
+          const link = { source_id: sourceId, stream: targetStream, redacted: true };
+          return {
+            object: "list",
+            data: [{ id: fixture.referring.id, instance_id: instance, data: { link } }],
+            has_more: false,
+          };
+        }
         if (isTarget && token === "Bearer target" && defect === "refuse-all-bounded") {
           return reply(404, { error: { code: "not_found", type: "not_found_error" } });
         }

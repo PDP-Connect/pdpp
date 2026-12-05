@@ -12,6 +12,9 @@ const RECOVERY = "https://pdpp.dev/grant-lifecycle";
 const OWNER = "recovery-fixture-owner";
 const CLIENT = "recovery-fixture-client";
 
+/** No status at all or a service failure: the server decided nothing about the request. */
+const undecided = (status: number) => status === 0 || status >= 500;
+
 const detail = (ids: readonly string[]) => ({ type: RECOVERY, grant_ids: ids });
 const sorted = (ids: readonly string[]) => ids.toSorted((a, b) => a.localeCompare(b, "en"));
 
@@ -61,12 +64,17 @@ const requestShapes = lifecycleCase(
     const [live, ended] = pair;
     const control = await probe.stage(live.clientId, OWNER, [detail([live.grantId, ended.grantId])]);
     if (!(control.approve && control.review)) {
-      return fail("Recovery did not accept the active and ended grants of the same authenticated owner and client.");
+      return undecided(control.status)
+        ? unverified("The valid recovery request got no decision, so it cannot show what recovery refuses.")
+        : fail("Recovery did not accept the active and ended grants of the same authenticated owner and client.");
     }
+    // An observed leak fails the case; a request that got no decision is only left unverified at the end.
+    let noDecision = false;
     const signedOut = await probe.stage(live.clientId, null, [detail([ended.grantId])]);
     if (signedOut.review || signedOut.approve) {
       return fail("The recovery request reached owner review without an authenticated owner.");
     }
+    noDecision = undecided(signedOut.status);
     const invalid: readonly (readonly Readonly<Record<string, unknown>>[])[] = [
       [detail([])],
       [detail([""])],
@@ -85,6 +93,10 @@ const requestShapes = lifecycleCase(
       const named = authorizationDetails
         .flatMap((row) => (Array.isArray(row.grant_ids) ? row.grant_ids : []))
         .filter((id): id is string => typeof id === "string" && id.length > 0);
+      if (undecided(denied.status) && !(denied.approve || denied.review)) {
+        noDecision = true;
+        continue;
+      }
       if (
         denied.status !== 400 ||
         wire.error !== "invalid_authorization_details" ||
@@ -95,7 +107,9 @@ const requestShapes = lifecycleCase(
         return fail("A malformed, mixed, foreign, or unknown recovery request was not refused generically.");
       }
     }
-    return pass();
+    return noDecision
+      ? unverified("A recovery request got no decision (no status or a service error), so its refusal is not shown.")
+      : pass();
   }
 );
 
@@ -133,8 +147,7 @@ const reviewBinding = lifecycleCase(
       return fail("Owner review did not present the client, source, purpose and issue date for every requested grant.");
     }
     const { operations } = staged.review;
-    // A statement that is wrong is a failure; one that was not captured only limits the verdict, so the
-    // approval is still observed and judged.
+    // A statement that is wrong fails; a missing statement limits credit but cannot hide a contradiction.
     if (operations && !isDeepStrictEqual(sorted(operations), ["erase", "query", "report"])) {
       return fail("Owner review did not distinguish lifecycle-only operations from read and processing authority.");
     }
@@ -158,7 +171,9 @@ const reviewBinding = lifecycleCase(
     }
     return approval.status === 200
       ? pass()
-      : fail("The approved revision or retained consent changed the recovery client or granted set.");
+      : unverified(
+          "No successful approval with observation of both the immutable approval and retained consent bindings."
+        );
   }
 );
 
@@ -195,7 +210,9 @@ const recoveryDoesNotIssueGrant = lifecycleCase(
     const result = await fixture.recover(live.clientId, [live.grantId, ended.grantId, spent.grantId]);
     const token = object(result.body).access_token;
     if (result.status !== 200 || typeof token !== "string") {
-      return fail("The valid recovery request did not yield a credential.");
+      return undecided(result.status)
+        ? unverified("The valid recovery request got no decision, so what it opens cannot be judged.")
+        : fail("The valid recovery request did not yield a credential.");
     }
     const after = await probe.inventory(OWNER, live.clientId);
     const [spentRead, endedRead, tokenRead] = [
@@ -205,10 +222,7 @@ const recoveryDoesNotIssueGrant = lifecycleCase(
     ];
     const introspected = object(await fixture.introspect(token));
     const reads = [spentRead, endedRead, tokenRead];
-    // An observed reopening or inventory change is a failure whatever else could not be observed. Only a
-    // successful read (protected data) or an active introspection (a working token) confirms a reopening;
-    // a redirect, a missing response or a service error decides nothing. A lifecycle answer that is missing or
-    // undecodable is unknown state; only a decoded answer that contradicts the ended or spent grant's state fails.
+    // A decoded contradiction or successful protected read is an observed failure. Missing answers limit credit.
     const endedAnswer = entry(await query(ended, {}, token), ended);
     const spentAnswer = entry(await query(spent, {}, token), spent);
     const contradicts = (answer: typeof endedAnswer, readState: string, endedAt?: number) =>
@@ -234,7 +248,7 @@ const recoveryDoesNotIssueGrant = lifecycleCase(
     return reads.every((status) => status === 401 || status === 403) && introspected.active === false
       ? pass()
       : unverified(
-          "A read or introspection after recovery gave no authorization refusal or inactive answer (service error, redirect, or no decodable response)."
+          "A read or introspection after recovery gave no authorization refusal or inactive answer (redirect or no decodable response)."
         );
   }
 );

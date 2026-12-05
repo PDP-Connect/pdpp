@@ -7,10 +7,11 @@ import type { ConformanceFamily } from "../family.ts";
 export interface SourceArtifactsFamily extends ConformanceFamily<"sourceArtifacts"> {
   readonly declaration: unknown;
   /**
-   * The declaration text exactly as the publisher served it. A parsed declaration keeps only the last of two
-   * identical keys, so without the text a repeated language key (5.5-2) cannot be ruled out.
+   * The declaration exactly as published, before parsing. JSON.parse keeps one of two identical keys, so a
+   * parsed declaration cannot show that a language map repeated one (Core 5.5-2); 5.5-2 reads this text.
+   * Without it, 5.5-2 cannot pass.
    */
-  readonly text?: string;
+  readonly declarationText?: string;
 }
 
 /** One requirement id per calibrated declaration check. */

@@ -256,6 +256,7 @@ function caseRecord(
   // A planned case with no assessed result is a suite fault, whatever it would have said.
   const missing = cases.filter(({ caseId }) => !assessed.has(caseId));
   const results = cases.flatMap(({ caseId }) => assessed.get(caseId) ?? []);
+  // Missing cases are a suite fault, but an observed failure still wins.
   const outcome = worstOutcome([
     ...results.map((result) => result.outcome),
     ...missing.map(() => "not-verified" as const),
@@ -270,7 +271,7 @@ function caseRecord(
     ...base,
     missingInputs: [
       ...unresolved.map(({ missingInput }) => missingInput),
-      ...missing.map(({ caseId }) => `Result for ${caseId}`),
+      ...missing.map(({ caseId }) => `Assessed result for ${caseId}`),
     ],
     ...(blockers.length > 0 && { blockedBy: blockers }),
     cause: missing.length > 0 || unresolved.some((result) => causeOf(result, omitted) === "suite") ? "suite" : "target",

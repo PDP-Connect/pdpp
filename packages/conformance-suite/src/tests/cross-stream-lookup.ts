@@ -126,11 +126,11 @@ export const CROSS_STREAM_LOOKUP: ConformanceCase = {
         evidence
       );
     }
+    // Listing the other stream is an independent path; denying its detail does not prove the list is denied.
     const sourceList = records(referring.stream);
     const denied = await Promise.all([
       read(sourceOnly.grant, targetDetail, target.instanceId),
       read(targetOnly, sourceDetail, sourceOnly.referringInstanceId),
-      // The list of the other stream is a separate read path: a server can refuse the detail and still list.
       requestCore(adapter.baseUrl, targetList, { token: sourceOnly.grant.accessToken }),
       requestCore(adapter.baseUrl, sourceList, { token: targetOnly.accessToken }),
     ]);

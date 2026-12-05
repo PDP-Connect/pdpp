@@ -274,3 +274,53 @@ test("the resources family uses its own source even when the target config names
   await assert.rejects(prepare(), MissingFamilyInput);
   assert.deepEqual(sources, ["https://registry.pdpp.dev/connectors/conformance-notes"]);
 });
+
+test("a declaration admission the server did not judge is a missing input, not a refusal", async () => {
+  const answers = [
+    [401, { error: "invalid_token" }],
+    [403, { error: "forbidden" }],
+    [404, { error: "not_found" }],
+    [500, { error: "server_error" }],
+    [502, undefined],
+  ] as const;
+  await Promise.all(
+    answers.map(async ([status, body]) => {
+      const { http } = fakeServer(() =>
+        body === undefined ? new Response("bad gateway", { status }) : json(body, status)
+      );
+      const registry = vanaFamilies(config, http).authorization?.declarations;
+      assert.ok(registry);
+      await assert.rejects(registry.admit({ declaration_version: "bad" }), MissingFamilyInput, `status ${status}`);
+    })
+  );
+});
+
+test("a declaration refusal needs a structured 4xx document error body", async () => {
+  const { http } = fakeServer(() => new Response("<html>nope</html>", { status: 400 }));
+  const registry = vanaFamilies(config, http).authorization?.declarations;
+  assert.ok(registry);
+  await assert.rejects(registry.admit({ declaration_version: "bad" }), MissingFamilyInput);
+});
+
+test("an introspection the server refused is a missing input, not an observed token state", async () => {
+  await Promise.all(
+    [401, 404, 500].map(async (status) => {
+      const { http } = fakeServer((call) =>
+        call.url.endsWith("/pdpp/v1/owner/token")
+          ? json({ access_token: "owner-bearer" })
+          : json({ error: "x" }, status)
+      );
+      const { tokens } = vanaFamilies(config, http);
+      await assert.rejects(
+        tokens?.introspect("t") ?? Promise.reject(new Error("no tokens family")),
+        MissingFamilyInput
+      );
+    })
+  );
+});
+
+test("the declaration file's text travels with it, so a repeated language key is not lost to parsing", () => {
+  const text = '{"streams":[]}';
+  const { sourceArtifacts } = vanaFamilies({ ...config, declaration: JSON.parse(text), declarationText: text });
+  assert.equal(sourceArtifacts?.declarationText, text);
+});

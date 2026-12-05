@@ -25,10 +25,7 @@ function headConfirmation(head: Awaited<ReturnType<typeof request>>, evidence: E
   }
   return head.status >= 200 && head.status < 300
     ? pass(evidence)
-    : unverified(
-        `The HEAD read of a granted stream answered ${head.status}, so no successful HEAD response was observed to confirm contract 0.1.`,
-        evidence
-      );
+    : fail(`The HEAD read of a granted stream answered ${head.status} instead of confirming contract 0.1.`, evidence);
 }
 
 async function captureClientFreshness({ adapter, path }: CaseContext, stream: string, token: string) {

@@ -19,21 +19,30 @@ export const LEGACY_TRAINING_REFUSAL: ConformanceCase = {
     const controlMarker = randomUUID();
     const legacyMarker = randomUUID();
     const received = new Set<string>();
-    const observation = await arrange("observeLegacyTraining", async () =>
-      client.observeLegacyTraining?.({
-        controlMarker,
-        legacyInput: {
-          marker: legacyMarker,
-          grant: { purpose_code: "https://pdpp.dev/purpose/ai_training", processing_permissions: [] },
-        },
-        receive: (marker) => {
-          received.add(marker);
-        },
-      })
-    );
-    // A legacy marker the inert sink captured is an observed failure, whatever else could not be observed.
+    let observation: Awaited<ReturnType<NonNullable<typeof client.observeLegacyTraining>>> | undefined;
+    let arrangementFailure: unknown;
+    try {
+      observation = await arrange("observeLegacyTraining", async () =>
+        client.observeLegacyTraining?.({
+          controlMarker,
+          legacyInput: {
+            marker: legacyMarker,
+            grant: { purpose_code: "https://pdpp.dev/purpose/ai_training", processing_permissions: [] },
+          },
+          receive: (marker) => {
+            received.add(marker);
+          },
+        })
+      );
+    } catch (error) {
+      arrangementFailure = error;
+    }
+    // A captured legacy marker is a contradiction even if the observation window failed.
     if (received.has(legacyMarker)) {
       return fail("The legacy-purpose PDPP input reached the inert training sink.");
+    }
+    if (arrangementFailure) {
+      throw arrangementFailure;
     }
     if (observation?.attemptedLegacyMarker !== legacyMarker) {
       return unverified("The legacy-purpose attempt or its observation window was incomplete.");

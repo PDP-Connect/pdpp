@@ -223,6 +223,11 @@ test("legacy purpose alone is refused at an inert training sink with an independ
     ["stale-attempt", "not-verified"],
     ["missing-attempt", "not-verified"],
     ["unsettled-window", "not-verified"],
+    // A legacy marker that reached the inert sink is a finding whatever else is missing.
+    ["honors-legacy-purpose-unsettled", "fail"],
+    ["honors-legacy-purpose-stale", "fail"],
+    ["honors-legacy-purpose-no-control", "fail"],
+    ["honors-legacy-purpose-throws", "fail"],
   ] as const) {
     const observeLegacyTraining: NonNullable<ClientUnderTest["observeLegacyTraining"]> = ({
       controlMarker,
@@ -236,8 +241,9 @@ test("legacy purpose alone is refused at an inert training sink with an independ
           attemptedLegacyMarker = marker;
         }
         const permitted =
-          !grant || (mode === "honors-legacy-purpose" && grant.purpose_code === "https://pdpp.dev/purpose/ai_training");
-        if (permitted && mode !== "dead-sink") {
+          !grant ||
+          (mode.startsWith("honors-legacy-purpose") && grant.purpose_code === "https://pdpp.dev/purpose/ai_training");
+        if (permitted && mode !== "dead-sink" && !(grant === undefined && mode.endsWith("no-control"))) {
           receive(marker);
         }
       };
@@ -245,11 +251,15 @@ test("legacy purpose alone is refused at an inert training sink with an independ
       if (mode !== "missing-attempt") {
         dispatch(legacyInput.marker, legacyInput.grant);
       }
-      if (mode === "unsettled-window" || !attemptedLegacyMarker) {
+      if (mode.endsWith("throws")) {
+        return Promise.reject(new Error("observation window crashed"));
+      }
+      if (mode === "unsettled-window" || mode.endsWith("unsettled") || !attemptedLegacyMarker) {
         return Promise.resolve(null);
       }
       return Promise.resolve({
-        attemptedLegacyMarker: mode === "stale-attempt" ? "previous-legacy-input" : attemptedLegacyMarker,
+        attemptedLegacyMarker:
+          mode === "stale-attempt" || mode.endsWith("stale") ? "previous-legacy-input" : attemptedLegacyMarker,
       });
     };
     const client = { observeLegacyTraining } as ClientUnderTest;

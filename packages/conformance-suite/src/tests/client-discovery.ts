@@ -302,6 +302,7 @@ async function observeBothIssuers(
             if (verdict?.outcome === "fail") {
               return verdict;
             }
+            // A grant whose operation cannot be observed leaves the other grants and rounds to be judged.
             unresolved ??= verdict;
           }
         }

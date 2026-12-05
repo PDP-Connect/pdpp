@@ -44,7 +44,7 @@ describe("RS-11 HEAD leg", () => {
   for (const status of [404, 405, 500]) {
     it(`does not pass a HEAD that answers ${status} with the version header`, async () => {
       const result = await judge(status);
-      assert.equal(result.outcome, "not-verified", `${status}: ${result.detail ?? ""}`);
+      assert.equal(result.outcome, "fail", `${status}: ${result.detail ?? ""}`);
     });
   }
 });

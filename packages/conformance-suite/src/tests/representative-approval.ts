@@ -22,6 +22,19 @@ import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
 import { fail, pass, unverified } from "../harness/runner.ts";
 import { object, selectionCase } from "./selection-resolution.ts";
 
+const SENTENCE = /[.!?;\n]+/u;
+/** Words that deny or condition a statement: a sentence carrying one does not state the relationship. */
+const NEGATED_OR_CONDITIONAL = /\b(?:not|never|cannot|no|without|unable|if|unless|whether|would|could)\b|n't/u;
+
+/** The relationship is stated in a sentence of its own that neither denies nor conditions it. */
+function statesRelationship(text: string, subjectLabel: string): boolean {
+  const phrase = `on behalf of ${subjectLabel.toLowerCase()}`;
+  return text
+    .replace(/[^\S\n]+/gu, " ")
+    .split(SENTENCE)
+    .some((sentence) => sentence.includes(phrase) && !NEGATED_OR_CONDITIONAL.test(sentence));
+}
+
 const key = ({ id, capacity }: GrantorBinding) => `${id}\u0000${capacity}`;
 
 function bindings(value: unknown): readonly GrantorBinding[] | undefined {
@@ -142,17 +155,17 @@ export function evaluateApprovalSurface(trace: Trace): CaseVerdict {
   // capacity, subject and revision, together with wording that names both labels and does not negate it.
   const states = trace.approvals.map(({ surface, grantorId, capacity, revision }) => {
     const text = (surface?.text ?? "").toLowerCase();
-    const bound = surface?.relationship;
+    // Wording and the independently recorded relationship must both bind this approver to the subject.
     return Boolean(
       surface?.capacityLabel.trim() &&
         surface.subjectLabel.trim() &&
         text.includes(surface.capacityLabel.toLowerCase()) &&
+        statesRelationship(text, surface.subjectLabel) &&
         statesBehalfHint(surface.text, surface.subjectLabel) &&
-        bound &&
-        bound.grantorId === grantorId &&
-        bound.capacity === capacity &&
-        bound.revision === revision &&
-        bound.subjectId === trace.seededSubjectId
+        surface.relationship?.grantorId === grantorId &&
+        surface.relationship?.capacity === capacity &&
+        surface.relationship?.revision === revision &&
+        surface.relationship?.subjectId === trace.seededSubjectId
     );
   });
   return states.every(Boolean)
@@ -183,6 +196,10 @@ export function evaluateRefusal(trace: RepresentativeRefusalTrace): CaseVerdict 
   // Without verified authority an accepted approval or an issued grant is a failure even if the control is incomplete.
   // A marker shown to a grantor the AS did not authorize is likewise observed, whatever else the trace omits.
   if (!trace.authorityVerified && (trace.approvalAccepted || trace.grantIssued || trace.shownCanaries.length > 0)) {
+    return refusedFailure;
+  }
+  // Subject information that reached a grantor whose authority was not verified is an observed failure too.
+  if (!trace.authorityVerified && trace.shownCanaries.length > 0) {
     return refusedFailure;
   }
   if (!trace.authenticated || trace.authorityVerified || trace.canaries.length === 0) {

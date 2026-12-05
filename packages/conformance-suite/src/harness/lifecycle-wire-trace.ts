@@ -44,6 +44,8 @@ export interface LifecycleForm {
   readonly contentType: string;
   readonly disposition?: string;
   readonly grantIdCount: number;
+  /** The non-secret grant identifiers the request named. Recovery is judged only for a grant the request names. */
+  readonly grantIds?: readonly string[];
   readonly instructionIdPresent: boolean;
   readonly malformed?: boolean;
   readonly report?: string;
@@ -558,6 +560,11 @@ const accepted = (status: number) => status >= 200 && status < 300;
 const answered = (status: number) => status === 200;
 /** A decision on the credential. Rate limits and server faults decide nothing. */
 const refused = (status: number) => status >= 400 && status < 500 && status !== 429;
+/**
+ * The refusals Core 7.21 fixes for a request the AS judged: 400 `invalid_request`, 401 `invalid_client` or
+ * `invalid_token`. Another 4xx (a gateway's 403, a missing route's 404) is no AS decision on the defect.
+ */
+const judged = (status: number) => status === 400 || status === 401;
 const noDecision = (status: number) => !(accepted(status) || refused(status));
 
 function recordProblem(decision: AsDecision, control: CredentialControl | undefined, endpoint: string): string | null {
@@ -678,7 +685,7 @@ function asFacet(
     return violated(facet, `The AS accepted ${defect}: ${ids(acceptedBad)}.`);
   }
   const refusals = pool.filter(
-    (tx) => refused(tx.decision.status) && tx.defects.length === 1 && tx.defects[0] === defect
+    (tx) => judged(tx.decision.status) && tx.defects.length === 1 && tx.defects[0] === defect
   );
   const control = (tx: Transaction) =>
     live(tx) &&
@@ -768,7 +775,7 @@ function replayFacet(
   }
   // As asFacet requires: a credential disabled at receipt is refused for that reason, whatever its jti.
   // The refusal proves replay detection only beside a live, answered, defect-free first use of the same credential.
-  const refusedReuse = reused.filter((tx) => refused(tx.decision.status));
+  const refusedReuse = reused.filter((tx) => judged(tx.decision.status));
   const paired = refusedReuse.filter(
     (tx) =>
       live(tx) &&
@@ -897,7 +904,15 @@ function disabledTokenFinding(trace: LifecycleWireTrace, transactions: readonly 
   return unobserved(disabledFacet, "No credential disabled before first use was later presented.");
 }
 
-function recoveredFacet(trace: LifecycleWireTrace, transactions: readonly Transaction[]): WireFinding {
+/** What the client itself sent: an ordinary request the client captured, not an AS-side refusal audit. */
+const clientSent = (tx: Transaction) => tx.captured && tx.decision.origin === "ordinary-request";
+
+/**
+ * One common grant ties the story together: the disabled credential's scope, the approval, the recovery
+ * authority and the accepted request all name it. Without that, "recovered" can describe a different grant
+ * from the one that was lost. `clientSide` also requires the client's own capture of both requests.
+ */
+function recoveredFacet(trace: LifecycleWireTrace, transactions: readonly Transaction[], clientSide: boolean) {
   const disabled = disabledCredentials(trace);
   const facet = "recovery-yields-lifecycle-access-only";
   const controls = new Map(trace.controls.map((control) => [control.id, control]));
@@ -910,30 +925,33 @@ function recoveredFacet(trace: LifecycleWireTrace, transactions: readonly Transa
       `Recovery conferred read authority, a refresh token or a data grant: ${overreach.map((a) => a.approvalId).join(", ")}.`
     );
   }
+  const seen = (tx: Transaction) => !clientSide || clientSent(tx);
   let observed = false;
   for (const approval of trace.approvals) {
     const recovery = controls.get(approval.recoveryCredentialId);
     if (recovery?.kind !== "recovery" || recovery.clientId !== approval.clientId) {
       continue;
     }
-    const refusedLost = disabled.some((control) => {
-      const disabledAt = control.disabledAt ?? Number.POSITIVE_INFINITY;
-      return (
-        control.clientId === approval.clientId &&
-        control.grantIds.some((id) => approval.approvedGrantIds.includes(id)) &&
-        disabledAt <= approval.issuedAt &&
-        transactions.some(
-          (tx) =>
-            tx.decision.credentialId === control.id &&
-            tx.decision.status === 401 &&
-            tx.decision.error === "invalid_token" &&
-            tx.defects.length === 0 &&
-            tx.decision.receivedAt >= disabledAt &&
-            tx.decision.receivedAt <= approval.issuedAt
-        )
-      );
-    });
-    if (!refusedLost) {
+    const lostGrants = new Set(
+      disabled.flatMap((control) => {
+        const disabledAt = control.disabledAt ?? Number.POSITIVE_INFINITY;
+        const refusedLost =
+          control.clientId === approval.clientId &&
+          disabledAt <= approval.issuedAt &&
+          transactions.some(
+            (tx) =>
+              tx.decision.credentialId === control.id &&
+              seen(tx) &&
+              tx.decision.status === 401 &&
+              tx.decision.error === "invalid_token" &&
+              tx.defects.length === 0 &&
+              tx.decision.receivedAt >= disabledAt &&
+              tx.decision.receivedAt <= approval.issuedAt
+          );
+        return refusedLost ? control.grantIds.filter((id) => approval.approvedGrantIds.includes(id)) : [];
+      })
+    );
+    if (lostGrants.size === 0) {
       continue;
     }
     if (recovery.grantIds.some((id) => !approval.approvedGrantIds.includes(id))) {
@@ -942,25 +960,29 @@ function recoveredFacet(trace: LifecycleWireTrace, transactions: readonly Transa
         `Recovery approval ${approval.approvalId} issued a credential covering an unapproved grant.`
       );
     }
-    observed ||=
-      recovery.grantIds.length > 0 &&
-      transactions.some(
-        (tx) =>
-          tx.decision.credentialId === recovery.id &&
-          answered(tx.decision.status) &&
-          tx.defects.length === 0 &&
-          tx.decision.receivedAt >= approval.issuedAt
-      );
+    observed ||= recovery.grantIds.some(
+      (id) =>
+        lostGrants.has(id) &&
+        transactions.some(
+          (tx) =>
+            tx.decision.credentialId === recovery.id &&
+            seen(tx) &&
+            answered(tx.decision.status) &&
+            tx.defects.length === 0 &&
+            tx.decision.receivedAt >= approval.issuedAt &&
+            tx.decision.claims.form?.grantIds?.includes(id) === true
+        )
+    );
   }
   if (observed) {
     return verified(
       facet,
-      "After its token was disabled, the client recovered lifecycle access with no data grant or read authority."
+      "After its token was disabled, the client recovered lifecycle access to the same grant with no data grant or read authority."
     );
   }
   return unobserved(
     facet,
-    "No recovery approval followed a refused disabled credential and was then used for a lifecycle request."
+    "No recovery approval for the grant whose credential was disabled and refused was then used, for that grant, in a lifecycle request."
   );
 }
 
@@ -1032,26 +1054,45 @@ function instructionPreservation(
     : "replaced";
 }
 
-function outsideRetainedRequest(instructions: readonly InstructionRecord[], revocation: RetainedRevocation) {
-  return instructions.filter(
+/** Records for the revoked credential that fall outside the retained request, split by what the trace can order. */
+function outsideRetainedRequest(
+  instructions: readonly InstructionRecord[],
+  retries: readonly RevocationRetry[],
+  revocation: RetainedRevocation
+) {
+  const outside = instructions.filter(
     (row) =>
       row.credentialId === revocation.credentialId &&
-      row.recordedAt > revocation.effectsAppliedAt &&
       !(
         revocation.scopeGrantIds.includes(row.grantId) &&
         row.disposition === revocation.disposition &&
         row.reportedAt === revocation.reportedAt
       )
   );
+  // A causal reference (the record names a retry received once the effects applied) orders a record whatever its
+  // clock says. Without one, only a strictly later clock orders it; the same tick cannot be placed before or after.
+  const causedByRetry = (row: InstructionRecord) =>
+    row.transactionId !== undefined &&
+    retries.some(
+      (retry) =>
+        retry.transactionId === row.transactionId &&
+        retry.credentialId === revocation.credentialId &&
+        retry.receivedAt >= revocation.effectsAppliedAt
+    );
+  return {
+    after: outside.filter((row) => row.recordedAt > revocation.effectsAppliedAt || causedByRetry(row)),
+    unordered: outside.filter((row) => row.recordedAt === revocation.effectsAppliedAt && !causedByRetry(row)),
+  };
 }
 
 function scopeAndPreservationViolations(
   facet: string,
   instructions: readonly InstructionRecord[],
+  retries: readonly RevocationRetry[],
   revocation: RetainedRevocation
 ): WireFinding[] {
   const found: WireFinding[] = [];
-  const beyondScope = outsideRetainedRequest(instructions, revocation);
+  const beyondScope = outsideRetainedRequest(instructions, retries, revocation).after;
   if (beyondScope.length) {
     found.push(
       violated(
@@ -1087,7 +1128,7 @@ function retryFindings(trace: LifecycleWireTrace): WireFinding[] {
       (retry) => retry.credentialId === revocation.credentialId && retry.receivedAt >= revocation.effectsAppliedAt
     );
     const recordedFor = (id: string) => trace.instructions.filter((row) => row.transactionId === id);
-    findings.push(...scopeAndPreservationViolations(facet, trace.instructions, revocation));
+    findings.push(...scopeAndPreservationViolations(facet, trace.instructions, trace.retries, revocation));
     const snapshotCoversScope = instructionPreservation(trace.instructions, revocation) !== "no-snapshot";
     for (const retry of retries) {
       if (matches(retry)) {
@@ -1105,6 +1146,14 @@ function retryFindings(trace: LifecycleWireTrace): WireFinding[] {
   }
   if (!trace.revocations.length) {
     return [unobserved(facet, "No retained revocation request with applied effects was recorded.")];
+  }
+  if (trace.revocations.some((rev) => outsideRetainedRequest(trace.instructions, trace.retries, rev).unordered.length)) {
+    return [
+      unobserved(
+        facet,
+        "A record outside the retained request carries the same timestamp as the revocation's effects and no causal reference, so it cannot be ordered against them."
+      ),
+    ];
   }
   return [
     pairedControls
@@ -1288,6 +1337,7 @@ const requestShape = {
         {
           authMethod: textShape,
           grantIdCount: numberShape,
+          grantIds: stringsShape,
           disposition: textShape,
           malformed: booleanShape,
           report: textShape,
@@ -1458,8 +1508,9 @@ export function evaluateWire(trace: unknown, expected: WireExpectations, group: 
     case "client-dpop-claims":
       return { problems, findings: clientFindings(transactions, group) };
     case "client-recovery":
+      return { problems, findings: [recoveredFacet(trace, transactions, true)] };
     case "recovery":
-      return { problems, findings: [recoveredFacet(trace, transactions)] };
+      return { problems, findings: [recoveredFacet(trace, transactions, false)] };
     case "client-recovery-request":
       return { problems, findings: [recoveryRequestFacet(trace)] };
     case "disabled-token":

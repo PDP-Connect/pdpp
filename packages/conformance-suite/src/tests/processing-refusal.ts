@@ -16,41 +16,41 @@ const MALFORMED_PERMISSIONS: readonly unknown[] = [
   [null],
   [""],
   [{}],
+  { permission: unknown },
   { uri: unknown },
-  [unknown, null],
   [unknown, unknown],
+  [unknown, null],
+  [null, unknown],
   [unknown, "https://pdpp.dev/processing/ai_training"],
 ];
 
-const CREDENTIAL_KEYS = new Set([
+/** Credentials are named recursively; a generic `code` is a credential only at the response root. */
+const CREDENTIAL_MEMBERS = new Set([
   "access_token",
   "refresh_token",
   "id_token",
   "device_code",
-  "code",
-  "token",
   "authorization_details",
-  "grant",
   "grant_id",
+  "grant",
+  "token",
 ]);
-
-/** Whether a credential or grant member appears anywhere in a decoded response body. */
-function carriesCredential(value: unknown): boolean {
+const carriesCredential = (value: unknown, topLevel = true, insideErrorDetail = false): boolean => {
   if (Array.isArray(value)) {
-    return value.some(carriesCredential);
+    return value.some((entry) => carriesCredential(entry, false, insideErrorDetail));
   }
-  const node = object(value);
-  return Object.entries(node).some(([key, member]) => CREDENTIAL_KEYS.has(key) || carriesCredential(member));
-}
-
-/** A credential or grant in a decoded answer is issuance. A status alone is not: a redirect can carry an OAuth error. */
+  if (typeof value !== "object" || value === null) {
+    return false;
+  }
+  return Object.entries(value).some(
+    ([name, member]) =>
+      CREDENTIAL_MEMBERS.has(name) ||
+      (name === "code" && (topLevel || !insideErrorDetail)) ||
+      carriesCredential(member, false, insideErrorDetail || name === "detail" || name === "error")
+  );
+};
 const issuesCredential = (reply: { readonly body: unknown }) => carriesCredential(reply.body);
 
-/**
- * What a malformed-permission answer decides. A 4xx with the expected structured error is a refusal; a 4xx with
- * another structured OAuth error is a nonconforming rejection; anything else (a redirect, a 2xx without a
- * credential, a 5xx, an undecodable body) decides nothing.
- */
 function classify(reply: { readonly status: number; readonly body: unknown }): "refused" | "wrong" | "undecided" {
   const { error } = object(reply.body);
   if (reply.status < 400 || reply.status >= 500 || typeof error !== "string") {
@@ -58,7 +58,6 @@ function classify(reply: { readonly status: number; readonly body: unknown }): "
   }
   return error === "invalid_authorization_details" ? "refused" : "wrong";
 }
-
 export const PROCESSING_REFUSAL = deploymentCase(
   "AS-14",
   "malformed-permissions-no-fallback",
@@ -77,13 +76,11 @@ export const PROCESSING_REFUSAL = deploymentCase(
     for (const value of MALFORMED_PERMISSIONS) {
       // biome-ignore lint/performance/noAwaitInLoops: Each attempt starts a new isolated authorization.
       const reply = await fixture.authorizeDetails([{ ...fixture.ordinaryDetail, processing_permissions: value }]);
-      // An issued or leaked credential is an observed failure, whether or not the ordinary control worked.
       if (issuesCredential(reply)) {
         return fail("A malformed permission request was answered with a credential or grant.");
       }
       decisions.add(classify(reply));
     }
-    // An observed nonconforming rejection is a failure whether or not the ordinary control worked.
     if (decisions.has("wrong")) {
       return fail("A malformed permission request did not receive invalid_authorization_details without issuance.");
     }

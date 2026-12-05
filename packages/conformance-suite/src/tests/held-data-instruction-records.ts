@@ -185,20 +185,19 @@ export const HELD_DATA_INSTRUCTION_RECORD_CASES = [
       if (faulty) {
         return faulty;
       }
+      const withheld = (reason: string) => unverified(reason);
       if (after.stored.some((copy) => coversRecord(copy, input))) {
-        return unverified("Covered data was still held, so the recorded completion time cannot be compared.");
+        return withheld("Covered data was still held, so the recorded completion time cannot be compared.");
       }
       const expected = expectation(after, input, copies, erase.instructionId, receivedAt, now);
       if (!expected) {
-        return unverified(
-          "The fixture did not observe cessation of both covered uses and disposal of the covered data."
-        );
+        return withheld("The fixture did not observe cessation of both covered uses and disposal of the covered data.");
       }
       if (processorAbsent && expected.relayed.length > 0) {
-        return unverified("The client declared no processors but the fixture observed a relay.");
+        return withheld("The client declared no processors but the fixture observed a relay.");
       }
       if (processor && !expected.relayed.includes(processor.holder)) {
-        return unverified("The fixture observed no relay to the processor holding a copy.");
+        return withheld("The fixture observed no relay to the processor holding a copy.");
       }
       return evaluateInstructionRecord(entry, expected);
     },

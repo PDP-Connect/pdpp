@@ -682,6 +682,22 @@ for (const [name, mutate] of recordDefects) {
   });
 }
 
+const withoutDisposalEvidence = (rows: HeldDataState["disposals"]) =>
+  rows.filter(({ holder }) => holder !== "processor");
+for (const [name, mutate] of [
+  ["a wrong first receipt time", (r: InstructionRecord) => ({ ...r, receivedAt: (r.receivedAt ?? 0) + DAY })],
+  ["covered data inside the record", (r: InstructionRecord) => ({ ...r, dataMarkers: ["a-marker"] })],
+  ["no record at all", () => null],
+] as const) {
+  test(`CL-26: ${name} fails even when disposal evidence is missing`, async () => {
+    const result = await run(
+      instructionRecord,
+      heldDataAdapter({ disposals: withoutDisposalEvidence, record: mutate })
+    );
+    assert.equal(result.outcome, "fail", result.detail ?? "");
+  });
+}
+
 test("CL-26: a party recorded as informed when the client declares no processors fails", async () => {
   const result = await run(
     instructionRecord,
@@ -786,4 +802,13 @@ test("AS-38: the operator's own training use stays a review and no case can pass
   // The client recipient restriction has its own procedure, so an AS or RS review never inherits it.
   const recipient = EVIDENCE_PROCEDURES.find(({ clauseIds }) => clauseIds.includes("6.9-5"));
   assert.equal(recipient?.id, "training-recipient-restriction");
+});
+
+test("AS-35: a refresh token that does not renew is advisory, a renewing one passes", async () => {
+  assert.equal(
+    await outcomeOf(family, { successor: { status: 200, accessToken: "access-2", tokenResponseBody: {} } }),
+    "pass"
+  );
+  assert.equal(await outcomeOf(family, { successor: { status: 400 } }), "advisory");
+  assert.equal(await outcomeOf(family, { successor: { status: 200 } }), "advisory");
 });

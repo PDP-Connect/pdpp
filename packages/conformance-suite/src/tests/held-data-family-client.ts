@@ -112,7 +112,7 @@ const ordinaryReadReplaces: FamilyCase<"heldData"> = {
         }
         copies.push(copyData(await client.ordinaryCopy(STREAM), "row-a"));
       }
-      // A copy already observed to be wrong fails the case, whether or not a later read was answered.
+      // An observed mismatch fails even if a later read could not be answered.
       const replaced = copies.every((copy, index) => isDeepStrictEqual(copy, reads[index]));
       const observation = `Copy after each ordinary read: ${JSON.stringify(copies)}.`;
       if (replaced && unread) {

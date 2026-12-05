@@ -9,10 +9,18 @@ import { buildSection9ScenarioEvidence } from "./section9-scenarios.ts";
 
 /** Legacy outcomes a migrated row carries unchanged; every other legacy outcome migrates to not-verified. */
 const CARRIED: ReadonlySet<string> = new Set(["pass", "fail", "advisory"]);
-/** Every legacy tally the importer writes, zero or not; a count is never left out. */
-const TALLY_KEYS = ["pass", "fail", "advisory", "skip", "unsupported", "not-tested"] as const;
-const UNREGISTERED_LABEL = /^unregistered-case-\d{4}$/u;
 const CLAUSES = ["9.4-1", "9.5-1"] as const;
+const COMMIT = /^[0-9a-f]{40}$/u;
+/** The neutral label an import gives a case this suite does not register. */
+const UNREGISTERED_CASE = /^unregistered-case-\d{4}$/u;
+
+const registeredCaseIds = (() => {
+  let ids: ReadonlySet<string> | undefined;
+  return () => {
+    ids ??= new Set(ALL_CASES.map(({ caseId }) => caseId));
+    return ids;
+  };
+})();
 
 function object(value: unknown): Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
@@ -28,13 +36,29 @@ function indexed(value: unknown) {
   return map.size === entries.length ? map : undefined;
 }
 
+/** A migrated file is never complete: exit code 1 when a row failed, and 1 or 2 otherwise. */
+function exitCodeIsMigrated(exitCode: unknown, migrated: readonly Record<string, unknown>[]): boolean {
+  if (migrated.some((row) => row.outcome === "fail")) {
+    return exitCode === 1;
+  }
+  return exitCode === 1 || exitCode === 2;
+}
+
+/** A row names a case this suite registers, or the neutral label of one it does not. */
+function isRegisteredRow(row: Record<string, unknown>): boolean {
+  const id = String(row.caseId);
+  if (typeof row.caseId !== "string") {
+    return false;
+  }
+  return registeredCaseIds().has(id) ? row.inSuite !== false : UNREGISTERED_CASE.test(id) && row.inSuite !== true;
+}
+
 /** A migrated legacy assessment: no Not applicable row, no pass it could not have, tallies that match its rows. */
 function inspectMigrated(document: Record<string, unknown>, bytes: Uint8Array) {
   const migrated = rows(document.rows);
   const legacy = object(document.legacyTallies);
   const tally = (key: string) => migrated.filter((row) => row.legacyOutcome === key).length;
-  const registered = new Set(ALL_CASES.map(({ caseId }) => caseId));
-  const tallied = new Set<string>([...TALLY_KEYS, ...migrated.map((row) => String(row.legacyOutcome))]);
+  const tallied = new Set<string>([...Object.keys(legacy), ...migrated.map((row) => String(row.legacyOutcome))]);
   const invalid = [
     ...(migrated.length === 0 ? ["no-rows"] : []),
     ...(new Set(migrated.map((row) => row.caseId)).size === migrated.length ? [] : ["duplicate-case"]),
@@ -45,15 +69,10 @@ function inspectMigrated(document: Record<string, unknown>, bytes: Uint8Array) {
     )
       ? ["outcome-polarity"]
       : []),
-    ...(migrated.some(
-      (row) => !(typeof row.caseId === "string" && (registered.has(row.caseId) || UNREGISTERED_LABEL.test(row.caseId)))
-    )
-      ? ["unknown-case"]
-      : []),
-    ...[...new Set([...tallied, ...Object.keys(legacy)])]
-      .filter((key) => legacy[key] !== tally(key))
-      .map((key) => `tally-${key}`),
-    ...(document.exitCode === 1 || document.exitCode === 2 ? [] : ["complete-verdict"]),
+    // Every tally the legacy report supplies must match the rows.
+    ...[...tallied].filter((key) => legacy[key] !== tally(key)).map((key) => `tally-${key}`),
+    ...(exitCodeIsMigrated(document.exitCode, migrated) ? [] : ["exit-code"]),
+    ...migrated.flatMap((row) => (isRegisteredRow(row) ? [] : ["unregistered-case"])),
   ];
   return {
     actor: "conformance-report-publisher",
@@ -77,6 +96,9 @@ export function inspectReportClassification(bytes: Uint8Array) {
   }
   const { roles } = object(document.target);
   const suite = object(document.suite);
+  if (suite.dirty !== false || typeof suite.revision !== "string" || !COMMIT.test(suite.revision)) {
+    throw new Error("Supply a shareable report from a clean suite checkout with a known revision.");
+  }
   if (
     document.disclosure !== "shareable" ||
     typeof suite.revision !== "string" ||
