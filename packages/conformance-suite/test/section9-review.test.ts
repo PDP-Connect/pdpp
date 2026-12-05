@@ -473,7 +473,7 @@ test("the publisher check rejects a migrated legacy row whose outcome contradict
     ...(outcome === "not-verified" && { reason: "Supply the input." }),
   });
   const inspect = (rows: readonly object[]) => {
-    const tallies: Record<string, number> = {};
+    const tallies: Record<string, number> = { pass: 0, fail: 0, advisory: 0, skip: 0, unsupported: 0, "not-tested": 0 };
     for (const { legacyOutcome } of rows as { legacyOutcome: string }[]) {
       tallies[legacyOutcome] = (tallies[legacyOutcome] ?? 0) + 1;
     }
@@ -481,7 +481,7 @@ test("the publisher check rejects a migrated legacy row whose outcome contradict
       Buffer.from(
         JSON.stringify({
           kind: "migrated-legacy-assessment",
-          rows: rows.map((entry, index) => ({ ...entry, caseId: `AS-1/c${index}` })),
+          rows: rows.map((entry, index) => ({ ...entry, caseId: ALL_CASES[index]?.caseId })),
           legacyTallies: tallies,
           exitCode: 1,
         })
@@ -626,4 +626,39 @@ test("a reviewed finding never turns a required observation into a pass", (t) =>
   assert.equal(row.verdict, "UNVERIFIED");
   assert.equal(report.summary.allApplicableMustsTestedAndPassed, false);
   assert.equal(exitCodeFor(report), 2);
+});
+
+test("the publisher check rejects a migrated legacy document with fabricated rows, tallies or exit code", () => {
+  const [registered] = ALL_CASES;
+  assert.ok(registered);
+  const row = { caseId: registered.caseId, legacyOutcome: "pass", outcome: "pass" };
+  const tallies = { pass: 1, fail: 0, advisory: 0, skip: 0, unsupported: 0, "not-tested": 0 };
+  const inspect = (document: Record<string, unknown>) =>
+    inspectReportClassification(
+      Buffer.from(
+        JSON.stringify({
+          kind: "migrated-legacy-assessment",
+          rows: [row],
+          legacyTallies: tallies,
+          exitCode: 2,
+          ...document,
+        })
+      )
+    ).checks[0]?.status;
+  assert.equal(inspect({}), "pass");
+  const unregistered = { ...row, caseId: "unregistered-case-0001" };
+  assert.equal(inspect({ rows: [unregistered] }), "pass");
+  const { pass: _omitted, ...withoutPass } = tallies;
+  for (const changed of [
+    { legacyTallies: {} },
+    { legacyTallies: withoutPass },
+    { legacyTallies: { ...tallies, pass: 2 } },
+    { exitCode: undefined },
+    { exitCode: "1" },
+    { exitCode: 0 },
+    { exitCode: 3 },
+    { rows: [{ ...row, caseId: "invented/x" }] },
+  ]) {
+    assert.equal(inspect(changed), "fail", JSON.stringify(changed));
+  }
 });
