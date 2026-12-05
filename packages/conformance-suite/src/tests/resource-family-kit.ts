@@ -57,6 +57,17 @@ export class Observation {
     return this.problems.length > 0;
   }
 
+  /**
+   * The case cannot go on for want of an input. A failure already observed still decides it; with
+   * none, the case is Not verified for that input. A missing input never hides what was seen.
+   */
+  unobservable(missingInput: string): AssertionOutcome {
+    if (this.failed) {
+      return this.outcome();
+    }
+    throw new MissingFamilyInput(missingInput);
+  }
+
   outcome(): AssertionOutcome {
     const evidence: [AssertionEvidence, ...AssertionEvidence[]] = [
       {
