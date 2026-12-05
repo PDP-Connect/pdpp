@@ -21,7 +21,11 @@ export interface LegacyBinding {
   readonly requirements: CaseRecords;
 }
 
+const triggersOn = (requirements: CaseRecords, condition: { readonly coreLine: number }): boolean =>
+  requirements.some(({ trigger }) => "coreLine" in trigger && trigger.coreLine === condition.coreLine);
+
 function outcomeOf(
+  requirements: CaseRecords,
   assertion: string,
   result: {
     readonly outcome: string;
@@ -44,6 +48,12 @@ function outcomeOf(
       // for a record whose trigger is that condition.
       const { condition } = result.applicability ?? {};
       const [first, ...rest] = result.applicability?.evidence ?? [];
+      if (condition && first && !triggersOn(requirements, condition)) {
+        return {
+          outcome: "not-verified",
+          missingInput: `A client declaration for the condition the cited requirements are conditioned on, not Core line ${condition.coreLine}: ${detail}`,
+        };
+      }
       return condition && first
         ? { outcome: "not-applicable", condition, evidence: [first, ...rest] }
         : { outcome: "not-verified", missingInput: `The Core condition and the client's evidence for it: ${detail}` };
@@ -67,7 +77,7 @@ export function legacyFamilyCase({ client: options, legacy, requirements }: Lega
       });
       try {
         const result = await runCase(legacy, { ...makeContext(new ReferenceTargetAdapter(), []), client });
-        return outcomeOf(legacy.assertion, result);
+        return outcomeOf(requirements, legacy.assertion, result);
       } finally {
         await client.fixture.close();
       }
