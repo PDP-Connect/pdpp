@@ -224,7 +224,7 @@ test("a procedure finding binds one role, retains only public receipts, and cann
   assert.ok(markdown.includes("| C4.received-report-clock | protocol-visible | UNVERIFIED | client: pending |"));
   assert.ok(markdown.includes("Overall: **failed**"));
   const failure = build([{ ...finding, outcome: "fail" }]);
-  assert.equal(assertion(failure, c4OwnerDisplay).verdict, "UNVERIFIED");
+  assert.equal(assertion(failure, c4OwnerDisplay).verdict, "FAIL");
   assert.equal(failure.governanceReview.status, "failed");
   assert.equal(exitCodeFor(failure), 1);
 });
@@ -661,4 +661,68 @@ test("the publisher check rejects a migrated legacy document with fabricated row
   ]) {
     assert.equal(inspect(changed), "fail", JSON.stringify(changed));
   }
+});
+
+test("an observed review failure in any role fails the scenario's top-level verdict", (t) => {
+  const { packet, build } = fixture(t, [as, client]);
+  const wire = [as, client].map((role) => ({ ...packet, procedureId: c7, role }));
+  // One role failed; the other is unreviewed. The failure is an observation and must not be lost to "pending".
+  const failedOne = build([{ ...wire[0], outcome: "fail" }]);
+  assert.deepEqual(assertion(failedOne, c7).evidenceByRole, [
+    { role: as, outcome: "failed" },
+    { role: client, outcome: "pending" },
+  ]);
+  assert.equal(assertion(failedOne, c7).verdict, "FAIL");
+  // A failed review wins over a not-applicable sibling.
+  const inventory = { profiles: [], source: "deployment inventory" };
+  const mixed = build([{ ...wire[0], outcome: "fail" }, { ...wire[1], outcome: "not-applicable" }], [], inventory);
+  assert.equal(assertion(mixed, c7).verdict, "FAIL");
+});
+
+test("a bare N/A review cannot waive a training procedure when the inventory lists profiles", (t) => {
+  const { packet, build } = fixture(t, [client]);
+  const waived = { ...packet, procedureId: "O9a.supported-profile", role: client, outcome: "not-applicable" };
+  // The profile list is not classified, so whether any profile permits training is unknown.
+  const unknown = build([waived], [], { profiles: ["example-profile"], source: "deployment inventory" });
+  assert.deepEqual(assertion(unknown, "O9a.supported-profile").evidenceByRole, [{ role: client, outcome: "pending" }]);
+  assert.equal(assertion(unknown, "O9a.supported-profile").verdict, "UNVERIFIED");
+  // An empty, sourced inventory still excludes training.
+  const empty = build([waived], [], { profiles: [], source: "deployment inventory" });
+  assert.equal(assertion(empty, "O9a.supported-profile").verdict, "NOT APPLICABLE");
+});
+
+test("a not-applicable case result needs sourced evidence, not a placeholder entry", (t) => {
+  const { build } = fixture(t, [client]);
+  const condition = { coreLine: 2699, condition: "The client supports this disclosure surface." };
+  const blank: CaseResult = {
+    caseId: o2Case("embedding"),
+    requirementId: "CL-30",
+    outcome: "not-applicable",
+    assertion: "The client has no embedding surface",
+    applicability: { condition, evidence: [{ source: " ", observation: "" }] },
+  };
+  assert.equal(assertion(build([], [blank]), blank.caseId).verdict, "UNVERIFIED");
+  const sourced: CaseResult = {
+    ...blank,
+    applicability: { condition, evidence: [{ source: "capability inventory", observation: "No embeddings." }] },
+  };
+  assert.equal(assertion(build([], [sourced]), blank.caseId).verdict, "NOT APPLICABLE");
+});
+
+test("a protocol-visible pass with only its observation label is not a PASS without a captured witness", (t) => {
+  const { build } = fixture(t, [as]);
+  const registered = ALL_CASES.find((entry) => entry.caseId === "AS-41/P1-withdrawal-records-each-owner-disposition");
+  assert.ok(registered);
+  const bare: CaseResult = { ...registered, outcome: "pass", observation: { kind: "protocol-visible" } };
+  assert.equal(assertion(build([], [bare]), registered.caseId).verdict, "UNVERIFIED");
+  const witnessed: CaseResult = {
+    ...bare,
+    evidence: [
+      {
+        request: { method: "GET", url: "https://example.invalid/", headers: {} },
+        response: { status: 200, headers: {}, body: "{}" },
+      },
+    ],
+  };
+  assert.equal(assertion(build([], [witnessed]), registered.caseId).verdict, "PASS");
 });
