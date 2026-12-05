@@ -398,7 +398,9 @@ describe("wildcard field checks attribute each defect to the observed surface", 
       name: "OAuth delivers the same incomplete grant issued at approval",
       rawGrant: incomplete,
       tokenResponseBody: oauth(incomplete),
-      outcomes: { [approvalCase]: "fail", [tokenCase]: "not-verified" },
+      // Owner review is the approved scope: the OAuth result omits a reviewed field whatever approval captured.
+      outcomes: { [approvalCase]: "fail", [tokenCase]: "fail" },
+      failedClauses: ["7.3-2"],
     },
     {
       name: "duplicate stream in the OAuth grant",
