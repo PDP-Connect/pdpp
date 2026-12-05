@@ -42,6 +42,7 @@ export function expansionValidationUnavailable(status: number): boolean {
 const REDACTED = "<redacted>";
 const BEARER_SECRET = /\bBearer\s+[\w.~+/=-]{8,}/giu;
 const JWT_SECRET = /\beyJ[\w-]+\.[\w-]+\.[\w-]*/gu;
+const FORM_PARAMETER = /(?:^|[?&;])[^?#&;\s=]+=/u;
 const FREE_TEXT_CREDENTIAL =
   /\b(?:access[_-]?token|refresh[_-]?token|client[_-]?secret|password|api[_-]?key|authorization|credential)\s*[:=]\s*(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^\s,;&}]+)/giu;
 const PRIVATE_COMPONENT = /private/iu;
@@ -120,6 +121,9 @@ function redactBody(text: string): string {
   }
 
   const scrubbedText = scrubValue(text);
+  if (!FORM_PARAMETER.test(text)) {
+    return scrubbedText;
+  }
   const parameters = new URLSearchParams(text);
   let changed = false;
   for (const [key, value] of parameters) {
