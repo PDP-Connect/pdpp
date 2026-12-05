@@ -45,7 +45,7 @@ type Fetch = typeof fetch;
 const METADATA_PATH = "/.well-known/oauth-authorization-server/pdpp/v1";
 const DATA_ACCESS_TYPE = "https://pdpp.dev/data-access";
 /** 4xx answers that concern the caller, the route or the load, not the document submitted. */
-const NOT_A_DECLARATION_DECISION: ReadonlySet<number> = new Set([401, 403, 404, 405, 408, 429]);
+const DOCUMENT_REFUSAL = /invalid.*(?:document|declaration|schema)|declaration.*(?:invalid|equivocation)|validation/iu;
 
 /** The owner bearer the server mints from its boot credential. */
 async function ownerBearer(config: VanaFamilyConfig, http: Fetch): Promise<string> {
@@ -133,12 +133,8 @@ function authorizationFamily(config: VanaFamilyConfig, http: Fetch): Authorizati
               if (
                 response.status >= 400 &&
                 response.status < 500 &&
-                response.status >= 400 &&
-                response.status < 500 &&
                 typeof refusal?.error === "string" &&
-                /invalid.*(?:document|declaration|schema)|declaration.*(?:invalid|equivocation)|validation/iu.test(
-                  refusal.error
-                )
+                DOCUMENT_REFUSAL.test(refusal.error)
               ) {
                 return "rejected";
               }

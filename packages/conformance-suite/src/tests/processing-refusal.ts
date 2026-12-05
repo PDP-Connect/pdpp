@@ -50,8 +50,12 @@ const carriesCredential = (value: unknown, issuedCodes: ReadonlySet<string>): bo
   );
 };
 const codesIn = (value: unknown): string[] => {
-  if (Array.isArray(value)) return value.flatMap(codesIn);
-  if (value === null || typeof value !== "object") return [];
+  if (Array.isArray(value)) {
+    return value.flatMap(codesIn);
+  }
+  if (value === null || typeof value !== "object") {
+    return [];
+  }
   return Object.entries(value).flatMap(([name, member]) => [
     ...(name === "code" && typeof member === "string" ? [member] : []),
     ...codesIn(member),

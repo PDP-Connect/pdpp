@@ -5,8 +5,8 @@ import { createHash } from "node:crypto";
 import { isCoreRole, SPEC_SOURCE } from "../requirements/catalog.ts";
 import { ALL_CASES } from "../suite.ts";
 import { SUITE_SHA256 } from "../suite-identity.ts";
-import { buildSection9ScenarioEvidence } from "./section9-scenarios.ts";
 import { TALLY_KEYS } from "./legacy-import.ts";
+import { buildSection9ScenarioEvidence } from "./section9-scenarios.ts";
 
 /** Legacy outcomes a migrated row carries unchanged; every other legacy outcome migrates to not-verified. */
 const CARRIED: ReadonlySet<string> = new Set(["pass", "fail", "advisory"]);

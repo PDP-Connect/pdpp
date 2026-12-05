@@ -51,14 +51,8 @@ export interface StoredData {
   readonly surface: string;
 }
 
+// biome-ignore assist/source/useSortedInterfaceMembers: Preserve the existing observation grouping.
 export interface HeldDataState {
-  /** Independently observable lifecycle answer deliveries processed by the client. */
-  readonly assessmentDeliveries?: readonly {
-    readonly assessedAt: number;
-    readonly grant: string;
-    readonly originalRequestId: string;
-    readonly deliveredToRequestId: string;
-  }[];
   /** Actual source deliveries observed by the fixture RS, keyed by acquisition rather than store label. */
   readonly acquisitions?: readonly { readonly grant: string; readonly id: string }[];
   /**
@@ -77,6 +71,13 @@ export interface HeldDataState {
     readonly grant: string;
     readonly positive: boolean;
     readonly requestId: string;
+  }[];
+  /** Independently observable lifecycle answer deliveries processed by the client. */
+  readonly assessmentDeliveries?: readonly {
+    readonly assessedAt: number;
+    readonly grant: string;
+    readonly originalRequestId: string;
+    readonly deliveredToRequestId: string;
   }[];
   readonly attempts: readonly {
     readonly grant: string;

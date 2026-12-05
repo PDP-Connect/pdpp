@@ -360,15 +360,17 @@ async function checkDeliveredAssessment(
     (deliveries &&
       deliveries.length > deliveriesBefore &&
       deliveries.some(
-      (row) =>
-        row.originalRequestId === expected.originalRequestId &&
-        row.deliveredToRequestId !== "" &&
-        row.grant === expected.grant &&
-        row.assessedAt === expected.assessedAt
+        (row) =>
+          row.originalRequestId === expected.originalRequestId &&
+          row.deliveredToRequestId !== "" &&
+          row.grant === expected.grant &&
+          row.assessedAt === expected.assessedAt
       )) ||
     processed.length > assessmentsBefore;
   if (!processedReplay) {
-    return unverified(`The post-delivery observation contains no new replay evidence (assessment rows ${processed.length}/${assessmentsBefore}; replay deliveries ${deliveries?.length ?? "unavailable"}/${deliveriesBefore}).`);
+    return unverified(
+      `The post-delivery observation contains no new replay evidence (assessment rows ${processed.length}/${assessmentsBefore}; replay deliveries ${deliveries?.length ?? "unavailable"}/${deliveriesBefore}).`
+    );
   }
   if (
     !processed.every(

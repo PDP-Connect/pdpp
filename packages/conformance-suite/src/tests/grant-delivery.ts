@@ -29,11 +29,15 @@ function sameGrants(
   expected: readonly Record<string, unknown>[],
   actual: readonly Record<string, unknown>[] | undefined
 ): boolean {
-  if (!actual || expected.length !== actual.length) return false;
+  if (!actual || expected.length !== actual.length) {
+    return false;
+  }
   const unmatched = [...actual];
   for (const grant of expected) {
     const index = unmatched.findIndex((row) => isDeepStrictEqual(grant, row));
-    if (index < 0) return false;
+    if (index < 0) {
+      return false;
+    }
     unmatched.splice(index, 1);
   }
   return unmatched.length === 0;

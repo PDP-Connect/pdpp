@@ -529,8 +529,14 @@ export const GRANT_INTEGRITY_CASES: readonly ConformanceCase[] = [
       // A refusal alone does not show that the AS revoked the family, so the pass
       // needs the observed `active: false` above.
       if (introspection.kind === "unobserved" || firstIntrospection.kind === "unobserved") {
+        let reason = "introspection did not report an inactive token";
+        if (introspection.kind === "unobserved") {
+          reason = introspection.reason;
+        } else if (firstIntrospection.kind === "unobserved") {
+          reason = firstIntrospection.reason;
+        }
         return unverified(
-          `A family-linked access token was refused, but introspection gave no observed inactive state (${introspection.kind === "unobserved" ? introspection.reason : firstIntrospection.kind === "unobserved" ? firstIntrospection.reason : "unknown"}). A refusal alone does not show that the AS revoked the family.`
+          `A family-linked access token was refused, but introspection gave no observed inactive state (${reason}). A refusal alone does not show that the AS revoked the family.`
         );
       }
       return pass([introspection.evidence, afterReuse.evidence]);

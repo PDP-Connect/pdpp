@@ -291,6 +291,7 @@ const CREDENTIAL_PARAMETERS = new Set([...FORBIDDEN_KEYS, "assertion", "authoriz
 const STRUCTURED_EVIDENCE_KEYS = new Set(["assertion", "authorization", "credential", "dpop"]);
 
 const NON_ALPHANUMERIC = /[^a-z0-9]/gu;
+const CREDENTIAL_CONTAINER_SUFFIX = /(?:^|[_-])(?:value|material)$/iu;
 const TRAILING_PLURAL = /s$/u;
 
 /** A name and its plural say the same thing: `tokens` and `credentials` hold credentials as `token` and `credential` do. */
@@ -331,7 +332,7 @@ function credentialFieldPath(key: string, value: unknown, parentPath: string, me
     (typeof value === "string" && (inSet(STRUCTURED_EVIDENCE_KEYS, field) || namesCredentialComponent(key))) ||
     (value !== null &&
       typeof value === "object" &&
-      /(?:^|[_-])(?:value|material)$/iu.test(key) &&
+      CREDENTIAL_CONTAINER_SUFFIX.test(key) &&
       namesCredentialComponent(key))
     ? memberPath
     : null;
