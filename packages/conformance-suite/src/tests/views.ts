@@ -244,6 +244,30 @@ export const VIEW_CASES: readonly ConformanceCase[] = [
           evidence
         );
       }
+
+      // A freeze is only shown by a record the grant could read before and still reads, field for field.
+      // Without a decodable witness no authorized projection was observed, so the case cannot pass.
+      const witness = firstWitness(before.json);
+      if (before.status !== 200 || !witness) {
+        return unverified(
+          `The original access token's read of '${declared.stream}' before the view was widened returned ${before.status} with no decodable record, so there is no seeded record whose fields can be compared after the change. Closing this needs the grant to read at least one seeded record of '${declared.stream}'.`
+        );
+      }
+      const resolved = [...grantedStream.fields].sort((a, b) => a.localeCompare(b));
+      const afterWitness = after.status === 200 ? witnessById(after.json, witness.id) : undefined;
+      if (!afterWitness) {
+        return fail(
+          `After view '${declared.view}' was widened, the ORIGINAL access token no longer read record '${witness.id}' of '${declared.stream}' (HTTP ${after.status}). Core Section 5 "View evolution": the grant keeps the field set resolved at issuance, so it keeps serving that record unchanged.`,
+          evidence
+        );
+      }
+      const served = Object.keys(afterWitness.payload).sort((a, b) => a.localeCompare(b));
+      if (JSON.stringify(served) !== JSON.stringify(resolved)) {
+        return fail(
+          `After view '${declared.view}' was widened, record '${witness.id}' came back with fields ${JSON.stringify(served)}, not the ${JSON.stringify(resolved)} resolved at issuance. A grant is bound to exactly the field set resolved at issuance.`,
+          evidence
+        );
+      }
       return pass(evidence);
     },
   },
@@ -360,6 +384,32 @@ export const VIEW_CASES: readonly ConformanceCase[] = [
     },
   },
 ];
+
+/** A record the response carried, identified by its `id`, with the field names it served. */
+interface WitnessRecord {
+  readonly id: string;
+  readonly payload: Record<string, unknown>;
+}
+
+function witnessRecords(body: unknown): WitnessRecord[] {
+  const data = typeof body === "object" && body !== null ? (body as { data?: unknown }).data : undefined;
+  if (!Array.isArray(data)) {
+    return [];
+  }
+  return data.flatMap((row): WitnessRecord[] => {
+    const { id, data: payload } = (typeof row === "object" && row !== null ? row : {}) as {
+      id?: unknown;
+      data?: unknown;
+    };
+    return typeof id === "string" && typeof payload === "object" && payload !== null && !Array.isArray(payload)
+      ? [{ id, payload: payload as Record<string, unknown> }]
+      : [];
+  });
+}
+
+const firstWitness = (body: unknown): WitnessRecord | undefined => witnessRecords(body)[0];
+const witnessById = (body: unknown, id: string): WitnessRecord | undefined =>
+  witnessRecords(body).find((record) => record.id === id);
 
 /**
  * Whether any returned record carries `field`.

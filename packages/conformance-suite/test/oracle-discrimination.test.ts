@@ -2233,6 +2233,52 @@ describe("staged field refusal and sync visibility", () => {
     }
   });
 
+  it("fails a sparse sync row that carries a granted field the sparse request did not ask for", async () => {
+    for (const withWrite of [false, true]) {
+      for (const extra of [{ note: "granted" }, { unknown_extra: 1 }]) {
+        const stored = { id: recordId, title: null, note: "granted", secret: "outside fixture grant" };
+        const scopedGrant = { ...grant, rawGrant: { streams: [{ name: stream, fields: ["id", "title", "note"] }] } };
+        const fixture: SparseProjectionFixture = {
+          stream,
+          grant: scopedGrant,
+          record: { id: recordId, instanceId: instance, data: { ...stored } },
+          requestedField: "title",
+          requiredFields: ["id", "new_label"],
+          omittedField: "note",
+          ...(withWrite && {
+            sync: {
+              hiddenField: "secret",
+              write: (field: string) => {
+                const name = field === "secret" ? field : "note";
+                const before = stored[name];
+                stored[name] = `${before} updated`;
+                return Promise.resolve({ before, after: stored[name] });
+              },
+            },
+          }),
+        };
+        {
+          // biome-ignore lint/performance/noAwaitInLoops: each variant operates on its own seeded record.
+          const result = await runWireFixture(
+            "RS-30/sparse-sync-keeps-missing-frozen-field-absent-and-stored-null-remains-null",
+            (url) => {
+              const cursor = url.searchParams.get("changes_since");
+              const leaky = withWrite && cursor !== "beginning";
+              const row = leaky || !withWrite ? { id: recordId, title: null, ...extra } : { id: recordId, title: null };
+              return terminalPage(cursor === "beginning" ? "baseline" : "resumed", [fixtureRow(row)]);
+            },
+            { sparseProjectionFixture: () => Promise.resolve(fixture) }
+          );
+          assert.equal(
+            result.outcome,
+            "fail",
+            `${withWrite ? "resumed" : "opening"} ${JSON.stringify(extra)}: ${result.detail ?? ""}`
+          );
+        }
+      }
+    }
+  });
+
   it("redacts a deleted target on a later page and remembers the redaction across a same-value restore", async () => {
     for (const mode of [
       "clean",

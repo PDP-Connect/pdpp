@@ -508,6 +508,12 @@ async function checkDeletionAfterPageOne(context: CaseContext, semantics: Fixtur
     return unverified("The first changes_since page did not continue after one of three records.");
   }
   const served = String(page[0]?.id);
+  if (!writes.some((write) => write.key === served) || page[0]?.deleted === true) {
+    return fail(
+      "The first changes_since page served a record that is not one of the three seeded witnesses, or a deletion marker, so the session did not begin from the seeded records.",
+      evidence
+    );
+  }
   const [victim, survivor] = writes.map((write) => String(write.key)).filter((key) => key !== served);
   const victimWrite = writes.find((write) => write.key === victim);
   if (!(victim && survivor && victimWrite)) {

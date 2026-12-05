@@ -41,6 +41,8 @@ type Defect =
   | "accept-invalid-update"
   | "mutate-then-reject"
   | "serve-deleted-later"
+  | "first-row-unseeded"
+  | "first-row-tombstone"
   | "ignore-required"
   | "rs-uses-declaration-floor";
 
@@ -183,6 +185,15 @@ function simulate(defect: Defect, semantics: FixtureSemantics) {
       const served = defect === "serve-deleted-later" ? item.row : current;
       return served ? [envelope(item.id, served)] : [];
     });
+    const [first] = data;
+    if (first && state.sync && state.offset === 0) {
+      if (defect === "first-row-unseeded") {
+        data[0] = { ...first, id: "phantom" };
+      }
+      if (defect === "first-row-tombstone") {
+        data[0] = { object: "record", id: first.id, instance_id: INSTANCE, deleted: true, removal: "deleted" };
+      }
+    }
     const more = state.offset + limit < state.items.length;
     const last = page.at(-1)?.row;
     return reply(200, {
@@ -419,6 +430,11 @@ describe("record continuation cases", () => {
       assert.equal(clean.outcome, "pass", `${semantics}: ${clean.detail ?? ""}`);
       const stale = await runCaseWith(DELETION(semantics), "serve-deleted-later", semantics);
       assert.equal(stale.outcome, "fail", `${semantics}: ${stale.detail ?? stale.outcome}`);
+      for (const defect of ["first-row-unseeded", "first-row-tombstone"] as const) {
+        // biome-ignore lint/performance/noAwaitInLoops: each defect owns a loopback server.
+        const result = await runCaseWith(DELETION(semantics), defect, semantics);
+        assert.equal(result.outcome, "fail", `${semantics} ${defect}: ${result.detail ?? result.outcome}`);
+      }
     }
   });
 

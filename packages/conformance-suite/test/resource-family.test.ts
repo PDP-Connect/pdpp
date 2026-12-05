@@ -357,6 +357,7 @@ test("8.3-2b does not pass when the present record read is an empty 200", async 
 
 const BLOB_TEXT = "PDPP resource blob\n";
 const BYTES_WITNESS = /bytes/u;
+const OWNER_WITNESS = /Owner token/u;
 
 for (const served of ["wrong bytes\n", ""]) {
   test(`RS-1 fails a blob URL that returns 200 with ${served === "" ? "no" : "different"} bytes`, async () => {
@@ -452,6 +453,24 @@ test("8.3-2b is judged on a target that rejects a supplied instance_id selector"
   }
 });
 
+// ---- RS-1: a failure observed before the owner token is checked must still be reported.
+
+test("RS-1 keeps a recorded failure when the adapter has no owner token", async () => {
+  const peer = await startResourceStandIn();
+  const metadata = new RegExp(`/streams/${peer.fixture.cast.streams.primary}$`, "u");
+  const front = await through(peer, {
+    request: (url) => (metadata.test(url.pathname) ? Response.json({}, { status: 404 }) : undefined),
+  });
+  try {
+    const { ownerToken: _ownerToken, ...withoutOwner } = front.family;
+    const result = await runFamilyCase(byId("RS-1"), { families: { resources: withoutOwner } });
+    assert.equal(result.outcome, "fail", JSON.stringify(result));
+  } finally {
+    await front.close();
+    await peer.close();
+  }
+});
+
 test("8.3-2b does not fail ordinary field text that mentions subject_id", async () => {
   const peer = await startResourceStandIn();
   const front = await through(peer, {
@@ -462,6 +481,18 @@ test("8.3-2b does not fail ordinary field text that mentions subject_id", async 
     assert.equal(result.outcome, "pass", JSON.stringify(result));
   } finally {
     await front.close();
+    await peer.close();
+  }
+});
+
+test("RS-1 is not verified, naming the owner token, when nothing failed and the adapter has no owner token", async () => {
+  const peer = await startResourceStandIn();
+  try {
+    const { ownerToken: _ownerToken, ...withoutOwner } = peer;
+    const result = await runFamilyCase(byId("RS-1"), { families: { resources: withoutOwner } });
+    assert.equal(result.outcome, "not-verified", JSON.stringify(result));
+    assert.match(JSON.stringify(result), OWNER_WITNESS);
+  } finally {
     await peer.close();
   }
 });
