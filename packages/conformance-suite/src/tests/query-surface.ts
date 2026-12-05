@@ -505,7 +505,10 @@ function inspectHiddenWriteDelta(
 ): CaseVerdict | undefined {
   const hiddenBody = asList(result.json);
   if (result.status !== 200 || !Array.isArray(hiddenBody?.data)) {
-    return unverified("The hidden-write delta did not provide a successful list to inspect.");
+    return fail(
+      `Resuming a valid next_changes_since after a write outside the grant returned ${result.status === 200 ? "a 200 that is not a list page" : result.status}, so the delta that would show a leak could not be read.`,
+      evidence
+    );
   }
   const extra = outsideGrantFields(hiddenBody.data, allowlist);
   if (extra.length > 0) {
@@ -533,7 +536,10 @@ function verifyResumedProjection(
 ): CaseVerdict {
   const visibleBody = asList(result.json);
   if (result.status !== 200 || !Array.isArray(visibleBody?.data)) {
-    return unverified("The visible-write delta did not provide a successful records list to inspect.");
+    return fail(
+      `Resuming a valid next_changes_since after an authorized write returned ${result.status === 200 ? "a 200 that is not a list page" : result.status}, so the positive control did not deliver the change.`,
+      evidence
+    );
   }
   const extra = outsideGrantFields(visibleBody.data, allowlist);
   if (extra.length > 0) {
