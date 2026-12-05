@@ -324,6 +324,15 @@ function frozenProjection(evidence: FrozenReadEvidence, stream: Json): CaseVerdi
   const requested = control.selection.fields;
   const floor = stream.required_fields as string[];
   const granted = stream.fields as string[];
+  const projected = (capture: IntrospectedRead) =>
+    rows(capture.result.body)?.find((row) => row.id === record.id && row.instance_id === record.instance)?.data;
+  const expected = Object.fromEntries(
+    Object.entries(record.data).filter(([name]) => floor.includes(name) || requested?.includes(name))
+  );
+  // The original read is judged against its own frozen grant, whatever later captures show or lack.
+  if (requested?.length && !isDeepStrictEqual(projected(control), expected)) {
+    return fail("The captured sparse read did not return exactly the frozen floor and the requested fields.");
+  }
   const distinguishes = currentRequiredFields?.some(
     (name) =>
       Object.hasOwn(record.data, name) && granted.includes(name) && !floor.includes(name) && !requested?.includes(name)
@@ -340,20 +349,24 @@ function frozenProjection(evidence: FrozenReadEvidence, stream: Json): CaseVerdi
       "Requires observed current schema changes that distinguish the old and new floors on a populated sparse read."
     );
   }
-  const expected = Object.fromEntries(
-    Object.entries(record.data).filter(([name]) => floor.includes(name) || requested.includes(name))
-  );
-  const projected = (capture: IntrospectedRead) =>
-    rows(capture.result.body)?.find((row) => row.id === record.id && row.instance_id === record.instance)?.data;
   if (!sameFrozenContext(control, afterDeclarationChange)) {
-    return unverified("The AS did not supply the original grant and bindings after the declaration change.");
+    return unverified(
+      laterContextCaptured(afterDeclarationChange)
+        ? "The AS reported a different grant or instance bindings after the declaration change, so the later read cannot be judged against the original frozen floor."
+        : "The AS did not supply the original grant and bindings after the declaration change."
+    );
   }
   return allowedRead(afterDeclarationChange) &&
     queryMatches(control, afterDeclarationChange) &&
-    isDeepStrictEqual(projected(control), expected) &&
     isDeepStrictEqual(projected(afterDeclarationChange), expected)
     ? pass()
     : fail("The captured sparse read or its authorization context changed the grant's frozen projection.");
+}
+
+/** Whether the later introspection was captured as an active client context, so a mismatch is an observed change. */
+function laterContextCaptured(read: IntrospectedRead): boolean {
+  const context = object(read.introspection.body);
+  return read.introspection.status === 200 && context?.active === true && context.pdpp_token_kind === "client";
 }
 
 function sameFrozenContext(before: IntrospectedRead, after: IntrospectedRead): boolean {
