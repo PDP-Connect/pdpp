@@ -44,7 +44,7 @@ For a client assessment, point `--target` at an adapter module that claims `clie
 
 ## Manifest
 
-The manifest is a JSON array of packets. Each completed finding includes at least one artifact. Paths are relative to the manifest directory, and the digest is the lowercase SHA-256 of the exact file bytes. Use `sha256sum <file>` after the file is ready to share.
+The manifest is a JSON array of packets. Each completed finding includes at least one artifact, and no artifact may be an empty file. Paths are relative to the manifest directory, and the digest is the lowercase SHA-256 of the exact file bytes. Use `sha256sum <file>` after the file is ready to share.
 
 ```json
 [
@@ -77,7 +77,7 @@ The manifest is a JSON array of packets. Each completed finding includes at leas
 ]
 ```
 
-Copy the exact target ID, version, base URL, and both identity digests from the adapter or its configuration. Use one packet per scope and role. Choose `pass` or `fail` when the reviewed artifacts determine the finding. Use `pending` when evidence is incomplete. Use `not-applicable` only for a conditional scope. State the absent condition in the claim and attach evidence of its absence on this role and revision.
+Copy the exact target ID, version, base URL, and both identity digests from the adapter or its configuration. Use one packet per scope and role. Choose `pass` or `fail` when the reviewed artifacts determine the finding. Use `pending` when evidence is incomplete. Use `not-applicable` only for a conditional scope. Add `"absence": {"condition": "<the exact Core condition>", "source": "<where its absence was observed>"}` and attach evidence of that absence on this role and revision. The suite rejects a packet whose condition text differs from the scope's own.
 
 Add `--review-evidence ./review.json` to the same run command. The CLI checks the manifest against the target, both identity digests, claimed roles, locked Core digest, and suite digest. Reassess the packet when the suite changes. It resolves each evidence artifact beneath the manifest directory and verifies its contents against the supplied hash. The reported metadata identifies the reviewed files. Keep the files with the manifest so another reviewer can repeat the verification.
 

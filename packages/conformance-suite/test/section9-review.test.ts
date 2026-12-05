@@ -31,6 +31,10 @@ const c4OwnerDisplay = "C4.owner-deletion-date";
 const c7 = "C7.each-supported-profile";
 const c7OwnerDisplay = "C7.owner-stop-time";
 const privateText = "synthetic-private";
+const PROCESSING_CONDITION = "The deployment supports a registered processing profile.";
+const TRAINING_CONDITION = "The deployment supports a registered training profile.";
+const RECEIPT_CONDITION = "The client sends a received report.";
+const absenceOf = (condition: string) => ({ absence: { condition, source: "synthetic-inventory" } });
 const reviewIdentity = {
   deploymentSha256: createHash("sha256").update("deployed image and immutable configuration").digest("hex"),
   adapterFixtureSha256: createHash("sha256").update("adapter revision and synthetic fixtures").digest("hex"),
@@ -117,7 +121,7 @@ test("C4 records the on-wire receipt clock and the owner deletion date as indepe
   );
   assert.equal(assertion(complete, c4OwnerDisplay).verdict, "UNVERIFIED");
 
-  const noReceiptReport = build([{ ...wire, outcome: "not-applicable" }]);
+  const noReceiptReport = build([{ ...wire, outcome: "not-applicable", ...absenceOf(RECEIPT_CONDITION) }]);
   assert.equal(assertion(noReceiptReport, c4).verdict, "NOT APPLICABLE");
   assert.deepEqual(assertion(noReceiptReport, c4OwnerDisplay).evidenceByRole, [{ role: as, outcome: "pending" }]);
 });
@@ -157,7 +161,7 @@ test("C7 requires the AS owner stop-time observation independently of wire proce
 
 test("C7 permits separate N/A findings for a source-pinned empty processing inventory", (t) => {
   const { packet, build } = fixture(t, [as, client]);
-  const waived = { ...packet, outcome: "not-applicable" };
+  const waived = { ...packet, outcome: "not-applicable", ...absenceOf(PROCESSING_CONDITION) };
   const wire = [as, client].map((role) => ({ ...waived, procedureId: c7, role }));
   const display = { ...waived, procedureId: c7OwnerDisplay, role: as };
   const inventory = { profiles: [], source: "deployment inventory" };
@@ -262,7 +266,7 @@ test("exit code 0 requires metadata for a full run", (t) => {
 
 test("only a conditional static procedure and its bound role can receive a justified N/A", (t) => {
   const { packet, build } = fixture(t, [as, client]);
-  const waived = { ...packet, procedureId: c7, role: as, outcome: "not-applicable" };
+  const waived = { ...packet, procedureId: c7, role: as, outcome: "not-applicable", ...absenceOf(PROCESSING_CONDITION) };
   const pending = { ...waived, role: client, outcome: "pending", evidenceFiles: [] };
   const row = assertion(build([waived, pending]), c7);
   assert.equal(row.verdict, "UNVERIFIED");
@@ -675,13 +679,13 @@ test("an observed review failure in any role fails the scenario's top-level verd
   assert.equal(assertion(failedOne, c7).verdict, "FAIL");
   // A failed review wins over a not-applicable sibling.
   const inventory = { profiles: [], source: "deployment inventory" };
-  const mixed = build([{ ...wire[0], outcome: "fail" }, { ...wire[1], outcome: "not-applicable" }], [], inventory);
+  const mixed = build([{ ...wire[0], outcome: "fail" }, { ...wire[1], outcome: "not-applicable", ...absenceOf(PROCESSING_CONDITION) }], [], inventory);
   assert.equal(assertion(mixed, c7).verdict, "FAIL");
 });
 
 test("a bare N/A review cannot waive a training procedure when the inventory lists profiles", (t) => {
   const { packet, build } = fixture(t, [client]);
-  const waived = { ...packet, procedureId: "O9a.supported-profile", role: client, outcome: "not-applicable" };
+  const waived = { ...packet, procedureId: "O9a.supported-profile", role: client, outcome: "not-applicable", ...absenceOf(TRAINING_CONDITION) };
   // The profile list is not classified, so whether any profile permits training is unknown.
   const unknown = build([waived], [], { profiles: ["example-profile"], source: "deployment inventory" });
   assert.deepEqual(assertion(unknown, "O9a.supported-profile").evidenceByRole, [{ role: client, outcome: "pending" }]);
@@ -725,4 +729,43 @@ test("a protocol-visible pass with only its observation label is not a PASS with
     ],
   };
   assert.equal(assertion(build([], [witnessed]), registered.caseId).verdict, "PASS");
+});
+
+test("a review artifact must hold content, and a N/A packet must name its condition and the source of the absence", (t) => {
+  const { packet, build } = fixture(t, [as, client]);
+  const finding = { ...packet, procedureId: c7, role: as };
+  // A zero-byte file has a correct digest and proves only that a file exists.
+  const emptyName = "synthetic-empty.txt";
+  const directory = mkdtempSync(join(tmpdir(), "pdpp-empty-"));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  writeFileSync(join(directory, emptyName), "");
+  const empty = { path: emptyName, description: privateText, sha256: createHash("sha256").update("").digest("hex") };
+  assert.throws(
+    () =>
+      buildReport({
+        suite: { ...SUITE, revision: "a".repeat(40), dirty: false },
+        target: packet.target,
+        run: { startedAt: "", finishedAt: "", timestampsFixed: true },
+        cases: [],
+        registeredCases: ALL_CASES,
+        reviewEvidence: { directory, packets: [{ ...finding, evidenceFiles: [empty] }] },
+      }),
+    ReviewEvidenceError
+  );
+  // N/A: the packet states the exact Core condition and where its absence was observed.
+  const waived = { ...finding, outcome: "not-applicable" };
+  assert.throws(() => build([waived]), ReviewEvidenceError, "no absence statement");
+  const condition = "The deployment supports a registered processing profile.";
+  assert.throws(() => build([{ ...waived, absence: { condition: "Some other condition.", source: "inventory" } }]), ReviewEvidenceError);
+  assert.throws(() => build([{ ...waived, absence: { condition, source: " " } }]), ReviewEvidenceError);
+  assert.equal(build([{ ...waived, absence: { condition, source: "inventory" } }]).reviewEvidence.length, 1);
+});
+
+test("the report says a target's deployment pins are declared by the operator, not observed from the target", (t) => {
+  const { build } = fixture(t, [as]);
+  const report = build([]);
+  assert.equal(report.governanceReview.targetIdentity, "pinned");
+  assert.equal(report.governanceReview.targetIdentityBasis, "declared");
+  const markdown = renderMarkdown(shareableReport(report));
+  assert.ok(markdown.includes("declared by the operator and not observed from the target"), markdown.slice(0, 900));
 });

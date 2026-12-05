@@ -28,6 +28,8 @@ export interface GovernanceReview {
   }[];
   readonly status: ReviewReadiness;
   readonly targetIdentity: "pinned" | "unpinned";
+  /** Pins come from the operator's configuration. No adapter observes an immutable build identity, so none is "observed". */
+  readonly targetIdentityBasis: "declared";
 }
 
 /** Combine the three evidence inventories after their role-specific findings have been assessed. */
@@ -88,6 +90,7 @@ export function assessGovernanceReview(
   return {
     byRole: governanceByRole,
     targetIdentity: targetPinned ? "pinned" : "unpinned",
+    targetIdentityBasis: "declared",
     status: reviewReadiness(
       governanceByRole.some(({ status }) => status === "failed"),
       governanceByRole.length === 0 || governanceByRole.some(({ status }) => status === "incomplete")
