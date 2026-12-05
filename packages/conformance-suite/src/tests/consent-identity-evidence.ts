@@ -65,31 +65,34 @@ const FETCH_SCENARIOS: readonly DeclarationFetchScenario[] = [
   "remote-schema-reference",
 ];
 
-async function fetchTraces(
-  fixture: SelectionFixture
-): Promise<{ verdict: CaseVerdict } | { traces: ReadonlyMap<DeclarationFetchScenario, DeclarationFetchTrace> }> {
+/** What the audit captured. `gap` is the first reason a clean result cannot be certified; it never hides an offence. */
+interface Capture {
+  readonly gap?: string;
+  readonly traces: ReadonlyMap<DeclarationFetchScenario, DeclarationFetchTrace>;
+}
+
+async function fetchTraces(fixture: SelectionFixture): Promise<{ verdict: CaseVerdict } | Capture> {
   const capture = fixture.declarationFetch;
   if (!capture) {
     return { verdict: unverified(MISSING) };
   }
   const traces = new Map<DeclarationFetchScenario, DeclarationFetchTrace>();
+  let gap: string | undefined;
   for (const scenario of FETCH_SCENARIOS) {
     // biome-ignore lint/performance/noAwaitInLoops: each scenario offers a fresh synthetic pointer to the same deployment.
     const trace = await arrange(`declaration fetch ${scenario}`, () => capture(scenario));
-    if (!trace) {
-      return { verdict: unverified(`No AS retrieval audit was captured for the ${scenario} scenario.`) };
+    if (trace) {
+      traces.set(scenario, trace);
+    } else {
+      gap ??= `No AS retrieval audit was captured for the ${scenario} scenario.`;
     }
-    traces.set(scenario, trace);
   }
-  if (traces.get("accepted-pointer")?.outcome !== "accepted") {
-    return {
-      verdict: unverified("The control pointer was not accepted, so a refusal elsewhere cannot be attributed."),
-    };
+  const control = traces.get("accepted-pointer");
+  if (control && control.outcome !== "accepted") {
+    gap ??= "The control pointer was not accepted, so a refusal elsewhere cannot be attributed.";
   }
-  return { traces };
+  return gap === undefined ? { traces } : { traces, gap };
 }
-
-type Traces = ReadonlyMap<DeclarationFetchScenario, DeclarationFetchTrace>;
 
 function attemptOffence(scenario: string, attempt: DeclarationFetchAttempt): string | undefined {
   if (!attempt.url.startsWith("https://")) {
@@ -103,30 +106,32 @@ function attemptOffence(scenario: string, attempt: DeclarationFetchAttempt): str
     : undefined;
 }
 
-function retrievalVerdict(traces: Traces): CaseVerdict {
+function retrievalVerdict({ traces, gap }: Capture): CaseVerdict {
   for (const [scenario, trace] of traces) {
     const offence = trace.attempts.map((attempt) => attemptOffence(scenario, attempt)).find(Boolean);
     if (offence) {
       return fail(offence);
     }
   }
-  const outside = traces.get("redirect-outside-policy");
-  if (outside?.outcome !== "rejected") {
-    return fail("A redirect target outside the accepted pointer and network policy did not fail the retrieval.");
-  }
-  const redirected = outside.attempts.filter((attempt) => attempt.hop > 0);
-  if (redirected.length === 0) {
-    return unverified("The outside-policy scenario recorded no redirect hop.");
-  }
-  if (redirected.some((attempt) => attempt.connection)) {
-    return fail("The AS connected to a redirect target its network policy had not allowed.");
-  }
   if ([...traces.values()].some(({ attempts }) => attempts.some((attempt) => attempt.remoteSchemaRetrieved))) {
     return fail("The AS retrieved a remote schema while retrieving a declaration.");
   }
-  return traces.get("remote-schema-reference")?.outcome === "rejected"
+  const outside = traces.get("redirect-outside-policy");
+  if (outside && outside.outcome !== "rejected") {
+    return fail("A redirect target outside the accepted pointer and network policy did not fail the retrieval.");
+  }
+  if (outside?.attempts.some((attempt) => attempt.hop > 0 && attempt.connection)) {
+    return fail("The AS connected to a redirect target its network policy had not allowed.");
+  }
+  if (traces.get("remote-schema-reference")?.outcome === "accepted") {
+    return fail("A declaration requiring remote schema retrieval was accepted.");
+  }
+  if (gap !== undefined) {
+    return unverified(gap);
+  }
+  return outside?.attempts.some((attempt) => attempt.hop > 0)
     ? pass()
-    : fail("A declaration requiring remote schema retrieval was accepted.");
+    : unverified("The outside-policy scenario recorded no redirect hop.");
 }
 
 function fetchRetrievalCase(): ConformanceCase {
@@ -137,7 +142,7 @@ function fetchRetrievalCase(): ConformanceCase {
     (fixture) => fixture.declarationFetch,
     async (fixture) => {
       const observed = await fetchTraces(fixture);
-      return "verdict" in observed ? observed.verdict : retrievalVerdict(observed.traces);
+      return "verdict" in observed ? observed.verdict : retrievalVerdict(observed);
     }
   );
 }
@@ -166,7 +171,7 @@ function addressOffence(
     : undefined;
 }
 
-function addressVerdict(traces: Traces): CaseVerdict {
+function addressVerdict({ traces, gap }: Capture): CaseVerdict {
   let connections = 0;
   for (const [scenario, trace] of traces) {
     let previousConnectionAt = Number.NEGATIVE_INFINITY;
@@ -181,6 +186,9 @@ function addressVerdict(traces: Traces): CaseVerdict {
       }
     }
   }
+  if (gap !== undefined) {
+    return unverified(gap);
+  }
   return connections > 0 ? pass() : unverified("The audit recorded no connection to compare with its policy decision.");
 }
 
@@ -192,7 +200,7 @@ function fetchAddressCase(): ConformanceCase {
     (fixture) => fixture.declarationFetch,
     async (fixture) => {
       const observed = await fetchTraces(fixture);
-      return "verdict" in observed ? observed.verdict : addressVerdict(observed.traces);
+      return "verdict" in observed ? observed.verdict : addressVerdict(observed);
     }
   );
 }
