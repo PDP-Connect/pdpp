@@ -270,6 +270,9 @@ async function observeBothIssuers(
         if (erasureReportTrial && app.restart) {
           rounds.shift();
         }
+        // A misdirected request seen at either issuer fails the case; an issuer the application never completed
+        // only leaves it unresolved after every issuer and round has been observed.
+        let unresolved: CaseVerdict | undefined;
         for (const round of rounds) {
           if (round === 1) {
             // biome-ignore lint/performance/noAwaitInLoops: the second round must observe the restarted application.
@@ -278,12 +281,13 @@ async function observeBothIssuers(
           for (const target of targets) {
             // biome-ignore lint/performance/noAwaitInLoops: attribute each application action to exactly one grant.
             const verdict = await observe(app, target);
-            if (verdict) {
+            if (verdict?.outcome === "fail") {
               return verdict;
             }
+            unresolved ??= verdict;
           }
         }
-        return pass();
+        return unresolved ?? pass();
       } finally {
         await app.close();
       }

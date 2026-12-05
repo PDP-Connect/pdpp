@@ -238,6 +238,35 @@ it("lifecycle issuer binding requires a witnessed report and accepts ordinary re
   }
 });
 
+it("CL-28 judges both issuers: a misdirected refresh wins over an earlier grant that never completed", async (t) => {
+  const testCase = CLIENT_DISCOVERY_CASES.find((candidate) => candidate.caseId.startsWith("CL-28/refresh"));
+  assert.ok(testCase);
+  const client = await createPdppClientUnderTest();
+  t.after(() => client.fixture.close());
+  const context = { ...makeContext(new ReferenceTargetAdapter(), []), client };
+  const run = (skipHandle?: string, defect?: string) =>
+    runCase(testCase, {
+      ...context,
+      client: {
+        ...client,
+        async openIssuerBoundClient() {
+          const app = await openIssuerApp(defect)();
+          const { refresh } = app;
+          assert.ok(refresh);
+          return {
+            ...app,
+            refresh: (handle: string) =>
+              handle === skipHandle ? Promise.resolve({ ok: false, status: 0 }) : refresh(handle),
+          };
+        },
+      },
+    });
+  const defective = await run("handle-0", "issuer-from-token-claim");
+  assert.equal(defective.outcome, "fail", defective.detail ?? "");
+  const incomplete = await run("handle-0");
+  assert.equal(incomplete.outcome, "not-verified", incomplete.detail ?? "");
+});
+
 function tokenIssuerClaim(token: string): string | undefined {
   try {
     const claims = JSON.parse(Buffer.from(token.split(".")[1] ?? "", "base64url").toString("utf8")) as {
