@@ -318,18 +318,21 @@ export function countRecords(
   };
 }
 
-/** Evidence that a Core condition does not hold: at least one nonblank observation with a named source. */
-const showsConditionAbsent = (evidence: readonly AssertionEvidence[] | undefined) =>
+/** Sourced evidence: at least one nonblank observation with a named source. */
+const hasSourcedEvidence = (evidence: readonly AssertionEvidence[] | undefined) =>
   Boolean(evidence?.some(({ observation, source }) => observation?.trim() && source?.trim()));
 
-/** A not-applicable result without sourced evidence of absence is not verified, naming that evidence. */
+/** A result without sourced evidence is not verified, naming that evidence. */
 function vetPlannedOutcome(item: AssertionPlanItem, result: AssertionResult): AssertionResult {
   assertPlannedOutcome(item, result);
-  return result.outcome === "not-applicable" && !showsConditionAbsent(result.evidence)
+  const needsEvidence = result.outcome === "pass" || result.outcome === "fail" || result.outcome === "not-applicable";
+  return needsEvidence && !hasSourcedEvidence(result.evidence)
     ? {
         caseId: result.caseId,
         outcome: "not-verified",
-        missingInput: `Sourced evidence that the condition does not hold for ${item.caseId}`,
+        missingInput: `Sourced evidence ${
+          result.outcome === "not-applicable" ? "that the condition does not hold" : "of the observation"
+        } for ${item.caseId}`,
       }
     : result;
 }
