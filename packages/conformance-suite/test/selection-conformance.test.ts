@@ -343,6 +343,7 @@ function fixture(defect?: string): SelectionFixture {
               ...(defect === "show-preview-scope-on-final-review" && { streams: [...streams, optional] }),
             },
             ...(defect !== "unread-approval-artifact" &&
+              defect !== "unread-artifact-retain-link" &&
               defect !== "unread-artifact-wrong-revision" &&
               !(twoStreamApproval && defect === "missing-artifact-wrong-floor") && {
                 artifact: {
@@ -388,7 +389,10 @@ function fixture(defect?: string): SelectionFixture {
                   ...result,
                   client: {
                     client_id: CLIENT,
-                    client_display: defect === "retain-unshown-link" ? options?.clientDisplay : clientDisplay,
+                    client_display:
+                      defect === "retain-unshown-link" || defect === "unread-artifact-retain-link"
+                        ? options?.clientDisplay
+                        : clientDisplay,
                   },
                 };
               }
@@ -741,6 +745,7 @@ it("reviewed client display must equal the artifact display and must not be empt
   for (const [defect, evidence] of [
     ["artifact-extra-display", "differs from the final approval artifact"],
     ["empty-display", "rendered no requester metadata"],
+    ["unread-artifact-retain-link", "retained a URI that consent did not present"],
   ] as const) {
     adapter.selectionFixture = async () => fixture(defect);
     // biome-ignore lint/performance/noAwaitInLoops: Each defect uses a separate owner transaction.
