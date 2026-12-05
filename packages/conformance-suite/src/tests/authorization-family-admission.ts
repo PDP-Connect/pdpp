@@ -86,35 +86,59 @@ async function representativeStage(
   return { ...staged, observation: input(staged.review.representative, "Representative review and approval events") };
 }
 
+type PermissionResult =
+  | { readonly kind: "refused" }
+  | { readonly kind: "undecided"; readonly why: string }
+  | {
+      readonly kind: "issued";
+      readonly grant: unknown;
+      /** Absent when the token result or the authenticated RS observation was not available. */
+      readonly introspected?: unknown;
+    };
+
+const TERMINAL_OAUTH_ERROR = /^[\x20-\x21\x23-\x5B\x5D-\x7E]+$/u;
+
+/** A structured terminal OAuth denial: an `error` code (RFC 6749 section 4.1.2.1 / 5.2) and no credential or code. */
+const denial = (error: unknown) => typeof error === "string" && TERMINAL_OAUTH_ERROR.test(error);
+
 /**
  * What an AS issues for a detail that carries a processing permission it supports: exactly the requested set, or
- * nothing. `undefined` means the AS refused the request, which Core permits; any other result is the grant issued.
+ * a structured terminal OAuth denial, which Core permits. Anything else that is not a grant (a server error, a
+ * callback with neither a code nor an error) is no decision.
  */
-async function issuedPermissions(family: AuthorizationFamily, permission: string) {
+async function issuedPermissions(family: AuthorizationFamily, permission: string): Promise<PermissionResult> {
   const detail = selection({ processing_permissions: [permission] });
   const client = await oauth(family);
   const response = await client.direct([detail]);
   if (!response.headers.get("location")) {
-    return;
+    const refusal =
+      response.status >= 400 && response.status < 500 ? record(await response.json().catch(() => ({}))) : {};
+    return denial(refusal.error) && !("code" in refusal) && !("access_token" in refusal)
+      ? { kind: "refused" }
+      : {
+          kind: "undecided",
+          why: `The authorization endpoint answered HTTP ${response.status} without a review location or an OAuth error.`,
+        };
   }
   const review = await reviewFrom(family, response);
-  const { query, code } = await (async () => {
-    const result = await review.finish("approve", review.revision);
-    const params = callback(result, family.client);
-    return { query: params, code: params?.get("code") };
-  })();
-  void query;
+  const params = callback(await review.finish("approve", review.revision), family.client);
+  const code = params?.get("code");
   if (!code) {
-    return;
+    return denial(params?.get("error"))
+      ? { kind: "refused" }
+      : { kind: "undecided", why: "The callback carried neither an authorization code nor an OAuth error." };
   }
   const body = record(await (await client.redeem(code)).json());
   const details = body.authorization_details;
   const grant = Array.isArray(details) ? record(record(details[0]).grant) : {};
-  const inspected = input(family.introspect, "Authenticated RS grant observation");
-  const token = input(text(body.access_token), "A token for the grant issued with a processing permission");
+  const token = text(body.access_token);
+  const inspected = family.introspect;
+  if (!(token && inspected)) {
+    return { kind: "issued", grant: grant.processing_permissions };
+  }
   const rs = record(await inspected(token));
   const introspected = Array.isArray(rs.authorization_details) ? record(record(rs.authorization_details[0]).grant) : {};
-  return { grant: grant.processing_permissions, introspected: introspected.processing_permissions };
+  return { kind: "issued", grant: grant.processing_permissions, introspected: introspected.processing_permissions };
 }
 
 const sameStrings = (value: unknown, expected: readonly string[]) =>
@@ -162,17 +186,54 @@ const processingAuthority: FamilyCase<"authorization"> = {
     }
     const permission = family.processingPermission;
     const issued = await issuedPermissions(family, permission);
+    const evidenceSource =
+      "A detail requesting one supported processing permission, the token result and authenticated resource context";
+    const exact = (value: unknown) => sameStrings(value, [permission]);
+    if (issued.kind === "undecided") {
+      return {
+        byRecord: {
+          "6.8-24b": control,
+          "AS-36d": { outcome: "not-verified", missingInput: issued.why, cause: "target" },
+        },
+      };
+    }
+    if (issued.kind === "issued" && !exact(issued.grant)) {
+      // A surplus or missing permission in the token result is itself the violation, whatever else is unobserved.
+      return {
+        byRecord: {
+          "6.8-24b": control,
+          "AS-36d": observed(
+            evidenceSource,
+            false,
+            "",
+            `The grant carried ${JSON.stringify(issued.grant)}, not exactly ${JSON.stringify([permission])}.`
+          ),
+        },
+      };
+    }
+    if (issued.kind === "issued" && !("introspected" in issued)) {
+      return {
+        byRecord: {
+          "6.8-24b": control,
+          "AS-36d": {
+            outcome: "not-verified",
+            missingInput:
+              "A token for the grant issued with a processing permission, and its authenticated RS observation",
+            cause: "target",
+          },
+        },
+      };
+    }
     return {
       byRecord: {
         "6.8-24b": control,
         "AS-36d": observed(
-          "A detail requesting one supported processing permission, the token result and authenticated resource context",
-          issued === undefined ||
-            (sameStrings(issued.grant, [permission]) && sameStrings(issued.introspected, [permission])),
-          issued === undefined
-            ? "The request for a supported permission was refused, which is the allowed alternative to issuing it."
+          evidenceSource,
+          issued.kind === "refused" || exact(issued.introspected),
+          issued.kind === "refused"
+            ? "The request for a supported permission was refused with a structured OAuth denial, which is the allowed alternative to issuing it."
             : "The grant and its introspection carried exactly the requested permission set, and the ordinary control carried none.",
-          `The grant carried ${JSON.stringify(issued?.grant)} and its introspection ${JSON.stringify(issued?.introspected)}, not exactly ${JSON.stringify([permission])}.`
+          `The grant carried ${JSON.stringify(issued.kind === "issued" ? issued.grant : undefined)} and its introspection ${JSON.stringify(issued.kind === "issued" ? issued.introspected : undefined)}, not exactly ${JSON.stringify([permission])}.`
         ),
       },
     };
@@ -206,11 +267,17 @@ export const AUTHORIZATION_ADMISSION_CASES = [
     const { active } = record(await introspect(previous));
     const wrongVersion = await load({ version: "unsupported", grants: [before.grant] });
     const blockedRoutes = await client.submit([selection()]);
+    const blockedError = record(
+      await blockedRoutes
+        .clone()
+        .json()
+        .catch(() => ({}))
+    ).error;
     const blockedRead = record(await introspect(previous)).active;
     const wrongShape = await load({ version: "0.1", grants: "malformed" });
     const recovered = await load({ version: "0.1", grants: [] });
     const fresh = await issue(family, selection());
-    return observed(
+    const verdict = observed(
       "Restored authorization state, request handling and introspection",
       active === true &&
         !wrongVersion &&
@@ -224,6 +291,18 @@ export const AUTHORIZATION_ADMISSION_CASES = [
       "Unsupported version and malformed state fail closed, and a clean replacement requires fresh consent.",
       "The AS used unsupported authorization facts or reconstructed authority without fresh consent."
     );
+    // A bare server error is not the route's refusal: it cannot tell a rejected state from a crash. The OAuth
+    // `temporarily_unavailable` error (RFC 6749 section 4.1.2.1) is a structured refusal to handle the request. Any other
+    // observed failure still wins; only a clean remainder with an undecided route answer is left Not verified.
+    const undecidedRoute = blockedRoutes.status >= 500 && blockedError !== "temporarily_unavailable";
+    if (verdict.outcome === "pass" && undecidedRoute) {
+      return {
+        outcome: "not-verified",
+        missingInput: `A refusal of the authorization routes under unsupported state; they answered HTTP ${blockedRoutes.status}, which is not a refusal decision`,
+        cause: "target",
+      };
+    }
+    return verdict;
   }),
 
   defineAuthorizationCase(["AS-22a", "AS-22b", "AS-22c"], "closed-declaration-enums-and-languages", async (family) => {
