@@ -321,6 +321,21 @@ it("recovery facet: a refusal-audit record cannot stand in for the client's ordi
   assert.equal(stateOf(recoveryScenario({}), "client-recovery", RECOVERY_FACET), "verified");
 });
 
+it("retry facet: an out-of-scope record in the same tick as the effects cannot be ordered, so nothing is proved", () => {
+  const inScope = [instruction("g1", "ins-1", T + 100), instruction("g2", "ins-2", T + 200)];
+  const stray = { ...instruction("g3", "ins-3", T + 1000) };
+  // Recorded in the same millisecond the revocation took effect: before or after it, the trace cannot say.
+  assert.equal(stateOf(retryTrace(SNAPSHOT, [...inScope, stray]), "revocation-retry", RETRY), "unobserved");
+  // A causal reference orders it: the record belongs to a retry received after the effects.
+  const caused = { ...stray, transactionId: "retry-differs" };
+  assert.equal(stateOf(retryTrace(SNAPSHOT, [...inScope, caused]), "revocation-retry", RETRY), "violated");
+  // Strictly earlier is part of the original operation, strictly later is a mutation.
+  const earlier = { ...stray, recordedAt: T + 999 };
+  assert.equal(stateOf(retryTrace(SNAPSHOT, [...inScope, earlier]), "revocation-retry", RETRY), "verified");
+  const later = { ...stray, recordedAt: T + 1001 };
+  assert.equal(stateOf(retryTrace(SNAPSHOT, [...inScope, later]), "revocation-retry", RETRY), "violated");
+});
+
 it("refusal credit: only the refusals Core 7.21 fixes (400, 401) prove an AS check, not any 4xx", () => {
   const ok = row("ok", T, 200, { dpop: proof("j-ok", T), form: form() });
   const bad = (status: number) =>

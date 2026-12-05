@@ -1054,26 +1054,45 @@ function instructionPreservation(
     : "replaced";
 }
 
-function outsideRetainedRequest(instructions: readonly InstructionRecord[], revocation: RetainedRevocation) {
-  return instructions.filter(
+/** Records for the revoked credential that fall outside the retained request, split by what the trace can order. */
+function outsideRetainedRequest(
+  instructions: readonly InstructionRecord[],
+  retries: readonly RevocationRetry[],
+  revocation: RetainedRevocation
+) {
+  const outside = instructions.filter(
     (row) =>
       row.credentialId === revocation.credentialId &&
-      row.recordedAt > revocation.effectsAppliedAt &&
       !(
         revocation.scopeGrantIds.includes(row.grantId) &&
         row.disposition === revocation.disposition &&
         row.reportedAt === revocation.reportedAt
       )
   );
+  // A causal reference (the record names a retry received once the effects applied) orders a record whatever its
+  // clock says. Without one, only a strictly later clock orders it; the same tick cannot be placed before or after.
+  const causedByRetry = (row: InstructionRecord) =>
+    row.transactionId !== undefined &&
+    retries.some(
+      (retry) =>
+        retry.transactionId === row.transactionId &&
+        retry.credentialId === revocation.credentialId &&
+        retry.receivedAt >= revocation.effectsAppliedAt
+    );
+  return {
+    after: outside.filter((row) => row.recordedAt > revocation.effectsAppliedAt || causedByRetry(row)),
+    unordered: outside.filter((row) => row.recordedAt === revocation.effectsAppliedAt && !causedByRetry(row)),
+  };
 }
 
 function scopeAndPreservationViolations(
   facet: string,
   instructions: readonly InstructionRecord[],
+  retries: readonly RevocationRetry[],
   revocation: RetainedRevocation
 ): WireFinding[] {
   const found: WireFinding[] = [];
-  const beyondScope = outsideRetainedRequest(instructions, revocation);
+  const beyondScope = outsideRetainedRequest(instructions, retries, revocation).after;
   if (beyondScope.length) {
     found.push(
       violated(
@@ -1109,7 +1128,7 @@ function retryFindings(trace: LifecycleWireTrace): WireFinding[] {
       (retry) => retry.credentialId === revocation.credentialId && retry.receivedAt >= revocation.effectsAppliedAt
     );
     const recordedFor = (id: string) => trace.instructions.filter((row) => row.transactionId === id);
-    findings.push(...scopeAndPreservationViolations(facet, trace.instructions, revocation));
+    findings.push(...scopeAndPreservationViolations(facet, trace.instructions, trace.retries, revocation));
     const snapshotCoversScope = instructionPreservation(trace.instructions, revocation) !== "no-snapshot";
     for (const retry of retries) {
       if (matches(retry)) {
@@ -1127,6 +1146,14 @@ function retryFindings(trace: LifecycleWireTrace): WireFinding[] {
   }
   if (!trace.revocations.length) {
     return [unobserved(facet, "No retained revocation request with applied effects was recorded.")];
+  }
+  if (trace.revocations.some((rev) => outsideRetainedRequest(trace.instructions, trace.retries, rev).unordered.length)) {
+    return [
+      unobserved(
+        facet,
+        "A record outside the retained request carries the same timestamp as the revocation's effects and no causal reference, so it cannot be ordered against them."
+      ),
+    ];
   }
   return [
     pairedControls
