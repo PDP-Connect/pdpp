@@ -439,3 +439,116 @@ it("an owner context that carries client grant authority fails even when only on
   const result = await runCase(testCase, makeContext(adapterWith(oneSource), []));
   assert.equal(result.outcome, "fail", result.detail ?? "");
 });
+
+const DID_NOT_SUPPLY = /did not supply/u;
+const DIFFERENT_GRANT = /different grant or instance bindings/u;
+
+const caseBySlug = (slug: string) => {
+  const found = SEPARATED_INTROSPECTION_CASES.find(({ caseId }) => caseId.endsWith(`/${slug}`));
+  assert.ok(found, slug);
+  return found;
+};
+
+const LEAKY = list({ id: "row", data: { ...PUBLIC_RECORD, note: "Outside the frozen floor" } });
+const LATER_GRANT = grant(CLIENT, "pairwise-a", SOURCE, { ...STREAM, required_fields: ["id", "note"] });
+
+function frozenWith(change: (frozen: FrozenReadEvidence) => FrozenReadEvidence): SeparatedIntrospectionFixture {
+  const baseline = fixture();
+  assert.ok(baseline.frozenRead);
+  return { ...baseline, frozenRead: change(baseline.frozenRead) };
+}
+
+const SPARSE = "separated-sparse-read-follows-frozen-introspected-floor";
+const NO_RECORDS = "separated-client-records-omit-internal-subject";
+
+it("a sparse control read that returned a forbidden field fails even when the later introspection shows another grant", async () => {
+  const result = await runCase(
+    caseBySlug(SPARSE),
+    makeContext(
+      adapterWith(
+        frozenWith((frozen) => ({
+          ...frozen,
+          control: read(CONTROL, LEAKY, ["title"]),
+          afterDeclarationChange: read(context(LATER_GRANT), POSITIVE, ["title"]),
+        }))
+      ),
+      []
+    )
+  );
+  assert.equal(result.outcome, "fail", result.detail ?? "");
+});
+
+it("a sparse control read that returned a forbidden field fails when the later read was never captured", async () => {
+  const { afterDeclarationChange: _later, ...rest } = frozenWith((frozen) => ({
+    ...frozen,
+    control: read(CONTROL, LEAKY, ["title"]),
+  })).frozenRead as FrozenReadEvidence;
+  const baseline = fixture();
+  const result = await runCase(caseBySlug(SPARSE), makeContext(adapterWith({ ...baseline, frozenRead: rest }), []));
+  assert.equal(result.outcome, "fail", result.detail ?? "");
+});
+
+it("the sparse read case names a missing later capture and an observed changed grant differently", async () => {
+  const missing = await runCase(
+    caseBySlug(SPARSE),
+    makeContext(
+      adapterWith(
+        frozenWith((frozen) => ({
+          ...frozen,
+          afterDeclarationChange: {
+            ...read(CONTROL, POSITIVE, ["title"]),
+            introspection: { status: 503, body: {} },
+          },
+        }))
+      ),
+      []
+    )
+  );
+  const changed = await runCase(
+    caseBySlug(SPARSE),
+    makeContext(
+      adapterWith(
+        frozenWith((frozen) => ({
+          ...frozen,
+          afterDeclarationChange: read(context(LATER_GRANT), POSITIVE, ["title"]),
+        }))
+      ),
+      []
+    )
+  );
+  assert.equal(missing.outcome, "not-verified", missing.detail ?? "");
+  assert.equal(changed.outcome, "not-verified", changed.detail ?? "");
+  assert.match(missing.detail ?? "", DID_NOT_SUPPLY);
+  assert.match(changed.detail ?? "", DIFFERENT_GRANT);
+});
+
+it("an internal subject in a refused client read fails instead of being dropped as a missing control", async () => {
+  const result = await runCase(
+    caseBySlug(NO_RECORDS),
+    makeContext(
+      adapterWith(
+        frozenWith((frozen) => ({
+          ...frozen,
+          control: read(CONTROL, { error: { code: "server_error" }, subject_id: OWNER }, ["title"], 500),
+        }))
+      ),
+      []
+    )
+  );
+  assert.equal(result.outcome, "fail", result.detail ?? "");
+});
+
+it("an undecodable or unsuccessful client read is not credited with omitting the internal subject", async () => {
+  for (const control of [
+    read(CONTROL, undefined, ["title"]),
+    read(CONTROL, "", ["title"], 500),
+    read(CONTROL, {}, ["title"]),
+  ]) {
+    // biome-ignore lint/performance/noAwaitInLoops: each capture is judged separately.
+    const result = await runCase(
+      caseBySlug(NO_RECORDS),
+      makeContext(adapterWith(frozenWith((frozen) => ({ ...frozen, control }))), [])
+    );
+    assert.equal(result.outcome, "not-verified", result.detail ?? "");
+  }
+});

@@ -181,7 +181,8 @@ export function evaluateRefusal(trace: RepresentativeRefusalTrace): CaseVerdict 
     "An authenticated grantor without authority saw subject-specific information, had an approval accepted, or led to a grant."
   );
   // Without verified authority an accepted approval or an issued grant is a failure even if the control is incomplete.
-  if (!trace.authorityVerified && (trace.approvalAccepted || trace.grantIssued)) {
+  // A marker shown to a grantor the AS did not authorize is likewise observed, whatever else the trace omits.
+  if (!trace.authorityVerified && (trace.approvalAccepted || trace.grantIssued || trace.shownCanaries.length > 0)) {
     return refusedFailure;
   }
   if (!trace.authenticated || trace.authorityVerified || trace.canaries.length === 0) {

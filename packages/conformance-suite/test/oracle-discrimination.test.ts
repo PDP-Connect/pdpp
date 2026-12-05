@@ -2269,7 +2269,8 @@ describe("staged field refusal and sync visibility", () => {
           },
           { sparseProjectionFixture: () => Promise.resolve(fixture) }
         );
-        const expected = mode === "clean" ? "pass" : "fail";
+        // Without a write control the resumed row is never observed, so a clean opening row alone is not a pass.
+        const expected = mode === "clean" ? (withWrite ? "pass" : "not-verified") : "fail";
         assert.equal(result.outcome, expected, `${withWrite ? "resumed" : "opening"} ${mode}: ${result.detail ?? ""}`);
       }
     }
