@@ -2149,7 +2149,11 @@ const ExploreRecordBucketsResponseSchema = {
     },
     granularity: { enum: ["hour", "day", "week", "month", "quarter", "year"], type: "string" },
     object: { const: "explore_record_buckets" },
-    time_zone: { const: "UTC" },
+    time_zone: {
+      description:
+        "IANA time zone used to compute bucket boundaries. Defaults to `UTC`; the response echoes the effective zone.",
+      type: "string",
+    },
   },
   required: ["object", "granularity", "time_zone", "extent", "buckets"],
   type: "object" as const,
@@ -3448,7 +3452,11 @@ export const referenceManifests = [
           since: { type: "string" },
           stream: { type: "string" },
           streams: { type: "string" },
-          time_zone: { const: "UTC" },
+          time_zone: {
+            description:
+              "IANA time zone used to compute bucket boundaries. Defaults to `UTC`; the response echoes the effective zone.",
+            type: "string",
+          },
           until: { type: "string" },
           xconnection: { type: "string" },
           xconnection_id: { type: "string" },
