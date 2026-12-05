@@ -252,3 +252,49 @@ test("AS-52 redirect: a clean capture passes; a control that never redirected wi
   const noControl = redirectTrace({ registered: { redirectUri: REGISTERED_CALLBACK, responses: [{ status: 400 }] } });
   assert.equal(await outcome(REDIRECT, { redirectValidation: async () => [noControl] }), "not-verified");
 });
+
+const DELIVERY = "AS-32/grant-result-is-delivered-only-through-the-authenticated-exchange";
+
+type DeliveryTrace = NonNullable<Awaited<ReturnType<NonNullable<SelectionFixture["resultDelivery"]>>>>;
+
+function delivery(change: Partial<DeliveryTrace> = {}): DeliveryTrace {
+  return {
+    callback: { code: "c", state: "s" },
+    kind: "confidential",
+    proofsPresent: ["client_secret_basic"],
+    withoutProof: { status: 400, errorCode: "invalid_client" },
+    withProof: { status: 200, body: { authorization_details: [{ type: "x" }] } },
+    ...change,
+  };
+}
+
+const traceOf = (trace: DeliveryTrace) => ({ resultDelivery: async () => trace });
+
+// P1-10 (AS-32): front-channel and proof-less leaks fail whichever control or proof record is missing.
+test("AS-32: a callback carrying token material fails when the authenticated control delivered nothing", async () => {
+  const trace = delivery({ callback: { code: "c", access_token: "t" }, withProof: { status: 400 } });
+  assert.equal(await outcome(DELIVERY, traceOf(trace)), "fail");
+});
+
+test("AS-32: a callback carrying token material fails when no request proof is identified", async () => {
+  assert.equal(await outcome(DELIVERY, traceOf(delivery({ callback: { code: "c", grant_id: "g" }, proofsPresent: [] }))), "fail");
+});
+
+test("AS-32: a proof-less redemption that delivers the grant fails when the control delivered nothing", async () => {
+  const trace = delivery({ withProof: { status: 400 }, withoutProof: { status: 200, body: { authorization_details: [{ type: "x" }] } } });
+  assert.equal(await outcome(DELIVERY, traceOf(trace)), "fail");
+});
+
+// P1-11 (AS-32): the proof-less body is checked for every front-channel member, not two of them.
+for (const member of ["refresh_token", "grant", "grant_id"]) {
+  test(`AS-32: a proof-less redemption refused with 400 that still carries ${member} fails`, async () => {
+    const trace = delivery({ withoutProof: { status: 400, errorCode: "invalid_grant", body: { error: "invalid_grant", [member]: "leak" } } });
+    assert.equal(await outcome(DELIVERY, traceOf(trace)), "fail");
+  });
+}
+
+test("AS-32: a clean trace passes; a missing control with nothing leaked is Not verified", async () => {
+  assert.equal(await outcome(DELIVERY, traceOf(delivery())), "pass");
+  assert.equal(await outcome(DELIVERY, traceOf(delivery({ withProof: { status: 400 } }))), "not-verified");
+  assert.equal(await outcome(DELIVERY, traceOf(delivery({ proofsPresent: [] }))), "not-verified");
+});

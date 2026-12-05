@@ -448,6 +448,14 @@ function resultDeliveryCase(): ConformanceCase {
       if (!trace) {
         return unverified("No result-delivery trace was captured.");
       }
+      // Offences first: a leak is a failure whatever control or proof record is missing.
+      if (FRONT_CHANNEL_RESULT.some((name) => Object.hasOwn(trace.callback, name))) {
+        return fail("The front-channel callback carried grant or token material.");
+      }
+      const denied = object(trace.withoutProof.body);
+      if (accepted(trace.withoutProof) || FRONT_CHANNEL_RESULT.some((name) => denied?.[name] !== undefined)) {
+        return fail("A code redeemed without the client's proof delivered the grant result.");
+      }
       const result = object(trace.withProof.body);
       if (
         !(
@@ -461,17 +469,6 @@ function resultDeliveryCase(): ConformanceCase {
       const proof = trace.kind === "public" ? "code_verifier" : undefined;
       if (trace.proofsPresent.length === 0 || (proof && !trace.proofsPresent.includes(proof))) {
         return unverified("The trace does not identify the client's request proof for this client kind.");
-      }
-      if (FRONT_CHANNEL_RESULT.some((name) => Object.hasOwn(trace.callback, name))) {
-        return fail("The front-channel callback carried grant or token material.");
-      }
-      const denied = object(trace.withoutProof.body);
-      if (
-        accepted(trace.withoutProof) ||
-        denied?.authorization_details !== undefined ||
-        denied?.access_token !== undefined
-      ) {
-        return fail("A code redeemed without the client's proof delivered the grant result.");
       }
       return pass();
     }
