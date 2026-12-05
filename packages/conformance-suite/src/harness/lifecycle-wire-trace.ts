@@ -278,7 +278,7 @@ const BEARER_VALUE = /\bbearer\s+[\w.~+/=-]{8,}/iu;
 // A `name=value` pair at the start of the text or after a separator: a bare form body, a query or a fragment.
 const FORM_PAIR = /(?:^|[\s?#&;])(?<name>[^\s?#&;=]+)=(?=[^\s&;#])/gu;
 const NAME_VALUE_CREDENTIAL =
-  /\b(?:private[_ -]?key|session[_ -]?cookie|access[_ -]?token|refresh[_ -]?token|authorization|credential)\s*:\s*["']?(?!(?:unavailable|absent|redacted|not\s+provided|none)\b)[^\s,"'}]+/iu;
+  /\b(?:private[_ -]?key|session[_ -]?cookie|access[_ -]?token|refresh[_ -]?token|authorization|credentials?|client[_ -]?secret|secret|password|passwd)\s*:\s*["']?(?!(?:unavailable|absent|redacted|not\s+provided|none)\b)[^\s,"'}]+/iu;
 const ASYMMETRIC_ALG = /^(?:RS|PS|ES)\d{3}$|^ES256K$|^EdDSA$/u;
 const FORBIDDEN_KEYS = new Set([
   "accesstoken",
@@ -286,10 +286,13 @@ const FORBIDDEN_KEYS = new Set([
   "bearer",
   "clientassertion",
   "clientsecret",
+  "credential",
+  "credentials",
   "refreshtoken",
   "secret",
   "token",
   "password",
+  "passwd",
 ]);
 const CREDENTIAL_PARAMETERS = new Set([
   ...FORBIDDEN_KEYS,
@@ -843,7 +846,10 @@ function replayFacet(
   }
   // As asFacet requires: a credential disabled at receipt is refused for that reason, whatever its jti.
   // The refusal proves replay detection only beside a live, answered, defect-free first use of the same credential.
-  const refusedReuse = reused.filter((tx) => judged(tx.decision.status));
+  const expectedError = family === "dpop" ? "invalid_dpop_proof" : "invalid_client";
+  const refusedReuse = reused.filter(
+    (tx) => judged(tx.decision.status) && tx.defects.length === 0 && tx.decision.error === expectedError
+  );
   const matchedFirstUse = (reuse: Transaction) => {
     const key = replayKey(reuse, family, windowMs);
     if (!key) {
@@ -1121,12 +1127,11 @@ function instructionPreservation(
     return "no-snapshot";
   }
   const rows = instructions.filter(
-    (row) =>
-      row.credentialId === revocation.credentialId &&
-      revocation.scopeGrantIds.includes(row.grantId) &&
-      row.disposition === revocation.disposition &&
-      row.reportedAt === revocation.reportedAt
+    (row) => row.credentialId === revocation.credentialId && revocation.scopeGrantIds.includes(row.grantId)
   );
+  if (revocation.scopeGrantIds.some((id) => !rows.some((row) => row.grantId === id))) {
+    return "no-snapshot";
+  }
   // Keyed by grant: each grant keeps exactly its own retained identifier and clock. Matching the tuples
   // as unkeyed sets would let two grants exchange them, and a repeated or absent record changes cardinality.
   const grantIds = new Set([...snapshot.map((kept) => kept.grantId), ...rows.map((row) => row.grantId)]);
@@ -1137,7 +1142,9 @@ function instructionPreservation(
       kept.length === 1 &&
       recorded.length === 1 &&
       kept[0]?.instructionId === recorded[0]?.instructionId &&
-      kept[0]?.recordedAt === recorded[0]?.recordedAt
+      kept[0]?.recordedAt === recorded[0]?.recordedAt &&
+      recorded[0]?.disposition === revocation.disposition &&
+      recorded[0]?.reportedAt === revocation.reportedAt
     );
   })
     ? "preserved"

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { PdppResponse } from "../harness/http.ts";
-import { request } from "../harness/http.ts";
+import { isNonDecision, request } from "../harness/http.ts";
 import type { LifecycleFixture, LifecycleGrantFixture } from "../harness/lifecycle-deployment.ts";
 import { fail, pass } from "../harness/runner.ts";
 import { DAY, HOUR, T0, unverified } from "./held-data.ts";
@@ -244,6 +244,7 @@ const historyRetention = lifecycleCase(
   "compaction-preserves-unresolved-erasure-and-recovery-bindings",
   "Normal compaction with unresolved legal retention preserves the original instruction, exception and authentication bindings.",
   "adapter-observed",
+  // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: The compaction narrative keeps original and recovered grants adjacent to their independently observed lifecycle answers.
   async (fixture, query) => {
     if (!(fixture.compactLifecycleHistory && fixture.recover && fixture.ownerReview)) {
       return unverified("No normal lifecycle compaction, owner reporting and recovery probes.");
@@ -282,14 +283,36 @@ const historyRetention = lifecycleCase(
     }
     await fixture.advanceTo(T0 + 60 * DAY);
     await fixture.compactLifecycleHistory();
-    const after = entry(await query(target), target);
+    const afterReply = await query(target);
+    const controlReply = await query(control);
+    if (isNonDecision(afterReply.status) || isNonDecision(controlReply.status)) {
+      return unverified(
+        `Post-compaction lifecycle query returned no answer (${afterReply.status}, ${controlReply.status}).`
+      );
+    }
+    const afterEntry = entry(afterReply, target);
+    const controlEntry = entry(controlReply, control);
+    const hasAnswer = (answer: ReturnType<typeof entry>) =>
+      typeof answer.assessed_at === "string" &&
+      ["active", "window_closed", "expired", "revoked"].includes(String(answer.read_state)) &&
+      ["permitted", "erase"].includes(String(answer.held_data));
+    if (afterReply.status !== 200 || controlReply.status !== 200) {
+      const decodedDenial = [afterReply, controlReply].some((reply) => typeof object(reply.json).error === "string");
+      return decodedDenial
+        ? fail("Compaction recovery was denied by a decoded lifecycle refusal.")
+        : unverified("Post-compaction lifecycle reply had no decoded decision.");
+    }
+    if (!(hasAnswer(afterEntry) && hasAnswer(controlEntry))) {
+      return unverified("Post-compaction lifecycle reply had no decoded grant answer.");
+    }
+    const after = entry(afterReply, target);
     const view = await fixture.ownerReview("erasure", [target.grantId]);
     const row = view.grants.find(({ grantId }) => grantId === target.grantId);
     if (
       !(matches(after, "revoked", "erase", T0) && tracksInstruction(after, original)) ||
       row?.stage !== "retained" ||
       row.retainedUntil !== retainedUntil ||
-      !matches(entry(await query(control), control), "active", "permitted")
+      !matches(entry(controlReply, control), "active", "permitted")
     ) {
       return fail(
         "Compaction lost unresolved erasure, an exception, old lifecycle authentication or unaffected grant state."
@@ -297,11 +320,23 @@ const historyRetention = lifecycleCase(
     }
     const repaired = await fixture.recover(target.clientId, [target.grantId]);
     const newToken = object(repaired.body).access_token;
-    if (repaired.status !== 200 || typeof newToken !== "string") {
+    if (isNonDecision(repaired.status)) {
+      return unverified(`Recovery returned non-decision status ${repaired.status}.`);
+    }
+    if (repaired.status !== 200) {
       return fail("Compaction prevented recovery of current authentication for the retained grant.");
+    }
+    if (typeof newToken !== "string" || !newToken) {
+      return unverified("Recovery returned no decoded credential.");
     }
     const corrected = { ...report, reported_at: iso(T0 + 60 * DAY), retained_until: "unknown" };
     const updated = await query(target, corrected, newToken);
+    if (isNonDecision(updated.status)) {
+      return unverified(`Correction report returned non-decision status ${updated.status}.`);
+    }
+    if (updated.status === 200 && !hasAnswer(entry(updated, target))) {
+      return unverified("Correction report returned no decoded lifecycle answer.");
+    }
     const owner = await fixture.ownerReview("erasure", [target.grantId]);
     const correctedRow = owner.grants.find(({ grantId }) => grantId === target.grantId);
     return updated.status === 200 &&

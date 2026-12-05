@@ -485,8 +485,12 @@ export function createFixtureGrants(
     if (credential.kind === "refresh") {
       end(credential.family.state, now, intent, receipt);
       credential.family.current = undefined;
+    } else if (intent === "delete" && credential.kind === "recovery") {
+      for (const state of credential.grants) {
+        end(state, now, intent, receipt);
+      }
     } else {
-      if (credential.kind === "access" && !credential.family) {
+      if (credential.kind === "access" && (!credential.family || intent === "delete")) {
         end(credential.state, now, intent, receipt);
       }
       credential.revoked = true;

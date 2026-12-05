@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { isNonDecision } from "../harness/http.ts";
 import type { LifecycleFixture, LifecycleGrantFixture } from "../harness/lifecycle-deployment.ts";
 import { fail, pass } from "../harness/runner.ts";
 import { DAY, DELETE_BOUND, HOUR, T0, unverified } from "./held-data.ts";
@@ -23,6 +24,7 @@ const revokeCurrent = (reportReceipt: boolean) =>
     reportReceipt ? "P4-current-family-token-records-owner-delete" : "P4-family-delete-without-owner-receipt-date",
     "P4. Current family revocation records an effective erasure and preserves an earlier owner receipt only when supplied.",
     "adapter-observed",
+    // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: Revocation, lifecycle answer and owner receipt are one ordered protocol observation and stay local to the case.
     async (fixture, query) => {
       if (!(fixture.revokeToken && fixture.ownerReview)) {
         return unverified("No RFC 7009 revocation or owner receipt display.");
@@ -38,9 +40,24 @@ const revokeCurrent = (reportReceipt: boolean) =>
         disposition: "delete",
         ...(reportReceipt && { reportedAt: choseAt }),
       });
+      const answer = await query(grant);
+      const decoded = entry(answer, grant);
+      const hasAnswer =
+        typeof decoded.assessed_at === "string" &&
+        ["active", "window_closed", "expired", "revoked"].includes(String(decoded.read_state)) &&
+        ["permitted", "erase"].includes(String(decoded.held_data));
+      if (hasAnswer && !matches(decoded, "revoked", "erase", conveyedAt)) {
+        return fail("Current family revocation produced an incorrect lifecycle state or clock.");
+      }
+      if (isNonDecision(status ?? 0) || isNonDecision(answer.status)) {
+        return unverified(`Revocation returned non-decision status ${status}.`);
+      }
+      if (!hasAnswer && answer.status === 200) {
+        return unverified("Revocation query returned no decoded lifecycle answer.");
+      }
       if (
         status !== 200 ||
-        !matches(entry(await query(grant), grant), "revoked", "erase", conveyedAt) ||
+        !matches(decoded, "revoked", "erase", conveyedAt) ||
         !(await receiptMatches(fixture, grant, reportReceipt ? choseAt : undefined))
       ) {
         return fail("Current family revocation did not record erasure, or its display used the wrong receipt clock.");

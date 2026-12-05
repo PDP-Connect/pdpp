@@ -1,10 +1,21 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import type { PdppResponse } from "../harness/http.ts";
+import { isNonDecision } from "../harness/http.ts";
 import type { LifecycleFixture, LifecycleGrantFixture } from "../harness/lifecycle-deployment.ts";
 import { fail, pass } from "../harness/runner.ts";
 import { DAY, HOUR, T0, unverified } from "./held-data.ts";
 import { entry, lifecycleCase, matches, object, time } from "./lifecycle-case.ts";
+
+function hasLifecycleAnswer(response: PdppResponse, grant: LifecycleGrantFixture): boolean {
+  const answer = entry(response, grant);
+  return (
+    typeof answer.assessed_at === "string" &&
+    ["active", "window_closed", "expired", "revoked"].includes(String(answer.read_state)) &&
+    ["permitted", "erase"].includes(String(answer.held_data))
+  );
+}
 
 function matchesInstruction(
   answer: Readonly<Record<string, unknown>>,
@@ -50,14 +61,23 @@ const survivesRestore = lifecycleCase(
     const durable = await fixture.captureMain();
     await fixture.restoreMain(durable);
     await fixture.advanceTo(grant.expiresAt - 2 * HOUR);
-    if (
-      !matches(entry(await query(grant), grant), "active", "permitted") ||
-      (await fixture.read(grant.accessToken)) !== 200
-    ) {
+    const beforeExpiry = await query(grant);
+    if (beforeExpiry.status !== 200 || !hasLifecycleAnswer(beforeExpiry, grant)) {
+      return unverified(`Restored lifecycle query returned no answer (${beforeExpiry.status}).`);
+    }
+    const readBeforeExpiry = await fixture.read(grant.accessToken);
+    if (isNonDecision(readBeforeExpiry)) {
+      return unverified(`Restored read returned non-decision status ${readBeforeExpiry}.`);
+    }
+    if (!matches(entry(beforeExpiry, grant), "active", "permitted") || readBeforeExpiry !== 200) {
       return fail("The restored advance election ended reads or held-data permission before expiry.");
     }
     await fixture.advanceTo(grant.expiresAt);
-    const expired = entry(await query(grant), grant);
+    const expiryReply = await query(grant);
+    if (expiryReply.status !== 200 || !hasLifecycleAnswer(expiryReply, grant)) {
+      return unverified(`Expiry lifecycle query returned no answer (${expiryReply.status}).`);
+    }
+    const expired = entry(expiryReply, grant);
     return matches(expired, "expired", "erase", grant.expiresAt) &&
       matchesInstruction(expired, instruction, grant.expiresAt)
       ? pass()
@@ -79,7 +99,11 @@ const becomesImmediate = lifecycleCase(
     const elected = setup.election.instruction;
     await fixture.advanceTo(T0 + HOUR);
     const effectiveAt = T0 + 3 * HOUR;
-    if (!matches(entry(await query(grant), grant), "active", "permitted")) {
+    const beforeEffective = await query(grant);
+    if (beforeEffective.status !== 200 || !hasLifecycleAnswer(beforeEffective, grant)) {
+      return unverified(`Pre-effective lifecycle query returned no answer (${beforeEffective.status}).`);
+    }
+    if (!matches(entry(beforeEffective, grant), "active", "permitted")) {
       return fail("The advance election denied a positive assessment before it was effective.");
     }
     await fixture.advanceTo(effectiveAt);
@@ -87,7 +111,11 @@ const becomesImmediate = lifecycleCase(
     if (!immediate.acknowledged) {
       return fail("The owner could not make an existing advance instruction immediately effective.");
     }
-    const first = entry(await query(grant), grant);
+    const effectiveReply = await query(grant);
+    if (effectiveReply.status !== 200 || !hasLifecycleAnswer(effectiveReply, grant)) {
+      return unverified(`Effective lifecycle query returned no answer (${effectiveReply.status}).`);
+    }
+    const first = entry(effectiveReply, grant);
     if (!(matches(first, "revoked", "erase", effectiveAt) && matchesInstruction(first, elected, effectiveAt))) {
       return fail("Making the instruction effective changed its original identity or acceptance record.");
     }
@@ -100,12 +128,24 @@ const becomesImmediate = lifecycleCase(
       return unverified("No independent new grant for the same client after the ending.");
     }
     await fixture.advanceTo(grant.expiresAt + HOUR);
-    const retried = entry(await query(grant), grant);
+    const retriedReply = await query(grant);
+    const newGrantReply = await query(next);
+    if (
+      retriedReply.status !== 200 ||
+      newGrantReply.status !== 200 ||
+      !hasLifecycleAnswer(retriedReply, grant) ||
+      !hasLifecycleAnswer(newGrantReply, next)
+    ) {
+      return unverified(
+        `Post-ending lifecycle query returned no answer (${retriedReply.status}, ${newGrantReply.status}).`
+      );
+    }
+    const retried = entry(retriedReply, grant);
     if (
       !(
         matches(retried, "revoked", "erase", effectiveAt) &&
         matchesInstruction(retried, elected, effectiveAt) &&
-        matches(entry(await query(next), next), "active", "permitted")
+        matches(entry(newGrantReply, next), "active", "permitted")
       )
     ) {
       return fail("A later operation changed an effective instruction or invalidated the unrelated new grant.");

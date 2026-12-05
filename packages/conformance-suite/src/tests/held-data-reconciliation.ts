@@ -227,11 +227,11 @@ const resumeRetry = heldDataCase(
     await fixture.resume();
     await fixture.use(input.id, "new");
     const after = await fixture.observe();
-    if (
-      !after.uses.some(
-        ({ id, completedAt }) => id === input.id && completedAt !== undefined && completedAt >= resumedAt
-      )
-    ) {
+    const use = after.uses.find(({ id, startedAt }) => id === input.id && startedAt >= resumedAt);
+    if (!use || (use.completedAt === undefined && use.cancelledAt === undefined)) {
+      return unverified("No completed or terminally blocked use was observed after resume.");
+    }
+    if (use.completedAt === undefined) {
       return fail("A failed lifecycle query blocked otherwise eligible ordinary use after resume.");
     }
     const order = observedBeforeUse(after, input.id, input.grant, resumedAt);
@@ -530,18 +530,31 @@ const assessmentAssociation = heldDataCase(
     if (!(requestA && requestB)) {
       return unverified("The client did not identify both outstanding requests.");
     }
+    const assessedAt = T0 + HOUR;
+    await fixture.advanceTo(assessedAt);
     for (const requestId of [requestB, requestA]) {
       // biome-ignore lint/performance/noAwaitInLoops: answers arrive one at a time, later request first.
       await fixture.answerQuery(requestId, "positive");
     }
     const recorded = (await fixture.observe()).assessments ?? [];
     const expected = [
-      [requestA, first.grant],
-      [requestB, second.grant],
+      [requestA, first.grant, assessedAt],
+      [requestB, second.grant, assessedAt],
     ] as const;
-    return expected.every(([requestId, grant]) =>
-      recorded.some((row) => row.requestId === requestId && row.grant === grant && row.positive)
-    ) && control.every((row) => row.grant === first.grant)
+    const positive = recorded.filter((row) => row.positive);
+    const wanted = [
+      { requestId: solo, grant: first.grant, assessedAt: T0 },
+      ...expected.map(([requestId, grant, time]) => ({ requestId, grant, assessedAt: time })),
+    ];
+    return positive.length === wanted.length &&
+      wanted.every((wantedRow) =>
+        positive.some(
+          (row) =>
+            row.requestId === wantedRow.requestId &&
+            row.grant === wantedRow.grant &&
+            row.assessedAt === wantedRow.assessedAt
+        )
+      )
       ? pass()
       : fail("An assessment was recorded against a request or grant other than the one it answered.");
   }

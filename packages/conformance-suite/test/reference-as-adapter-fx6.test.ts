@@ -194,6 +194,50 @@ test("review non-decisions are precondition failures, while a decoded refusal is
   );
 });
 
+test("empty approval review identities or stream sets are not valid control evidence", async () => {
+  for (const review of [
+    {
+      version: "reference.approval-review.v1",
+      client: { client_id: "" },
+      subject: { id: "subject" },
+      resolved_streams: [{ name: "items" }],
+    },
+    {
+      version: "reference.approval-review.v1",
+      client: { client_id: "client" },
+      subject: { id: "" },
+      resolved_streams: [{ name: "items" }],
+    },
+    {
+      version: "reference.approval-review.v1",
+      client: { client_id: "client" },
+      subject: { id: "subject" },
+      resolved_streams: [],
+    },
+  ]) {
+    // biome-ignore lint/performance/noAwaitInLoops: Each trial needs a fresh adapter and fetch response.
+    await withFetch(
+      (call) => {
+        if (call.url.endsWith("/oauth/register")) {
+          return Response.json({ client_id: "client" }, { status: 201 });
+        }
+        if (call.url.includes("/oauth/authorize?")) {
+          return parRedirect();
+        }
+        if (call.url.endsWith("/consent/review")) {
+          return Response.json({ approval_review: review, approval_review_revision: "r1" });
+        }
+        return Response.json({});
+      },
+      async () => {
+        const adapter = new ReferenceAsAdapter(config);
+        await adapter.setup();
+        await assert.rejects(() => adapter.stageApproval(request()), PreconditionFailed);
+      }
+    );
+  }
+});
+
 test("approve 5xx, empty success and code-less redirect are precondition failures", async () => {
   const replies = [
     new Response("", { status: 503 }),
@@ -216,7 +260,7 @@ test("approve 5xx, empty success and code-less redirect are precondition failure
               version: "reference.approval-review.v1",
               client: { client_id: "client" },
               subject: { id: "subject" },
-              resolved_streams: [],
+              resolved_streams: [{ name: "items" }],
             },
             approval_review_revision: "r1",
           });
@@ -254,7 +298,7 @@ test("authorization-code redemption non-decisions are precondition failures", as
               version: "reference.approval-review.v1",
               client: { client_id: "client" },
               subject: { id: "subject" },
-              resolved_streams: [],
+              resolved_streams: [{ name: "items" }],
             },
             approval_review_revision: "r1",
           });
@@ -293,7 +337,7 @@ test("missing resolved grant evidence is not echoed as the requested grant", asy
             version: "reference.approval-review.v1",
             client: { client_id: "client" },
             subject: { id: "subject" },
-            resolved_streams: [],
+            resolved_streams: [{ name: "items" }],
           },
           approval_review_revision: "r1",
         });
@@ -328,7 +372,7 @@ test("every requested stream carries the time range and adapter requests do not 
             version: "reference.approval-review.v1",
             client: { client_id: "client" },
             subject: { id: "subject" },
-            resolved_streams: [],
+            resolved_streams: [{ name: "items" }],
           },
           approval_review_revision: "r1",
         });
@@ -372,7 +416,7 @@ test("staged approval handle cannot approve twice", async () => {
             version: "reference.approval-review.v1",
             client: { client_id: "client" },
             subject: { id: "subject" },
-            resolved_streams: [],
+            resolved_streams: [{ name: "items" }],
           },
           approval_review_revision: "r1",
         });

@@ -2,17 +2,28 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { isDeepStrictEqual } from "node:util";
+import { isNonDecision } from "../harness/http.ts";
 import type { LifecycleFixture, LifecycleGrantFixture } from "../harness/lifecycle-deployment.ts";
 import { fail, pass } from "../harness/runner.ts";
 import { DAY, HOUR, T0, unverified } from "./held-data.ts";
 import type { LifecycleClient } from "./lifecycle-case.ts";
 import { entry, iso, lifecycleCase, matches, object } from "./lifecycle-case.ts";
 
+function hasLifecycleAnswer(response: Awaited<ReturnType<LifecycleClient>>, grant: LifecycleGrantFixture): boolean {
+  const answer = entry(response, grant);
+  return (
+    typeof answer.assessed_at === "string" &&
+    ["active", "window_closed", "expired", "revoked"].includes(String(answer.read_state)) &&
+    ["permitted", "erase"].includes(String(answer.held_data))
+  );
+}
+
 const recordedStages = lifecycleCase(
   "AS-43",
   "D5-owner-stage-and-recorded-event-clocks",
   "The owner sees each recorded erasure stage and the persisted acceptance, first return, receipt, exception and completion times remain distinct.",
   "adapter-observed",
+  // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: This single protocol narrative keeps each staged write beside its independent answer and owner-record check.
   async (fixture, query) => {
     const { erasureEvidence: evidence, ownerReview: review, recover } = fixture;
     if (!(evidence && review && recover)) {
@@ -35,7 +46,11 @@ const recordedStages = lifecycleCase(
       );
     }
     await fixture.advanceTo(T0 + HOUR);
-    const first = entry(await query(grant), grant);
+    const firstReply = await query(grant);
+    if (!hasLifecycleAnswer(firstReply, grant)) {
+      return unverified("The first lifecycle response did not contain a decoded answer.");
+    }
+    const first = entry(firstReply, grant);
     const instructionId = object(first.erasure).instruction_id;
     if (
       !matches(first, "revoked", "erase", T0) ||
@@ -54,6 +69,12 @@ const recordedStages = lifecycleCase(
     await fixture.advanceTo(T0 + 2 * DAY);
     const event = (report: string, at: number) => ({ report, instruction_id: instructionId, reported_at: iso(at) });
     const received = await query(grant, event("received", receiptAt), token);
+    if (isNonDecision(received.status)) {
+      return unverified(`Receipt report returned non-decision status ${received.status}.`);
+    }
+    if (received.status === 200 && !hasLifecycleAnswer(received, grant)) {
+      return unverified("Receipt report returned no decoded lifecycle answer.");
+    }
     if (received.status !== 200 || (await ownerRow())?.stage !== "receipt-reported") {
       return fail("The owner saw no reported receipt after an authenticated, delayed receipt report.");
     }
@@ -67,10 +88,22 @@ const recordedStages = lifecycleCase(
       },
       token
     );
+    if (isNonDecision(retained.status)) {
+      return unverified(`Retention report returned non-decision status ${retained.status}.`);
+    }
+    if (retained.status === 200 && !hasLifecycleAnswer(retained, grant)) {
+      return unverified("Retention report returned no decoded lifecycle answer.");
+    }
     if (retained.status !== 200 || (await ownerRow())?.stage !== "retained") {
       return fail("The owner saw no distinct legal-retention stage after the exception report.");
     }
     const complete = await query(grant, event("completed", completedAt), token);
+    if (isNonDecision(complete.status)) {
+      return unverified(`Completion report returned non-decision status ${complete.status}.`);
+    }
+    if (complete.status === 200 && !hasLifecycleAnswer(complete, grant)) {
+      return unverified("Completion report returned no decoded lifecycle answer.");
+    }
     const after = await evidence.instruction(grant.grantId);
     return complete.status === 200 &&
       (await ownerRow())?.stage === "completed" &&
@@ -230,13 +263,13 @@ const compactionRestore = lifecycleCase(
     await fixture.compactLifecycleHistory();
     await fixture.restoreMain(snapshot);
     const afterRestore = await fixture.read(grant.accessToken);
-    if (afterRestore < 400) {
+    if (afterRestore === 200) {
       return fail("Restoring the older state after compaction revived ended read authority.");
     }
     await fixture.restartFromDurableHistory();
     const instruction = await fixture.erasureEvidence.instruction(grant.grantId);
     const afterReopen = await fixture.read(grant.accessToken);
-    if (instruction?.completedAt !== T0 || afterReopen < 400) {
+    if (instruction?.completedAt !== T0 || afterReopen === 200) {
       return fail("Compaction lost the completed terminal record or reopening revoked read authority became possible.");
     }
     // Only a refusal counts as revoked authority. A 5xx or other non-decision shows the read path is down.
