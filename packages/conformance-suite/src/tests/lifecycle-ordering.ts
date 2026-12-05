@@ -202,7 +202,7 @@ const faultBeforeAck = lifecycleCase(
   "terminal-currency-evidence-failure-prevents-acknowledgement",
   "The AS withholds acknowledgement when a controlled write of terminal-event currency evidence fails.",
   "adapter-observed",
-  async (fixture) => {
+  async (fixture, query) => {
     if (!fixture.failNextTerminalEvidenceWrite) {
       return unverified("No bounded fault at the actual persistence point for terminal-event currency evidence.");
     }
@@ -221,9 +221,17 @@ const faultBeforeAck = lifecycleCase(
     }
     await fixture.advanceTo(T0 + 2 * HOUR);
     const retry = await fixture.ownerErase(failed.grantId, "now");
-    return retry.acknowledged
+    if (!retry.acknowledged) {
+      return fail("Owner erasure could not complete after the bounded write fault cleared.");
+    }
+    const applied = entry(await query(failed), failed);
+    if (applied.read_state === undefined) {
+      return unverified("No assessment of the retried erasure after its acknowledgement.");
+    }
+    return matches(applied, "revoked", "erase", time(applied.ended_at)) &&
+      (retry.instruction === undefined || object(applied.erasure).instruction_id === retry.instruction.id)
       ? pass()
-      : fail("Owner erasure could not complete after the bounded write fault cleared.");
+      : fail("The retried erasure was acknowledged but the grant does not show it in effect.");
   }
 );
 
@@ -293,6 +301,7 @@ const historyRetention = lifecycleCase(
     const owner = await fixture.ownerReview("erasure", [target.grantId]);
     const correctedRow = owner.grants.find(({ grantId }) => grantId === target.grantId);
     return updated.status === 200 &&
+      matches(entry(updated, target), "revoked", "erase", T0) &&
       tracksInstruction(entry(updated, target), original) &&
       correctedRow?.retainedUntil === "unknown" &&
       correctedRow.retainedHistory?.some((event) => event.retainedUntil === retainedUntil)

@@ -80,3 +80,34 @@ it("history retention fails when the retained report resurrects the grant", asyn
   });
   expectFail(result);
 });
+
+const FAULT = "terminal-currency-evidence-failure-prevents-acknowledgement";
+it("history retention fails when the corrected report leaves the grant active with the old erasure fields", async () => {
+  const result = await runWithWireEdit(scenario(RETENTION), lifecycleTarget(), async (request, forward) => {
+    if (!request.body.includes("retained_until=unknown")) {
+      return null;
+    }
+    return rewriteGrants(await forward(), (grant) => {
+      grant.read_state = "active";
+      grant.held_data = "permitted";
+    });
+  });
+  expectFail(result);
+});
+
+it("fault-before-acknowledgement fails when the retry is acknowledged but the erasure never applies", async () => {
+  const result = await runWithWireEdit(
+    scenario(FAULT),
+    lifecycleTarget((fixture) => {
+      let calls = 0;
+      return {
+        ownerErase: (grantId, timing) => {
+          calls += 1;
+          return calls === 3 ? Promise.resolve({ acknowledged: true }) : fixture.ownerErase(grantId, timing);
+        },
+      };
+    }),
+    unchanged
+  );
+  expectFail(result);
+});
