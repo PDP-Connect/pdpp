@@ -61,7 +61,59 @@ interface ListBody {
 const DIGITS_ONLY = /^[0-9]+$/u;
 const BEARER_SCHEME = /^Bearer\b/iu;
 const INVALID_TOKEN_ERROR = /error="?invalid_token"?/u;
-const SIGNED_URL_PARAMETER = /^(?:signature|sig|token|x-amz-signature)$/iu;
+const SIGNATURE_FIELD = /^(?:signature|sig|x-amz-signature|x-goog-signature)$/u;
+const SIGNING_FIELD =
+  /^(?:signature|sig|token|expires?|se|sp|sv|sr|st|skoid|sktid|skt|ske|sks|skv|x-amz-[a-z-]+|x-goog-[a-z-]+)$/u;
+
+interface SignedBlobShape {
+  readonly origin: string;
+  readonly path: string;
+  readonly signingFields: string;
+}
+
+function signedBlobShape(location: string | null, blobId: string): SignedBlobShape | null {
+  if (!location) {
+    return null;
+  }
+  try {
+    const url = new URL(location);
+    if (url.protocol !== "https:" || url.username || url.password || url.hash) {
+      return null;
+    }
+    const names = [...url.searchParams.keys()].map((key) => key.toLowerCase()).filter((key) => SIGNING_FIELD.test(key));
+    if (!names.some((key) => SIGNATURE_FIELD.test(key))) {
+      return null;
+    }
+    // Replace only an exact, previously known blob-ID segment, never guess a path prefix.
+    const path = url.pathname
+      .split("/")
+      .map((segment) => (decodeURIComponent(segment) === blobId ? "{blob-id}" : segment))
+      .join("/");
+    return {
+      origin: url.origin,
+      path,
+      signingFields: [...new Set(names)].sort((a, b) => a.localeCompare(b, "en")).join(","),
+    };
+  } catch {
+    return null;
+  }
+}
+
+function matchesSignedHandoff(
+  response: { status: number; headers: Headers },
+  expected: SignedBlobShape | undefined,
+  blobId: string
+) {
+  if (response.status !== 302 || !expected) {
+    return false;
+  }
+  const actual = signedBlobShape(response.headers.get("location"), blobId);
+  return (
+    actual?.origin === expected.origin &&
+    actual.path === expected.path &&
+    actual.signingFields === expected.signingFields
+  );
+}
 
 function asList(json: unknown): ListBody | undefined {
   return typeof json === "object" && json !== null ? (json as ListBody) : undefined;
@@ -309,14 +361,23 @@ async function verifyAuthorizedBlobFetch(
   fixture: BlobFixture,
   token: string,
   instanceId: string
-): Promise<CaseVerdict> {
+): Promise<CaseVerdict & { readonly signedShape?: SignedBlobShape }> {
   const response = await requestCoreBytes(adapter.baseUrl, path(`/blobs/${encodeURIComponent(fixture.blobId)}`), {
     token,
     query: { instance_id: instanceId },
   });
 
   if (response.status === 302) {
-    return redirectHeaderFailure(response.evidence, response.headers) ?? pass([response.evidence]);
+    const failure = redirectHeaderFailure(response.evidence, response.headers);
+    if (failure) {
+      return failure;
+    }
+    const signedShape = signedBlobShape(response.headers.get("location"), fixture.blobId);
+    return signedShape
+      ? { ...pass([response.evidence]), signedShape }
+      : unverified("The positive blob redirected without credible signed-storage evidence; no access was proved.", [
+          response.evidence,
+        ]);
   }
   if (isNonDecision(response.status)) {
     return unverified(`HTTP ${response.status} did not decide this resource-server check.`, [response.evidence]);
@@ -417,14 +478,15 @@ async function excludedReferenceCase(
     query: { instance_id: instanceId },
   });
   evidence.push(response.evidence);
-  if (isNonDecision(response.status)) {
-    return unverified(`HTTP ${response.status} did not decide this resource-server check.`, [response.evidence]);
-  }
-  if (response.status === 200 || response.status === 302) {
+  const signedHandoff = matchesSignedHandoff(response, positive.signedShape, excluded.blobId);
+  if (response.status === 200 || signedHandoff) {
     return fail(
       `Overbroad access: a grant that fetches blob "${fixture.blobId}" was served blob "${excluded.blobId}", which no record it may read references through its ${key === "projectionExcluded" ? "field projection" : "time window"}.`,
       evidence
     );
+  }
+  if (isNonDecision(response.status)) {
+    return unverified(`HTTP ${response.status} did not decide this resource-server check.`, [response.evidence]);
   }
   return response.status === 404 && errorBody(response)?.code === "blob_not_found"
     ? pass(evidence)
@@ -1083,18 +1145,7 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
           query: { instance_id: instanceId },
         }
       );
-      const location = response.headers.get("location");
-      const signedHandoff = (() => {
-        if (response.status !== 302 || !location) {
-          return false;
-        }
-        try {
-          const signedUrl = new URL(location, adapter.baseUrl);
-          return [...signedUrl.searchParams.keys()].some((key) => SIGNED_URL_PARAMETER.test(key));
-        } catch {
-          return false;
-        }
-      })();
+      const signedHandoff = matchesSignedHandoff(response, positive.signedShape, fixture.outOfGrantBlobId);
       if (response.status === 200 || signedHandoff) {
         return fail("Overbroad access: a blob outside the grant was served.", [...positiveEvidence, response.evidence]);
       }
@@ -1179,10 +1230,8 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
         query: { instance_id: instanceId },
       });
 
-      if (isNonDecision(response.status)) {
-        return unverified(`HTTP ${response.status} did not decide this resource-server check.`, [response.evidence]);
-      }
-      if (response.status === 200 || response.status === 302) {
+      const signedHandoff = matchesSignedHandoff(response, positive.signedShape, fixture.blobId);
+      if (response.status === 200 || signedHandoff) {
         return fail(
           `Unauthorized access: blob "${fixture.blobId}" was served to a request carrying no access token. Got ${response.status}.`,
           [...positiveEvidence, response.evidence]

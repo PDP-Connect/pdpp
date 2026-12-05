@@ -28,7 +28,11 @@ type Mode =
   | "fixture-references-excluded"
   | "range-ignored"
   | "range-without-header"
-  | "range-wrong-bytes";
+  | "range-wrong-bytes"
+  | "signed-storage"
+  | "consent-redirect"
+  | "login-redirect"
+  | "direct-then-redirect";
 
 const INSTANCE = "blob-boundary-instance";
 const CONTROL = "blob_control";
@@ -79,6 +83,18 @@ async function run(caseId: string, mode: Mode, withBytes = true) {
       });
     }
     const id = decodeURIComponent(url.pathname.split("/").at(-1) ?? "");
+    const redirect = (location: string) => response.writeHead(302, { location, "cache-control": "no-store" }).end();
+    const positive = id === CONTROL && token !== "";
+    const signed = `https://storage.fixture.invalid/objects/${id}?sig=sample&expires=42`;
+    if (mode === "signed-storage" || (mode === "direct-then-redirect" && !positive)) {
+      return redirect(signed);
+    }
+    if (mode === "consent-redirect") {
+      return redirect(positive ? signed : "/consent?token=sample");
+    }
+    if (mode === "login-redirect" && positive) {
+      return redirect("/login?next=sample");
+    }
     const bytes = BYTES.get(id);
     const leaks =
       (id === PROJECTION && mode === "leak-projection" && token === TOKENS.projection) ||
@@ -109,6 +125,7 @@ async function run(caseId: string, mode: Mode, withBytes = true) {
       mimeType: MIME,
       grantRequest: request("main"),
       ...(withBytes && { rawBytes: new Uint8Array(BYTES.get(CONTROL) ?? []) }),
+      outOfGrantBlobId: PROJECTION,
       projectionExcluded: { blobId: PROJECTION, grantRequest: request("projection") },
       windowExcluded: { blobId: WINDOW, grantRequest: request("window") },
     };
@@ -237,3 +254,16 @@ describe("owner filter narrowing case", () => {
     assert.equal((await runOwner("rejects-filters")).outcome, "not-verified");
   });
 });
+
+const OUTSIDE_CASE = "RS-1/blob-outside-grant-refused";
+const NO_TOKEN_CASE = "RS-1/blob-unauthenticated-refused";
+for (const caseId of [OUTSIDE_CASE, PROJECTION_CASE, WINDOW_CASE, NO_TOKEN_CASE]) {
+  it(`recognizes converging synthetic signed-storage evidence for ${caseId}`, async () => {
+    assert.equal((await run(caseId, "signed-storage")).outcome, "fail");
+  });
+}
+for (const mode of ["consent-redirect", "login-redirect", "direct-then-redirect"] as const) {
+  it(`does not infer signed delivery for ${mode}`, async () => {
+    assert.equal((await run(OUTSIDE_CASE, mode)).outcome, "not-verified");
+  });
+}
