@@ -99,7 +99,23 @@ export async function runFamilyCase<Kind extends keyof FamilyAdapters>(
     if (isPerRecord(outcome)) {
       return unjudged(caseId, new Error("a per-record outcome needs runFamilyAssertions"));
     }
-    return { caseId, ...outcome };
+    const [record] = testCase.requirements;
+    if (testCase.requirements.length === 1 && record) {
+      const unobserved = testCase.unjudged?.[record.id];
+      return unobserved === undefined
+        ? recordOutcome(record, caseId, outcome)
+        : {
+            caseId,
+            outcome: "not-verified",
+            missingInput: `Observation of ${record.id}: ${unobserved}`,
+            cause: "suite",
+          };
+    }
+    // A multi-record case has one result: a not-applicable outcome must hold for every record it cites.
+    const refused = testCase.requirements
+      .map((cited) => recordOutcome(cited, caseId, outcome))
+      .find((result) => result.outcome === "not-verified" && outcome.outcome === "not-applicable");
+    return refused ?? { caseId, ...outcome };
   } catch (error) {
     return unjudged(caseId, error);
   }
@@ -132,6 +148,15 @@ export async function runFamilyAssertions<Kind extends keyof FamilyAdapters>(
   return testCase.requirements.map((record): AssertionResult => {
     const caseId = assertionId(testCase, record);
     if (isPerRecord(outcome)) {
+      const unobserved = testCase.unjudged?.[record.id];
+      if (unobserved !== undefined) {
+        return {
+          caseId,
+          outcome: "not-verified",
+          missingInput: `Observation of ${record.id}: ${unobserved}`,
+          cause: "suite",
+        };
+      }
       const own = outcome.byRecord[record.id];
       return own
         ? recordOutcome(record, caseId, own)

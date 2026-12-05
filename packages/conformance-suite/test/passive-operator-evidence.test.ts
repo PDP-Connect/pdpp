@@ -1803,3 +1803,48 @@ it("an artifact problem is never outweighed by a violated finding in the same ev
   });
   assert.equal(verdict.outcome, "not-verified");
 });
+
+it("fails a withheld deletion that the fresh control still serves and the next session never reports", async () => {
+  const deleted = withheldCapture(false);
+  const stillServed = edited(deleted, (draft) => {
+    Object.assign(draft.next[0] ?? {}, { rows: [] });
+    const victim = {
+      object: "record",
+      instanceId: draft.seed.instanceId,
+      stream: draft.seed.context.stream,
+      id: draft.seed.victimId,
+      dataSha256: draft.seed.victimDataSha256,
+      emittedAt: T0,
+    };
+    const [stable] = draft.current[0]?.rows ?? [];
+    draft.current = [
+      {
+        ...draft.current[0],
+        hasMore: true,
+        nextCursorSha256: sha("fresh"),
+        nextCheckpointSha256: undefined,
+        rows: [stable],
+      },
+      {
+        ...draft.current[0],
+        cursorSha256: sha("fresh"),
+        sentAt: T0 + 100,
+        receivedAt: T0 + 101,
+        hasMore: false,
+        rows: [victim],
+      },
+    ] as typeof draft.current;
+  });
+  assert.equal(outcomeOf(await outcomes({ withheldRecord: { deleted: stillServed } }), DELETED_CASE), "fail");
+});
+
+it("fails a withheld reinsertion that the fresh control never serves after it committed", async () => {
+  const reinserted = withheldCapture(true);
+  const lost = edited(reinserted, (draft) => {
+    Object.assign(draft.next[0] ?? {}, { rows: [] });
+    const [first] = draft.current;
+    draft.current = [{ ...first, hasMore: false, nextCursorSha256: undefined, rows: [first?.rows?.[0]] }] as never;
+    Object.assign(draft.current[0] ?? {}, { nextCheckpointSha256: sha("checkpoint issued at 90"), sentAt: T0 + 90 });
+  });
+  assert.equal(outcomeOf(await outcomes({ withheldRecord: { reinserted: lost } }), REINSERTED_CASE), "fail");
+});
