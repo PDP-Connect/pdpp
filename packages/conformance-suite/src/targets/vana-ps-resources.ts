@@ -176,7 +176,8 @@ export function vanaResources(config: VanaResourcesConfig, http: Fetch = fetch):
     const response = await http(`${base}/pdpp/v1/authorize/${encodeURIComponent(sessionId)}/review`, {
       headers: { authorization: `Bearer ${bearer}` },
     });
-    return object(object(await response.json().catch(() => undefined)).review);
+    // A refused review carries no handle or digest the run may use, whatever JSON it holds.
+    return response.ok ? object(object(await response.json().catch(() => undefined)).review) : {};
   };
 
   /** The one instance handle the server's review publishes for the source. */
@@ -202,10 +203,11 @@ export function vanaResources(config: VanaResourcesConfig, http: Fetch = fetch):
       body: JSON.stringify(envelopes),
     });
     const body = object(await response.json().catch(() => undefined));
-    const rejected = Array.isArray(body.rejected) ? body.rejected.length : 0;
-    if (!response.ok || rejected > 0) {
+    // The seed counts only on a decoded acceptance that covers exactly the records sent and rejects none.
+    const rejected = Array.isArray(body.rejected) ? body.rejected.length : undefined;
+    if (!response.ok || rejected !== 0 || body.accepted !== envelopes.length) {
       throw new MissingFamilyInput(
-        `A store write the server accepts: ${stream} ingest answered ${response.status} with ${rejected} rejected`
+        `A store write the server accepts: ${stream} ingest answered ${response.status} without accepting exactly the ${envelopes.length} records sent`
       );
     }
   };
@@ -337,6 +339,11 @@ export function vanaResources(config: VanaResourcesConfig, http: Fetch = fetch):
         `${base}/v1/streams/${encodeURIComponent(change.stream)}/records/${encodeURIComponent(change.id)}`,
         { headers: { authorization: `Bearer ${need(owner, "An owner bearer")}` } }
       );
+      if (!read.ok) {
+        throw new MissingFamilyInput(
+          `A record read the server answers before a patch (${change.stream} read answered ${read.status})`
+        );
+      }
       existing = object(object(await read.json().catch(() => undefined)).data);
     }
     await ingest(change.stream, [
