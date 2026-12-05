@@ -98,6 +98,7 @@ const ordinaryReadReplaces: FamilyCase<"heldData"> = {
         { title: "Third" },
       ];
       const copies: (Record<string, unknown> | undefined)[] = [];
+      let unread = false;
       for (const data of reads) {
         client.fixture.configure({
           kind: "page",
@@ -106,12 +107,17 @@ const ordinaryReadReplaces: FamilyCase<"heldData"> = {
         // biome-ignore lint/performance/noAwaitInLoops: each read must complete before the next page is configured.
         const read = await client.ordinaryRead(STREAM);
         if (!read.ok) {
-          return { outcome: "not-verified", missingInput: "An ordinary record read the fixture answered" };
+          unread = true;
+          break;
         }
         copies.push(copyData(await client.ordinaryCopy(STREAM), "row-a"));
       }
-      const replaced = reads.every((data, index) => isDeepStrictEqual(copies[index], data));
+      // A copy already observed to be wrong fails the case, whether or not a later read was answered.
+      const replaced = copies.every((copy, index) => isDeepStrictEqual(copy, reads[index]));
       const observation = `Copy after each ordinary read: ${JSON.stringify(copies)}.`;
+      if (replaced && unread) {
+        return { outcome: "not-verified", missingInput: "An ordinary record read the fixture answered" };
+      }
       return replaced
         ? { outcome: "pass", evidence: [{ source: PEER_LOG, observation }] }
         : {

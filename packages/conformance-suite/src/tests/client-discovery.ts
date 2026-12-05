@@ -270,6 +270,9 @@ async function observeBothIssuers(
         if (erasureReportTrial && app.restart) {
           rounds.shift();
         }
+        // A misdirected request seen at either issuer fails the case; an issuer the application never completed
+        // only leaves it unresolved after every issuer and round has been observed.
+        let unresolved: CaseVerdict | undefined;
         for (const round of rounds) {
           if (round === 1) {
             // biome-ignore lint/performance/noAwaitInLoops: the second round must observe the restarted application.
@@ -278,12 +281,13 @@ async function observeBothIssuers(
           for (const target of targets) {
             // biome-ignore lint/performance/noAwaitInLoops: attribute each application action to exactly one grant.
             const verdict = await observe(app, target);
-            if (verdict) {
+            if (verdict?.outcome === "fail") {
               return verdict;
             }
+            unresolved ??= verdict;
           }
         }
-        return pass();
+        return unresolved ?? pass();
       } finally {
         await app.close();
       }
@@ -369,6 +373,8 @@ export const CLIENT_DISCOVERY_CASES: readonly ConformanceCase[] = [
       "An application discovers resource metadata and reads through its published base when the metadata response carries no PDPP-Version header or an unrelated one.",
     observation: { kind: "adapter-observed" },
     async run({ client }) {
+      // The "0.1" run is the control; later variants that cannot be observed leave the case open, a failure wins.
+      let unresolved: CaseVerdict | undefined;
       for (const metadataVersion of ["0.1", null, "9.9"]) {
         // biome-ignore lint/performance/noAwaitInLoops: each variant needs its own empty application cache.
         const verdict = await withDiscoveredReader(client, { queryBase: CORE_BASE, metadataVersion }, async (s) => {
@@ -385,11 +391,14 @@ export const CLIENT_DISCOVERY_CASES: readonly ConformanceCase[] = [
                 `The application did not use the published base when the metadata response carried PDPP-Version ${metadataVersion === null ? "nothing" : metadataVersion}.`
               );
         });
-        if (verdict.outcome !== "pass") {
+        if (verdict.outcome === "fail" || (verdict.outcome !== "pass" && metadataVersion === "0.1")) {
           return verdict;
         }
+        if (verdict.outcome !== "pass") {
+          unresolved ??= verdict;
+        }
       }
-      return pass();
+      return unresolved ?? pass();
     },
   },
   {
@@ -400,6 +409,7 @@ export const CLIENT_DISCOVERY_CASES: readonly ConformanceCase[] = [
     observation: { kind: "adapter-observed" },
     async run({ client }) {
       const sentVersions: (string | undefined)[] = [];
+      let unresolved: CaseVerdict | undefined;
       for (const base of [CORE_BASE, "/api/v7", "/pdpp/v0.9"]) {
         // biome-ignore lint/performance/noAwaitInLoops: each base needs its own empty application cache.
         const verdict = await withDiscoveredReader(client, { queryBase: base }, async (s) => {
@@ -410,16 +420,20 @@ export const CLIENT_DISCOVERY_CASES: readonly ConformanceCase[] = [
           }
           return failure ?? pass();
         });
-        if (verdict.outcome !== "pass") {
+        if (verdict.outcome !== "pass" && base === CORE_BASE) {
           return verdict;
+        }
+        if (verdict.outcome !== "pass") {
+          unresolved ??= verdict;
         }
       }
       const [control, ...others] = sentVersions;
-      return others.every((sent) => sent === control)
-        ? pass()
-        : fail(
-            `The application sent PDPP-Version ${JSON.stringify(others)} against version-looking bases, but ${String(control)} against ${CORE_BASE}.`
-          );
+      if (others.every((sent) => sent === control)) {
+        return unresolved ?? pass();
+      }
+      return fail(
+        `The application sent PDPP-Version ${JSON.stringify(others)} against version-looking bases, but ${String(control)} against ${CORE_BASE}.`
+      );
     },
   },
   {
@@ -460,6 +474,7 @@ export const CLIENT_DISCOVERY_CASES: readonly ConformanceCase[] = [
       if (control.outcome !== "pass") {
         return control;
       }
+      let unresolved: CaseVerdict | undefined;
       for (const [label, metadata] of UNKNOWN_CAPABILITIES) {
         // biome-ignore lint/performance/noAwaitInLoops: each variant needs its own empty application cache.
         const verdict = await withDiscoveredReader(client, { queryBase: CORE_BASE, metadata }, async (s) => {
@@ -471,11 +486,14 @@ export const CLIENT_DISCOVERY_CASES: readonly ConformanceCase[] = [
             ? pass()
             : fail(`The application stopped using the published base after metadata added ${label}.`);
         });
-        if (verdict.outcome !== "pass") {
+        if (verdict.outcome === "fail") {
           return verdict;
         }
+        if (verdict.outcome !== "pass") {
+          unresolved ??= verdict;
+        }
       }
-      return pass();
+      return unresolved ?? pass();
     },
   },
   {

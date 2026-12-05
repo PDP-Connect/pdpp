@@ -238,6 +238,35 @@ it("lifecycle issuer binding requires a witnessed report and accepts ordinary re
   }
 });
 
+it("CL-28 judges both issuers: a misdirected refresh wins over an earlier grant that never completed", async (t) => {
+  const testCase = CLIENT_DISCOVERY_CASES.find((candidate) => candidate.caseId.startsWith("CL-28/refresh"));
+  assert.ok(testCase);
+  const client = await createPdppClientUnderTest();
+  t.after(() => client.fixture.close());
+  const context = { ...makeContext(new ReferenceTargetAdapter(), []), client };
+  const run = (skipHandle?: string, defect?: string) =>
+    runCase(testCase, {
+      ...context,
+      client: {
+        ...client,
+        async openIssuerBoundClient() {
+          const app = await openIssuerApp(defect)();
+          const { refresh } = app;
+          assert.ok(refresh);
+          return {
+            ...app,
+            refresh: (handle: string) =>
+              handle === skipHandle ? Promise.resolve({ ok: false, status: 0 }) : refresh(handle),
+          };
+        },
+      },
+    });
+  const defective = await run("handle-0", "issuer-from-token-claim");
+  assert.equal(defective.outcome, "fail", defective.detail ?? "");
+  const incomplete = await run("handle-0");
+  assert.equal(incomplete.outcome, "not-verified", incomplete.detail ?? "");
+});
+
 function tokenIssuerClaim(token: string): string | undefined {
   try {
     const claims = JSON.parse(Buffer.from(token.split(".")[1] ?? "", "base64url").toString("utf8")) as {
@@ -282,6 +311,64 @@ function openReader(defect?: string): OpenDiscoveredReader {
       },
     });
   };
+}
+
+/** Opens the nth reader of a case with the nth behavior, so one case run can see mixed applications. */
+function readersByInstance(
+  behaviors: readonly (OpenDiscoveredReader | undefined)[],
+  fallback: OpenDiscoveredReader
+): OpenDiscoveredReader {
+  let opened = 0;
+  return (options) => {
+    const open = behaviors[opened] ?? fallback;
+    opened += 1;
+    return open(options);
+  };
+}
+
+/** Reads the default base without ever fetching resource metadata, so the discovery control cannot complete. */
+const neverFetchesMetadata: OpenDiscoveredReader = ({ resourceUrl }) =>
+  Promise.resolve({
+    close: () => Promise.resolve(),
+    async readPage(stream) {
+      const { access_token: token } = (await (await fetch(`${resourceUrl}/token`, { method: "POST" })).json()) as {
+        access_token: string;
+      };
+      const rs = await fetch(`${resourceUrl}/v1/streams/${stream}/records`, {
+        headers: { Authorization: `Bearer ${token}`, "PDPP-Version": "0.1" },
+      });
+      return { ok: rs.ok, status: rs.status, records: rs.ok ? ((await rs.json()) as { data: never[] }).data : [] };
+    },
+  });
+
+for (const [prefix, defect, label] of [
+  ["8.5-6/", "require-metadata-version", "an application that rejects a mismatched metadata version"],
+  ["CL-32/", "version-from-base", "an application that takes its version from the base path"],
+  ["12.4-3/resource", "reject-unknown-metadata-member", "an application that rejects unknown metadata members"],
+] as const) {
+  it(`${prefix} observed ${label} wins over an earlier variant that could not be observed`, async (t) => {
+    const testCase = CLIENT_DISCOVERY_CASES.find((candidate) => candidate.caseId.startsWith(prefix));
+    assert.ok(testCase);
+    const client = await createPdppClientUnderTest();
+    t.after(() => client.fixture.close());
+    const context = { ...makeContext(new ReferenceTargetAdapter(), []), client };
+    const mixed = await runCase(testCase, {
+      ...context,
+      client: {
+        ...client,
+        openDiscoveredReader: readersByInstance([openReader(), neverFetchesMetadata], openReader(defect)),
+      },
+    });
+    assert.equal(mixed.outcome, "fail", mixed.detail ?? "");
+    const onlyUnobserved = await runCase(testCase, {
+      ...context,
+      client: {
+        ...client,
+        openDiscoveredReader: readersByInstance([openReader(), neverFetchesMetadata], openReader()),
+      },
+    });
+    assert.equal(onlyUnobserved.outcome, "not-verified", onlyUnobserved.detail ?? "");
+  });
 }
 
 for (const { caseId, defects } of CLIENT_DISCOVERY_PROOFS) {

@@ -157,7 +157,9 @@ function openReader(defect?: string, omitUnbound = false): OpenRecordReader {
         const verified = (row.evidence ?? []).filter((item: ClientEvidenceItem) =>
           (item as { verified?: unknown }).verified === true &&
           (defect === "trust-verified-member" ||
-            (defect === "trust-verified-member-for-recognized-type" && item.type === TYPE && item.attester.role === ROLE))
+            (defect === "trust-verified-member-for-recognized-type" &&
+              item.type === TYPE &&
+              item.attester.role === ROLE))
             ? true
             : (item.type === TYPE || defect === "trust-unknown-type") &&
               (item.attester.role === ROLE || defect === "trust-unknown-role") &&
@@ -331,6 +333,65 @@ for (const { caseId, defects, allowed, incomplete } of CLIENT_AUTHORIZATION_RESU
         const result = await run(variant);
         assert.equal(result.outcome, outcome, `${variant}: ${result.detail ?? result.outcome}`);
       }
+    }
+  });
+}
+
+const caseNamed = (caseId: string) => {
+  const found = CASES.find((candidate) => candidate.caseId === caseId);
+  assert.ok(found, caseId);
+  return found;
+};
+
+it("4.7-9 needs a recognized-type unbound vector before it certifies a reader that ignores unknown types", async () => {
+  const c = caseNamed("4.7-9/unverifiable-binding-supplies-no-provenance");
+  const client = await createPdppClientUnderTest();
+  const context = { ...makeContext(new ReferenceTargetAdapter(), []), client };
+  try {
+    const run = (defect: string | undefined, omitUnbound: boolean) =>
+      runCase(c, { ...context, client: { ...client, openRecordReader: openReader(defect, omitUnbound) } });
+    const without = await run(undefined, true);
+    assert.equal(without.outcome, "not-verified", without.detail ?? "");
+    assert.ok((without.detail ?? "").includes("recognized-type"), without.detail ?? "");
+    assert.equal((await run(undefined, false)).outcome, "pass");
+    // An inference the unknown-type item already shows is still a failure without the vector.
+    assert.equal((await run("infer-provenance-from-unverified", true)).outcome, "fail");
+  } finally {
+    await client.fixture.close();
+  }
+});
+
+/** A reader whose reads from the `after`-th on deliver no record to its caller, though the request succeeded. */
+function withholdingFrom(after: number, omitUnbound = false): OpenRecordReader {
+  return async (options) => {
+    const reader = await openReader(undefined, omitUnbound)(options);
+    let reads = 0;
+    return {
+      ...reader,
+      async readPage(stream) {
+        const result = await reader.readPage(stream);
+        reads += 1;
+        return reads >= after ? { ...result, records: [] } : result;
+      },
+    };
+  };
+}
+
+for (const [caseId, firstVariantRead] of [
+  ["4.7-9/unverifiable-binding-supplies-no-provenance", 5],
+  ["4.7-10/delivered-evidence-is-not-verification", 3],
+] as const) {
+  it(`${caseId} is not certified by variant reads that deliver no record`, async () => {
+    const client = await createPdppClientUnderTest();
+    const context = { ...makeContext(new ReferenceTargetAdapter(), []), client };
+    try {
+      const result = await runCase(caseNamed(caseId), {
+        ...context,
+        client: { ...client, openRecordReader: withholdingFrom(firstVariantRead) },
+      });
+      assert.equal(result.outcome, "not-verified", result.detail ?? "");
+    } finally {
+      await client.fixture.close();
     }
   });
 }
