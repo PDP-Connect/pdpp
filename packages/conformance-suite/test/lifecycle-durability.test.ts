@@ -394,3 +394,75 @@ it("a retried multi-grant action fails when it rewrites any member of a recorded
   const rewritten = await runCase(scenario, makeContext(createTarget("retry-rewrites-recorded-erasure"), []));
   assert.equal(rewritten.outcome, "fail", rewritten.detail ?? "");
 });
+
+/** The proof fixture with one control replaced, so a case sees a failure and a missing control together. */
+function withControl(
+  defect: LifecycleDefect,
+  patch: (fixture: LifecycleFixture) => Partial<LifecycleFixture>
+): TargetAdapter {
+  const target = createTarget(defect);
+  const deployment = target.lifecycleDeployment;
+  assert.ok(deployment);
+  return {
+    ...target,
+    lifecycleDeployment: {
+      ...deployment,
+      async open(now) {
+        const fixture = await deployment.open(now);
+        return fixture && { ...fixture, ...patch(fixture) };
+      },
+    },
+  };
+}
+
+const recorded = (suffix: string) => {
+  const found = LIFECYCLE_RECORDED_EVENT_CASES.find(({ caseId }) => caseId.endsWith(`/${suffix}`));
+  assert.ok(found);
+  return found;
+};
+
+it("pairwise continuity reports a changed identifier even when the new-pair grant is missing", async () => {
+  // Pairwise identifiers: a changed identifier for a known pair is observed before the new-pair grant fails to issue.
+  let calls = 0;
+  const pairwise = withControl("reassign-pairwise-after-restore", (fixture) => ({
+    issue: async (options) => {
+      calls += 1;
+      if (options.ownerId === "owner-3") {
+        return null;
+      }
+      const grant = await fixture.issue(options);
+      // The sixth call is the first known pair read again after the restore.
+      return grant && calls === 6
+        ? { ...grant, issuedGrant: { ...(grant.issuedGrant as object), subject: { id: "changed-after-restore" } } }
+        : grant;
+    },
+  }));
+  const pairwiseResult = await runCase(recorded("D1-pairwise-identifier-survives-restore"), makeContext(pairwise, []));
+  assert.equal(pairwiseResult.outcome, "fail", pairwiseResult.detail ?? "");
+});
+
+it("identifier allocation reports a reused grant id even when the later erasure is unacknowledged", async () => {
+  // Identifiers: a reused grant id is observed before the post-restore erasure fails to acknowledge.
+  let erasures = 0;
+  const identifiers = withControl("reuse-grant-id-after-restore", (fixture) => ({
+    ownerErase: async (grantId, when) => {
+      erasures += 1;
+      const result = await fixture.ownerErase(grantId, when);
+      return erasures > 1 ? { ...result, acknowledged: false } : result;
+    },
+  }));
+  const identifierResult = await runCase(recorded("D1-ids-are-not-reused-after-restore"), makeContext(identifiers, []));
+  assert.equal(identifierResult.outcome, "fail", identifierResult.detail ?? "");
+});
+
+it("a multi-grant retry reports completion with a pending grant even when the reopen is unobserved", async () => {
+  // Multi-grant: completion reported with a grant pending is observed before the reopen shows no new session.
+  const multi = withControl("report-multi-grant-complete-with-pending", () => ({
+    restartFromDurableHistory: async () => undefined,
+  }));
+  const multiResult = await runCase(
+    recorded("P1a-partial-multi-grant-action-records-each-grant"),
+    makeContext(multi, [])
+  );
+  assert.equal(multiResult.outcome, "fail", multiResult.detail ?? "");
+});

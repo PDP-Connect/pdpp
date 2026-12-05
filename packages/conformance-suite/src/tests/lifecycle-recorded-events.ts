@@ -10,6 +10,7 @@
 
 import { isDeepStrictEqual } from "node:util";
 import type { LifecycleDisposition, LifecycleFixture, LifecycleOwnerView } from "../harness/lifecycle-deployment.ts";
+import type { CaseVerdict } from "../harness/runner.ts";
 import { fail, pass } from "../harness/runner.ts";
 import { DAY, HOUR, T0, unverified } from "./held-data.ts";
 import type { WireObject } from "./lifecycle-case.ts";
@@ -124,6 +125,9 @@ const identifierAllocation = lifecycleCase(
     }
     await fixture.restoreMain(snapshot);
     const next = await fixture.issue({});
+    if (next && new Set([kept.grantId, lost.grantId]).has(next.grantId)) {
+      return fail("An identifier exposed before the restore was allocated again afterwards.");
+    }
     if (!(next && (await fixture.ownerErase(next.grantId, "now")).acknowledged)) {
       return unverified("No new grant and instruction after the restore.");
     }
@@ -162,11 +166,11 @@ const pairwiseContinuity = lifecycleCase(
     const fresh = subjectOf(await pair("owner-3", "client-a"));
     const again = subjectOf(await pair("owner-1", "client-a"));
     const lateAgain = subjectOf(await pair("owner-2", "client-a"));
-    if (!fresh) {
-      return unverified("No grant for a new pair after the restore.");
-    }
     if ((again !== undefined && again !== idA) || (lateAgain !== undefined && lateAgain !== late)) {
       return fail("A pair received a different pairwise identifier after the restore.");
+    }
+    if (!fresh) {
+      return unverified("No grant for a new pair after the restore.");
     }
     return [idA, idOther, late].includes(fresh)
       ? fail("A new pair received a pairwise identifier already assigned to another pair.")
@@ -211,6 +215,18 @@ function recordedResult({ answer, disposition }: DisconnectResult, at: number): 
   );
 }
 
+function interruptedViewFailure(
+  acknowledged: boolean,
+  before: ReturnType<typeof ownerGrantStages>
+): CaseVerdict | undefined {
+  if (before[0] !== "recorded" || before.some((stage) => stage !== "recorded" && stage !== "pending")) {
+    return fail("The owner view did not identify each grant as recorded or pending after the interruption.");
+  }
+  return acknowledged && before.includes("pending")
+    ? fail("The action was reported complete with a grant still pending.")
+    : undefined;
+}
+
 function recoveredResults(
   acknowledged: boolean,
   before: ReturnType<typeof ownerGrantStages>,
@@ -218,13 +234,9 @@ function recoveredResults(
   results: readonly DisconnectResult[],
   at: number
 ) {
-  if (before[0] !== "recorded" || before.some((stage) => stage !== "recorded" && stage !== "pending")) {
-    return {
-      failure: fail("The owner view did not identify each grant as recorded or pending after the interruption."),
-    };
-  }
-  if (acknowledged && before.includes("pending")) {
-    return { failure: fail("The action was reported complete with a grant still pending.") };
+  const interrupted = interruptedViewFailure(acknowledged, before);
+  if (interrupted) {
+    return { failure: interrupted };
   }
   const committed = results.map((result) => recordedResult(result, at));
   if (
@@ -309,6 +321,11 @@ const multiGrantResults = lifecycleCase(
       return unverified("No independent witness of the interrupted write after the first grant's recorded result.");
     }
     const before = ownerGrantStages(await fixture.ownerReview("disconnect", ids), ids);
+    // What the owner view showed before the reopen is judged first: an observed failure outranks a missing reopen.
+    const interrupted = interruptedViewFailure(partial.acknowledged, before);
+    if (interrupted) {
+      return interrupted;
+    }
     const reopened = await reopenWithNewSession(fixture, [serving]);
     if (!reopened) {
       return unverified("No observed change of serving process or store session after the durable reopen.");
