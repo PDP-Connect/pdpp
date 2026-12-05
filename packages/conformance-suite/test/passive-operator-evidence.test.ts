@@ -527,6 +527,17 @@ it("fails a live read that asks upstream for, or returns, data outside the upstr
   }
 });
 
+it("keeps an observed wide-read leak when the unrelated allowed-read control is unavailable", () => {
+  const evaluation = evaluateLiveUpstreamScope(
+    live((d) => {
+      Object.assign(d.wideRead, { markersReturned: ["m-allowed-title-1", "m-excluded-secret-1"] });
+      Object.assign(d.allowedRead, { markersReturned: [] });
+    })
+  );
+  assert.deepEqual(only(evaluation, "violated"), ["wideRead-reply-scope"]);
+  assert.ok(only(evaluation, "unobserved").includes("allowedRead-serves-granted-data"));
+});
+
 it("reports a known excluded marker as a violation even when the same reply holds an unseeded marker", () => {
   const evaluation = evaluateLiveUpstreamScope(
     live((d) =>
@@ -1349,6 +1360,18 @@ it("keeps owner observations separate from client detail attribution", async () 
   assert.equal(unrelatedList.client.result, "not-verified");
 });
 
+it("states that the owner detail only needs to include the observed related record", async () => {
+  const ownerCase = PASSIVE_OPERATOR_EVIDENCE_CASES.find(({ caseId }) => caseId === OWNER_DETAIL_CASE);
+  assert.ok(ownerCase);
+  assert.ok(ownerCase.assertion.includes("includes the observed related record"));
+  const trace = detailExpansionTranscript();
+  trace.owner.expanded.response.body = JSON.stringify({
+    ...PARENT,
+    expanded: { children: [CHILD, { ...CHILD, id: "unrelated-child" }] },
+  });
+  assert.equal((await detailReport(trace)).owner?.outcome, "pass");
+});
+
 it("only grades detail expansion at the configured resource endpoint", async () => {
   for (const location of ["https://other.example/query", "https://rs.example/v1"]) {
     const trace = detailExpansionTranscript();
@@ -1491,7 +1514,7 @@ it("leaves the owner view restart unverified without a linked refusal, next requ
 it("fails an old checkpoint accepted under the changed view and requires the exact refusal", async () => {
   const faults = {
     acceptsOld: { status: 200, code: undefined, type: undefined, checkpointSha256: sha("accepted") },
-    claimsExpiry: { status: 410, code: "cursor_expired", type: "gone_error" },
+    claimsExpiry: { status: 410, code: "cursor_expired", type: "gone_error", version: "0.1" },
     wrongType: { type: "server_error" },
     returnsRecord: { recordCount: 1 },
   };
@@ -1524,6 +1547,14 @@ it("does not treat redirects, authentication failures, rate limits or server err
       `HTTP ${status}`
     );
   }
+});
+
+it("keeps an old-checkpoint acceptance violation when the unrelated fresh-session control is unavailable", () => {
+  const trace: Loose = ownerViewSync();
+  trace.replay.response = { status: 200, recordCount: 1, checkpointSha256: sha("accepted"), version: "0.1" };
+  trace.changedResume.response = { status: 503, recordCount: 0, version: "0.1" };
+  const result = evaluateOwnerViewSync(trace, new URL("https://rs.example/query/streams"));
+  assert.equal(result.findings.find(({ facet }) => facet === "old-checkpoint-rejection")?.state, "violated");
 });
 
 it("leaves an owner view replay unverified when it reports history expiry before the issuance deadline", async () => {

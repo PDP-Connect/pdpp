@@ -240,8 +240,10 @@ function readFindings(evidence: LiveUpstreamScopeEvidence, name: "allowedRead" |
   const returned = new Set(read.markersReturned.flatMap((marker) => labelOf.get(marker) ?? []));
   const leaked = [...returned].filter((label) => !seed.granted.includes(label));
   // A known excluded marker is a violation whatever else the reply holds; an unseeded marker only blocks a pass.
-  if (leaked.length) {
+  if (leaked.length && terminal === "decoded") {
     checks.push(violated(`${name}-reply-scope`, `The ${name} reply carries data outside the upstream grant.`));
+  } else if (leaked.length) {
+    checks.push(unobserved(`${name}-reply-scope`, `The ${name} reply was not a decoded decision.`));
   } else if (unknownMarker === undefined) {
     checks.push(verified(`${name}-reply-scope`, `The ${name} reply carries only data inside the upstream grant.`));
   }
@@ -269,11 +271,16 @@ export function evaluateLiveUpstreamScope(evidence: LiveUpstreamScopeEvidence): 
   }
   const wide = readFindings(evidence, "wideRead");
   const allowed = readFindings(evidence, "allowedRead");
+  const dependencies = (name: "allowedRead" | "wideRead") => ({
+    [`${name}-upstream-requests`]: ["seeded-scope", "complete-log", `${name}-live`],
+    [`${name}-reply-scope`]: ["seeded-scope", "complete-log", `${name}-live`],
+  });
   return {
     problems: [],
     findings: settle(
       [...seedControls(evidence), logControl(evidence), ...wide.controls, ...allowed.controls],
-      [...wide.checks, ...allowed.checks]
+      [...wide.checks, ...allowed.checks],
+      { ...dependencies("wideRead"), ...dependencies("allowedRead") }
     ),
   };
 }

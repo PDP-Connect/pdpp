@@ -316,6 +316,15 @@ function evaluateTrial(evidence: OwnerViewSyncEvidence, targetStreams: URL): Eva
     replayResponse.type === "invalid_request_error" &&
     replayResponse.recordCount === 0 &&
     replayResponse.checkpointSha256 === undefined;
+  const structuredRefusal =
+    replayResponse.status >= 400 &&
+    replayResponse.status < 500 &&
+    replayResponse.status !== 401 &&
+    replayResponse.status !== 404 &&
+    replayResponse.status !== 429 &&
+    replayResponse.code !== undefined &&
+    replayResponse.type !== undefined;
+  const decodedTerminal = replayResponse.status === 200 || structuredRefusal;
   let result: Finding;
   if (replayResponse.version !== "0.1") {
     result = unobserved("old-checkpoint-rejection", "The replay response does not establish the Core 0.1 contract.");
@@ -324,13 +333,23 @@ function evaluateTrial(evidence: OwnerViewSyncEvidence, targetStreams: URL): Eva
       "old-checkpoint-rejection",
       "The changed view refuses the original checkpoint with 400 invalid_cursor."
     );
-  } else {
+  } else if (decodedTerminal) {
     result = violated(
       "old-checkpoint-rejection",
       `The old checkpoint returned HTTP ${replayResponse.status} without a clean invalid_cursor refusal.`
     );
+  } else {
+    result = unobserved(
+      "old-checkpoint-rejection",
+      `The replay response HTTP ${replayResponse.status} is not a decoded terminal decision.`
+    );
   }
-  return { problems: [], findings: settle(controls, [result]) };
+  return {
+    problems: [],
+    findings: settle(controls, [result], {
+      "old-checkpoint-rejection": ["view-resolution", "original-checkpoint", "retained-history"],
+    }),
+  };
 }
 
 export function evaluateOwnerViewSyncRestart(

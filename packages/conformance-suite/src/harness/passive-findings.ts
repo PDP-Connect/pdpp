@@ -32,14 +32,23 @@ export const unobserved = (facet: string, detail: string): Finding => ({ facet, 
  * a requirement"). When a control is unobserved, a violated finding is kept as
  * an unobserved one that names what was seen.
  */
-export function settle(controls: readonly Finding[], checks: readonly Finding[]): readonly Finding[] {
-  const controlsWork = controls.every(({ state }) => state === "verified");
+export function settle(
+  controls: readonly Finding[],
+  checks: readonly Finding[],
+  controlDependencies?: Readonly<Record<string, readonly string[]>>
+): readonly Finding[] {
+  const controlsByFacet = new Map(controls.map((finding) => [finding.facet, finding]));
   return [
     ...controls,
-    ...checks.map((finding) =>
-      !controlsWork && finding.state === "violated"
-        ? unobserved(finding.facet, `A control did not hold, so this is not credited as a violation. ${finding.detail}`)
-        : finding
-    ),
+    ...checks.map((finding) => {
+      const required = controlDependencies?.[finding.facet] ?? controls.map(({ facet }) => facet);
+      const unavailable = required.find((facet) => controlsByFacet.get(facet)?.state !== "verified");
+      return finding.state === "violated" && unavailable
+        ? unobserved(
+            finding.facet,
+            `Control ${unavailable} did not hold, so this is not credited as a violation. ${finding.detail}`
+          )
+        : finding;
+    }),
   ];
 }
