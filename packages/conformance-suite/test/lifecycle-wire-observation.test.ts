@@ -524,6 +524,30 @@ it("leaves each facet unobserved when its isolated refusal was never recorded", 
   }
 });
 
+it("credits no isolated refusal made with a credential the valid control did not use, or one disabled at receipt", () => {
+  const onOther = (disabledAt?: number) =>
+    edit((t) => {
+      t.controls.push({
+        id: "pub-other-bound",
+        clientId: "pub-client",
+        clientType: "public",
+        kind: "access",
+        grantIds: ["grant-1"],
+        issuedAt: T - 1000,
+        boundKeyThumbprint: "jkt-bound",
+        tokenSha256: sha("sentinel-access-token"),
+        ...(disabledAt === undefined ? {} : { disabledAt }),
+      });
+      for (const row of [...t.decisions, ...t.egress]) {
+        if (row.transactionId === "r-htm") {
+          Object.assign(row, { credentialId: "pub-other-bound" });
+        }
+      }
+    });
+  assert.equal(states(onOther(), "dpop-binding")["as-refuses:dpop-htm"], "unobserved");
+  assert.equal(states(onOther(T + 5000), "dpop-binding")["as-refuses:dpop-htm"], "unobserved");
+});
+
 it("credits no refusal that carries two departures, or that is only a rate limit or outage", () => {
   const two = edit((t) => reclaim(t, "r-htm", dpopClaims({ htm: "GET", htu: "https://as.example/x", jti: "j-m" })));
   assert.equal(states(two, "dpop-binding")["as-refuses:dpop-htm"], "unobserved");

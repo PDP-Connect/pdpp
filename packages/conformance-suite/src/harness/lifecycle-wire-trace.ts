@@ -648,7 +648,7 @@ const ids = (transactions: readonly Transaction[]) => transactions.map((tx) => t
 
 /**
  * What the AS decided. A refusal proves a facet only when its single defect is
- * recomputed from the claims and the same client and credential kind was
+ * recomputed from the claims and the same credential was
  * accepted without defects, so the refusal cannot be an unrelated outage.
  */
 function asFacet(
@@ -665,13 +665,17 @@ function asFacet(
   const refusals = pool.filter(
     (tx) => refused(tx.decision.status) && tx.defects.length === 1 && tx.defects[0] === defect
   );
+  // A credential disabled at receipt is refused for that reason, before any proof defect is looked at.
+  const live = (tx: Transaction) => tx.control.disabledAt === undefined || tx.control.disabledAt > tx.decision.receivedAt;
   const control = (tx: Transaction) =>
+    live(tx) &&
     pool.some(
       (other) =>
         accepted(other.decision.status) &&
         other.defects.length === 0 &&
+        live(other) &&
         other.decision.clientId === tx.decision.clientId &&
-        other.control.kind === tx.control.kind
+        other.control.id === tx.control.id
     );
   const paired = refusals.filter(control);
   if (paired.length) {
@@ -680,7 +684,7 @@ function asFacet(
   return unobserved(
     facet,
     refusals.length
-      ? `A refusal for ${defect} has no accepted valid request from the same client and credential kind.`
+      ? `A refusal for ${defect} has no accepted valid request on the same credential, or the credential was disabled when it was received.`
       : `No isolated ${defect} refusal was recorded.`
   );
 }
