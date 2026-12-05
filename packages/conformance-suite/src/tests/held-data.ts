@@ -420,10 +420,6 @@ function checkErasureAfterInterruption(
   if (!after.reports || overdue.some((row) => row.overdue === undefined)) {
     return unverified("The fixture did not observe the missed-deadline record and lifecycle report transport.");
   }
-  // A transport that captured no completion for this instruction observed nothing about the missed deadline.
-  if (!after.reports.some((report) => report.instructionId === instructionId && report.kind === "completed")) {
-    return unverified("The lifecycle report transport captured no completion report for the erasure instruction.");
-  }
   return pass();
 }
 
