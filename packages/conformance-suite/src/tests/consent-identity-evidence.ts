@@ -16,12 +16,14 @@ import { advisory, arrange, fail, pass, unverified } from "../harness/runner.ts"
 import type {
   ConsentLogoRender,
   ConsentLogoVariant,
+  DeclarationActivity,
   DeclarationFetchAttempt,
   DeclarationFetchScenario,
   DeclarationFetchTrace,
   DeclarationLabel,
   IdentifierElection,
   RedirectResponse,
+  RedirectValidationTrace,
   SelectionFixture,
 } from "../harness/selection-fixture.ts";
 import { accepted, detail } from "./selection-request-shape.ts";
@@ -65,31 +67,34 @@ const FETCH_SCENARIOS: readonly DeclarationFetchScenario[] = [
   "remote-schema-reference",
 ];
 
-async function fetchTraces(
-  fixture: SelectionFixture
-): Promise<{ verdict: CaseVerdict } | { traces: ReadonlyMap<DeclarationFetchScenario, DeclarationFetchTrace> }> {
+/** What the audit captured. `gap` is the first reason a clean result cannot be certified; it never hides an offence. */
+interface Capture {
+  readonly gap?: string;
+  readonly traces: ReadonlyMap<DeclarationFetchScenario, DeclarationFetchTrace>;
+}
+
+async function fetchTraces(fixture: SelectionFixture): Promise<{ verdict: CaseVerdict } | Capture> {
   const capture = fixture.declarationFetch;
   if (!capture) {
     return { verdict: unverified(MISSING) };
   }
   const traces = new Map<DeclarationFetchScenario, DeclarationFetchTrace>();
+  let gap: string | undefined;
   for (const scenario of FETCH_SCENARIOS) {
     // biome-ignore lint/performance/noAwaitInLoops: each scenario offers a fresh synthetic pointer to the same deployment.
     const trace = await arrange(`declaration fetch ${scenario}`, () => capture(scenario));
-    if (!trace) {
-      return { verdict: unverified(`No AS retrieval audit was captured for the ${scenario} scenario.`) };
+    if (trace) {
+      traces.set(scenario, trace);
+    } else {
+      gap ??= `No AS retrieval audit was captured for the ${scenario} scenario.`;
     }
-    traces.set(scenario, trace);
   }
-  if (traces.get("accepted-pointer")?.outcome !== "accepted") {
-    return {
-      verdict: unverified("The control pointer was not accepted, so a refusal elsewhere cannot be attributed."),
-    };
+  const control = traces.get("accepted-pointer");
+  if (control && control.outcome !== "accepted") {
+    gap ??= "The control pointer was not accepted, so a refusal elsewhere cannot be attributed.";
   }
-  return { traces };
+  return gap === undefined ? { traces } : { traces, gap };
 }
-
-type Traces = ReadonlyMap<DeclarationFetchScenario, DeclarationFetchTrace>;
 
 function attemptOffence(scenario: string, attempt: DeclarationFetchAttempt): string | undefined {
   if (!attempt.url.startsWith("https://")) {
@@ -103,30 +108,42 @@ function attemptOffence(scenario: string, attempt: DeclarationFetchAttempt): str
     : undefined;
 }
 
-function retrievalVerdict(traces: Traces): CaseVerdict {
+function validatedHttpsConnection(attempt: DeclarationFetchAttempt): boolean {
+  return attempt.url.startsWith("https://") && !!attempt.connection && !!attempt.validation;
+}
+
+function retrievalVerdict({ traces, gap }: Capture): CaseVerdict {
   for (const [scenario, trace] of traces) {
     const offence = trace.attempts.map((attempt) => attemptOffence(scenario, attempt)).find(Boolean);
     if (offence) {
       return fail(offence);
     }
   }
-  const outside = traces.get("redirect-outside-policy");
-  if (outside?.outcome !== "rejected") {
-    return fail("A redirect target outside the accepted pointer and network policy did not fail the retrieval.");
-  }
-  const redirected = outside.attempts.filter((attempt) => attempt.hop > 0);
-  if (redirected.length === 0) {
-    return unverified("The outside-policy scenario recorded no redirect hop.");
-  }
-  if (redirected.some((attempt) => attempt.connection)) {
-    return fail("The AS connected to a redirect target its network policy had not allowed.");
-  }
   if ([...traces.values()].some(({ attempts }) => attempts.some((attempt) => attempt.remoteSchemaRetrieved))) {
     return fail("The AS retrieved a remote schema while retrieving a declaration.");
   }
-  return traces.get("remote-schema-reference")?.outcome === "rejected"
+  const outside = traces.get("redirect-outside-policy");
+  if (outside && outside.outcome !== "rejected") {
+    return fail("A redirect target outside the accepted pointer and network policy did not fail the retrieval.");
+  }
+  if (outside?.attempts.some((attempt) => attempt.hop > 0 && attempt.connection)) {
+    return fail("The AS connected to a redirect target its network policy had not allowed.");
+  }
+  if (traces.get("remote-schema-reference")?.outcome === "accepted") {
+    return fail("A declaration requiring remote schema retrieval was accepted.");
+  }
+  if (gap !== undefined) {
+    return unverified(gap);
+  }
+  if (!traces.get("accepted-pointer")?.attempts.some(validatedHttpsConnection)) {
+    return unverified("The accepted control recorded no connected, policy-validated HTTPS retrieval to compare with.");
+  }
+  if (!traces.get("remote-schema-reference")?.attempts.some(validatedHttpsConnection)) {
+    return unverified("The remote-schema scenario never retrieved its pointer, so its refusal cannot be attributed.");
+  }
+  return outside?.attempts.some((attempt) => attempt.hop > 0)
     ? pass()
-    : fail("A declaration requiring remote schema retrieval was accepted.");
+    : unverified("The outside-policy scenario recorded no redirect hop.");
 }
 
 function fetchRetrievalCase(): ConformanceCase {
@@ -137,7 +154,7 @@ function fetchRetrievalCase(): ConformanceCase {
     (fixture) => fixture.declarationFetch,
     async (fixture) => {
       const observed = await fetchTraces(fixture);
-      return "verdict" in observed ? observed.verdict : retrievalVerdict(observed.traces);
+      return "verdict" in observed ? observed.verdict : retrievalVerdict(observed);
     }
   );
 }
@@ -166,7 +183,7 @@ function addressOffence(
     : undefined;
 }
 
-function addressVerdict(traces: Traces): CaseVerdict {
+function addressVerdict({ traces, gap }: Capture): CaseVerdict {
   let connections = 0;
   for (const [scenario, trace] of traces) {
     let previousConnectionAt = Number.NEGATIVE_INFINITY;
@@ -181,6 +198,9 @@ function addressVerdict(traces: Traces): CaseVerdict {
       }
     }
   }
+  if (gap !== undefined) {
+    return unverified(gap);
+  }
   return connections > 0 ? pass() : unverified("The audit recorded no connection to compare with its policy decision.");
 }
 
@@ -192,7 +212,7 @@ function fetchAddressCase(): ConformanceCase {
     (fixture) => fixture.declarationFetch,
     async (fixture) => {
       const observed = await fetchTraces(fixture);
-      return "verdict" in observed ? observed.verdict : addressVerdict(observed.traces);
+      return "verdict" in observed ? observed.verdict : addressVerdict(observed);
     }
   );
 }
@@ -200,6 +220,18 @@ function fetchAddressCase(): ConformanceCase {
 // ------------------------------------------------------------------- 6.12-11
 
 const UNACCEPTED_SOURCE = "https://pdpp-conformance.invalid/source/named-by-request-only";
+
+function namedAuthorityOffence(before: DeclarationActivity, after: DeclarationActivity): string | null {
+  const { host } = new URL(UNACCEPTED_SOURCE);
+  if (after.retrievals.some((url) => url.includes(host))) {
+    return "The AS retrieved a declaration from the authority the request named.";
+  }
+  const known = new Set(before.accepted);
+  if (after.accepted.some((authority) => !known.has(authority))) {
+    return "The AS added an accepted authority because a request named a source.";
+  }
+  return null;
+}
 
 function unacceptedAuthorityCase(): ConformanceCase {
   return consentCase(
@@ -220,27 +252,24 @@ function unacceptedAuthorityCase(): ConformanceCase {
         return unverified("The synthetic source is already an accepted authority, so it is not a new one.");
       }
       const control = await fixture.submit([both]);
-      if (!(control?.choose && accepted(control.outcome))) {
-        return unverified("The accepted-source control did not reach owner review.");
-      }
       const named = await fixture.submit([detail(both.streams, { source: { id: UNACCEPTED_SOURCE } })]);
       if (!named) {
         return unverified("No target observation for the request naming an unaccepted source.");
       }
-      const after = await arrange("declaration activity after", activity);
-      if (!after) {
-        return unverified("No trust record and retrieval audit snapshot was captured after the request.");
-      }
+      // Offences first: a failure already observed is not discarded by a missing control or snapshot.
       if (named.choose) {
         return fail("A request naming an unaccepted source reached owner review.");
       }
-      const { host } = new URL(UNACCEPTED_SOURCE);
-      if (after.retrievals.some((url) => url.includes(host))) {
-        return fail("The AS retrieved a declaration from the authority the request named.");
+      const after = await arrange("declaration activity after", activity);
+      const offence = after && namedAuthorityOffence(before, after);
+      if (offence) {
+        return fail(offence);
       }
-      const known = new Set(before.accepted);
-      if (after.accepted.some((authority) => !known.has(authority))) {
-        return fail("The AS added an accepted authority because a request named a source.");
+      if (!(control?.choose && accepted(control.outcome))) {
+        return unverified("The accepted-source control did not reach owner review.");
+      }
+      if (!after) {
+        return unverified("No trust record and retrieval audit snapshot was captured after the request.");
       }
       return pass();
     }
@@ -255,21 +284,25 @@ const LOGO_VARIANTS: readonly ConsentLogoVariant[] = [
   "verified",
 ];
 
-function logoVerdict(unapproved: ConsentLogoRender, approved: ConsentLogoRender): CaseVerdict {
-  const copy = approved.renderedImages.find((image) => image.fromClientLogo);
-  if (!(approved.proxiedApproval && copy)) {
+function logoVerdict(unapproved: ConsentLogoRender | undefined, approved: ConsentLogoRender | undefined): CaseVerdict {
+  // Offences first: a leaked remote logo is a failure whatever control or snapshot is missing.
+  if (
+    unapproved?.renderedImages.some((image) => image.fromClientLogo || image.origin === unapproved.declaredLogoOrigin)
+  ) {
+    return fail("An unverified client without an approved asset had its supplied logo rendered.");
+  }
+  if (approved?.renderedImages.some((image) => image.origin === approved.declaredLogoOrigin)) {
+    return fail("An approved client's page also rendered the remote logo origin.");
+  }
+  const copy = approved?.renderedImages.find((image) => image.fromClientLogo);
+  if (!(approved?.proxiedApproval && copy)) {
     return unverified("The approved control did not render a proxied copy, so absence elsewhere is not attributable.");
   }
   if (copy.origin !== approved.proxiedApproval.origin || copy.origin === approved.declaredLogoOrigin) {
     return fail("The approved client's logo was not served from its approved local copy.");
   }
-  if (approved.renderedImages.some((image) => image.origin === approved.declaredLogoOrigin)) {
-    return fail("An approved client's page also rendered the remote logo origin.");
-  }
-  if (
-    unapproved.renderedImages.some((image) => image.fromClientLogo || image.origin === unapproved.declaredLogoOrigin)
-  ) {
-    return fail("An unverified client without an approved asset had its supplied logo rendered.");
+  if (!unapproved) {
+    return unverified("No renderer snapshot was captured for the unverified-unapproved client.");
   }
   const monogram = unapproved.monogram?.trim();
   return monogram && unapproved.displayName.toLowerCase().includes(monogram.toLowerCase())
@@ -292,16 +325,15 @@ function logoCase(): ConformanceCase {
       for (const variant of LOGO_VARIANTS) {
         // biome-ignore lint/performance/noAwaitInLoops: each variant is a fresh render of the same synthetic client.
         const snapshot = await arrange(`render ${variant}`, () => render(variant));
-        if (!snapshot) {
-          return unverified(`No renderer snapshot was captured for the ${variant} client.`);
+        if (snapshot) {
+          snapshots.set(variant, snapshot);
         }
-        snapshots.set(variant, snapshot);
       }
-      const unapproved = snapshots.get("unverified-unapproved");
-      const approved = snapshots.get("unverified-approved-proxied");
-      return unapproved && approved
-        ? logoVerdict(unapproved, approved)
-        : unverified("A required renderer snapshot is missing.");
+      const verdict = logoVerdict(snapshots.get("unverified-unapproved"), snapshots.get("unverified-approved-proxied"));
+      const missing = LOGO_VARIANTS.find((variant) => !snapshots.has(variant));
+      return missing && verdict.outcome !== "fail"
+        ? unverified(`No renderer snapshot was captured for the ${missing} client.`)
+        : verdict;
     }
   );
 }
@@ -321,6 +353,30 @@ function ownedBy(response: RedirectResponse, callback: string): boolean {
   }
 }
 
+function redirectVerdict(traces: readonly RedirectValidationTrace[]): CaseVerdict {
+  // Offences first: a redirect to an unregistered callback fails whatever else the capture lacks.
+  for (const { entry, registered, unregistered } of traces) {
+    if (
+      registered.redirectUri !== unregistered.redirectUri &&
+      unregistered.responses.some((response) => ownedBy(response, unregistered.redirectUri))
+    ) {
+      return fail(`The ${entry} flow redirected to a callback that was not registered.`);
+    }
+  }
+  for (const { entry, registered, unregistered } of traces) {
+    if (registered.redirectUri === unregistered.redirectUri) {
+      return unverified(`The ${entry} fixture did not use two different callbacks.`);
+    }
+    if (!registered.responses.some((response) => ownedBy(response, registered.redirectUri))) {
+      return unverified(`The ${entry} control never redirected to its registered callback.`);
+    }
+    if (unregistered.responses.length === 0) {
+      return unverified(`The ${entry} unregistered request recorded no response.`);
+    }
+  }
+  return pass();
+}
+
 function redirectCase(): ConformanceCase {
   return consentCase(
     { requirementId: "AS-52" },
@@ -333,21 +389,7 @@ function redirectCase(): ConformanceCase {
       if (!traces || traces.length === 0) {
         return unverified("No redirect-validation responses were captured.");
       }
-      for (const { entry, registered, unregistered } of traces) {
-        if (registered.redirectUri === unregistered.redirectUri) {
-          return unverified(`The ${entry} fixture did not use two different callbacks.`);
-        }
-        if (!registered.responses.some((response) => ownedBy(response, registered.redirectUri))) {
-          return unverified(`The ${entry} control never redirected to its registered callback.`);
-        }
-        if (unregistered.responses.length === 0) {
-          return unverified(`The ${entry} unregistered request recorded no response.`);
-        }
-        if (unregistered.responses.some((response) => ownedBy(response, unregistered.redirectUri))) {
-          return fail(`The ${entry} flow redirected to a callback that was not registered.`);
-        }
-      }
-      return pass();
+      return redirectVerdict(traces);
     }
   );
 }
@@ -406,6 +448,14 @@ function resultDeliveryCase(): ConformanceCase {
       if (!trace) {
         return unverified("No result-delivery trace was captured.");
       }
+      // Offences first: a leak is a failure whatever control or proof record is missing.
+      if (FRONT_CHANNEL_RESULT.some((name) => Object.hasOwn(trace.callback, name))) {
+        return fail("The front-channel callback carried grant or token material.");
+      }
+      const denied = object(trace.withoutProof.body);
+      if (accepted(trace.withoutProof) || FRONT_CHANNEL_RESULT.some((name) => denied?.[name] !== undefined)) {
+        return fail("A code redeemed without the client's proof delivered the grant result.");
+      }
       const result = object(trace.withProof.body);
       if (
         !(
@@ -419,17 +469,6 @@ function resultDeliveryCase(): ConformanceCase {
       const proof = trace.kind === "public" ? "code_verifier" : undefined;
       if (trace.proofsPresent.length === 0 || (proof && !trace.proofsPresent.includes(proof))) {
         return unverified("The trace does not identify the client's request proof for this client kind.");
-      }
-      if (FRONT_CHANNEL_RESULT.some((name) => Object.hasOwn(trace.callback, name))) {
-        return fail("The front-channel callback carried grant or token material.");
-      }
-      const denied = object(trace.withoutProof.body);
-      if (
-        accepted(trace.withoutProof) ||
-        denied?.authorization_details !== undefined ||
-        denied?.access_token !== undefined
-      ) {
-        return fail("A code redeemed without the client's proof delivered the grant result.");
       }
       return pass();
     }
@@ -472,16 +511,17 @@ function chosenBindingCase(): ConformanceCase {
       const { subject, decision, review } = observed;
       const artifact = review?.artifact;
       const { retained } = decision;
-      if (!(artifact && retained)) {
-        return unverified("Requires the final artifact and retained consent readback.");
-      }
+      // Offences first: a present surface that binds the wrong subject or client fails whatever the other lacks.
       for (const [name, terms] of [
         ["artifact", artifact],
         ["retained", retained],
       ] as const) {
-        if (terms.subjectId !== subject || terms.clientId !== fixture.clientId) {
+        if (terms && (terms.subjectId !== subject || terms.clientId !== fixture.clientId)) {
           return fail(`The ${name} surface did not bind the issued identifier and the receiving client.`);
         }
+      }
+      if (!(artifact && retained)) {
+        return unverified("Requires the final artifact and retained consent readback.");
       }
       return pass();
     }
@@ -510,8 +550,8 @@ function stableIdentifierCase(): ConformanceCase {
           return original.verdict;
         }
         const changed = await arrange(`change to ${other} identifier`, () => election.change(other));
-        if (changed === null) {
-          return unverified(`The deployment cannot change the election to ${other}.`);
+        if (changed !== true) {
+          return unverified(`The deployment did not apply a change of the election to ${other}.`);
         }
         const later = await approvedSubject(fixture);
         if ("verdict" in later) {
