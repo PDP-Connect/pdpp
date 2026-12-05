@@ -24,6 +24,7 @@ import type {
   GrantRequest,
   IssuedGrant,
   RefreshableGrant,
+  RefreshRefusal,
   SeededStream,
   SelectionOutcome,
   SelectionRequest,
@@ -1164,7 +1165,7 @@ export class VanaPsAdapter implements TargetAdapter {
     if (!code) {
       return null;
     }
-    return await this.redeem(
+    const redeemed = await this.redeem(
       new URLSearchParams({
         grant_type: "authorization_code",
         code,
@@ -1173,20 +1174,48 @@ export class VanaPsAdapter implements TargetAdapter {
         code_verifier: PKCE_VERIFIER,
       })
     );
+    return redeemed && "refused" in redeemed ? null : redeemed;
   }
 
   /** One token-endpoint redemption, shaped as a refreshable family member. */
-  private async redeem(form: URLSearchParams): Promise<RefreshableGrant | null> {
-    const response = await fetch(`${this.config.baseUrl}/pdpp/v1/token`, {
-      method: "POST",
-      headers: { "content-type": "application/x-www-form-urlencoded" },
-      body: form.toString(),
-    });
-    if (!response.ok) {
+  private async redeem(form: URLSearchParams): Promise<RefreshableGrant | RefreshRefusal | null> {
+    let response: Response;
+    try {
+      response = await fetch(`${this.config.baseUrl}/pdpp/v1/token`, {
+        method: "POST",
+        headers: { "content-type": "application/x-www-form-urlencoded" },
+        body: form.toString(),
+      });
+    } catch {
       return null;
     }
-    const body = (await response.json()) as { access_token?: string; refresh_token?: string };
-    if (!(body.access_token && body.refresh_token)) {
+    if (!response.ok) {
+      let errorCode: string | undefined;
+      try {
+        const body: unknown = await response.json();
+        if (typeof body === "object" && body !== null && "error" in body && typeof body.error === "string") {
+          errorCode = body.error;
+        }
+      } catch {
+        // The status is still an observed refusal, but its error code is unavailable.
+      }
+      return { refused: true, status: response.status, ...(errorCode === undefined ? {} : { errorCode }) };
+    }
+    let body: unknown;
+    try {
+      body = await response.json();
+    } catch {
+      return null;
+    }
+    if (typeof body !== "object" || body === null || !("access_token" in body) || !("refresh_token" in body)) {
+      return null;
+    }
+    if (
+      typeof body.access_token !== "string" ||
+      body.access_token.trim().length === 0 ||
+      typeof body.refresh_token !== "string" ||
+      body.refresh_token.trim().length === 0
+    ) {
       return null;
     }
     return {
