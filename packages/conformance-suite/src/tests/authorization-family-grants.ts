@@ -63,6 +63,20 @@ function resolvesRequestedSelection(grant: Detail): boolean {
   );
 }
 
+/** The later grant is the same client's and subject's, and its fields are a strict subset of the earlier grant's. */
+function isNarrower(earlier: Detail, later: Detail): boolean {
+  const before = stream(earlier).fields;
+  const after = stream(later).fields;
+  return (
+    Array.isArray(before) &&
+    Array.isArray(after) &&
+    after.length < before.length &&
+    after.every((field) => before.includes(field)) &&
+    record(later.client).client_id === record(earlier.client).client_id &&
+    isDeepStrictEqual(later.subject, earlier.subject)
+  );
+}
+
 function grantFrom(body: Detail): Detail {
   const details = body.authorization_details;
   const result = Array.isArray(details) && details.length === 1 ? record(details[0]) : {};
@@ -588,9 +602,7 @@ export const AUTHORIZATION_GRANT_CASES = [
           record(await introspect(oldToken)).active === false &&
           reissued.response?.status === 200 &&
           reissued.grant.grant_id !== oldId &&
-          Array.isArray(stream(old.grant).fields) &&
-          Array.isArray(stream(reissued.grant).fields) &&
-          (stream(old.grant).fields as unknown[]).length > (stream(reissued.grant).fields as unknown[]).length &&
+          isNarrower(old.grant, reissued.grant) &&
           interfaceReview.preselected === null &&
           KEEP_DISCLOSURE.test(interfaceReview.keep) &&
           DELETE_DISCLOSURE.test(interfaceReview.delete),

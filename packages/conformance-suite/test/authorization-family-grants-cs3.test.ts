@@ -41,11 +41,11 @@ function reviewing(change: (review: AuthorizationReview) => AuthorizationReview,
 const isToken = (request: Request) => request.method === "POST" && new URL(request.url).pathname === "/token";
 
 /** The outcome of the record whose own id is `id` (its case may hold several records). */
-async function outcome(id: string, family: AuthorizationFamily) {
+async function outcome(id: string, family: AuthorizationFamily, recordId = id) {
   const testCase = AUTHORIZATION_CASES.find(({ caseId }) => caseId.startsWith(`${id}/authorization-family-`));
   assert.ok(testCase, id);
   const results = await runFamilyAssertions(testCase, { families: { authorization: family } });
-  const own = results.length === 1 ? results[0] : results.find(({ caseId }) => caseId.endsWith(`@${id}`));
+  const own = results.length === 1 ? results[0] : results.find(({ caseId }) => caseId.endsWith(`@${recordId}`));
   assert.ok(own, id);
   return own.outcome;
 }
@@ -205,3 +205,28 @@ for (const error of ["server_error", "temporarily_unavailable"]) {
     assert.equal(await outcome("AS-30a", family), "fail");
   });
 }
+
+// P1-7 (AS-46): a reissued grant is narrower only if its authority lies inside the old grant's.
+test("AS-46: a reissued grant with a single field outside the old grant is not narrower", async () => {
+  const base = standIn();
+  let redeemed = 0;
+  const family: AuthorizationFamily = {
+    ...base,
+    request: async (request) => {
+      const response = await base.request(request);
+      if (!(isToken(request) && response.status === 200)) {
+        return response;
+      }
+      redeemed += 1;
+      if (redeemed < 2) {
+        return response;
+      }
+      const body = (await response.json()) as { authorization_details?: { grant?: { streams?: { fields?: string[] }[] } }[] };
+      const row = body.authorization_details?.[0]?.grant?.streams?.[0];
+      assert.ok(row);
+      row.fields = ["unrequested_private_field"];
+      return new Response(JSON.stringify(body), { status: 200, headers: response.headers });
+    },
+  };
+  assert.equal(await outcome("AS-46a", family, "AS-46c"), "fail");
+});
