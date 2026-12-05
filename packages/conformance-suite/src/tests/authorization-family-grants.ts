@@ -265,6 +265,24 @@ export const AUTHORIZATION_GRANT_CASES = [
     const output = control.review.shown;
     const stale = await stage(family, detail);
     const wrongRevision = await stale.finish(`stale-${stale.review.revision}`);
+    const source = "Final review, retained artifact, revision mutation, eligibility change and issued grant";
+    const failure = "The exact review did not survive approval or the AS accepted a stale approval.";
+    // What the control approval and the stale revision already showed is judged before any isolated control is required.
+    const exactlyBound =
+      !!output &&
+      output.expiresAt === expiration &&
+      output.purposeDescription === PURPOSE_DESCRIPTION &&
+      isDeepStrictEqual(output.retention, RETENTION) &&
+      output.clientId === family.client.id &&
+      isDeepStrictEqual(output.streams, control.grant.streams) &&
+      isDeepStrictEqual(output, control.review.artifact) &&
+      isDeepStrictEqual(output, await control.review.retained()) &&
+      output.streams[0]?.instance_ids.length === 1 &&
+      wrongRevision.query?.get("error") === "access_denied" &&
+      !wrongRevision.code;
+    if (!exactlyBound) {
+      return observed(source, false, "", failure);
+    }
     const removed = await stage(family, detail);
     const setEligibility = input(family.controls?.setEligibility, "Isolated owner eligibility control");
     await setEligibility("no-instance");
@@ -272,28 +290,17 @@ export const AUTHORIZATION_GRANT_CASES = [
     await setEligibility("eligible");
     await input(family.controls?.setSecondInstance, "Second eligible instance control")();
     const noChoice = await (await stage(family, detail)).finish();
-    const instance = input(output?.streams[0]?.instance_ids[0], "Previous review's eligible instance handle");
+    const instance = input(output.streams[0]?.instance_ids[0], "Previous review's eligible instance handle");
     const chosen = await issue(family, detail, { streams: { [FIXTURE.stream]: { instanceIds: [instance] } } });
     return observed(
-      "Final review, retained artifact, revision mutation, eligibility change and issued grant",
-      !!output &&
-        output.expiresAt === expiration &&
-        output.purposeDescription === PURPOSE_DESCRIPTION &&
-        isDeepStrictEqual(output.retention, RETENTION) &&
-        output.clientId === family.client.id &&
-        isDeepStrictEqual(output.streams, control.grant.streams) &&
-        isDeepStrictEqual(output, control.review.artifact) &&
-        isDeepStrictEqual(output, await control.review.retained()) &&
-        output.streams[0]?.instance_ids.length === 1 &&
-        wrongRevision.query?.get("error") === "access_denied" &&
-        !wrongRevision.code &&
-        noLongerEligible.query?.get("error") === "access_denied" &&
+      source,
+      noLongerEligible.query?.get("error") === "access_denied" &&
         !noLongerEligible.code &&
         noChoice.query?.get("error") === "access_denied" &&
         !noChoice.code &&
         isDeepStrictEqual(stream(chosen.grant).instance_ids, [instance]),
       "The exact reviewed grant bound to approval, and stale revisions and lost eligibility both refused issuance.",
-      "The exact review did not survive approval or the AS accepted a stale approval."
+      failure
     );
   }),
 

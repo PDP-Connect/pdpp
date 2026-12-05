@@ -139,3 +139,11 @@ test("AS-29: a subject shared across clients fails even when the first client's 
   };
   assert.equal(await outcome("AS-29a", family), "fail");
 });
+
+// P1-2 (AS-15): a stale revision that issued a code fails the record, even when an isolated control is missing.
+test("AS-15: a code issued on a stale revision fails even when the owner eligibility control is missing", async () => {
+  const base = standIn("AS-15a");
+  const { setEligibility: _removed, ...controls } = base.controls;
+  const family = { ...base, controls } as unknown as AuthorizationFamily;
+  assert.equal(await outcome("AS-15a", family), "fail");
+});
