@@ -50,6 +50,7 @@ type Defect =
   | "cursor-missing-later-no-flag"
   | "delete-ignored"
   | "sparse-extra-row"
+  | "sparse-baseline-duplicate"
   | "first-row-unseeded"
   | "first-row-tombstone"
   | "ignore-required"
@@ -259,6 +260,10 @@ function simulate(defect: Defect, semantics: FixtureSemantics) {
       ),
     };
   };
+  const sparseRows = (fields: string | null, from: string) =>
+    defect === "sparse-baseline-duplicate" && from === "beginning"
+      ? [sparseRow(fields), sparseRow(fields)]
+      : [sparseRow(fields)];
   const sparseList = (url: URL, reply: (status: number, body: unknown) => void) => {
     const fields = url.searchParams.get("fields");
     const from = url.searchParams.get("changes_since");
@@ -280,7 +285,7 @@ function simulate(defect: Defect, semantics: FixtureSemantics) {
     projections.set(token, current);
     return reply(200, {
       object: "list",
-      data: earlier === current ? [] : [sparseRow(fields)],
+      data: earlier === current ? [] : sparseRows(fields, from),
       has_more: false,
       next_changes_since: token,
     });
@@ -533,6 +538,11 @@ describe("record continuation cases", () => {
   it("fails a sparse read that serves a second row of the record with the withheld field", async () => {
     const result = await runCaseWith(REQUIRED_SET, "sparse-extra-row", "mutable_state");
     assert.equal(result.outcome, "fail", result.detail ?? result.outcome);
+  });
+
+  it("does not take a baseline sync that repeats the record as the one control it needs", async () => {
+    const result = await runCaseWith(HIDDEN, "sparse-baseline-duplicate", "mutable_state");
+    assert.notEqual(result.outcome, "pass", result.detail ?? result.outcome);
   });
 
   it("derives the sparse read floor from the local grant and not the current declaration", async () => {

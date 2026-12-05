@@ -341,7 +341,8 @@ async function checkHiddenChange(context: CaseContext, fixture: SparseProjection
   const opening = await read("beginning");
   const baseline = terminal(opening);
   const evidence: Evidence[] = [opening.evidence];
-  if (!(baseline && isDeepStrictEqual(sameRows(opening, record.id, record.instanceId)[0]?.data, expected))) {
+  const seeded = sameRows(opening, record.id, record.instanceId);
+  if (!(baseline && seeded.length === 1 && isDeepStrictEqual(seeded[0]?.data, expected))) {
     return unverified("The initial sparse sync did not return the seeded projection and a terminal checkpoint.");
   }
   const first = await read(baseline.checkpoint);
