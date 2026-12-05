@@ -9,6 +9,7 @@
 // docs/targets/vana-personal-server.md lists, per family, what is and is not
 // supplied and why.
 
+import { createHash } from "node:crypto";
 import type { AuthorizationFamily } from "../harness/families/authorization.ts";
 import type { SourceArtifactsFamily } from "../harness/families/source-artifacts.ts";
 import type { TokenLifecycleFamily } from "../harness/families/tokens.ts";
@@ -45,8 +46,6 @@ type Fetch = typeof fetch;
 const METADATA_PATH = "/.well-known/oauth-authorization-server/pdpp/v1";
 const DATA_ACCESS_TYPE = "https://pdpp.dev/data-access";
 /** 4xx answers that concern the caller, the route or the load, not the document submitted. */
-const DOCUMENT_REFUSAL = /invalid.*(?:document|declaration|schema)|declaration.*(?:invalid|equivocation)|validation/iu;
-
 /** The owner bearer the server mints from its boot credential. */
 async function ownerBearer(config: VanaFamilyConfig, http: Fetch): Promise<string> {
   const response = await http(`${config.baseUrl}/pdpp/v1/owner/token`, {
@@ -125,10 +124,11 @@ function authorizationFamily(config: VanaFamilyConfig, http: Fetch): Authorizati
               if (protectedResource !== undefined) {
                 throw new MissingFamilyInput("A protected-resource binding input on declaration admission");
               }
+              const submitted = JSON.stringify(document);
               const response = await http(`${config.baseUrl}/pdpp/declarations`, {
                 method: "POST",
                 headers: { authorization: `Bearer ${config.operatorToken}`, "content-type": "application/json" },
-                body: JSON.stringify(document),
+                body: submitted,
               });
               if (response.status === 200) {
                 // The Personal Server's route contract (personal-server-ts routes/pdpp-declarations.ts): acceptance
@@ -137,15 +137,15 @@ function authorizationFamily(config: VanaFamilyConfig, http: Fetch): Authorizati
                   | { source_id?: unknown; digest?: unknown }
                   | null
                   | undefined;
+                if (snapshot && sourceMismatch(snapshot, document)) {
+                  return "violation";
+                }
                 if (
                   typeof snapshot?.source_id === "string" &&
                   snapshot.source_id !== "" &&
                   typeof snapshot.digest === "string" &&
-                  snapshot.digest !== ""
+                  snapshot.digest === createHash("sha256").update(submitted, "utf8").digest("hex")
                 ) {
-                  if (sourceMismatch(snapshot, document)) {
-                    return "rejected";
-                  }
                   return "accepted";
                 }
                 throw new MissingFamilyInput(
@@ -154,16 +154,28 @@ function authorizationFamily(config: VanaFamilyConfig, http: Fetch): Authorizati
               }
               // Only a structured 4xx that is not about the caller, route or load judges the document.
               const refusal = (await response.json().catch(() => undefined)) as
-                | { error?: unknown; title?: unknown; detail?: unknown; type?: unknown }
+                | { error?: unknown; error_description?: unknown }
                 | null
                 | undefined;
-              const refusalText = [refusal?.error, refusal?.title, refusal?.detail, refusal?.type]
-                .filter((value): value is string => typeof value === "string")
-                .join(" ");
+              const refusalCodes = new Set([
+                "insecure_scheme",
+                "private_address",
+                "too_many_redirects",
+                "too_large",
+                "fetch_failed",
+                "invalid_document",
+                "digest_mismatch",
+                "source_id_mismatch",
+                "untrusted_source",
+                "declaration_equivocation",
+                "unsupported_version",
+              ]);
               if (
-                [400, 422].includes(response.status) &&
-                refusalText.length > 0 &&
-                DOCUMENT_REFUSAL.test(refusalText)
+                response.status === 400 &&
+                typeof refusal?.error === "string" &&
+                refusalCodes.has(refusal.error) &&
+                typeof refusal.error_description === "string" &&
+                refusal.error_description.length > 0
               ) {
                 return "rejected";
               }

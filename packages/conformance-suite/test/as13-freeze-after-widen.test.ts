@@ -59,14 +59,14 @@ describe("AS-13 freeze after widen needs a witness read before and after", () =>
       assert.equal((await run(adapter)).outcome, "pass");
     });
   });
-  it("fails when the original token no longer reads the record after the view changed", async () => {
+  it("stays unverified when the after-read refuses instead of deciding the seeded record", async () => {
     await withTarget([list(SERVED), { status: 403, body: { error: { code: "grant_revoked" } } }], async (adapter) => {
-      assert.equal((await run(adapter)).outcome, "fail");
+      assert.equal((await run(adapter)).outcome, "not-verified");
     });
   });
-  it("fails when the after read returns no records", async () => {
+  it("stays unverified when the after-read page does not contain the seeded record", async () => {
     await withTarget([list(SERVED), list()], async (adapter) => {
-      assert.equal((await run(adapter)).outcome, "fail");
+      assert.equal((await run(adapter)).outcome, "not-verified");
     });
   });
   it("fails when the after read carries a field the grant never resolved, other than the widened one", async () => {
@@ -81,9 +81,9 @@ describe("AS-13 freeze after widen needs a witness read before and after", () =>
       assert.equal((await run(adapter)).outcome, "fail");
     });
   });
-  it("fails when the after read serves a different record than the before read", async () => {
+  it("stays unverified when the after-read page contains a different record", async () => {
     await withTarget([list(SERVED), list({ id: "r2", data: { id: "r2", title: "t" } })], async (adapter) => {
-      assert.equal((await run(adapter)).outcome, "fail");
+      assert.equal((await run(adapter)).outcome, "not-verified");
     });
   });
   it("is not verified when the before read returns no record", async () => {

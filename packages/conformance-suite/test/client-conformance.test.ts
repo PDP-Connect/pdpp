@@ -308,3 +308,22 @@ describe("the synthetic client fails closed when the token response carries no u
     });
   }
 });
+
+it("CL-32 passes a client that retries its seeded read with PDPP-Version 0.1 on every request", async () => {
+  const client = await createPdppClientUnderTest();
+  try {
+    const result = await runCase(caseById("CL-32/pins-http-version-on-record-read"), {
+      ...makeContext(new ReferenceTargetAdapter(), []),
+      client: {
+        ...client,
+        readPage: async (stream) => {
+          await client.readPage(stream);
+          return client.readPage(stream);
+        },
+      },
+    });
+    assert.equal(result.outcome, "pass", result.detail ?? "(no detail)");
+  } finally {
+    await client.fixture.close();
+  }
+});

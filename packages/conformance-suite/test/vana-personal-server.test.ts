@@ -3,6 +3,7 @@
 
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -89,12 +90,12 @@ test("the token family reads with the token over the server's own stream route a
 test("declaration admission posts the operator credential and maps the server's decision", async () => {
   const { calls, http } = fakeServer((call) =>
     call.body.includes("bad")
-      ? json({ error: "invalid_document" }, 400)
+      ? json({ error: "invalid_document", error_description: "invalid" }, 400)
       : json({
           source_id: "https://source.example",
           source_kind: "connector",
           version: "r1",
-          digest: "sha256:abc",
+          digest: createHash("sha256").update(call.body).digest("hex"),
           streams: ["items"],
         })
   );

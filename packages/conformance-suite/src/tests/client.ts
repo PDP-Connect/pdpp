@@ -350,9 +350,9 @@ export const CLIENT_CASES: readonly ConformanceCase[] = [
       if (reads.length === 0) {
         return unverified(UNREACHED);
       }
-      if (reads.length !== 1 || reads[0]?.headers["pdpp-version"] !== "0.1") {
+      if (reads.some((read) => read.headers["pdpp-version"] !== "0.1")) {
         return fail(
-          `Expected a list-records request with PDPP-Version 0.1; observed ${reads[0]?.headers["pdpp-version"] ?? "no version header"}.`
+          `Every list-records request must carry PDPP-Version 0.1; observed ${reads.map((read) => read.headers["pdpp-version"] ?? "no version header").join(", ")}.`
         );
       }
       if (control.recordIds === undefined) {

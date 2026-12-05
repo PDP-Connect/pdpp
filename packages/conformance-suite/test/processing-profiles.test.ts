@@ -99,6 +99,34 @@ test("a later decoded contradiction beats an earlier missing or misbound trial",
   assert.equal(result.outcome, "fail");
 });
 
+test("a rejected receive call does not hide a later decoded contradiction", async () => {
+  const [scenario] = PROFILE_ASSERTIONS;
+  assert.ok(scenario);
+  const steps = scenario.trials(ORACLE_ONLY);
+  assert.ok(steps.length > 1);
+  const [first, second] = steps;
+  assert.ok(first && second);
+  let probes = 0;
+  const contradictionKey = Object.keys(second.expected).at(-1) ?? "grantExpiry";
+  const result = await exerciseProfileAssertion(scenario, ORACLE_ONLY, {
+    ...simulatedProbe,
+    receive: async (request) => {
+      probes += 1;
+      if (request.trial === first.name) {
+        throw new Error("fixture transport rejected");
+      }
+      const receipt = await simulatedProbe.receive(request);
+      assert.ok(receipt);
+      if (request.trial === second.name) {
+        return { ...receipt, observed: { ...receipt.observed, [contradictionKey]: "wrong-observation" } };
+      }
+      return receipt;
+    },
+  });
+  assert.equal(probes, steps.length);
+  assert.equal(result.outcome, "fail");
+});
+
 test("even a matching pinned case-oracle-only claim and advertisement never admit the simulated profile", async () => {
   const deployment = createLifecycleDeployment(undefined, [ORACLE_ONLY.permission]);
   const adapter = {

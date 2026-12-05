@@ -68,7 +68,7 @@ const refresh: ConformanceCase = {
       return unverified("No successful, observed refresh token result.");
     }
     if ("refused" in refreshed) {
-      return refreshed.status >= 400 && refreshed.status < 500 && refreshed.errorCode
+      return refreshed.status >= 400 && refreshed.status < 500 && refreshed.status !== 429 && refreshed.errorCode
         ? fail(`The issued refresh token was refused with ${refreshed.errorCode}.`)
         : unverified("The refresh token produced no decoded refusal decision.");
     }
@@ -129,6 +129,7 @@ async function checkPackageRefresh(
   if (
     refreshed.status >= 400 &&
     refreshed.status < 500 &&
+    refreshed.status !== 429 &&
     typeof object(refreshed.tokenResponseBody).error === "string"
   ) {
     return fail(

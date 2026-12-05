@@ -59,6 +59,8 @@ type Defect =
   | "refresh-rewrites-grant"
   | "refresh-structured-refusal"
   | "package-refresh-structured-refusal"
+  | "refresh-rate-limited"
+  | "package-refresh-rate-limited"
   | "extra-lifecycle-detail"
   | "recovery-null-forbidden-member"
   | "retention-accepts-months"
@@ -163,6 +165,10 @@ async function wireTarget(defect?: Defect) {
       } else if (requestFields.get("refresh_token") === "initial-refresh") {
         if (defect === "refresh-structured-refusal") {
           json(400, { error: "invalid_grant" });
+          return;
+        }
+        if (defect === "refresh-rate-limited") {
+          json(429, { error: "slow_down" });
           return;
         }
         const granted = defect === "refresh-rewrites-grant" ? rewritten : original;
@@ -287,6 +293,9 @@ function packageAdapter(defect?: Defect): LifecycleDeployment {
           const accessToken = "renewed-package";
           if (defect === "package-refresh-structured-refusal") {
             return Promise.resolve({ status: 400, tokenResponseBody: { error: "invalid_grant" } });
+          }
+          if (defect === "package-refresh-rate-limited") {
+            return Promise.resolve({ status: 429, tokenResponseBody: { error: "slow_down" } });
           }
           return Promise.resolve({
             accessToken,
@@ -438,6 +447,24 @@ it("AS-47 treats null optional credential members as absent during recovery", as
   assert.ok(testCase);
   const result = await runCase(testCase, makeContext(configuredTarget("recovery-null-forbidden-member"), []));
   assert.equal(result.outcome, "pass", result.detail ?? "");
+});
+
+it("AS-32 does not treat a rate-limited refresh as a refusal decision", async () => {
+  const testCase = GRANT_DELIVERY_CASES.find(({ caseId }) =>
+    caseId.endsWith("/refresh-result-preserves-immutable-grant")
+  );
+  assert.ok(testCase);
+  const result = await runAgainstWire(testCase, "refresh-rate-limited");
+  assert.equal(result.outcome, "not-verified", JSON.stringify(result));
+});
+
+it("does not treat a rate-limited package refresh as a refusal decision", async () => {
+  const testCase = GRANT_DELIVERY_CASES.find(({ caseId }) =>
+    caseId.endsWith("/package-refresh-preserves-distinct-immutable-grants")
+  );
+  assert.ok(testCase);
+  const result = await runCase(testCase, makeContext(configuredTarget("package-refresh-rate-limited"), []));
+  assert.equal(result.outcome, "not-verified", JSON.stringify(result));
 });
 
 it("does not call a generic 404 introspection response a token refusal", async () => {

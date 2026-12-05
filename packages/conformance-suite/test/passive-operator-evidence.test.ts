@@ -1060,10 +1060,12 @@ it("credits an archived owner DELETE 204 and fails RS-1 on confirmed 405 or 501 
   assert.equal(fetchSpy.mock.callCount(), 0);
 });
 
-it("judges an authorized owner DELETE 405 before requiring a response version", async () => {
+it("requires the selected Core version before judging an owner DELETE status", async () => {
   const trace = ownerDeleteTranscript(405);
   const results = await outcomes({ ownerDelete: { ...trace, response: { status: 405 } } });
-  assert.equal(outcomeOf(results, OWNER_DELETE_CASE), "fail");
+  assert.equal(outcomeOf(results, OWNER_DELETE_CASE), "not-verified");
+  const bound = await outcomes({ ownerDelete: { ...trace, response: { status: 405, version: "0.1" } } });
+  assert.equal(outcomeOf(bound, OWNER_DELETE_CASE), "fail");
 });
 
 it("leaves an archived 405 unverified when route, instance, delete authority or contract cannot be confirmed", async () => {
@@ -1525,10 +1527,16 @@ it("leaves the owner view restart unverified without a linked refusal, next requ
 
 it("fails an old checkpoint accepted under the changed view and requires the exact refusal", async () => {
   const faults = {
-    acceptsOld: { status: 200, code: undefined, type: undefined, checkpointSha256: sha("accepted") },
+    acceptsOld: {
+      status: 200,
+      code: undefined,
+      type: undefined,
+      hasMore: false,
+      checkpointSha256: sha("accepted"),
+    },
     claimsExpiry: { status: 410, code: "cursor_expired", type: "gone_error", version: "0.1" },
     wrongType: { type: "server_error" },
-    returnsRecord: { recordCount: 1 },
+    returnsRecord: { recordCount: 1, hasMore: false, checkpointSha256: sha("accepted") },
   };
   await Promise.all(
     Object.entries(faults).map(async ([name, fault]) => {
@@ -1563,10 +1571,23 @@ it("does not treat redirects, authentication failures, rate limits or server err
 
 it("keeps an old-checkpoint acceptance violation when the unrelated fresh-session control is unavailable", () => {
   const trace: Loose = ownerViewSync();
-  trace.replay.response = { status: 200, recordCount: 1, checkpointSha256: sha("accepted"), version: "0.1" };
+  trace.replay.response = {
+    status: 200,
+    recordCount: 1,
+    hasMore: false,
+    checkpointSha256: sha("accepted"),
+    version: "0.1",
+  };
   trace.changedResume.response = { status: 503, recordCount: 0, version: "0.1" };
   const result = evaluateOwnerViewSync(trace, new URL("https://rs.example/query/streams"));
   assert.equal(result.findings.find(({ facet }) => facet === "old-checkpoint-rejection")?.state, "violated");
+});
+
+it("does not treat a replay 200 without a decoded terminal checkpoint as a violation", () => {
+  const trace: Loose = ownerViewSync();
+  trace.replay.response = { status: 200, recordCount: 0, version: "0.1" };
+  const result = evaluateOwnerViewSync(trace, new URL("https://rs.example/query/streams"));
+  assert.equal(result.findings.find(({ facet }) => facet === "old-checkpoint-rejection")?.state, "unobserved");
 });
 
 it("leaves an owner view replay unverified when it reports history expiry before the issuance deadline", async () => {

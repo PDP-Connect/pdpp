@@ -48,6 +48,7 @@ const both = (request: SelectionRequest) =>
   request.streams?.some(({ view, fields }) => view !== undefined && fields !== undefined) === true;
 
 const MUTUAL = caseNamed(VIEW_CASES, "AS-2/view-and-fields-mutually-exclusive");
+const OPAQUE_VIEW = caseNamed(VIEW_CASES, "AS-13/unrecognized-view-uri-treated-as-opaque");
 it("AS-2 view+fields passes only beside a decoded control", async () => {
   assert.equal(
     await outcome(
@@ -75,6 +76,14 @@ it("AS-2 view+fields fails an accepted combination even when the control was ref
     );
     assert.equal(result, "fail", JSON.stringify(control));
   }
+});
+
+it("AS-13 does not treat a 503 with a selection code as an opaque-view refusal", async () => {
+  const result = await outcome(
+    OPAQUE_VIEW,
+    target(() => ({ status: 503, errorCode: "invalid_authorization_details" }))
+  );
+  assert.equal(result, "not-verified");
 });
 
 const TRAINING_CASE = caseNamed(AUTHORIZATION_SERVER_CASES, "AS-14/reserved-ai-training-permission-refused");

@@ -324,7 +324,7 @@ function evaluateTrial(evidence: OwnerViewSyncEvidence, targetStreams: URL): Eva
     replayResponse.status !== 429 &&
     replayResponse.code !== undefined &&
     replayResponse.type !== undefined;
-  const decodedTerminal = replayResponse.status === 200 || structuredRefusal;
+  const decodedTerminal = terminalCheckpoint(replay) !== undefined || structuredRefusal;
   let result: Finding;
   if (replayResponse.version !== "0.1") {
     result = unobserved("old-checkpoint-rejection", "The replay response does not establish the Core 0.1 contract.");
