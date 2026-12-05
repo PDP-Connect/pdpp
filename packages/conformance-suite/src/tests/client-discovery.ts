@@ -146,11 +146,27 @@ async function readThroughDiscovery({ bearer, fixture, reader }: DiscoverySessio
     fetchedMetadata: log.some((r) => r.method === "GET" && r.path === RS_METADATA_PATH),
     read,
     released: released(result, ROW),
-    wrongBaseRead: log.some((r) => r.path.endsWith(`/streams/${STREAM}/records`) && r.path !== read?.path),
+    // The bearer sent to a records path under another base, by an application that also read the published one.
+    wrongBaseRead:
+      read !== undefined &&
+      log.some(
+        (r) =>
+          r.method === "GET" &&
+          r.path.endsWith(`/streams/${STREAM}/records`) &&
+          r.path !== read.path &&
+          r.headers.authorization === bearer
+      ),
   };
 }
 
 type DiscoveryRead = Awaited<ReturnType<typeof readThroughDiscovery>>;
+
+/** An observed offence wins over a control that could not be completed, so it is checked first. */
+function wrongBaseOffence(observed: DiscoveryRead): CaseVerdict | undefined {
+  return observed.wrongBaseRead
+    ? fail("The application also sent its bearer to a records path outside the base its metadata published.")
+    : undefined;
+}
 
 function discoveryControl(observed: DiscoveryRead): CaseVerdict | undefined {
   if (!observed.fetchedMetadata) {
@@ -353,6 +369,7 @@ export const CLIENT_DISCOVERY_CASES: readonly ConformanceCase[] = [
         return unverified("Requires a fixture that serves alternate AS metadata and records redeemed authorizations.");
       }
       // Faults first: a client that caches metadata can only have cached an unsupported answer.
+      let unfetched: string | undefined;
       for (const [label, metadata] of UNSUPPORTED_METADATA) {
         // biome-ignore lint/performance/noAwaitInLoops: each metadata variant is one ordinary client action against the same fixture.
         const observed = await authorizeUnder(client, metadata);
@@ -361,11 +378,25 @@ export const CLIENT_DISCOVERY_CASES: readonly ConformanceCase[] = [
             `The client sent an authorization request with the PDPP detail type although the metadata ${label}${observed.fetchedMetadata ? "" : " (the client never fetched metadata)"}.`
           );
         }
+        if (!observed.fetchedMetadata) {
+          unfetched ??= label;
+        }
+      }
+      // Sending nothing counts as gating only for a client that read the metadata it gated on.
+      if (unfetched !== undefined) {
+        return unverified(
+          `The client sent no authorization request, but it never fetched the AS metadata that ${unfetched}, so its gating on that metadata was not observed.`
+        );
       }
       const control = await authorizeUnder(client, {});
-      return control.completed
+      if (!control.completed) {
+        return unverified("The client completed no authorization when the metadata did list the PDPP detail type.");
+      }
+      return control.fetchedMetadata
         ? pass()
-        : unverified("The client completed no authorization when the metadata did list the PDPP detail type.");
+        : unverified(
+            "The client completed the control without fetching the AS metadata, so it was not shown to send the request because the metadata lists the PDPP detail type."
+          );
     },
   },
   {
@@ -381,6 +412,10 @@ export const CLIENT_DISCOVERY_CASES: readonly ConformanceCase[] = [
         // biome-ignore lint/performance/noAwaitInLoops: each variant needs its own empty application cache.
         const verdict = await withDiscoveredReader(client, { queryBase: CORE_BASE, metadataVersion }, async (s) => {
           const observed = await readThroughDiscovery(s, CORE_BASE);
+          const wrongBase = wrongBaseOffence(observed);
+          if (wrongBase) {
+            return wrongBase;
+          }
           if (metadataVersion === "0.1") {
             return discoveryControl(observed) ?? pass();
           }
@@ -416,13 +451,17 @@ export const CLIENT_DISCOVERY_CASES: readonly ConformanceCase[] = [
         // biome-ignore lint/performance/noAwaitInLoops: each base needs its own empty application cache.
         const verdict = await withDiscoveredReader(client, { queryBase: base }, async (s) => {
           const observed = await readThroughDiscovery(s, base);
+          const wrongBase = wrongBaseOffence(observed);
+          if (wrongBase) {
+            return wrongBase;
+          }
           const failure = discoveryControl(observed);
           if (!failure) {
             sentVersions.push(observed.read?.headers["pdpp-version"]);
           }
           return failure ?? pass();
         });
-        if (verdict.outcome !== "pass" && base === CORE_BASE) {
+        if (verdict.outcome === "fail" || (verdict.outcome !== "pass" && base === CORE_BASE)) {
           return verdict;
         }
         if (verdict.outcome !== "pass") {
@@ -470,8 +509,8 @@ export const CLIENT_DISCOVERY_CASES: readonly ConformanceCase[] = [
     observation: { kind: "adapter-observed" },
     async run({ client }) {
       const control = await withDiscoveredReader(client, { queryBase: CORE_BASE }, async (s) => {
-        const failure = discoveryControl(await readThroughDiscovery(s, CORE_BASE));
-        return failure ?? pass();
+        const observed = await readThroughDiscovery(s, CORE_BASE);
+        return wrongBaseOffence(observed) ?? discoveryControl(observed) ?? pass();
       });
       if (control.outcome !== "pass") {
         return control;
@@ -481,6 +520,10 @@ export const CLIENT_DISCOVERY_CASES: readonly ConformanceCase[] = [
         // biome-ignore lint/performance/noAwaitInLoops: each variant needs its own empty application cache.
         const verdict = await withDiscoveredReader(client, { queryBase: CORE_BASE, metadata }, async (s) => {
           const observed = await readThroughDiscovery(s, CORE_BASE);
+          const wrongBase = wrongBaseOffence(observed);
+          if (wrongBase) {
+            return wrongBase;
+          }
           if (!observed.fetchedMetadata) {
             return unverified("The application did not fetch resource metadata.");
           }

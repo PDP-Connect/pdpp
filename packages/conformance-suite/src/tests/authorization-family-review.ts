@@ -240,18 +240,27 @@ export const AUTHORIZATION_REVIEW_CASES = [
 
   defineAuthorizationCase(["5.10-8"], "inert-client-review-text", async (family) => {
     const client = await oauth(family);
-    const ordinaryText = "Fiction & <history>";
-    const detail = selection({ purpose_description: ordinaryText, client_claims: { commitments: [ordinaryText] } });
+    // One text per sink, so the escaped form of each must appear on its own; copies of one text could all come from a single sink.
+    const sinks = {
+      name: "Reader & <Club>",
+      purpose: "Fiction & <history>",
+      claim: "A promise & <note>",
+    } as const;
+    const detail = selection({
+      purpose_description: sinks.purpose,
+      client_claims: { commitments: [sinks.claim] },
+    });
     const review = await reviewFrom(
       family,
       await client.direct([detail], {
-        client_display: JSON.stringify({ name: ordinaryText }),
+        client_display: JSON.stringify({ name: sinks.name }),
       })
     );
     const html = input(review.renderedHtml, "Captured HTML consent output");
+    const escaped = (value: string) => value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
     return observed(
       "HTML text sinks for requester name, purpose and client claim",
-      !html.includes(ordinaryText) && html.split("Fiction &amp; &lt;history&gt;").length >= 4,
+      Object.values(sinks).every((value) => !html.includes(value) && html.includes(escaped(value))),
       "The inert text reached all exercised review sinks as escaped text.",
       "An exercised sink interpreted untrusted text as markup or lost the text."
     );
@@ -296,7 +305,9 @@ export const AUTHORIZATION_REVIEW_CASES = [
         [missing, absent, hinted].every(({ interaction }) => interaction) &&
         isDeepStrictEqual(missing.response, absent.response) &&
         isDeepStrictEqual(missing.response, hinted.response) &&
+        // A 5xx decided nothing about the callback; only a client error shows it was refused.
         callbackRejected.status >= 400 &&
+        callbackRejected.status < 500 &&
         !callbackRejected.headers.has("location"),
       "Owner eligibility did not affect PAR or missing-interaction outcomes, and an unregistered callback was not used.",
       "Private state or an unauthenticated hint changed a client exchange, or an unregistered callback was used."

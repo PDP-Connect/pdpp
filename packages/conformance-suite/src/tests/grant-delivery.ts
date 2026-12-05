@@ -65,6 +65,13 @@ const refresh: ConformanceCase = {
     if (!sameGrants(expected, delivered)) {
       return fail("The refreshed access token omitted or changed its original immutable grant.");
     }
+    // The grant must arrive with the token it describes, or the result delivered nothing a client can use.
+    const issuedToken = object(refreshed.tokenResponseBody).access_token;
+    if (typeof issuedToken !== "string" || issuedToken.length === 0 || issuedToken !== refreshed.accessToken) {
+      return fail(
+        "The refresh result carried the grant without an access_token that is the refreshed access token, so the grant is not bound to a token the client received."
+      );
+    }
     const observed = await introspectByAnyRoute(adapter, refreshed.accessToken);
     if (observed?.status !== 200) {
       return unverified("No authenticated introspection of the refreshed access token.");
