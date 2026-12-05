@@ -330,6 +330,15 @@ const sameRefusal = defineCase("existing-and-invented-names-refused-alike", ["RS
 });
 
 const defaultOrder = defineCase("list-order-follows-the-frozen-sort-field", ["RS-33a"], async (family) => {
+  const refused = (response: PdppResponse) =>
+    response.status === 403 &&
+    errorOf(response).code === "field_not_granted" &&
+    object(response.json).data === undefined;
+  seen.expect(
+    refused(existing) && refused(invented),
+    "Both requests were refused as field_not_granted with no records.",
+    `The refusals were ${existing.status} and ${invented.status}; each must be 403 field_not_granted with no records.`
+  );
   const { instances, streams: names, orders } = family.fixture.cast;
   const seen = new Observation("List order under two grants");
   const keyed = await grantOf(family, [

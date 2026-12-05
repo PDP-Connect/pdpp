@@ -49,6 +49,22 @@ test("RS-31a does not take an error that names one ungranted field twice for the
   assert.equal(outcome, "fail");
 });
 
+// ---- RS-32a needs two refusals
+
+test("RS-32a does not pass two identical lists that served the ungranted field and refused nothing", async () => {
+  const outcome = await verdict("RS-32a", {
+    answer: (exchange) =>
+      isList(exchange) && exchange.url.searchParams.has("fields")
+        ? {
+            status: 200,
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ data: [], has_more: false }),
+          }
+        : undefined,
+  });
+  assert.equal(outcome, "fail");
+});
+
 test("the unedited stand-in still passes the cases above", async () => {
   for (const id of ["RS-22a", "RS-31a", "RS-32a", "RS-33a", "RS-23a", "RS-23e"]) {
     // biome-ignore lint/performance/noAwaitInLoops: one stand-in at a time.
