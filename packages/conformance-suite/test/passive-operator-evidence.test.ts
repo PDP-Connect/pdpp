@@ -236,6 +236,17 @@ it("does not infer grant ending from an access-token-only revocation", () => {
   assert.ok(only(evaluation, "unobserved").includes("grant-ending-event"));
 });
 
+it("keeps an access-token-only event open for the AS grant-revocation requirement", () => {
+  const tokenOnlyEvent = edit((draft) => {
+    const { as } = mustAsRs(draft);
+    as.revocation.scope = "access-token";
+    as.lookups[1].active = true;
+  });
+  const evaluation = evaluateAsSignedTokenStatus(tokenOnlyEvent);
+  assert.ok(only(evaluation, "unobserved").includes("inactive-after-revocation"));
+  assert.deepEqual(only(evaluation, "violated"), []);
+});
+
 it("does not credit a late empty response without a decoded decision, but preserves disclosed rows", () => {
   const empty = edit((draft) => {
     const { rs } = mustAsRs(draft);
@@ -264,6 +275,26 @@ it("ties each separated status lookup to the read interval and rejects a second 
     as.lookups.push({ ...as.lookups[1], at: POST + 20 });
   });
   assert.ok(only(evaluateRsSignedTokenStatus(secondLookup), "violated").includes("status-resolution"));
+});
+
+it("correlates one separated lookup to each nearby independent read request", () => {
+  const independentRequests = edit((draft) => {
+    const { as, rs } = mustAsRs(draft);
+    rs.reads.push({ ...rs.reads[1], requestId: "rs-r-3", at: POST + 1000 });
+    rs.checks.push({ ...rs.checks[0], forRequestId: "rs-r-3", startedAt: POST + 1005 });
+    as.lookups.push({ ...as.lookups[1], at: POST + 1010 });
+  });
+  const evaluation = evaluateRsSignedTokenStatus(independentRequests);
+  assert.deepEqual(only(evaluation, "violated"), []);
+  assert.ok(only(evaluation, "verified").includes("status-resolution"));
+
+  const duplicateDespiteAnotherMissingCheck = edit((draft) => {
+    const { as, rs } = mustAsRs(draft);
+    rs.reads.unshift({ ...rs.reads[1], requestId: "rs-r-missing", at: POST - 1 });
+    as.lookups.push({ ...as.lookups[1], at: POST + 20 });
+  });
+  const aggregate = evaluateRsSignedTokenStatus(duplicateDespiteAnotherMissingCheck);
+  assert.ok(only(aggregate, "violated").includes("status-resolution"));
 });
 
 it("does not expose an unexpected credential-like key in artifact problems", () => {

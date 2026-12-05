@@ -142,6 +142,81 @@ it("AS-10 uses an independently observed finite expiry for a co-located status r
   assert.equal(result.outcome, "pass", result.detail ?? "");
 });
 
+it("AS-10 checks expiry when lifecycle discovery is absent", async () => {
+  const adapter = target(undefined, () => ({}));
+  const deployment = adapter.lifecycleDeployment;
+  const open = deployment?.open;
+  assert.ok(open && deployment);
+  const metadata = await withServer((_request, response) => {
+    response.writeHead(200, { "Content-Type": "application/json" });
+    response.end(JSON.stringify({ issuer: "https://fixture.invalid" }));
+  });
+  try {
+    const reshaped: TargetAdapter = {
+      ...adapter,
+      lifecycleDeployment: {
+        ...deployment,
+        open: async (time) => {
+          const fixture = await open(time);
+          return fixture ? { ...fixture, metadataUrl: `${metadata.url}/metadata` } : fixture;
+        },
+      },
+    };
+    const result = await run("first-single-use-token-has-bounded-expiry", reshaped);
+    assert.equal(result.outcome, "pass", result.detail ?? "");
+  } finally {
+    await metadata.close();
+  }
+});
+
+it("AS-10 rejects a wire expiry beyond the grant despite a bounded local deadline", async () => {
+  const result = await run(
+    "first-single-use-token-has-bounded-expiry",
+    target(undefined, (fixture) => ({
+      introspect: async (token) => {
+        const status = await fixture.introspect?.(token);
+        return {
+          ...(typeof status === "object" && status !== null ? (status as Record<string, unknown>) : {}),
+          exp: 1_900_000_000,
+        };
+      },
+    }))
+  );
+  assert.equal(result.outcome, "fail", result.detail ?? "");
+});
+
+it("AS-10 keeps an observed inactive decision when the inside-window read is unavailable", async () => {
+  const result = await run(
+    "first-single-use-read-window-closes-at-expiry",
+    target(undefined, (fixture) => {
+      let insideWindow = false;
+      let deadline = 0;
+      return {
+        issue: async (options) => {
+          const grant = await fixture.issue(options);
+          if (grant && options.accessMode === "single_use") {
+            deadline = grant.tokenExpiresAt;
+          }
+          return grant;
+        },
+        advanceTo: async (time) => {
+          insideWindow = deadline > 0 && time === deadline - 1;
+          await fixture.advanceTo(time);
+        },
+        introspect: async (token) =>
+          insideWindow && token === "access-1"
+            ? { active: false, grant_id: "grant-1" }
+            : await fixture.introspect?.(token),
+        readObservation: async (token) =>
+          insideWindow && token === "access-1"
+            ? { status: 503, decodedDecision: false }
+            : ((await fixture.readObservation?.(token)) ?? { status: 0, decodedDecision: false }),
+      };
+    })
+  );
+  assert.equal(result.outcome, "fail", result.detail ?? "");
+});
+
 it("AS-10 treats a service error inside the read window as unavailable evidence", async () => {
   const result = await run(
     "first-single-use-read-window-closes-at-expiry",
@@ -290,7 +365,71 @@ it("AS-25 treats a revocation service error as unavailable", async () => {
   assert.equal(result.outcome, "not-verified", result.detail ?? "");
 });
 
+it("AS-25 fails an acknowledged invalid disposition despite an unavailable state query", async () => {
+  let stubUrl = "";
+  let lifecycleClosed = false;
+  const lifecycle = await withServer((incoming, response) => {
+    let body = "";
+    incoming.on("data", (chunk: Buffer) => {
+      body += chunk.toString();
+    });
+    incoming.on("end", () => {
+      const grantId = new URLSearchParams(body).get("grant_id");
+      response.writeHead(200, { "Content-Type": "application/json" });
+      response.end(
+        JSON.stringify({
+          grants: [
+            {
+              grant_id: grantId,
+              read_state: "active",
+              held_data: "permitted",
+              assessed_at: new Date().toISOString(),
+            },
+          ],
+        })
+      );
+    });
+  });
+  const stub = await withServer((incoming, response) => {
+    if (incoming.url === "/metadata") {
+      response.writeHead(200, { "Content-Type": "application/json" });
+      response.end(
+        JSON.stringify({
+          revocation_endpoint: `${stubUrl}/revoke`,
+          pdpp_grant_lifecycle_endpoint: lifecycle.url,
+        })
+      );
+      return;
+    }
+    let body = "";
+    incoming.on("data", (chunk: Buffer) => {
+      body += chunk.toString();
+    });
+    incoming.on("end", () => {
+      const disposition = new URLSearchParams(body).get("pdpp_disposition");
+      if (disposition === "unknown-choice") {
+        lifecycleClosed = true;
+        void lifecycle.close();
+      }
+      response.writeHead(disposition === "unknown-choice" ? 200 : 400, { "Content-Type": "application/json" });
+      response.end(JSON.stringify(disposition === "unknown-choice" ? {} : { error: "invalid_request" }));
+    });
+  });
+  stubUrl = stub.url;
+  const result = await run(
+    "revocation-validates-disposition",
+    target(undefined, () => ({ metadataUrl: `${stub.url}/metadata`, revocationUrl: `${stub.url}/revoke` }))
+  );
+  await stub.close();
+  if (!lifecycleClosed) {
+    await lifecycle.close();
+  }
+  assert.equal(result.outcome, "fail", result.detail ?? "");
+  assert.ok((result.detail ?? "").includes("An unknown disposition was accepted"));
+});
+
 it("AS-21 preserves a decoded active persisted record violation when counters throw", async () => {
+  let candidateRecordProbes = 0;
   const results = await Promise.all(
     (["unknown-version", "unsupported-shape", "missing-binding"] as const).map((example) =>
       run(
@@ -305,6 +444,12 @@ it("AS-21 preserves a decoded active persisted record violation when counters th
                 }
               : null;
           },
+          readObservation: async (token) => {
+            if (token === "access-2") {
+              candidateRecordProbes += 1;
+            }
+            return (await fixture.readObservation?.(token)) ?? { status: 0, decodedDecision: false };
+          },
           introspect: async (token) => {
             const status = await fixture.introspect?.(token);
             return token === "access-2" ? { active: true, grant_id: "grant-2" } : status;
@@ -316,6 +461,29 @@ it("AS-21 preserves a decoded active persisted record violation when counters th
   for (const [index, result] of results.entries()) {
     assert.equal(result.outcome, "fail", `${index}: ${result.detail ?? ""}`);
   }
+  assert.equal(candidateRecordProbes, 3);
+});
+
+it("AS-21 does not accept a bare legacy 401 as an observed refusal", async () => {
+  const result = await run(
+    "upgrade-requires-fresh-consent-for-unlinked-family",
+    target(undefined, (fixture) => {
+      let upgraded = false;
+      return {
+        upgradeFamilies: async () => {
+          const state = await fixture.upgradeFamilies?.();
+          upgraded = true;
+          return state ?? null;
+        },
+        read: async (token) => (upgraded && token === "access-2" ? 401 : ((await fixture.read?.(token)) ?? 0)),
+        readObservation: async (token) =>
+          upgraded && token === "access-2"
+            ? { status: 401, decodedDecision: false }
+            : ((await fixture.readObservation?.(token)) ?? { status: 0, decodedDecision: false }),
+      };
+    })
+  );
+  assert.equal(result.outcome, "not-verified", result.detail ?? "");
 });
 
 it("AS-21 leaves unavailable post-upgrade observations unverified", async () => {

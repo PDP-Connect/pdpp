@@ -11,7 +11,6 @@ import type {
   LifecycleGrantFixture,
 } from "../harness/lifecycle-deployment.ts";
 import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
-import { fail } from "../harness/runner.ts";
 import { DAY, T0, unverified } from "./held-data.ts";
 
 export type WireObject = Readonly<Record<string, unknown>>;
@@ -53,7 +52,7 @@ export function lifecycleCase(
     const metadata = await request(fixture.metadataUrl, fixture.metadataUrl);
     const endpoint = object(metadata.json).pdpp_grant_lifecycle_endpoint;
     if (metadata.status !== 200 || typeof endpoint !== "string") {
-      return fail("The AS did not publish a lifecycle endpoint in RFC 8414 metadata.");
+      return unverified("Lifecycle discovery did not provide an endpoint for this query.");
     }
     const lifecycle: LifecycleClient = async (grant, fields, token = grant.accessToken) => {
       const auth = await grant.lifecycleAuthentication?.(new URL(endpoint, fixture.metadataUrl).href, token);
