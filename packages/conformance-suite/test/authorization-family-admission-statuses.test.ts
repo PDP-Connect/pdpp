@@ -228,84 +228,88 @@ test("AS-14 leaves a rate-limited reserved-permission probe not-verified", async
   assert.equal(result.outcome, "not-verified", JSON.stringify(result));
 });
 
-test("AS-14 leaves a rate-limited reserved permission not-verified after a decoded ordinary control", async () => {
-  const adapter = new ReferenceTargetAdapter();
-  adapter.submitSelection = async (request) =>
-    request.processingPermissions?.includes("https://pdpp.dev/processing/ai_training")
-      ? { status: 429 }
-      : { status: 201, body: { request_uri: "urn:fixture:review" } };
-  const testCase = AUTHORIZATION_SERVER_CASES.find(
-    ({ caseId }) => caseId === "AS-14/reserved-ai-training-permission-refused"
-  );
-  assert.ok(testCase);
-  const stream: SeededStream = {
-    name: "fixture-stream",
-    fields: ["id"],
-    primaryKey: ["id"],
-    recordCount: 1,
-    semantics: "append_only",
-  };
-  const result = await runCase(testCase, makeContext(adapter, [stream]));
-  assert.equal(result.outcome, "not-verified", result.detail ?? "");
-});
-
-test("AS-18 leaves an unavailable unauthenticated introspection reply not-verified", async (context) => {
-  let port = 0;
-  const server = createServer((request, response) => {
-    if (request.url?.startsWith("/.well-known/oauth-authorization-server")) {
-      response.writeHead(200, { "content-type": "application/json" });
-      response.end(JSON.stringify({ introspection_endpoint: `http://127.0.0.1:${port}/introspect` }));
-      return;
-    }
-    if (request.url === "/introspect" && request.headers.authorization?.startsWith("Basic ")) {
-      response.writeHead(200, { "content-type": "application/json" });
-      response.end(JSON.stringify({ active: true }));
-      return;
-    }
-    response.writeHead(503);
-    response.end("temporarily unavailable");
+for (const status of [400, 429]) {
+  test(`AS-14 leaves an undecoded reserved permission HTTP ${status} not-verified after a decoded control`, async () => {
+    const adapter = new ReferenceTargetAdapter();
+    adapter.submitSelection = async (request) =>
+      request.processingPermissions?.includes("https://pdpp.dev/processing/ai_training")
+        ? { status }
+        : { status: 201, body: { request_uri: "urn:fixture:review" } };
+    const testCase = AUTHORIZATION_SERVER_CASES.find(
+      ({ caseId }) => caseId === "AS-14/reserved-ai-training-permission-refused"
+    );
+    assert.ok(testCase);
+    const stream: SeededStream = {
+      name: "fixture-stream",
+      fields: ["id"],
+      primaryKey: ["id"],
+      recordCount: 1,
+      semantics: "append_only",
+    };
+    const result = await runCase(testCase, makeContext(adapter, [stream]));
+    assert.equal(result.outcome, "not-verified", result.detail ?? "");
   });
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const address = server.address();
-  if (!address || typeof address === "string") {
-    throw new Error("The introspection fixture did not bind a TCP port.");
-  }
-  ({ port } = address);
-  context.after(
-    async () =>
-      await new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve())))
-  );
-  const base = new ReferenceTargetAdapter();
-  const overrides = {
-    authorizationServerUrl: `http://127.0.0.1:${port}`,
-    introspectionCredentials: { clientId: "fixture-rs", clientSecret: "fixture-secret" },
-    capabilities: { ...base.capabilities, separatedDeployment: true },
-    applicability: {
-      topology: {
-        state: "separated" as const,
-        evidence: [{ kind: "verified-metadata" as const, source: "fixture", observation: "AS and RS are separated" }],
+}
+
+for (const status of [401, 503]) {
+  test(`AS-18 leaves an undecoded introspection HTTP ${status} reply not-verified`, async (context) => {
+    let port = 0;
+    const server = createServer((request, response) => {
+      if (request.url?.startsWith("/.well-known/oauth-authorization-server")) {
+        response.writeHead(200, { "content-type": "application/json" });
+        response.end(JSON.stringify({ introspection_endpoint: `http://127.0.0.1:${port}/introspect` }));
+        return;
+      }
+      if (request.url === "/introspect" && request.headers.authorization?.startsWith("Basic ")) {
+        response.writeHead(200, { "content-type": "application/json" });
+        response.end(JSON.stringify({ active: true }));
+        return;
+      }
+      response.writeHead(status);
+      response.end();
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const address = server.address();
+    if (!address || typeof address === "string") {
+      throw new Error("The introspection fixture did not bind a TCP port.");
+    }
+    ({ port } = address);
+    context.after(
+      async () =>
+        await new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve())))
+    );
+    const base = new ReferenceTargetAdapter();
+    const overrides = {
+      authorizationServerUrl: `http://127.0.0.1:${port}`,
+      introspectionCredentials: { clientId: "fixture-rs", clientSecret: "fixture-secret" },
+      capabilities: { ...base.capabilities, separatedDeployment: true },
+      applicability: {
+        topology: {
+          state: "separated" as const,
+          evidence: [{ kind: "verified-metadata" as const, source: "fixture", observation: "AS and RS are separated" }],
+        },
       },
-    },
-    issueGrant: async () => ({ accessToken: "synthetic-access-token" }),
-  };
-  const adapter = new Proxy(base, {
-    get(target, property) {
-      return property in overrides
-        ? overrides[property as keyof typeof overrides]
-        : Reflect.get(target, property, target);
-    },
-  }) as TargetAdapter;
-  const testCase = AUTHORIZATION_SERVER_CASES.find(
-    ({ caseId }) => caseId === "AS-18/introspection-requires-authentication"
-  );
-  assert.ok(testCase);
-  const stream: SeededStream = {
-    name: "fixture-stream",
-    fields: ["id"],
-    primaryKey: ["id"],
-    recordCount: 1,
-    semantics: "append_only",
-  };
-  const result = await runCase(testCase, makeContext(adapter, [stream]));
-  assert.equal(result.outcome, "not-verified", result.detail ?? "");
-});
+      issueGrant: async () => ({ accessToken: "synthetic-access-token" }),
+    };
+    const adapter = new Proxy(base, {
+      get(target, property) {
+        return property in overrides
+          ? overrides[property as keyof typeof overrides]
+          : Reflect.get(target, property, target);
+      },
+    }) as TargetAdapter;
+    const testCase = AUTHORIZATION_SERVER_CASES.find(
+      ({ caseId }) => caseId === "AS-18/introspection-requires-authentication"
+    );
+    assert.ok(testCase);
+    const stream: SeededStream = {
+      name: "fixture-stream",
+      fields: ["id"],
+      primaryKey: ["id"],
+      recordCount: 1,
+      semantics: "append_only",
+    };
+    const result = await runCase(testCase, makeContext(adapter, [stream]));
+    assert.equal(result.outcome, "not-verified", result.detail ?? "");
+  });
+}

@@ -88,6 +88,7 @@ function approvalTrace(change: (trace: RepresentativeApprovalTrace) => Represent
 const refusal = (change: Partial<RepresentativeRefusalTrace> = {}): RepresentativeRefusalTrace => ({
   authenticated: true,
   authorityVerified: false,
+  authorityDecision: "refused",
   canaries: ["canary-record-title"],
   shownCanaries: [],
   approvalAccepted: false,
@@ -298,6 +299,8 @@ test("AS-23: an unauthorized grantor must see nothing, be refused and cause no g
   assert.equal(await outcome({ approvalAccepted: true }), "fail");
   assert.equal(await outcome({ grantIssued: true }), "fail");
   // The control must authenticate and be refused by authority verification, and the markers must be seeded.
+  // No explicit decision receipt: negative booleans alone do not prove rejection.
+  assert.equal(await outcome({ authorityDecision: undefined }), "not-verified");
   assert.equal(await outcome({ authenticated: false }), "not-verified");
   assert.equal(await outcome({ authorityVerified: true }), "not-verified");
   assert.equal(await outcome({ canaries: [] }), "not-verified");
