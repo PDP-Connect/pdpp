@@ -195,6 +195,23 @@ test("an unresolvable failed case counts against every role bound by its clause"
   );
 });
 
+test("an unresolvable passing case cannot close any role slot", () => {
+  const base = clauseWith(
+    (c) =>
+      c.level === "must" &&
+      c.role.includes("authorization-server") &&
+      c.role.includes("resource-server") &&
+      c.caseIds.length > 0
+  );
+  const clause = { ...base, partial: false, caseIds: ["MISSING-ROLE/passing-observation"] };
+  const results = new Map(clause.caseIds.map((caseId) => [caseId, { outcome: "pass" }] as const));
+  const assessed = assessClause(clause, results as never, new Set(["authorization-server", "resource-server"]));
+  assert.deepEqual(
+    assessed.applicableByRole.map(({ result }) => result),
+    ["not-verified", "not-verified"]
+  );
+});
+
 test("roll-up: a gap note describes what the evidence does not establish and never lowers a pass", () => {
   assert.equal(roll(["pass"], "black-box-http", "the expiry half is untested").result, "pass");
 });

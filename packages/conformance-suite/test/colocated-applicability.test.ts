@@ -181,7 +181,7 @@ describe("a topology flag starts a case but cannot remove a duty", () => {
     );
     assert.equal(
       topologyDecision("co-located-deployment", target(false, { topology: { state: "unknown" } })).outcome,
-      "applies"
+      "not-verified"
     );
   });
 

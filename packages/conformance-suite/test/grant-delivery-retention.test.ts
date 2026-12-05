@@ -57,6 +57,10 @@ function resultFor(access: string, ...artifacts: readonly ReturnType<typeof arti
 type Defect =
   | "refresh-omits-details"
   | "refresh-rewrites-grant"
+  | "refresh-structured-refusal"
+  | "package-refresh-structured-refusal"
+  | "extra-lifecycle-detail"
+  | "recovery-null-forbidden-member"
   | "retention-accepts-months"
   | "package-merges-fields"
   | "package-refresh-omits-child"
@@ -113,6 +117,14 @@ async function wireTarget(defect?: Defect) {
         json(200, {
           active: true,
           ...resultFor("introspected", defect === "refresh-rewrites-grant" ? rewritten : original),
+          ...(defect === "extra-lifecycle-detail"
+            ? {
+                authorization_details: [
+                  ...resultFor("introspected", original).authorization_details,
+                  { type: "https://pdpp.dev/grant-lifecycle", grant_ids: ["g1"] },
+                ],
+              }
+            : {}),
         });
         return;
       default:
@@ -141,10 +153,25 @@ async function wireTarget(defect?: Defect) {
       if (requestFields.get("grant_type") === "authorization_code") {
         json(200, { ...resultFor("initial-access", original), refresh_token: "initial-refresh" });
       } else if (requestFields.get("refresh_token") === "initial-refresh") {
+        if (defect === "refresh-structured-refusal") {
+          json(400, { error: "invalid_grant" });
+          return;
+        }
         const granted = defect === "refresh-rewrites-grant" ? rewritten : original;
-        const delivered =
+        const delivered: { access_token?: string; authorization_details?: unknown[] } =
           defect === "refresh-omits-details" ? { access_token: "next-access" } : resultFor("next-access", granted);
-        json(200, { ...delivered, refresh_token: "next-refresh" });
+        json(200, {
+          ...delivered,
+          ...(defect === "extra-lifecycle-detail"
+            ? {
+                authorization_details: [
+                  ...(delivered.authorization_details ?? []),
+                  { type: "https://pdpp.dev/grant-lifecycle", grant_ids: ["g1"] },
+                ],
+              }
+            : {}),
+          refresh_token: "next-refresh",
+        });
       } else {
         json(400, { error: "invalid_grant" });
       }
@@ -250,6 +277,9 @@ function packageAdapter(defect?: Defect): LifecycleDeployment {
             return exchangeRefresh(token);
           }
           const accessToken = "renewed-package";
+          if (defect === "package-refresh-structured-refusal") {
+            return Promise.resolve({ status: 400, tokenResponseBody: { error: "invalid_grant" } });
+          }
           return Promise.resolve({
             accessToken,
             status: 200,
@@ -264,6 +294,9 @@ function packageAdapter(defect?: Defect): LifecycleDeployment {
         },
         async recover(client, grants, options) {
           const response = await recover(client, grants, options);
+          if (defect === "recovery-null-forbidden-member") {
+            return { ...response, body: { ...(response.body as object), refresh_token: null } };
+          }
           return defect === "recovery-adds-data-grant"
             ? { ...response, body: { ...(response.body as object), grant: artifact("excess", "label") } }
             : response;
@@ -338,7 +371,7 @@ function configuredTarget(defect?: Defect, client: HeldDataDeployment = clientAd
 const PROOFS = [
   {
     suffix: "refresh-result-preserves-immutable-grant",
-    defects: ["refresh-omits-details", "refresh-rewrites-grant"],
+    defects: ["refresh-omits-details", "refresh-rewrites-grant", "refresh-structured-refusal"],
     wire: true,
   },
   {
@@ -348,7 +381,7 @@ const PROOFS = [
   },
   {
     suffix: "package-refresh-preserves-distinct-immutable-grants",
-    defects: ["package-refresh-omits-child"],
+    defects: ["package-refresh-omits-child", "package-refresh-structured-refusal"],
     wire: false,
   },
   {
@@ -380,6 +413,24 @@ for (const testCase of [...GRANT_DELIVERY_CASES, ...RETENTION_FORMAT_CASES]) {
     }
   });
 }
+
+it("AS-32 compares data-access grants while allowing another authorization detail type", async () => {
+  const testCase = GRANT_DELIVERY_CASES.find(({ caseId }) =>
+    caseId.endsWith("/refresh-result-preserves-immutable-grant")
+  );
+  assert.ok(testCase);
+  const result = await runAgainstWire(testCase, "extra-lifecycle-detail");
+  assert.equal(result.outcome, "pass", result.detail ?? "");
+});
+
+it("AS-47 treats null optional credential members as absent during recovery", async () => {
+  const testCase = GRANT_DELIVERY_CASES.find(({ caseId }) =>
+    caseId.endsWith("/recovery-token-result-contains-only-the-approved-recovery-detail")
+  );
+  assert.ok(testCase);
+  const result = await runCase(testCase, makeContext(configuredTarget("recovery-null-forbidden-member"), []));
+  assert.equal(result.outcome, "pass", result.detail ?? "");
+});
 
 it("does not call a generic 404 introspection response a token refusal", async () => {
   const testCase = GRANT_DELIVERY_CASES.find(({ caseId }) =>

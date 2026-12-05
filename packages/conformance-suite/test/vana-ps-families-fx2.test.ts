@@ -48,7 +48,7 @@ it("does not take an invented acknowledgment shape for the route's retained snap
   await assert.rejects(() => admit(Response.json({ version: "r1" })), MissingFamilyInput);
 });
 
-it("requires a retained 200 snapshot bound to the submitted source", async () => {
+it("requires a retained 200 snapshot and rejects a decoded snapshot bound to another source", async () => {
   const snapshot = {
     source_id: config.sourceId,
     source_kind: "connector",
@@ -57,8 +57,8 @@ it("requires a retained 200 snapshot bound to the submitted source", async () =>
     streams: ["items"],
   };
   await assert.rejects(() => admit(Response.json(snapshot, { status: 202 })), MissingFamilyInput);
-  await assert.rejects(
-    () => admit(Response.json({ ...snapshot, source_id: "https://other.example" }), { source_id: config.sourceId }),
-    MissingFamilyInput
+  assert.equal(
+    await admit(Response.json({ ...snapshot, source_id: "https://other.example" }), { source_id: config.sourceId }),
+    "rejected"
   );
 });

@@ -100,6 +100,11 @@ function tokenFamily(config: VanaFamilyConfig, http: Fetch): TokenLifecycleFamil
 }
 
 function authorizationFamily(config: VanaFamilyConfig, http: Fetch): AuthorizationFamily {
+  const sourceMismatch = (snapshot: { source_id?: unknown }, document: unknown) =>
+    typeof document === "object" &&
+    document !== null &&
+    "source_id" in document &&
+    snapshot.source_id !== document.source_id;
   const notRead = async (): Promise<never> => {
     await Promise.resolve();
     throw new MissingFamilyInput(
@@ -135,13 +140,12 @@ function authorizationFamily(config: VanaFamilyConfig, http: Fetch): Authorizati
                 if (
                   typeof snapshot?.source_id === "string" &&
                   snapshot.source_id !== "" &&
-                  (typeof document !== "object" ||
-                    document === null ||
-                    !("source_id" in document) ||
-                    snapshot.source_id === document.source_id) &&
                   typeof snapshot.digest === "string" &&
                   snapshot.digest !== ""
                 ) {
+                  if (sourceMismatch(snapshot, document)) {
+                    return "rejected";
+                  }
                   return "accepted";
                 }
                 throw new MissingFamilyInput(

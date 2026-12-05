@@ -350,6 +350,11 @@ export const CLIENT_CASES: readonly ConformanceCase[] = [
       if (reads.length === 0) {
         return unverified(UNREACHED);
       }
+      if (reads.length !== 1 || reads[0]?.headers["pdpp-version"] !== "0.1") {
+        return fail(
+          `Expected a list-records request with PDPP-Version 0.1; observed ${reads[0]?.headers["pdpp-version"] ?? "no version header"}.`
+        );
+      }
       if (control.recordIds === undefined) {
         return unverified("The app-facing seeded read did not expose decoded record IDs.");
       }
@@ -359,11 +364,7 @@ export const CLIENT_CASES: readonly ConformanceCase[] = [
       if (!control.recordIds.includes(INITIAL_RECORD.id)) {
         return fail(`The decoded seeded page did not contain its known record '${INITIAL_RECORD.id}'.`);
       }
-      return reads.length === 1 && reads[0]?.headers["pdpp-version"] === "0.1"
-        ? pass()
-        : fail(
-            `Expected a list-records request with PDPP-Version 0.1; observed ${reads[0]?.headers["pdpp-version"] ?? "no version header"}.`
-          );
+      return pass();
     },
   },
   {

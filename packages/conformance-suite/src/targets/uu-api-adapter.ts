@@ -86,6 +86,23 @@ function errorCodeOf(body: unknown): unknown {
   return undefined;
 }
 
+function decodeRecordPage(body: unknown): ClientActionResult {
+  const records = typeof body === "object" && body !== null ? (body as { records?: unknown }).records : undefined;
+  const decoded =
+    Array.isArray(records) &&
+    records.every(
+      (record) => typeof record === "object" && record !== null && typeof (record as { id?: unknown }).id === "string"
+    );
+  const recordIds = decoded ? (records as { id: string }[]).map(({ id }) => id) : undefined;
+  const errorCode = errorCodeOf(body);
+  return {
+    ok: decoded && errorCode === undefined,
+    status: 200,
+    ...(errorCode === undefined ? {} : { errorCode }),
+    ...(recordIds === undefined ? {} : { recordIds }),
+  };
+}
+
 /** A grant as the peer's own authorization flow issues it: the access token and grant the peer's lifecycle endpoint knows. */
 export interface PeerIssuedGrant {
   readonly accessToken: string;
@@ -111,7 +128,7 @@ export async function issueGrantAtPeer(fixtureUrl: string): Promise<PeerIssuedGr
     })}`,
     { redirect: "manual" }
   );
-  const code = new URL(approval.headers.get("location") ?? redirect).searchParams.get("code");
+  const code = new URL(approval.headers.get("location") ?? redirect, fixtureUrl).searchParams.get("code");
   if (!code) {
     throw new Error(`The suite peer did not approve the fixture authorization (HTTP ${approval.status}).`);
   }
@@ -127,9 +144,10 @@ export async function issueGrantAtPeer(fixtureUrl: string): Promise<PeerIssuedGr
   });
   const issued = (await token.json()) as {
     access_token?: string;
-    authorization_details?: { grant?: { grant_id?: string } }[];
+    authorization_details?: { type?: string; grant?: { grant_id?: string } }[];
   };
-  const grantId = issued.authorization_details?.[0]?.grant?.grant_id;
+  const grantId = issued.authorization_details?.find((detail) => detail?.type === "https://pdpp.dev/data-access")?.grant
+    ?.grant_id;
   if (!(token.ok && issued.access_token && grantId)) {
     throw new Error(`The suite peer issued no access token for the fixture authorization (HTTP ${token.status}).`);
   }
@@ -199,20 +217,7 @@ export function createUuApiAdapter(environment: UuApiEnvironment): TargetAdapter
         const response = await fetch(url, { headers: { Authorization: `Bearer ${environment.appKey}` } });
         const body: unknown = await response.json().catch(() => undefined);
         if (response.ok) {
-          // A 2xx status alone is not a read: the body must decode to the record list the route returns.
-          const records =
-            typeof body === "object" && body !== null ? (body as { records?: unknown }).records : undefined;
-          const decoded = Array.isArray(records);
-          const recordIds = decoded
-            ? records.flatMap((record) => {
-                if (typeof record !== "object" || record === null) {
-                  return [];
-                }
-                const { id } = record as { id?: unknown };
-                return typeof id === "string" ? [id] : [];
-              })
-            : undefined;
-          return { ok: decoded, status: response.status, ...(recordIds === undefined ? {} : { recordIds }) };
+          return { ...decodeRecordPage(body), status: response.status };
         }
         return { errorCode: errorCodeOf(body), ok: false, status: response.status };
       };

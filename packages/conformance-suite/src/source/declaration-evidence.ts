@@ -56,6 +56,12 @@ export function declarationEvidence(check: {
     if (check.status !== "pass") {
       return { ...base, result: "not-tested" };
     }
+    if (
+      (clause === "5.5-6" && check.languageMapsPresent === undefined) ||
+      (clause === "5.6-2" && check.consentTimePresent === undefined)
+    ) {
+      return { ...base, result: "not-tested" };
+    }
     if (clause === "5.5-6" && check.languageMapsPresent === false) {
       return {
         ...base,
