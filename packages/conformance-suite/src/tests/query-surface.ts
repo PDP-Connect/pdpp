@@ -1351,6 +1351,9 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
         token: got.grant.accessToken,
         query: { limit: "1" },
       });
+      if (first.status !== 200) {
+        return fail(`Reading a granted stream at limit 1 returned ${first.status}.`, [first.evidence]);
+      }
       const pageCursor = asList(first.json)?.next_cursor;
       if (typeof pageCursor !== "string" || pageCursor.length === 0) {
         return unverified(
