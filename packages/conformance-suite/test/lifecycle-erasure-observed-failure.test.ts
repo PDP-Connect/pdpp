@@ -211,3 +211,25 @@ it("the proof fixture still passes all three erasure evidence cases", async () =
     assert.equal(result.outcome, "pass", `${suffix}: ${result.detail ?? ""}`);
   }
 });
+
+it("a durability notice that claims survival of disk loss fails even when no pending action was acknowledged", async () => {
+  const result = await outcome(
+    "D4-owner-discloses-durability-and-cache-limits",
+    target((fixture) => {
+      const evidence = fixture.erasureEvidence;
+      assert.ok(evidence?.durabilityNotice);
+      const { durabilityNotice } = evidence;
+      return {
+        ownerEnd: () => Promise.resolve({ acknowledged: false }) as ReturnType<LifecycleFixture["ownerEnd"]>,
+        erasureEvidence: {
+          ...evidence,
+          async durabilityNotice() {
+            const view = await durabilityNotice();
+            return view && { ...view, claimsSurvivalOfHistoryDiskLoss: true };
+          },
+        },
+      };
+    })
+  );
+  assert.equal(result.outcome, "fail", result.detail ?? "");
+});

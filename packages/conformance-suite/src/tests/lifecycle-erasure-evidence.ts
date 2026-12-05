@@ -149,6 +149,10 @@ const durabilityNotices = lifecycleCase(
     await fixture.loseHistory();
     const pending = await fixture.ownerEnd([grant.grantId], { [grant.grantId]: "delete" });
     const view = await notice();
+    // A claim that history survives the loss of its only disk is wrong whatever else was captured.
+    if (view?.historyDisks === 1 && view.claimsSurvivalOfHistoryDiskLoss) {
+      return fail("The owner statement misstated disk loss, undetected rollback, or original read propagation limits.");
+    }
     if (!(pending.acknowledged && view?.historyDisks === 1 && view.knownUndetectedPath)) {
       return unverified(
         "No acknowledged pending owner action on a one-disk topology with an identified undetected path."
