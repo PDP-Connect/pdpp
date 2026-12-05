@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
+import { once } from "node:events";
 import {
   chmodSync,
   existsSync,
@@ -19,6 +20,7 @@ import { fileURLToPath } from "node:url";
 
 const SCRIPT = fileURLToPath(new URL("../scripts/vana-target.sh", import.meta.url));
 const PORT_LINE = /^port=8421$/mu;
+const OTHER_RUN = /another run|lock/iu;
 const NOT_OWNED = /not own/iu;
 const OWNER_TOKEN_LINE = /PDPP_VANA_OWNER_TOKEN=tok/u;
 const SYMLINK = /symlink/iu;
@@ -312,5 +314,85 @@ test("the server log, declarations and tree marker refuse a symlink instead of w
   } finally {
     rmSync(state, { force: true, recursive: true });
     rmSync(outside, { force: true, recursive: true });
+  }
+});
+
+/** Hold the state-directory lock in a separate process until `release` runs; resolves once it is held. */
+async function holdLock(state: string, after = "sleep 30") {
+  const child = spawn(
+    "bash",
+    ["-c", `source "${SCRIPT}"\nlock_state_dir\necho held\n${after}`],
+    { env: { ...process.env, PDPP_VANA_STATE_DIR: state }, stdio: ["ignore", "pipe", "inherit"] },
+  );
+  await new Promise<void>((resolve, reject) => {
+    child.stdout.once("data", () => resolve());
+    child.once("exit", () => reject(new Error("lock holder exited before holding the lock")));
+  });
+  return {
+    release: async () => {
+      child.kill("SIGKILL");
+      await once(child, "exit");
+    },
+  };
+}
+
+function tryLock(state: string, body = "lock_state_dir") {
+  return sourced(body, { PDPP_VANA_STATE_DIR: state, PDPP_VANA_LOCK_WAIT_SECONDS: "1" }, state);
+}
+
+test("a second run on the same state directory waits for the first and then proceeds", async () => {
+  const state = scratch("vsh-lock-");
+  try {
+    const holder = await holdLock(state);
+    const blocked = tryLock(state);
+    assert.notEqual(blocked.status, 0, "a held lock must stop a second run");
+    assert.match(blocked.stderr, OTHER_RUN);
+    await holder.release();
+    assert.equal(tryLock(state).status, 0, blocked.stderr);
+  } finally {
+    rmSync(state, { force: true, recursive: true });
+  }
+});
+
+test("up and stop on a held state directory wait for the lock before touching anything", async () => {
+  const state = ownedState("vsh-lock-verbs-");
+  const ps = inertPs();
+  try {
+    const holder = await holdLock(state);
+    const env = { PDPP_VANA_STATE_DIR: state, PDPP_VANA_PS: ps, PDPP_VANA_LOCK_WAIT_SECONDS: "1" };
+    for (const verb of ["up", "stop"]) {
+      const r = spawnSync("bash", [SCRIPT, verb], { env: { ...process.env, ...env }, encoding: "utf8", timeout: 20_000 });
+      assert.notEqual(r.status, 0, verb);
+      assert.match(r.stderr, OTHER_RUN, verb);
+    }
+    assert.equal(existsSync(state), true, "stop must not have removed a directory another run holds");
+    await holder.release();
+  } finally {
+    rmSync(state, { force: true, recursive: true });
+    rmSync(ps, { force: true, recursive: true });
+  }
+});
+
+test("the detached server does not inherit the lock, so a later stop is not blocked by it", async () => {
+  const state = scratch("vsh-lock-child-");
+  try {
+    const child = spawn(
+      "bash",
+      ["-c", `source "${SCRIPT}"\nlock_state_dir\nspawn_detached /dev/null sleep 20\necho $!`],
+      { env: { ...process.env, PDPP_VANA_STATE_DIR: state }, stdio: ["ignore", "pipe", "inherit"] },
+    );
+    let out = "";
+    child.stdout.on("data", (d: Buffer) => {
+      out += d.toString();
+    });
+    await once(child, "exit");
+    const server = Number.parseInt(out.trim(), 10);
+    try {
+      assert.equal(tryLock(state).status, 0, "the lock must be free once the launcher has exited");
+    } finally {
+      process.kill(server, "SIGKILL");
+    }
+  } finally {
+    rmSync(state, { force: true, recursive: true });
   }
 });

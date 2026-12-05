@@ -184,6 +184,50 @@ claim_state_dir() {
     die "could not record ownership of $STATE_DIR."
 }
 
+# One run at a time per state directory. `up` and `stop` each read the recorded
+# server, decide, then change the directory and the process: two of them
+# interleaved can orphan a server or write target.env naming one build while the
+# other seeds a different one. So both hold an exclusive flock on the directory
+# itself (fd 9) for their whole run; the second waits, then meets the first's
+# result and takes the ordinary reuse-or-refuse path. The lock dies with the
+# process, so a crash never leaves it held. PDPP_VANA_LOCK_WAIT_SECONDS bounds
+# the wait (default an hour, longer than a cold build). The detached server is
+# started with fd 9 closed (spawn_detached), or it would keep the lock forever.
+# $1 = nocreate: lock only a directory that already exists (stop never creates).
+lock_state_dir() {
+  local wait="${PDPP_VANA_LOCK_WAIT_SECONDS:-3600}" attempt
+  command -v flock >/dev/null 2>&1 || die "flock is required to serialize runs on $STATE_DIR."
+  [ ! -L "$STATE_DIR" ] || die "state directory $STATE_DIR is a symlink; refusing to write through it."
+  for attempt in 1 2 3 4 5; do
+    if [ ! -e "$STATE_DIR" ] && [ "${1:-}" != nocreate ]; then
+      (umask 077 && mkdir -p -- "$STATE_DIR") || die "could not create $STATE_DIR."
+    fi
+    exec 9<"$STATE_DIR" || { [ "${1:-}" = nocreate ] && return 1; die "cannot open $STATE_DIR to lock it."; }
+    if ! flock -n 9; then
+      log "another run holds the lock on $STATE_DIR; waiting up to ${wait}s"
+      flock -w "$wait" 9 || die "timed out after ${wait}s waiting for another run on $STATE_DIR (lock held)."
+    fi
+    # A run that held the lock may have removed and recreated the directory
+    # while we waited; the lock is only good if it is on the directory now there.
+    if [ "$(stat -L -c '%d:%i' -- /proc/self/fd/9)" = "$(stat -c '%d:%i' -- "$STATE_DIR" 2>/dev/null)" ]; then
+      return 0
+    fi
+    exec 9<&-
+    if [ ! -e "$STATE_DIR" ] && [ "${1:-}" = nocreate ]; then
+      return 1
+    fi
+  done
+  die "could not lock $STATE_DIR: it kept being replaced."
+}
+
+# Start a server that outlives this script: its own session, no tty, the lock
+# descriptor closed. Run it from the directory the server needs.
+spawn_detached() {
+  local log="$1"
+  shift
+  setsid nohup "$@" > "$log" 2>&1 < /dev/null 9>&- &
+}
+
 # Every file this script writes into the state directory. A symlink planted at
 # any of them would carry a write (the dev token, the log, a pid) outside it.
 STATE_FILES=(server.pid server.identity server.identity.tmp server.launch .pdpp-tree-owner
@@ -948,6 +992,7 @@ compose_target_version() {
 
 cmd_up() {
   require_checkout
+  lock_state_dir
   claim_state_dir
   refuse_state_symlinks
 
@@ -968,7 +1013,7 @@ cmd_up() {
   prepare_server_log || die "could not create the server log."
   (
     cd "$RUN_DIR"
-    setsid nohup node --import tsx "$BOOT_FILE_NAME" > "$LOG_FILE" 2>&1 < /dev/null &
+    spawn_detached "$LOG_FILE" node --import tsx "$BOOT_FILE_NAME"
     local pid=$! identity
     printf '%s\n' "$pid" | write_private "$PID_FILE" || exit 1
     identity="$(process_identity "$pid")" && [ -n "$identity" ] &&
@@ -1260,6 +1305,9 @@ PY
 }
 
 cmd_stop() {
+  if [ -d "$STATE_DIR" ] && [ ! -L "$STATE_DIR" ]; then
+    lock_state_dir nocreate || { log "state directory vanished while waiting; nothing to stop"; return 0; }
+  fi
   if ! owns_dir "$STATE_DIR" "$STATE_DIR/.pdpp-state-owner" &&
      ! owns_dir "$RUN_DIR" "$TREE_IDENTITY"; then
     log "no owned conformance run recorded; leaving state and processes untouched"
