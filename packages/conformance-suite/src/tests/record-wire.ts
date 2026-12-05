@@ -280,6 +280,10 @@ export const RECORD_WIRE_CASES: readonly ConformanceCase[] = [
       if (ownerList.status !== 200 || clientList.status !== 200 || !ownerRows?.length || !clientRows?.length) {
         return fail("Expected populated list responses to both fixture tokens.", evidence);
       }
+      // A client row that leaks emitted_at is observed already; no later missing input can undo it.
+      if (clientRows.some((row) => Object.hasOwn(row, "emitted_at"))) {
+        return fail("A client record exposed emitted_at.", evidence);
+      }
       const [clientRecord] = clientRows;
       const ownerRecord = ownerRows.find((row) => row.id === clientRecord?.id);
       if (
