@@ -613,7 +613,15 @@ describe("wildcard field checks attribute each defect to the observed surface", 
           case "/oauth/authorize":
             return Response.redirect(`${url}/consent?request_uri=urn:fixture:wildcard`, 302);
           case "/consent/review":
-            return Response.json({ approval_review_revision: "fixture-revision" });
+            return Response.json({
+              approval_review: {
+                version: "reference.approval-review.v1",
+                client: { client_id: "fixture-client" },
+                subject: { id: "fixture-owner" },
+                resolved_streams: [],
+              },
+              approval_review_revision: "fixture-revision",
+            });
           case "/consent/approve":
             assert.deepEqual(await new Request(input, init).json(), {
               request_uri: "urn:fixture:wildcard",

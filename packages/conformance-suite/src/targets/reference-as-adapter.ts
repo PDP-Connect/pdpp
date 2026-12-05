@@ -530,10 +530,18 @@ export class ReferenceAsAdapter implements TargetAdapter {
       }
     }
     const artifact = body?.approval_review;
+    const review = typeof artifact === "object" && artifact !== null ? (artifact as Record<string, unknown>) : null;
+    const client = review?.client;
+    const subject = review?.subject;
     const hasReviewArtifact =
-      typeof artifact === "object" &&
-      artifact !== null &&
-      typeof (artifact as Record<string, unknown>).version === "string";
+      review?.version === "reference.approval-review.v1" &&
+      typeof client === "object" &&
+      client !== null &&
+      typeof (client as Record<string, unknown>).client_id === "string" &&
+      typeof subject === "object" &&
+      subject !== null &&
+      typeof (subject as Record<string, unknown>).id === "string" &&
+      Array.isArray(review.resolved_streams);
     if (!(response.ok && body && typeof body.approval_review_revision === "string" && hasReviewArtifact)) {
       throw new PreconditionFailed(`consent review answered ${response.status} without a decoded decision`);
     }

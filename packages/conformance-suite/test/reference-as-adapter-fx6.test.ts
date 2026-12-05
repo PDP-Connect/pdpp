@@ -212,7 +212,12 @@ test("approve 5xx, empty success and code-less redirect are precondition failure
         }
         if (call.url.endsWith("/consent/review")) {
           return Response.json({
-            approval_review: { version: "reference.approval-review.v1" },
+            approval_review: {
+              version: "reference.approval-review.v1",
+              client: { client_id: "client" },
+              subject: { id: "subject" },
+              resolved_streams: [],
+            },
             approval_review_revision: "r1",
           });
         }
@@ -245,7 +250,12 @@ test("authorization-code redemption non-decisions are precondition failures", as
         }
         if (call.url.endsWith("/consent/review")) {
           return Response.json({
-            approval_review: { version: "reference.approval-review.v1" },
+            approval_review: {
+              version: "reference.approval-review.v1",
+              client: { client_id: "client" },
+              subject: { id: "subject" },
+              resolved_streams: [],
+            },
             approval_review_revision: "r1",
           });
         }
@@ -279,7 +289,12 @@ test("missing resolved grant evidence is not echoed as the requested grant", asy
       }
       if (call.url.endsWith("/consent/review")) {
         return Response.json({
-          approval_review: { version: "reference.approval-review.v1" },
+          approval_review: {
+            version: "reference.approval-review.v1",
+            client: { client_id: "client" },
+            subject: { id: "subject" },
+            resolved_streams: [],
+          },
           approval_review_revision: "r1",
         });
       }
@@ -309,7 +324,12 @@ test("every requested stream carries the time range and adapter requests do not 
       }
       if (call.url.endsWith("/consent/review")) {
         return Response.json({
-          approval_review: { version: "reference.approval-review.v1" },
+          approval_review: {
+            version: "reference.approval-review.v1",
+            client: { client_id: "client" },
+            subject: { id: "subject" },
+            resolved_streams: [],
+          },
           approval_review_revision: "r1",
         });
       }
@@ -348,7 +368,12 @@ test("staged approval handle cannot approve twice", async () => {
       }
       if (call.url.endsWith("/consent/review")) {
         return Response.json({
-          approval_review: { version: "reference.approval-review.v1" },
+          approval_review: {
+            version: "reference.approval-review.v1",
+            client: { client_id: "client" },
+            subject: { id: "subject" },
+            resolved_streams: [],
+          },
           approval_review_revision: "r1",
         });
       }
