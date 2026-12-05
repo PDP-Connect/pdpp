@@ -157,6 +157,8 @@ async function through(
   peer: Awaited<ReturnType<typeof startResourceStandIn>>,
   edit: {
     readonly request?: (url: URL, method: string) => Response | undefined;
+    /** Changes the URL the stand-in is asked for, as a defective target would read it. */
+    readonly url?: (url: URL) => URL;
     readonly reply?: (body: string) => string;
   }
 ) {
@@ -169,7 +171,7 @@ async function through(
       outgoing.end(await refused.text());
       return;
     }
-    const forwarded = await fetch(url, {
+    const forwarded = await fetch(edit.url ? edit.url(url) : url, {
       method: incoming.method ?? "GET",
       headers: { authorization: incoming.headers.authorization ?? "" },
     });
@@ -558,3 +560,47 @@ test("an owner tombstone without its reason fails RS-20d and leaves the client's
     }
   );
 });
+
+// ---- RS-21a: one binding dimension at a time, beside a control that the same context continues.
+
+const rejectsEveryContinuation = (url: URL) =>
+  url.searchParams.has("cursor") || (url.searchParams.get("changes_since") ?? "beginning") !== "beginning"
+    ? Response.json(
+        { error: { type: "invalid_request_error", code: "invalid_cursor", message: "no" } },
+        { status: 400 }
+      )
+    : undefined;
+
+test("RS-21a fails a server that refuses every cursor, because refusing a mismatch shows nothing without a continuation that works", async () => {
+  const peer = await startResourceStandIn();
+  const front = await through(peer, { request: (url) => rejectsEveryContinuation(url) });
+  try {
+    const result = await runFamilyCase(byId("RS-21a"), { families: { resources: front.family } });
+    assert.equal(result.outcome, "fail", JSON.stringify(result));
+  } finally {
+    await front.close();
+    await peer.close();
+  }
+});
+
+for (const dimension of ["fields"]) {
+  test(`RS-21a fails a server that does not bind a page cursor to its ${dimension}`, async () => {
+    const peer = await startResourceStandIn();
+    const front = await through(peer, {
+      url: (url) => {
+        const edited = new URL(url);
+        if (edited.searchParams.has("cursor")) {
+          edited.searchParams.delete(dimension);
+        }
+        return edited;
+      },
+    });
+    try {
+      const result = await runFamilyCase(byId("RS-21a"), { families: { resources: front.family } });
+      assert.equal(result.outcome, "fail", JSON.stringify(result));
+    } finally {
+      await front.close();
+      await peer.close();
+    }
+  });
+}

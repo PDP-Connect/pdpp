@@ -244,47 +244,59 @@ const ownerTombstones: FamilyCase<"resources"> = {
 const binding = defineCase("tokens-bind-to-their-query-context", ["RS-21a"], async (family) => {
   const { streams: names } = family.fixture.cast;
   const seen = new Observation("Reusing continuation tokens");
-  const { token } = await grantOf(family, [{ ...primaryGrant(family), fields: ["id", "title", "created_at"] }]);
-  const firstPage = await seen.get(family, `/streams/${names.primary}/records`, { token, query: { limit: "2" } });
+  const path = `/streams/${names.primary}/records`;
+  const selection = { ...primaryGrant(family), fields: ["id", "title", "created_at"] };
+  const { token } = await grantOf(family, [selection]);
+  const refused = (response: PdppResponse) => response.status === 400 && errorOf(response).code === "invalid_cursor";
+  /** One request that differs from the token's issuing context in exactly one dimension, and must be refused. */
+  const mismatch = async (what: string, request: Parameters<typeof seen.get>[2]) => {
+    const response = await seen.get(family, path, request);
+    seen.expect(
+      refused(response),
+      `A token reused ${what} was refused as invalid_cursor.`,
+      `A token reused ${what} returned ${answered(response)}, not 400 invalid_cursor.`
+    );
+  };
+  const firstPage = await seen.get(family, path, { token, query: { limit: "2" } });
   const cursor = object(firstPage.json).next_cursor;
-  if (typeof cursor !== "string") {
+  if (typeof cursor === "string") {
+    // The control: the same context continues, so a refusal below is a decision about the changed dimension.
+    const same = await seen.get(family, path, { token, query: { limit: "2", cursor } });
+    seen.expect(
+      same.status === 200 && dataOf(same).length > 0,
+      "The same page cursor in the same context continued the list.",
+      `The same page cursor in its own context returned ${answered(same)}, so a refusal of a changed context shows nothing.`
+    );
+    await mismatch("under another order", { token, query: { limit: "2", cursor, order: "asc" } });
+    await mismatch("with other fields", { token, query: { limit: "2", cursor, fields: "id" } });
+    await mismatch("as a changes_since token", { token, query: { limit: "2", changes_since: cursor } });
+    const other = await grantOf(family, [selection]);
+    await mismatch("under another grant", { token: other.token, query: { limit: "2", cursor } });
+    // The owner scope is judged only where the owner can read the list at all; that is RS-13's subject.
+    const ownerPage = family.ownerToken
+      ? await seen.get(family, path, { token: family.ownerToken, query: { limit: "2" } })
+      : undefined;
+    const ownerCursor = object(ownerPage?.json).next_cursor;
+    if (family.ownerToken && ownerPage?.status === 200 && typeof ownerCursor === "string") {
+      await mismatch("under the owner's scope", { token: family.ownerToken, query: { limit: "2", cursor } });
+      await mismatch("by a client, from the owner's scope", { token, query: { limit: "2", cursor: ownerCursor } });
+    }
+  } else {
     seen.expect(false, "", "The first page carried no next_cursor.");
-    return seen.outcome();
   }
-  const changed = await seen.get(family, `/streams/${names.primary}/records`, {
-    token,
-    query: { limit: "2", cursor, order: "asc" },
-  });
-  seen.expect(
-    changed.status === 400 && errorOf(changed).code === "invalid_cursor",
-    "A page cursor reused under another order was refused as invalid_cursor.",
-    `A page cursor reused under another order returned ${changed.status}.`
-  );
-  const other = await grantOf(family, [{ ...primaryGrant(family), fields: ["id", "title", "created_at"] }]);
-  const crossed = await seen.get(family, `/streams/${names.primary}/records`, {
-    token: other.token,
-    query: { limit: "2", cursor },
-  });
-  seen.expect(
-    crossed.status === 400 && errorOf(crossed).code === "invalid_cursor",
-    "A page cursor presented under another grant was refused as invalid_cursor.",
-    `A page cursor presented under another grant returned ${crossed.status}.`
-  );
-  const session = await seen.get(family, `/streams/${names.primary}/records`, {
-    token,
-    query: { changes_since: "beginning", limit: "100" },
-  });
+  const session = await seen.get(family, path, { token, query: { changes_since: "beginning", limit: "100" } });
   const resume = next(session);
   if (typeof resume === "string") {
-    const reused = await seen.get(family, `/streams/${names.primary}/records`, {
-      token,
-      query: { changes_since: resume, fields: "id", limit: "100" },
-    });
+    const same = await seen.get(family, path, { token, query: { changes_since: resume, limit: "100" } });
     seen.expect(
-      reused.status === 400 && errorOf(reused).code === "invalid_cursor",
-      "A changes_since token reused with other fields was refused as invalid_cursor.",
-      `A changes_since token reused with other fields returned ${reused.status}.`
+      same.status === 200,
+      "The same changes_since token in the same context continued the session.",
+      `The same changes_since token in its own context returned ${answered(same)}, so a refusal of a changed context shows nothing.`
     );
+    await mismatch("with other fields", { token, query: { changes_since: resume, fields: "id", limit: "100" } });
+    await mismatch("as a page cursor", { token, query: { cursor: resume, limit: "100" } });
+    const other = await grantOf(family, [selection]);
+    await mismatch("under another grant", { token: other.token, query: { changes_since: resume, limit: "100" } });
   }
   return seen.outcome();
 });
