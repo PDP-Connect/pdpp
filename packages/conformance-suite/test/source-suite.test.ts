@@ -3,7 +3,7 @@
 
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -1150,4 +1150,40 @@ test("one page that lists the same owner record twice fails instead of reading a
   assert.equal(report.status, "fail");
   assert.equal(books?.status, "fail");
   assert.equal(books?.code, "repeated-record-identity-in-page");
+});
+
+test("a failing Source report stays exit 1 and is printed when the report file cannot be written", async (t) => {
+  const fixture = await sourceFixture(t, {
+    serve(_request, response, url) {
+      if (url.pathname !== "/core/streams/books/records" || url.searchParams.has("cursor")) {
+        return false;
+      }
+      json(response, page([booksRecord(), booksRecord()]));
+      return true;
+    },
+  });
+  const scratch = await mkdtemp(join(tmpdir(), "source-unwritable-"));
+  const locked = join(scratch, "locked");
+  await mkdir(locked);
+  t.after(async () => {
+    await chmod(locked, 0o700);
+    await rm(scratch, { recursive: true, force: true });
+  });
+  const target = join(scratch, "target.json");
+  await writeFile(target, JSON.stringify(fixture.manifest));
+  await chmod(locked, 0o500);
+  const stdout: string[] = [];
+  const stderr: string[] = [];
+  const output = {
+    stdout: (message: string) => stdout.push(message),
+    stderr: (message: string) => stderr.push(message),
+  };
+  const code = await runSourceCli(
+    ["--target", target, "--allow-target-reads", "--json", join(locked, "report.json")],
+    OWNER_TOKEN,
+    output
+  );
+  assert.ok(stderr.join("").includes("Could not write the Source report"));
+  assert.equal(JSON.parse(stdout.join("")).status, "fail");
+  assert.equal(code, 1);
 });

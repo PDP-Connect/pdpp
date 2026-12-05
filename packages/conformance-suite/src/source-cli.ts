@@ -125,7 +125,9 @@ export async function runSourceCli(argv: string[], token: string | undefined, ou
       writePrivateReport(reportPath, contents);
     } catch {
       output.stderr("Could not write the Source report. Check the output file path and permissions.\n");
-      return 2;
+      // The run already has its verdict: print it, and never turn a failed check into incomplete evidence.
+      output.stdout(contents);
+      return report.status === "fail" ? exitCodes.fail : 2;
     }
   } else {
     output.stdout(contents);
