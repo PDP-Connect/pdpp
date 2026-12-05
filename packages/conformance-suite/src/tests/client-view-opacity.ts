@@ -82,8 +82,16 @@ export const CLIENT_VIEW_CASES: readonly ConformanceCase[] = [
           );
         }
         if (sent.length === 0) {
-          const reason = `No captured authorization request carried the selected view ${JSON.stringify(view)}. Whether the application cannot select by view, refused this identifier or dropped it is not a decision about how it treats the identifier.`;
-          return index === 0 ? unverified(reason) : unverified(reason);
+          if (index === 0) {
+            return unverified(
+              `No captured authorization request carried the selected view ${JSON.stringify(view)}. Whether the application cannot select by view or refused this identifier is not a decision about how it treats the identifier.`
+            );
+          }
+          // The plain identifier already crossed the request path, so the application can select by view:
+          // sending no view, or refusing, for this identifier is a different treatment of it.
+          return fail(
+            `The application selected the plain view ${JSON.stringify(VIEW_IDENTIFIERS[0])} but sent no view in an authorization request for ${JSON.stringify(view)}. Core Section 5: implementations MUST treat unrecognized view URIs as opaque identifiers, not drop or refuse one because it looks like a URI.`
+          );
         }
         const redeemed = redeemedViews(client, issued);
         if (!(authorized.ok && redeemed.length > 0)) {
