@@ -2,13 +2,13 @@ import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
 const SCRIPT = fileURLToPath(new URL("../scripts/vana-target.sh", import.meta.url));
-const SCRATCH = path.join(homedir(), ".tmp");
+const SCRATCH = tmpdir();
 
 function scratch(prefix: string): string {
   mkdirSync(SCRATCH, { recursive: true });
@@ -19,7 +19,7 @@ function git(cwd: string, ...args: string[]): string {
   const r = spawnSync(
     "git",
     ["-c", "user.email=t@t.invalid", "-c", "user.name=t", "-c", "commit.gpgsign=false", ...args],
-    { cwd, encoding: "utf8" },
+    { cwd, encoding: "utf8" }
   );
   assert.equal(r.status, 0, r.stderr);
   return r.stdout.trim();
@@ -51,7 +51,7 @@ claim_state_dir && cmd_compose >/dev/null 2>&1 || exit 11
 touch "$RUN_DIR/LIVE-SENTINEL"
 printf '%s\\n' ${child.pid} > "$PID_FILE"
 process_identity ${child.pid} > "$PID_IDENTITY"`,
-      env,
+      env
     );
     assert.equal(made.status, 0, made.stderr);
     const compose = run(`bash "${SCRIPT}" compose`, env);

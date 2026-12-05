@@ -1,18 +1,18 @@
 import assert from "node:assert/strict";
-import { spawn, spawnSync } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
+import { tmpdir } from "node:os";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import { test } from "node:test";
+import { fileURLToPath } from "node:url";
 
 const WHITESPACE = /\s+/u;
 const ALIVE = /alive/u;
 const RECORDED = /recorded in (?<dir>\S+)/u;
 const SCRIPT = fileURLToPath(new URL("../scripts/vana-target.sh", import.meta.url));
-const SCRATCH = path.join(homedir(), ".tmp");
+const SCRATCH = tmpdir();
 
 function scratch(prefix: string): string {
   mkdirSync(SCRATCH, { recursive: true });
@@ -31,7 +31,12 @@ function run(verb: string, env: Record<string, string | undefined>) {
 function identityOf(pid: number): string {
   const boot = readFileSync("/proc/sys/kernel/random/boot_id", "utf8").trim();
   const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
-  return `${boot} ${stat.slice(stat.lastIndexOf(")") + 1).trim().split(WHITESPACE)[19]}`;
+  return `${boot} ${
+    stat
+      .slice(stat.lastIndexOf(")") + 1)
+      .trim()
+      .split(WHITESPACE)[19]
+  }`;
 }
 
 async function withSleeper<T>(fn: (pid: number, child: ChildProcess) => Promise<T> | T): Promise<T> {

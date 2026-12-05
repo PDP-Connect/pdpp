@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import type { Server } from "node:http";
 import { createServer } from "node:http";
-import { homedir } from "node:os";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -53,8 +53,7 @@ function runSeed(env: Record<string, string>): Promise<{ status: number | null; 
 test("seed sends the recorded owner token to the base URL target.env recorded, not to the current port's", async () => {
   const recorded = await listen();
   const other = await listen();
-  mkdirSync(path.join(homedir(), ".tmp"), { recursive: true });
-  const state = mkdtempSync(path.join(homedir(), ".tmp", "vsb-seed-"));
+  const state = mkdtempSync(path.join(tmpdir(), "vsb-seed-"));
   try {
     writeFileSync(
       path.join(state, "target.env"),

@@ -13,7 +13,7 @@ import {
   symlinkSync,
   writeFileSync,
 } from "node:fs";
-import { homedir } from "node:os";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -24,7 +24,7 @@ const OTHER_RUN = /another run|lock/iu;
 const NOT_OWNED = /not own/iu;
 const OWNER_TOKEN_LINE = /PDPP_VANA_OWNER_TOKEN=tok/u;
 const SYMLINK = /symlink/iu;
-const SCRATCH = path.join(homedir(), ".tmp");
+const SCRATCH = tmpdir();
 
 function scratch(prefix: string): string {
   mkdirSync(SCRATCH, { recursive: true });
@@ -55,7 +55,7 @@ eval "$(cat "$ENV_FILE")"
 printf '%s\\n' "$PDPP_VANA_BLOB_ID" "$PDPP_VANA_OUT_OF_GRANT_BLOB_ID"
 `,
       { PDPP_VANA_STATE_DIR: state, HOSTILE_BLOB: hostile },
-      state,
+      state
     );
     assert.equal(r.status, 0, r.stderr);
     assert.equal(existsSync(path.join(state, "PWNED")), false);
@@ -70,7 +70,7 @@ function git(cwd: string, ...args: string[]): string {
   const r = spawnSync(
     "git",
     ["-c", "user.email=t@t.invalid", "-c", "user.name=t", "-c", "commit.gpgsign=false", ...args],
-    { cwd, encoding: "utf8" },
+    { cwd, encoding: "utf8" }
   );
   assert.equal(r.status, 0, r.stderr);
   return r.stdout.trim();
@@ -113,7 +113,10 @@ test("a launch record with no head line is not reused, and none is written witho
     assert.equal(made.status, 0, made.stderr);
     const file = path.join(state, "server.launch");
     const lines = readFileSync(file, "utf8").split("\n");
-    for (const withoutHead of [lines.filter((l) => !l.startsWith("head=")), lines.map((l) => (l.startsWith("head=") ? "head=" : l))]) {
+    for (const withoutHead of [
+      lines.filter((l) => !l.startsWith("head=")),
+      lines.map((l) => (l.startsWith("head=") ? "head=" : l)),
+    ]) {
       writeFileSync(file, withoutHead.join("\n"));
       assert.notEqual(sourced("launch_manifest_matches", env).status, 0, withoutHead.join("|"));
     }
@@ -141,10 +144,10 @@ test("the reported version names the merged ref, its commit and that the tree is
     git(ps, "commit", "-q", "-m", "ref");
     const ref = git(ps, "rev-parse", "HEAD");
     const env = { PDPP_VANA_STATE_DIR: state, PDPP_VANA_PS: ps, PDPP_VANA_REF: ref };
-    const plain = sourced('cmd_compose >/dev/null 2>&1 || exit 11\ncompose_target_version', env);
+    const plain = sourced("cmd_compose >/dev/null 2>&1 || exit 11\ncompose_target_version", env);
     assert.equal(plain.status, 0, plain.stderr);
     assert.match(plain.stdout.trim(), new RegExp(`^personal-server-ts@${ref} [0-9a-f]+$`, "u"));
-    const merged = sourced('cmd_compose >/dev/null 2>&1 || exit 11\ncompose_target_version', {
+    const merged = sourced("cmd_compose >/dev/null 2>&1 || exit 11\ncompose_target_version", {
       ...env,
       PDPP_VANA_RS_REF: "fix",
     });
@@ -167,7 +170,7 @@ test("a relative state directory and checkout path are made absolute once, at st
     const r = sourced(
       `printf '%s\\n' "$STATE_DIR" "$PDPP_VANA_PS" "$RUN_DIR"\ncd /\nprintf '%s\\n' "$STATE_DIR"`,
       { PDPP_VANA_STATE_DIR: "rel/../rel/state", PDPP_VANA_PS: "ps" },
-      parent,
+      parent
     );
     assert.equal(r.status, 0, r.stderr);
     assert.deepEqual(r.stdout.split("\n").slice(0, 4), [
@@ -302,7 +305,7 @@ test("the server log, declarations and tree marker refuse a symlink instead of w
     const boot = sourced(
       'mkdir -p "$RUN_DIR"\nwrite_boot_file',
       { PDPP_VANA_STATE_DIR: state, PDPP_VANA_PS: "/nonexistent" },
-      state,
+      state
     );
     assert.notEqual(boot.status, 0);
     assert.deepEqual(readdirSync(outDir), []);
@@ -319,11 +322,10 @@ test("the server log, declarations and tree marker refuse a symlink instead of w
 
 /** Hold the state-directory lock in a separate process until `release` runs; resolves once it is held. */
 async function holdLock(state: string, after = "sleep 30") {
-  const child = spawn(
-    "bash",
-    ["-c", `source "${SCRIPT}"\nlock_state_dir\necho held\n${after}`],
-    { env: { ...process.env, PDPP_VANA_STATE_DIR: state }, stdio: ["ignore", "pipe", "inherit"] },
-  );
+  const child = spawn("bash", ["-c", `source "${SCRIPT}"\nlock_state_dir\necho held\n${after}`], {
+    env: { ...process.env, PDPP_VANA_STATE_DIR: state },
+    stdio: ["ignore", "pipe", "inherit"],
+  });
   await new Promise<void>((resolve, reject) => {
     child.stdout.once("data", () => resolve());
     child.once("exit", () => reject(new Error("lock holder exited before holding the lock")));
@@ -361,7 +363,11 @@ test("up and stop on a held state directory wait for the lock before touching an
     const holder = await holdLock(state);
     const env = { PDPP_VANA_STATE_DIR: state, PDPP_VANA_PS: ps, PDPP_VANA_LOCK_WAIT_SECONDS: "1" };
     for (const verb of ["up", "stop"]) {
-      const r = spawnSync("bash", [SCRIPT, verb], { env: { ...process.env, ...env }, encoding: "utf8", timeout: 20_000 });
+      const r = spawnSync("bash", [SCRIPT, verb], {
+        env: { ...process.env, ...env },
+        encoding: "utf8",
+        timeout: 20_000,
+      });
       assert.notEqual(r.status, 0, verb);
       assert.match(r.stderr, OTHER_RUN, verb);
     }
@@ -379,7 +385,7 @@ test("the detached server does not inherit the lock, so a later stop is not bloc
     const child = spawn(
       "bash",
       ["-c", `source "${SCRIPT}"\nlock_state_dir\nspawn_detached /dev/null sleep 20\necho $!`],
-      { env: { ...process.env, PDPP_VANA_STATE_DIR: state }, stdio: ["ignore", "pipe", "inherit"] },
+      { env: { ...process.env, PDPP_VANA_STATE_DIR: state }, stdio: ["ignore", "pipe", "inherit"] }
     );
     let out = "";
     child.stdout.on("data", (d: Buffer) => {
@@ -403,12 +409,12 @@ test("a run on another port hands the suite its base URL instead of the committe
     const r = sourced(
       'write_target_env tok ver\neval "$(cat "$ENV_FILE")"\nprintf "%s" "$PDPP_VANA_BASE_URL"',
       { PDPP_VANA_STATE_DIR: state, PDPP_VANA_PORT: "8431" },
-      state,
+      state
     );
     assert.equal(r.status, 0, r.stderr);
     assert.equal(r.stdout, "http://127.0.0.1:8431");
     const config = JSON.parse(
-      readFileSync(fileURLToPath(new URL("../targets/vana-personal-server.json", import.meta.url)), "utf8"),
+      readFileSync(fileURLToPath(new URL("../targets/vana-personal-server.json", import.meta.url)), "utf8")
     ) as { baseUrl: string };
     assert.equal(config.baseUrl, ["$", "{PDPP_VANA_BASE_URL}"].join(""));
   } finally {

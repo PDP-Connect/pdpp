@@ -7,13 +7,13 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
 const SCRIPT = fileURLToPath(new URL("../scripts/vana-target.sh", import.meta.url));
-const SCRATCH = path.join(homedir(), ".tmp");
+const SCRATCH = tmpdir();
 const CURL_WORD = /(?:^|[\s$(|&;])curl\s/u;
 const MAX_TIME = /--max-time\s+\d+/u;
 const CONNECT_TIMEOUT = /--connect-timeout\s+\d+/u;

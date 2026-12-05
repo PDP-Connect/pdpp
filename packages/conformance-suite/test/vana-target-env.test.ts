@@ -1,13 +1,13 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
-import { homedir } from "node:os";
+import { tmpdir } from "node:os";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import { test } from "node:test";
+import { fileURLToPath } from "node:url";
 
 const SCRIPT = fileURLToPath(new URL("../scripts/vana-target.sh", import.meta.url));
-const SCRATCH = path.join(homedir(), ".tmp");
+const SCRATCH = tmpdir();
 const COMMAND_NOT_FOUND = /command not found/u;
 const ADMISSION_COMMENT = /`urn:conformance:source:admission`/u;
 
@@ -36,12 +36,16 @@ test("target.env round-trips hostile values through eval", () => {
     });
     assert.equal(r.status, 0, r.stderr);
     assert.equal(existsSync(path.join(state, "PWNED")), false);
-    assert.deepEqual(r.stdout.split("\n").slice(0, 4), [token, version, op, path.join(state, "declarations/spotify.json")]);
+    assert.deepEqual(r.stdout.split("\n").slice(0, 4), [
+      token,
+      version,
+      op,
+      path.join(state, "declarations/spotify.json"),
+    ]);
   } finally {
     rmSync(state, { force: true, recursive: true });
   }
 });
-
 
 test("the generated boot file keeps its comments and runs no command from them", () => {
   const state = scratch("vsh boot ");

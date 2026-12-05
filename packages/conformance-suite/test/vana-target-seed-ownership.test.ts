@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -13,8 +13,8 @@ const SCRIPT = fileURLToPath(new URL("../scripts/vana-target.sh", import.meta.ur
 const NOT_OWNED = /does not own|not owned/u;
 
 test("standalone seed refuses a state directory that this run does not own", () => {
-  const state = mkdtempSync(path.join(homedir(), ".tmp", "vsh-seed-unowned-"));
-  const checkout = mkdtempSync(path.join(homedir(), ".tmp", "vsh-seed-ps-"));
+  const state = mkdtempSync(path.join(tmpdir(), "vsh-seed-unowned-"));
+  const checkout = mkdtempSync(path.join(tmpdir(), "vsh-seed-ps-"));
   try {
     mkdirSync(path.join(checkout, "packages/server"), { recursive: true });
     writeFileSync(path.join(state, "target.env"), "export PDPP_VANA_BASE_URL=http://127.0.0.1:8421\n");

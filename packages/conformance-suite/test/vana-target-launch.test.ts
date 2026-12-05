@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -18,7 +18,7 @@ const PORT_ENV_NAME = /PDPP_VANA_PORT/u;
 const UNEXPECTED_READY = /unexpectedly-ready/u;
 const CORRECTLY_NOT_READY = /correctly-not-ready/u;
 const SCRIPT = fileURLToPath(new URL("../scripts/vana-target.sh", import.meta.url));
-const SCRATCH = path.join(homedir(), ".tmp");
+const SCRATCH = tmpdir();
 
 function scratch(prefix: string): string {
   mkdirSync(SCRATCH, { recursive: true });

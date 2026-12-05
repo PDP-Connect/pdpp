@@ -1,13 +1,13 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
+import { tmpdir } from "node:os";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import { test } from "node:test";
+import { fileURLToPath } from "node:url";
 
 const SCRIPT = fileURLToPath(new URL("../scripts/vana-target.sh", import.meta.url));
-const SCRATCH = path.join(homedir(), ".tmp");
+const SCRATCH = tmpdir();
 
 function scratch(prefix: string): string {
   mkdirSync(SCRATCH, { recursive: true });
@@ -56,11 +56,10 @@ test("stop deletes server.log from a supplied non-empty dir it does not own", ()
     assert.equal(stop.status, 0, stop.stderr);
     assert.deepEqual(
       { log: existsSync(path.join(state, "server.log")), keep: existsSync(path.join(state, "keep")) },
-      { log: false, keep: true },
+      { log: false, keep: true }
     );
   } finally {
     rmSync(state, { force: true, recursive: true });
     rmSync(repo, { force: true, recursive: true });
   }
 });
-

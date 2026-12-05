@@ -141,7 +141,7 @@ describe("process identity: a recycled PID is never signalled", () => {
     const result = sh(`
       mkdir -p "$PDPP_REF_STATE_DIR"
       cp "$(readlink -f "$(command -v python3)")" "$PDPP_REF_STATE_DIR/we ird) (name"
-      "$PDPP_REF_STATE_DIR/we ird) (name" -c 'import time; time.sleep(30)' & pid=$!
+      PYTHONHOME="$(python3 -c 'import sys; print(sys.base_prefix)')" "$PDPP_REF_STATE_DIR/we ird) (name" -c 'import time; time.sleep(30)' & pid=$!
       sleep 0.2
       echo "start=$(proc_start_time "$pid")"
       kill -KILL "$pid"; wait "$pid" 2>/dev/null || true
