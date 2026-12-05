@@ -34,6 +34,9 @@ type Defect =
   | "fresh-tokens"
   | "sync-token-key"
   | "sync-token-key-noisy"
+  | "sync-token-key-bare"
+  | "cursor-key-empty"
+  | "cursor-opaque-empty"
   | "sync-token-time"
   | "sync-token-epoch"
   | "cursor-key"
@@ -129,7 +132,9 @@ function simulate(defect: Defect, semantics: FixtureSemantics) {
         return bytes.toString("base64url");
       })(),
     };
-    const token = forms[defect === "sync-token-key-noisy" ? "sync-token-key" : defect] ?? opaque();
+    const token =
+      forms[defect === "sync-token-key-noisy" || defect === "sync-token-key-bare" ? "sync-token-key" : defect] ??
+      opaque();
     snapshots.set(token, new Map(horizon));
     return token;
   };
@@ -139,7 +144,8 @@ function simulate(defect: Defect, semantics: FixtureSemantics) {
       "cursor-key": Buffer.from(JSON.stringify({ last: served?.data.id, n: counter })).toString("base64url"),
       "cursor-value": Buffer.from(`${text(served?.data.label)}:${counter}`).toString("hex"),
     };
-    const token = forms[defect === "cursor-key-refused" ? "cursor-key" : defect] ?? opaque();
+    const token =
+      forms[defect === "cursor-key-refused" || defect === "cursor-key-empty" ? "cursor-key" : defect] ?? opaque();
     continuations.set(token, state);
     return token;
   };
@@ -208,6 +214,19 @@ function simulate(defect: Defect, semantics: FixtureSemantics) {
     }
     const more = state.offset + limit < state.items.length;
     const last = page.at(-1)?.row;
+    if (defect === "sync-token-key-bare" && state.sync && state.items.length > 0) {
+      // A reply that carries only its token: no records and no has_more.
+      return reply(200, { object: "list", ...(!more && { next_changes_since: syncToken(state.horizon) }) });
+    }
+    if ((defect === "cursor-key-empty" || defect === "cursor-opaque-empty") && more) {
+      // A reply that carries a cursor and says more follow, but serves no record.
+      return reply(200, {
+        object: "list",
+        data: [],
+        has_more: more,
+        next_cursor: cursorToken({ ...state, offset: state.offset + limit }, last),
+      });
+    }
     return reply(200, {
       object: "list",
       data,
@@ -425,6 +444,21 @@ describe("record continuation cases", () => {
     // The first page cursor reveals a seeded key, but the second page is refused.
     const result = await runCaseWith(PAGE_CURSORS, "cursor-key-refused", "mutable_state");
     assert.equal(result.outcome, "fail", result.detail ?? result.outcome);
+  });
+
+  it("reports a readable sync token even when the reply carries no records and no has_more", async () => {
+    const result = await runCaseWith(SYNC_TOKENS, "sync-token-key-bare", "mutable_state");
+    assert.equal(result.outcome, "fail", result.detail ?? result.outcome);
+  });
+
+  it("reports a readable page cursor even when the pages serve no records", async () => {
+    const result = await runCaseWith(PAGE_CURSORS, "cursor-key-empty", "mutable_state");
+    assert.equal(result.outcome, "fail", result.detail ?? result.outcome);
+  });
+
+  it("does not pass an opaque cursor that was never shown to continue over records", async () => {
+    const result = await runCaseWith(PAGE_CURSORS, "cursor-opaque-empty", "mutable_state");
+    assert.equal(result.outcome, "not-verified", result.detail ?? result.outcome);
   });
 
   it("holds the equality relation across a hidden-only change", async () => {
