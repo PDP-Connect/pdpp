@@ -2547,6 +2547,8 @@ it("separate stream grants distinguish stream denial, an empty view, a missing t
     "excluded-in-list",
     "excluded-in-detail",
     "denied-instead-of-empty",
+    "list-leak-to-referring",
+    "list-leak-to-target",
   ]) {
     // biome-ignore lint/performance/noAwaitInLoops: close each disposable server before installing the next fault.
     const result = await runWireFixture(
@@ -2558,6 +2560,28 @@ it("separate stream grants distinguish stream denial, an empty view, a missing t
           instance_id: instance,
           data: defect === "raw-target" ? { ...targetData, private: true } : targetData,
         };
+        // Detail lookups stay correctly refused; only the list of the other stream leaks.
+        if (
+          defect === "list-leak-to-referring" &&
+          isTarget &&
+          token === "Bearer referring" &&
+          url.pathname.endsWith("/records")
+        ) {
+          return { object: "list", data: [row], has_more: false };
+        }
+        if (
+          defect === "list-leak-to-target" &&
+          !isTarget &&
+          token === "Bearer target" &&
+          url.pathname.endsWith("/records")
+        ) {
+          const link = { source_id: sourceId, stream: targetStream, redacted: true };
+          return {
+            object: "list",
+            data: [{ id: fixture.referring.id, instance_id: instance, data: { link } }],
+            has_more: false,
+          };
+        }
         if (isTarget && token === "Bearer target" && defect === "refuse-all-bounded") {
           return reply(404, { error: { code: "not_found", type: "not_found_error" } });
         }
