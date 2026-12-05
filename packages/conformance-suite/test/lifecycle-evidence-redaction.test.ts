@@ -42,7 +42,7 @@ test("rejects an opaque token in a URL query or fragment, whatever the parameter
 
 test("rejects a credential key whatever punctuation separates its words", () => {
   for (const key of ["access.token", "access token", "refresh.token", "client secret"]) {
-    assert.equal(findCredentialMaterial({ nested: { [key]: 12345 } }), `trace.nested.${key}`, key);
+    assert.equal(findCredentialMaterial({ nested: { [key]: 7 } }), `trace.nested.${key}`, key);
     assert.equal(findCredentialMaterial({ nested: { [key]: { inner: 1 } } }), `trace.nested.${key}`, key);
   }
   for (const url of [
