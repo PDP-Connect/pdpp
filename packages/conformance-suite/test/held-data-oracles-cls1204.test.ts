@@ -113,6 +113,19 @@ const deployment = (capabilities: NonNullable<HeldDataDeployment["capabilities"]
 
 const REVIEW = { supported: false, source: "client architecture review" } as const;
 
+for (const source of ["https://example.test/docs/no-backup", "client_metadata:no-backup", "client design document"]) {
+  it(`a declaration of absence whose source is ${JSON.stringify(source)} is Not applicable`, () => {
+    const named = { supported: false, source } as const;
+    const verdict = absentCapability(
+      deployment({ processor: named, backup: named }),
+      "processor",
+      ["backup"],
+      DOWNSTREAM_HOLDERS
+    );
+    assert.equal(verdict?.outcome, "not-applicable", JSON.stringify(verdict));
+  });
+}
+
 it("a declaration of absence with a documented source is Not applicable", () => {
   const verdict = absentCapability(
     deployment({ processor: REVIEW, backup: REVIEW }),
@@ -123,7 +136,7 @@ it("a declaration of absence with a documented source is Not applicable", () => 
   assert.equal(verdict?.outcome, "not-applicable");
 });
 
-for (const source of ["x", "n/a", "none", "  ", "todo"]) {
+for (const source of ["x", "n/a", "none", "  ", "todo", "trust me please", "it is fine", "because I said so"]) {
   it(`a declaration of absence whose source is ${JSON.stringify(source)} is not Not applicable`, () => {
     const bare = { supported: false, source } as const;
     for (const capabilities of [

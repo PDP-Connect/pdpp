@@ -27,13 +27,19 @@ export const DISCLOSURE_SURFACE = {
 const ABSOLUTE_URL = /^https?:\/\/[^\s/]+\S*$/u;
 const WORD = /[\p{L}\p{N}]+/gu;
 
-/** A source a reader can follow: an absolute http(s) URL, or a phrase of at least two words. */
+/** A reference a reader can follow without the client's help: `scheme:reference`, such as `client_metadata:backup` or `urn:...`. */
+const REFERENCE = /^[a-z][a-z0-9_+.-]*:\S+$/iu;
+/** The record a prose source must name: a phrase that names no document, such as "trust me please", cannot be looked up. */
+const ARTIFACT =
+  /\b(?:review|inventory|documentation|docs?|document|manifest|metadata|registration|policy|policies|architecture|specification|spec|attestation|audit|assessment|diagram|statement|record|register|report|contract|agreement)\b/iu;
+
+/** A source a reader can follow: an absolute http(s) URL, a `scheme:reference`, or a phrase of at least two words that names a document. */
 export function resolvableSource(source: string): boolean {
   const text = source.trim();
-  if (ABSOLUTE_URL.test(text)) {
+  if (ABSOLUTE_URL.test(text) || REFERENCE.test(text)) {
     return true;
   }
-  return text.length >= 8 && (text.match(WORD) ?? []).length >= 2;
+  return text.length >= 8 && (text.match(WORD) ?? []).length >= 2 && ARTIFACT.test(text);
 }
 
 const declaredAbsent = (claim: Claim): claim is { readonly supported: false; readonly source: string } =>
