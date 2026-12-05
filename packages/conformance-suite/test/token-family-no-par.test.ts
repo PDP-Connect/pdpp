@@ -7,7 +7,8 @@ import { startClientFixture } from "../src/harness/client-adapter.ts";
 import type { TokenLifecycleFault } from "../src/harness/families/tokens.ts";
 import { TOKEN_LIFECYCLE_FAULTS } from "../src/harness/families/tokens.ts";
 import type { FamilyCase } from "../src/harness/runner.ts";
-import { runFamilyCase } from "../src/harness/runner.ts";
+import { runFamilyAssertions, runFamilyCase } from "../src/harness/runner.ts";
+import type { RequirementRecord } from "../src/requirements/catalog.ts";
 import { TOKEN_LIFECYCLE_CASES } from "../src/tests/token-family.ts";
 
 // Core Section 10 makes PAR a SHOULD. The token journey must reach the same MUSTs through the
@@ -26,7 +27,10 @@ async function run(testCase: FamilyCase<"tokens">, fault?: TokenLifecycleFault) 
     peer.tokenLifecycle.fault(fault);
     const metadata = (await (await fetch(peer.tokenLifecycle.metadataUrl)).json()) as Record<string, unknown>;
     assert.equal("pushed_authorization_request_endpoint" in metadata, false);
-    return await runFamilyCase(testCase, { families: { tokens: peer.tokenLifecycle } });
+    const adapter = { families: { tokens: peer.tokenLifecycle } };
+    return testCase.verdict === "per-record"
+      ? await runFamilyAssertions(testCase, adapter)
+      : [await runFamilyCase(testCase, adapter)];
   } finally {
     await peer.close();
   }
@@ -34,7 +38,7 @@ async function run(testCase: FamilyCase<"tokens">, fault?: TokenLifecycleFault) 
 
 test("each token and lifecycle case passes on the clean stand-in without PAR", async () => {
   const results = await Promise.all(TOKEN_LIFECYCLE_CASES.map((testCase) => run(testCase)));
-  for (const result of results) {
+  for (const result of results.flat()) {
     assert.equal(result.outcome, "pass", JSON.stringify(result));
   }
 });
@@ -42,11 +46,23 @@ test("each token and lifecycle case passes on the clean stand-in without PAR", a
 for (const fault of TOKEN_LIFECYCLE_FAULTS) {
   test(`without PAR the ${fault} fault fails only its own token or lifecycle cases`, async () => {
     const results = await Promise.all(TOKEN_LIFECYCLE_CASES.map((testCase) => run(testCase, fault)));
-    for (const [index, result] of results.entries()) {
+    for (const [index, resultSet] of results.entries()) {
       const testCase = TOKEN_LIFECYCLE_CASES[index];
       assert.ok(testCase);
       const cites = testCase.requirements.some(({ id }) => id === fault);
-      assert.equal(result.outcome, cites ? "fail" : "pass", `${testCase.caseId}: ${JSON.stringify(result)}`);
+      for (const [assertionIndex, result] of resultSet.entries()) {
+        const record: RequirementRecord | undefined = testCase.requirements[assertionIndex];
+        // The AS-44i fault also changes the retained instruction covered by 7.23-35.
+        const appliesToRecord: boolean =
+          testCase.verdict === "per-record"
+            ? record?.id === fault || (fault === "AS-44i" && record?.id === "7.23-35")
+            : cites;
+        assert.equal(
+          result.outcome,
+          appliesToRecord ? "fail" : "pass",
+          `${testCase.caseId}: ${JSON.stringify(result)}`
+        );
+      }
     }
   });
 }

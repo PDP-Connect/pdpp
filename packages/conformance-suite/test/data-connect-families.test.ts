@@ -31,7 +31,7 @@ function reply(body: unknown, status = 200): Response {
 }
 
 function fakeProduct(options: { refuse?: string } = {}) {
-  const control = { refuse: options.refuse };
+  const control = { refuse: options.refuse, introspectionStatus: 200, introspectionBody: { active: true } as unknown };
   const calls: Call[] = [];
   let drafts = 0;
   let clients = 0;
@@ -43,6 +43,9 @@ function fakeProduct(options: { refuse?: string } = {}) {
     const path = new URL(url).pathname;
     if (control.refuse && path === control.refuse) {
       return reply({ error: "no" }, 403);
+    }
+    if (path === "/introspect") {
+      return reply(control.introspectionBody, control.introspectionStatus);
     }
     if (path === "/oauth/register") {
       clients += 1;
@@ -107,6 +110,22 @@ test("the families supply authorization, tokens and resources, and name no heldD
       ["authorization", "resources", "tokens"]
     );
     assert.equal(families.tokens?.client.authentication, "public");
+  } finally {
+    await supply.stop();
+  }
+});
+
+test("the token family retains the HTTP status with the introspection body", async () => {
+  const product = fakeProduct();
+  product.control.introspectionStatus = 401;
+  product.control.introspectionBody = { active: false };
+  const supply = new DataConnectFamilies(config(product.send));
+  const families = await supply.start();
+  try {
+    assert.deepEqual(await families.tokens?.introspect("fake-token"), {
+      status: 401,
+      body: { active: false },
+    });
   } finally {
     await supply.stop();
   }
