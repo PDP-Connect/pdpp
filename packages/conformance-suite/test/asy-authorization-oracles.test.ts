@@ -274,3 +274,59 @@ for (const [name, observed, controlReceived] of [
     assert.equal(result.outcome, "fail", result.detail ?? "");
   });
 }
+
+// Finding 6 did not reproduce as a lost failure. A captured successful token body whose authorization_details is
+// missing, not an array, empty or null already fails 7.3-1 in the count case. The delivery case cites 7.3-2
+// ("each element ... the complete grant"), which holds vacuously with no element, so it has nothing to compare
+// and stays Not verified; failing it too would charge 7.3-2 for a defect 7.3-1 owns.
+const WILDCARD_STREAM = { name: "notes", fields: ["id", "title", "note"] };
+const dataAccessEntry = {
+  type: "https://pdpp.dev/data-access",
+  grant: { grant_id: "fixture-grant", streams: [WILDCARD_STREAM] },
+};
+
+async function wildcardOutcomes(tokenResponseBody: unknown) {
+  const adapter: TargetAdapter = new ReferenceTargetAdapter();
+  adapter.reviewedStreams = () => Promise.resolve([WILDCARD_STREAM]);
+  adapter.stageApproval = () =>
+    Promise.resolve({
+      handle: "fixture-review",
+      approve: () =>
+        Promise.resolve({
+          accessToken: "fixture-token",
+          grantId: "fixture-grant",
+          streams: [WILDCARD_STREAM],
+          rawGrant: dataAccessEntry.grant,
+          tokenResponseBody,
+        }),
+    });
+  const context = makeContext(adapter, [
+    {
+      ...WILDCARD_STREAM,
+      primaryKey: ["id"],
+      recordCount: 0,
+      semantics: "mutable_state",
+      expectedUnnarrowedWildcardFields: WILDCARD_STREAM.fields,
+    },
+  ]);
+  const outcome = async (caseId: string) => {
+    const found = ALL_CASES.find((candidate) => candidate.caseId === caseId);
+    assert.ok(found, caseId);
+    return (await runCase(found, context)).outcome;
+  };
+  return {
+    count: await outcome("AS-32/wildcard-token-response-carries-one-result"),
+    delivery: await outcome("AS-32/wildcard-token-grant-preserves-approved-fields"),
+  };
+}
+
+for (const [name, body] of [
+  ["missing", {}],
+  ["not an array", { authorization_details: dataAccessEntry }],
+  ["empty", { authorization_details: [] }],
+  ["null", { authorization_details: null }],
+] as const) {
+  it(`wildcard token delivery: authorization_details that is ${name} fails 7.3-1 and is not lost`, async () => {
+    assert.deepEqual(await wildcardOutcomes(body), { count: "fail", delivery: "not-verified" });
+  });
+}
