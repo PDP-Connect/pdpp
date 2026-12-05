@@ -27,7 +27,7 @@ test("dependency-history failure is decided before the fresh control", () => {
 test("blob bytes are judged only after a decoded list and a decided blob reply", () => {
   const code = source("../src/tests/resource-family-access.ts");
   const gate = code.indexOf("const blob = listDecoded && blobUrl");
-  const classify = code.indexOf("seen.expectResponse(", gate);
+  const classify = code.indexOf("seen.expectResponse(\n      blob,", gate);
   assert.ok(gate >= 0 && classify > gate);
   assert.match(code.slice(classify, classify + 700), BLOB_DECISION);
 });
