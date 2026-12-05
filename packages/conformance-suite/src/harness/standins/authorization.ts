@@ -457,7 +457,8 @@ export function createAuthorizationStandIn(
     codes.delete(code);
     const server = existing ?? createFixtureGrants(clock, clientCredentials({ clientId }));
     grants.set(clientId, server);
-    return json(200, server.issue({ ...pending.grant, issued_at: new Date(now).toISOString() }));
+    const issued = server.issue({ ...pending.grant, issued_at: new Date(now).toISOString() });
+    return issued ? json(200, issued) : json(400, { error: "invalid_grant" });
   }
 
   // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: Each binding refusal precedes creation of the owner transaction.
