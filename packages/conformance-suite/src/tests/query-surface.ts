@@ -1395,6 +1395,9 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
         token: got.grant.accessToken,
         query: { limit: "1" },
       });
+      if (list.status !== 200) {
+        return fail(`Reading a granted stream at limit 1 returned ${list.status}.`, [list.evidence]);
+      }
       const [record] = asList(list.json)?.data ?? [];
       if (!record?.id) {
         return unverified("The seeded stream returned no record to fetch by id.");
