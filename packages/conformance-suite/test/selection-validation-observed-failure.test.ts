@@ -1,0 +1,96 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+/** biome-ignore-all lint/suspicious/useAwait: The scripted adapter implements async adapter contracts. */
+
+// A selection control counts as accepted only on a 2xx decision without an error code, and each refusal
+// is attributed to the one defect the case names.
+
+import assert from "node:assert/strict";
+import { it } from "node:test";
+import type { SelectionOutcome, SelectionRequest, SeededStream, TargetAdapter } from "../src/harness/adapter.ts";
+import { makeContext, runCase } from "../src/harness/runner.ts";
+import { ReferenceTargetAdapter } from "../src/targets/reference-adapter.ts";
+import { SELECTION_VALIDATION_CASES } from "../src/tests/selection-validation.ts";
+
+const INVALID: SelectionOutcome = { status: 400, errorCode: "invalid_authorization_details" };
+const ACCEPTED: SelectionOutcome = { status: 200 };
+const REDIRECT_WITH_ERROR: SelectionOutcome = { status: 302, errorCode: "invalid_authorization_details" };
+
+const base = { fields: ["id", "title"], primaryKey: ["id"], recordCount: 1, semantics: "append_only" } as const;
+const plain: SeededStream = { ...base, name: "plain" };
+const capable: SeededStream = {
+  ...base,
+  name: "capable",
+  consentTimeField: "title",
+  consentTimeFieldFormat: "date-time",
+};
+const incapable: SeededStream = { ...base, name: "incapable" };
+
+function scripted(respond: (request: SelectionRequest, index: number) => SelectionOutcome) {
+  const requests: SelectionRequest[] = [];
+  const adapter: TargetAdapter = new ReferenceTargetAdapter();
+  Object.assign(adapter, { selectionCapabilitiesArePublic: true, selectionPresetForControl: "preset" });
+  adapter.submitSelection = async (request) => {
+    requests.push(request);
+    return respond(request, requests.length - 1);
+  };
+  return { adapter, requests };
+}
+
+async function run(caseId: string, streams: readonly SeededStream[], adapter: TargetAdapter) {
+  const testCase = SELECTION_VALIDATION_CASES.find((candidate) => candidate.caseId === caseId);
+  assert.ok(testCase, caseId);
+  return runCase(testCase, makeContext(adapter, streams));
+}
+
+it("a positive control that answers 302 with an error code is not an accepted selection", async () => {
+  const { adapter } = scripted((_request, index) => (index === 0 ? REDIRECT_WITH_ERROR : INVALID));
+  const result = await run("AS-2/undeclared-stream-refused", [plain], adapter);
+  assert.equal(result.outcome, "not-verified", result.detail ?? "");
+});
+
+it("a positive control that answers 200 with an error code is not an accepted selection", async () => {
+  const { adapter } = scripted((_request, index) =>
+    index === 0 ? { status: 200, errorCode: "server_error" } : INVALID
+  );
+  const result = await run("AS-2/undeclared-stream-refused", [plain], adapter);
+  assert.equal(result.outcome, "not-verified", result.detail ?? "");
+});
+
+it("a declared-field control with status 0 is not accepted", async () => {
+  const { adapter } = scripted(() => ({ status: 0 }));
+  const result = await run("AS-2/declared-field-accepted", [plain], adapter);
+  assert.notEqual(result.outcome, "pass", result.detail ?? "");
+});
+
+it("a declared-field control refused by redirect with an error code fails", async () => {
+  const { adapter } = scripted(() => REDIRECT_WITH_ERROR);
+  const result = await run("AS-2/declared-field-accepted", [plain], adapter);
+  assert.equal(result.outcome, "fail", result.detail ?? "");
+});
+
+it("an unregistered-purpose request answered 302 with an error code is not read as accepted", async () => {
+  const { adapter } = scripted((_request, index) => [ACCEPTED, REDIRECT_WITH_ERROR, INVALID][index] ?? ACCEPTED);
+  const result = await run("AS-6/unregistered-purpose-not-rejected", [plain], adapter);
+  assert.equal(result.outcome, "not-verified", result.detail ?? "");
+});
+
+it("a time_range control with status 0 is not accepted", async () => {
+  const { adapter } = scripted((request) =>
+    request.timeRange && request.streams?.[0]?.name === "capable" ? { status: 0 } : INVALID
+  );
+  const result = await run("AS-2/time-range-without-consent-time-field-refused", [capable, incapable], adapter);
+  assert.equal(result.outcome, "not-verified", result.detail ?? "");
+});
+
+it("a cursor-only ordinary control that redirects is not accepted", async () => {
+  const cursorOnly: SeededStream = { ...base, name: "cursor", cursorField: "title" };
+  const { adapter } = scripted((_request, index) => [{ status: 302 }, ACCEPTED, INVALID][index] ?? INVALID);
+  const result = await run(
+    "AS-2/time-range-refused-where-only-a-cursor-field-is-declared",
+    [cursorOnly, capable],
+    adapter
+  );
+  assert.equal(result.outcome, "not-verified", result.detail ?? "");
+});
