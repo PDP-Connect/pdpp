@@ -1112,3 +1112,72 @@ it("discriminates consent defects on one observed surface at a time", async () =
     assert.ok(result.detail?.includes(diagnostic), `${defect}: ${result.detail ?? ""}`);
   }
 });
+
+// ---- Observed forbidden issuance wins over an earlier or lesser "not verified".
+
+const resolutionCase = (suffix: string) => {
+  const found = SELECTION_RESOLUTION_CASES.find(({ caseId }) => caseId.endsWith(`/${suffix}`));
+  assert.ok(found, suffix);
+  return found;
+};
+
+async function runWith(testCase: (typeof SELECTION_RESOLUTION_CASES)[number], wrapped: SelectionFixture) {
+  const adapter: TargetAdapter = new ReferenceTargetAdapter();
+  adapter.selectionFixture = async () => wrapped;
+  return (await runCase(testCase, makeContext(adapter, []))).outcome;
+}
+
+const forbiddenIssuance = (status: number) => ({
+  outcome: {
+    status,
+    body: { authorization_details: [{ type: DATA_ACCESS, grant: grant([row]) }], access_token: "issued-too-early" },
+  } as SelectionOutcome,
+});
+
+/** The normal fixture, except that each noncanonical compound resource selection is answered by `answers` in order. */
+function compoundWith(
+  answers: readonly ReturnType<typeof forbiddenIssuance>[] | readonly { outcome: SelectionOutcome }[]
+) {
+  const normal = fixture();
+  let index = 0;
+  return {
+    ...normal,
+    submit: async (details: readonly unknown[], options?: Parameters<Submit>[1]) => {
+      const resources = ((details[0] as Json).streams as Json[])[0]?.resources as string[] | undefined;
+      const canonical = JSON.stringify(DECLARATION.compound.components);
+      if (resources?.length === 1 && resources[0] !== canonical && resources[0] !== PERCENT_LITERAL_RESOURCE) {
+        index += 1;
+        return answers[index - 1] ?? { outcome: INVALID };
+      }
+      return normal.submit(details, options);
+    },
+  } as SelectionFixture;
+}
+
+it("AS-11 noncanonical resource: a 5xx that carries an issued grant or token is a failure, not an unread decision", async () => {
+  const testCase = resolutionCase("reject-noncanonical-compound-resource-id");
+  assert.equal(await runWith(testCase, compoundWith([forbiddenIssuance(503)])), "fail");
+  assert.equal(await runWith(testCase, compoundWith([{ outcome: { status: 503 } }])), "not-verified");
+});
+
+it("AS-11 noncanonical resource: a later spelling that issues a grant still fails after an earlier 5xx", async () => {
+  const testCase = resolutionCase("reject-noncanonical-compound-resource-id");
+  assert.equal(await runWith(testCase, compoundWith([{ outcome: { status: 503 } }, forbiddenIssuance(200)])), "fail");
+  assert.equal(
+    await runWith(testCase, compoundWith([{ outcome: { status: 503 } }, { outcome: INVALID }])),
+    "not-verified"
+  );
+});
+
+it("a local-policy refusal that carries a grant or token is a failure, not an unexercised owner review", async () => {
+  const testCase = resolutionCase("resource-percent-escape-stays-literal");
+  const localPolicy = (body?: unknown) => ({
+    ...fixture(),
+    submit: async () => ({
+      outcome: { status: 400, refusalReason: "local-policy", ...(body ? { body } : {}) } as SelectionOutcome,
+    }),
+  });
+  assert.equal(await runWith(testCase, localPolicy()), "not-verified");
+  assert.equal(await runWith(testCase, localPolicy({ access_token: "issued-too-early" })), "fail");
+  assert.equal(await runWith(testCase, localPolicy({ authorization_details: [] })), "fail");
+});

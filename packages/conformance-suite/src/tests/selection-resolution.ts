@@ -80,15 +80,17 @@ export async function select(
   if (!staged) {
     return { verdict: unverified("No target observation for the staged selection.") } as const;
   }
+  // Authority an observed response already carries is judged first: a refusal that issued a grant or token is a
+  // violation, however the owner review was or was not reached.
+  const body = object(staged.outcome.body);
+  if (body?.authorization_details !== undefined || body?.access_token !== undefined) {
+    return { verdict: fail("The staged client result exposed a grant or token before owner choices.") } as const;
+  }
   if (!staged.choose && staged.outcome.refusalReason === "local-policy") {
     return { verdict: unverified("Local authorization policy prevented the requested owner review.") } as const;
   }
   if (!(staged.choose && accepted(staged.outcome))) {
     return { verdict: fail("An independently valid selection did not reach owner review.") } as const;
-  }
-  const body = object(staged.outcome.body);
-  if (body?.authorization_details !== undefined || body?.access_token !== undefined) {
-    return { verdict: fail("The staged client result exposed a grant or token before owner choices.") } as const;
   }
   const { streamChoices } = staged;
   const result = await staged.choose(choice);
@@ -462,23 +464,24 @@ export const SELECTION_RESOLUTION_CASES = [
       ) {
         return fail("The canonical compound resource control did not issue the exact resource grant.");
       }
+      let undecided = false;
       for (const id of [JSON.stringify(components, null, 1), JSON.stringify([components[0], 2])]) {
         // biome-ignore lint/performance/noAwaitInLoops: Each malformed resource selection has a fresh transaction.
         const tested = await fixture.submit([detail([{ ...stream, resources: [id] }])]);
-        if (tested === null || tested.outcome.status >= 500) {
-          return unverified("The AS did not expose a validity decision for the noncanonical resource selection.");
+        const body = object(tested?.outcome.body);
+        const issued = body?.authorization_details !== undefined || body?.access_token !== undefined;
+        // A grant or token in any response is a violation; only a response that issued nothing can be undecided.
+        if (tested === null || (tested.outcome.status >= 500 && !issued)) {
+          undecided = true;
+          continue;
         }
-        const body = object(tested.outcome.body);
-        if (
-          tested.choose ||
-          !denied(tested.outcome, "invalid_authorization_details") ||
-          body?.authorization_details !== undefined ||
-          body?.access_token !== undefined
-        ) {
+        if (tested.choose || !denied(tested.outcome, "invalid_authorization_details") || issued) {
           return fail("The AS did not refuse a noncanonical compound resource selection without issuing a grant.");
         }
       }
-      return pass();
+      return undecided
+        ? unverified("The AS did not expose a validity decision for the noncanonical resource selection.")
+        : pass();
     }
   ),
   selectionCase(

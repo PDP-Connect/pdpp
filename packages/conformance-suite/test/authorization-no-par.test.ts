@@ -151,3 +151,24 @@ test("without PAR, the accepted valid-identity redirect is the one the owner rev
   const result = await runFamilyCase(hostedCase(), { families: { authorization } });
   assert.equal(result.outcome, "not-verified", JSON.stringify(result));
 });
+
+for (const advertised of ["", "   ", "not a url", "/par", "ftp://as.example/par"]) {
+  test(`the PAR recommendation fails a production server advertising an unusable endpoint (${JSON.stringify(advertised)})`, async () => {
+    const recommendation = AUTHORIZATION_CASES.find((testCase) => cites(testCase, PAR_RECOMMENDATION));
+    assert.ok(recommendation);
+    const stand = createAuthorizationStandIn();
+    const authorization = {
+      ...stand,
+      request: async (request: Request) => {
+        const response = await stand.request(request);
+        if (request.method !== "GET" || request.url !== stand.metadataUrl) {
+          return response;
+        }
+        const metadata = (await response.json()) as Record<string, unknown>;
+        return Response.json({ ...metadata, pushed_authorization_request_endpoint: advertised });
+      },
+    };
+    const result = await runFamilyCase(recommendation, { families: { authorization } });
+    assert.equal(result.outcome, "fail", JSON.stringify(result));
+  });
+}

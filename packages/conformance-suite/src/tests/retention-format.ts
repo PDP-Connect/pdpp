@@ -5,6 +5,7 @@ import type { ConformanceCase } from "../harness/runner.ts";
 import { fail, pass } from "../harness/runner.ts";
 import { hasDecision } from "./declaration-admission.ts";
 import { heldDataCase, holds, record, T0, unverified } from "./held-data.ts";
+import { reachedReview } from "./selection-validation.ts";
 
 const INVALID_DURATIONS = ["P1M", "P1Y", "P1W", "PT24H", "P1DT1H", "P0D", "P-1D", "P1.5D", "1D", 7] as const;
 
@@ -21,20 +22,23 @@ const rejectsInvalidRetention: ConformanceCase = {
     }
     const selection = { streams: [{ name: stream.name, fields: stream.fields }] };
     const control = await adapter.submitRetentionSelection(selection, "P7D");
-    if (!control || control.status < 200 || control.status >= 300) {
-      return unverified("No successful otherwise identical selection with a valid positive day duration.");
+    if (!(control && reachedReview(control))) {
+      return unverified(
+        "No decoded pushed-request success (HTTP 201 with a request_uri) for an otherwise identical selection with a valid positive day duration."
+      );
     }
+    let unresolved: string | undefined;
     for (const duration of INVALID_DURATIONS) {
       // biome-ignore lint/performance/noAwaitInLoops: A single client submits independent requests in a known order.
       const negative = await adapter.submitRetentionSelection(selection, duration);
       if (!negative) {
-        return unverified("The AS response to a malformed retention selection was not observed.");
+        unresolved ??= `The AS response to retention duration ${JSON.stringify(duration)} was not observed.`;
+        continue;
       }
       // A 5xx or redirect is not the target's validation decision; only an observed decision can fail.
       if (!hasDecision({ accepted: negative.status >= 200 && negative.status < 300, status: negative.status })) {
-        return unverified(
-          `Retention duration ${JSON.stringify(duration)} drew HTTP ${negative.status}, which is not a validation decision.`
-        );
+        unresolved ??= `Retention duration ${JSON.stringify(duration)} drew HTTP ${negative.status}, which is not a validation decision.`;
+        continue;
       }
       if (negative.status !== 400 || negative.errorCode !== "invalid_authorization_details") {
         return fail(
@@ -42,7 +46,7 @@ const rejectsInvalidRetention: ConformanceCase = {
         );
       }
     }
-    return pass();
+    return unresolved === undefined ? pass() : unverified(unresolved);
   },
 };
 
@@ -66,6 +70,7 @@ const invalidRetentionAlreadyDue = heldDataCase(
     ) {
       return unverified("The valid retention control did not acquire and use its record.");
     }
+    let unresolved: string | undefined;
     for (const [index, duration] of INVALID_DURATIONS.entries()) {
       const input = record(`malformed-retention-${index}`, `malformed-grant-${index}`);
       // biome-ignore-start lint/performance/noAwaitInLoops: These grants share a controlled clock and known observation store.
@@ -82,17 +87,16 @@ const invalidRetentionAlreadyDue = heldDataCase(
       // Only after ruling out use and storage: losing the unrelated control (for example a user
       // discard) says nothing about the malformed grant, so it cannot support a verdict.
       if (!holds(after, control.id)) {
-        return unverified("The independent valid-retention control was no longer held, so the comparison is lost.");
+        unresolved ??= "The independent valid-retention control was no longer held, so the comparison is lost.";
+        continue;
       }
       // Absence of a copy reads as a refusal only if this grant reached the client.
       if (!after.grantsReceived?.some((received) => received.grant === input.grant)) {
-        return unverified(
-          `No evidence that the grant carrying retention duration ${JSON.stringify(duration)} reached the client.`
-        );
+        unresolved ??= `No evidence that the grant carrying retention duration ${JSON.stringify(duration)} reached the client.`;
       }
       // biome-ignore-end lint/performance/noAwaitInLoops: Preserve the observed order of acquisition, attempted use and disposal.
     }
-    return pass();
+    return unresolved === undefined ? pass() : unverified(unresolved);
   }
 );
 

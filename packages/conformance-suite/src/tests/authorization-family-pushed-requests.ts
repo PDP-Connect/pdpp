@@ -13,6 +13,13 @@ import {
   selection,
 } from "./authorization-family-support.ts";
 
+function usableEndpoint(value: unknown): boolean {
+  if (typeof value !== "string" || !URL.canParse(value)) {
+    return false;
+  }
+  return new URL(value).protocol === "https:";
+}
+
 /**
  * Core Section 10 ("Grant integrity"): "Production deployments SHOULD use Pushed Authorization
  * Requests (PAR, RFC 9126)." Every other authorization case starts its request the way the
@@ -55,6 +62,16 @@ export const AUTHORIZATION_PUSHED_REQUEST_CASES: readonly FamilyCase<"authorizat
         false,
         "",
         "The metadata publishes no pushed_authorization_request_endpoint, so the server offers no RFC 9126 pushed requests."
+      );
+    }
+    // An advertisement a client cannot use is the server's defect, not a missing input: RFC 8414 endpoints are
+    // absolute https URLs.
+    if (!usableEndpoint(metadata.pushed_authorization_request_endpoint)) {
+      return observed(
+        "RFC 8414 metadata",
+        false,
+        "",
+        `The metadata advertises ${JSON.stringify(metadata.pushed_authorization_request_endpoint)} as the pushed authorization endpoint, which is not an absolute https URL a client can use.`
       );
     }
     const client = await oauth(family);
