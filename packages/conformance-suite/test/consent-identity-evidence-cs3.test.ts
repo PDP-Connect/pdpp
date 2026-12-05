@@ -133,7 +133,7 @@ function submitting(control: boolean, named: boolean): Submit {
     const names = JSON.stringify(details).includes(NAMED_SOURCE);
     const reaches = names ? named : control;
     return reaches
-      ? { outcome: { status: 200 }, choose: async () => null }
+      ? { outcome: { status: 201, body: { session_id: "synthetic-review" } }, choose: async () => null }
       : { outcome: { status: 400, errorCode: "invalid_authorization_details" } };
   };
 }

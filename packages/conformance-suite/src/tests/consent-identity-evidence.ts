@@ -26,7 +26,7 @@ import type {
   RedirectValidationTrace,
   SelectionFixture,
 } from "../harness/selection-fixture.ts";
-import { accepted, detail } from "./selection-request-shape.ts";
+import { accepted, acceptedOutcome, detail } from "./selection-request-shape.ts";
 import { both, exactMinimum, finish, grantFrom, object, select } from "./selection-resolution.ts";
 
 const MISSING = "Requires the disposable OAuth/RAR selectionFixture with this observation hook.";
@@ -469,13 +469,13 @@ function resultDeliveryCase(): ConformanceCase {
         return fail("The front-channel callback carried grant or token material.");
       }
       const denied = object(trace.withoutProof.body);
-      if (accepted(trace.withoutProof) || FRONT_CHANNEL_RESULT.some((name) => denied?.[name] !== undefined)) {
+      if (acceptedOutcome(trace.withoutProof) || FRONT_CHANNEL_RESULT.some((name) => denied?.[name] !== undefined)) {
         return fail("A code redeemed without the client's proof delivered the grant result.");
       }
       const result = object(trace.withProof.body);
       if (
         !(
-          accepted(trace.withProof) &&
+          acceptedOutcome(trace.withProof) &&
           Array.isArray(result?.authorization_details) &&
           result.authorization_details.length > 0
         )

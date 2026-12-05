@@ -352,7 +352,7 @@ export const AUTHORIZATION_GRANT_CASES = [
     if (wrongRevision.code) {
       return observed(source, false, "", failure);
     }
-    if (isNonDecision(wrongRevision.response.status)) {
+    if (isNonDecision(wrongRevision.response.status) && wrongRevision.query?.get("error") !== "access_denied") {
       throw new MissingFamilyInput(`A decision for stale approval (HTTP ${wrongRevision.response.status})`);
     }
     if (wrongRevision.query?.get("error") !== "access_denied") {
@@ -365,7 +365,7 @@ export const AUTHORIZATION_GRANT_CASES = [
     if (noLongerEligible.code) {
       return observed(source, false, "", failure);
     }
-    if (isNonDecision(noLongerEligible.response.status)) {
+    if (isNonDecision(noLongerEligible.response.status) && noLongerEligible.query?.get("error") !== "access_denied") {
       throw new MissingFamilyInput(
         `A decision for approval after eligibility changed (HTTP ${noLongerEligible.response.status})`
       );
@@ -376,7 +376,7 @@ export const AUTHORIZATION_GRANT_CASES = [
     if (noChoice.code) {
       return observed(source, false, "", failure);
     }
-    if (isNonDecision(noChoice.response.status)) {
+    if (isNonDecision(noChoice.response.status) && noChoice.query?.get("error") !== "access_denied") {
       throw new MissingFamilyInput(
         `A decision for approval without an eligible choice (HTTP ${noChoice.response.status})`
       );

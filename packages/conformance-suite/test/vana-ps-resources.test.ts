@@ -3,6 +3,7 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { ObservedConformanceFailure } from "../src/harness/observed-conformance-failure.ts";
 import { MissingFamilyInput, runFamilyCase } from "../src/harness/runner.ts";
 import { assessFamilies } from "../src/suite.ts";
 import type { VanaFamilyConfig } from "../src/targets/vana-ps-families.ts";
@@ -327,33 +328,33 @@ test("a reseed removes every record an earlier case wrote that the fixture does 
   assert.equal(server.store.has(`notes/${HANDLE}/stray-record`), false);
 });
 
-test("a grant whose review shows a broader selection than the one requested is a missing input", async () => {
+test("a decoded review that shows a broader selection than requested is a conformance failure", async () => {
   const { family, server } = await seeded();
   const { cast } = family.fixture;
   server.reviewShows({ fields: ["id", "title", "body"] });
   await assert.rejects(
     family.grant([{ name: cast.streams.primary, fields: ["id"], instanceIds: [HANDLE] }]),
-    MissingFamilyInput
+    ObservedConformanceFailure
   );
   server.reviewShows({ instance_ids: [HANDLE, `${HANDLE}-other`] });
   await assert.rejects(
     family.grant([{ name: cast.streams.primary, fields: ["id"], instanceIds: [HANDLE] }]),
-    MissingFamilyInput
+    ObservedConformanceFailure
   );
   server.reviewShows({ name: "other_stream" });
   await assert.rejects(
     family.grant([{ name: cast.streams.primary, fields: ["id"], instanceIds: [HANDLE] }]),
-    MissingFamilyInput
+    ObservedConformanceFailure
   );
 });
 
-test("a grant whose review names no streams cannot be checked and is a missing input", async () => {
+test("a decoded review that names no streams is a conformance failure", async () => {
   const { family, server } = await seeded();
   const { cast } = family.fixture;
   server.reviewShows({ fields: undefined });
   await assert.rejects(
     family.grant([{ name: cast.streams.primary, fields: ["id"], instanceIds: [HANDLE] }]),
-    MissingFamilyInput
+    ObservedConformanceFailure
   );
 });
 

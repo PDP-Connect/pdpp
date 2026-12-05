@@ -349,3 +349,12 @@ test("AS-15 reports an unavailable stale approval as not-verified", async () => 
   }));
   assert.equal(await outcome("AS-15a", family), "not-verified");
 });
+
+test("AS-15 leaves a stale-approval redirect without a decoded callback unresolved", async () => {
+  const family = reviewing((review) => ({
+    ...review,
+    finish: async (decision, revision) =>
+      revision === review.revision ? review.finish(decision, revision) : new Response(null, { status: 302 }),
+  }));
+  assert.equal(await outcome("AS-15a", family), "not-verified");
+});

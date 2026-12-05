@@ -67,6 +67,7 @@ class IntrospectionServer {
 /** The bundled target, relabelled as a separated deployment whose AS is `asUrl`. */
 class SeparatedAdapter extends ReferenceTargetAdapter {
   override readonly capabilities = { ...new ReferenceTargetAdapter().capabilities, separatedDeployment: true };
+  readonly introspectionCredentials = { clientId: "synthetic-rs", clientSecret: "synthetic-secret" };
   private readonly asUrl: string;
 
   constructor(asUrl: string) {
