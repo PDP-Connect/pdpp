@@ -8,7 +8,7 @@ import { test } from "node:test";
 import type { ResourcesFamily } from "../src/harness/families/resources.ts";
 import { runFamilyAssertions, runFamilyCase } from "../src/harness/runner.ts";
 import type { Answer, Exchange } from "./fixtures/edit-proxy.ts";
-import { bearer, behind, beginsSync, byId, json, parsed, rowsOf, sinceOf } from "./fixtures/resource-front.ts";
+import { bearer, beginsSync, behind, byId, json, parsed, rowsOf, sinceOf } from "./fixtures/resource-front.ts";
 
 // ---- RS-21a
 

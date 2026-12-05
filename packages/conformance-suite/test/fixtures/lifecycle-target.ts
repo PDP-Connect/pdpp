@@ -7,9 +7,9 @@
 import assert from "node:assert/strict";
 import type { TargetAdapter } from "../../src/harness/adapter.ts";
 import type { LifecycleFixture } from "../../src/harness/lifecycle-deployment.ts";
-import type { CaseResult } from "../../src/report/result.ts";
 import type { ConformanceCase } from "../../src/harness/runner.ts";
 import { makeContext, runCase } from "../../src/harness/runner.ts";
+import type { CaseResult } from "../../src/report/result.ts";
 import type { LifecycleDefect } from "./lifecycle-deployment.ts";
 import { createLifecycleDeployment } from "./lifecycle-deployment.ts";
 

@@ -60,7 +60,9 @@ test("a receipt's presence, not a capability declaration, triggers its disclosur
   assert.equal(optionalReceipt.kind, "optional-capability");
   const disclosure = record("8.2-8").trigger;
   assert.deepEqual(disclosure, {
-    kind: "core-condition", coreLine: 1983, condition: "return a minimal action receipt",
+    kind: "core-condition",
+    coreLine: 1983,
+    condition: "return a minimal action receipt",
   });
 });
 

@@ -14,10 +14,22 @@ const streams = (...rows: [string, string[]][]) => rows.map(([name, fields]) => 
 const grantBody = (id: string, rows: unknown) => ({ grant_id: id, streams: rows });
 
 const issued = (rawGrant: unknown): IssuedGrant =>
-  ({ accessToken: "token", grantId: GRANT, rawGrant, streams: [{ name: "items", fields: ["requested"] }] }) as IssuedGrant;
+  ({
+    accessToken: "token",
+    grantId: GRANT,
+    rawGrant,
+    streams: [{ name: "items", fields: ["requested"] }],
+  }) as IssuedGrant;
 
 const introspection = (body: unknown, status = 200) =>
-  ({ status, json: body, headers: new Headers(), text: "", body: new Uint8Array(), evidence: {} }) as unknown as PdppResponse;
+  ({
+    status,
+    json: body,
+    headers: new Headers(),
+    text: "",
+    body: new Uint8Array(),
+    evidence: {},
+  }) as unknown as PdppResponse;
 
 const adapter = (response: PdppResponse | null): TargetAdapter =>
   ({ coLocatedIntrospect: () => Promise.resolve(response) }) as unknown as TargetAdapter;
@@ -66,7 +78,10 @@ it("does not take the allowlist from an inactive token's introspection", async (
 it("does not take the allowlist from a non-200 introspection", async () => {
   const detail = detailFor(GRANT, streams(["items", ["id"]]));
   assert.equal(
-    await read(issued(undefined), introspection({ active: true, pdpp_token_kind: "client", authorization_details: [detail] }, 500)),
+    await read(
+      issued(undefined),
+      introspection({ active: true, pdpp_token_kind: "client", authorization_details: [detail] }, 500)
+    ),
     undefined
   );
 });
@@ -80,11 +95,17 @@ it("does not guess between two data-access details for this grant", async () => 
   const response = introspection({
     active: true,
     pdpp_token_kind: "client",
-    authorization_details: [detailFor(GRANT, streams(["items", ["id"]])), detailFor(GRANT, streams(["items", ["id", "wide"]]))],
+    authorization_details: [
+      detailFor(GRANT, streams(["items", ["id"]])),
+      detailFor(GRANT, streams(["items", ["id", "wide"]])),
+    ],
   });
   assert.equal(await read(issued(undefined), response), undefined);
 });
 
 it("reads the allowlist from an active client introspection for this grant", async () => {
-  assert.deepEqual(await read(issued(undefined), active(detailFor(GRANT, streams(["items", ["id", "a"]])))), ["id", "a"]);
+  assert.deepEqual(await read(issued(undefined), active(detailFor(GRANT, streams(["items", ["id", "a"]])))), [
+    "id",
+    "a",
+  ]);
 });

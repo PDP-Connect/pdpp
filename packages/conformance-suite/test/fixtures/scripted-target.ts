@@ -8,9 +8,9 @@ import type { IncomingHttpHeaders, Server } from "node:http";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import type { SeededStream, TargetAdapter } from "../../src/harness/adapter.ts";
-import type { CaseResult } from "../../src/report/result.ts";
 import type { ConformanceCase } from "../../src/harness/runner.ts";
 import { makeContext, runCase } from "../../src/harness/runner.ts";
+import type { CaseResult } from "../../src/report/result.ts";
 
 const BEARER = /^Bearer /u;
 

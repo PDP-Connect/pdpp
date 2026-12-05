@@ -59,8 +59,7 @@ it("loading a clean state forgets which private variants the earlier session exe
   const family = createAuthorizationStandIn();
   const { controls } = family;
   assert.ok(controls);
-  const exercised = async () =>
-    (await family.privacyReport?.())?.flatMap(({ variants }) => variants) ?? [];
+  const exercised = async () => (await family.privacyReport?.())?.flatMap(({ variants }) => variants) ?? [];
   await controls.setEligibility("declaration-acceptance");
   const { review } = await stage(family, selection());
   await review.finish("approve", review.revision);

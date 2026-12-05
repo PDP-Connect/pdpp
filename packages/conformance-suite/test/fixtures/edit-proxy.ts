@@ -9,15 +9,15 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 
 export interface Exchange {
+  readonly headers: Readonly<Record<string, string | undefined>>;
   readonly method: string;
   readonly url: URL;
-  readonly headers: Readonly<Record<string, string | undefined>>;
 }
 
 export interface Answer {
-  readonly status: number;
-  readonly headers: Record<string, string>;
   readonly body: string;
+  readonly headers: Record<string, string>;
+  readonly status: number;
 }
 
 export interface Edit {
@@ -30,10 +30,10 @@ export interface Edit {
 }
 
 export interface EditProxy {
-  readonly origin: string;
-  readonly server: Server;
-  readonly seen: Exchange[];
   readonly close: () => Promise<void>;
+  readonly origin: string;
+  readonly seen: Exchange[];
+  readonly server: Server;
 }
 
 const HOP = new Set(["content-encoding", "content-length", "transfer-encoding", "connection"]);

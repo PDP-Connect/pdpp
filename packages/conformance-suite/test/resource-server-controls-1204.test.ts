@@ -38,7 +38,8 @@ async function drive(caseId: string, handler: Handler, adapter: Partial<TargetAd
   const target = {
     baseUrl: `http://127.0.0.1:${port}`,
     capabilities: { ownerTokens: true },
-    issueGrant: () => Promise.resolve({ accessToken: "client", grantId: "g", streams: [{ name: "items", fields: ["id"] }] }),
+    issueGrant: () =>
+      Promise.resolve({ accessToken: "client", grantId: "g", streams: [{ name: "items", fields: ["id"] }] }),
     ownerToken: () => Promise.resolve("owner"),
     ...adapter,
   } as unknown as TargetAdapter;
@@ -51,7 +52,8 @@ async function drive(caseId: string, handler: Handler, adapter: Partial<TargetAd
 
 const REJECTS = {
   "RS-9/client-token-view-rejected": (url: URL) => url.searchParams.has("view"),
-  "RS-9/client-token-expand-limit-rejected": (url: URL) => [...url.searchParams.keys()].some((key) => key.startsWith("expand_limit")),
+  "RS-9/client-token-expand-limit-rejected": (url: URL) =>
+    [...url.searchParams.keys()].some((key) => key.startsWith("expand_limit")),
 };
 
 describe("a control read that is no decoded page is not a working read", () => {
@@ -77,19 +79,33 @@ describe("a control read that is no decoded page is not a working read", () => {
     ["a 500", SERVER_ERROR],
   ] as const) {
     it(`${RS4} is Not verified when the genuine owner read is ${what}`, async () => {
-      const result = await drive(RS4, (_url, bearer) => (bearer === "owner" ? control : refusal(401, "invalid_token")), {});
+      const result = await drive(
+        RS4,
+        (_url, bearer) => (bearer === "owner" ? control : refusal(401, "invalid_token")),
+        {}
+      );
       assert.equal(result.outcome, "not-verified", JSON.stringify(result));
     });
   }
   it(`${RS4} passes when the genuine owner read is a page of the seeded stream`, async () => {
-    const result = await drive(RS4, (_url, bearer) => (bearer === "owner" ? SERVED : refusal(401, "invalid_token")), {});
+    const result = await drive(
+      RS4,
+      (_url, bearer) => (bearer === "owner" ? SERVED : refusal(401, "invalid_token")),
+      {}
+    );
     assert.equal(result.outcome, "pass", JSON.stringify(result));
   });
 
   const KIND = "RS-4/unrecognized-token-kind-is-unauthorized";
-  const kindHook = { tokenWithIntrospectedKind: () => Promise.resolve({ accessToken: "odd", grantId: "g2", streams: [] }) };
+  const kindHook = {
+    tokenWithIntrospectedKind: () => Promise.resolve({ accessToken: "odd", grantId: "g2", streams: [] }),
+  };
   it(`${KIND} is Not verified when the ordinary read is an undecodable 200`, async () => {
-    const result = await drive(KIND, (_url, bearer) => (bearer === "odd" ? refusal(403, "forbidden") : NOT_A_PAGE), kindHook as never);
+    const result = await drive(
+      KIND,
+      (_url, bearer) => (bearer === "odd" ? refusal(403, "forbidden") : NOT_A_PAGE),
+      kindHook as never
+    );
     assert.equal(result.outcome, "not-verified", JSON.stringify(result));
   });
 

@@ -104,7 +104,8 @@ test("a restore whose records the server already holds unchanged is prepared", a
 
 test("a seed whose accepted and unchanged records together fall short of those sent is not an accepted seed", async () => {
   await assert.rejects(
-    () => prepare({ ingest: (count) => Response.json({ accepted: 0, unchanged: Math.max(0, count - 1), rejected: [] }) }),
+    () =>
+      prepare({ ingest: (count) => Response.json({ accepted: 0, unchanged: Math.max(0, count - 1), rejected: [] }) }),
     MissingFamilyInput
   );
 });

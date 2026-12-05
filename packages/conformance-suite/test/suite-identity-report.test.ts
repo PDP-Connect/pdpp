@@ -3,8 +3,8 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { buildReport } from "../src/report/result.ts";
 import { inspectReportClassification } from "../src/report/classification.ts";
+import { buildReport } from "../src/report/result.ts";
 import { digest, shareableReport } from "../src/report/shareable.ts";
 import { assessFamilies, runSuite, SUITE } from "../src/suite.ts";
 import { ReferenceTargetAdapter } from "../src/targets/reference-adapter.ts";

@@ -195,7 +195,11 @@ function readOutcome(
 }
 
 /** N/A needs the exact Core condition and a named source for its absence, not only a label. */
-function readAbsence(key: string, condition: string | undefined, value: unknown): { condition: string; source: string } {
+function readAbsence(
+  key: string,
+  condition: string | undefined,
+  value: unknown
+): { condition: string; source: string } {
   const absence = value === undefined ? undefined : object(value, "Review absence");
   if (!absence || absence.condition !== condition) {
     throw new ReviewEvidenceError(`Review evidence "${key}" must state the exact Core condition it finds absent.`);

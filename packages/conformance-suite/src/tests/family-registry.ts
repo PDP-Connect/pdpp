@@ -28,9 +28,11 @@ export const FAMILY_CASES: { readonly [Kind in keyof FamilyAdapters]?: readonly 
  * The families' cases as one list. A case listed twice, in one family or two, would be planned and run
  * twice and counted twice in the report, so the registry refuses it instead of repeating it.
  */
-export function flattenFamilyCases(families: {
-  readonly [Kind in keyof FamilyAdapters]?: readonly FamilyCase<Kind>[];
-}): readonly FamilyCase<keyof FamilyAdapters>[] {
+export function flattenFamilyCases(
+  families: {
+    readonly [Kind in keyof FamilyAdapters]?: readonly FamilyCase<Kind>[];
+  }
+): readonly FamilyCase<keyof FamilyAdapters>[] {
   const cases = Object.values(families).flat() as readonly FamilyCase<keyof FamilyAdapters>[];
   const seen = new Set<string>();
   for (const { caseId } of cases) {

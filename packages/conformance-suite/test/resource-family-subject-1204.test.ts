@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { runFamilyCase } from "../src/harness/runner.ts";
 import { RESOURCE_CASES } from "../src/tests/resource-family.ts";
-import { behind, parsed, json } from "./fixtures/resource-front.ts";
+import { behind, json, parsed } from "./fixtures/resource-front.ts";
 
 const RECORD_READ = /\/records\/[^/]+$/u;
 

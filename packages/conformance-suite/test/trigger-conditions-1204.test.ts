@@ -115,7 +115,10 @@ test("S10-revocation-6 applies when a client revokes an access token that no ref
 
 test("recording a revocation disposition keeps one record per duty, each under its own condition", () => {
   const rfc7009 = { kind: "optional-capability", coreLine: 2781, capability: "RFC 7009 token revocation" } as const;
-  assert.equal(CORE_RECORDS.some((entry) => entry.id === "S10-revocation-12"), false);
+  assert.equal(
+    CORE_RECORDS.some((entry) => entry.id === "S10-revocation-12"),
+    false
+  );
   assert.deepEqual(trigger("S10-revocation-12a"), {
     ...rfc7009,
     condition:

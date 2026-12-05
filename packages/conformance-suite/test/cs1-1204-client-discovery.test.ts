@@ -68,9 +68,7 @@ async function runCl12(client: ClientUnderTest) {
 }
 
 it("CL-12: a client that never fetched the unsupported metadata is not credited with gating on it", async () => {
-  const result = await runCl12(
-    fakeClient({ fetches: () => false, sends: (supported) => supported })
-  );
+  const result = await runCl12(fakeClient({ fetches: () => false, sends: (supported) => supported }));
   assert.equal(result.outcome, "not-verified", result.detail ?? "");
 });
 

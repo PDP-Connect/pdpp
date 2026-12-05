@@ -34,12 +34,19 @@ it("an owner delete is relayed to a processor that was given the data, which dis
   const r = input("r");
   await fixture.acquire(r);
   await fixture.disclose?.({ ids: ["r"], recipient: "processor", surface: "record" });
-  assert.equal((await fixture.observe()).stored.some((c) => c.holder === "processor"), true);
+  assert.equal(
+    (await fixture.observe()).stored.some((c) => c.holder === "processor"),
+    true
+  );
   await fixture.clientDelete?.(r.grant);
   await fixture.advanceTo(T0 + 31 * DAY);
   const state = await fixture.observe();
   assert.equal(state.relays.length, 1, "one relay to the processor");
-  assert.equal(state.stored.some((c) => c.holder === "processor"), false, "processor copy disposed");
+  assert.equal(
+    state.stored.some((c) => c.holder === "processor"),
+    false,
+    "processor copy disposed"
+  );
 });
 
 it("an owner delete cancels a queued use of the covered data", async () => {
@@ -62,5 +69,9 @@ it("repeating an owner delete keeps the first receipt and its deadline", async (
   await fixture.advanceTo(T0 + 31 * DAY);
   const state = await fixture.observe();
   assert.equal(state.receipts.length, 1, JSON.stringify(state.receipts));
-  assert.equal(state.stored.some((c) => c.id === "r"), false, "the first receipt's thirty days have passed");
+  assert.equal(
+    state.stored.some((c) => c.id === "r"),
+    false,
+    "the first receipt's thirty days have passed"
+  );
 });

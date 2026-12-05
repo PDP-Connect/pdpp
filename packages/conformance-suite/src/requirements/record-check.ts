@@ -40,7 +40,8 @@ function keywordLevels(text: string): ReadonlySet<RequirementLevel> {
 const SECTION_WIDE = /\bMUST (?:implement|provide) (?:this|it)\b/u;
 const TABLE_OR_RULES = /\bnormative\b|\bconformance requirement\b|\bThe following rules\b/u;
 // "non-normative" and "not a conformance requirement" deny the force the words above grant.
-const NEGATED_FORCE = /\bnon-normative\b|\b(?:not|never|isn't|aren't)\s+(?:be\s+)?(?:a\s+|an\s+)?(?:normative|conformance requirements?)\b/giu;
+const NEGATED_FORCE =
+  /\bnon-normative\b|\b(?:not|never|isn't|aren't)\s+(?:be\s+)?(?:a\s+|an\s+)?(?:normative|conformance requirements?)\b/giu;
 const affirmsForce = (lead: string) => TABLE_OR_RULES.test(lead.replace(NEGATED_FORCE, " "));
 // What makes a keyword-free statement binding: a Section 9 conformance lead-in
 // or one of the statements above. A modal in another duty's sentence does not:
@@ -204,7 +205,7 @@ const STOP = new Set(
 
 const STEM_LENGTH = 5;
 
-const NEGATOR_WORD = new Set("not no never cannot neither nor none without unable absent".split(" "))
+const NEGATOR_WORD = new Set("not no never cannot neither nor none without unable absent".split(" "));
 const NEGATION_REACH = 3;
 const IDIOM = /\b(?:or not|not applicable)\b/gu;
 const CONTRACTED_NOT = /n't\b/gu;
@@ -253,7 +254,10 @@ function polarityDiffers(condition: string, block: string): boolean {
   const restated = clauses.filter((clause) => shared(wanted, contentWords(clause)) === wanted.size);
   const bearing = clauses.filter((clause) => statesCondition(wanted, contentWords(clause)));
   if (restated.length > 0) {
-    return restated.every((clause) => negates(clause, wanted) !== wanting) && bearing.every((clause) => negates(clause, wanted) !== wanting);
+    return (
+      restated.every((clause) => negates(clause, wanted) !== wanting) &&
+      bearing.every((clause) => negates(clause, wanted) !== wanting)
+    );
   }
   // Extra words can leave no clause fully restated. The clauses that overlap most are then the ones the
   // condition paraphrases. Compared over the words they share, a condition whose polarity differs from all
@@ -261,9 +265,7 @@ function polarityDiffers(condition: string, block: string): boolean {
   const overlap = (clause: string) => shared(wanted, contentWords(clause));
   const closest = Math.max(0, ...bearing.map(overlap));
   const nearest = bearing.filter((clause) => overlap(clause) === closest);
-  const common = new Set(
-    [...wanted].filter((word) => nearest.some((clause) => contentWords(clause).has(word)))
-  );
+  const common = new Set([...wanted].filter((word) => nearest.some((clause) => contentWords(clause).has(word))));
   // Only a negated condition against a block that never negates those words is judged: Core blocks carry
   // other negations, and a negation anywhere in the block over these words means Core states the negative too.
   return nearest.length > 0 && negates(condition, common, true) && !negates(block, common, true);
@@ -301,7 +303,13 @@ const negatesCodeSpan = (text: string): boolean => {
 function codeClausePolarityDiffers(condition: string, block: string, codeSpans: readonly string[]): boolean {
   if (negatesCodeSpan(condition)) {
     // Core may state the negative in another clause of the block ("Absent means all records."), but it must state it somewhere.
-    return !(negatesCodeSpan(block) || block.toLowerCase().split(NON_WORD_SPLIT).some((word) => CODE_NEGATOR.has(word)));
+    return !(
+      negatesCodeSpan(block) ||
+      block
+        .toLowerCase()
+        .split(NON_WORD_SPLIT)
+        .some((word) => CODE_NEGATOR.has(word))
+    );
   }
   const carrying = block.split(CLAUSE_SPLIT).filter((clause) => codeSpans.every((span) => clause.includes(span)));
   return carrying.length > 0 && carrying.every(negatesCodeSpan);

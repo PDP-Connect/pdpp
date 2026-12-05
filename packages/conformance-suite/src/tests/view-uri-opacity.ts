@@ -37,8 +37,7 @@ const servesList = (response: PdppResponse): boolean =>
 
 /** `base` with a counter added until no published id equals it, so the candidate is unrecognized by construction. */
 function unpublished(base: string, publishedIds: readonly string[], contains = false): string {
-  const clash = (name: string) =>
-    publishedIds.some((id) => (contains ? name.includes(id) : name === id));
+  const clash = (name: string) => publishedIds.some((id) => (contains ? name.includes(id) : name === id));
   let candidate = base;
   for (let count = 2; clash(candidate); count += 1) {
     candidate = `${base}-${count}`;

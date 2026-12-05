@@ -77,10 +77,10 @@ interface SourceLine {
 
 interface Unit {
   readonly inFence: boolean;
-  /** True when the unit began as a bullet or numbered list item. */
-  readonly isListItem: boolean;
   /** True for the text of a heading, kept only when the caller asks for headings. */
   readonly isHeading?: boolean;
+  /** True when the unit began as a bullet or numbered list item. */
+  readonly isListItem: boolean;
   readonly lines: readonly SourceLine[];
   readonly section: string;
   readonly subsection: string;

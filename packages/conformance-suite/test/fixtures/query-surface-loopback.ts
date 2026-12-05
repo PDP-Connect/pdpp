@@ -11,8 +11,8 @@ import { makeContext, runCase } from "../../src/harness/runner.ts";
 import { QUERY_SURFACE_CASES, SYNC_VISIBILITY_CASES } from "../../src/tests/query-surface.ts";
 
 export interface Reply {
-  readonly status: number;
   readonly body: unknown;
+  readonly status: number;
 }
 export type Handler = (url: URL, method: string) => Reply;
 

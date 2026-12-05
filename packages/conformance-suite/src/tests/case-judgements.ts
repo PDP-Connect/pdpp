@@ -9,8 +9,8 @@
 // below was settled by reading what the case observes against the cited Core sentence. A record
 // listed with a reason stays Not verified in this case; another case, or a new one, must observe it.
 
-import type { FamilyCase } from "../harness/runner.ts";
 import type { FamilyAdapters } from "../harness/family.ts";
+import type { FamilyCase } from "../harness/runner.ts";
 
 /** The verdict judges every cited record. */
 const ALL = {} as const;

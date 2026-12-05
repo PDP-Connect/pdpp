@@ -86,8 +86,12 @@ describe("RS-14 opacity needs a structured unknown-view refusal and a working co
   });
   it("a 400 with another structured code and a working control passes", async () => {
     assert.equal(
-      (await runAgainst(() => ({ status: 400, body: { error: { type: "invalid_request_error", code: "invalid_view" } } })))
-        .outcome,
+      (
+        await runAgainst(() => ({
+          status: 400,
+          body: { error: { type: "invalid_request_error", code: "invalid_view" } },
+        }))
+      ).outcome,
       "pass"
     );
   });

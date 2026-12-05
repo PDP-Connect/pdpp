@@ -3,8 +3,8 @@
 
 import { performance } from "node:perf_hooks";
 import { isDeepStrictEqual } from "node:util";
-import type { AuthorizationFamily, OwnerEligibility } from "../harness/families/authorization.ts";
 import type { Detail } from "../harness/client-selection.ts";
+import type { AuthorizationFamily, OwnerEligibility } from "../harness/families/authorization.ts";
 import type { IdentityNames } from "../harness/selection-fixture.ts";
 import { SELECTION_FIXTURE as FIXTURE } from "../harness/selection-fixture.ts";
 import {

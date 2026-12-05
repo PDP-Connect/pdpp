@@ -13,8 +13,8 @@ import { PROCESSING_REFUSAL } from "../src/tests/processing-refusal.ts";
 import { createLifecycleDeployment } from "./fixtures/lifecycle-deployment.ts";
 
 interface Answer {
-  readonly status: number;
   readonly body: unknown;
+  readonly status: number;
 }
 const refusal: Answer = { status: 400, body: { error: "invalid_authorization_details" } };
 

@@ -46,7 +46,14 @@ test("a lead-in that negates normative force gives its items none", () => {
   }
 });
 
-const conditionSpec = ["# Core", "", "## 3. Rules", "", "When `foo` is present the server MUST reject the request.", ""].join("\n");
+const conditionSpec = [
+  "# Core",
+  "",
+  "## 3. Rules",
+  "",
+  "When `foo` is present the server MUST reject the request.",
+  "",
+].join("\n");
 const withCondition = (condition: string): RequirementRecord => ({
   coreLine: 5,
   evidenceMethod: "exchange",

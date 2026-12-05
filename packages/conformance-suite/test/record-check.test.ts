@@ -55,7 +55,10 @@ test("a keyword-free list item without its lead-in has no keyword", () => {
 });
 
 test("text that is not verbatim on its line is refused", () => {
-  assert.match(requirementRecordProblems(spec, { ...listItem, text: "authenticate every grantor;" }).join(), NOT_VERBATIM);
+  assert.match(
+    requirementRecordProblems(spec, { ...listItem, text: "authenticate every grantor;" }).join(),
+    NOT_VERBATIM
+  );
 });
 
 test("a MUST NOT sentence does not satisfy a must record", () => {
@@ -377,7 +380,10 @@ test("a condition that inverts Core with extra words that leave no exact overlap
 
 test("a paraphrase that keeps Core's polarity is accepted", () => {
   assert.deepEqual(
-    requirementRecordProblems(receiptSpec, receiptRecord("The client has already fully and independently verified the grant.")),
+    requirementRecordProblems(
+      receiptSpec,
+      receiptRecord("The client has already fully and independently verified the grant.")
+    ),
     []
   );
 });

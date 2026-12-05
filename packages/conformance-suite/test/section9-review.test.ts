@@ -266,7 +266,13 @@ test("exit code 0 requires metadata for a full run", (t) => {
 
 test("only a conditional static procedure and its bound role can receive a justified N/A", (t) => {
   const { packet, build } = fixture(t, [as, client]);
-  const waived = { ...packet, procedureId: c7, role: as, outcome: "not-applicable", ...absenceOf(PROCESSING_CONDITION) };
+  const waived = {
+    ...packet,
+    procedureId: c7,
+    role: as,
+    outcome: "not-applicable",
+    ...absenceOf(PROCESSING_CONDITION),
+  };
   const pending = { ...waived, role: client, outcome: "pending", evidenceFiles: [] };
   const row = assertion(build([waived, pending]), c7);
   assert.equal(row.verdict, "UNVERIFIED");
@@ -679,13 +685,26 @@ test("an observed review failure in any role fails the scenario's top-level verd
   assert.equal(assertion(failedOne, c7).verdict, "FAIL");
   // A failed review wins over a not-applicable sibling.
   const inventory = { profiles: [], source: "deployment inventory" };
-  const mixed = build([{ ...wire[0], outcome: "fail" }, { ...wire[1], outcome: "not-applicable", ...absenceOf(PROCESSING_CONDITION) }], [], inventory);
+  const mixed = build(
+    [
+      { ...wire[0], outcome: "fail" },
+      { ...wire[1], outcome: "not-applicable", ...absenceOf(PROCESSING_CONDITION) },
+    ],
+    [],
+    inventory
+  );
   assert.equal(assertion(mixed, c7).verdict, "FAIL");
 });
 
 test("a bare N/A review cannot waive a training procedure when the inventory lists profiles", (t) => {
   const { packet, build } = fixture(t, [client]);
-  const waived = { ...packet, procedureId: "O9a.supported-profile", role: client, outcome: "not-applicable", ...absenceOf(TRAINING_CONDITION) };
+  const waived = {
+    ...packet,
+    procedureId: "O9a.supported-profile",
+    role: client,
+    outcome: "not-applicable",
+    ...absenceOf(TRAINING_CONDITION),
+  };
   // The profile list is not classified, so whether any profile permits training is unknown.
   const unknown = build([waived], [], { profiles: ["example-profile"], source: "deployment inventory" });
   assert.deepEqual(assertion(unknown, "O9a.supported-profile").evidenceByRole, [{ role: client, outcome: "pending" }]);
@@ -756,7 +775,10 @@ test("a review artifact must hold content, and a N/A packet must name its condit
   const waived = { ...finding, outcome: "not-applicable" };
   assert.throws(() => build([waived]), ReviewEvidenceError, "no absence statement");
   const condition = "The deployment supports a registered processing profile.";
-  assert.throws(() => build([{ ...waived, absence: { condition: "Some other condition.", source: "inventory" } }]), ReviewEvidenceError);
+  assert.throws(
+    () => build([{ ...waived, absence: { condition: "Some other condition.", source: "inventory" } }]),
+    ReviewEvidenceError
+  );
   assert.throws(() => build([{ ...waived, absence: { condition, source: " " } }]), ReviewEvidenceError);
   assert.equal(build([{ ...waived, absence: { condition, source: "inventory" } }]).reviewEvidence.length, 1);
 });

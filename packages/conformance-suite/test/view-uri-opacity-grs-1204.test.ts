@@ -18,8 +18,8 @@ const STREAM = { name: "items", fields: ["id", "title"] } as unknown as SeededSt
 const [opacityCase] = VIEW_URI_RESOURCE_SERVER_CASES;
 
 interface Answer {
-  status: number;
   body?: unknown;
+  status: number;
 }
 
 async function runAgainst(

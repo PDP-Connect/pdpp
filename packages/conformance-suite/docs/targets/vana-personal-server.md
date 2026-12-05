@@ -31,28 +31,28 @@ Plan for #369's hooks against each family control, before any adapter code.
 
 ### `tokens` (RFC 7662/7009 lifecycle)
 
-| Control | Source | Status |
-| --- | --- | --- |
-| `client` | pre-registered `music_recommendations` + exact redirect | supplied |
-| `metadataUrl` | `/.well-known/oauth-authorization-server/pdpp/v1` (RFC 8414) | supplied |
-| `introspect` | `POST /pdpp/v1/introspect` with an owner bearer (co-located) | supplied |
-| `read` | `GET /v1/streams/top_artists/records` with the token | supplied |
-| `ordinaryDetail` | `data-access` detail over `top_artists` | supplied |
-| `controls.endGrant` | none: the server has no owner-ending route a case can call | missing: "Synthetic owner revocation control" |
-| `controls.advanceTo` | none: no injectable clock (`expiring_widget` expires in real seconds) | missing: "Controlled clock ..." |
-| `controls.crash`, `restart`, `crashAfterNextRevocation` | none from the server itself | missing |
-| PAR (`pushed_authorization_request_endpoint`) | not published; the journey is authorize, review, approve, PKCE | missing: named by the cases that reach it |
+| Control                                                 | Source                                                                | Status                                        |
+| ------------------------------------------------------- | --------------------------------------------------------------------- | --------------------------------------------- |
+| `client`                                                | pre-registered `music_recommendations` + exact redirect               | supplied                                      |
+| `metadataUrl`                                           | `/.well-known/oauth-authorization-server/pdpp/v1` (RFC 8414)          | supplied                                      |
+| `introspect`                                            | `POST /pdpp/v1/introspect` with an owner bearer (co-located)          | supplied                                      |
+| `read`                                                  | `GET /v1/streams/top_artists/records` with the token                  | supplied                                      |
+| `ordinaryDetail`                                        | `data-access` detail over `top_artists`                               | supplied                                      |
+| `controls.endGrant`                                     | none: the server has no owner-ending route a case can call            | missing: "Synthetic owner revocation control" |
+| `controls.advanceTo`                                    | none: no injectable clock (`expiring_widget` expires in real seconds) | missing: "Controlled clock ..."               |
+| `controls.crash`, `restart`, `crashAfterNextRevocation` | none from the server itself                                           | missing                                       |
+| PAR (`pushed_authorization_request_endpoint`)           | not published; the journey is authorize, review, approve, PKCE        | missing: named by the cases that reach it     |
 
 ### `authorization`
 
-| Control | Source | Status |
-| --- | --- | --- |
-| `client`, `metadataUrl`, `introspect`, `request` | as above; `request` is plain `fetch` | supplied |
-| `declarations.admit` | `POST /pdpp/declarations` with the operator credential | supplied; the boot trusts connector `conformance:source:admission`, the source the admission cases offer |
-| `declarations.read`, `declarations.fetch` | none: the server retains a snapshot and publishes no route returning the accepted document | missing: "Exact retained declaration read-back" |
-| `review`, `narrowing`, `representativeSessions` | entered through PAR + `GET` authorize in the family; the server's journey is a JSON session | missing: "Authenticated owner review control" |
-| `controls.*` (eligibility, identity names, clock, state loader, ...) | synthetic-fixture controls | missing |
-| `hostedClients`, `otherClient`, `privacyReport`, `entryPoints` | none | missing |
+| Control                                                              | Source                                                                                      | Status                                                                                                   |
+| -------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| `client`, `metadataUrl`, `introspect`, `request`                     | as above; `request` is plain `fetch`                                                        | supplied                                                                                                 |
+| `declarations.admit`                                                 | `POST /pdpp/declarations` with the operator credential                                      | supplied; the boot trusts connector `conformance:source:admission`, the source the admission cases offer |
+| `declarations.read`, `declarations.fetch`                            | none: the server retains a snapshot and publishes no route returning the accepted document  | missing: "Exact retained declaration read-back"                                                          |
+| `review`, `narrowing`, `representativeSessions`                      | entered through PAR + `GET` authorize in the family; the server's journey is a JSON session | missing: "Authenticated owner review control"                                                            |
+| `controls.*` (eligibility, identity names, clock, state loader, ...) | synthetic-fixture controls                                                                  | missing                                                                                                  |
+| `hostedClients`, `otherClient`, `privacyReport`, `entryPoints`       | none                                                                                        | missing                                                                                                  |
 
 ### `resources`
 
@@ -62,17 +62,17 @@ seeds the stand-in's cast (`notes`, `folders`, `tags`, `moments`, `days`;
 records `n1` to `n7`) through the server's own routes and reads it back through
 ordinary client grants.
 
-| Control | Source | Status |
-| --- | --- | --- |
-| Source declaration | `scripts/vana-target.sh` writes `conformance-notes.json` from `vanaResourcesDeclaration()` beside the Spotify one and holds one scope row per stream; the server's own `parseDeclaration` accepts it | supplied (boot input, not a server hook) |
-| `fixture.cast.instances.first` | the one handle the server's grant review publishes for the source (`<connector>:<owner>`, read from a real review) | supplied |
-| records | `POST /v1/streams/:stream/records/ingest` with the owner bearer | supplied |
-| `fixture.blobs`, the blobbed record's `blob_ref` | `POST /v1/blobs/ingest`; the server mints the blob id, which the seeded record then carries | supplied |
-| `grant(selections)` | authorize, review, approve and PKCE exchange as the pre-registered client, with `instance_ids`, `resources` and `time_range` as requested | supplied; a selection the server refuses reads Not verified ("A client grant the server issues for this selection") |
-| `controls.write` | `upsert` and `patch` through ingest (a patch reads the record with the owner bearer, without `instance_id`, and re-ingests the merge); `remove` through ingest `op: "delete"` | supplied |
-| `ownerToken` | `POST /pdpp/v1/owner/token` | supplied |
-| `queryBase`, `resource`, `protectedUrl` | the server origin, `/v1`, `/v1/streams` | supplied |
-| `fixture.cast.instances.second` and the records held only there | none: this server derives one instance handle per source (`singleInstanceInventory` in `packages/server/src/pdpp/deployment.ts`) and its owner read covers that one handle | missing |
+| Control                                                         | Source                                                                                                                                                                                               | Status                                                                                                              |
+| --------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| Source declaration                                              | `scripts/vana-target.sh` writes `conformance-notes.json` from `vanaResourcesDeclaration()` beside the Spotify one and holds one scope row per stream; the server's own `parseDeclaration` accepts it | supplied (boot input, not a server hook)                                                                            |
+| `fixture.cast.instances.first`                                  | the one handle the server's grant review publishes for the source (`<connector>:<owner>`, read from a real review)                                                                                   | supplied                                                                                                            |
+| records                                                         | `POST /v1/streams/:stream/records/ingest` with the owner bearer                                                                                                                                      | supplied                                                                                                            |
+| `fixture.blobs`, the blobbed record's `blob_ref`                | `POST /v1/blobs/ingest`; the server mints the blob id, which the seeded record then carries                                                                                                          | supplied                                                                                                            |
+| `grant(selections)`                                             | authorize, review, approve and PKCE exchange as the pre-registered client, with `instance_ids`, `resources` and `time_range` as requested                                                            | supplied; a selection the server refuses reads Not verified ("A client grant the server issues for this selection") |
+| `controls.write`                                                | `upsert` and `patch` through ingest (a patch reads the record with the owner bearer, without `instance_id`, and re-ingests the merge); `remove` through ingest `op: "delete"`                        | supplied                                                                                                            |
+| `ownerToken`                                                    | `POST /pdpp/v1/owner/token`                                                                                                                                                                          | supplied                                                                                                            |
+| `queryBase`, `resource`, `protectedUrl`                         | the server origin, `/v1`, `/v1/streams`                                                                                                                                                              | supplied                                                                                                            |
+| `fixture.cast.instances.second` and the records held only there | none: this server derives one instance handle per source (`singleInstanceInventory` in `packages/server/src/pdpp/deployment.ts`) and its owner read covers that one handle                           | missing                                                                                                             |
 
 The family restores the seeded store before every grant (it re-ingests the
 fixture and deletes the record a case added), because the cases run one after

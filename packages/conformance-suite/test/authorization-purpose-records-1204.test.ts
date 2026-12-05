@@ -3,12 +3,18 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { AuthorizationFamily, AuthorizationFault, AuthorizationReview } from "../src/harness/families/authorization.ts";
+import type {
+  AuthorizationFamily,
+  AuthorizationFault,
+  AuthorizationReview,
+} from "../src/harness/families/authorization.ts";
 import { runFamilyAssertions } from "../src/harness/runner.ts";
 import { createAuthorizationStandIn } from "../src/harness/standins/authorization.ts";
 import { AUTHORIZATION_CASES } from "../src/tests/authorization-family.ts";
 
-const purposeCase = AUTHORIZATION_CASES.find(({ caseId }) => caseId.endsWith("/authorization-family-extension-purpose"));
+const purposeCase = AUTHORIZATION_CASES.find(({ caseId }) =>
+  caseId.endsWith("/authorization-family-extension-purpose")
+);
 
 async function records(authorization: AuthorizationFamily) {
   assert.ok(purposeCase);
@@ -29,7 +35,10 @@ function reviewing(
 
 test("the case states AS-6a, AS-6b and AS-6c as separate records", async () => {
   const clean = await records(createAuthorizationStandIn());
-  assert.deepEqual(Object.keys(clean).sort((a, b) => a.localeCompare(b)), ["AS-6a", "AS-6b", "AS-6c"]);
+  assert.deepEqual(
+    Object.keys(clean).sort((a, b) => a.localeCompare(b)),
+    ["AS-6a", "AS-6b", "AS-6c"]
+  );
   assert.equal(clean["AS-6a"], "pass");
   assert.equal(clean["AS-6b"], "pass");
 });
