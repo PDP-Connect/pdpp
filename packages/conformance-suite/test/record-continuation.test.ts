@@ -33,9 +33,11 @@ type Defect =
   | "clean"
   | "fresh-tokens"
   | "sync-token-key"
+  | "sync-token-key-noisy"
   | "sync-token-time"
   | "sync-token-epoch"
   | "cursor-key"
+  | "cursor-key-refused"
   | "cursor-value"
   | "hidden-keys-token"
   | "accept-invalid-update"
@@ -70,6 +72,10 @@ interface Continuation {
   readonly sync: boolean;
 }
 
+const NOISE: Row = {
+  data: { id: "noise", label: "noise", event_at: "2030-01-01T00:00:00Z", metadata: { name: "noise", count: 1 } },
+  emitted_at: "2030-01-01T00:00:00Z",
+};
 const opaque = () => randomBytes(18).toString("base64url");
 const text = (value: unknown) => String(value);
 
@@ -123,7 +129,7 @@ function simulate(defect: Defect, semantics: FixtureSemantics) {
         return bytes.toString("base64url");
       })(),
     };
-    const token = forms[defect] ?? opaque();
+    const token = forms[defect === "sync-token-key-noisy" ? "sync-token-key" : defect] ?? opaque();
     snapshots.set(token, new Map(horizon));
     return token;
   };
@@ -133,7 +139,7 @@ function simulate(defect: Defect, semantics: FixtureSemantics) {
       "cursor-key": Buffer.from(JSON.stringify({ last: served?.data.id, n: counter })).toString("base64url"),
       "cursor-value": Buffer.from(`${text(served?.data.label)}:${counter}`).toString("hex"),
     };
-    const token = forms[defect] ?? opaque();
+    const token = forms[defect === "cursor-key-refused" ? "cursor-key" : defect] ?? opaque();
     continuations.set(token, state);
     return token;
   };
@@ -156,6 +162,9 @@ function simulate(defect: Defect, semantics: FixtureSemantics) {
     const cursor = url.searchParams.get("cursor");
     let state: Continuation | undefined;
     if (cursor) {
+      if (defect === "cursor-key-refused") {
+        return reply(500, { error: { code: "server_error" } });
+      }
       state = continuations.get(cursor);
       if (!state) {
         return reply(400, { error: { code: "invalid_cursor" } });
@@ -166,7 +175,10 @@ function simulate(defect: Defect, semantics: FixtureSemantics) {
       if (!earlier) {
         return reply(410, { error: { code: "cursor_expired" } });
       }
-      state = { horizon: new Map(records), items: delta(earlier), offset: 0, sync: true };
+      const noise = { id: "noise", row: NOISE, tomb: false };
+      const items =
+        defect === "sync-token-key-noisy" && from !== "beginning" ? [...delta(earlier), noise] : delta(earlier);
+      state = { horizon: new Map(records), items, offset: 0, sync: true };
     } else {
       const live = [...records].sort(([a], [b]) => b.localeCompare(a));
       state = {
@@ -182,7 +194,7 @@ function simulate(defect: Defect, semantics: FixtureSemantics) {
         return [{ object: "record", id: item.id, instance_id: INSTANCE, deleted: true, removal: "deleted" }];
       }
       const current = records.get(item.id);
-      const served = defect === "serve-deleted-later" ? item.row : current;
+      const served = defect === "serve-deleted-later" || item.id === "noise" ? item.row : current;
       return served ? [envelope(item.id, served)] : [];
     });
     const [first] = data;
@@ -401,6 +413,18 @@ describe("record continuation cases", () => {
         assert.equal(result.outcome, "fail", `${defect}: ${result.detail ?? result.outcome}`);
       }
     }
+  });
+
+  it("reports a readable sync token it already observed when a later session cannot be observed", async () => {
+    // The initial token reveals a seeded key, but the unchanged control session is not empty.
+    const result = await runCaseWith(SYNC_TOKENS, "sync-token-key-noisy", "mutable_state");
+    assert.equal(result.outcome, "fail", result.detail ?? result.outcome);
+  });
+
+  it("reports a readable page cursor it already observed when the next page cannot be observed", async () => {
+    // The first page cursor reveals a seeded key, but the second page is refused.
+    const result = await runCaseWith(PAGE_CURSORS, "cursor-key-refused", "mutable_state");
+    assert.equal(result.outcome, "fail", result.detail ?? result.outcome);
   });
 
   it("holds the equality relation across a hidden-only change", async () => {
