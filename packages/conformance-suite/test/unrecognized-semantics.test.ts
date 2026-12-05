@@ -22,7 +22,13 @@ import type { FixtureRecordWrite, RecordOperatorFixture } from "../src/harness/r
 import { makeContext, runCase } from "../src/harness/runner.ts";
 import { UNRECOGNIZED_SEMANTICS_CASES } from "../src/tests/unrecognized-semantics.ts";
 
-type Treatment = "append_only" | "mutable_state" | "refuse" | "refuse-rewrite-only" | "ignore-rewrite";
+type Treatment =
+  | "append_only"
+  | "mutable_state"
+  | "refuse"
+  | "refuse-rewrite-only"
+  | "ignore-rewrite"
+  | "store-despite-rejecting";
 type Outcome = "accepted" | "duplicate" | "conflict" | "rejected";
 
 const OWNER = "owner-token";
@@ -35,7 +41,10 @@ interface Stored {
 }
 
 /** One loopback RS whose three streams treat writes by `treatments`. */
-async function run(treatments: Readonly<Partial<Record<string, Treatment>>>, options: { semantics?: string } = {}) {
+async function run(
+  treatments: Readonly<Partial<Record<string, Treatment>>>,
+  options: { semantics?: string; missingStream?: boolean } = {}
+) {
   const store = new Map<string, Map<string, Stored>>();
   const server = createServer((incoming, response) => {
     const url = new URL(incoming.url ?? "/", "http://fixture.invalid");
@@ -46,6 +55,9 @@ async function run(treatments: Readonly<Partial<Record<string, Treatment>>>, opt
     const reply = (status: number, body: unknown) =>
       response.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(body));
     if (incoming.headers.authorization !== `Bearer ${OWNER}` || !stream) {
+      return reply(404, { error: { code: "not_found" } });
+    }
+    if (options.missingStream && stream === "future") {
       return reply(404, { error: { code: "not_found" } });
     }
     if (!key) {
@@ -76,6 +88,12 @@ async function run(treatments: Readonly<Partial<Record<string, Treatment>>>, opt
         const existing = rows.get(key);
         const next = { data: { ...input.data }, emitted_at: input.emitted_at };
         if (treatment === "refuse" || (treatment === "refuse-rewrite-only" && existing)) {
+          return Promise.resolve("rejected");
+        }
+        if (treatment === "store-despite-rejecting") {
+          if (!existing) {
+            rows.set(key, next);
+          }
           return Promise.resolve("rejected");
         }
         if (!existing) {
@@ -167,5 +185,33 @@ describe("4.2-4 unrecognized stream semantics", () => {
     const result = await runCase(testCase, makeContext(adapter, []));
     assert.equal(result.outcome, "not-verified");
     assert.ok((result.detail ?? "").includes("unrecognizedSemanticsFixture"), result.detail ?? "");
+  });
+});
+
+describe("4.2-4 an observed behavior is not hidden by a broken control or credited to a rejection that proves nothing", () => {
+  it("fails a replacement or conflict on the unrecognized stream although a control did not show its behavior", async () => {
+    for (const [treatments, expected] of [
+      [{ append_only: "mutable_state", unrecognized: "mutable_state" }, "like mutable_state"],
+      [{ mutable_state: "append_only", unrecognized: "append_only" }, "append-only conflict"],
+      [
+        { append_only: "ignore-rewrite", mutable_state: "ignore-rewrite", unrecognized: "mutable_state" },
+        "like mutable_state",
+      ],
+    ] as const) {
+      // biome-ignore lint/performance/noAwaitInLoops: each treatment needs a fresh loopback RS.
+      const result = await run(treatments);
+      assert.equal(result.outcome, "fail", `${JSON.stringify(treatments)}: ${result.detail ?? ""}`);
+      assert.ok((result.detail ?? "").includes(expected), result.detail ?? "");
+    }
+  });
+
+  it("does not credit a rejection on a stream the owner cannot read", async () => {
+    const result = await run({ unrecognized: "refuse" }, { missingStream: true });
+    assert.equal(result.outcome, "not-verified", result.detail ?? "");
+  });
+
+  it("does not credit a rejected rewrite after an insert that was not accepted", async () => {
+    const result = await run({ unrecognized: "store-despite-rejecting" });
+    assert.equal(result.outcome, "not-verified", result.detail ?? "");
   });
 });
