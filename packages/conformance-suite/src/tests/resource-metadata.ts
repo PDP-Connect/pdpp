@@ -5,6 +5,7 @@ import { frozenInstanceIds } from "../harness/grant-readback.ts";
 import { errorBody, request, requestCore } from "../harness/http.ts";
 import type { CaseContext, CaseVerdict, ConformanceCase } from "../harness/runner.ts";
 import { fail, pass, shareObservation, unverified } from "../harness/runner.ts";
+import type { Evidence } from "../report/result.ts";
 import { matchesFreshnessMembership } from "./freshness-membership.ts";
 import { advertisedGranularity, wholeUnixSecond } from "./freshness-time.ts";
 import { object, rows } from "./record-wire.ts";
@@ -12,6 +13,23 @@ import { object, rows } from "./record-wire.ts";
 const VERSION_HEADER = "PDPP-Version";
 const CORE_VERSION = "0.1";
 const TRAILING_SLASH = /\/$/u;
+
+/**
+ * The HEAD leg of RS-11. Core 2486 puts the version header on error responses too, so an error status that
+ * carries it breaks no rule, but it is no observation of a HEAD that selected the contract for a read that
+ * succeeds (Core 2384 reports a HEAD failure through its status). Only a successful HEAD is credited.
+ */
+function headConfirmation(head: Awaited<ReturnType<typeof request>>, evidence: Evidence[]): CaseVerdict {
+  if (head.headers.get(VERSION_HEADER) !== CORE_VERSION || head.text !== "") {
+    return fail("The bodyless HEAD response did not confirm selected contract 0.1.", evidence);
+  }
+  return head.status >= 200 && head.status < 300
+    ? pass(evidence)
+    : unverified(
+        `The HEAD read of a granted stream answered ${head.status}, so no successful HEAD response was observed to confirm contract 0.1.`,
+        evidence
+      );
+}
 
 async function captureClientFreshness({ adapter, path }: CaseContext, stream: string, token: string) {
   const streamPath = path(`/streams/${encodeURIComponent(stream)}`);
@@ -312,9 +330,7 @@ export const RESOURCE_METADATA_CASES: readonly ConformanceCase[] = [
       if (rejected.status !== 400 || rejected.headers.get(VERSION_HEADER) !== CORE_VERSION) {
         return fail("The unknown-parameter error under selected contract 0.1 failed to confirm 0.1.", evidence);
       }
-      return head.headers.get(VERSION_HEADER) === CORE_VERSION && head.text === ""
-        ? pass(evidence)
-        : fail("The bodyless HEAD response did not confirm selected contract 0.1.", evidence);
+      return headConfirmation(head, evidence);
     },
   },
   freshnessCase(

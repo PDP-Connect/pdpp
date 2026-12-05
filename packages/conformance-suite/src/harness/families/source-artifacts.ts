@@ -6,6 +6,11 @@ import type { ConformanceFamily } from "../family.ts";
 /** The parsed declaration under assessment, supplied by its publisher or reviewer. */
 export interface SourceArtifactsFamily extends ConformanceFamily<"sourceArtifacts"> {
   readonly declaration: unknown;
+  /**
+   * The declaration text exactly as the publisher served it. A parsed declaration keeps only the last of two
+   * identical keys, so without the text a repeated language key (5.5-2) cannot be ruled out.
+   */
+  readonly text?: string;
 }
 
 /** One requirement id per calibrated declaration check. */

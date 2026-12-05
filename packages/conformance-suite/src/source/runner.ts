@@ -173,6 +173,7 @@ async function checkStream(
     const { list } = read;
 
     evidence.pages_checked += 1;
+    const pageIdentities = new Set<string>();
     for (const [record, value] of list.data.entries()) {
       const result = checkRecord(value, checked);
       if (result.status !== "pass") {
@@ -183,6 +184,17 @@ async function checkStream(
           record: record + 1,
         };
       }
+      // One page is one snapshot, so the same record twice in it is a malformed list, not a moving walk.
+      if (pageIdentities.has(result.identity)) {
+        return {
+          ...evidence,
+          status: "fail",
+          code: "repeated-record-identity-in-page",
+          page: evidence.pages_checked,
+          record: record + 1,
+        };
+      }
+      pageIdentities.add(result.identity);
       identities.add(result.identity);
       evidence.records_checked = identities.size;
     }

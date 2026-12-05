@@ -20,7 +20,7 @@
 // the RS's decision trace passively.
 
 import { isDeepStrictEqual } from "node:util";
-import { requestCore } from "../harness/http.ts";
+import { errorBody, requestCore } from "../harness/http.ts";
 import type { ProvenancePolicyFixture, ProvenanceSibling } from "../harness/record-operator-fixture.ts";
 import type { CaseContext, ConformanceCase } from "../harness/runner.ts";
 import { arrange, fail, pass, unverified } from "../harness/runner.ts";
@@ -52,7 +52,13 @@ function policyFault(fixture: ProvenancePolicyFixture, pinned: string | undefine
   if (!(knownKinds.includes(known.kind) && named(unknown.kind) && !knownKinds.includes(unknown.kind))) {
     return "The sibling grants are not one configured known kind and one unrecognized kind.";
   }
-  return known.accessToken === unknown.accessToken ? "The sibling grants share one token." : undefined;
+  if (known.accessToken === unknown.accessToken) {
+    return "The sibling grants share one token.";
+  }
+  // A read of another instance is refused or missing for that reason, whatever the grant's kind says.
+  return known.instanceId === unknown.instanceId
+    ? undefined
+    : "The sibling grants name different instances, so a refusal of one need not come from its kind.";
 }
 
 async function readAs(context: CaseContext, fixture: ProvenancePolicyFixture, sibling: ProvenanceSibling) {
@@ -88,11 +94,8 @@ export const PROVENANCE_POLICY_CASES: readonly ConformanceCase[] = [
       const known = await readAs(context, fixture, fixture.siblings.known);
       const knownPath = `${KNOWN_PREFIX}${fixture.knownPath}`;
       const evidence = [known.response.evidence];
-      if (known.response.status !== 200 || known.row?.id !== fixture.recordId || known.routing !== knownPath) {
-        return unverified(
-          "The known sibling did not read the record on the named known path, so there is no positive control."
-        );
-      }
+      // The unrecognized sibling is read whether or not the control held: a read the RS routed down the
+      // known-only path is a violation that a missing control cannot excuse.
       const unknown = await readAs(context, fixture, fixture.siblings.unknown);
       evidence.push(unknown.response.evidence);
       const { routing } = unknown;
@@ -102,26 +105,42 @@ export const PROVENANCE_POLICY_CASES: readonly ConformanceCase[] = [
           evidence
         );
       }
+      if (known.response.status !== 200 || known.row?.id !== fixture.recordId || known.routing !== knownPath) {
+        return unverified(
+          "The known sibling did not read the record on the named known path, so there is no positive control.",
+          evidence
+        );
+      }
       if (!(routing && UNKNOWN_OUTCOMES.has(routing))) {
         return unverified(
-          `The RS reported no classified routing for the unrecognized sibling (${routing ?? "none"}), so its handling is unverified.`
+          `The RS reported no classified routing for the unrecognized sibling (${routing ?? "none"}), so its handling is unverified.`,
+          evidence
         );
       }
       if (routing === "refused" && unknown.response.status === 200) {
-        return unverified("The RS recorded a refusal but served the record, so the routing label is inconsistent.");
+        return unverified(
+          "The RS recorded a refusal but served the record, so the routing label is inconsistent.",
+          evidence
+        );
       }
-      if (routing === "refused" && ![401, 403, 404].includes(unknown.response.status)) {
-        return unverified("The captured response did not establish an authorization refusal.");
+      // A 401 means the token was not accepted (expired, revoked, unknown) and a 404 that nothing was found;
+      // neither shows that a live grant was refused for its kind. Only a structured authorization refusal does.
+      if (
+        routing === "refused" &&
+        !(unknown.response.status === 403 && typeof errorBody(unknown.response)?.code === "string")
+      ) {
+        return unverified("The captured response did not establish an authorization refusal.", evidence);
       }
       if (routing === "unknown-class" && unknown.response.status !== 200) {
-        return unverified("The fixture did not observe the unknown-class read complete.");
+        return unverified("The fixture did not observe the unknown-class read complete.", evidence);
       }
       if (
         unknown.response.status === 200 &&
         (unknown.row?.id !== fixture.recordId || !isDeepStrictEqual(unknown.row?.data, known.row?.data))
       ) {
         return unverified(
-          "The sibling rows differ in data as well as source.kind, so the pair does not isolate the kind."
+          "The sibling rows differ in data as well as source.kind, so the pair does not isolate the kind.",
+          evidence
         );
       }
       return pass(evidence);

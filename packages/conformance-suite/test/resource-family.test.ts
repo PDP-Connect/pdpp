@@ -102,14 +102,20 @@ test("the cases take every identity from the family's fixture", async () => {
   }
 });
 
+/**
+ * A fault that discloses the internal subject in a single-record read and its refusal is also a disclosure of
+ * the subject to a client, which RS-12b judges on those surfaces too.
+ */
+const ALSO_FAILS: Readonly<Partial<Record<ResourceFault, readonly string[]>>> = { "8.3-2b": ["RS-12b"] };
+
 for (const fault of RESOURCE_FAULTS) {
   test(`the ${fault} fault fails only its own cases when the store uses other names`, async () => {
     const results = await Promise.all(RESOURCE_CASES.map((testCase) => run(testCase, fault, RENAMED)));
     assert.deepEqual(
       results.filter(({ outcome }) => outcome === "fail").map(({ caseId }) => caseId),
-      RESOURCE_CASES.filter(({ requirements }) => requirements.some(({ id }) => id === fault)).map(
-        ({ caseId }) => caseId
-      ),
+      RESOURCE_CASES.filter(({ requirements }) =>
+        requirements.some(({ id }) => id === fault || ALSO_FAILS[fault]?.includes(id))
+      ).map(({ caseId }) => caseId),
       JSON.stringify(results.filter(({ outcome }) => outcome !== "pass"))
     );
   });
@@ -121,9 +127,9 @@ for (const fault of RESOURCE_FAULTS) {
     const failing = results.filter(({ outcome }) => outcome === "fail").map(({ caseId }) => caseId);
     assert.deepEqual(
       failing,
-      RESOURCE_CASES.filter(({ requirements }) => requirements.some(({ id }) => id === fault)).map(
-        ({ caseId }) => caseId
-      ),
+      RESOURCE_CASES.filter(({ requirements }) =>
+        requirements.some(({ id }) => id === fault || ALSO_FAILS[fault]?.includes(id))
+      ).map(({ caseId }) => caseId),
       JSON.stringify(results.filter(({ outcome }) => outcome !== "pass"))
     );
     for (const result of results) {
