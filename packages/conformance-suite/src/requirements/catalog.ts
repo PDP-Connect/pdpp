@@ -21,6 +21,7 @@ export type Role = (typeof CORE_ROLES)[number];
 /** Normative actors outside the Section 9 deployment roles. Their duties are checked on artifacts, not deployments. */
 export type ExternalClauseActor =
   | "source-declaration"
+  | "declaration-publisher"
   | "profile-publisher"
   | "registry-maintainer"
   | "conformance-report-publisher"

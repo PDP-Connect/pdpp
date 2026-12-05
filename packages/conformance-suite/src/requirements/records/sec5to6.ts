@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // Requirement records for Core Sections 5 and 6 (spec-core.md lines 605-1324):
-// one record per duty sentence or keyword-free list item, with its verbatim
-// Core text. Judgment calls on role and trigger are listed in the lane hand-back.
+// one record per duty sentence or keyword-free list item, with Core words preserved and
+// Markdown emphasis delimiters omitted. Judgment calls on role and trigger are listed in the lane hand-back.
 
 import type { RequirementRecord } from "../catalog.ts";
 
@@ -240,9 +240,13 @@ export const SEC5TO6_RECORDS: readonly RequirementRecord[] = [
     evidenceMethod: "signed-statement",
     id: "5.5-4",
     level: "must",
-    role: "source-declaration",
+    role: "declaration-publisher",
     text: "The publisher MUST make every version of one value state the same meaning: a language map carries translations, not different descriptions.",
-    trigger: { kind: "unconditional" },
+    trigger: {
+      kind: "core-condition",
+      coreLine: 856,
+      condition: "A display value is a language map with more than one language version.",
+    },
   },
   {
     coreLine: 856,
@@ -577,11 +581,24 @@ export const SEC5TO6_RECORDS: readonly RequirementRecord[] = [
   {
     coreLine: 942,
     evidenceMethod: "exchange",
-    id: "5.R942-3",
+    id: "5.R942-3a",
     level: "must",
     role: "authorization-server",
     text: "It MUST reject a declaration that requires automatic retrieval of a remote schema, and MUST fail closed when any check fails.",
-    trigger: { condition: "The AS retrieves a declaration.", coreLine: 942, kind: "core-condition" },
+    trigger: {
+      condition: "The AS retrieves a declaration that requires automatic retrieval of a remote schema.",
+      coreLine: 942,
+      kind: "core-condition",
+    },
+  },
+  {
+    coreLine: 942,
+    evidenceMethod: "exchange",
+    id: "5.R942-3b",
+    level: "must",
+    role: "authorization-server",
+    text: "It MUST reject a declaration that requires automatic retrieval of a remote schema, and MUST fail closed when any check fails.",
+    trigger: { condition: "Any retrieval check is performed.", coreLine: 942, kind: "core-condition" },
   },
   {
     coreLine: 944,
@@ -1083,11 +1100,28 @@ export const SEC5TO6_RECORDS: readonly RequirementRecord[] = [
   {
     coreLine: 1090,
     evidenceMethod: "passive",
-    id: "6.R1090-5",
+    id: "6.R1090-5a",
     level: "must",
     role: "authorization-server",
     text: "The AS MUST reject a detail whose code is outside Appendix A and that lacks a non-empty `purpose_description`, with `invalid_authorization_details` in the OAuth/RAR binding, and MUST display that description.",
-    trigger: { kind: "unconditional" },
+    trigger: {
+      kind: "core-condition",
+      coreLine: 1090,
+      condition: "A detail has a purpose code outside Appendix A and lacks a non-empty purpose_description.",
+    },
+  },
+  {
+    coreLine: 1090,
+    evidenceMethod: "exchange",
+    id: "6.R1090-5b",
+    level: "must",
+    role: "authorization-server",
+    text: "The AS MUST reject a detail whose code is outside Appendix A and that lacks a non-empty `purpose_description`, with `invalid_authorization_details` in the OAuth/RAR binding, and MUST display that description.",
+    trigger: {
+      kind: "core-condition",
+      coreLine: 1090,
+      condition: "A purpose_description is supplied and the request reaches owner review.",
+    },
   },
   {
     coreLine: 1090,
@@ -1338,11 +1372,28 @@ export const SEC5TO6_RECORDS: readonly RequirementRecord[] = [
   {
     coreLine: 1148,
     evidenceMethod: "signed-statement",
-    id: "6.8-12",
+    id: "6.8-12a",
     level: "must",
     role: "profile-publisher",
     text: "To make this check possible, the defining profile MUST make each processing credential name the acquisition grants whose held data it covers, and MUST make the processor refuse an input acquired under any grant the credential does not name.",
-    trigger: { kind: "unconditional" },
+    trigger: {
+      kind: "core-condition",
+      coreLine: 1148,
+      condition: "A defining profile issues a processing credential that covers held data.",
+    },
+  },
+  {
+    coreLine: 1148,
+    evidenceMethod: "exchange",
+    id: "6.8-12b",
+    level: "must",
+    role: "client",
+    text: "To make this check possible, the defining profile MUST make each processing credential name the acquisition grants whose held data it covers, and MUST make the processor refuse an input acquired under any grant the credential does not name.",
+    trigger: {
+      kind: "core-condition",
+      coreLine: 1148,
+      condition: "A processor receives input acquired under a grant not named by the credential.",
+    },
   },
   {
     coreLine: 1150,
@@ -1779,11 +1830,24 @@ export const SEC5TO6_RECORDS: readonly RequirementRecord[] = [
   {
     coreLine: 1183,
     evidenceMethod: "exchange",
-    id: "6.11-1",
+    id: "6.11-1a",
     level: "must",
     role: "authorization-server",
     text: "The AS MUST omit a declined optional stream from the grant and MUST retain a `required` stream or refuse issuance.",
     trigger: { condition: "The owner declines an optional stream.", coreLine: 1183, kind: "core-condition" },
+  },
+  {
+    coreLine: 1183,
+    evidenceMethod: "exchange",
+    id: "6.11-1b",
+    level: "must",
+    role: "authorization-server",
+    text: "The AS MUST omit a declined optional stream from the grant and MUST retain a `required` stream or refuse issuance.",
+    trigger: {
+      condition: "The request contains a required stream and the owner attempts to decline it.",
+      coreLine: 1183,
+      kind: "core-condition",
+    },
   },
   {
     coreLine: 1183,

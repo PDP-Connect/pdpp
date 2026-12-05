@@ -76,7 +76,7 @@ export const EXTERNAL_ACTOR_STATEMENT_DUTIES: readonly SignedStatementDuty[] = [
     "A profile is a separate published document; the Core text and every artifact this suite receives show nothing about what the profile defines."
   ),
   duty(
-    "6.8-12",
+    "6.8-12a",
     "A profile is a separate published document; the Core text and every artifact this suite receives show nothing about what the profile defines."
   ),
   duty(
