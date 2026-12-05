@@ -152,8 +152,8 @@ const row = (
   const common = {
     claims: full,
     claimsSha256: claimsDigest(full),
-    clientId: "client",
-    credentialId: "c1",
+    clientId: over.clientId ?? "client",
+    credentialId: over.credentialId ?? "c1",
     transactionId: id,
   };
   return {
@@ -172,4 +172,68 @@ it("form positive control: a formless accepted request is not a valid-form contr
   assert.equal(stateOf(paired, "invalid-request", "as-rejects-with-invalid-request:form-malformed"), "unobserved");
   const real = traceOf([row("ok", T, 200, { form: form() }), refusal]);
   assert.equal(stateOf(real, "invalid-request", "as-rejects-with-invalid-request:form-malformed"), "verified");
+});
+
+it("positive control: only the success answer Core fixes (HTTP 200) is a positive decision", () => {
+  const empty = traceOf([row("ok", T, 204, { form: form() })]);
+  assert.equal(stateOf(empty, "invalid-request", "as-accepts-valid:form"), "unobserved");
+  const refusal = row("bad", T + 10, 400, { form: form({ contentType: "application/json" }) }, { error: "invalid_request" });
+  const beside204 = traceOf([row("ok", T, 204, { form: form() }), refusal]);
+  assert.equal(stateOf(beside204, "invalid-request", "as-rejects-with-invalid-request:form-malformed"), "unobserved");
+  const ok = traceOf([row("ok", T, 200, { form: form() })]);
+  assert.equal(stateOf(ok, "invalid-request", "as-accepts-valid:form"), "verified");
+});
+
+it("positive control: an empty 2xx beside a disabled-token refusal does not verify the refusal", () => {
+  const facet = "disabled-never-presented-token-is-refused";
+  const controls = [control({ disabledAt: T + 500, id: "c-never" }), control({ id: "c-live" })];
+  const refusal = row("refused", T + 1000, 401, {}, { credentialId: "c-never", error: "invalid_token", origin: "refusal-audit" });
+  const beside = (status: number) =>
+    baseTrace({
+      controls,
+      decisions: [refusal.decision, row("ok", T + 900, status, {}, { credentialId: "c-live" }).decision],
+      egress: [row("ok", T + 900, status, {}, { credentialId: "c-live" }).sent],
+    });
+  assert.equal(stateOf(beside(204), "disabled-token", facet), "unobserved");
+  assert.equal(stateOf(beside(200), "disabled-token", facet), "verified");
+});
+
+it("positive control: an empty 2xx on a recovery credential does not show recovered lifecycle access", () => {
+  const facet = "recovery-yields-lifecycle-access-only";
+  const controls = [
+    control({ disabledAt: T + 100, id: "c-lost" }),
+    control({ id: "c-recovery", issuedAt: T + 600, kind: "recovery", tokenSha256: "00" }),
+  ];
+  const refusal = row("refused", T + 300, 401, {}, { credentialId: "c-lost", error: "invalid_token", origin: "refusal-audit" });
+  const used = (status: number) => {
+    const after = row("after", T + 700, status, {}, { credentialId: "c-recovery" });
+    return baseTrace({
+      approvals: [
+        {
+          approvalId: "approval",
+          approvedGrantIds: ["g1"],
+          clientId: "client",
+          dataGrantIdsCreated: [],
+          issuedAt: T + 600,
+          readAuthority: false,
+          recoveryCredentialId: "c-recovery",
+          refreshTokenIssued: false,
+        },
+      ],
+      controls,
+      decisions: [refusal.decision, after.decision],
+      egress: [after.sent],
+    });
+  };
+  assert.equal(stateOf(used(204), "recovery", facet), "unobserved");
+  assert.equal(stateOf(used(200), "recovery", facet), "verified");
+});
+
+it("positive control: a matching retry answered with an empty 2xx does not verify the retry obligation", () => {
+  const withMatch = (status: number) => {
+    const trace = retryTrace(SNAPSHOT, [instruction("g1", "ins-1", T + 100), instruction("g2", "ins-2", T + 200)]);
+    return { ...trace, retries: trace.retries.map((retry) => (retry.transactionId === "retry-match" ? { ...retry, status } : retry)) };
+  };
+  assert.equal(stateOf(withMatch(204), "revocation-retry", RETRY), "unobserved");
+  assert.equal(stateOf(withMatch(200), "revocation-retry", RETRY), "verified");
 });

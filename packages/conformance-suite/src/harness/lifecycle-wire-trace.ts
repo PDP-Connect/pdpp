@@ -550,6 +550,12 @@ interface Transaction {
 }
 
 const accepted = (status: number) => status >= 200 && status < 300;
+/**
+ * The one success answer Core 7.21 fixes is HTTP 200 with the lifecycle answers. The trace carries a status, not the
+ * answer body, so any other 2xx (an empty 204, say) shows no assessment. It can still be an acceptance of a defect,
+ * but it is no positive control.
+ */
+const answered = (status: number) => status === 200;
 /** A decision on the credential. Rate limits and server faults decide nothing. */
 const refused = (status: number) => status >= 400 && status < 500 && status !== 429;
 const noDecision = (status: number) => !(accepted(status) || refused(status));
@@ -677,7 +683,7 @@ function asFacet(
     live(tx) &&
     pool.some(
       (other) =>
-        accepted(other.decision.status) &&
+        answered(other.decision.status) &&
         validControl(family)(other) &&
         live(other) &&
         other.decision.clientId === tx.decision.clientId &&
@@ -784,7 +790,7 @@ function asAcceptsValid(family: Family, transactions: readonly Transaction[], wi
   const reused = new Set<Transaction>(family === "form" ? [] : reuses(transactions, family, windowMs));
   const control = transactions
     .filter(usesProof(family))
-    .some((tx) => validControl(family)(tx) && !reused.has(tx) && accepted(tx.decision.status));
+    .some((tx) => validControl(family)(tx) && !reused.has(tx) && answered(tx.decision.status));
   return control
     ? verified(facet, "The AS accepted a request with conforming claims.")
     : unobserved(facet, "No accepted request with conforming claims was recorded.");
@@ -835,7 +841,7 @@ function disabledTokenFinding(trace: LifecycleWireTrace, transactions: readonly 
   const paired = defectFreeRefusals.filter((tx) =>
     transactions.some(
       (other) =>
-        accepted(other.decision.status) &&
+        answered(other.decision.status) &&
         other.defects.length === 0 &&
         other.decision.clientId === tx.decision.clientId &&
         other.control.kind === tx.control.kind
@@ -915,7 +921,7 @@ function recoveredFacet(trace: LifecycleWireTrace, transactions: readonly Transa
       transactions.some(
         (tx) =>
           tx.decision.credentialId === recovery.id &&
-          accepted(tx.decision.status) &&
+          answered(tx.decision.status) &&
           tx.defects.length === 0 &&
           tx.decision.receivedAt >= approval.issuedAt
       );
@@ -1059,7 +1065,7 @@ function retryFindings(trace: LifecycleWireTrace): WireFinding[] {
     const snapshotCoversScope = instructionPreservation(trace.instructions, revocation) !== "no-snapshot";
     for (const retry of retries) {
       if (matches(retry)) {
-        matchingAccepted ||= accepted(retry.status) && snapshotCoversScope;
+        matchingAccepted ||= answered(retry.status) && snapshotCoversScope;
       } else if (accepted(retry.status) || recordedFor(retry.transactionId).length) {
         findings.push(violated(facet, `Retry ${retry.transactionId} authorized a new scope, disposition or report.`));
       } else if (refused(retry.status)) {
