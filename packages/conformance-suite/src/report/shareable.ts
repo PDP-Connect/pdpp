@@ -140,6 +140,11 @@ export function shareableReport(report: ConformanceReport): ShareableReport {
   if (report.suite.revision === null) {
     throw new Error("Cannot publish a report whose suite revision is unknown: run the suite from a Git checkout.");
   }
+  if (report.suite.dirty !== false) {
+    throw new Error(
+      "Cannot publish a report from a suite tree with uncommitted changes (or unknown cleanliness): commit the changes and rerun."
+    );
+  }
   const reviewIdentity = readTargetReviewIdentity(report.target.reviewIdentity);
   return {
     disclosure: "shareable",

@@ -4,6 +4,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { buildReport } from "../src/report/result.ts";
+import { inspectReportClassification } from "../src/report/classification.ts";
 import { digest, shareableReport } from "../src/report/shareable.ts";
 import { assessFamilies, runSuite, SUITE } from "../src/suite.ts";
 import { ReferenceTargetAdapter } from "../src/targets/reference-adapter.ts";
@@ -44,4 +45,25 @@ test("the published subject carries adapter-authored limits as digests unless th
   assert.match(published.subject.limits[0] ?? "", SHA256_LIMIT);
   const named = await assessFamilies(adapter, ["resource-server"], { nameSubject: true });
   assert.deepEqual(named.subject.limits, [LIMIT]);
+});
+
+const UNCOMMITTED = /uncommitted|dirty/iu;
+
+test("a report from a tree with uncommitted suite changes cannot be published as the locked build", () => {
+  const dirty = buildReport({ suite: { ...SUITE, revision: "a".repeat(40), dirty: true }, target, run, cases: [] });
+  assert.throws(() => shareableReport(dirty), UNCOMMITTED);
+  const unknown = buildReport({ suite: { ...SUITE, revision: "a".repeat(40), dirty: null }, target, run, cases: [] });
+  assert.throws(() => shareableReport(unknown), UNCOMMITTED);
+});
+
+test("the publisher check refuses a shareable report that names a dirty or unknown tree", () => {
+  const clean = shareableReport(
+    buildReport({ suite: { ...SUITE, revision: "a".repeat(40), dirty: false }, target, run, cases: [] })
+  );
+  const inspect = (suite: object) =>
+    inspectReportClassification(Buffer.from(JSON.stringify({ ...clean, suite: { ...clean.suite, ...suite } })));
+  assert.doesNotThrow(() => inspect({}));
+  for (const suite of [{ dirty: true }, { dirty: null }, { revision: null }, { dirty: undefined }]) {
+    assert.throws(() => inspect(suite), /shareable report/u, JSON.stringify(suite));
+  }
 });

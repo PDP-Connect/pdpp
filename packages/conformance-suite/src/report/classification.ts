@@ -66,8 +66,11 @@ export function inspectReportClassification(bytes: Uint8Array) {
     return inspectMigrated(document, bytes);
   }
   const { roles } = object(document.target);
+  const suite = object(document.suite);
   if (
     document.disclosure !== "shareable" ||
+    typeof suite.revision !== "string" ||
+    suite.dirty !== false ||
     object(document.spec).sha256 !== SPEC_SOURCE.sha256 ||
     object(document.suite).sha256 !== SUITE_SHA256 ||
     !Array.isArray(roles) ||
