@@ -98,15 +98,16 @@ export const CLIENT_VIEW_CASES: readonly ConformanceCase[] = [
         }
         plainSent ||= index === 0;
         const redeemed = redeemedViews(client, issued);
-        if (!(authorized.ok && redeemed.length > 0)) {
-          // An observed rewrite of a later identifier still decides the case, so keep going.
-          unresolved ??= `The peer did not complete a fixture authorization for the selected view ${JSON.stringify(view)}.`;
-          continue;
-        }
+        // What the fixture redeemed is observed independently of what the application reports, so a wrong view
+        // decides the case whether or not the application says its authorization completed.
         if (redeemed.some((observed) => observed !== view)) {
           return fail(
             `The fixture redeemed view ${redeemed.map((value) => JSON.stringify(value)).join(", ")} for a selection of ${JSON.stringify(view)}.`
           );
+        }
+        if (!(authorized.ok && redeemed.length > 0)) {
+          // Only a pass needs the completion; an observed rewrite of a later identifier still decides the case.
+          unresolved ??= `The peer did not complete a fixture authorization for the selected view ${JSON.stringify(view)}.`;
         }
       }
       return unresolved === undefined ? pass() : unverified(unresolved);
