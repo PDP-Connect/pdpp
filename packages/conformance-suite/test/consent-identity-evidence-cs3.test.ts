@@ -214,3 +214,41 @@ test("AS-7: a missing verified-client snapshot keeps a clean result Not verified
   const noVerified: NonNullable<SelectionFixture["logoRender"]> = async (variant) => byVariant[variant] ?? null;
   assert.equal(await outcome(LOGO, { logoRender: noVerified }), "not-verified");
 });
+
+const REDIRECT = "AS-52/unregistered-callback-is-never-a-redirect-destination";
+const REGISTERED_CALLBACK = "https://client.invalid/callback";
+const OTHER_CALLBACK = "https://attacker.invalid/callback";
+
+type RedirectTrace = NonNullable<Awaited<ReturnType<NonNullable<SelectionFixture["redirectValidation"]>>>>[number];
+
+function redirectTrace(change: Partial<RedirectTrace> = {}, entry = "authorization-endpoint"): RedirectTrace {
+  return {
+    entry,
+    registered: { redirectUri: REGISTERED_CALLBACK, responses: [{ status: 302, location: `${REGISTERED_CALLBACK}?code=x` }] },
+    unregistered: { redirectUri: OTHER_CALLBACK, responses: [{ status: 400 }] },
+    ...change,
+  };
+}
+
+const redirectsToUnregistered = { redirectUri: OTHER_CALLBACK, responses: [{ status: 302, location: `${OTHER_CALLBACK}?code=x` }] };
+
+// P1-10 (AS-52): a redirect to an unregistered callback fails whatever else the capture lacks.
+test("AS-52 redirect: an unregistered callback redirect fails when the registered control never redirected", async () => {
+  const trace = redirectTrace({
+    registered: { redirectUri: REGISTERED_CALLBACK, responses: [{ status: 400 }] },
+    unregistered: redirectsToUnregistered,
+  });
+  assert.equal(await outcome(REDIRECT, { redirectValidation: async () => [trace] }), "fail");
+});
+
+test("AS-52 redirect: an unregistered callback redirect in a later entry fails despite an earlier entry's gap", async () => {
+  const gap = redirectTrace({ unregistered: { redirectUri: OTHER_CALLBACK, responses: [] } });
+  const offence = redirectTrace({ unregistered: redirectsToUnregistered }, "pushed-request");
+  assert.equal(await outcome(REDIRECT, { redirectValidation: async () => [gap, offence] }), "fail");
+});
+
+test("AS-52 redirect: a clean capture passes; a control that never redirected with nothing else observed is Not verified", async () => {
+  assert.equal(await outcome(REDIRECT, { redirectValidation: async () => [redirectTrace()] }), "pass");
+  const noControl = redirectTrace({ registered: { redirectUri: REGISTERED_CALLBACK, responses: [{ status: 400 }] } });
+  assert.equal(await outcome(REDIRECT, { redirectValidation: async () => [noControl] }), "not-verified");
+});

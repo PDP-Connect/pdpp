@@ -23,6 +23,7 @@ import type {
   DeclarationLabel,
   IdentifierElection,
   RedirectResponse,
+  RedirectValidationTrace,
   SelectionFixture,
 } from "../harness/selection-fixture.ts";
 import { accepted, detail } from "./selection-request-shape.ts";
@@ -352,6 +353,30 @@ function ownedBy(response: RedirectResponse, callback: string): boolean {
   }
 }
 
+function redirectVerdict(traces: readonly RedirectValidationTrace[]): CaseVerdict {
+  // Offences first: a redirect to an unregistered callback fails whatever else the capture lacks.
+  for (const { entry, registered, unregistered } of traces) {
+    if (
+      registered.redirectUri !== unregistered.redirectUri &&
+      unregistered.responses.some((response) => ownedBy(response, unregistered.redirectUri))
+    ) {
+      return fail(`The ${entry} flow redirected to a callback that was not registered.`);
+    }
+  }
+  for (const { entry, registered, unregistered } of traces) {
+    if (registered.redirectUri === unregistered.redirectUri) {
+      return unverified(`The ${entry} fixture did not use two different callbacks.`);
+    }
+    if (!registered.responses.some((response) => ownedBy(response, registered.redirectUri))) {
+      return unverified(`The ${entry} control never redirected to its registered callback.`);
+    }
+    if (unregistered.responses.length === 0) {
+      return unverified(`The ${entry} unregistered request recorded no response.`);
+    }
+  }
+  return pass();
+}
+
 function redirectCase(): ConformanceCase {
   return consentCase(
     { requirementId: "AS-52" },
@@ -364,21 +389,7 @@ function redirectCase(): ConformanceCase {
       if (!traces || traces.length === 0) {
         return unverified("No redirect-validation responses were captured.");
       }
-      for (const { entry, registered, unregistered } of traces) {
-        if (registered.redirectUri === unregistered.redirectUri) {
-          return unverified(`The ${entry} fixture did not use two different callbacks.`);
-        }
-        if (!registered.responses.some((response) => ownedBy(response, registered.redirectUri))) {
-          return unverified(`The ${entry} control never redirected to its registered callback.`);
-        }
-        if (unregistered.responses.length === 0) {
-          return unverified(`The ${entry} unregistered request recorded no response.`);
-        }
-        if (unregistered.responses.some((response) => ownedBy(response, unregistered.redirectUri))) {
-          return fail(`The ${entry} flow redirected to a callback that was not registered.`);
-        }
-      }
-      return pass();
+      return redirectVerdict(traces);
     }
   );
 }
