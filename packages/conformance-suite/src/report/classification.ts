@@ -9,6 +9,9 @@ import { buildSection9ScenarioEvidence } from "./section9-scenarios.ts";
 
 /** Legacy outcomes a migrated row carries unchanged; every other legacy outcome migrates to not-verified. */
 const CARRIED: ReadonlySet<string> = new Set(["pass", "fail", "advisory"]);
+/** Every legacy tally the importer writes, zero or not; a count is never left out. */
+const TALLY_KEYS = ["pass", "fail", "advisory", "skip", "unsupported", "not-tested"] as const;
+const UNREGISTERED_LABEL = /^unregistered-case-\d{4}$/u;
 const CLAUSES = ["9.4-1", "9.5-1"] as const;
 
 function object(value: unknown): Record<string, unknown> {
@@ -30,6 +33,8 @@ function inspectMigrated(document: Record<string, unknown>, bytes: Uint8Array) {
   const migrated = rows(document.rows);
   const legacy = object(document.legacyTallies);
   const tally = (key: string) => migrated.filter((row) => row.legacyOutcome === key).length;
+  const registered = new Set(ALL_CASES.map(({ caseId }) => caseId));
+  const tallied = new Set<string>([...TALLY_KEYS, ...migrated.map((row) => String(row.legacyOutcome))]);
   const invalid = [
     ...(migrated.length === 0 ? ["no-rows"] : []),
     ...(new Set(migrated.map((row) => row.caseId)).size === migrated.length ? [] : ["duplicate-case"]),
@@ -40,10 +45,15 @@ function inspectMigrated(document: Record<string, unknown>, bytes: Uint8Array) {
     )
       ? ["outcome-polarity"]
       : []),
-    ...Object.keys(legacy)
+    ...(migrated.some(
+      (row) => !(typeof row.caseId === "string" && (registered.has(row.caseId) || UNREGISTERED_LABEL.test(row.caseId)))
+    )
+      ? ["unknown-case"]
+      : []),
+    ...[...new Set([...tallied, ...Object.keys(legacy)])]
       .filter((key) => legacy[key] !== tally(key))
       .map((key) => `tally-${key}`),
-    ...(document.exitCode === 0 ? ["complete-verdict"] : []),
+    ...(document.exitCode === 1 || document.exitCode === 2 ? [] : ["complete-verdict"]),
   ];
   return {
     actor: "conformance-report-publisher",
@@ -66,8 +76,11 @@ export function inspectReportClassification(bytes: Uint8Array) {
     return inspectMigrated(document, bytes);
   }
   const { roles } = object(document.target);
+  const suite = object(document.suite);
   if (
     document.disclosure !== "shareable" ||
+    typeof suite.revision !== "string" ||
+    suite.dirty !== false ||
     object(document.spec).sha256 !== SPEC_SOURCE.sha256 ||
     object(document.suite).sha256 !== SUITE_SHA256 ||
     !Array.isArray(roles) ||
