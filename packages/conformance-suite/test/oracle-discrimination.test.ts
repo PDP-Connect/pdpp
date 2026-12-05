@@ -2476,7 +2476,14 @@ describe("signed fixture URL lifetime", () => {
     token: { limit: 30_000, observed: { cacheExpiresAt: 50_000, tokenExpiresAt: 30_000 } },
     grant: { limit: 35_000, observed: { cacheExpiresAt: 50_000, tokenExpiresAt: 45_000, grantExpiresAt: 35_000 } },
   };
-  type Mode = "correct" | "late" | "late-control-down" | "outside-fixture" | "unsigned";
+  type Mode =
+    | "correct"
+    | "late"
+    | "late-control-down"
+    | "outside-fixture"
+    | "unsigned"
+    | "rate-limited"
+    | "temporarily-unavailable";
   const STORAGE_PATH = "/signed-fixture";
 
   async function runExpiryCase(kind: SignedBlobDeadline, mode: Mode) {
@@ -2536,6 +2543,12 @@ describe("signed fixture URL lifetime", () => {
         (url, bearer, reply) => {
           assert.equal(bearer, "Bearer fixture-attachment-client");
           assert.equal(url.searchParams.get("instance_id"), "fixture-instance");
+          if (mode === "rate-limited") {
+            return reply(429, { error: { code: "rate_limit_exceeded" } });
+          }
+          if (mode === "temporarily-unavailable") {
+            return reply(503, { error: { code: "temporarily_unavailable" } });
+          }
           const lateExpiry = kind === "introspection" ? now + 60_000 : bound.limit + 1000;
           const expiry = mode === "late" || mode === "late-control-down" ? lateExpiry : bound.limit;
           const location =
@@ -2576,6 +2589,16 @@ describe("signed fixture URL lifetime", () => {
     assert.equal(outside.outcome, "not-verified", outside.detail ?? "");
     const unsigned = await runExpiryCase("cache", "unsigned");
     assert.equal(unsigned.outcome, "fail", unsigned.detail ?? "");
+  });
+
+  it("leaves a signed blob request answered 429 not verified", async () => {
+    const result = await runExpiryCase("cache", "rate-limited");
+    assert.equal(result.outcome, "not-verified", result.detail ?? "");
+  });
+
+  it("leaves a signed blob request answered 503 not verified", async () => {
+    const result = await runExpiryCase("cache", "temporarily-unavailable");
+    assert.equal(result.outcome, "not-verified", result.detail ?? "");
   });
 });
 

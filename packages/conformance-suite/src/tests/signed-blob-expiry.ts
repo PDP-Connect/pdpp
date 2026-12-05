@@ -3,7 +3,7 @@
 
 import { createHash } from "node:crypto";
 import type { SignedBlobDeadline, SignedBlobExpiryFixture } from "../harness/adapter.ts";
-import { requestBytes, requestCoreBytes } from "../harness/http.ts";
+import { isNonDecision, requestBytes, requestCoreBytes } from "../harness/http.ts";
 import type { ConformanceCase } from "../harness/runner.ts";
 import { arrange, fail, pass, unverified } from "../harness/runner.ts";
 import type { Evidence } from "../report/result.ts";
@@ -82,6 +82,9 @@ async function checkStorageLifetime(
 ) {
   const before = await readSignature(signed, fixture.sha256);
   evidence.push(before.evidence);
+  if (isNonDecision(before.status)) {
+    return unverified(`The pre-deadline storage read returned ${before.status} without a decision.`, evidence);
+  }
   if (!before.matches) {
     return fail(
       `The issued signature did not serve the expected fixture bytes before the bound (HTTP ${before.status}).`,
@@ -97,6 +100,9 @@ async function checkStorageLifetime(
   }
   const expired = await readSignature(signed, fixture.sha256);
   evidence.push(expired.evidence);
+  if (isNonDecision(expired.status)) {
+    return unverified(`The deadline storage read returned ${expired.status} without a decision.`, evidence);
+  }
   // A signature that still serves the exact bytes at the deadline fails on its own;
   // the control is needed only to read a denial as a pass.
   if (expired.matches) {
@@ -108,6 +114,9 @@ async function checkStorageLifetime(
   }
   const control = await readSignature(fresh, fixture.sha256);
   evidence.push(control.evidence);
+  if (isNonDecision(control.status)) {
+    return unverified(`The independent storage control returned ${control.status} without a decision.`, evidence);
+  }
   if (!control.matches) {
     return unverified("The independent signed storage control did not serve fixture bytes at the deadline.");
   }
@@ -142,6 +151,9 @@ export const SIGNED_BLOB_EXPIRY_CASES: readonly ConformanceCase[] = DEADLINES.ma
     const evidence = [{ ...response.evidence, response: { ...response.evidence.response, headers: safeHeaders } }];
     if (response.status === 200) {
       return unverified("The fixture blob used direct delivery.");
+    }
+    if (response.status !== 302 && isNonDecision(response.status)) {
+      return unverified(`HTTP ${response.status} did not decide this resource-server check.`, [response.evidence]);
     }
     if (response.status !== 302) {
       return fail(`Expected a redirect for the authorized fixture blob, received HTTP ${response.status}.`, evidence);

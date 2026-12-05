@@ -174,6 +174,7 @@ export const VIEW_CASES: readonly ConformanceCase[] = [
     appliesWhen: supportsViews,
     assertion:
       "A grant issued by view name is bound to the fields resolved at issuance: widening the view afterwards does not widen the existing grant.",
+    // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: before/after reads and widening must stay in one ordered AS-13 observation.
     async run({ adapter, streams, path }) {
       const declared = await firstDeclaredView(adapter);
       if (!declared) {
@@ -243,6 +244,12 @@ export const VIEW_CASES: readonly ConformanceCase[] = [
       const after = await requestCore(adapter.baseUrl, recordsPath, { token: issued.accessToken });
 
       const evidence: Evidence[] = [resolvedEvidence, before.evidence, after.evidence];
+      if (before.status === 200 && recordsExposing(before.json, widenWith)) {
+        return fail(
+          `The original access token already returned '${widenWith}' before the view was widened, so the token was not projected to its approved field set.`,
+          evidence
+        );
+      }
       if (after.status === 200 && recordsExposing(after.json, widenWith)) {
         return fail(
           `After field '${widenWith}' was added to view '${declared.view}', the ORIGINAL access token began returning that field. Core Section 5 "View evolution": grants are bound to the field set resolved at issuance and \`fields\` in the StreamGrant is authoritative, not the view name — adding a field to a view never silently widens an existing grant. Re-consent is required before a client reaches new fields. The owner approved ${JSON.stringify(declared.fields)}; the client now receives '${widenWith}' as well.`,

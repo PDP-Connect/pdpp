@@ -20,7 +20,7 @@ import { isDeepStrictEqual } from "node:util";
 import type { BlobFixture, SeededStream, TargetAdapter } from "../harness/adapter.ts";
 import { REQUIRED_GRANT_VERSION } from "../harness/grant-schema.ts";
 import type { PdppResponse } from "../harness/http.ts";
-import { errorBody, request, requestCore, requestCoreBytes } from "../harness/http.ts";
+import { errorBody, isNonDecision, request, requestCore, requestCoreBytes } from "../harness/http.ts";
 import { isValidMediaType } from "../harness/media-type.ts";
 import type { CaseContext, CaseVerdict, ConformanceCase } from "../harness/runner.ts";
 import { fail, pass, unverified } from "../harness/runner.ts";
@@ -222,6 +222,9 @@ async function verifyPositiveRecordsRead(
   query?: Record<string, string>
 ): Promise<CaseVerdict> {
   const response = await requestCore(adapter.baseUrl, recordsPath, { token, ...(query ? { query } : {}) });
+  if (isNonDecision(response.status)) {
+    return unverified(`HTTP ${response.status} did not decide this resource-server check.`, [response.evidence]);
+  }
   if (response.status !== 200) {
     return fail(
       `A positive-control read returned ${response.status} instead of 200, so this run cannot distinguish an enforced limit from a target that denies reads.`,
@@ -272,6 +275,9 @@ async function discoverBlobInstance(
     const response = await requestCore(adapter.baseUrl, path(`/streams/${encodeURIComponent(stream.name)}/records`), {
       token,
     });
+    if (isNonDecision(response.status)) {
+      return unverified(`HTTP ${response.status} did not decide this resource-server check.`, [response.evidence]);
+    }
     if (response.status !== 200) {
       return fail(`The grant could not read the blob fixture's stream (HTTP ${response.status}).`, [response.evidence]);
     }
@@ -310,6 +316,9 @@ async function verifyAuthorizedBlobFetch(
 
   if (response.status === 302) {
     return redirectHeaderFailure(response.evidence, response.headers) ?? pass([response.evidence]);
+  }
+  if (isNonDecision(response.status)) {
+    return unverified(`HTTP ${response.status} did not decide this resource-server check.`, [response.evidence]);
   }
   if (response.status !== 200) {
     return fail(`Expected 200 (or a 302 to a signed URL) reading the fixture blob itself, got ${response.status}.`, [
@@ -407,6 +416,9 @@ async function excludedReferenceCase(
     query: { instance_id: instanceId },
   });
   evidence.push(response.evidence);
+  if (isNonDecision(response.status)) {
+    return unverified(`HTTP ${response.status} did not decide this resource-server check.`, [response.evidence]);
+  }
   if (response.status === 200 || response.status === 302) {
     return fail(
       `Overbroad access: a grant that fetches blob "${fixture.blobId}" was served blob "${excluded.blobId}", which no record it may read references through its ${key === "projectionExcluded" ? "field projection" : "time window"}.`,
@@ -825,6 +837,9 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
       const response = await requestCore(adapter.baseUrl, path("/streams"), {
         token: grant.accessToken,
       });
+      if (isNonDecision(response.status)) {
+        return unverified(`HTTP ${response.status} did not decide this resource-server check.`, [response.evidence]);
+      }
       if (response.status !== 200) {
         return fail(`Expected 200 from the list-streams endpoint, got ${response.status}.`, [response.evidence]);
       }
@@ -885,6 +900,9 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
         return verifyBlobRedirect(response.evidence, response.headers);
       }
 
+      if (isNonDecision(response.status)) {
+        return unverified(`HTTP ${response.status} did not decide this resource-server check.`, [response.evidence]);
+      }
       if (response.status !== 200) {
         return fail(`Expected 200 (or a 302 to a signed URL) from the blob-fetch endpoint, got ${response.status}.`, [
           response.evidence,
@@ -1064,8 +1082,14 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
           query: { instance_id: instanceId },
         }
       );
+      if (isNonDecision(response.status)) {
+        return unverified(`HTTP ${response.status} did not decide this resource-server check.`, [response.evidence]);
+      }
       if (response.status === 200 || response.status === 302) {
         return fail("Overbroad access: a blob outside the grant was served.", [...positiveEvidence, response.evidence]);
+      }
+      if (isNonDecision(response.status)) {
+        return unverified(`HTTP ${response.status} did not decide this resource-server check.`, [response.evidence]);
       }
       if (response.status !== 404 || errorBody(response)?.code !== "blob_not_found") {
         return fail(
@@ -1145,11 +1169,17 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
         query: { instance_id: instanceId },
       });
 
+      if (isNonDecision(response.status)) {
+        return unverified(`HTTP ${response.status} did not decide this resource-server check.`, [response.evidence]);
+      }
       if (response.status === 200 || response.status === 302) {
         return fail(
           `Unauthorized access: blob "${fixture.blobId}" was served to a request carrying no access token. Got ${response.status}.`,
           [...positiveEvidence, response.evidence]
         );
+      }
+      if (isNonDecision(response.status)) {
+        return unverified(`HTTP ${response.status} did not decide this resource-server check.`, [response.evidence]);
       }
       if (response.status !== 401) {
         return fail(`Expected 401 for a blob fetch carrying no token, got ${response.status}.`, [
@@ -1184,6 +1214,9 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
       const response = await requestCore(adapter.baseUrl, path(`/streams/${encodeURIComponent(stream.name)}/records`), {
         token: grant.accessToken,
       });
+      if (isNonDecision(response.status)) {
+        return unverified(`HTTP ${response.status} did not decide this resource-server check.`, [response.evidence]);
+      }
       if (response.status !== 200) {
         return fail(`A grant naming stream "${stream.name}" did not permit reading it: got ${response.status}.`, [
           response.evidence,
@@ -1217,6 +1250,9 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
       const response = await requestCore(adapter.baseUrl, records(ungranted.name), { token: grant.accessToken });
       const evidence = [...(control.evidence ?? []), response.evidence];
       const error = errorBody(response);
+      if (isNonDecision(response.status)) {
+        return unverified(`HTTP ${response.status} did not decide this resource-server check.`, [response.evidence]);
+      }
       if (response.status !== 403 || error?.type !== "permission_error" || error.code !== "grant_stream_not_allowed") {
         return fail(
           `A live token denied an ungranted stream must receive HTTP 403 permission_error grant_stream_not_allowed. Received HTTP ${response.status}, type ${error?.type ?? "absent"}, code ${error?.code ?? "absent"}.`,
@@ -1266,6 +1302,9 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
       const response = await requestCore(adapter.baseUrl, path(`/streams/${encodeURIComponent(stream.name)}/records`), {
         token: grant.accessToken,
       });
+      if (isNonDecision(response.status)) {
+        return unverified(`HTTP ${response.status} did not decide this resource-server check.`, [response.evidence]);
+      }
       if (response.status !== 200) {
         return fail(`A field-narrowed grant did not permit reading its stream: got ${response.status}.`, [
           response.evidence,
@@ -1328,6 +1367,9 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
         return unverified("The adapter seeded no streams.");
       }
       const response = await requestCore(adapter.baseUrl, path(`/streams/${encodeURIComponent(stream.name)}/records`));
+      if (isNonDecision(response.status)) {
+        return unverified(`HTTP ${response.status} did not decide this resource-server check.`, [response.evidence]);
+      }
       if (response.status !== 401) {
         return fail(`Expected 401 for a request carrying no token, got ${response.status}.`, [response.evidence]);
       }
@@ -1371,6 +1413,9 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
         );
       }
       const error = errorBody(response);
+      if (isNonDecision(response.status)) {
+        return unverified(`HTTP ${response.status} did not decide this resource-server check.`, [response.evidence]);
+      }
       if (response.status !== 403) {
         return fail(
           `Expected 403 for a stream outside the grant, got ${response.status} with code ${error?.code ?? "none"}. Section 8's error table binds stream-not-in-grant to 403 grant_stream_not_allowed. Access was correctly refused, so this is a classification defect rather than an access-control one: a client branching on the documented code will not recognise this response.`,
@@ -1420,11 +1465,17 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
       const recordsPath = path(`/streams/${encodeURIComponent(stream.name)}/records`);
       const response = await requestCore(adapter.baseUrl, recordsPath, { token: forged });
 
+      if (isNonDecision(response.status)) {
+        return unverified(`HTTP ${response.status} did not decide this resource-server check.`, [response.evidence]);
+      }
       if (response.status === 200) {
         return fail(
           "A bearer string the target never issued, differing from a real owner token only by a suffix, was served records. Section 8 requires the RS to determine the token's properties solely from the introspection response and never from token syntax.",
           [response.evidence]
         );
+      }
+      if (isNonDecision(response.status)) {
+        return unverified(`HTTP ${response.status} did not decide this resource-server check.`, [response.evidence]);
       }
       if (response.status !== 401 && response.status !== 403) {
         return fail(`Expected 401 or 403 for an unissued token, got ${response.status}.`, [response.evidence]);
@@ -1552,11 +1603,17 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
         token: grant.accessToken,
         query: { [`filter[${field}]`]: "any-value" },
       });
+      if (isNonDecision(response.status)) {
+        return unverified(`HTTP ${response.status} did not decide this resource-server check.`, [response.evidence]);
+      }
       if (response.status === 200) {
         return fail(
           `A client-token request carrying filter[${field}] was served instead of rejected. Section 8 removes request-time predicate filters from the v0.1 client surface.`,
           [response.evidence]
         );
+      }
+      if (isNonDecision(response.status)) {
+        return unverified(`HTTP ${response.status} did not decide this resource-server check.`, [response.evidence]);
       }
       if (response.status !== 400) {
         return fail(`Expected 400 for a client-token filter parameter, got ${response.status}.`, [response.evidence]);
@@ -1616,6 +1673,9 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
         });
         evidence.push(response.evidence);
         const code = errorBody(response)?.code;
+        if (isNonDecision(response.status)) {
+          return unverified(`HTTP ${response.status} did not decide this resource-server check.`, [response.evidence]);
+        }
         if (response.status !== 400 || code !== "invalid_request") {
           return fail(
             `Expected 400 invalid_request for client filter '${key}', got ${response.status} ${code ?? "(no error code)"}.`,
@@ -1645,6 +1705,9 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
         token: grant.accessToken,
         query: { "expand[]": "anything" },
       });
+      if (isNonDecision(response.status)) {
+        return unverified(`HTTP ${response.status} did not decide this resource-server check.`, [response.evidence]);
+      }
       if (response.status !== 400) {
         return fail(`Expected 400 for a client-token expand[] parameter, got ${response.status}.`, [response.evidence]);
       }
@@ -1690,11 +1753,17 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
         token: grant.accessToken,
         query: { view: "pdpp_conformance_any_view" },
       });
+      if (isNonDecision(response.status)) {
+        return unverified(`HTTP ${response.status} did not decide this resource-server check.`, [response.evidence]);
+      }
       if (response.status === 200) {
         return fail(
           "A client-token request carrying `view` was served instead of rejected. Section 8's parameter table makes `view` an owner-token current-capability request and requires client-token records requests to reject it: a view resolves against current serving metadata, so honouring one serves whatever the view means now rather than the field projection frozen into the grant at issuance.",
           [response.evidence]
         );
+      }
+      if (isNonDecision(response.status)) {
+        return unverified(`HTTP ${response.status} did not decide this resource-server check.`, [response.evidence]);
       }
       if (response.status !== 400) {
         return fail(`Expected 400 for a client-token view parameter, got ${response.status}.`, [response.evidence]);
@@ -1808,11 +1877,17 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
         token: grant.accessToken,
         query: { "expand_limit[pdpp_conformance_relation]": "5" },
       });
+      if (isNonDecision(response.status)) {
+        return unverified(`HTTP ${response.status} did not decide this resource-server check.`, [response.evidence]);
+      }
       if (response.status === 200) {
         return fail(
           "A client-token request carrying expand_limit[...] was served instead of rejected. Section 8 requires client-token requests containing `expand[]` or `expand_limit[...]` to be rejected with 400 invalid_request before the RS consults current metadata, because a v0.1 resolved grant freezes no expansion limits for that metadata to be read against.",
           [response.evidence]
         );
+      }
+      if (isNonDecision(response.status)) {
+        return unverified(`HTTP ${response.status} did not decide this resource-server check.`, [response.evidence]);
       }
       if (response.status !== 400) {
         return fail(`Expected 400 for a client-token expand_limit[...] parameter, got ${response.status}.`, [
@@ -1845,6 +1920,7 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
     appliesWhen: (adapter) => adapter.capabilities.ownerTokens,
     assertion:
       "An owner-token filter[...] on a field absent from the target's own declared schema is rejected with 400.",
+    // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: metadata, populated control, and two filter probes must remain one ordered oracle.
     async run({ adapter, streams, path }) {
       const [stream] = streams;
       if (!stream || stream.recordCount < 1) {
@@ -1860,6 +1936,9 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
         token: owner,
         query: { ...ownerQuery },
       });
+      if (isNonDecision(metadata.status)) {
+        return unverified(`HTTP ${metadata.status} did not decide this resource-server check.`, [metadata.evidence]);
+      }
       if (metadata.status !== 200) {
         return fail(`An owner token could not read stream metadata for "${stream.name}": got ${metadata.status}.`, [
           metadata.evidence,
@@ -1874,6 +1953,9 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
 
       const recordsPath = path(`/streams/${encodeURIComponent(stream.name)}/records`);
       const control = await requestCore(adapter.baseUrl, recordsPath, { token: owner, query: { ...ownerQuery } });
+      if (isNonDecision(control.status)) {
+        return unverified(`HTTP ${control.status} did not decide this resource-server check.`, [control.evidence]);
+      }
       if (control.status !== 200) {
         return fail(
           `An unfiltered owner-token read returned ${control.status}, so this run cannot distinguish filter rejection from a target that refuses this read entirely.`,
@@ -1897,11 +1979,21 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
         token: owner,
         query: { ...ownerQuery, [`filter[${absentField}]`]: "any-value" },
       });
+      if (isNonDecision(exactFiltered.status)) {
+        return unverified(`HTTP ${exactFiltered.status} did not decide this resource-server check.`, [
+          exactFiltered.evidence,
+        ]);
+      }
       if (exactFiltered.status === 200) {
         return fail(
           `An owner-token filter[${absentField}] on a field absent from the declared schema was served (200) instead of rejected. Section 8 requires 400 invalid_request or unknown_field for an unknown filter field.`,
           [control.evidence, exactFiltered.evidence]
         );
+      }
+      if (isNonDecision(exactFiltered.status)) {
+        return unverified(`HTTP ${exactFiltered.status} did not decide this resource-server check.`, [
+          exactFiltered.evidence,
+        ]);
       }
       if (exactFiltered.status !== 400) {
         return fail(`Expected 400 for an owner-token filter on an unknown field, got ${exactFiltered.status}.`, [
@@ -1920,11 +2012,21 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
         token: owner,
         query: { ...ownerQuery, [`filter[${absentField}][gte]`]: "0" },
       });
+      if (isNonDecision(rangeFiltered.status)) {
+        return unverified(`HTTP ${rangeFiltered.status} did not decide this resource-server check.`, [
+          rangeFiltered.evidence,
+        ]);
+      }
       if (rangeFiltered.status === 200) {
         return fail(
           `An owner-token filter[${absentField}][gte] on a field absent from the declared schema was served (200) instead of rejected.`,
           [control.evidence, rangeFiltered.evidence]
         );
+      }
+      if (isNonDecision(rangeFiltered.status)) {
+        return unverified(`HTTP ${rangeFiltered.status} did not decide this resource-server check.`, [
+          rangeFiltered.evidence,
+        ]);
       }
       if (rangeFiltered.status !== 400) {
         return fail(`Expected 400 for an owner-token range filter on an unknown field, got ${rangeFiltered.status}.`, [
@@ -1973,11 +2075,21 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
         query: { "limit[x]": "5" },
       });
       evidence.push(clientResponse.evidence);
+      if (isNonDecision(clientResponse.status)) {
+        return unverified(`HTTP ${clientResponse.status} did not decide this resource-server check.`, [
+          clientResponse.evidence,
+        ]);
+      }
       if (clientResponse.status === 200) {
         return fail(
           "A client-token request with limit[x] (an unsupported bracketed shape of the known 'limit' parameter) was served (200) instead of rejected. Section 8 requires unsupported query shapes to be rejected with 400, not silently ignored.",
           evidence
         );
+      }
+      if (isNonDecision(clientResponse.status)) {
+        return unverified(`HTTP ${clientResponse.status} did not decide this resource-server check.`, [
+          clientResponse.evidence,
+        ]);
       }
       if (clientResponse.status !== 400) {
         return fail(`Expected 400 for a client-token limit[x], got ${clientResponse.status}.`, evidence);
@@ -2009,11 +2121,21 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
         query: { ...ownerQuery, "limit[x]": "5" },
       });
       evidence.push(ownerResponse.evidence);
+      if (isNonDecision(ownerResponse.status)) {
+        return unverified(`HTTP ${ownerResponse.status} did not decide this resource-server check.`, [
+          ownerResponse.evidence,
+        ]);
+      }
       if (ownerResponse.status === 200) {
         return fail(
           "An owner-token request with limit[x] was served (200) instead of rejected. Section 8 binds the unsupported-shape rejection to both token kinds.",
           evidence
         );
+      }
+      if (isNonDecision(ownerResponse.status)) {
+        return unverified(`HTTP ${ownerResponse.status} did not decide this resource-server check.`, [
+          ownerResponse.evidence,
+        ]);
       }
       if (ownerResponse.status !== 400) {
         return fail(`Expected 400 for an owner-token limit[x], got ${ownerResponse.status}.`, evidence);
@@ -2054,6 +2176,11 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
         query: { ...ownerQuery },
       });
       evidence.push(metadataResponse.evidence);
+      if (isNonDecision(metadataResponse.status)) {
+        return unverified(`HTTP ${metadataResponse.status} did not decide this resource-server check.`, [
+          metadataResponse.evidence,
+        ]);
+      }
       if (metadataResponse.status !== 200) {
         return fail(
           `An owner token could not read stream metadata for "${stream.name}": got ${metadataResponse.status}.`,
@@ -2075,11 +2202,17 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
         query: { ...ownerQuery, "expand[]": undeclaredRelation },
       });
       evidence.push(expanded.evidence);
+      if (isNonDecision(expanded.status)) {
+        return unverified(`HTTP ${expanded.status} did not decide this resource-server check.`, [expanded.evidence]);
+      }
       if (expanded.status === 200) {
         return fail(
           `An owner-token expand[]=${undeclaredRelation} naming a relation absent from the target's returned metadata was served (200) instead of rejected. Section 8 makes structural presence under 'relationships' distinct from expandability under 'query.expand'; a relation this stream's own metadata never declared cannot be expanded.`,
           evidence
         );
+      }
+      if (isNonDecision(expanded.status)) {
+        return unverified(`HTTP ${expanded.status} did not decide this resource-server check.`, [expanded.evidence]);
       }
       if (expanded.status !== 400) {
         return fail(
@@ -2116,10 +2249,16 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
         token: grant.accessToken,
         query: { pdpp_conformance_unknown_param: "1" },
       });
+      if (isNonDecision(response.status)) {
+        return unverified(`HTTP ${response.status} did not decide this resource-server check.`, [response.evidence]);
+      }
       if (response.status === 200) {
         return fail("An unknown query parameter was silently ignored and the request served. Section 8 requires 400.", [
           response.evidence,
         ]);
+      }
+      if (isNonDecision(response.status)) {
+        return unverified(`HTTP ${response.status} did not decide this resource-server check.`, [response.evidence]);
       }
       if (response.status !== 400) {
         return fail(`Expected 400 for an unknown query parameter, got ${response.status}.`, [response.evidence]);
@@ -2149,6 +2288,9 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
         token: grant.accessToken,
         headers: { "PDPP-Version": "0.1" },
       });
+      if (isNonDecision(control.status)) {
+        return unverified(`HTTP ${control.status} did not decide this resource-server check.`, [control.evidence]);
+      }
       if (control.status !== 200) {
         return fail(`The supported 0.1 control read returned ${control.status}.`, [control.evidence]);
       }
@@ -2163,6 +2305,9 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
       }
       const evidence = [control.evidence, response.evidence];
       const error = errorBody(response);
+      if (isNonDecision(response.status)) {
+        return unverified(`HTTP ${response.status} did not decide this resource-server check.`, [response.evidence]);
+      }
       if (response.status !== 400 || error?.code !== "unsupported_version" || error.param !== "PDPP-Version") {
         return fail(
           "Expected 400 unsupported_version naming PDPP-Version for the unsupported 0.1.0 identifier.",
@@ -2277,11 +2422,17 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
       const response = await requestCore(adapter.baseUrl, recordsPath, { token: unsupported_.accessToken });
       const evidence = [control.evidence, response.evidence];
 
+      if (isNonDecision(response.status)) {
+        return unverified(`HTTP ${response.status} did not decide this resource-server check.`, [response.evidence]);
+      }
       if (response.status === 200) {
         return fail(
           `A token bound to a grant at schema version '${unsupportedVersion}' was honoured and served records, while '${supportedVersion}' is the required Core schema version. Core Section 7 "Version layering": the RS MUST reject grants with unsupported major versions, returning 400 unsupported_version. Enforcing a grant written against an unknown schema means applying the parts the server happens to recognize and silently ignoring the rest, including any constraint the owner relied on.`,
           evidence
         );
+      }
+      if (isNonDecision(response.status)) {
+        return unverified(`HTTP ${response.status} did not decide this resource-server check.`, [response.evidence]);
       }
       if (response.status !== 400) {
         return fail(
@@ -2348,6 +2499,9 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
       if (response.status === 200) {
         return await judgeForeignRecords(adapter, stream.name, seeded, response, seededRecords);
       }
+      if (isNonDecision(response.status)) {
+        return unverified(`HTTP ${response.status} did not decide this resource-server check.`, [response.evidence]);
+      }
       if (response.status !== 403 && response.status !== 404) {
         return fail(`Expected the foreign-subject read to be refused with 403 or 404, got ${response.status}.`, [
           response.evidence,
@@ -2377,6 +2531,9 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
         token: owner,
         ...(adapter.ownerReadParams ? { query: { ...adapter.ownerReadParams } } : {}),
       });
+      if (isNonDecision(response.status)) {
+        return unverified(`HTTP ${response.status} did not decide this resource-server check.`, [response.evidence]);
+      }
       if (response.status !== 200) {
         return fail(
           `The target declares pdpp_self_export_supported, but an owner-token read returned ${response.status}.`,
@@ -2431,6 +2588,9 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
         token: owner,
         ...(adapter.ownerReadParams ? { query: { ...adapter.ownerReadParams } } : {}),
       });
+      if (isNonDecision(response.status)) {
+        return unverified(`HTTP ${response.status} did not decide this resource-server check.`, [response.evidence]);
+      }
       if (response.status !== 200) {
         return fail(`An owner token could not read stream metadata for "${stream.name}": got ${response.status}.`, [
           response.evidence,
@@ -2546,6 +2706,9 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
       const response = await requestCore(adapter.baseUrl, path(`/streams/${encodeURIComponent(stream.name)}`), {
         token: grant.accessToken,
       });
+      if (isNonDecision(response.status)) {
+        return unverified(`HTTP ${response.status} did not decide this resource-server check.`, [response.evidence]);
+      }
       if (response.status !== 200) {
         return fail(
           `A client token holding a grant on "${stream.name}" could not read its stream metadata: got ${response.status}.`,
@@ -2612,6 +2775,9 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
     assertion: "RFC 9728 protected resource metadata is published with `resource` and the four pdpp_ members.",
     async run({ adapter, wellKnownPath }) {
       const response = await request(adapter.baseUrl, wellKnownPath());
+      if (isNonDecision(response.status)) {
+        return unverified(`HTTP ${response.status} did not decide this resource-server check.`, [response.evidence]);
+      }
       if (response.status !== 200) {
         return fail(`Expected 200 at the RFC 9728 metadata location, got ${response.status}.`, [response.evidence]);
       }
@@ -2644,6 +2810,9 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
       const response = await requestCore(adapter.baseUrl, path(`/streams/${encodeURIComponent(stream.name)}/records`), {
         token: "pdpp-conformance-invalid-token",
       });
+      if (isNonDecision(response.status)) {
+        return unverified(`HTTP ${response.status} did not decide this resource-server check.`, [response.evidence]);
+      }
       if (response.status !== 401) {
         return fail(`Expected 401 for a rejected token, got ${response.status}.`, [response.evidence]);
       }

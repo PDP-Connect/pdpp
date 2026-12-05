@@ -17,6 +17,7 @@ import { startEditProxy } from "./fixtures/edit-proxy.ts";
 const RECORD_DETAIL = /\/streams\/[^/]+\/records\/[^/]+$/u;
 const STREAM_METADATA = /\/streams\/[^/]+$/u;
 const STREAM_LISTING = /\/streams$/u;
+const RECORD_LISTING = /\/streams\/[^/]+\/records$/u;
 
 const found = RESOURCE_CASES.find(({ requirements }) => requirements[0]?.id === "RS-12b");
 
@@ -92,5 +93,22 @@ describe("RS-12b needs decoded envelopes for the surfaces it calls clean", () =>
       },
     });
     assert.equal(result.outcome, "fail", JSON.stringify(result));
+  });
+
+  it("does not treat a granted field value containing the text subject_id as a subject disclosure", async () => {
+    const result = await judge({
+      edit: (exchange, answer) => {
+        if (!RECORD_LISTING.test(exchange.url.pathname) || answer.status !== 200) {
+          return answer;
+        }
+        const body = JSON.parse(answer.body) as { data?: { data?: Record<string, unknown> }[] };
+        const first = body.data?.[0]?.data;
+        if (first && Object.hasOwn(first, "title")) {
+          first.title = "subject_id";
+        }
+        return { ...answer, body: JSON.stringify(body) };
+      },
+    });
+    assert.equal(result.outcome, "pass", JSON.stringify(result));
   });
 });

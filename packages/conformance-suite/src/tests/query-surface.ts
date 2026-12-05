@@ -16,7 +16,7 @@
 import type { IssuedGrant, SeededStream, TargetAdapter } from "../harness/adapter.ts";
 import { PreconditionFailed } from "../harness/adapter.ts";
 import type { PdppResponse } from "../harness/http.ts";
-import { CoreContractUnavailable, errorBody, requestCore } from "../harness/http.ts";
+import { CoreContractUnavailable, errorBody, isNonDecision, requestCore } from "../harness/http.ts";
 import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
 import { fail, pass, unverified } from "../harness/runner.ts";
 import type { Evidence } from "../report/result.ts";
@@ -367,6 +367,9 @@ function judgeOwnerDelete(
   if (response.status === 204) {
     return undefined;
   }
+  if (isNonDecision(response.status)) {
+    return unverified(`HTTP ${response.status} did not decide this resource-server check.`, [response.evidence]);
+  }
   if (response.status >= 200 && response.status < 300) {
     return fail(
       `Deleting ${what} succeeded with ${response.status}, but Core Section 8 "Delete a record" locks the success response to 204 No Content.`,
@@ -433,6 +436,9 @@ async function armTombstone(
     token: owner,
     query: { ...syncQuery, changes_since: "beginning" },
   });
+  if (isNonDecision(opened.status)) {
+    return unverified(`HTTP ${opened.status} did not decide this resource-server check.`, [opened.evidence]);
+  }
   if (opened.status !== 200) {
     return fail(
       `Every stream must support changes_since (RS-7), but opening a sync session returned ${opened.status}.`,
@@ -599,6 +605,9 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
           query: { limit: "500" },
         }
       );
+      if (isNonDecision(response.status)) {
+        return unverified(`HTTP ${response.status} did not decide this resource-server check.`, [response.evidence]);
+      }
       if (response.status !== 200) {
         return fail(
           `Expected 200 with a clamped page for limit=500, got ${response.status}. Section 8 makes an oversized limit non-fatal: "the RS returns the bounded page and a limit_clamped warning rather than silently dropping the excess or returning an error".`,
@@ -653,17 +662,26 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
           query: { cursor: "pdpp-conformance-not-a-cursor" },
         }
       );
+      if (isNonDecision(response.status)) {
+        return unverified(`HTTP ${response.status} did not decide this resource-server check.`, [response.evidence]);
+      }
       if (response.status === 200) {
         return fail(
           "A malformed cursor was accepted and a page served. Section 8 defines invalid_cursor (400) for a cursor that is malformed or unrecognized; silently ignoring it can return the wrong page.",
           [response.evidence]
         );
       }
+      if (isNonDecision(response.status)) {
+        return unverified(`HTTP ${response.status} did not decide this resource-server check.`, [response.evidence]);
+      }
       if (response.status >= 500) {
         return fail(
           `A malformed cursor produced ${response.status}. Section 8's error table maps it to 400 invalid_cursor. A 5xx tells a client the server failed and the request should be retried unchanged, which will fail identically; a 400 tells it to restart pagination without the cursor.`,
           [response.evidence]
         );
+      }
+      if (isNonDecision(response.status)) {
+        return unverified(`HTTP ${response.status} did not decide this resource-server check.`, [response.evidence]);
       }
       if (response.status !== 400) {
         return fail(`Expected 400 for a malformed cursor, got ${response.status}.`, [response.evidence]);
@@ -757,6 +775,9 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
         token: grant.accessToken,
         query: { changes_since: "beginning" },
       });
+      if (isNonDecision(opened.status)) {
+        return unverified(`HTTP ${opened.status} did not decide this resource-server check.`, [opened.evidence]);
+      }
       if (opened.status !== 200) {
         return fail(`Opening a changes_since session on a mutable_state stream returned ${opened.status}.`, [
           opened.evidence,
@@ -845,6 +866,7 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
     appliesWhen: (_adapter, streams) => streams.length === 0 || hasMutableStateStream(streams),
     assertion:
       "A write arriving after page 1 of a paginated changes_since session does not appear in later pages of that session, and is delivered by the next session instead.",
+    // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: the ordered page requests are one session oracle; splitting them would hide which response supplies each checkpoint.
     async run({ adapter, streams, path }) {
       const stream = streams.find((s) => s.semantics === "mutable_state");
       if (!stream) {
@@ -875,6 +897,9 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
         token: grant.accessToken,
         query: { changes_since: "beginning", limit: "1" },
       });
+      if (isNonDecision(page1.status)) {
+        return unverified(`HTTP ${page1.status} did not decide this resource-server check.`, [page1.evidence]);
+      }
       if (page1.status !== 200) {
         return fail(`Opening a paginated changes_since session returned ${page1.status}.`, [page1.evidence]);
       }
@@ -950,6 +975,11 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
         query: { changes_since: terminalToken },
       });
       evidence.push(nextSession.evidence);
+      if (isNonDecision(nextSession.status)) {
+        return unverified(`HTTP ${nextSession.status} did not decide this resource-server check.`, [
+          nextSession.evidence,
+        ]);
+      }
       if (nextSession.status !== 200) {
         return fail(`Opening the next changes_since session returned ${nextSession.status}.`, evidence);
       }
@@ -987,6 +1017,9 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
       const response = await requestCore(adapter.baseUrl, path(`/streams/${encodeURIComponent(stream.name)}/records`), {
         token: grant.accessToken,
       });
+      if (isNonDecision(response.status)) {
+        return unverified(`HTTP ${response.status} did not decide this resource-server check.`, [response.evidence]);
+      }
       if (response.status !== 200) {
         return fail(`Reading '${stream.name}' returned ${response.status}.`, [response.evidence]);
       }
@@ -1047,6 +1080,7 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
     appliesWhen: (_adapter, streams) => streams.length === 0 || hasMutableStateStream(streams),
     assertion:
       "An expired changes_since cursor is answered with 410 cursor_expired, while a live cursor from the same session still resumes.",
+    // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: the expired and live cursor controls must stay adjacent to preserve their shared-session comparison.
     async run({ adapter, streams, path }) {
       const got = await grantForMutableStream(adapter, streams);
       if ("unverified" in got) {
@@ -1106,6 +1140,9 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
         token: got.grant.accessToken,
         query: { changes_since: "beginning" },
       });
+      if (isNonDecision(opened.status)) {
+        return unverified(`HTTP ${opened.status} did not decide this resource-server check.`, [opened.evidence]);
+      }
       if (opened.status !== 200) {
         return fail(`Opening a changes_since session returned ${opened.status}.`, [opened.evidence]);
       }
@@ -1129,6 +1166,9 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
       });
       // A control passes only on a decoded list page: a 200 with a malformed body is not a resumed
       // session, and a later 410 could not then be attributed to expiry.
+      if (isNonDecision(live.status)) {
+        return unverified(`HTTP ${live.status} did not decide this resource-server check.`, [live.evidence]);
+      }
       if (live.status !== 200 || !isSyncList(asList(live.json))) {
         return fail(
           live.status === 200
@@ -1150,11 +1190,17 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
       });
       const evidence = [opened.evidence, live.evidence, response.evidence];
 
+      if (isNonDecision(response.status)) {
+        return unverified(`HTTP ${response.status} did not decide this resource-server check.`, [response.evidence]);
+      }
       if (response.status === 200) {
         return fail(
           "A cursor the target reported as expired was still served a delta. A client resuming from a cursor the server can no longer honour receives an incomplete change set and has no way to detect the gap.",
           evidence
         );
+      }
+      if (isNonDecision(response.status)) {
+        return unverified(`HTTP ${response.status} did not decide this resource-server check.`, [response.evidence]);
       }
       if (response.status !== 410) {
         return fail(
@@ -1205,6 +1251,9 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
         query: { changes_since: "beginning" },
       });
       const evidence = [response.evidence];
+      if (isNonDecision(response.status)) {
+        return unverified(`HTTP ${response.status} did not decide this resource-server check.`, [response.evidence]);
+      }
       if (response.status !== 200) {
         return fail(
           `Core requires changes_since on every stream, but the beginning request returned ${response.status}.`,
@@ -1285,6 +1334,9 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
         token: got.grant.accessToken,
         query: { limit: "1", order: "desc" },
       });
+      if (isNonDecision(first.status)) {
+        return unverified(`HTTP ${first.status} did not decide this resource-server check.`, [first.evidence]);
+      }
       if (first.status !== 200) {
         return fail(`Paging a granted stream with order=desc returned ${first.status}.`, [first.evidence]);
       }
@@ -1306,6 +1358,9 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
         token: got.grant.accessToken,
         query: { limit: "1", order: "desc", cursor },
       });
+      if (isNonDecision(sameOrder.status)) {
+        return unverified(`HTTP ${sameOrder.status} did not decide this resource-server check.`, [sameOrder.evidence]);
+      }
       if (sameOrder.status !== 200) {
         return fail(
           `A cursor replayed under the same order value that produced it was refused (${sameOrder.status}). Section 8 binds a cursor to its direction, not against it: following next_cursor with an unchanged order is the ordinary pagination path.`,
@@ -1331,11 +1386,17 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
         token: got.grant.accessToken,
         query: { limit: "1", order: "asc", cursor },
       });
+      if (isNonDecision(flipped.status)) {
+        return unverified(`HTTP ${flipped.status} did not decide this resource-server check.`, [flipped.evidence]);
+      }
       if (flipped.status === 200) {
         return fail(
           "A page cursor produced under order=desc was accepted when replayed with order=asc. Section 8 requires resource servers to reject order-mismatched page cursors as invalid_cursor: a cursor encodes a position in the (cursor_field, primary_key) ordering, so reading it under the opposite direction skips every record between that position and the end the client already consumed — silently, with has_more and next_cursor still looking well-formed.",
           [first.evidence, flipped.evidence]
         );
+      }
+      if (isNonDecision(flipped.status)) {
+        return unverified(`HTTP ${flipped.status} did not decide this resource-server check.`, [flipped.evidence]);
       }
       if (flipped.status !== 400) {
         return fail(
@@ -1377,6 +1438,9 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
         token: got.grant.accessToken,
         query: { limit: "1" },
       });
+      if (isNonDecision(first.status)) {
+        return unverified(`HTTP ${first.status} did not decide this resource-server check.`, [first.evidence]);
+      }
       if (first.status !== 200) {
         return fail(`Reading a granted stream at limit 1 returned ${first.status}.`, [first.evidence]);
       }
@@ -1394,6 +1458,9 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
         token: got.grant.accessToken,
         query: { changes_since: pageCursor },
       });
+      if (isNonDecision(response.status)) {
+        return unverified(`HTTP ${response.status} did not decide this resource-server check.`, [response.evidence]);
+      }
       if (response.status !== 400 || errorBody(response)?.code !== "invalid_cursor") {
         return fail(
           `A page cursor used as changes_since must return 400 invalid_cursor, got ${response.status} ${errorBody(response)?.code ?? ""}.`,
@@ -1424,6 +1491,9 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
         token: got.grant.accessToken,
         query: { limit: "1" },
       });
+      if (isNonDecision(list.status)) {
+        return unverified(`HTTP ${list.status} did not decide this resource-server check.`, [list.evidence]);
+      }
       if (list.status !== 200) {
         return fail(`Reading a granted stream at limit 1 returned ${list.status}.`, [list.evidence]);
       }
@@ -1443,6 +1513,9 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
         token: got.grant.accessToken,
         query,
       });
+      if (isNonDecision(single.status)) {
+        return unverified(`HTTP ${single.status} did not decide this resource-server check.`, [single.evidence]);
+      }
       if (single.status !== 200) {
         return fail(
           `A record the list endpoint returned (id ${record.id}) could not be fetched individually: got ${single.status}.`,
@@ -1472,6 +1545,9 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
         token: got.grant.accessToken,
         query,
       });
+      if (isNonDecision(missing.status)) {
+        return unverified(`HTTP ${missing.status} did not decide this resource-server check.`, [missing.evidence]);
+      }
       if (missing.status !== 404 || errorBody(missing)?.code !== "not_found") {
         return fail(
           `An unknown record id returned ${missing.status}; Section 8's error table maps a missing record to 404 not_found.`,
@@ -1540,6 +1616,9 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
       }
       const response = await requestCore(adapter.baseUrl, recordsPath, { token: grant.accessToken });
       const evidence = [before.evidence, response.evidence];
+      if (isNonDecision(response.status)) {
+        return unverified(`HTTP ${response.status} did not decide this resource-server check.`, [response.evidence]);
+      }
       if (response.status !== 200) {
         return fail(`A time-constrained grant did not permit reading its stream: got ${response.status}.`, evidence);
       }
@@ -1600,6 +1679,9 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
         token: owner,
         query: { ...syncQuery, changes_since: resumeToken },
       });
+      if (isNonDecision(resumed.status)) {
+        return unverified(`HTTP ${resumed.status} did not decide this resource-server check.`, [resumed.evidence]);
+      }
       if (resumed.status !== 200) {
         return fail(`Resuming a sync from a valid next_changes_since returned ${resumed.status}.`, [resumed.evidence]);
       }
@@ -1649,6 +1731,9 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
         query: { ...syncQuery, changes_since: resumeToken },
       });
       const evidence = [deleted, resumed.evidence];
+      if (isNonDecision(resumed.status)) {
+        return unverified(`HTTP ${resumed.status} did not decide this resource-server check.`, [resumed.evidence]);
+      }
       if (resumed.status !== 200) {
         return fail(`Resuming the sparse owner sync returned ${resumed.status}.`, evidence);
       }
@@ -1821,6 +1906,9 @@ function judgeWindowTombstones(
 ): CaseVerdict {
   evidence.push(delta.evidence);
   const changed = rows(delta.json);
+  if (isNonDecision(delta.status)) {
+    return unverified(`HTTP ${delta.status} did not decide this resource-server check.`, [delta.evidence]);
+  }
   if (delta.status !== 200 || !changed || object(delta.json)?.has_more !== false) {
     return fail("Resuming from the valid checkpoint did not return a terminal changes list.", evidence);
   }
@@ -1906,6 +1994,9 @@ export const SYNC_VISIBILITY_CASES: readonly ConformanceCase[] = [
       const evidence = [inventory.evidence, opened.evidence];
       const baseline = object(opened.json);
       const checkpoint = baseline?.next_changes_since;
+      if (isNonDecision(opened.status)) {
+        return unverified(`HTTP ${opened.status} did not decide this resource-server check.`, [opened.evidence]);
+      }
       if (opened.status !== 200) {
         return fail(`Opening a changes_since session on the time-bounded grant returned ${opened.status}.`, evidence);
       }

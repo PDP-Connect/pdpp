@@ -5,7 +5,7 @@
 // surfaces are observed by the RS-12b case; these cases read the surfaces it does not.
 
 import type { FamilyCase } from "../harness/runner.ts";
-import { defineCase, grantOf, object, Observation } from "./resource-family-kit.ts";
+import { defineCase, grantOf, Observation, object } from "./resource-family-kit.ts";
 
 const SUBJECT_MEMBER = "subject_id";
 
@@ -59,10 +59,12 @@ const subjectNeverNamedOnRecordReads = defineCase(
     // Non-disclosure of the record is judged only on a read that returned the known fixture record in its envelope.
     const returned = present.status === 200 && object(object(present.json).data).id === records.shared;
     const missing = await read(records.absent);
-    seen.expect(
+    seen.expectResponse(
+      missing,
       missing.status === 404 && !namesSubject(missing.json),
       "The refusal of an absent record named no subject_id.",
-      `The refusal of an absent record returned ${missing.status} or disclosed a subject_id.`
+      `The refusal of an absent record returned ${missing.status} or disclosed a subject_id.`,
+      "A protocol decision for the missing resource-server reply"
     );
     if (!returned) {
       return seen.unobservable(

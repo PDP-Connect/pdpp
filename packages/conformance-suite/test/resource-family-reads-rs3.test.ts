@@ -50,6 +50,19 @@ test("RS-31a does not take an error that names one ungranted field twice for the
   assert.equal(outcome, "fail");
 });
 
+test("RS-31a accepts the exact ungranted field names in a non-comma message", async () => {
+  const outcome = await verdict("RS-31a", {
+    edit: (exchange, answer) => {
+      const body = parsed(answer);
+      const error = (body.error ?? {}) as Record<string, unknown>;
+      return isList(exchange) && answer.status === 403
+        ? json(answer, { ...body, error: { ...error, message: "body and created_at are not granted" } })
+        : answer;
+    },
+  });
+  assert.equal(outcome, "pass");
+});
+
 // ---- RS-32a needs two refusals
 
 test("RS-32a does not pass two identical lists that served the ungranted field and refused nothing", async () => {
@@ -74,6 +87,15 @@ test("RS-33a does not pass lists answered 500 whose body is in the expected orde
   });
   assert.equal(outcome, "fail");
 });
+
+for (const status of [429, 503]) {
+  test(`RS-33a leaves a list answered ${status} not verified`, async () => {
+    const outcome = await verdict("RS-33a", {
+      edit: (exchange, answer) => (isList(exchange) ? { ...answer, status } : answer),
+    });
+    assert.equal(outcome, "not-verified");
+  });
+}
 
 // ---- RS-23a resumed sync status
 
