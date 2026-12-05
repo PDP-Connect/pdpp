@@ -62,3 +62,19 @@ it("requires a retained 200 snapshot bound to the submitted source", async () =>
     MissingFamilyInput
   );
 });
+
+it("recognizes a structured 422 declaration judgment without requiring an error member", async () => {
+  assert.equal(
+    await admit(
+      Response.json({ title: "Invalid declaration", detail: "The declaration schema is invalid." }, { status: 422 })
+    ),
+    "rejected"
+  );
+});
+
+it("does not count a 415 media-type rejection as a declaration judgment", async () => {
+  await assert.rejects(
+    () => admit(Response.json({ error: "unsupported_media_type" }, { status: 415 })),
+    MissingFamilyInput
+  );
+});

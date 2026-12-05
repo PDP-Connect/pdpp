@@ -83,39 +83,50 @@ export const VIEW_CASES: readonly ConformanceCase[] = [
     assertion:
       "Every view the AS defines resolves only to fields the stream's declared schema carries, and a view exceeding the schema is refused rather than resolved.",
     async run({ adapter, streams }) {
-      const declared = await firstDeclaredView(adapter);
-      if (!declared) {
+      const declaredViews = (await adapter.declaredViews?.()) ?? [];
+      if (declaredViews.length === 0) {
         return unverified(NO_VIEW_HOOK);
       }
-      const seeded = streams.find((s) => s.name === declared.stream);
-      if (!seeded) {
+      const missingSchema = declaredViews.filter((view) => !streams.some((stream) => stream.name === view.stream));
+      if (missingSchema.length > 0) {
         return unverified(
-          `The declared view '${declared.view}' names stream '${declared.stream}', which this run did not seed, so its fields cannot be compared against a declared schema.`
+          `Declared views name unseeded streams (${missingSchema.map(({ stream, view }) => `${stream}/${view}`).join(", ")}), so their fields cannot be compared against a declared schema.`
         );
       }
 
       // The positive half: what the AS says the view contains must be a subset
       // of what the stream declares. This is the clause read directly.
-      const outsideSchema = declared.fields.filter((f) => !seeded.fields.includes(f));
-      const evidence: Evidence[] = [
-        {
-          request: { method: "GET", url: `view:${declared.stream}/${declared.view}`, headers: {} },
+      const evidence: Evidence[] = declaredViews.map((view) => {
+        const seeded = streams.find((stream) => stream.name === view.stream);
+        return {
+          request: { method: "GET", url: `view:${view.stream}/${view.view}`, headers: {} },
           response: {
             status: 200,
             headers: {},
             body: JSON.stringify({
-              view: declared.view,
-              viewFields: declared.fields,
-              declaredSchemaFields: seeded.fields,
+              view: view.view,
+              viewFields: view.fields,
+              declaredSchemaFields: seeded?.fields ?? [],
             }),
           },
-        },
-      ];
+        };
+      });
+      const outsideSchema = declaredViews.flatMap((view) => {
+        const seeded = streams.find((stream) => stream.name === view.stream);
+        return view.fields
+          .filter((field) => !seeded?.fields.includes(field))
+          .map((field) => `${view.stream}/${view.view}.${field}`);
+      });
       if (outsideSchema.length > 0) {
         return fail(
-          `The AS defines view '${declared.view}' on '${declared.stream}' with field(s) ${outsideSchema.join(", ")}, which the retained SourceDeclaration schema does not declare. Core Section 5: the AS MUST NOT define a view that includes fields absent from the retained schema — such a view offers the owner data no declaration describes.`,
+          `The AS defines view field(s) ${outsideSchema.join(", ")} that the retained SourceDeclaration schemas do not declare. Core Section 5: the AS MUST NOT define a view that includes fields absent from the retained schema — such a view offers the owner data no declaration describes.`,
           evidence
         );
+      }
+
+      const [firstView] = declaredViews;
+      if (!firstView) {
+        return unverified(NO_VIEW_HOOK);
       }
 
       // The discriminating half. A target could satisfy the check above simply
@@ -125,28 +136,28 @@ export const VIEW_CASES: readonly ConformanceCase[] = [
       // must see that same request refused. Without this leg the case passes
       // against a server with no view validation whatsoever.
       const outcome = await adapter.submitSelection?.({
-        streams: [{ name: declared.stream, view: declared.view }],
+        streams: [{ name: firstView.stream, view: firstView.view }],
       });
       if (!outcome) {
         return unverified(NO_SELECTION_HOOK);
       }
-      evidence.push(outcomeEvidence(`selection: view ${declared.view}`, outcome));
+      evidence.push(outcomeEvidence(`selection: view ${firstView.view}`, outcome));
       // The terminal authorization outcome decides, not the status class: a 302
       // can carry the error this request is about, or no outcome at all.
       if (outcome.status >= 300 && outcome.status < 400) {
         if (outcome.errorCode === undefined) {
           return unverified(
-            `The selection naming view '${declared.view}' was answered with a redirect (${outcome.status}) that carries no terminal authorization outcome, so acceptance of the view is unobserved.`
+            `The selection naming view '${firstView.view}' was answered with a redirect (${outcome.status}) that carries no terminal authorization outcome, so acceptance of the view is unobserved.`
           );
         }
         return fail(
-          `A selection naming the AS's own declared view '${declared.view}' ended in an error redirect (${outcome.status}, ${outcome.errorCode}). A view the AS defines and whose fields are within the declared schema must be usable, or the view mechanism offers nothing.`,
+          `A selection naming the AS's own declared view '${firstView.view}' ended in an error redirect (${outcome.status}, ${outcome.errorCode}). A view the AS defines and whose fields are within the declared schema must be usable, or the view mechanism offers nothing.`,
           evidence
         );
       }
       if (outcome.status >= 400) {
         return fail(
-          `A selection naming the AS's own declared view '${declared.view}' was refused (${outcome.status}, ${outcome.errorCode ?? "no error code"}). A view the AS defines and whose fields are within the declared schema must be usable, or the view mechanism offers nothing.`,
+          `A selection naming the AS's own declared view '${firstView.view}' was refused (${outcome.status}, ${outcome.errorCode ?? "no error code"}). A view the AS defines and whose fields are within the declared schema must be usable, or the view mechanism offers nothing.`,
           evidence
         );
       }
@@ -309,7 +320,7 @@ export const VIEW_CASES: readonly ConformanceCase[] = [
         return unverified(NO_SELECTION_HOOK);
       }
       const evidence = [outcomeEvidence(`selection: opaque view URI ${opaque}`, outcome)];
-      if (outcome.status < 400) {
+      if (outcome.status >= 200 && outcome.status < 300) {
         return fail(
           `A selection naming the unrecognized view URI '${opaque}' was accepted (${outcome.status}). Core Section 5: implementations MUST treat unrecognized view URIs as opaque identifiers. This URI merely CONTAINS the name of the real view '${declared.view}'; resolving it means the server parsed an identifier it was required to treat as opaque, and issued a grant for a view nobody defined.`,
           evidence
@@ -365,9 +376,18 @@ export const VIEW_CASES: readonly ConformanceCase[] = [
         outcomeEvidence("selection: view AND fields", outcome),
       ];
       // An accepted forbidden combination is a violation whether or not the control could be decoded.
-      if (outcome.status < 400) {
+      if (outcome.status >= 200 && outcome.status < 300) {
         return fail(
           `A selection naming both view '${declared.view}' and an explicit \`fields\` list on stream '${declared.stream}' was accepted (${outcome.status}). Core Section 6: \`view\` is mutually exclusive with \`fields\`; both MUST NOT be present simultaneously. A server that accepts both has to silently pick one, and the owner's review screen then shows a field set the client did not unambiguously request.`,
+          evidence
+        );
+      }
+      if (outcome.status >= 300 && outcome.status < 400 && outcome.errorCode === undefined) {
+        return unverified("The view+fields request redirected without a decoded refusal decision.", evidence);
+      }
+      if (outcome.status < 200 || outcome.status >= 500) {
+        return unverified(
+          `The view+fields request returned HTTP ${outcome.status}, which is not a decision.`,
           evidence
         );
       }

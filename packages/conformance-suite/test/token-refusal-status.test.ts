@@ -8,6 +8,7 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
 import type { TargetAdapter } from "../src/harness/adapter.ts";
+import type { LifecycleFixture } from "../src/harness/lifecycle-deployment.ts";
 import { makeContext, runCase } from "../src/harness/runner.ts";
 import { TOKEN_LIFECYCLE_CASES } from "../src/tests/token-lifecycle.ts";
 import { createLifecycleDeployment } from "./fixtures/lifecycle-deployment.ts";
@@ -53,6 +54,27 @@ function targetWithRefusalStatus(status: number): TargetAdapter {
   };
 }
 
+function runWithFixtureChange(
+  suffix: string,
+  change: (fixture: LifecycleFixture) => LifecycleFixture
+): Promise<ReturnType<typeof runCase> extends Promise<infer T> ? T : never> {
+  const deployment = createLifecycleDeployment();
+  const lifecycleDeployment = {
+    ...deployment,
+    open: async (time: number) => {
+      const fixture = await deployment.open(time);
+      return fixture ? change(fixture) : fixture;
+    },
+  };
+  const adapter: TargetAdapter = {
+    ...targetWithRefusalStatus(401),
+    lifecycleDeployment,
+  };
+  const scenario = TOKEN_LIFECYCLE_CASES.find(({ caseId }) => caseId.endsWith(suffix));
+  assert.ok(scenario, suffix);
+  return runCase(scenario, makeContext(adapter, []));
+}
+
 // A reader-surface probe that sees a 403 stopped the caller but did not observe the required 401, so it
 // is Not verified rather than a pass. The other two cases judge the status directly.
 const EXPECTED = [
@@ -71,3 +93,32 @@ for (const [suffix, outcome] of EXPECTED) {
     assert.equal(result.outcome, outcome, result.detail ?? "");
   });
 }
+
+it("AS-20 treats a null refresh_token member as an omitted token", async () => {
+  const result = await runWithFixtureChange("single-use-only-response-omits-refresh-token", (fixture) => ({
+    ...fixture,
+    async issue(options) {
+      const grant = await fixture.issue(options);
+      return grant
+        ? { ...grant, tokenResponseBody: { ...(grant.tokenResponseBody as object), refresh_token: null } }
+        : grant;
+    },
+  }));
+  assert.equal(result.outcome, "pass", result.detail ?? "");
+});
+
+it("AS-25 fails when a disposition leaves its refresh family usable", async () => {
+  const result = await runWithFixtureChange("revocation-validates-disposition", (fixture) => ({
+    ...fixture,
+    exchangeRefresh: async () => ({ status: 200, accessToken: "revived-access", refreshToken: "revived-refresh" }),
+  }));
+  assert.equal(result.outcome, "fail", result.detail ?? "");
+});
+
+it("AS-25 fails when an unknown disposition also kills the refresh family", async () => {
+  const result = await runWithFixtureChange("revocation-validates-disposition", (fixture) => ({
+    ...fixture,
+    exchangeRefresh: async () => ({ status: 400, tokenResponseBody: { error: "invalid_grant" } }),
+  }));
+  assert.equal(result.outcome, "fail", result.detail ?? "");
+});

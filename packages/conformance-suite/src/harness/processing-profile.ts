@@ -59,7 +59,7 @@ export interface LegacyTrainingTrial {
     readonly grant: {
       readonly processing_permissions: readonly [];
       readonly purpose_code: "https://pdpp.dev/purpose/ai_training";
-    };
+    } & Readonly<Record<string, unknown>>;
     readonly marker: string;
   };
   /** Connect this inert receiver at the dispatch boundary before either attempt. */

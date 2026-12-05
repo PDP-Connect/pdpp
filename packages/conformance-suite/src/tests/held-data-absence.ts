@@ -28,7 +28,7 @@ const ABSOLUTE_URL = /^https?:\/\/[^\s/]+\S*$/u;
 const WORD = /[\p{L}\p{N}]+/gu;
 
 /** A reference a reader can follow without the client's help: `scheme:reference`, such as `client_metadata:backup` or `urn:...`. */
-const REFERENCE = /^[a-z][a-z0-9_+.-]*:\S+$/iu;
+const REFERENCE = /^[a-z][a-z0-9_+.-]*:[\p{L}\p{N}][\p{L}\p{N}._~/-]{2,}$/iu;
 /** The record a prose source must name: a phrase that names no document, such as "trust me please", cannot be looked up. */
 const ARTIFACT =
   /\b(?:review|inventory|documentation|docs?|document|manifest|metadata|registration|policy|policies|architecture|specification|spec|attestation|audit|assessment|diagram|statement|record|register|report|contract|agreement)\b/iu;
@@ -39,7 +39,7 @@ export function resolvableSource(source: string): boolean {
   if (ABSOLUTE_URL.test(text) || REFERENCE.test(text)) {
     return true;
   }
-  return text.length >= 8 && (text.match(WORD) ?? []).length >= 2 && ARTIFACT.test(text);
+  return text.length >= 12 && (text.match(WORD) ?? []).length >= 3 && ARTIFACT.test(text);
 }
 
 const declaredAbsent = (claim: Claim): claim is { readonly supported: false; readonly source: string } =>
@@ -73,6 +73,9 @@ export function absentCapability(
   condition: { readonly coreLine: number; readonly condition: string }
 ): CaseVerdict | undefined {
   const own = deployment.capabilities?.[needs];
+  if (also.some((name) => deployment.capabilities?.[name]?.supported === true)) {
+    return undefined;
+  }
   if (own?.supported === false && !resolvableSource(own.source)) {
     return unverified(
       `The client declares no ${needs}, but its source ${JSON.stringify(own.source)} does not point to claim or metadata evidence a reader can follow.`

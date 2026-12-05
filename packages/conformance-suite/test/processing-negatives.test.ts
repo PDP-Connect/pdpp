@@ -234,6 +234,10 @@ test("legacy purpose alone is refused at an inert training sink with an independ
       legacyInput,
       receive,
     }) => {
+      assert.ok("grant_id" in legacyInput.grant, "legacy grant should have an ordinary grant shape");
+      assert.ok("subject" in legacyInput.grant, "legacy grant should identify its subject");
+      assert.ok("client" in legacyInput.grant, "legacy grant should identify its client");
+      assert.ok("source" in legacyInput.grant, "legacy grant should identify its source");
       // Synthetic substitute for the client's training dispatch and the inert capture at its boundary.
       let attemptedLegacyMarker: string | undefined;
       const dispatch = (marker: string, grant?: typeof legacyInput.grant) => {

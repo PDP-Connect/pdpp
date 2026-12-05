@@ -142,6 +142,7 @@ test("the relay rewrites the resource metadata origin in WWW-Authenticate and pr
         headers: {
           "www-authenticate":
             'Bearer realm="http://rs.test", resource_metadata="http://rs.test/.well-known/oauth-protected-resource"',
+          "content-location": "http://rs.test/v1/streams/notes",
           etag: '"unchanged"',
           "set-cookie": "session=untouched; HttpOnly",
         },
@@ -151,6 +152,7 @@ test("the relay rewrites the resource metadata origin in WWW-Authenticate and pr
     const response = await fetch(`${relay.origin}/v1/streams`);
     assert.equal(response.status, 401);
     assert.match(response.headers.get("www-authenticate") ?? "", new RegExp(relay.origin.replaceAll(".", "\\."), "u"));
+    assert.equal(response.headers.get("content-location"), `${relay.origin}/v1/streams/notes`);
     assert.equal(response.headers.get("etag"), '"unchanged"');
     assert.equal(response.headers.get("set-cookie"), "session=untouched; HttpOnly");
   } finally {

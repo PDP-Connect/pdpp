@@ -10,15 +10,15 @@ import type { TargetAdapter } from "../src/harness/adapter.ts";
 import type { HeldDataDeployment, HeldDataFixture, HeldDataState } from "../src/harness/held-data-deployment.ts";
 import { makeContext, runCase, runFamilyCase } from "../src/harness/runner.ts";
 import { createHeldDataStandIn } from "../src/harness/standins/held-data-stand-in.ts";
+import { DAY, HOUR, T0 } from "../src/tests/held-data.ts";
 import {
   absentCapability,
   DISCLOSURE_SURFACE,
   DOWNSTREAM_HOLDERS,
   OWN_DISCONNECT,
 } from "../src/tests/held-data-absence.ts";
-import { DAY, HOUR, T0 } from "../src/tests/held-data.ts";
-import { HELD_DATA_CLIENT_CASES } from "../src/tests/held-data-family-client.ts";
 import { HELD_DATA_CLOCK_CASES } from "../src/tests/held-data-clock.ts";
+import { HELD_DATA_CLIENT_CASES } from "../src/tests/held-data-family-client.ts";
 import { createHeldDataDeployment } from "./fixtures/held-data-deployment.ts";
 
 // ------------------------------------------------------------------ CL-5c
@@ -136,7 +136,19 @@ it("a declaration of absence with a documented source is Not applicable", () => 
   assert.equal(verdict?.outcome, "not-applicable");
 });
 
-for (const source of ["x", "n/a", "none", "  ", "todo", "trust me please", "it is fine", "because I said so"]) {
+for (const source of [
+  "x",
+  "n/a",
+  "none",
+  "  ",
+  "todo",
+  "trust me please",
+  "it is fine",
+  "because I said so",
+  "a:b",
+  "trust:me",
+  "see policy",
+]) {
   it(`a declaration of absence whose source is ${JSON.stringify(source)} is not Not applicable`, () => {
     const bare = { supported: false, source } as const;
     for (const capabilities of [
@@ -148,6 +160,16 @@ for (const source of ["x", "n/a", "none", "  ", "todo", "trust me please", "it i
     }
   });
 }
+
+it("runs a row when another capability independently makes its Core condition apply", () => {
+  const verdict = absentCapability(
+    deployment({ processor: REVIEW, backup: { supported: true, source: "https://example.test/client" } }),
+    "processor",
+    ["backup"],
+    DOWNSTREAM_HOLDERS
+  );
+  assert.equal(verdict, undefined);
+});
 
 it("a declaration of absence cannot make a row not applicable under another capability's Core condition", () => {
   for (const condition of [OWN_DISCONNECT, DISCLOSURE_SURFACE]) {

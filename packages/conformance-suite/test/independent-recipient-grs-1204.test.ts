@@ -67,6 +67,16 @@ const grow = (captures: readonly DisclosureCapture[], extra: DisclosureCapture[]
 ];
 
 describe("independent-recipient deliveries are judged by what was delivered, not how many captures exist", () => {
+  it("O9 stays not verified when the summary surface has no working owner-delivery control", async () => {
+    const result = await run("O9-non-identifiability-confers-no-disclosure", (fixture) => ({
+      ...fixture,
+      async disclose() {
+        // Deliberately withhold every derivative for the positive-control witness.
+      },
+    }));
+    assert.equal(result.outcome, "not-verified", result.detail ?? "");
+  });
+
   it("O5 fails when the second processor delivery is appended to an existing capture without a new entry", async () => {
     let reused = false;
     const result = await run("O5-independent-reuse-is-not-processor-use", (fixture) => ({
