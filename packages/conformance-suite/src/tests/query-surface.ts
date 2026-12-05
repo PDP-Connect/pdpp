@@ -1471,7 +1471,6 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
       if (!(stream && field && format)) {
         return unverified("No seeded stream declares a consent_time_field with a known temporal format.");
       }
-      const bound = format === "date" ? "1971-01-01" : "1971-01-01T00:00:00Z";
       const requested = { streams: [{ name: stream.name, fields: [...stream.fields] }] };
       const control = await adapter.issueGrant(requested);
       if (!control) {
@@ -1480,14 +1479,27 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
       const recordsPath = path(`/streams/${encodeURIComponent(stream.name)}/records`);
       const before = await requestCore(adapter.baseUrl, recordsPath, { token: control.accessToken });
       const visible = asList(before.json)?.data ?? [];
-      if (
-        before.status !== 200 ||
-        !visible.some((record) => {
-          const order = compareConsentTimes(record.data?.[field], bound, format);
-          return order !== undefined && order >= 0;
+      if (before.status !== 200) {
+        return unverified(`The unrestricted read returned ${before.status}.`);
+      }
+      // The exclusive bound is one a visible record sits on, so the unrestricted
+      // read shows a record before it and a record at or after it. A fixed
+      // bound earlier than every seeded record would leave the bounded read
+      // empty, and a server that always answered an empty page would pass.
+      const times = visible.flatMap((record) => {
+        const value = record.data?.[field];
+        return typeof value === "string" && compareConsentTimes(value, value, format) === 0 ? [value] : [];
+      });
+      const bound = times.find((candidate) =>
+        times.some((other) => {
+          const order = compareConsentTimes(other, candidate, format);
+          return order !== undefined && order < 0;
         })
-      ) {
-        return unverified("The unrestricted read showed no record at or after the exclusive time bound.");
+      );
+      if (bound === undefined) {
+        return unverified(
+          `The seeded ${stream.name} records show no two distinct ${field} values, so no exclusive time bound has a visible record before it and one at or after it.`
+        );
       }
 
       const timeConstraint = { field, to: bound };
@@ -1516,6 +1528,15 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
         })
       ) {
         return fail(`A record was returned with no valid ${field} before the exclusive bound ${bound}.`, evidence);
+      }
+      if (records.length === 0) {
+        // A record before the bound is visible to the unrestricted read, so the window is not empty.
+        return asList(response.json)?.has_more === true
+          ? unverified("The bounded first page was empty but declared more pages; its window was not read to the end.")
+          : fail(
+              `The bounded read returned no record, though a record with ${field} before the exclusive bound ${bound} is visible to an unrestricted read.`,
+              evidence
+            );
       }
       return pass(evidence);
     },

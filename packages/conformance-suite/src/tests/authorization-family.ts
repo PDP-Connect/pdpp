@@ -113,7 +113,7 @@ export const AUTHORIZATION_CASES: readonly FamilyCase<"authorization">[] = [
     );
   }),
   shapeCase(
-    ["AS-27b", "AS-27d", "AS-27e"],
+    ["AS-27b", "AS-27e"],
     "typed-time-bounds",
     [timed(DATE_RANGE), timed(INSTANT_RANGE, instant), timed(LEAP_SECOND_RANGE, instant)],
     [
