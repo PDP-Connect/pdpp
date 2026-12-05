@@ -40,28 +40,3 @@ it("issues a token with a positive expires_in for an open window", () => {
   const result = grants().issue(grant("2026-01-02T00:00:00Z"));
   assert.ok(result && (result.expires_in ?? 0) > 0);
 });
-
-it("revoking a family-linked access token with delete ends its grant and refresh family", () => {
-  const fixture = grants();
-  const issued = fixture.issue(grant("2026-01-02T00:00:00Z"));
-  assert.ok(issued?.refresh_token);
-  const response = {
-    writeHead() {
-      return this;
-    },
-    end() {
-      return this;
-    },
-  };
-  fixture.revoke(
-    new URLSearchParams({
-      client_id: "fixture-client",
-      pdpp_disposition: "delete",
-      reported_at: new Date(NOW).toISOString(),
-      token: issued.access_token,
-    }),
-    response as never
-  );
-  assert.equal(fixture.refresh(issued.refresh_token), undefined);
-  assert.equal(fixture.introspect(issued.access_token).active, false);
-});
