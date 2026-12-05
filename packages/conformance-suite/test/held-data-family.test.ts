@@ -73,16 +73,26 @@ for (const fault of HELD_DATA_FAULTS) {
   test(`the ${fault} fault fails exactly the cases that cite it`, async () => {
     const results = await Promise.all(calibrated.map((testCase) => run(testCase, fault)));
     const failed = results.filter(({ outcome }) => outcome === "fail").map(({ caseId }) => caseId);
+    // Core §9 O8 needs adapter-observed eligibility, including a successful owner delivery.
+    const ownerReturnNeedsControl = (caseId: string) => fault === "O8-1" && caseId.startsWith("CL-29/O8-owner-return-");
     assert.deepEqual(
       failed.sort(),
       calibrated
-        .filter((testCase) => cites(testCase, fault))
+        .filter((testCase) => cites(testCase, fault) && !ownerReturnNeedsControl(testCase.caseId))
         .map(({ caseId }) => caseId)
         .sort(),
       JSON.stringify(results)
     );
     for (const result of results) {
-      assert.ok(result.outcome === "pass" || result.outcome === "fail", JSON.stringify(result));
+      assert.ok(
+        result.outcome === "pass" ||
+          result.outcome === "fail" ||
+          (ownerReturnNeedsControl(result.caseId) &&
+            result.outcome === "not-verified" &&
+            result.missingInput ===
+              "UNVERIFIED: No successful owner delivery proved the data and return path were eligible."),
+        JSON.stringify(result)
+      );
     }
   });
 }
