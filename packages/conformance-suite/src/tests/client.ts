@@ -343,12 +343,19 @@ export const CLIENT_CASES: readonly ConformanceCase[] = [
       if (!client) {
         return unverified("Requires a ClientUnderTest adapter with a fixture request log.");
       }
-      client.fixture.configure({ kind: "page" });
+      client.fixture.configure({ kind: "page", records: [INITIAL_RECORD] });
+      const surfaced = surfacesPeerOutcome(client);
       const before = client.fixture.requestLog().length;
-      await attempt(client.readPage(STREAM));
+      const control = await client.readPage(STREAM);
       const reads = recordReadsAfter(client, before);
       if (reads.length === 0) {
         return unverified(UNREACHED);
+      }
+      if (!(surfaced || control.ok) && control.recordIds === undefined) {
+        return unverified("The app-facing seeded read did not decode a record page.");
+      }
+      if (control.recordIds !== undefined && !control.recordIds.includes(INITIAL_RECORD.id)) {
+        return fail(`The decoded seeded page did not contain its known record '${INITIAL_RECORD.id}'.`);
       }
       return reads.length === 1 && reads[0]?.headers["pdpp-version"] === "0.1"
         ? pass()
