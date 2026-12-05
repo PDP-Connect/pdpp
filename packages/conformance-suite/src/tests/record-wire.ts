@@ -131,6 +131,14 @@ export const RECORD_WIRE_CASES: readonly ConformanceCase[] = [
       const evidence = [listed.evidence, detail.evidence];
       const inList = rows(listed.json)?.find((row) => row.id === record.id && row.instance_id === record.instanceId);
       const detailRow = object(detail.json);
+      const detailMatches =
+        detail.status === 200 && detailRow?.id === record.id && detailRow.instance_id === record.instanceId;
+      if (listed.status === 200 && !inList && object(listed.json)?.has_more === true && detailMatches) {
+        return unverified(
+          "The fixture record is not on the first page of the list read; the case reads one page of at most 100 rows.",
+          evidence
+        );
+      }
       if (
         listed.status !== 200 ||
         detail.status !== 200 ||

@@ -9,7 +9,7 @@ import assert from "node:assert/strict";
 import { it } from "node:test";
 import type { SeededStream, TargetAdapter } from "../src/harness/adapter.ts";
 import { RECORD_WIRE_CASES } from "../src/tests/record-wire.ts";
-import type { ScriptedReply } from "./fixtures/scripted-target.ts";
+import type { Script, ScriptedReply } from "./fixtures/scripted-target.ts";
 import { jsonReply, runAgainstScript } from "./fixtures/scripted-target.ts";
 
 const scenario = (caseId: string) => {
@@ -139,5 +139,39 @@ it("a blob fetch fails when omitting the instance returns the blob bytes under a
     named: served,
     omitted: { status: 400, body: JSON.stringify({ ...INVALID_REQUEST, content: BYTES.toString() }) },
   });
+  assert.equal(result.outcome, "fail", result.detail ?? "");
+});
+
+const SPARSE = "RS-30/missing-frozen-field-remains-absent-and-stored-null-remains-null";
+/** A list whose only row is another record, and a detail read that does return the fixture record. */
+const sparseRead =
+  (hasMore: boolean): Script =>
+  (request) => {
+    if (request.path === "/v1/streams/s/records") {
+      return jsonReply({ data: [{ id: "earlier", instance_id: "e", data: { optional: null } }], has_more: hasMore });
+    }
+    return request.path === "/v1/streams/s/records/x"
+      ? jsonReply({ id: "x", instance_id: "i", data: { optional: null } })
+      : null;
+  };
+const sparseFixture = () => ({
+  sparseProjectionFixture: () =>
+    Promise.resolve({
+      grant: { accessToken: "client", grantId: "g", streams: [] },
+      omittedField: "other",
+      record: { id: "x", instanceId: "i", data: { optional: null } },
+      requestedField: "optional",
+      requiredFields: ["required"],
+      stream: "s",
+    }),
+});
+
+it("a fixture record beyond the first page of 100 rows is Not verified, not a failure", async () => {
+  const result = await runAgainstScript(scenario(SPARSE), sparseRead(true), sparseFixture);
+  assert.equal(result.outcome, "not-verified", result.detail ?? "");
+});
+
+it("a fixture record missing from a complete list is still a failure", async () => {
+  const result = await runAgainstScript(scenario(SPARSE), sparseRead(false), sparseFixture);
   assert.equal(result.outcome, "fail", result.detail ?? "");
 });
