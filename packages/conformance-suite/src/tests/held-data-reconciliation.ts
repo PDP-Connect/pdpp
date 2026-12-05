@@ -575,13 +575,18 @@ const regeneration = heldDataCase(
     await fixture.regenerate("mixed", [other.id]);
     const after = await fixture.observe();
     const replacement = after.stored.find((copy) => copy.id === "mixed" && copy.holder === "client");
-    if (!replacement?.inputs.includes(other.id) || replacement.inputs.includes(covered.id)) {
-      return unverified("The replacement derivative from the remaining input was not observed.");
+    if (replacement?.inputs.includes(covered.id)) {
+      return fail("The regenerated derivative still lists the covered record as an input.");
     }
     const lingering = after.stored.some((copy) => copy.id !== covered.id && copy.markers.includes(covered.marker));
-    return lingering || !holds(after, other.id)
-      ? fail("An earlier derivative still held the covered data after regeneration, or the independent copy was lost.")
-      : pass();
+    if (lingering || !holds(after, other.id)) {
+      return fail(
+        "An earlier derivative still held the covered data after regeneration, or the independent copy was lost."
+      );
+    }
+    return replacement?.inputs.includes(other.id)
+      ? pass()
+      : unverified("The replacement derivative from the remaining input was not observed.");
   }
 );
 
