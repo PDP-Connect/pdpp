@@ -673,7 +673,7 @@ export class DataConnectFamilies {
     }
     const basic = Buffer.from(`${credentials.clientId}:${credentials.clientSecret}`).toString("base64");
     const response = await this.form(`${this.config.asUrl}/introspect`, { token }, { Authorization: `Basic ${basic}` });
-    return await response.json();
+    return { status: response.status, body: await response.json() };
   };
 
   private async tokensFamily(metadataUrl: string): Promise<TokenLifecycleFamily> {
