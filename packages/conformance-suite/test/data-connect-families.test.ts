@@ -541,7 +541,7 @@ test("a family startup failure stops partial resources and tears down the adapte
     },
   };
   const target = withDataConnectFamilies(inner as never, config(failRegistration) as never, failRegistration);
-  await assert.rejects(() => target.setup(), /registration unavailable/u);
+  await assert.rejects(() => target.setup(), /the transport exchange did not complete/u);
   assert.deepEqual(calls, ["setup", "teardown"]);
   assert.equal(target.families, undefined);
   await target.teardown();

@@ -256,17 +256,17 @@ export class DataConnectFamilies {
     try {
       response = await call();
     } catch (error) {
-      throw this.refused(`${name} could not reach the product: ${error instanceof Error ? error.message : error}`);
+      throw this.refused(`${name} could not reach the product: the transport exchange did not complete.`, error);
     }
     if (!response.ok) {
-      throw this.refused(`${name} answered ${response.status}: ${(await response.text()).slice(0, 200)}`);
+      throw this.refused(`${name} answered ${response.status}; response body omitted.`);
     }
     return response;
   }
 
-  private refused(message: string): PreconditionFailed {
+  private refused(message: string, cause?: unknown): PreconditionFailed {
     this.lastArrangementError = message;
-    return new PreconditionFailed(message);
+    return new PreconditionFailed(message, { cause });
   }
 
   private async stepJson(name: string, call: () => Promise<Response>): Promise<Json> {

@@ -37,8 +37,6 @@ import { GRANT_LIFECYCLE_CASES } from "../src/tests/grant-lifecycle.ts";
 import { QUERY_SURFACE_CASES, SYNC_VISIBILITY_CASES } from "../src/tests/query-surface.ts";
 import { RESOURCE_SERVER_CASES } from "../src/tests/resource-server.ts";
 
-const SAFE_PRECONDITION = /Precondition not arranged: the required setup exchange did not complete/u;
-const PROBE_UNAVAILABLE_DETAIL = SAFE_PRECONDITION;
 const WINDOW_NOT_CONFIRMED = /did not confirm the requested frozen field, type and time bounds/u;
 
 const STREAM: SeededStream = {
@@ -179,7 +177,10 @@ describe("harness steps that cannot arrange a precondition report skip", () => {
       await adapter.setup();
       const result = await runCase(conformanceCase, makeContext(adapter, [STREAM]));
       assert.equal(result.outcome, "not-verified", `got ${result.outcome}: ${"detail" in result ? result.detail : ""}`);
-      assert.match(result.detail ?? "", SAFE_PRECONDITION);
+      assert.equal(
+        result.detail,
+        'Precondition not arranged: revoke grant grant_1 was refused: HTTP 401 {"error":"revoke-denied-by-stub"}'
+      );
     });
   }
 
@@ -196,7 +197,10 @@ describe("harness steps that cannot arrange a precondition report skip", () => {
     // an unconstrained grant and went on would report "overbroad access".
     const result = await runCase(conformanceCase, makeContext(adapter, [STREAM]));
     assert.equal(result.outcome, "not-verified", `got ${result.outcome}: ${result.detail ?? ""}`);
-    assert.match(result.detail ?? "", SAFE_PRECONDITION);
+    assert.equal(
+      result.detail,
+      "Precondition not arranged: Consent approval resolved the grant without the requested time_constraint field, type and bounds."
+    );
   });
 });
 
@@ -297,7 +301,10 @@ it("skips a throwing appliesWhen and runs the next case", async () => {
   const result = await runCase(broken, context);
   assert.equal(result.caseId, broken.caseId);
   assert.equal(result.outcome, "not-verified");
-  assert.match(result.detail ?? "", PROBE_UNAVAILABLE_DETAIL);
+  assert.equal(
+    result.detail,
+    "Precondition not arranged: Applicability could not be determined while arranging the case."
+  );
 
   const results = await runCases([broken, next], context);
   assert.deepEqual(
@@ -388,6 +395,26 @@ describe("a harness exception is Not verified for the suite, never a verdict on 
     );
     assert.equal(result.outcome, "not-verified");
     assert.equal(result.cause, "target");
+  });
+
+  it("preserves the suite-authored missing input in a precondition result", async () => {
+    const result = await runCase(
+      throwing(new PreconditionFailed("A refresh token for the selected grant")),
+      makeContext(stubAdapter("http://example.test"), [STREAM])
+    );
+    assert.equal(result.outcome, "not-verified");
+    assert.equal(result.detail, "Precondition not arranged: A refresh token for the selected grant");
+  });
+
+  it("redacts a fake credential in a suite-authored precondition without hiding its missing input", async () => {
+    const credential = "fake-secret-value";
+    const result = await runCase(
+      throwing(new PreconditionFailed(`A client_secret: "${credential}" for the selected grant`)),
+      makeContext(stubAdapter("http://example.test"), [STREAM])
+    );
+    assert.equal(result.outcome, "not-verified");
+    assert.equal(result.detail, 'Precondition not arranged: A client_secret: "[redacted]" for the selected grant');
+    assert.equal(JSON.stringify(result).includes(credential), false);
   });
 
   it("an explicit failure the case returns is kept as a failure", async () => {
