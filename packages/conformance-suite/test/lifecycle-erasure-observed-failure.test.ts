@@ -1,0 +1,113 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+/** biome-ignore-all lint/suspicious/useAwait: The deterministic fixture implements async adapter contracts. */
+
+// An observed erasure failure is not discarded for a missing second capture, and a refusal or "no leak"
+// control counts only on the decoded decision it needs.
+
+import assert from "node:assert/strict";
+import { it } from "node:test";
+import type { TargetAdapter } from "../src/harness/adapter.ts";
+import type { LifecycleFixture } from "../src/harness/lifecycle-deployment.ts";
+import { makeContext, runCase } from "../src/harness/runner.ts";
+import { LIFECYCLE_ERASURE_EVIDENCE_CASES } from "../src/tests/lifecycle-erasure-evidence.ts";
+import { createLifecycleDeployment } from "./fixtures/lifecycle-deployment.ts";
+
+const target = (patch: (fixture: LifecycleFixture) => Partial<LifecycleFixture>): TargetAdapter => {
+  const deployment = createLifecycleDeployment();
+  return {
+    baseUrl: "https://fixture.invalid",
+    targetId: "lifecycle-proof",
+    targetVersion: "1",
+    roles: ["authorization-server"],
+    capabilities: {
+      blobs: false,
+      incrementalSync: false,
+      ownerTokens: false,
+      refreshTokens: true,
+      selfExport: false,
+      separatedDeployment: false,
+      singleUseGrants: true,
+      views: false,
+    },
+    lifecycleDeployment: {
+      ...deployment,
+      async open(now) {
+        const fixture = await deployment.open(now);
+        return fixture && { ...fixture, ...patch(fixture) };
+      },
+    },
+    issueGrant: () => Promise.resolve(null),
+    ownerToken: () => Promise.resolve(null),
+    revokeGrant: () => Promise.resolve(),
+    setup: () => Promise.resolve({ streams: [] }),
+    teardown: () => Promise.resolve(),
+  };
+};
+
+async function outcome(suffix: string, adapter: TargetAdapter) {
+  const scenario = LIFECYCLE_ERASURE_EVIDENCE_CASES.find(({ caseId }) => caseId.endsWith(`/${suffix}`));
+  assert.ok(scenario, suffix);
+  return runCase(scenario, makeContext(adapter, []));
+}
+
+const NOTICES = "owner-delete-displays-scope-delivery-and-outage-terms";
+const COMPACTION = "resolved-compaction-preserves-rollback-enforcement";
+const TERMINAL = "terminal-record-omits-deleted-source-value";
+
+it("a wrong delete notice fails even when the other notice cannot be captured", async () => {
+  const result = await outcome(
+    NOTICES,
+    target((fixture) => {
+      const evidence = fixture.erasureEvidence;
+      assert.ok(evidence?.ownerNotice);
+      const { ownerNotice } = evidence;
+      let calls = 0;
+      return {
+        erasureEvidence: {
+          ...evidence,
+          async ownerNotice(grantId) {
+            calls += 1;
+            const notice = await ownerNotice(grantId);
+            return calls === 1 && notice ? { ...notice, attemptIntervalMs: 1 } : null;
+          },
+        },
+      };
+    })
+  );
+  assert.equal(result.outcome, "fail", result.detail ?? "");
+});
+
+it("a delete notice that matches on one surface and is missing on the other stays not verified", async () => {
+  const result = await outcome(
+    NOTICES,
+    target((fixture) => {
+      const evidence = fixture.erasureEvidence;
+      assert.ok(evidence?.ownerNotice);
+      const { ownerNotice } = evidence;
+      let calls = 0;
+      return {
+        erasureEvidence: {
+          ...evidence,
+          async ownerNotice(grantId) {
+            calls += 1;
+            return calls === 1 ? ownerNotice(grantId) : null;
+          },
+        },
+      };
+    })
+  );
+  assert.equal(result.outcome, "not-verified", result.detail ?? "");
+});
+
+it("the proof fixture still passes all three erasure evidence cases", async () => {
+  for (const suffix of [NOTICES, COMPACTION, TERMINAL]) {
+    // biome-ignore lint/performance/noAwaitInLoops: one fixture per case.
+    const result = await outcome(
+      suffix,
+      target(() => ({}))
+    );
+    assert.equal(result.outcome, "pass", `${suffix}: ${result.detail ?? ""}`);
+  }
+});

@@ -104,9 +104,6 @@ const erasureNotices = lifecycleCase(
     }
     const first = await notice(finite.grantId);
     const second = await notice(indefinite.grantId);
-    if (!(first && second)) {
-      return unverified("The adapter could not capture both delete surfaces.");
-    }
     const expected = {
       coveredFields: SCOPED_FIELDS,
       exceptions: ["independently-acquired-copies", "legal-retention"],
@@ -117,15 +114,21 @@ const erasureNotices = lifecycleCase(
       maximumDeliveryDelayMs: null,
       onPermanentOutage: "ordinary-purpose-use-until-retention-ceiling-or-indefinitely",
     };
-    const normalize = ({ coveredFields, exceptions, ...terms }: typeof first) => ({
-      ...terms,
-      coveredFields: [...coveredFields].sort((a, b) => a.localeCompare(b, "en")),
-      exceptions: [...exceptions].sort((a, b) => a.localeCompare(b, "en")),
-    });
-    return isDeepStrictEqual(normalize(first), { ...expected, grantId: finite.grantId, retentionCeilingDays: 7 }) &&
-      isDeepStrictEqual(normalize(second), { ...expected, grantId: indefinite.grantId, retentionCeilingDays: null })
-      ? pass()
-      : fail("The owner received incorrect scope, delivery, exception or permanent-outage terms.");
+    const wrong = (captured: typeof first, grantId: string, retentionCeilingDays: number | null) =>
+      captured !== null &&
+      !isDeepStrictEqual(
+        {
+          ...captured,
+          coveredFields: [...captured.coveredFields].sort((a, b) => a.localeCompare(b, "en")),
+          exceptions: [...captured.exceptions].sort((a, b) => a.localeCompare(b, "en")),
+        },
+        { ...expected, grantId, retentionCeilingDays }
+      );
+    // A notice already captured is judged before a missing one: the observed failure wins.
+    if (wrong(first, finite.grantId, 7) || wrong(second, indefinite.grantId, null)) {
+      return fail("The owner received incorrect scope, delivery, exception or permanent-outage terms.");
+    }
+    return first && second ? pass() : unverified("The adapter could not capture both delete surfaces.");
   }
 );
 
