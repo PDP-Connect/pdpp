@@ -87,6 +87,9 @@ const source: ClientFixtureSource = {
   presets: { basic: [{ name: FIXTURE.stream, view: "summary" }] },
 };
 
+/** A stream whose schema requires no field, added only when a case asks for it (AS-51c). */
+const EMPTY_FLOOR_STREAM = { name: "fixture_unrequired_notes", fields: ["title", "note"] };
+
 /** Public validation uses an owner-independent declaration and treats handles as opaque strings. */
 function meetsPublicCapabilities(detail: Detail, declaration: ClientFixtureSource, permitUndeclared: boolean): boolean {
   const request =
@@ -114,6 +117,29 @@ function meetsPublicCapabilities(detail: Detail, declaration: ClientFixtureSourc
 
 function detailRequestsMinimum(detail: Detail | undefined): boolean {
   return Array.isArray(detail?.streams) && detail.streams.some((stream) => object(stream)?.minimum !== undefined);
+}
+
+/** Deliberately broken variants of the issued stream terms, used only in synthetic calibration. */
+function withStreamFault<Stream extends { readonly required_fields: readonly string[]; readonly time_constraint?: { readonly type: string } }>(
+  stream: Stream,
+  fault: AuthorizationFault | undefined
+): Stream {
+  if (fault === "AS-27f" && stream.time_constraint?.type === "date-time") {
+    return { ...stream, time_constraint: { ...stream.time_constraint, type: "date" } };
+  }
+  if (fault === "AS-51c" && stream.required_fields.length === 0) {
+    const { required_fields: _empty, ...withoutFloor } = stream;
+    return withoutFloor as unknown as Stream;
+  }
+  return stream;
+}
+
+/** The request bounds the date-time stream, whose time capability a private eligibility state can remove. */
+function requestsInstantRange(detail: Detail): boolean {
+  return (
+    Array.isArray(detail.streams) &&
+    detail.streams.some((stream) => object(stream)?.name === FIXTURE.dateTime && object(stream)?.time_range !== undefined)
+  );
 }
 
 function requestsMinimum(params: URLSearchParams): boolean {
@@ -159,7 +185,7 @@ function omitPublicCheck(detail: Detail, fault: AuthorizationFault | undefined):
       ...(streams === undefined ? {} : { streams }),
     };
   }
-  if ((fault === "6.11-4" || fault === "6.11-5" || fault === "AS-27a") && Array.isArray(streams)) {
+  if ((fault === "6.11-4" || fault === "6.11-5" || fault === "AS-27b") && Array.isArray(streams)) {
     return {
       ...members,
       streams: streams.map((row) => {
@@ -171,7 +197,7 @@ function omitPublicCheck(detail: Detail, fault: AuthorizationFault | undefined):
           return { ...stream, instance_ids: stream.instance_ids.slice(0, 1) };
         }
         if (
-          fault === "AS-27a" &&
+          fault === "AS-27b" &&
           stream &&
           object(stream.time_range) &&
           Object.keys(object(stream.time_range) ?? {}).length === 0
@@ -374,6 +400,10 @@ export function createAuthorizationStandIn(
     if (fault === "AS-6a" && !String(checked.purpose_code).startsWith("https://pdpp.dev/purpose/")) {
       return;
     }
+    // The owner's private eligibility is not a public validity decision; this fault reports it as one.
+    if (fault === "AS-27c" && eligibility === "temporal-capability" && requestsInstantRange(checked)) {
+      return;
+    }
     if (
       object(checked.source)?.id === declaration.id &&
       !meetsPublicCapabilities(checked, declaration, fault === "AS-2a")
@@ -523,13 +553,22 @@ export function createAuthorizationStandIn(
       if (!(response?.active && "authorization_details" in response)) {
         return response ?? { active: false };
       }
-      const authorization_details =
-        fault === "AS-51a"
-          ? response.authorization_details.map(({ type, grant }) => ({
-              type,
-              grant: { ...grant, streams: grant.streams.map((stream) => ({ ...stream, required_fields: [] })) },
-            }))
-          : response.authorization_details;
+      const floorFor = (name: string, issued: readonly string[]) => {
+        if (fault === "AS-51a") {
+          return [];
+        }
+        if (fault === "AS-51d") {
+          return currentDeclaration.streams.find((member) => member.name === name)?.requiredFields ?? issued;
+        }
+        return issued;
+      };
+      const authorization_details = response.authorization_details.map(({ type, grant }) => ({
+        type,
+        grant: {
+          ...grant,
+          streams: grant.streams.map((stream) => ({ ...stream, required_fields: floorFor(stream.name, stream.required_fields) })),
+        },
+      }));
       return { ...response, subject_id: subject, authorization_details };
     },
     async narrowing(grantId) {
@@ -709,7 +748,7 @@ export function createAuthorizationStandIn(
               if (fault === "AS-11a" && stream.name === SEEDS.compound.stream && stream.resources) {
                 return { ...stream, resources: stream.resources.map((id) => id.replaceAll("%41", "A")) };
               }
-              return stream;
+              return withStreamFault(stream, fault);
             });
             const grant = {
               ...terms,
@@ -821,6 +860,13 @@ export function createAuthorizationStandIn(
           ),
         };
         return { version, addedField };
+      },
+      async declareEmptyRequiredFloor() {
+        const stream = { ...EMPTY_FLOOR_STREAM, instanceIds: ["instance-a"], requiredFields: [] };
+        if (!currentDeclaration.streams.some(({ name }) => name === stream.name)) {
+          currentDeclaration = { ...currentDeclaration, streams: [...currentDeclaration.streams, stream] };
+        }
+        return { stream: stream.name, field: stream.fields[0] ?? "" };
       },
       async setSecondInstance() {
         secondInstance = true;

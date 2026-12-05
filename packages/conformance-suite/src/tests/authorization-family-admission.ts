@@ -1,9 +1,11 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import type { AuthorizationFamily } from "../harness/families/authorization.ts";
 import type { DeclarationFetchTrace } from "../harness/selection-fixture.ts";
+import { SELECTION_FIXTURE as FIXTURE } from "../harness/selection-fixture.ts";
 import { issue, stage } from "./authorization-family-grants.ts";
 import {
   accepted,
@@ -12,11 +14,13 @@ import {
   input,
   oauth,
   observed,
+  publicRefusal,
   record,
   reviewFrom,
   selection,
   text,
 } from "./authorization-family-support.ts";
+import { INSTANT_RANGE } from "./selection-request-shape.ts";
 
 const source = { id: "urn:conformance:source:admission", kind: "connector" };
 const declaration = {
@@ -221,6 +225,72 @@ export const AUTHORIZATION_ADMISSION_CASES = [
       "Authority preceded subject review; every representative approved the same revision and the subject remained distinct.",
       "The AS showed protected details, accepted an incomplete approval, or mismatched the grantor or subject bindings."
     );
+  }),
+
+  defineAuthorizationCase(["AS-27a"], "ineligible-consent-time-declaration-refused", async (family) => {
+    const registry = input(family.declarations, "Operator declaration admission control");
+    const withBooks = (revision: string, changes: Record<string, unknown> = {}) => ({
+      ...declaration,
+      declaration_version: revision,
+      streams: [{ ...books, ...changes }],
+    });
+    const { schema } = declaration.streams[0] ?? { schema: undefined };
+    const withDate = (date: Record<string, unknown>) => ({
+      schema: { ...schema, properties: { ...schema?.properties, date } },
+    });
+    const ineligible: Record<string, Record<string, unknown>> = {
+      "an integer field carrying a date annotation": withDate({ type: "integer", format: "date" }),
+      "a field the schema does not declare": { consent_time_field: "undeclared_day" },
+      "a numeric consent_time_content_may_exceed": { consent_time_content_may_exceed: 1 },
+      "a string consent_time_content_may_exceed": { consent_time_content_may_exceed: "true" },
+    };
+    const control = (await registry.admit(withBooks(randomUUID()))) === "accepted";
+    const outcomes = await Promise.all(
+      Object.entries(ineligible).map(async ([description, changes]) => {
+        const revision = randomUUID();
+        const refused = (await registry.admit(withBooks(revision, changes))) === "rejected";
+        // The refusal must not retain the revision: the repaired declaration is admitted at the same key.
+        const repaired = (await registry.admit(withBooks(revision))) === "accepted";
+        return { description, ok: refused && repaired };
+      })
+    );
+    return observed(
+      "Declaration admission with a valid control, four invalid time declarations and their repairs",
+      control && outcomes.every(({ ok }) => ok),
+      "Declarations naming an ineligible consent_time_field or a nonboolean flag were refused, and each repair was admitted at the same revision.",
+      `The valid control was ${control ? "accepted" : "refused"}. Not refused, or not repaired: ${outcomes
+        .filter(({ ok }) => !ok)
+        .map(({ description }) => description)
+        .join("; ")}.`
+    );
+  }),
+
+  defineAuthorizationCase(["AS-27c"], "public-validation-error-only-for-public-invalidity", async (family) => {
+    const setEligibility = input(family.controls?.setEligibility, "Isolated owner eligibility control");
+    const client = await oauth(family);
+    const timed = (time_range: unknown) => [
+      selection({ streams: [{ name: FIXTURE.dateTime, fields: [FIXTURE.instantField], time_range }] }),
+    ];
+    const publiclyInvalid = timed({ since: INSTANT_RANGE.until, until: INSTANT_RANGE.since });
+    const publiclyValid = timed(INSTANT_RANGE);
+    const observe = async () => ({
+      invalid: await publicRefusal(await client.submit(publiclyInvalid)),
+      valid: await accepted(await client.submit(publiclyValid)),
+    });
+    const eligible = await observe();
+    await setEligibility("temporal-capability");
+    try {
+      // The owner's privately accepted declaration lacks the date-time stream's consent-time field.
+      const ownerDependent = await observe();
+      return observed(
+        "Pushed requests that differ only in public validity, before and after the owner's eligibility changes",
+        eligible.invalid && eligible.valid && ownerDependent.invalid && ownerDependent.valid,
+        "The public validation error answered the publicly invalid bound under both owner states and never the owner-dependent request.",
+        `Public invalidity refused: ${eligible.invalid}, then ${ownerDependent.invalid} after the owner state changed. Valid request accepted: ${eligible.valid}, then ${ownerDependent.valid}.`
+      );
+    } finally {
+      await setEligibility("eligible");
+    }
   }),
 
   defineAuthorizationCase(["AS-36d", "6.8-24b"], "no-implicit-processing-authority", async (family) => {

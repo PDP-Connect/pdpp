@@ -52,6 +52,11 @@ export interface AuthorizationReview {
 }
 
 export interface AuthorizationControls extends FamilyControls {
+  /**
+   * Make the source's declaration carry one stream whose schema requires no field, and name it with one
+   * field a client can select. A target without this control leaves the empty-floor records (AS-51c) Not verified.
+   */
+  readonly declareEmptyRequiredFloor?: () => Promise<{ readonly stream: string; readonly field: string }>;
   /** Replace the synthetic persisted state and report whether its reader accepted it. */
   readonly loadAuthorizationState: (state: unknown) => Promise<boolean>;
   /** Changes synthetic eligibility without publishing public capabilities. */
@@ -117,6 +122,9 @@ export const AUTHORIZATION_FAULTS = [
   "AS-6a",
   "AS-14a",
   "AS-27a",
+  "AS-27b",
+  "AS-27c",
+  "AS-27f",
   "AS-33",
   "6.6-6",
   "6.11-4",
@@ -144,6 +152,8 @@ export const AUTHORIZATION_FAULTS = [
   "AS-31a",
   "AS-46a",
   "AS-51a",
+  "AS-51c",
+  "AS-51d",
   "AS-53a",
   "7.2-13",
   "AS-12",

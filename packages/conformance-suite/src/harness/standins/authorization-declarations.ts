@@ -38,6 +38,40 @@ function removeViews(value: unknown) {
   };
 }
 
+/**
+ * A validator that coerces consent-period metadata instead of refusing it: a numeric flag becomes a
+ * boolean and a numeric field annotated with a date format is read as a date string.
+ */
+function acceptLooseTimeMetadata(value: unknown) {
+  const document = object(value);
+  if (!(document && Array.isArray(document.streams))) {
+    return value;
+  }
+  return {
+    ...document,
+    streams: document.streams.map((member: unknown) => {
+      const stream = object(member) ?? {};
+      const flag = stream.consent_time_content_may_exceed;
+      const schema = object(stream.schema);
+      const properties = object(schema?.properties);
+      const field = typeof stream.consent_time_field === "string" ? properties?.[stream.consent_time_field] : undefined;
+      const loose = object(field);
+      return {
+        ...stream,
+        ...(typeof flag === "number" ? { consent_time_content_may_exceed: flag !== 0 } : {}),
+        ...(schema && properties && loose && typeof stream.consent_time_field === "string" && loose.type === "integer"
+          ? {
+              schema: {
+                ...schema,
+                properties: { ...properties, [stream.consent_time_field]: { ...loose, type: "string" } },
+              },
+            }
+          : {}),
+      };
+    }),
+  };
+}
+
 /** Operator acceptance and audited retrieval over an isolated resolver and transport. */
 export function createDeclarationRegistry(
   fault: () => AuthorizationFault | undefined
@@ -56,6 +90,9 @@ export function createDeclarationRegistry(
       inspected = removeViews(document);
     } else if (fault() === "AS-22a" && unsupportedKind) {
       inspected = { ...candidate, source: { ...source, kind: "connector" } };
+    }
+    if (fault() === "AS-27a") {
+      inspected = acceptLooseTimeMetadata(inspected);
     }
     const checked = checkDeclaration(inspected);
     if (checked.status !== "pass") {
