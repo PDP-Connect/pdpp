@@ -29,7 +29,9 @@ it("RS-11 passes on the clean reference target", async () => {
 });
 
 for (const status of [404, 405, 500]) {
-  it(`RS-11 fails a HEAD that answers ${status} with the selected version header and no body`, async (t) => {
+  // Core 2486 puts PDPP-Version on error responses too, and Core requires HEAD only for blobs (2380), so a
+  // failed HEAD on the records endpoint that carries the header breaks no rule: it leaves the HEAD leg unconfirmed.
+  it(`RS-11 does not pass a HEAD that answers ${status} with the selected version header and no body`, async (t) => {
     const send = globalThis.fetch;
     t.mock.method(globalThis, "fetch", (...args: Parameters<typeof fetch>) => {
       if (args[1]?.method === "HEAD") {
@@ -38,6 +40,6 @@ for (const status of [404, 405, 500]) {
       return send(...args);
     });
     const result = await runMetadataCase(VERSION_CASE);
-    assert.equal(result.outcome, "fail", result.detail ?? "");
+    assert.equal(result.outcome, "not-verified", result.detail ?? "");
   });
 }
