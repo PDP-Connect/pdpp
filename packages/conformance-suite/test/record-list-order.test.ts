@@ -29,16 +29,21 @@ it("compares frozen list sort values without losing fractional precision", () =>
   const sorted = (direction: 1 | -1) =>
     input
       .map((value) => ({ value }))
-      .sort((left, right) => compareRecordSortValues(left.value, right.value, direction))
+      .sort((left, right) => compareRecordSortValues(left.value, right.value, direction, "date-time"))
       .map(({ value }) => value);
 
   assert.deepEqual(sorted(1), [earlier, later, offset, null, invalid, undefined]);
   assert.deepEqual(sorted(-1), [later, offset, earlier, null, invalid, undefined]);
-  assert.equal(compareRecordSortValues(later, offset, 1), 0);
-  assert.equal(compareRecordSortValues(invalid, null, 1), 0);
-  assert.equal(compareRecordSortValues(undefined, invalid, -1), 0);
-  assert.equal(compareRecordSortValues(undefined, later, -1), 1);
-  assert.equal(compareRecordSortValues("2024-02-29", "2024-03-01", 1) < 0, true);
+  assert.equal(compareRecordSortValues(later, offset, 1, "date-time"), 0);
+  assert.equal(compareRecordSortValues(invalid, null, 1, "date-time"), 0);
+  assert.equal(compareRecordSortValues(undefined, invalid, -1, "date-time"), 0);
+  assert.equal(compareRecordSortValues(undefined, later, -1, "date-time"), 1);
+  assert.equal(compareRecordSortValues("2024-02-29", "2024-03-01", 1, "date") < 0, true);
+});
+
+it("validates each sort value in its declared date or date-time format", () => {
+  assert.ok(compareRecordSortValues("2026-01-05", "2026-01-06T00:00:00Z", 1, "date-time") > 0);
+  assert.ok(compareRecordSortValues("2026-01-05T00:00:00Z", "2026-01-06", 1, "date") > 0);
 });
 
 it("compares list tie-break strings by Unicode code point", () => {

@@ -25,6 +25,7 @@ import {
 import type { DownstreamRead, LiveUpstreamScopeEvidence } from "../src/harness/live-upstream-scope.ts";
 import { evaluateLiveUpstreamScope } from "../src/harness/live-upstream-scope.ts";
 import type { OwnerViewSyncClientEvidence, OwnerViewSyncEvidence } from "../src/harness/owner-view-sync-evidence.ts";
+import { evaluateOwnerViewSync } from "../src/harness/owner-view-sync-evidence.ts";
 import type { Evaluation } from "../src/harness/passive-findings.ts";
 import { makeContext, runCase } from "../src/harness/runner.ts";
 import type { SignedTokenStatusEvidence } from "../src/harness/signed-token-status.ts";
@@ -453,6 +454,15 @@ it("passes a live read whose upstream requests and reply stay inside the upstrea
   assert.ok(only(evaluation, "verified").includes("wideRead-upstream-requests"));
 });
 
+it("does not attribute upstream requests when the allowed and wide read windows overlap", () => {
+  const evidence = live((d) => Object.assign(d.allowedRead, { sentAt: R0 + 25, completedAt: R0 + 75 }));
+  const evaluation = evaluateLiveUpstreamScope(evidence);
+  assert.deepEqual(evaluation.problems, []);
+  assert.ok(only(evaluation, "unobserved").includes("complete-log"));
+  assert.ok(!only(evaluation, "verified").includes("wideRead-upstream-requests"));
+  assert.ok(!only(evaluation, "verified").includes("allowedRead-upstream-requests"));
+});
+
 it("does not verify the seeded scope when the upstream grant lists a duplicate label in place of a granted one", () => {
   const evaluation = evaluateLiveUpstreamScope(
     live((d) => {
@@ -515,6 +525,17 @@ it("fails a live read that asks upstream for, or returns, data outside the upstr
     assert.deepEqual(evaluation.problems, [], name);
     assert.deepEqual(only(evaluation, "violated"), [facet], name);
   }
+});
+
+it("keeps an observed wide-read leak when the unrelated allowed-read control is unavailable", () => {
+  const evaluation = evaluateLiveUpstreamScope(
+    live((d) => {
+      Object.assign(d.wideRead, { markersReturned: ["m-allowed-title-1", "m-excluded-secret-1"] });
+      Object.assign(d.allowedRead, { markersReturned: [] });
+    })
+  );
+  assert.deepEqual(only(evaluation, "violated"), ["wideRead-reply-scope"]);
+  assert.ok(only(evaluation, "unobserved").includes("allowedRead-serves-granted-data"));
 });
 
 it("reports a known excluded marker as a violation even when the same reply holds an unseeded marker", () => {
@@ -603,10 +624,17 @@ it("counts a read only when its terminal reply was decoded: success, or an expli
     assert.ok(only(evaluation, "unobserved").includes(facet), `${name}: ${JSON.stringify(evaluation.findings)}`);
   }
   const refused = settled((d) =>
-    Object.assign(d.wideRead, { status: 403, markersReturned: [], structuredRefusal: true })
+    Object.assign(d.wideRead, { status: 403, markersReturned: [], errorCode: "field_not_granted" })
   );
   assert.ok(only(refused, "verified").includes("wideRead-reply"));
   assert.ok(!only(refused, "unobserved").includes("wideRead-reply"));
+  for (const status of [401, 404, 429]) {
+    const nonScopeRefusal = settled((d) =>
+      Object.assign(d.wideRead, { status, markersReturned: [], errorCode: "field_not_granted" })
+    );
+    assert.ok(only(nonScopeRefusal, "unobserved").includes("wideRead-reply"));
+    assert.ok(!only(nonScopeRefusal, "verified").includes("wideRead-reply"));
+  }
   // An excluded marker behind an undecoded status stays visible by name, as with any failed control.
   const leaking = evaluateLiveUpstreamScope(
     live((d) => Object.assign(d.wideRead, { status: 302, markersReturned: ["m-excluded-secret-1"] }))
@@ -934,6 +962,7 @@ function ownerViewSync(path = "/query/streams/items/records"): OwnerViewSyncEvid
         code: "invalid_cursor",
         type: "invalid_request_error",
         recordCount: 0,
+        version: "0.1",
       }
     ),
     changedOpen: syncRead(5, "new", { changesSinceBeginning: "beginning" }, terminal(changed, 1)),
@@ -1006,8 +1035,9 @@ it("credits an archived owner DELETE 204 and fails RS-1 on confirmed 405 or 501 
     [204, "pass"],
     [405, "fail"],
     [501, "fail"],
-    [401, "not-verified"],
-    [404, "not-verified"],
+    [401, "fail"],
+    [403, "fail"],
+    [404, "fail"],
   ] as const;
   await Promise.all(
     scenarios.map(async ([status, expected]) => {
@@ -1021,6 +1051,12 @@ it("credits an archived owner DELETE 204 and fails RS-1 on confirmed 405 or 501 
     })
   );
   assert.equal(fetchSpy.mock.callCount(), 0);
+});
+
+it("judges an authorized owner DELETE 405 before requiring a response version", async () => {
+  const trace = ownerDeleteTranscript(405);
+  const results = await outcomes({ ownerDelete: { ...trace, response: { status: 405 } } });
+  assert.equal(outcomeOf(results, OWNER_DELETE_CASE), "fail");
 });
 
 it("leaves an archived 405 unverified when route, instance, delete authority or contract cannot be confirmed", async () => {
@@ -1041,7 +1077,6 @@ it("leaves an archived 405 unverified when route, instance, delete authority or 
     { ...trace, request: { ...trace.request, query: { instance_id: "instance-b" } } },
     { ...trace, request: { ...trace.request, path: trace.request.path.replace("%2F", "%252F") } },
     { ...trace, queryBase: "/another-base" },
-    { ...trace, response: { status: 405 } },
   ];
   await Promise.all(
     unusable.map(async (ownerDelete) => {
@@ -1325,6 +1360,18 @@ it("keeps owner observations separate from client detail attribution", async () 
   assert.equal(unrelatedList.client.result, "not-verified");
 });
 
+it("states that the owner detail only needs to include the observed related record", async () => {
+  const ownerCase = PASSIVE_OPERATOR_EVIDENCE_CASES.find(({ caseId }) => caseId === OWNER_DETAIL_CASE);
+  assert.ok(ownerCase);
+  assert.ok(ownerCase.assertion.includes("includes the observed related record"));
+  const trace = detailExpansionTranscript();
+  trace.owner.expanded.response.body = JSON.stringify({
+    ...PARENT,
+    expanded: { children: [CHILD, { ...CHILD, id: "unrelated-child" }] },
+  });
+  assert.equal((await detailReport(trace)).owner?.outcome, "pass");
+});
+
 it("only grades detail expansion at the configured resource endpoint", async () => {
   for (const location of ["https://other.example/query", "https://rs.example/v1"]) {
     const trace = detailExpansionTranscript();
@@ -1467,7 +1514,7 @@ it("leaves the owner view restart unverified without a linked refusal, next requ
 it("fails an old checkpoint accepted under the changed view and requires the exact refusal", async () => {
   const faults = {
     acceptsOld: { status: 200, code: undefined, type: undefined, checkpointSha256: sha("accepted") },
-    claimsExpiry: { status: 410, code: "cursor_expired", type: "gone_error" },
+    claimsExpiry: { status: 410, code: "cursor_expired", type: "gone_error", version: "0.1" },
     wrongType: { type: "server_error" },
     returnsRecord: { recordCount: 1 },
   };
@@ -1478,6 +1525,36 @@ it("fails an old checkpoint accepted under the changed view and requires the exa
       assert.equal(outcomeOf(results, OWNER_VIEW_CASE), "fail", name);
     })
   );
+});
+
+it("requires the Core 0.1 version on an owner-view checkpoint rejection", async () => {
+  const artifact = edited(ownerViewSync(), (draft: Loose) => {
+    draft.replay.response.version = undefined;
+  });
+  const results = await outcomes({ ownerViewSync: artifact });
+  assert.equal(outcomeOf(results, OWNER_VIEW_CASE), "not-verified");
+});
+
+it("does not treat redirects, authentication failures, rate limits or server errors as owner-view violations", () => {
+  for (const status of [302, 401, 404, 429, 503]) {
+    const artifact = edited(ownerViewSync(), (draft: Loose) => {
+      draft.replay.response = { status, recordCount: 0, version: "0.1" };
+    });
+    const result = evaluateOwnerViewSync(artifact, new URL("https://rs.example/query/streams"));
+    assert.equal(
+      result.findings.find(({ facet }) => facet === "old-checkpoint-rejection")?.state,
+      "unobserved",
+      `HTTP ${status}`
+    );
+  }
+});
+
+it("keeps an old-checkpoint acceptance violation when the unrelated fresh-session control is unavailable", () => {
+  const trace: Loose = ownerViewSync();
+  trace.replay.response = { status: 200, recordCount: 1, checkpointSha256: sha("accepted"), version: "0.1" };
+  trace.changedResume.response = { status: 503, recordCount: 0, version: "0.1" };
+  const result = evaluateOwnerViewSync(trace, new URL("https://rs.example/query/streams"));
+  assert.equal(result.findings.find(({ facet }) => facet === "old-checkpoint-rejection")?.state, "violated");
 });
 
 it("leaves an owner view replay unverified when it reports history expiry before the issuance deadline", async () => {

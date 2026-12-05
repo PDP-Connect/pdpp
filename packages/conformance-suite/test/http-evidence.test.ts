@@ -8,6 +8,9 @@ import { test } from "node:test";
 import { request } from "../src/harness/http.ts";
 import { IncompleteExchange } from "../src/harness/incomplete-exchange.ts";
 
+const ACCESS_TOKEN_QUERY = /access_token=%3Credacted%3E/u;
+const PAGE_QUERY = /page=2/u;
+
 async function serve(t: { after: (fn: () => Promise<void>) => void }, handler: Parameters<typeof createServer>[1]) {
   const requested: string[] = [];
   const server = createServer((req, res) => {
@@ -54,5 +57,43 @@ test("an exchange cut off after its headers keeps the status and headers it obse
     assert.equal(error.evidence.response.status, 200);
     assert.equal(error.evidence.response.headers["x-observed"], "yes");
     return true;
+  });
+});
+
+test("published HTTP evidence redacts credential query values, headers, and body members", async (t) => {
+  const { base } = await serve(t, (_req, res) => {
+    res.writeHead(403, {
+      "Content-Type": "application/json",
+      "X-API-Key": "response-key",
+      "X-Private-Header": "ordinary-header",
+      DPoP: "response-proof",
+    });
+    res.end(
+      JSON.stringify({
+        error: { code: "field_not_granted", type: "permission_error" },
+        code: "oauth-code",
+        private: "ordinary-field",
+        access_token: "body-access-token",
+        nested: { client_secret: "body-secret", kept: "visible" },
+      })
+    );
+  });
+  const response = await request(base, "/check?access_token=query-token&page=2", {
+    headers: { "X-API-Key": "request-key", DPoP: "request-proof" },
+  });
+  const { evidence } = response;
+  assert.match(evidence.request.url, ACCESS_TOKEN_QUERY);
+  assert.match(evidence.request.url, PAGE_QUERY);
+  assert.equal(evidence.request.headers["x-api-key"], "<redacted>");
+  assert.equal(evidence.request.headers.dpop, "<redacted>");
+  assert.equal(evidence.response.headers["x-api-key"], "<redacted>");
+  assert.equal(evidence.response.headers["x-private-header"], "ordinary-header");
+  assert.equal(evidence.response.headers.dpop, "<redacted>");
+  assert.deepEqual(JSON.parse(evidence.response.body as string), {
+    error: { code: "field_not_granted", type: "permission_error" },
+    code: "<redacted>",
+    private: "ordinary-field",
+    access_token: "<redacted>",
+    nested: { client_secret: "<redacted>", kept: "visible" },
   });
 });

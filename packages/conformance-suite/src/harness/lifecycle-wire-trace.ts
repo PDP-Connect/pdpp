@@ -289,7 +289,16 @@ const FORBIDDEN_KEYS = new Set([
   "token",
   "password",
 ]);
-const CREDENTIAL_PARAMETERS = new Set([...FORBIDDEN_KEYS, "assertion", "authorization", "idtoken", "sessionid"]);
+const CREDENTIAL_PARAMETERS = new Set([
+  ...FORBIDDEN_KEYS,
+  "assertion",
+  "authorization",
+  "authorizationcode",
+  "code",
+  "codeverifier",
+  "idtoken",
+  "sessionid",
+]);
 const STRUCTURED_EVIDENCE_KEYS = new Set(["assertion", "authorization", "credential", "dpop"]);
 
 const NON_ALPHANUMERIC = /[^a-z0-9]/gu;
@@ -390,6 +399,12 @@ function namesCredentialComponent(key: string): boolean {
   return (
     (apiKey || components.some((part) => inSet(CREDENTIAL_NAME_COMPONENTS, part))) && !DESCRIPTOR_COMPONENTS.has(last)
   );
+}
+
+/** Shared credential-key rule for evidence capture that must redact values before serialization. */
+export function isCredentialEvidenceName(key: string): boolean {
+  const field = key.toLowerCase().replaceAll(NON_ALPHANUMERIC, "");
+  return inSet(CREDENTIAL_PARAMETERS, field) || inSet(STRUCTURED_EVIDENCE_KEYS, field) || namesCredentialComponent(key);
 }
 
 function safeDecode(text: string): string {

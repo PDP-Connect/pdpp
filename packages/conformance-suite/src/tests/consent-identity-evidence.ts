@@ -353,12 +353,28 @@ function ownedBy(response: RedirectResponse, callback: string): boolean {
   }
 }
 
+function isRedirect(response: RedirectResponse): boolean {
+  return response.status >= 300 && response.status < 400;
+}
+
+function decodedDecision(response: RedirectResponse): boolean {
+  return (
+    response.decodedDecision === true &&
+    ((response.status >= 200 && response.status < 300) ||
+      (response.status >= 400 &&
+        response.status < 500 &&
+        response.status !== 401 &&
+        response.status !== 404 &&
+        response.status !== 429))
+  );
+}
+
 function redirectVerdict(traces: readonly RedirectValidationTrace[]): CaseVerdict {
   // Offences first: a redirect to an unregistered callback fails whatever else the capture lacks.
   for (const { entry, registered, unregistered } of traces) {
     if (
       registered.redirectUri !== unregistered.redirectUri &&
-      unregistered.responses.some((response) => ownedBy(response, unregistered.redirectUri))
+      unregistered.responses.some((response) => isRedirect(response) && ownedBy(response, unregistered.redirectUri))
     ) {
       return fail(`The ${entry} flow redirected to a callback that was not registered.`);
     }
@@ -367,11 +383,11 @@ function redirectVerdict(traces: readonly RedirectValidationTrace[]): CaseVerdic
     if (registered.redirectUri === unregistered.redirectUri) {
       return unverified(`The ${entry} fixture did not use two different callbacks.`);
     }
-    if (!registered.responses.some((response) => ownedBy(response, registered.redirectUri))) {
+    if (!registered.responses.some((response) => isRedirect(response) && ownedBy(response, registered.redirectUri))) {
       return unverified(`The ${entry} control never redirected to its registered callback.`);
     }
-    if (unregistered.responses.length === 0) {
-      return unverified(`The ${entry} unregistered request recorded no response.`);
+    if (!unregistered.responses.some(decodedDecision)) {
+      return unverified(`The ${entry} unregistered request has no attributable refusal or decoded decision.`);
     }
   }
   return pass();

@@ -88,8 +88,7 @@ export function evaluateOwnerDelete(transcript: OwnerDeleteTranscript, streamsUr
     !(stream.isWellFormed() && id.isWellFormed()) ||
     request.path !==
       `${queryBase.replace(TRAILING_SLASH, "")}/streams/${encodeURIComponent(stream)}/records/${encodeURIComponent(id)}` ||
-    URL.parse(`${request.origin}${request.path}`)?.pathname !== request.path ||
-    response.version !== CORE_HTTP_VERSION
+    URL.parse(`${request.origin}${request.path}`)?.pathname !== request.path
   ) {
     return {
       findings: [unobserved(ENDPOINT, "The capture does not bind a canonical detail path to a Core 0.1 response.")],
@@ -103,6 +102,23 @@ export function evaluateOwnerDelete(transcript: OwnerDeleteTranscript, streamsUr
       findings: [
         violated(ENDPOINT, `An authorized owner DELETE returned HTTP ${status}. RS-1 requires this endpoint.`),
       ],
+      problems,
+    };
+  }
+  if (status === 401 || status === 403 || status === 404) {
+    return {
+      findings: [
+        violated(
+          ENDPOINT,
+          `An authorized owner DELETE for a known-live record returned HTTP ${status}. RS-1 requires this endpoint.`
+        ),
+      ],
+      problems,
+    };
+  }
+  if (response.version !== CORE_HTTP_VERSION) {
+    return {
+      findings: [unobserved(ENDPOINT, "The capture does not establish the Core 0.1 response contract.")],
       problems,
     };
   }

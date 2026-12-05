@@ -115,7 +115,7 @@ function redirects(defect?: string): readonly RedirectValidationTrace[] {
       responses:
         defect === "redirect-unregistered" && entry === "pushed-request"
           ? [{ status: 302, location: `${unregistered}?error=access_denied` }]
-          : [{ status: 400 }],
+          : [{ status: 400, decodedDecision: true }],
     },
   }));
 }
@@ -332,4 +332,38 @@ it("missing hooks and inconclusive controls skip instead of passing", async () =
     unsupported
   );
   assert.equal(chosen.outcome, "not-verified", chosen.detail ?? "");
+});
+
+it("requires a real redirect for the registered callback and a decoded decision for the unregistered request", async () => {
+  const [trace] = redirects();
+  assert.ok(trace);
+  const noDecodedDecision = {
+    ...trace,
+    registered: {
+      ...trace.registered,
+      responses: [{ status: 500, location: `${trace.registered.redirectUri}?code=fixture` }],
+    },
+    unregistered: { ...trace.unregistered, responses: [{ status: 500 }] },
+  };
+  const result = await outcome("AS-52/unregistered-callback-is-never-a-redirect-destination", {
+    ...fixture(),
+    redirectValidation: async () => [noDecodedDecision],
+  });
+  assert.equal(result.outcome, "not-verified");
+});
+
+it("does not count authentication failures, not-found, rate limits, or server errors as decoded consent decisions", async () => {
+  const [trace] = redirects();
+  assert.ok(trace);
+  await Promise.all(
+    [401, 404, 429, 500].map(async (status) => {
+      const result = await outcome("AS-52/unregistered-callback-is-never-a-redirect-destination", {
+        ...fixture(),
+        redirectValidation: async () => [
+          { ...trace, unregistered: { ...trace.unregistered, responses: [{ status, decodedDecision: true }] } },
+        ],
+      });
+      assert.equal(result.outcome, "not-verified", `HTTP ${status}`);
+    })
+  );
 });

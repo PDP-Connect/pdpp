@@ -100,6 +100,8 @@ export interface ConsentLogoRender {
 
 /** Every response the AS returned to one synthetic authorization request, in order. */
 export interface RedirectResponse {
+  /** The capture decoded a terminal authorization decision from this response. */
+  readonly decodedDecision?: boolean;
   /** The Location header, absolute or relative, as received. */
   readonly location?: string;
   readonly status: number;

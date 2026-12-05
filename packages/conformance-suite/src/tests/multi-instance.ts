@@ -163,7 +163,7 @@ function expectedOrder(fixture: MultiInstanceFixture): string[] {
       if (fixture.sortField === null) {
         return -keys;
       }
-      return compareRecordSortValues(a.cursor, b.cursor, 1) || keys;
+      return compareRecordSortValues(a.cursor, b.cursor, 1, "date-time") || keys;
     })
     .map((record) => recordIdentity(record.instanceId, record.id));
 }

@@ -92,7 +92,7 @@ export const PASSIVE_OPERATOR_EVIDENCE_CASES = [
   passiveCase(
     { clauseId: "8.13-7a" },
     "recorded-owner-detail-expansion",
-    "Where a working ordinary owner list expands a relation for the same parent and credential, the recorded owner detail expands that relation and returns the observed related record.",
+    "Where a working ordinary owner list expands a relation for the same parent and credential, the recorded owner detail expands that relation and includes the observed related record.",
     "detailExpansion",
     (records, context) => evaluateOwnerDetailExpansion(records, targetStreamsUrl(context))
   ),

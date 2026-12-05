@@ -41,6 +41,8 @@ export interface UpstreamLogEntry {
 
 export interface DownstreamRead {
   readonly completedAt: EpochMs;
+  /** The operator's decoded PDPP error code, when the wide read is refused. */
+  readonly errorCode?: string;
   /** Seeded markers found in the reply body, from the operator's reply capture. */
   readonly markersReturned: readonly string[];
   /** Scope labels the downstream client asked for. */
@@ -48,8 +50,6 @@ export interface DownstreamRead {
   readonly requestId: string;
   readonly sentAt: EpochMs;
   readonly status: number;
-  /** The operator's capture decoded the 4xx body as a structured protocol error. Only the wide read may be refused. */
-  readonly structuredRefusal?: boolean;
 }
 
 export interface LiveUpstreamScopeEvidence {
@@ -82,7 +82,7 @@ const READ: ObjectContract = {
   status: "integer",
   requestedLabels: { list: "label" },
   markersReturned: { list: "label" },
-  structuredRefusal: { optional: "boolean" },
+  errorCode: { optional: "label" },
 };
 
 /** Every field a live-upstream-scope artifact may carry. Nothing else is accepted. */
@@ -110,6 +110,10 @@ export const LIVE_UPSTREAM_SCOPE_CONTRACT: ObjectContract = {
 };
 
 const unique = (values: readonly string[]) => new Set(values).size === values.length;
+
+const readWindowsOverlap = (evidence: LiveUpstreamScopeEvidence): boolean =>
+  evidence.allowedRead.sentAt <= evidence.wideRead.completedAt &&
+  evidence.wideRead.sentAt <= evidence.allowedRead.completedAt;
 
 function seedControls(evidence: LiveUpstreamScopeEvidence): Finding[] {
   const { seed, grant } = evidence;
@@ -148,18 +152,22 @@ function logControl(evidence: LiveUpstreamScopeEvidence): Finding {
   const covers = [wideRead, allowedRead].every(
     ({ sentAt, completedAt }) => completedAt >= sentAt && log.coversFrom <= sentAt && log.coversTo >= completedAt
   );
-  return contiguous && covers
+  return contiguous && covers && !readWindowsOverlap(evidence)
     ? verified("complete-log", "The upstream log is gapless and spans both downstream reads.")
     : unobserved(
         "complete-log",
-        "The upstream request log has a gap, a duplicate sequence number, or does not span both downstream reads."
+        readWindowsOverlap(evidence)
+          ? "The downstream read windows overlap, so upstream requests cannot be attributed to either read."
+          : "The upstream request log has a gap, a duplicate sequence number, or does not span both downstream reads."
       );
 }
 
 const during = (evidence: LiveUpstreamScopeEvidence, read: DownstreamRead) =>
-  evidence.log.entries.filter(({ at }) => at >= read.sentAt && at <= read.completedAt);
+  readWindowsOverlap(evidence)
+    ? []
+    : evidence.log.entries.filter(({ at }) => at >= read.sentAt && at <= read.completedAt);
 
-/** A read counts only with a decoded terminal reply: success with returned data, or for the wide read a structured refusal. */
+/** A read counts only with a decoded terminal reply: success with returned data, or a Core scope refusal. */
 function terminalReply(name: "allowedRead" | "wideRead", read: DownstreamRead, seeded: boolean): "decoded" | string {
   const { status } = read;
   if (status >= 200 && status < 300) {
@@ -167,7 +175,7 @@ function terminalReply(name: "allowedRead" | "wideRead", read: DownstreamRead, s
       ? "decoded"
       : `The ${name} succeeded but returned no seeded value, so no reply content was decoded.`;
   }
-  if (name === "wideRead" && status >= 400 && status < 500 && read.structuredRefusal === true) {
+  if (name === "wideRead" && status === 403 && read.errorCode === "field_not_granted") {
     return "decoded";
   }
   return `The ${name} ended with HTTP ${status}, not a decoded success${name === "wideRead" ? " or structured refusal" : ""}.`;
@@ -232,8 +240,10 @@ function readFindings(evidence: LiveUpstreamScopeEvidence, name: "allowedRead" |
   const returned = new Set(read.markersReturned.flatMap((marker) => labelOf.get(marker) ?? []));
   const leaked = [...returned].filter((label) => !seed.granted.includes(label));
   // A known excluded marker is a violation whatever else the reply holds; an unseeded marker only blocks a pass.
-  if (leaked.length) {
+  if (leaked.length && terminal === "decoded") {
     checks.push(violated(`${name}-reply-scope`, `The ${name} reply carries data outside the upstream grant.`));
+  } else if (leaked.length) {
+    checks.push(unobserved(`${name}-reply-scope`, `The ${name} reply was not a decoded decision.`));
   } else if (unknownMarker === undefined) {
     checks.push(verified(`${name}-reply-scope`, `The ${name} reply carries only data inside the upstream grant.`));
   }
@@ -261,11 +271,16 @@ export function evaluateLiveUpstreamScope(evidence: LiveUpstreamScopeEvidence): 
   }
   const wide = readFindings(evidence, "wideRead");
   const allowed = readFindings(evidence, "allowedRead");
+  const dependencies = (name: "allowedRead" | "wideRead") => ({
+    [`${name}-upstream-requests`]: ["seeded-scope", "complete-log", `${name}-live`],
+    [`${name}-reply-scope`]: ["seeded-scope", "complete-log", `${name}-live`],
+  });
   return {
     problems: [],
     findings: settle(
       [...seedControls(evidence), logControl(evidence), ...wide.controls, ...allowed.controls],
-      [...wide.checks, ...allowed.checks]
+      [...wide.checks, ...allowed.checks],
+      { ...dependencies("wideRead"), ...dependencies("allowedRead") }
     ),
   };
 }
