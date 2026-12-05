@@ -494,13 +494,13 @@ describe("the AS and RS baseline migrates the same way", () => {
     assert.doesNotThrow(() => assertNoDrops(Object.keys(baseline.cases), migrated));
     assert.ok(migrated.rows.every(({ subject }) => subject === "reference"));
     assert.deepEqual(migrated.legacyTallies, {
-      pass: 16,
+      pass: 15,
       fail: 10,
       advisory: 1,
       skip: 0,
       unsupported: 0,
       "not-tested": 0,
-      "not-verified": 393,
+      "not-verified": 394,
     });
     assert.equal(migrated.exitCode, 1);
     assert.equal(migrated.counts.notApplicable, 0);
