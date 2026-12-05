@@ -180,7 +180,9 @@ export type ReviewFindings = ReadonlyMap<string, string>;
  * Close the clause's remaining required slots over a passing executable roll-up.
  *
  * A mixed-evidence clause has two slots: the executable observations and a scoped review of
- * what they cannot establish. It passes once both pass. Any other clause the matrix marks
+ * what they cannot establish. It passes once both pass.
+ * A review-only clause has no executable slot: a failed review fails it, and a passing review is
+ * counted as reviewed, not as a tested pass. Any other clause the matrix marks
  * partial has an open executable slot (its gap note) and stays Not verified, naming it. A
  * failed review is a failure; a missing review leaves the clause Not verified.
  */
@@ -190,6 +192,11 @@ function closeSlots(
   review: string | undefined,
   gapNote: string | undefined
 ): ClauseRollUp {
+  // A review-only clause has no executable slot. A failed scoped review is an observed failure.
+  // A passing review stays "reviewed" in the readiness counts (clauseEvidenceOutcome); it is not a tested pass.
+  if (clause.observable === "review-only" && review === "fail" && rollUp.result !== "fail") {
+    return { result: "fail", reason: "A scoped review found this clause unmet." };
+  }
   const mixed = evidenceProcedureFor(clause)?.method === "mixed-evidence" && clause.observable !== "review-only";
   // A failed review is an observed failure. It stands even when the executable slot is open or inapplicable.
   if (mixed && review === "fail" && rollUp.result !== "fail") {

@@ -78,6 +78,28 @@ test("a scoped review failure shows even when the executable slot is absent or i
   );
 });
 
+test("a failed scoped review fails a review-only clause; a passing review is reviewed, not a tested pass", () => {
+  const clause = clauseWith((c) => c.clauseId === "3.0-2");
+  assert.equal(clause.observable, "review-only");
+  const roles = asRoles(clause);
+  const [role] = roles;
+  assert.ok(role);
+  const key = `${clause.clauseId}/${role}`;
+  const none = assessClause(clause, new Map(), roles);
+  assert.equal(none.result, "not-verified", "no review: nothing observed");
+  assert.equal(assessClause(clause, new Map(), roles, new Map([[key, "fail"]])).result, "fail");
+  assert.equal(
+    assessClause(clause, new Map(), roles, new Map([[key, "pass"]])).result,
+    "not-verified",
+    "a passing review is counted as reviewed by the readiness counts, not as a tested pass"
+  );
+  assert.equal(
+    assessClause(clause, new Map(), roles, new Map([[key, "pending"]])).result,
+    "not-verified",
+    "a pending review observes nothing"
+  );
+});
+
 test("a partial clause with passing cases stays Not verified and names its open slot, but can still fail", () => {
   const clause = clauseWith(
     (c) =>
