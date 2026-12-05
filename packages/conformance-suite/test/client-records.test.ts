@@ -360,3 +360,38 @@ it("4.7-9 needs a recognized-type unbound vector before it certifies a reader th
     await client.fixture.close();
   }
 });
+
+/** A reader whose reads from the `after`-th on deliver no record to its caller, though the request succeeded. */
+function withholdingFrom(after: number, omitUnbound = false): OpenRecordReader {
+  return async (options) => {
+    const reader = await openReader(undefined, omitUnbound)(options);
+    let reads = 0;
+    return {
+      ...reader,
+      async readPage(stream) {
+        const result = await reader.readPage(stream);
+        reads += 1;
+        return reads >= after ? { ...result, records: [] } : result;
+      },
+    };
+  };
+}
+
+for (const [caseId, firstVariantRead] of [
+  ["4.7-9/unverifiable-binding-supplies-no-provenance", 5],
+  ["4.7-10/delivered-evidence-is-not-verification", 3],
+] as const) {
+  it(`${caseId} is not certified by variant reads that deliver no record`, async () => {
+    const client = await createPdppClientUnderTest();
+    const context = { ...makeContext(new ReferenceTargetAdapter(), []), client };
+    try {
+      const result = await runCase(caseNamed(caseId), {
+        ...context,
+        client: { ...client, openRecordReader: withholdingFrom(firstVariantRead) },
+      });
+      assert.equal(result.outcome, "not-verified", result.detail ?? "");
+    } finally {
+      await client.fixture.close();
+    }
+  });
+}

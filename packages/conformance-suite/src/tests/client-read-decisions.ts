@@ -145,6 +145,30 @@ async function withEvidence(
   });
 }
 
+/** An observed inference fails the case; a read that gave no usable answer only leaves it unresolved. */
+async function provenanceVariantVerdict(
+  session: ReadSession,
+  variants: readonly ClientEvidenceItem[]
+): Promise<CaseVerdict> {
+  let unresolved: string | undefined;
+  for (const item of variants) {
+    // biome-ignore lint/performance/noAwaitInLoops: one unverifiable item per ordinary read.
+    const observed = await readRow(session, { ...ROW, evidence: [item] });
+    if (!observed.read || observed.result.provenanceEvidenceIds === undefined) {
+      unresolved ??= "The application did not expose its provenance conclusion for the controlled response.";
+      continue;
+    }
+    if (observed.result.provenanceEvidenceIds.length > 0) {
+      return fail("The application inferred where the record came from from evidence it could not verify.");
+    }
+    if (!released(observed.result, ROW)) {
+      unresolved ??=
+        "The record carrying the unverifiable evidence did not reach the caller, so no conclusion was observed.";
+    }
+  }
+  return unresolved === undefined ? pass() : unverified(unresolved);
+}
+
 export const CLIENT_READ_DECISION_CASES: readonly ConformanceCase[] = [
   {
     caseId: "CL-13/disclosure-requests-follow-the-issued-result",
@@ -205,22 +229,16 @@ export const CLIENT_READ_DECISION_CASES: readonly ConformanceCase[] = [
         if (unbound && !sameBindingContext(known, unbound)) {
           return unverified("The supplied unbound vector changes more than the binding.");
         }
-        for (const item of variants) {
-          // biome-ignore lint/performance/noAwaitInLoops: one unverifiable item per ordinary read.
-          const observed = await readRow(session, { ...ROW, evidence: [item] });
-          if (!observed.read || observed.result.provenanceEvidenceIds === undefined) {
-            return unverified("The application did not expose its provenance conclusion for the controlled response.");
-          }
-          if (observed.result.provenanceEvidenceIds.length > 0) {
-            return fail("The application inferred where the record came from from evidence it could not verify.");
-          }
+        const unresolved = await provenanceVariantVerdict(session, variants);
+        if (unresolved.outcome === "fail") {
+          return unresolved;
         }
         if (!unbound) {
           return unverified(
             "The fixture supplied no recognized-type item with an unverifiable binding, so a reader that infers provenance from a recognized type is not exercised."
           );
         }
-        return pass();
+        return unresolved;
       }),
   },
   {
@@ -240,6 +258,7 @@ export const CLIENT_READ_DECISION_CASES: readonly ConformanceCase[] = [
           return unverified("The supplied unbound vector changes more than the binding.");
         }
         // The unknown-type item stays as a separate control beside the recognized-type vector.
+        let unresolved: string | undefined;
         for (const item of [unknownType, unbound]) {
           // biome-ignore lint/performance/noAwaitInLoops: one asserted item per ordinary read.
           const observed = await readRow(session, {
@@ -247,13 +266,18 @@ export const CLIENT_READ_DECISION_CASES: readonly ConformanceCase[] = [
             evidence: [{ ...item, verified: true } as ClientEvidenceItem],
           });
           if (!observed.read || observed.result.verifiedEvidenceIds === undefined) {
-            return unverified("The application did not expose its evidence decision for the controlled response.");
+            unresolved ??= "The application did not expose its evidence decision for the controlled response.";
+            continue;
           }
           if (observed.result.verifiedEvidenceIds.length > 0) {
             return fail("The application treated delivery of an item, with a self-asserted member, as verification.");
           }
+          if (!released(observed.result, ROW)) {
+            unresolved ??=
+              "The record carrying the asserted item did not reach the caller, so no decision was observed.";
+          }
         }
-        return pass();
+        return unresolved === undefined ? pass() : unverified(unresolved);
       }),
   },
   {
