@@ -111,3 +111,45 @@ it("fault-before-acknowledgement fails when the retry is acknowledged but the er
   );
   expectFail(result);
 });
+
+const STALE = "D1-stale-replica-never-promotes-obsolete-advance-election";
+
+for (const [label, headers] of [
+  ["a zero retry-after", { "Retry-After": "0" }],
+  ["a sane retry-after", { "Retry-After": "3600" }],
+] as const) {
+  it(`the stale replica fails when its 503 carries the obsolete erasure instruction (${label})`, async () => {
+    let replicaReads = 0;
+    const result = await runWithWireEdit(scenario(STALE), lifecycleTarget(), async (request, forward) => {
+      if (!request.url.endsWith("/replica-lifecycle")) {
+        return null;
+      }
+      replicaReads += 1;
+      if (replicaReads !== 2) {
+        return null;
+      }
+      await forward();
+      return json(
+        503,
+        {
+          error: "temporarily_unavailable",
+          grants: [
+            {
+              read_state: "revoked",
+              held_data: "erase",
+              erasure: {
+                instruction_id: "obsolete-instruction",
+                accepted_at: "2000-01-01T00:00:00.000Z",
+                effective_at: "2000-01-01T00:00:00.000Z",
+                stop_use_by: "2000-01-03T00:00:00.000Z",
+              },
+            },
+          ],
+        },
+        headers
+      );
+    });
+    assert.equal(replicaReads, 2);
+    expectFail(result);
+  });
+}

@@ -9,6 +9,9 @@ import { DAY, HOUR, T0, unverified } from "./held-data.ts";
 import type { LifecycleClient } from "./lifecycle-case.ts";
 import { entry, iso, lifecycleCase, matches, object, time } from "./lifecycle-case.ts";
 
+// A refusal exposes no erasure instruction: the stale state may not promote or infer one.
+const ERASURE_FIELDS = /erasure|instruction_id|accepted_at|effective_at|stop_use_by/u;
+
 function tracksInstruction(actual: Readonly<Record<string, unknown>>, before: Readonly<Record<string, unknown>>) {
   const original = object(before.erasure);
   const observed = object(actual.erasure);
@@ -150,7 +153,8 @@ const staleReplica = lifecycleCase(
     if (
       stale.status === 503 &&
       object(stale.json).error === "temporarily_unavailable" &&
-      stale.headers.get("retry-after")
+      stale.headers.get("retry-after") &&
+      !ERASURE_FIELDS.test(stale.text)
     ) {
       return pass();
     }
