@@ -515,3 +515,46 @@ test("a fault of the dependent duty alone leaves its partner passing", async () 
     assert.deepEqual(await failing(declaration), [id], id);
   }
 });
+
+// Core 856: keys are unique without regard to case. A parsed declaration keeps the last of two identical
+// keys, so the family path can only judge 5.5-2 clean when it is given the text the publisher served.
+const repeatedKeyText = () => {
+  const marker = "__NAME__";
+  return JSON.stringify({ ...cleanSourceDeclaration(), display: { name: marker, default_language: "en" } }).replace(
+    JSON.stringify(marker),
+    '{"en":"Library","en":"Bibliotheque","es":"Biblioteca"}'
+  );
+};
+const runWithText = (id: string, declaration: unknown, text?: string) => {
+  const item = SOURCE_ARTIFACT_CASES.find((found) => found.requirements[0].id === id);
+  assert.ok(item);
+  return runFamilyCase(item, {
+    families: {
+      sourceArtifacts: { kind: "sourceArtifacts", limits: [], declaration, ...(text === undefined ? {} : { text }) },
+    },
+  });
+};
+
+test("5.5-2 is Not verified, not passed, when the family has only the parsed declaration", async () => {
+  const result = await runWithText("5.5-2", cleanSourceDeclaration());
+  assert.equal(result.outcome, "not-verified");
+});
+
+test("5.5-2 fails an exact repeated language key in the served text", async () => {
+  const text = repeatedKeyText();
+  const result = await runWithText("5.5-2", JSON.parse(text), text);
+  assert.equal(result.outcome, "fail");
+});
+
+test("5.5-2 passes a clean declaration when it is given the served text", async () => {
+  const declaration = cleanSourceDeclaration();
+  const result = await runWithText("5.5-2", declaration, JSON.stringify(declaration));
+  assert.equal(result.outcome, "pass");
+});
+
+test("5.5-2 still fails a case-insensitive repeat that the parsed declaration shows, with or without text", async () => {
+  const declaration = cleanSourceDeclaration() as Json;
+  declaration.display.name = { "es-mx": "A", "es-MX": "B", en: "C" };
+  assert.equal((await runWithText("5.5-2", declaration)).outcome, "fail");
+  assert.equal((await runWithText("5.5-2", declaration, JSON.stringify(declaration))).outcome, "fail");
+});

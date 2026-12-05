@@ -22,6 +22,8 @@ export interface VanaFamilyConfig {
   readonly clientId: string;
   /** The deployment's parsed declaration, read from the file the operator gave the server. */
   readonly declaration?: unknown;
+  /** The declaration file's text as read, so a repeated language key (5.5-2) can be seen. */
+  readonly declarationText?: string;
   /** Operator credential for POST /pdpp/declarations. */
   readonly operatorToken?: string;
   readonly ownerBootstrapToken: string;
@@ -126,11 +128,12 @@ function authorizationFamily(config: VanaFamilyConfig, http: Fetch): Authorizati
   };
 }
 
-function sourceArtifactsFamily(declaration: unknown): SourceArtifactsFamily {
+function sourceArtifactsFamily(declaration: unknown, text?: string): SourceArtifactsFamily {
   return {
     kind: "sourceArtifacts",
     limits: ["Declaration read from the file the operator configured the server with, not from a server route."],
     declaration,
+    ...(text === undefined ? {} : { text }),
   };
 }
 
@@ -150,7 +153,9 @@ export function vanaFamiliesWithSetup(
       authorization: authorizationFamily(config, http),
       resources: resources.family,
       tokens: tokenFamily(config, http),
-      ...(config.declaration === undefined ? {} : { sourceArtifacts: sourceArtifactsFamily(config.declaration) }),
+      ...(config.declaration === undefined
+        ? {}
+        : { sourceArtifacts: sourceArtifactsFamily(config.declaration, config.declarationText) }),
     },
     prepare: resources.prepare,
   };

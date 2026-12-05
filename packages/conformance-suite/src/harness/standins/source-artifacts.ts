@@ -136,5 +136,9 @@ export function createSourceArtifactStandIn(): SourceArtifactStandIn {
       }
       return declaration;
     },
+    // An object cannot hold a repeated key, so the stand-in's served text is its own serialization.
+    get text() {
+      return JSON.stringify(this.declaration);
+    },
   };
 }

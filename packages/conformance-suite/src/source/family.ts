@@ -58,8 +58,8 @@ export const SOURCE_ARTIFACT_CASES: readonly FamilyCase<"sourceArtifacts">[] = S
       family: "sourceArtifacts",
       requirements: [requirement],
       // biome-ignore lint/suspicious/useAwait: the family case interface types `run` as returning a Promise.
-      async run({ declaration }) {
-        const verdict: Verdict = isObject(declaration) ? oracle(declaration) : "unreadable";
+      async run({ declaration, text }) {
+        const verdict: Verdict = isObject(declaration) ? oracle(declaration, text) : "unreadable";
         const evidence = evidenceFor(definition.id, verdict);
         switch (verdict) {
           case "violation":
