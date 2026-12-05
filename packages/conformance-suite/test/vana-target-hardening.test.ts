@@ -1,12 +1,13 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
 const SCRIPT = fileURLToPath(new URL("../scripts/vana-target.sh", import.meta.url));
+const PORT_LINE = /^port=8421$/mu;
 const SCRATCH = path.join(homedir(), ".tmp");
 
 function scratch(prefix: string): string {
@@ -46,5 +47,65 @@ printf '%s\\n' "$PDPP_VANA_BLOB_ID" "$PDPP_VANA_OUT_OF_GRANT_BLOB_ID"
     assert.deepEqual(r.stdout.split("\n").slice(0, 2), [hostile, hostile]);
   } finally {
     rmSync(state, { force: true, recursive: true });
+  }
+});
+
+function git(cwd: string, ...args: string[]): string {
+  const r = spawnSync(
+    "git",
+    ["-c", "user.email=t@t.invalid", "-c", "user.name=t", "-c", "commit.gpgsign=false", ...args],
+    { cwd, encoding: "utf8" },
+  );
+  assert.equal(r.status, 0, r.stderr);
+  return r.stdout.trim();
+}
+
+/** A disposable PS checkout whose HEAD carries the file `compose` requires. */
+function composableFixture(): { ps: string; head: string } {
+  const ps = scratch("vsh-hard-ps-");
+  mkdirSync(path.join(ps, "packages/server/src/routes"), { recursive: true });
+  git(ps, "init", "-q");
+  writeFileSync(path.join(ps, "packages/server/src/routes/pdpp-auth.ts"), "");
+  git(ps, "add", ".");
+  git(ps, "commit", "-q", "-m", "auth");
+  return { ps, head: git(ps, "rev-parse", "HEAD") };
+}
+
+test("a recorded launch for one port does not match a request for another port", () => {
+  const state = scratch("vsh-port-launch-");
+  const { ps, head } = composableFixture();
+  try {
+    const env = { PDPP_VANA_STATE_DIR: state, PDPP_VANA_PS: ps, PDPP_VANA_REF: head, PDPP_VANA_PORT: "8421" };
+    const made = sourced("cmd_compose >/dev/null 2>&1 || exit 11\nwrite_launch_manifest || exit 12", env);
+    assert.equal(made.status, 0, made.stderr);
+    assert.match(readFileSync(path.join(state, "server.launch"), "utf8"), PORT_LINE);
+    assert.equal(sourced("launch_manifest_matches", env).status, 0, "same port matches");
+    assert.notEqual(sourced("launch_manifest_matches", { ...env, PDPP_VANA_PORT: "8422" }).status, 0);
+  } finally {
+    sourced("remove_run_worktree", { PDPP_VANA_STATE_DIR: state, PDPP_VANA_PS: ps });
+    rmSync(state, { force: true, recursive: true });
+    rmSync(ps, { force: true, recursive: true });
+  }
+});
+
+test("a launch record with no head line is not reused, and none is written without a built head", () => {
+  const state = scratch("vsh-head-launch-");
+  const { ps, head } = composableFixture();
+  try {
+    const env = { PDPP_VANA_STATE_DIR: state, PDPP_VANA_PS: ps, PDPP_VANA_REF: head };
+    const made = sourced("cmd_compose >/dev/null 2>&1 || exit 11\nwrite_launch_manifest || exit 12", env);
+    assert.equal(made.status, 0, made.stderr);
+    const file = path.join(state, "server.launch");
+    const lines = readFileSync(file, "utf8").split("\n");
+    for (const withoutHead of [lines.filter((l) => !l.startsWith("head=")), lines.map((l) => (l.startsWith("head=") ? "head=" : l))]) {
+      writeFileSync(file, withoutHead.join("\n"));
+      assert.notEqual(sourced("launch_manifest_matches", env).status, 0, withoutHead.join("|"));
+    }
+    // No tree was composed in this shell, so there is no built head to record.
+    assert.notEqual(sourced("write_launch_manifest", env).status, 0);
+  } finally {
+    sourced("remove_run_worktree", { PDPP_VANA_STATE_DIR: state, PDPP_VANA_PS: ps });
+    rmSync(state, { force: true, recursive: true });
+    rmSync(ps, { force: true, recursive: true });
   }
 });

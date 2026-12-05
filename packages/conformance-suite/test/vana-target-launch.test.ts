@@ -51,6 +51,20 @@ function fixturePs(): { ps: string; a: string; b: string } {
   return { ps, a, b: git(ps, "rev-parse", "HEAD") };
 }
 
+/** Like fixturePs, with the file `compose` requires, and a branch `tip` at A. */
+function composableFixture() {
+  const fx = fixturePs();
+  mkdirSync(path.join(fx.ps, "packages/server/src/routes"), { recursive: true });
+  writeFileSync(path.join(fx.ps, "packages/server/src/routes/pdpp-auth.ts"), "");
+  git(fx.ps, "add", ".");
+  git(fx.ps, "commit", "-q", "-m", "auth");
+  const base = git(fx.ps, "rev-parse", "HEAD");
+  git(fx.ps, "branch", "tip", base);
+  writeFileSync(path.join(fx.ps, "packages/server/f"), "moved");
+  git(fx.ps, "commit", "-q", "-am", "moved");
+  return { ps: fx.ps, base, moved: git(fx.ps, "rev-parse", "HEAD") };
+}
+
 async function withSleeper<T>(fn: (pid: number) => Promise<T> | T): Promise<T> {
   const child = spawn("sleep", ["60"], { stdio: "ignore" });
   try {
@@ -80,13 +94,13 @@ function up(env: Record<string, string>) {
 
 test("up refuses to reuse a live owned process that runs a different ref", async () => {
   const state = scratch("vsh-launch-state-");
-  const { ps, a, b } = fixturePs();
+  const { ps, base: a, moved: b } = composableFixture();
   try {
     await withSleeper((pid) => {
       writeFileSync(path.join(state, "server.pid"), `${pid}\n`);
       writeFileSync(path.join(state, "server.identity"), `${identityOf(pid)}\n`);
-      // Start ref A: let the script itself record what it would record.
-      const rec = sourced("write_launch_manifest", {
+      // Start ref A: let the script itself compose and record what it would record.
+      const rec = sourced("cmd_compose >/dev/null 2>&1 || exit 11\nwrite_launch_manifest", {
         PDPP_VANA_STATE_DIR: state,
         PDPP_VANA_PS: ps,
         PDPP_VANA_REF: a,
@@ -99,6 +113,7 @@ test("up refuses to reuse a live owned process that runs a different ref", async
       assert.doesNotMatch(r.stderr, ALREADY);
     });
   } finally {
+    sourced("remove_run_worktree", { PDPP_VANA_STATE_DIR: state, PDPP_VANA_PS: ps });
     rmSync(state, { force: true, recursive: true });
     rmSync(ps, { force: true, recursive: true });
   }
@@ -124,10 +139,10 @@ test("up refuses to reuse a live owned process with no recorded launch manifest"
 
 test("the launch manifest matches the same request and not a different ref or merged ref", () => {
   const state = scratch("vsh-launch-state-");
-  const { ps, a, b } = fixturePs();
+  const { ps, base: a, moved: b } = composableFixture();
   try {
     const env = { PDPP_VANA_STATE_DIR: state, PDPP_VANA_PS: ps };
-    assert.equal(sourced("write_launch_manifest", { ...env, PDPP_VANA_REF: a }).status, 0);
+    assert.equal(sourced("cmd_compose >/dev/null 2>&1 || exit 11\nwrite_launch_manifest", { ...env, PDPP_VANA_REF: a }).status, 0);
     assert.equal(sourced("launch_manifest_matches", { ...env, PDPP_VANA_REF: a }).status, 0);
     assert.notEqual(sourced("launch_manifest_matches", { ...env, PDPP_VANA_REF: b }).status, 0);
     assert.notEqual(
@@ -139,6 +154,7 @@ test("the launch manifest matches the same request and not a different ref or me
       0,
     );
   } finally {
+    sourced("remove_run_worktree", { PDPP_VANA_STATE_DIR: state, PDPP_VANA_PS: ps });
     rmSync(state, { force: true, recursive: true });
     rmSync(ps, { force: true, recursive: true });
   }
@@ -146,33 +162,19 @@ test("the launch manifest matches the same request and not a different ref or me
 
 test("a branch name that moves to a new commit no longer matches the recorded launch", () => {
   const state = scratch("vsh-launch-state-");
-  const { ps, a } = fixturePs();
+  const { ps, moved } = composableFixture();
   try {
     const env = { PDPP_VANA_STATE_DIR: state, PDPP_VANA_PS: ps, PDPP_VANA_REF: "tip" };
-    git(ps, "branch", "tip", a);
-    assert.equal(sourced("write_launch_manifest", env).status, 0);
+    assert.equal(sourced("cmd_compose >/dev/null 2>&1 || exit 11\nwrite_launch_manifest", env).status, 0);
     assert.equal(sourced("launch_manifest_matches", env).status, 0);
-    git(ps, "branch", "-f", "tip", "HEAD");
+    git(ps, "branch", "-f", "tip", moved);
     assert.notEqual(sourced("launch_manifest_matches", env).status, 0);
   } finally {
+    sourced("remove_run_worktree", { PDPP_VANA_STATE_DIR: state, PDPP_VANA_PS: ps });
     rmSync(state, { force: true, recursive: true });
     rmSync(ps, { force: true, recursive: true });
   }
 });
-
-/** Like fixturePs, with the file `compose` requires, and a branch `tip` at A. */
-function composableFixture() {
-  const fx = fixturePs();
-  mkdirSync(path.join(fx.ps, "packages/server/src/routes"), { recursive: true });
-  writeFileSync(path.join(fx.ps, "packages/server/src/routes/pdpp-auth.ts"), "");
-  git(fx.ps, "add", ".");
-  git(fx.ps, "commit", "-q", "-m", "auth");
-  const base = git(fx.ps, "rev-parse", "HEAD");
-  git(fx.ps, "branch", "tip", base);
-  writeFileSync(path.join(fx.ps, "packages/server/f"), "moved");
-  git(fx.ps, "commit", "-q", "-am", "moved");
-  return { ps: fx.ps, base, moved: git(fx.ps, "rev-parse", "HEAD") };
-}
 
 test("a ref that moves after compose is neither recorded for the built head nor reused for the new commit", () => {
   const state = scratch("vsh-launch-state-");
@@ -258,7 +260,7 @@ test("the server log is created owner-only even in a group-readable state direct
       timeout: 20_000,
     });
     assert.equal(r.status, 0, r.stderr);
-    assert.equal(statSync(path.join(state, "server.log")).mode & 0o777, 0o600);
+    assert.equal(statSync(path.join(state, "server.log")).mode.toString(8).slice(-3), "600");
   } finally {
     rmSync(state, { force: true, recursive: true });
   }

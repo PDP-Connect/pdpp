@@ -835,13 +835,15 @@ launch_request() {
       rs_sha="$(git -C "$PDPP_VANA_PS" rev-parse --verify --quiet "$EXTRA_REF^{commit}")" || return 1
     fi
   fi
-  printf 'ref=%s\nref_sha=%s\nrs_ref=%s\nrs_sha=%s\n' "$VANA_REF" "$ref_sha" "$EXTRA_REF" "$rs_sha"
+  printf 'ref=%s\nref_sha=%s\nrs_ref=%s\nrs_sha=%s\nport=%s\n' "$VANA_REF" "$ref_sha" "$EXTRA_REF" "$rs_sha" "$PORT"
 }
 
 # Record the build a fresh launch is about to boot, atomically (temp file in the
 # same directory, then rename), so a crash never leaves a half-written record.
 write_launch_manifest() {
   local request tmp
+  # A record with no built head cannot later prove which tree it describes.
+  [ -n "$RUN_HEAD" ] || return 1
   request="$(launch_request)" || return 1
   tmp="$(mktemp -- "$STATE_DIR/.server.launch.XXXXXX")" || return 1
   printf '%s\nhead=%s\n' "$request" "$RUN_HEAD" > "$tmp" && mv -f -- "$tmp" "$LAUNCH_FILE"
@@ -858,9 +860,8 @@ launch_manifest_matches() {
   [ "$recorded" = "$request" ] || return 1
   # The tree on disk must still be the commit that was recorded as built.
   recorded_head="$(sed -n 's/^head=//p' -- "$LAUNCH_FILE")"
-  if [ -n "$recorded_head" ]; then
-    [ "$(git -C "$RUN_DIR" rev-parse HEAD 2>/dev/null)" = "$recorded_head" ] || return 1
-  fi
+  [ -n "$recorded_head" ] || return 1
+  [ "$(git -C "$RUN_DIR" rev-parse HEAD 2>/dev/null)" = "$recorded_head" ] || return 1
 }
 
 # target.env is meant for `eval`, so every value goes through printf %q: a token
