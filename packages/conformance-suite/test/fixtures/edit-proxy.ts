@@ -40,6 +40,8 @@ const HOP = new Set(["content-encoding", "content-length", "transfer-encoding", 
 
 export async function startEditProxy(upstream: string, edit: Edit): Promise<EditProxy> {
   const seen: Exchange[] = [];
+  const upstreamOrigin = new URL(upstream).origin;
+  let origin = "";
   const server = createServer(async (incoming, outgoing) => {
     const headers = Object.fromEntries(
       Object.entries(incoming.headers).map(([key, value]) => [key, Array.isArray(value) ? value.join(", ") : value])
@@ -62,7 +64,8 @@ export async function startEditProxy(upstream: string, edit: Edit): Promise<Edit
       )
     );
     const reply = await fetch(sent.url, { headers: forwardedHeaders, method: sent.method, redirect: "manual" });
-    const body = sent.method === "HEAD" ? "" : await reply.text();
+    // Links the target wrote (a blob's fetch_url) point back through this front.
+    const body = sent.method === "HEAD" ? "" : (await reply.text()).replaceAll(upstreamOrigin, origin);
     const answer: Answer = {
       status: reply.status,
       headers: Object.fromEntries([...reply.headers.entries()].filter(([key]) => !HOP.has(key))),
@@ -72,7 +75,7 @@ export async function startEditProxy(upstream: string, edit: Edit): Promise<Edit
     outgoing.writeHead(changed.status, changed.headers).end(changed.body);
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   return {
     origin,
     server,

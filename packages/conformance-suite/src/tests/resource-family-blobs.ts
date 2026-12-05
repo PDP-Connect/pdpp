@@ -3,8 +3,10 @@
 //
 // Sub-area 4: blobs, owner self-export and subject privacy.
 
+import type { PdppResponse } from "../harness/http.ts";
 import type { FamilyCase } from "../harness/runner.ts";
 import { MissingFamilyInput } from "../harness/runner.ts";
+import type { AssertionOutcome } from "../report/result.ts";
 import {
   dataOf,
   defineCase,
@@ -14,56 +16,99 @@ import {
   input,
   instanceQuery,
   Observation,
+  object,
 } from "./resource-family-kit.ts";
 
-const blobReadable = defineCase("blob-served-only-through-a-readable-reference", ["RS-18a"], async (family) => {
+/**
+ * Runs a case body and lets a failure it already observed win over an input the body then found missing: a
+ * grant that cannot be issued or a surface that is not served limits what is judged next, never what was seen.
+ */
+async function observing(seen: Observation, body: () => Promise<void>): Promise<AssertionOutcome> {
+  try {
+    await body();
+  } catch (error) {
+    if (!(error instanceof MissingFamilyInput && seen.failed)) {
+      throw error;
+    }
+  }
+  return seen.outcome();
+}
+
+const notFound = (response: PdppResponse): boolean =>
+  response.status === 404 && errorOf(response).code === "blob_not_found";
+
+/** Core 2364: a blob id alone grants nothing, so a fetch with no bearer is refused (401) or not found. */
+const refusedWithoutToken = (response: PdppResponse): boolean => response.status === 401 || notFound(response);
+
+const blobReadable = defineCase("blob-served-only-through-a-readable-reference", ["RS-18a"], (family) => {
   const { instances, records, streams: names } = family.fixture.cast;
   const seen = new Observation("Blob fetches under different grants");
   const write = input(family.controls?.write, "A control that changes the store's records");
-  const full = await grantOf(family, [
-    { name: names.primary, fields: ["id", "blob_ref"], instanceIds: [instances.first] },
-  ]);
-  const read = await seen.get(family, `/streams/${names.primary}/records/${records.blobbed}`, {
-    token: full.token,
-    query: instanceQuery(family, instances.first),
-  });
-  const url = fetchUrlOf(read);
-  if (!url) {
-    seen.expect(false, "", "The record's blob_ref carried no fetch_url.");
-    return seen.outcome();
-  }
-  const served = await seen.raw(family, url, { token: full.token });
-  seen.expect(
-    served.status === 200,
-    "A token that reads the referencing field fetched the blob.",
-    `A token that reads the referencing field got ${served.status}.`
+  let witnessMissing = false;
+  return observing(seen, async () => {
+    const full = await grantOf(family, [
+      { name: names.primary, fields: ["id", "blob_ref"], instanceIds: [instances.first] },
+    ]);
+    const read = await seen.get(family, `/streams/${names.primary}/records/${records.blobbed}`, {
+      token: full.token,
+      query: instanceQuery(family, instances.first),
+    });
+    const url = fetchUrlOf(read);
+    if (!url) {
+      seen.expect(false, "", "The record's blob_ref carried no fetch_url.");
+      return;
+    }
+    const served = await seen.raw(family, url, { token: full.token });
+    const blobId = object(object(object(read.json).data).blob_ref).blob_id;
+    const known = family.fixture.blobs.find(({ id }) => id === blobId)?.bytes;
+    seen.expect(
+      served.status === 200 && (known === undefined || Buffer.from(served.body).equals(Buffer.from(known))),
+      "A token that reads the referencing field fetched the blob.",
+      served.status === 200
+        ? `A token that reads the referencing field was served ${served.body.length} bytes that differ from the ${known?.length ?? 0} bytes the store holds.`
+        : `A token that reads the referencing field got ${served.status}.`
+    );
+    witnessMissing = served.status === 200 && known === undefined;
+    const anonymous = await seen.raw(family, url);
+    seen.expect(
+      refusedWithoutToken(anonymous),
+      "A fetch with no token was refused.",
+      `A fetch with no token got ${anonymous.status} instead of a refusal.`
+    );
+    const hidden = await grantOf(family, [
+      { name: names.primary, fields: ["id", "title"], instanceIds: [instances.first] },
+    ]);
+    const projected = await seen.raw(family, url, { token: hidden.token });
+    seen.expect(
+      notFound(projected),
+      "A token whose projection leaves out the reference was refused as blob_not_found.",
+      `A token whose projection leaves out the reference got ${projected.status}.`
+    );
+    const narrow = await grantOf(family, [
+      { name: names.primary, fields: ["id", "blob_ref"], instanceIds: [instances.first], resources: [records.shared] },
+    ]);
+    const unreadable = await seen.raw(family, url, { token: narrow.token });
+    seen.expect(
+      notFound(unreadable),
+      "A token that cannot read the referencing record was refused as blob_not_found.",
+      `A token that cannot read the referencing record got ${unreadable.status}.`
+    );
+    await write({ kind: "remove", stream: names.primary, instanceId: instances.first, id: records.blobbed });
+    const gone = await seen.raw(family, url, { token: full.token });
+    seen.expect(
+      notFound(gone),
+      "After the referencing record was removed the blob was refused as blob_not_found.",
+      `After the referencing record was removed the blob got ${gone.status}.`
+    );
+  }).then((outcome) =>
+    // Without the stored bytes, a 200 shows only that something was served; a failure seen above still stands.
+    witnessMissing && outcome.outcome === "pass"
+      ? {
+          outcome: "not-verified" as const,
+          missingInput: "The known bytes of the fixture blob, to compare the blob fetch with",
+        }
+      : outcome
   );
-  const hidden = await grantOf(family, [
-    { name: names.primary, fields: ["id", "title"], instanceIds: [instances.first] },
-  ]);
-  const projected = await seen.raw(family, url, { token: hidden.token });
-  seen.expect(
-    projected.status === 404 && errorOf(projected).code === "blob_not_found",
-    "A token whose projection leaves out the reference was refused as blob_not_found.",
-    `A token whose projection leaves out the reference got ${projected.status}.`
-  );
-  const narrow = await grantOf(family, [
-    { name: names.primary, fields: ["id", "blob_ref"], instanceIds: [instances.first], resources: [records.shared] },
-  ]);
-  const unreadable = await seen.raw(family, url, { token: narrow.token });
-  seen.expect(
-    unreadable.status === 404 && errorOf(unreadable).code === "blob_not_found",
-    "A token that cannot read the referencing record was refused as blob_not_found.",
-    `A token that cannot read the referencing record got ${unreadable.status}.`
-  );
-  await write({ kind: "remove", stream: names.primary, instanceId: instances.first, id: records.blobbed });
-  const gone = await seen.raw(family, url, { token: full.token });
-  seen.expect(
-    gone.status === 404 && errorOf(gone).code === "blob_not_found",
-    "After the referencing record was removed the blob was refused as blob_not_found.",
-    `After the referencing record was removed the blob got ${gone.status}.`
-  );
-  return seen.outcome();
 });
 
 const selfExport = defineCase("owner-reads-records-without-a-grant", ["RS-13"], async (family) => {
@@ -92,34 +137,83 @@ const selfExport = defineCase("owner-reads-records-without-a-grant", ["RS-13"], 
   return seen.outcome();
 });
 
-const subjectPrivate = defineCase("subject-id-never-reaches-a-client", ["RS-12b"], async (family) => {
+/**
+ * Member names that carry the introspection subject (Core 2591: it never reaches a client). Core names the
+ * member `subject_id`; a store that renames it still discloses it. Names are compared without case or
+ * separators, at any depth.
+ */
+const SUBJECT_MEMBERS: ReadonlySet<string> = new Set([
+  "subjectid",
+  "subject",
+  "subjectidentifier",
+  "sub",
+  "ownerid",
+  "owner",
+  "ownersubject",
+]);
+
+const memberKey = (name: string) => name.toLowerCase().replace(NON_ALPHANUMERIC, "");
+const NON_ALPHANUMERIC = /[^a-z0-9]/gu;
+
+function disclosesSubject(value: unknown): boolean {
+  if (Array.isArray(value)) {
+    return value.some(disclosesSubject);
+  }
+  return typeof value === "object" && value !== null
+    ? Object.entries(value).some(([name, member]) => SUBJECT_MEMBERS.has(memberKey(name)) || disclosesSubject(member))
+    : false;
+}
+
+const subjectPrivate = defineCase("subject-id-never-reaches-a-client", ["RS-12b"], (family) => {
   const { instances, records, streams: names } = family.fixture.cast;
   const seen = new Observation("Client reads");
-  const { token } = await grantOf(family, [
-    { name: names.primary, fields: ["id", "title"], instanceIds: [instances.first] },
-  ]);
-  for (const path of ["/streams"]) {
-    // biome-ignore lint/performance/noAwaitInLoops: each iteration records its exchange on the shared Observation, so the evidence order must follow the probe order.
-    const response = await seen.get(family, path, { token });
+  return observing(seen, async () => {
+    const { token } = await grantOf(family, [
+      { name: names.primary, fields: ["id", "title"], instanceIds: [instances.first] },
+    ]);
+    const clean = (label: string, response: PdppResponse) =>
+      seen.expect(
+        !(response.text.includes("subject_id") || disclosesSubject(response.json)),
+        `The ${label} named no subject.`,
+        `The ${label} (${response.status}) disclosed a subject identifier.`
+      );
+    const streams = await seen.get(family, "/streams", { token });
     seen.expect(
-      response.status === 200 && !JSON.stringify(response.json).includes("subject_id"),
-      `The response to ${path} named no subject_id.`,
-      `The response to ${path} returned ${response.status} or disclosed a subject_id.`
+      streams.status === 200,
+      "The stream listing was served.",
+      `The response to /streams returned ${streams.status}.`
     );
-  }
-  const list = await seen.get(family, `/streams/${names.primary}/records`, { token, query: { limit: "100" } });
-  // Privacy is judged only on a list the store served: a refusal or an empty list shows nothing to disclose.
-  if (list.status !== 200 || !dataOf(list).some((row) => row.id === records.shared)) {
-    throw new MissingFamilyInput(
-      `A successful record list of ${names.primary} that holds ${records.shared} (the list returned ${list.status})`
-    );
-  }
-  seen.expect(
-    !JSON.stringify(list.json).includes("subject_id"),
-    "The record list named no subject_id.",
-    "The record list disclosed a subject_id."
-  );
-  return seen.outcome();
+    clean("stream listing", streams);
+    const list = await seen.get(family, `/streams/${names.primary}/records`, { token, query: { limit: "100" } });
+    clean("record list", list);
+    const metadata = await seen.get(family, `/streams/${names.primary}`, { token });
+    clean("stream metadata", metadata);
+    const detail = await seen.get(family, `/streams/${names.primary}/records/${records.shared}`, {
+      token,
+      query: instanceQuery(family, instances.first),
+    });
+    clean("record detail", detail);
+    // A refusal is a response a client receives too: an identifier in its body is a disclosure.
+    const absent = await seen.get(family, `/streams/${names.primary}/records/${records.absent}`, {
+      token,
+      query: instanceQuery(family, instances.first),
+    });
+    clean("not-found error", absent);
+    // Privacy is judged only on surfaces the store served: a refusal or an empty body shows nothing to disclose.
+    if (list.status !== 200 || !dataOf(list).some((row) => row.id === records.shared)) {
+      throw new MissingFamilyInput(
+        `A successful record list of ${names.primary} that holds ${records.shared} (the list returned ${list.status})`
+      );
+    }
+    for (const [label, response] of [
+      ["stream metadata", metadata],
+      ["record detail", detail],
+    ] as const) {
+      if (response.status !== 200) {
+        throw new MissingFamilyInput(`A served ${label} of ${names.primary} (it returned ${response.status})`);
+      }
+    }
+  });
 });
 
 export const BLOB_CASES: readonly FamilyCase<"resources">[] = [blobReadable, selfExport, subjectPrivate];
