@@ -24,7 +24,7 @@
 import type { ObjectContract } from "./artifact-contract.ts";
 import { contractProblems } from "./artifact-contract.ts";
 import type { Evaluation, Finding } from "./passive-findings.ts";
-import { settle, unobserved, verified, violated } from "./passive-findings.ts";
+import { unobserved, verified, violated } from "./passive-findings.ts";
 
 /** Epoch milliseconds. */
 export type EpochMs = number;
@@ -70,6 +70,8 @@ export interface AsStatusRecords {
   readonly revocation: {
     readonly acknowledgedAt: EpochMs;
     readonly receivedAt: EpochMs;
+    /** Scope named by the AS's revocation event, when the log records it. */
+    readonly scope?: "access-token" | "grant" | "refresh-family";
     readonly status: number;
     readonly tokenSha256: string;
   };
@@ -77,6 +79,8 @@ export interface AsStatusRecords {
 
 export interface RsRead {
   readonly at: EpochMs;
+  /** A decoded served/refused decision from the ordinary read response, when present. */
+  readonly decision?: "refused" | "served";
   /** Absolute path of the ordinary list read, without a query string. */
   readonly path: string;
   readonly requestId: string;
@@ -126,7 +130,13 @@ export const SIGNED_TOKEN_STATUS_CONTRACT: ObjectContract = {
         origin: { literal: "authorization-server-log" },
         issued: { fields: { revoked: { fields: ISSUED }, control: { fields: ISSUED } } },
         revocation: {
-          fields: { tokenSha256: "sha256", receivedAt: "epoch-ms", acknowledgedAt: "epoch-ms", status: "integer" },
+          fields: {
+            tokenSha256: "sha256",
+            receivedAt: "epoch-ms",
+            acknowledgedAt: "epoch-ms",
+            scope: { optional: { oneOf: ["access-token", "grant", "refresh-family"] } },
+            status: "integer",
+          },
         },
         lookups: {
           list: {
@@ -155,6 +165,7 @@ export const SIGNED_TOKEN_STATUS_CONTRACT: ObjectContract = {
               path: "path",
               status: "integer",
               rows: "integer",
+              decision: { optional: { oneOf: ["refused", "served"] } },
             },
           },
         },
@@ -186,25 +197,36 @@ function tokenControls(as: AsStatusRecords): Finding[] {
   const signed = (token: IssuedToken) =>
     token.format === "self-contained-signed" && !!token.signingAlg && token.signingAlg.toLowerCase() !== "none";
   findings.push(
+    signed(revoked)
+      ? verified("revoked-token", "The AS recorded the revoked token as self-contained and signed.")
+      : unobserved("revoked-token", "The AS did not record the revoked token as self-contained and signed.")
+  );
+  findings.push(
     signed(revoked) && signed(control)
       ? verified("self-contained-token", "Both tokens are self-contained signed tokens recorded by the AS at issuance.")
       : unobserved(
           "self-contained-token",
-          "The issuance records do not show both tokens as signed self-contained tokens, so this evidence does not concern a signed token."
+          "The issuance records do not show both tokens as signed self-contained tokens."
         )
   );
   const comparable =
     revoked.tokenSha256 !== control.tokenSha256 &&
+    revoked.grantId !== control.grantId &&
     revoked.expiresAt === control.expiresAt &&
     revoked.expiresAt > revoked.issuedAt &&
     sameSet(revoked.scope, control.scope);
   findings.push(
-    comparable
+    signed(control) && comparable
       ? verified("control-token", "The unrevoked control is a different token with the same scope and expiry.")
       : unobserved(
           "control-token",
           "The control token must differ from the revoked one and share its scope and expiry. It does not."
         )
+  );
+  findings.push(
+    as.revocation.scope === "grant" || as.revocation.scope === "refresh-family"
+      ? verified("grant-ending-event", "The AS log records a grant-ending or refresh-family revocation event.")
+      : unobserved("grant-ending-event", "The AS log does not establish a grant-ending or refresh-family event.")
   );
   const { revocation } = as;
   const acknowledged =
@@ -282,10 +304,29 @@ function asObservations(as: AsStatusRecords): { readonly checks: Finding[]; read
   return { controls, checks: [check] };
 }
 
+function settleStatus(controls: readonly Finding[], checks: readonly Finding[], failureAnchors: readonly string[]) {
+  const byFacet = new Map(controls.map((finding) => [finding.facet, finding]));
+  const allControls = controls.map(({ facet }) => facet);
+  return [
+    ...controls,
+    ...checks.map((finding) => {
+      const required = finding.state === "violated" ? failureAnchors : allControls;
+      const missing = required.find((facet) => byFacet.get(facet)?.state !== "verified");
+      return missing && finding.state !== "unobserved"
+        ? unobserved(
+            finding.facet,
+            `Control ${missing} did not hold, so this result is not credited. ${finding.detail}`
+          )
+        : finding;
+    }),
+  ];
+}
+
 function usable(evidence: SignedTokenStatusEvidence, sections: readonly ("as" | "rs")[]): Evaluation | undefined {
   const problems = contractProblems(evidence, SIGNED_TOKEN_STATUS_CONTRACT, "signedTokenStatus");
   if (problems.length) {
-    return { problems, findings: [] };
+    // Unknown field names and their paths can themselves contain credentials.
+    return { problems: ["The signed-token status artifact does not match its evidence contract."], findings: [] };
   }
   const absent = sections.filter((section) => !evidence[section]);
   return absent.length
@@ -304,7 +345,10 @@ export function evaluateAsSignedTokenStatus(evidence: SignedTokenStatusEvidence)
   }
   const as = evidence.as as AsStatusRecords;
   const { controls, checks } = asObservations(as);
-  return { problems: [], findings: settle([...tokenControls(as), ...controls], checks) };
+  return {
+    problems: [],
+    findings: settleStatus([...tokenControls(as), ...controls], checks, ["revoked-token", "revocation-acknowledged"]),
+  };
 }
 
 interface Records {
@@ -327,7 +371,8 @@ function judgedReads({ as, rs }: Records) {
         read.path === path &&
         read.at < as.revocation.receivedAt &&
         read.status === 200 &&
-        read.rows > 0
+        read.rows > 0 &&
+        read.decision === "served"
     );
   const after = rs.reads.filter(
     (read) => read.tokenSha256 === revoked.tokenSha256 && read.at > deadline && read.at < revoked.expiresAt
@@ -343,6 +388,7 @@ function judgedReads({ as, rs }: Records) {
           read.path === post.path &&
           read.status === 200 &&
           read.rows > 0 &&
+          read.decision === "served" &&
           read.at < control.expiresAt &&
           Math.abs(read.at - post.at) <= CONTROL_WINDOW_MS
       ),
@@ -354,6 +400,9 @@ function resolutionFor(read: RsRead, expectActive: boolean, { as, rs }: Records)
   const checks = rs.checks.filter(({ forRequestId }) => forRequestId === read.requestId);
   if (checks.length === 0) {
     return "no status resolution is recorded for the read";
+  }
+  if (rs.topology === "separated" && checks.length > 1) {
+    return "the AS recorded more than one lookup for this separated request";
   }
   if (!expectActive) {
     const activeChecks = checks.filter(({ active }) => active);
@@ -374,7 +423,8 @@ function resolutionFor(read: RsRead, expectActive: boolean, { as, rs }: Records)
   }
   if (
     checks.some(
-      (candidate) => candidate.active !== expectActive || candidate.startedAt < read.at - CROSS_LOG_TOLERANCE_MS
+      (candidate) =>
+        candidate.active !== expectActive || Math.abs(candidate.startedAt - read.at) > CROSS_LOG_TOLERANCE_MS
     )
   ) {
     return "the recorded resolution disagrees with the read or predates it";
@@ -384,6 +434,15 @@ function resolutionFor(read: RsRead, expectActive: boolean, { as, rs }: Records)
     return "no status resolution is recorded for the read";
   }
   if (rs.topology === "separated") {
+    const correlatedLookups = as.lookups.filter(
+      (answer) =>
+        answer.caller === "resource-server" &&
+        answer.tokenSha256 === read.tokenSha256 &&
+        Math.abs(answer.at - read.at) <= CROSS_LOG_TOLERANCE_MS
+    );
+    if (correlatedLookups.length > 1) {
+      return "the AS recorded more than one lookup for this separated request";
+    }
     const corroborated = as.lookups.some(
       (answer) =>
         answer.caller === "resource-server" &&
@@ -424,7 +483,7 @@ export function evaluateRsSignedTokenStatus(evidence: SignedTokenStatusEvidence)
     );
   } else if (working.length === 0) {
     // A control read only backs a refusal. A served revoked read is a violation without one.
-    if (!after.some((read) => read.status === 200)) {
+    if (!after.some((read) => read.rows > 0)) {
       controls.push(
         unobserved("control-read", "No unrevoked control read of the same path succeeded close to the revoked read.")
       );
@@ -439,21 +498,25 @@ export function evaluateRsSignedTokenStatus(evidence: SignedTokenStatusEvidence)
   }
 
   const checks: Finding[] = [];
-  // A 200 for a revoked, unexpired token after the deadline is a violation by itself; a control read only backs a refusal.
-  const served = after.filter((read) => read.status === 200);
-  const inconclusive = working.filter(({ post }) => post.status !== 200 && post.status !== 401);
+  // Observed returned rows prove disclosure; a control read only backs a refusal.
+  const served = after.filter((read) => read.rows > 0);
+  const inconclusive = working.filter(({ post }) => post.decision !== "served" && post.decision !== "refused");
   if (served.length) {
     checks.push(
       violated("refused-after-revocation", "The RS served the revoked, unexpired token after its status deadline.")
     );
-  } else if (inconclusive.length || (working.length === 0 && posts.length > 0)) {
+  } else if (
+    inconclusive.length ||
+    (working.length === 0 && posts.length > 0) ||
+    working.some(({ post }) => post.status !== 401 || post.decision !== "refused")
+  ) {
     checks.push(
       unobserved(
         "refused-after-revocation",
         "No revoked read with a working control ended in service or an HTTP 401 refusal."
       )
     );
-  } else if (working.length) {
+  } else if (working.length && working.every(({ post }) => post.status === 401 && post.decision === "refused")) {
     checks.push(
       verified(
         "refused-after-revocation",
@@ -465,7 +528,10 @@ export function evaluateRsSignedTokenStatus(evidence: SignedTokenStatusEvidence)
       ctl && resolutionFor(ctl, true, records),
     ]);
     const reason = reasons.find(Boolean);
-    if (reason?.startsWith("the RS and AS recorded an active status")) {
+    if (
+      reason?.startsWith("the RS and AS recorded an active status") ||
+      reason?.startsWith("the AS recorded more than one lookup")
+    ) {
       checks.push(violated("status-resolution", `${reason}.`));
     } else if (reason) {
       checks.push(unobserved("status-resolution", `A refusal is not tied to an active-status check: ${reason}.`));
@@ -478,5 +544,8 @@ export function evaluateRsSignedTokenStatus(evidence: SignedTokenStatusEvidence)
       );
     }
   }
-  return { problems: [], findings: settle(controls, checks) };
+  return {
+    problems: [],
+    findings: settleStatus(controls, checks, ["revoked-token", "revocation-acknowledged"]),
+  };
 }

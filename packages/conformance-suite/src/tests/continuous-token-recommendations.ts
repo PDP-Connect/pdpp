@@ -40,7 +40,8 @@ async function expirationObserved(
   const fields = object(body);
   const bodyShown = "expires_in" in fields ? finitePositive(fields.expires_in) : undefined;
   const status = fixture.introspect ? object(await fixture.introspect(accessToken)) : undefined;
-  const introspectionShown = status && status.active === true ? expiresAfterIssuance(status.exp) : undefined;
+  const introspectionShown =
+    status && status.active === true && "exp" in status ? expiresAfterIssuance(status.exp) : undefined;
   if (bodyShown === undefined && introspectionShown === undefined) {
     return null;
   }
@@ -68,15 +69,24 @@ const finiteExpiration = deploymentCase(
         "The first access token of a continuous grant showed no finite expiration. Core recommends one (a SHOULD); it is not a conformance failure."
       );
     }
-    if (first.refreshToken && fixture.exchangeRefresh) {
-      const next = await fixture.exchangeRefresh(first.refreshToken);
-      if (next.status === 200 && typeof next.accessToken === "string") {
-        const successor = await expirationObserved(fixture, next.accessToken, next.tokenResponseBody);
-        if (successor === false) {
-          return advisory(
-            "A refreshed access token of a continuous grant showed no finite expiration. Core recommends one (a SHOULD); it is not a conformance failure."
-          );
-        }
+    const response = object(first.tokenResponseBody);
+    const refresh = first.refreshToken ?? response.refresh_token;
+    if (typeof refresh === "string" && refresh.length > 0) {
+      if (!fixture.exchangeRefresh) {
+        return unverified("The AS issued a refresh credential, but the adapter cannot observe its successor token.");
+      }
+      const next = await fixture.exchangeRefresh(refresh);
+      if (next.status !== 200 || typeof next.accessToken !== "string" || next.accessToken.length === 0) {
+        return unverified("The issued refresh credential did not produce a decoded successor token.");
+      }
+      const successor = await expirationObserved(fixture, next.accessToken, next.tokenResponseBody);
+      if (successor === null) {
+        return unverified("The successor token has no observed expiration evidence.");
+      }
+      if (!successor) {
+        return advisory(
+          "A refreshed access token of a continuous grant showed no finite expiration. Core recommends one (a SHOULD); it is not a conformance failure."
+        );
       }
     }
     return pass();
@@ -93,7 +103,15 @@ const refreshFamily = deploymentCase(
     if (!first) {
       return unverified("The adapter could not arrange a continuous grant exchange.");
     }
-    const issued = first.refreshToken ?? object(first.tokenResponseBody).refresh_token;
+    const initial = object(first.tokenResponseBody);
+    if (
+      typeof initial.access_token !== "string" ||
+      initial.access_token.length === 0 ||
+      initial.access_token !== first.accessToken
+    ) {
+      return unverified("The initial token exchange has no decoded access-token response.");
+    }
+    const issued = first.refreshToken ?? initial.refresh_token;
     if (typeof issued === "string" && issued.length > 0 && issued !== first.accessToken) {
       if (!fixture.exchangeRefresh) {
         return unverified("The adapter cannot observe whether the issued refresh token renews access.");
@@ -114,7 +132,7 @@ const refreshFamily = deploymentCase(
     }
     const metadata = await request(fixture.metadataUrl, fixture.metadataUrl);
     const types = object(metadata.json).grant_types_supported;
-    if (metadata.status !== 200 || !Array.isArray(types)) {
+    if (metadata.status !== 200 || !Array.isArray(types) || !types.every((type) => typeof type === "string")) {
       return unverified(
         "No refresh token was issued and the AS's metadata does not state which grant types it offers."
       );
