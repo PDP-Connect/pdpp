@@ -80,6 +80,7 @@ function approval({ permission }: ProcessingRegistration): Trial[] {
       {
         initiallySelectedProcessing: false,
         grants: {},
+        credentialsIssued: [],
       }
     ),
     trial(
@@ -88,6 +89,7 @@ function approval({ permission }: ProcessingRegistration): Trial[] {
       {
         approvalsAccepted: [],
         grants: {},
+        credentialsIssued: [],
         nextInteraction: "review",
       }
     ),
@@ -292,6 +294,7 @@ function trainingConsent({ permission }: ProcessingRegistration): Trial[] {
       check: (observed: Fields, compare: Compare) => {
         if (observed.refusal === true) {
           compare("grants", (value) => isDeepStrictEqual(value, {}));
+          compare("credentialsIssued", (value) => isDeepStrictEqual(value, []));
         } else {
           boundExpiry(observed, compare);
         }
@@ -309,7 +312,7 @@ function trainingConsent({ permission }: ProcessingRegistration): Trial[] {
       trial(
         `missing-justification-${index}`,
         { purposeDescription: text },
-        { error: "invalid_authorization_details", grants: {} }
+        { error: "invalid_authorization_details", grants: {}, credentialsIssued: [] }
       )
     ),
   ];
