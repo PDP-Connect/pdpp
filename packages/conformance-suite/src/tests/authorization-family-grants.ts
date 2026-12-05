@@ -768,15 +768,15 @@ export const AUTHORIZATION_GRANT_CASES = [
     const earlier = input(issued.review.earlierSteps, "Earlier consent display observation");
     const retained = await issued.review.retained();
     const selected = earlier.filter(({ affectedChoice }) => affectedChoice);
+    input(selected.length > 0, "An earlier step whose declaration wording affected the owner's choice");
     return observed(
       "Earlier choice step, final review and retained approval",
-      selected.length > 0 &&
-        selected.every(
-          ({ label }) =>
-            retained?.earlierDeclarationLabels.some((saved) => isDeepStrictEqual(saved, label)) ||
-            (isDeepStrictEqual(issued.review.shown?.declarationLabel, label) &&
-              isDeepStrictEqual(issued.review.artifact?.declarationLabel, label))
-        ),
+      selected.every(
+        ({ label }) =>
+          retained?.earlierDeclarationLabels.some((saved) => isDeepStrictEqual(saved, label)) ||
+          (isDeepStrictEqual(issued.review.shown?.declarationLabel, label) &&
+            isDeepStrictEqual(issued.review.artifact?.declarationLabel, label))
+      ),
       "Earlier declaration wording that affected the owner's choice remains bound to the approval.",
       "An earlier choice used declaration wording absent from both binding and consent evidence."
     );

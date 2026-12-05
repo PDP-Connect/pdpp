@@ -230,3 +230,12 @@ test("AS-46: a reissued grant with a single field outside the old grant is not n
   };
   assert.equal(await outcome("AS-46a", family, "AS-46c"), "fail");
 });
+
+// P2 (7.2-13): with no earlier step that affected a choice there is nothing to bind; that is a missing fixture, not a failure.
+test("7.2-13: no earlier step that affected the owner's choice is Not verified, not a failure", async () => {
+  const family = reviewing((review) => ({
+    ...review,
+    earlierSteps: (review.earlierSteps ?? []).map((step) => ({ ...step, affectedChoice: false })),
+  }));
+  assert.equal(await outcome("7.2-13", family), "not-verified");
+});
