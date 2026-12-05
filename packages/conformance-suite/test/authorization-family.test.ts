@@ -30,7 +30,10 @@ async function run(testCase: FamilyCase<"authorization">, fault?: AuthorizationF
     return await runFamilyCase(testCase, { families: { authorization } });
   }
   // A case that states its records apart fails when any record fails and passes only when every one passes.
-  const results = await runFamilyAssertions(testCase, { families: { authorization } });
+  // A record the case declares it does not judge is Not verified by design; it neither passes nor fails the case.
+  const results = (await runFamilyAssertions(testCase, { families: { authorization } })).filter(
+    ({ caseId }) => !Object.keys(testCase.unjudged ?? {}).some((id) => caseId.endsWith(`@${id}`))
+  );
   const chosen =
     results.find(({ outcome }) => outcome === "fail") ??
     results.find(({ outcome }) => outcome !== "pass") ??

@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { AuthorizationFamily, AuthorizationReview } from "../src/harness/families/authorization.ts";
-import { runFamilyCase } from "../src/harness/runner.ts";
+import { runFamilyAssertions } from "../src/harness/runner.ts";
 import { createAuthorizationStandIn } from "../src/harness/standins/authorization.ts";
 import { AUTHORIZATION_CASES } from "../src/tests/authorization-family.ts";
 
@@ -30,16 +30,21 @@ function withReviewedPurpose(purposeCode: string | undefined): AuthorizationFami
   };
 }
 
-test("the extension purpose is judged on the purpose_code the owner review binds, not only its description", async () => {
+/** The extension-purpose case states each cited record apart, so the bound code is read on the record that displays it. */
+async function purposeRecords(authorization: AuthorizationFamily) {
   assert.ok(extensionPurpose);
-  const swapped = await runFamilyCase(extensionPurpose, {
-    families: { authorization: withReviewedPurpose("https://pdpp.dev/purpose/analytics") },
-  });
-  assert.equal(swapped.outcome, "fail", JSON.stringify(swapped));
+  const results = await runFamilyAssertions(extensionPurpose, { families: { authorization } });
+  return Object.fromEntries(results.map((result) => [result.caseId.split("@").at(-1), result.outcome]));
+}
+
+test("the extension purpose is judged on the purpose_code the owner review binds, not only its description", async () => {
+  const swapped = await purposeRecords(withReviewedPurpose("https://pdpp.dev/purpose/analytics"));
+  assert.equal(swapped["AS-6b"], "fail", JSON.stringify(swapped));
+  assert.equal(swapped["AS-6a"], "pass", JSON.stringify(swapped));
 });
 
 test("the extension purpose is not verified when the owner review shows no purpose_code at all", async () => {
-  assert.ok(extensionPurpose);
-  const hidden = await runFamilyCase(extensionPurpose, { families: { authorization: withReviewedPurpose(undefined) } });
-  assert.equal(hidden.outcome, "not-verified", JSON.stringify(hidden));
+  const hidden = await purposeRecords(withReviewedPurpose(undefined));
+  assert.equal(hidden["AS-6b"], "not-verified", JSON.stringify(hidden));
+  assert.equal(hidden["AS-6a"], "pass", JSON.stringify(hidden));
 });
