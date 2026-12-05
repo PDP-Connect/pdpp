@@ -354,18 +354,18 @@ const defaultOrder = defineCase("list-order-follows-the-frozen-sort-field", ["RS
   });
   const keyDesc = orders.key.join(" ");
   seen.expect(
-    order(withoutField) === keyDesc,
+    withoutField.status === 200 && order(withoutField) === keyDesc,
     "Without the cursor field the list followed descending instance and key.",
-    `Without the cursor field the order was ${order(withoutField)}, not ${keyDesc}.`
+    `Without the cursor field the read returned ${withoutField.status} in order ${order(withoutField)}, not ${keyDesc}.`
   );
   const ascending = await seen.get(family, `/streams/${names.primary}/records`, {
     token: keyed.token,
     query: { limit: "100", order: "asc" },
   });
   seen.expect(
-    order(ascending) === keyDesc.split(" ").reverse().join(" "),
+    ascending.status === 200 && order(ascending) === keyDesc.split(" ").reverse().join(" "),
     "order=asc reversed the key order.",
-    `order=asc returned ${order(ascending)}.`
+    `order=asc returned ${ascending.status} ${order(ascending)}.`
   );
   const withField = await seen.get(family, `/streams/${names.primary}/records`, {
     token: dated.token,
@@ -373,9 +373,9 @@ const defaultOrder = defineCase("list-order-follows-the-frozen-sort-field", ["RS
   });
   const dateDesc = orders.time.join(" ");
   seen.expect(
-    order(withField) === dateDesc,
+    withField.status === 200 && order(withField) === dateDesc,
     "With the cursor field granted the list followed the frozen sort field, invalid values last.",
-    `With the cursor field granted the order was ${order(withField)}, not ${dateDesc}.`
+    `With the cursor field granted the read returned ${withField.status} in order ${order(withField)}, not ${dateDesc}.`
   );
   return seen.outcome();
 });

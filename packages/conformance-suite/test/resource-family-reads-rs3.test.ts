@@ -65,6 +65,15 @@ test("RS-32a does not pass two identical lists that served the ungranted field a
   assert.equal(outcome, "fail");
 });
 
+// ---- RS-33a needs a 200
+
+test("RS-33a does not pass lists answered 500 whose body is in the expected order", async () => {
+  const outcome = await verdict("RS-33a", {
+    edit: (exchange, answer) => (isList(exchange) ? { ...answer, status: 500 } : answer),
+  });
+  assert.equal(outcome, "fail");
+});
+
 test("the unedited stand-in still passes the cases above", async () => {
   for (const id of ["RS-22a", "RS-31a", "RS-32a", "RS-33a", "RS-23a", "RS-23e"]) {
     // biome-ignore lint/performance/noAwaitInLoops: one stand-in at a time.
