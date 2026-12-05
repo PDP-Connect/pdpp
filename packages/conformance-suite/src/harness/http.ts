@@ -74,7 +74,8 @@ export interface RequestOptions {
   readonly headers?: Record<string, string>;
   readonly method?: string;
   readonly query?: Record<string, string | undefined>;
-  readonly redirect?: "manual";
+  /** Raw evidence requests report a redirect as received; only an explicit "follow" crosses it. */
+  readonly redirect?: "manual" | "follow";
   /** Bearer token. Sent as `Authorization: Bearer <token>`, redacted in evidence. */
   readonly token?: string;
 }
@@ -101,7 +102,8 @@ async function readExchange(baseUrl: string, path: string, options: RequestOptio
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
       method,
       headers,
-      ...(options.redirect && { redirect: options.redirect }),
+      // Evidence is the response the target itself gave. A redirect is reported, never followed.
+      redirect: options.redirect ?? "manual",
       ...(options.body !== undefined && { body: options.body }),
     });
 
