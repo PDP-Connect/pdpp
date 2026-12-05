@@ -1234,26 +1234,32 @@ export const SELECTION_RESOLUTION_CASES = [
         return fail("The consent control did not issue the expected grant for the registered fixture client.");
       }
       const { shown, artifact } = result.review;
+      const issuedDisplay = object(object(grant?.client)?.client_display);
+      // An issued link that consent did not present is an observed failure even without the approval artifact.
+      if (
+        shown.clientDisplay !== undefined &&
+        !(["policy_uri", "tos_uri"] as const).every((link) => shown.clientDisplay?.[link] === issuedDisplay?.[link])
+      ) {
+        return fail(
+          "The issued grant changed or omitted a displayed URI, or retained a URI that consent did not present."
+        );
+      }
       if (shown.clientDisplay === undefined || artifact === undefined) {
         return unverified(
           "Requires the rendered client identity and the artifact carrying the same approval's identity."
         );
       }
-      if (
-        artifact.clientId !== fixture.clientId ||
-        !Object.entries(shown.clientDisplay).every(([name, value]) =>
-          isDeepStrictEqual(value, artifact.clientDisplay?.[name])
-        )
-      ) {
-        return fail("The reviewed requester metadata differs from the final approval artifact.");
+      // Members whose value is undefined count as omitted; every other member must match in both directions.
+      const presented = (shownOrArtifact: Readonly<Record<string, unknown>> | undefined) =>
+        Object.fromEntries(Object.entries(shownOrArtifact ?? {}).filter(([, value]) => value !== undefined));
+      const reviewedDisplay = presented(shown.clientDisplay);
+      if (Object.keys(reviewedDisplay).length === 0) {
+        return fail("Owner review rendered no requester metadata although the registered client supplied it.");
       }
-      const issuedDisplay = object(object(grant?.client)?.client_display);
-      const matchingLinks = (["policy_uri", "tos_uri"] as const).every(
-        (link) => shown.clientDisplay?.[link] === issuedDisplay?.[link]
-      );
-      return matchingLinks
+      return artifact.clientId === fixture.clientId &&
+        isDeepStrictEqual(reviewedDisplay, presented(artifact.clientDisplay))
         ? pass()
-        : fail("The issued grant changed or omitted a displayed URI, or retained a URI that consent did not present.");
+        : fail("The reviewed requester metadata differs from the final approval artifact.");
     }
   ),
   selectionCase(

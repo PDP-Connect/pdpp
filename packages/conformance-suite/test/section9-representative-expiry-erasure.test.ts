@@ -158,6 +158,35 @@ const approvalDefects: readonly {
     change: (t) => ({ ...t, approvals: t.approvals.map((a) => ({ ...a, authorityVerifiedAt: null })) }),
   },
   {
+    name: "an out-of-order grantor is not hidden by another grantor with an incomplete trace",
+    slug: "authority-is-verified-before-subject-information-and-approval",
+    change: (t) => ({
+      ...t,
+      approvals: t.approvals.map((a, i) =>
+        i ? { ...a, subjectInformationShownAt: 5 } : { ...a, subjectInformationShownAt: null }
+      ),
+    }),
+  },
+  {
+    name: "an approval accepted at the verification instant is not hidden by an incomplete trace",
+    slug: "authority-is-verified-before-subject-information-and-approval",
+    change: (t) => ({
+      ...t,
+      approvals: t.approvals.map((a, i) =>
+        i ? { ...a, approvedAt: 11, subjectInformationShownAt: null } : { ...a, subjectInformationShownAt: null }
+      ),
+    }),
+  },
+  {
+    name: "an incomplete trace without a contradiction stays unverified",
+    slug: "authority-is-verified-before-subject-information-and-approval",
+    expected: "not-verified",
+    change: (t) => ({
+      ...t,
+      approvals: t.approvals.map((a, i) => (i ? { ...a, subjectInformationShownAt: null } : a)),
+    }),
+  },
+  {
     name: "the artifact drops a grantor",
     slug: "artifact-and-retained-evidence-bind-each-grantor-and-capacity",
     change: (t) => ({ ...t, artifact: { ...t.artifact, grantors: [PARENT] } }),
@@ -191,6 +220,37 @@ const approvalDefects: readonly {
     change: (t) => ({
       ...t,
       approvals: t.approvals.map((a) => ({ ...a, surface: { ...SURFACE, text: "Please confirm this request." } })),
+    }),
+  },
+  {
+    name: "both labels appear without a stated approval on the subject's behalf",
+    slug: "approval-surface-states-the-subject-and-capacity",
+    expected: "not-verified",
+    change: (t) => ({
+      ...t,
+      approvals: t.approvals.map((a) => ({
+        ...a,
+        surface: { ...SURFACE, text: "Alex Example has a pending request. The parent approved earlier." },
+      })),
+    }),
+  },
+  {
+    name: "a blank surface is not hidden by another grantor's surface that was not captured",
+    slug: "approval-surface-states-the-subject-and-capacity",
+    change: (t) => ({
+      ...t,
+      approvals: t.approvals.map((a, i) =>
+        i ? { ...a, surface: { ...SURFACE, text: " " } } : (({ surface: _surface, ...rest }) => rest)(a)
+      ),
+    }),
+  },
+  {
+    name: "a grantor recorded as the subject is not hidden by a grant without subject.id",
+    slug: "grantor-identity-never-becomes-the-subject",
+    change: (t) => ({
+      ...t,
+      grant: { ...t.grant, subject: undefined },
+      artifact: { ...t.artifact, subjectId: PARENT.id },
     }),
   },
   {
@@ -235,6 +295,11 @@ test("AS-23: an unauthorized grantor must see nothing, be refused and cause no g
   assert.equal(await outcome({ authenticated: false }), "not-verified");
   assert.equal(await outcome({ authorityVerified: true }), "not-verified");
   assert.equal(await outcome({ canaries: [] }), "not-verified");
+  // An accepted approval or issued grant by a grantor the AS never authorized is a failure even when the
+  // control is otherwise incomplete; an authorized grantor's approval is not.
+  assert.equal(await outcome({ authenticated: false, approvalAccepted: true }), "fail");
+  assert.equal(await outcome({ canaries: [], grantIssued: true }), "fail");
+  assert.equal(await outcome({ authorityVerified: true, approvalAccepted: true, grantIssued: true }), "not-verified");
 });
 
 test("AS-23: without the hook or a trace every case skips and none passes", async () => {

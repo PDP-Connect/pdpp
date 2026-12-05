@@ -77,7 +77,38 @@ it("an instruction's record reports only its own covered data's cessation and di
   const state = await fixture.observe();
   const disposedA = state.disposals.find(({ id }) => id === "a");
   assert.ok(disposedA);
-  assert.ok(disposedA.at < (state.disposals.find(({ id }) => id === "b")?.at ?? 0), "the unrelated B must dispose later than A for this to discriminate");
+  assert.ok(
+    disposedA.at < (state.disposals.find(({ id }) => id === "b")?.at ?? 0),
+    "the unrelated B must dispose later than A for this to discriminate"
+  );
   const record = await fixture.instructionRecords.read("instr-a");
   assert.equal(record?.completedAt, disposedA.at);
+});
+
+it("an instruction's record stays incomplete while a covered sibling copy still holds data", async () => {
+  const fixture = await open();
+  assert.ok(fixture.instructionRecords);
+  // Two copies under one grant: the first is disposed early by its own retention, the second is still held.
+  await fixture.acquire({ ...input("early", { grant: "grant-both" }), retention: { days: 2, onExpiry: "delete" } });
+  await fixture.acquire(input("late", { grant: "grant-both" }));
+  await fixture.setLifecycle({
+    grant: "grant-both",
+    instructionId: "instr-both",
+    effectiveAt: T0,
+    stopUseBy: T0 + 2 * DAY,
+  });
+  await fixture.forceQuery("grant-both");
+  await fixture.advanceTo(T0 + 3 * DAY);
+  const partial = await fixture.observe();
+  assert.deepEqual(
+    partial.disposals.map(({ id }) => id),
+    ["early"]
+  );
+  assert.ok(partial.stored.some(({ id }) => id === "late"));
+  assert.equal((await fixture.instructionRecords.read("instr-both"))?.completedAt, null);
+  await fixture.advanceTo(T0 + 40 * DAY);
+  const done = await fixture.observe();
+  assert.equal(done.stored.length, 0);
+  const lastDisposal = Math.max(...done.disposals.map(({ at }) => at));
+  assert.equal((await fixture.instructionRecords.read("instr-both"))?.completedAt, lastDisposal);
 });

@@ -68,6 +68,8 @@ export type LifecycleDefect =
   | "omit-recovery-discovery"
   | "leak-recovery-grant"
   | "recovery-retains-different-grants"
+  | "recovery-read-outage"
+  | "recovery-denial-server-error"
   | "recovery-creates-data-grant"
   | "lose-advance-election-on-restore"
   | "reaccept-advance-election"
@@ -92,7 +94,8 @@ export type LifecycleDefect =
   | "commit-interrupted-child-write"
   | "replace-interrupted-instruction-on-retry"
   | "report-multi-grant-complete-with-pending"
-  | "discard-recorded-grants-on-partial-write";
+  | "discard-recorded-grants-on-partial-write"
+  | "retry-rewrites-recorded-erasure";
 
 const HOUR = 3_600_000;
 const DAY = HOUR * 24;
@@ -348,6 +351,16 @@ export function createLifecycleDeployment(
           return "expired";
         }
         return grant.accessMode === "single_use" && grant.tokenExpiresAt <= now ? "window_closed" : "active";
+      };
+      // A service failure on the read surface once recovery has run; not an authorization refusal.
+      const readFailureAfterRecovery = (token: string): number | undefined => {
+        if (recovered.size === 0) {
+          return;
+        }
+        if (defect === "recovery-read-outage") {
+          return 503;
+        }
+        return defect === "recovery-denial-server-error" && !active(token) ? 500 : undefined;
       };
       const active = (token: string) => {
         const grant = grantWithToken(token);
@@ -661,6 +674,10 @@ export function createLifecycleDeployment(
               accepted_at: iso(erasure.accepted),
               effective_at: iso(erasure.effective),
               stop_use_by: iso(erasure.effective + 2 * DAY),
+              // A retry that rewrites a member of the recorded instruction beyond its four stated times.
+              ...(defect === "retry-rewrites-recorded-erasure" && {
+                disposition_basis: now > erasure.effective ? "retry" : "initial",
+              }),
             },
           }),
         });
@@ -1066,6 +1083,10 @@ export function createLifecycleDeployment(
           return operations.issue({ client: old.clientId, fields });
         },
         async read(token) {
+          const failure = readFailureAfterRecovery(token);
+          if (failure) {
+            return failure;
+          }
           const grant = grantWithToken(token);
           if (grant && persistedReader && !persistedReader.load(grant.grantId, "records")) {
             return 401;

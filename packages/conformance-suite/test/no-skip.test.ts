@@ -15,7 +15,7 @@ import { renderMarkdown } from "../src/report/markdown.ts";
 import { assessPlan, buildAssessmentPlan } from "../src/report/plan.ts";
 import { CLAUSE_RESULTS } from "../src/report/requirements.ts";
 import type { AssertionResult, CaseResult } from "../src/report/result.ts";
-import { buildReport } from "../src/report/result.ts";
+import { allApplicableMustsTestedAndPassed, buildReport } from "../src/report/result.ts";
 import { CORE_ROLES } from "../src/requirements/catalog.ts";
 import { CLAUSE_MATRIX } from "../src/requirements/matrix.ts";
 import { ALL_CASES, runSuite } from "../src/suite.ts";
@@ -182,5 +182,23 @@ test("a registered case id under no requirement result is reported, not matched 
         registeredCases: [{ caseId: "ZZ-99/never-registered" }],
       }),
     UNKNOWN_SCOPE
+  );
+});
+
+test("a registered standalone case with no result blocks a complete pass beside otherwise complete evidence", () => {
+  const complete = {
+    wholeRun: true,
+    registeredIds: new Set(["AS-10/ran"]),
+    resultIds: ["AS-10/ran"],
+    applicableMusts: [{ outcome: "pass" }],
+    incompleteMustClauses: [],
+    failedMustClauses: [],
+    section9Scenarios: [{ assertions: [{ verdict: "PASS" }, { verdict: "NOT APPLICABLE" }] }],
+    unattributedMissingCaseIds: [],
+  };
+  assert.equal(allApplicableMustsTestedAndPassed(complete), true);
+  assert.equal(
+    allApplicableMustsTestedAndPassed({ ...complete, unattributedMissingCaseIds: ["4.2-4/standalone-never-ran"] }),
+    false
   );
 });

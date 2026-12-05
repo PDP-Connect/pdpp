@@ -945,22 +945,52 @@ export function buildReport(input: {
       failedShouldRequirements: failed.filter((r) => r.requirement.level === "should").map((r) => r.requirement.id),
       advisoryRequirements: [...new Set(advisoryCases.flatMap((c) => c.requirementId ?? []))],
       notVerifiedRequirements: notVerified.map((r) => r.requirement.id),
-      allApplicableMustsTestedAndPassed:
-        !input.run.selectedCaseId &&
-        registeredIds !== undefined &&
-        [...casesById.keys()].every((caseId) => registeredIds.has(caseId)) &&
-        applicableMusts.length > 0 &&
-        applicableMusts.every((r) => r.outcome === "pass" || r.outcome === "advisory") &&
-        incompleteMustClauses.length === 0 &&
-        failedMustClauses.length === 0 &&
-        section9Scenarios.every((scenario) =>
-          scenario.assertions.every(({ verdict }) => verdict === "PASS" || verdict === "NOT APPLICABLE")
-        ),
+      allApplicableMustsTestedAndPassed: allApplicableMustsTestedAndPassed({
+        wholeRun: !input.run.selectedCaseId,
+        registeredIds,
+        resultIds: [...casesById.keys()],
+        applicableMusts,
+        incompleteMustClauses,
+        failedMustClauses,
+        section9Scenarios,
+        unattributedMissingCaseIds,
+      }),
       failedMustClauses,
       incompleteMustClauses,
       unattributedMissingCaseIds,
     },
   };
+}
+
+/**
+ * The report's complete-pass gate. Every registered case must have a result and no omission may be
+ * left unaccounted for: a registered case that no numbered requirement or clause slot claims still
+ * counts as missing evidence.
+ */
+export function allApplicableMustsTestedAndPassed(parts: {
+  readonly wholeRun: boolean;
+  readonly registeredIds: ReadonlySet<string> | undefined;
+  readonly resultIds: readonly string[];
+  readonly applicableMusts: readonly { readonly outcome: string }[];
+  readonly incompleteMustClauses: readonly unknown[];
+  readonly failedMustClauses: readonly unknown[];
+  readonly section9Scenarios: readonly { readonly assertions: readonly { readonly verdict: string }[] }[];
+  readonly unattributedMissingCaseIds: readonly string[];
+}): boolean {
+  const { registeredIds } = parts;
+  return (
+    parts.wholeRun &&
+    registeredIds !== undefined &&
+    parts.resultIds.every((caseId) => registeredIds.has(caseId)) &&
+    parts.applicableMusts.length > 0 &&
+    parts.applicableMusts.every((r) => r.outcome === "pass" || r.outcome === "advisory") &&
+    parts.incompleteMustClauses.length === 0 &&
+    parts.failedMustClauses.length === 0 &&
+    parts.unattributedMissingCaseIds.length === 0 &&
+    parts.section9Scenarios.every((scenario) =>
+      scenario.assertions.every(({ verdict }) => verdict === "PASS" || verdict === "NOT APPLICABLE")
+    )
+  );
 }
 
 /** The CLI exit code for a report: 1 failures, 0 complete pass, 2 no failures but incomplete. */

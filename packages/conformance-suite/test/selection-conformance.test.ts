@@ -290,10 +290,14 @@ function fixture(defect?: string): SelectionFixture {
         if (refused && defect !== "issue-denied-choice") {
           return { refusal: REFUSED };
         }
-        const clientDisplay = options?.clientDisplay && {
-          name: options.clientDisplay.name,
-          policy_uri: options.clientDisplay.policy_uri,
-        };
+        const clientDisplay =
+          options?.clientDisplay &&
+          (defect === "empty-display"
+            ? {}
+            : {
+                name: options.clientDisplay.name,
+                policy_uri: options.clientDisplay.policy_uri,
+              });
         const instant = choice.streams.some(({ name }) => name === FIXTURE.dateTime);
         const period = choice.streams.find(({ name }) => name === statement.stream);
         const dateWording = period
@@ -339,6 +343,7 @@ function fixture(defect?: string): SelectionFixture {
               ...(defect === "show-preview-scope-on-final-review" && { streams: [...streams, optional] }),
             },
             ...(defect !== "unread-approval-artifact" &&
+              defect !== "unread-artifact-retain-link" &&
               defect !== "unread-artifact-wrong-revision" &&
               !(twoStreamApproval && defect === "missing-artifact-wrong-floor") && {
                 artifact: {
@@ -347,6 +352,9 @@ function fixture(defect?: string): SelectionFixture {
                     timeExplanation: instantExplanation(
                       defect === "inclusive-artifact-until" ? "inclusive-instant-until" : undefined
                     ),
+                  }),
+                  ...(defect === "artifact-extra-display" && {
+                    clientDisplay: { ...clientDisplay, tos_uri: options?.clientDisplay.tos_uri },
                   }),
                   ...(defect !== "omit-artifact-expiry" && { expiresAt: authority.expiresAt }),
                   ...(defect === "artifact-includes-declined-stream" && { streams: [...streams, optional] }),
@@ -381,7 +389,10 @@ function fixture(defect?: string): SelectionFixture {
                   ...result,
                   client: {
                     client_id: CLIENT,
-                    client_display: defect === "retain-unshown-link" ? options?.clientDisplay : clientDisplay,
+                    client_display:
+                      defect === "retain-unshown-link" || defect === "unread-artifact-retain-link"
+                        ? options?.clientDisplay
+                        : clientDisplay,
                   },
                 };
               }
@@ -723,6 +734,25 @@ it("a missing approval artifact does not hide a contradictory required-field rev
   const contradicted = await runCase(testCase, makeContext(adapter, []));
   assert.equal(contradicted.outcome, "fail");
   assert.ok(contradicted.detail?.includes("revision input"));
+});
+
+it("reviewed client display must equal the artifact display and must not be empty", async () => {
+  const testCase = SELECTION_RESOLUTION_CASES.find(({ caseId }) =>
+    caseId.endsWith("/reviewed-client-display-bindings-match-issued-links")
+  );
+  assert.ok(testCase);
+  const adapter: TargetAdapter = new ReferenceTargetAdapter();
+  for (const [defect, evidence] of [
+    ["artifact-extra-display", "differs from the final approval artifact"],
+    ["empty-display", "rendered no requester metadata"],
+    ["unread-artifact-retain-link", "retained a URI that consent did not present"],
+  ] as const) {
+    adapter.selectionFixture = async () => fixture(defect);
+    // biome-ignore lint/performance/noAwaitInLoops: Each defect uses a separate owner transaction.
+    const result = await runCase(testCase, makeContext(adapter, []));
+    assert.equal(result.outcome, "fail", result.detail ?? "");
+    assert.ok(result.detail?.includes(evidence), result.detail ?? "");
+  }
 });
 
 it("the leap-second case accepts uppercase issuance, fails refusal and invalid acceptance, and skips missing evidence", async () => {
