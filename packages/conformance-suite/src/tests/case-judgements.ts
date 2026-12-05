@@ -29,10 +29,7 @@ export const CASE_JUDGEMENTS: Readonly<Record<string, Readonly<Record<string, st
       "a MAY (reject a purpose_code under local policy) leaves acceptance and refusal both conformant, so no input makes either outcome a verdict; it stays separate from the MUST NOT of rejecting solely for a purpose outside Appendix A, which the case judges",
   },
   "AS-14a/authorization-family-closed-processing-permissions": ALL,
-  "AS-27b/authorization-family-typed-time-bounds": {
-    "AS-27d":
-      "needs an owner-private declaration fixture: a declaration accepted privately for the owner whose eligibility failure is paired with a public control, observed before review (no declaration-specific reason reaches the client) and in review (the failure stays there); the family has no control that arranges an owner-private declaration distinct from the public one",
-  },
+  "AS-27b/authorization-family-typed-time-bounds": ALL,
   "AS-7a/authorization-family-attributed-claims-and-requester-display": ALL,
   "AS-34a/authorization-family-localized-display-binding": {
     "AS-34d":

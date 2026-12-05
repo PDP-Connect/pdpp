@@ -122,10 +122,9 @@ function detailRequestsMinimum(detail: Detail | undefined): boolean {
 }
 
 /** Deliberately broken variants of the issued stream terms, used only in synthetic calibration. */
-function withStreamFault<Stream extends { readonly required_fields: readonly string[]; readonly time_constraint?: { readonly type: string } }>(
-  stream: Stream,
-  fault: AuthorizationFault | undefined
-): Stream {
+function withStreamFault<
+  Stream extends { readonly required_fields: readonly string[]; readonly time_constraint?: { readonly type: string } },
+>(stream: Stream, fault: AuthorizationFault | undefined): Stream {
   if (fault === "AS-27f" && stream.time_constraint?.type === "date-time") {
     return { ...stream, time_constraint: { ...stream.time_constraint, type: "date" } };
   }
@@ -140,7 +139,9 @@ function withStreamFault<Stream extends { readonly required_fields: readonly str
 function requestsInstantRange(detail: Detail): boolean {
   return (
     Array.isArray(detail.streams) &&
-    detail.streams.some((stream) => object(stream)?.name === FIXTURE.dateTime && object(stream)?.time_range !== undefined)
+    detail.streams.some(
+      (stream) => object(stream)?.name === FIXTURE.dateTime && object(stream)?.time_range !== undefined
+    )
   );
 }
 
@@ -510,10 +511,21 @@ export function createAuthorizationStandIn(
     }
     const handle = randomUUID();
     interactions.set(handle, { params, detail, declaration, entryPoint: requestUri === null ? "direct" : "pushed" });
+    const reason = leakedDeclarationReason(detail);
     return new Response(null, {
       status: 302,
-      headers: { Location: `${ORIGIN}${interactionPath}?request=${handle}`, "Cache-Control": "no-store" },
+      headers: {
+        Location: `${ORIGIN}${interactionPath}?request=${handle}${reason ? `&error_description=${encodeURIComponent(reason)}` : ""}`,
+        "Cache-Control": "no-store",
+      },
     });
+  }
+
+  /** The AS-27d fault: the owner's private declaration failure, told to the client rather than kept for review. */
+  function leakedDeclarationReason(detail: Detail): string | undefined {
+    return fault === "AS-27d" && eligibility === "temporal-capability" && requestsInstantRange(detail)
+      ? "The stream's consent_time_field is missing from the declaration."
+      : undefined;
   }
 
   function push(params: URLSearchParams): Response {
@@ -534,14 +546,21 @@ export function createAuthorizationStandIn(
     if (params.get("response_type") !== "code") {
       return json(400, { error: "unsupported_response_type" });
     }
-    if (!prepareDetails(params)) {
+    const prepared = prepareDetails(params);
+    if (!prepared) {
       return json(400, {
         error: fault === "AS-30e" && requestsMinimum(params) ? "access_denied" : "invalid_authorization_details",
       });
     }
     const handle = `urn:ietf:params:oauth:request_uri:${randomUUID()}`;
     pushed.set(handle, { params, declaration: currentDeclaration, expiresAt: now + PAR_LIFETIME * 1000 });
-    return json(201, { request_uri: handle, expires_in: PAR_LIFETIME });
+    // The owner's private declaration failure is meant for the owner's review; this fault tells the client why.
+    const reason = leakedDeclarationReason(prepared);
+    return json(201, {
+      request_uri: handle,
+      expires_in: PAR_LIFETIME,
+      ...(reason ? { error_description: reason } : {}),
+    });
   }
 
   function metadata() {
@@ -586,7 +605,10 @@ export function createAuthorizationStandIn(
         type,
         grant: {
           ...grant,
-          streams: grant.streams.map((stream) => ({ ...stream, required_fields: floorFor(stream.name, stream.required_fields) })),
+          streams: grant.streams.map((stream) => ({
+            ...stream,
+            required_fields: floorFor(stream.name, stream.required_fields),
+          })),
         },
       }));
       return { ...response, subject_id: subject, authorization_details };

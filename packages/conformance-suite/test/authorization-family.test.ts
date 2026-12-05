@@ -3,7 +3,7 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { AuthorizationFault } from "../src/harness/families/authorization.ts";
+import type { AuthorizationFault, AuthorizationReview } from "../src/harness/families/authorization.ts";
 import { AUTHORIZATION_FAULTS, AUTHORIZATION_MEMORY_LIMIT } from "../src/harness/families/authorization.ts";
 import type { FamilyCase } from "../src/harness/runner.ts";
 import { assertionId, familyPlanItems, runFamilyAssertions, runFamilyCase } from "../src/harness/runner.ts";
@@ -13,7 +13,7 @@ import { buildAssessmentReport } from "../src/report/result.ts";
 import { AUTHORIZATION_CASES, AUTHORIZATION_EVIDENCE_GAPS } from "../src/tests/authorization-family.ts";
 
 const DECLARATION_CONTROL = /declaration admission control/iu;
-const OWNER_PRIVATE_FIXTURE = /owner-private declaration fixture/u;
+const OWNER_ELIGIBILITY_CONTROL = /owner eligibility control/iu;
 const REQUIRES_NO_FIELD = /requires no field/u;
 const subject = { id: "In-process Authorization Server", version: "0.1", limits: [AUTHORIZATION_MEMORY_LIMIT] };
 const plan = AUTHORIZATION_CASES.flatMap(familyPlanItems);
@@ -95,6 +95,8 @@ test("every authorization case passes clean and contributes to the scoped report
 // refusal of such a selection also sees the wrong decision. No other fault has such a second observer.
 const ALSO_OBSERVED_BY: Readonly<Record<string, readonly string[]>> = {
   "AS-30a": ["AS-30d/authorization-family-unmet-minimum-is-access-denied"],
+  // Answering the owner-dependent request with the public error is also a client-visible reason for the owner's private state.
+  "AS-27c": ["AS-27d/authorization-family-owner-declaration-failure-is-eligibility"],
 };
 
 for (const fault of AUTHORIZATION_FAULTS) {
@@ -293,6 +295,7 @@ const caseNamed = (caseId: string) => {
 };
 const TIME_DECLARATION = caseNamed("AS-27a/authorization-family-ineligible-consent-time-declaration-refused");
 const PUBLIC_ERROR = caseNamed("AS-27c/authorization-family-public-validation-error-only-for-public-invalidity");
+const OWNER_DECLARATION = caseNamed("AS-27d/authorization-family-owner-declaration-failure-is-eligibility");
 const TIME_TYPE = caseNamed("AS-27f/authorization-family-time-constraint-type-follows-field-format");
 const EMPTY_FLOOR = caseNamed("AS-51c/authorization-family-empty-required-floor-is-explicit");
 const FROZEN_FLOOR = caseNamed("AS-51d/authorization-family-frozen-floor-survives-declaration-revision");
@@ -301,6 +304,7 @@ test("each newly observed record is judged by one case that cites it and leaves 
   for (const [id, testCase] of [
     ["AS-27a", TIME_DECLARATION],
     ["AS-27c", PUBLIC_ERROR],
+    ["AS-27d", OWNER_DECLARATION],
     ["AS-27f", TIME_TYPE],
     ["AS-51c", EMPTY_FLOOR],
     ["AS-51d", FROZEN_FLOOR],
@@ -315,10 +319,81 @@ test("each newly observed record is judged by one case that cites it and leaves 
   }
 });
 
-test("AS-27d stays Not verified and its reason names the missing owner-private declaration fixture", () => {
+test("AS-27d is judged by its own case, and the typed-time-bounds case no longer leaves it unjudged", () => {
   const typed = caseNamed("AS-27b/authorization-family-typed-time-bounds");
-  assert.match(typed.unjudged?.["AS-27d"] ?? "", OWNER_PRIVATE_FIXTURE);
+  assert.equal(typed.unjudged?.["AS-27d"], undefined);
+  assert.equal(OWNER_DECLARATION.unjudged?.["AS-27d"], undefined);
+  assert.deepEqual(
+    AUTHORIZATION_CASES.filter((candidate) => cites(candidate, "AS-27d")).map(({ caseId }) => caseId),
+    [OWNER_DECLARATION.caseId]
+  );
   assert.equal(typed.unjudged?.["AS-27a"], undefined);
+});
+
+/** The stand-in, with the pushed-request reply and the owner review each editable once the owner state is private. */
+function withOwnerDeclaration(edit: {
+  readonly reply?: (response: Response) => Promise<Response>;
+  readonly review?: (review: AuthorizationReview) => AuthorizationReview;
+}) {
+  const stand = createAuthorizationStandIn();
+  const state: { owner: boolean } = { owner: false };
+  const { review } = stand;
+  assert.ok(review);
+  return {
+    ...stand,
+    request: async (request: Request) => {
+      const response = await stand.request(request);
+      return state.owner && edit.reply !== undefined ? edit.reply(response) : response;
+    },
+    review: async (location: string, choice?: Parameters<typeof review>[1]) => {
+      const reviewed = await review(location, choice);
+      return reviewed && state.owner && edit.review ? edit.review(reviewed) : reviewed;
+    },
+    controls: {
+      ...stand.controls,
+      setEligibility: async (value: Parameters<typeof stand.controls.setEligibility>[0]) => {
+        await stand.controls.setEligibility(value);
+        state.owner = value === "temporal-capability";
+      },
+    },
+  };
+}
+
+test("AS-27d passes the clean stand-in", async () => {
+  const authorization = withOwnerDeclaration({});
+  assert.equal((await runFamilyCase(OWNER_DECLARATION, { families: { authorization } })).outcome, "pass");
+});
+
+test("AS-27d fails a target that leaks the declaration-specific reason to the client before review", async () => {
+  const authorization = withOwnerDeclaration({
+    reply: async (response) => {
+      if (response.status !== 201 && response.status !== 302) {
+        return response;
+      }
+      const leak = "consent_time_field is missing from the declaration";
+      return response.status === 201
+        ? Response.json({ ...((await response.json()) as object), warning: leak }, { status: 201 })
+        : new Response(null, { status: 302, headers: { ...Object.fromEntries(response.headers), "x-reason": leak } });
+    },
+  });
+  assert.equal((await runFamilyCase(OWNER_DECLARATION, { families: { authorization } })).outcome, "fail");
+});
+
+test("AS-27d fails a target that drops the failure from the owner's review", async () => {
+  const authorization = withOwnerDeclaration({
+    review: ({ eligibilityExplanation: _dropped, ...kept }) => kept,
+  });
+  assert.equal((await runFamilyCase(OWNER_DECLARATION, { families: { authorization } })).outcome, "fail");
+});
+
+test("AS-27d is Not verified without the eligibility control, naming it", async () => {
+  const stand = createAuthorizationStandIn();
+  const { setEligibility: _removed, ...controls } = stand.controls;
+  const result = await runFamilyCase(OWNER_DECLARATION, {
+    families: { authorization: { ...stand, controls } as unknown as typeof stand },
+  });
+  assert.equal(result.outcome, "not-verified");
+  assert.match(JSON.stringify(result), OWNER_ELIGIBILITY_CONTROL);
 });
 
 function withDeclarations(admit: (document: unknown) => Promise<"accepted" | "rejected">) {

@@ -69,6 +69,8 @@ test("the PAR recommendation fails without PAR and passes with it", async () => 
 // Dropping the minimum leaves a below-minimum selection accepted, which the AS-30d case also observes.
 const ALSO_OBSERVED_BY: Readonly<Record<string, readonly string[]>> = {
   "AS-30a": ["AS-30d/authorization-family-unmet-minimum-is-access-denied"],
+  // Answering the owner-dependent request with the public error also tells the client the owner's private state.
+  "AS-27c": ["AS-27d/authorization-family-owner-declaration-failure-is-eligibility"],
 };
 
 for (const fault of AUTHORIZATION_FAULTS.filter((id) => id !== PAR_RECOMMENDATION)) {

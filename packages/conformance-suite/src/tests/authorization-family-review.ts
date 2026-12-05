@@ -4,6 +4,7 @@
 import { performance } from "node:perf_hooks";
 import { isDeepStrictEqual } from "node:util";
 import type { AuthorizationFamily, OwnerEligibility } from "../harness/families/authorization.ts";
+import type { Detail } from "../harness/client-selection.ts";
 import type { IdentityNames } from "../harness/selection-fixture.ts";
 import { SELECTION_FIXTURE as FIXTURE } from "../harness/selection-fixture.ts";
 import {
@@ -17,8 +18,11 @@ import {
   selection,
   text,
 } from "./authorization-family-support.ts";
-import { DATE_RANGE, RETENTION } from "./selection-request-shape.ts";
+import { DATE_RANGE, INSTANT_RANGE, RETENTION } from "./selection-request-shape.ts";
 
+const instantDetail = selection({
+  streams: [{ name: FIXTURE.dateTime, fields: [FIXTURE.instantField], time_range: INSTANT_RANGE }],
+});
 const variants = ["declaration-acceptance", "temporal-capability", "view-availability"] as const;
 const matchDetail = selection({
   streams: [{ name: FIXTURE.stream, view: "summary", time_range: DATE_RANGE, necessity: "required" }],
@@ -44,17 +48,45 @@ async function capture(response: Response, normalize?: "par" | "interaction") {
   return { headers, body, size, status: response.status };
 }
 
-async function comparison(family: AuthorizationFamily, eligibility: OwnerEligibility, entry: "direct" | "pushed") {
+/** What a comparison reports when the client's own exchange ended before any owner review began. */
+const unreviewed = (stagedMs: number, ended: Awaited<ReturnType<typeof capture>>) => ({
+  stagedMs,
+  completedMs: 0,
+  pre: {
+    prior: ended,
+    receipt: undefined as typeof ended | undefined,
+    consumed: undefined as typeof ended | undefined,
+  },
+  terminal: undefined,
+  denied: false,
+  ownerExplanation: undefined,
+});
+
+async function comparison(
+  family: AuthorizationFamily,
+  eligibility: OwnerEligibility,
+  entry: "direct" | "pushed",
+  detail: Detail = matchDetail,
+  /** A client-visible difference before review is the verdict; without a review to open there is nothing more to compare. */
+  stopBeforeReview = false
+) {
   const setEligibility = input(family.controls?.setEligibility, "Isolated owner eligibility control");
   const client = await oauth(family);
   await setEligibility(eligibility);
   const before = performance.now();
-  const receipt = entry === "pushed" ? await client.push([matchDetail]) : undefined;
+  const receipt = entry === "pushed" ? await client.push([detail]) : undefined;
+  if (stopBeforeReview && receipt && receipt.status !== 201) {
+    return unreviewed(performance.now() - before, await capture(receipt, "par"));
+  }
   const handle = receipt && input(text(record(await receipt.clone().json()).request_uri), "PAR correlation URI");
-  const pending = handle ? await client.follow(handle) : await client.direct([matchDetail]);
+  const pending = handle ? await client.follow(handle) : await client.direct([detail]);
   const stagedMs = performance.now() - before;
   const prior = await capture(pending.clone(), "interaction");
   const consumed = handle ? await capture(await client.follow(handle)) : undefined;
+  if (stopBeforeReview && callback(pending, family.client)) {
+    // The client was answered with an authorization response before the owner was ever asked.
+    return unreviewed(stagedMs, prior);
+  }
   const reviewed = await reviewFrom(family, pending);
   const start = performance.now();
   const finished = await reviewed.finish(eligibility === "eligible" ? "decline" : "approve", reviewed.revision);
@@ -282,6 +314,33 @@ export const AUTHORIZATION_REVIEW_CASES = [
         isDeepStrictEqual(decline.terminal, ineligible.terminal),
       `Status, headers, body, callback and transaction observations match. In-process staging ${decline.stagedMs.toFixed(2)}/${ineligible.stagedMs.toFixed(2)} ms and completion ${decline.completedMs.toFixed(2)}/${ineligible.completedMs.toFixed(2)} ms (decline/ineligible).`,
       "The client observed a difference between ineligibility and ordinary owner refusal."
+    );
+  }),
+
+  defineAuthorizationCase(["AS-27d"], "owner-declaration-failure-is-eligibility", async (family) => {
+    // A public-valid time range on a stream whose consent-time field only the owner's declaration lacks.
+    const entries = (await oauth(family)).pushedRequests ? (["direct", "pushed"] as const) : (["direct"] as const);
+    let matches = true;
+    for (const entry of entries) {
+      // biome-ignore lint/performance/noAwaitInLoops: Record the control before changing the same owner fixture.
+      const control = await comparison(family, "eligible", entry, instantDetail, true);
+      const owner = await comparison(family, "temporal-capability", entry, instantDetail, true);
+      matches &&=
+        control.denied &&
+        owner.denied &&
+        (entry === "direct" || owner.pre.receipt?.status === 201) &&
+        // Before review the client sees what it sees for an eligible owner, so no declaration-specific reason reached it.
+        isDeepStrictEqual(control.pre, owner.pre) &&
+        isDeepStrictEqual(control.terminal, owner.terminal) &&
+        // In review the failure stays visible to the owner, and only there.
+        !!owner.ownerExplanation &&
+        !JSON.stringify([owner.pre, owner.terminal]).includes(owner.ownerExplanation);
+    }
+    return observed(
+      "Matched public-valid time-range requests before and after the owner's declaration lacks the time capability",
+      matches,
+      "The client observed the same PAR, interaction and callback as for an eligible owner, and the owner's review stated the failure.",
+      "The client saw a reason that differs from an eligible owner's, or the owner's review did not state the failure."
     );
   }),
 
