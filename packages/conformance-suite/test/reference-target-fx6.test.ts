@@ -22,6 +22,33 @@ test("reference server preserves prior changed fields and rejects identity write
   );
 });
 
+test("sync keeps an in-projection change after a later out-of-projection write", async () => {
+  const isolated = new ReferenceServer(DEFAULT_FIXTURES);
+  await isolated.start();
+  try {
+    const url = `${isolated.baseUrl}/v1/streams/conversations/records`;
+    const headers = { Authorization: "Bearer owner-seeded" };
+    const initialResponse = await fetch(`${url}?changes_since=beginning&fields=id%2Ctitle`, { headers });
+    assert.equal(initialResponse.status, 200);
+    const initial = (await initialResponse.json()) as { next_changes_since: string };
+    assert.equal(isolated.writeField("conversations", "conv_1", "title", "changed title"), true);
+    assert.equal(isolated.writeField("conversations", "conv_1", "tags", ["out of projection"]), true);
+
+    const resumed = await fetch(
+      `${url}?changes_since=${encodeURIComponent(initial.next_changes_since)}&fields=id%2Ctitle`,
+      { headers }
+    );
+    assert.equal(resumed.status, 200);
+    const page = (await resumed.json()) as { data: { id: string; data: { title: string } }[] };
+    assert.ok(
+      page.data.some(({ id, data }) => id === "conv_1" && data.title === "changed title"),
+      JSON.stringify({ initial, page })
+    );
+  } finally {
+    await isolated.stop();
+  }
+});
+
 test("reference writes provisioned records and keeps duplicate-key tombstones per instance", () => {
   const isolated = new ReferenceServer(DEFAULT_FIXTURES);
   const multi = isolated.provisionMultiInstanceStream("fx6_multi");
