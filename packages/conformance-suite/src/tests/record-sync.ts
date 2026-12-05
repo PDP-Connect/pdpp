@@ -112,8 +112,12 @@ async function checkSparseChange(context: CaseContext, fixture: SparseProjection
 /** The sparse record row that keeps each unavailable frozen-required field absent and the stored null a null. */
 function keepsStoredStateOnly(row: Record<string, unknown>, fixture: SparseProjectionFixture): boolean {
   const data = object(row.data);
-  const absent = fixture.requiredFields.filter((field) => !Object.hasOwn(fixture.record.data, field));
-  return data?.[fixture.requestedField] === null && absent.every((field) => !Object.hasOwn(data, field));
+  const { record, requestedField, requiredFields } = fixture;
+  // The whole permitted projection: the requested field and each frozen-required field the record stores.
+  const permitted = Object.fromEntries(
+    Object.entries(record.data).filter(([name]) => name === requestedField || requiredFields.includes(name))
+  );
+  return data?.[requestedField] === null && isDeepStrictEqual(data, permitted);
 }
 
 async function checkSparseSyncAbsence(context: CaseContext, fixture: SparseProjectionFixture) {
