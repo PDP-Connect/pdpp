@@ -27,6 +27,7 @@ import { request } from "../harness/http.ts";
 import type { ConformanceCase } from "../harness/runner.ts";
 import { advisory, arrange, fail, pass } from "../harness/runner.ts";
 import { unverified } from "./held-data.ts";
+import { reachedReview } from "./selection-validation.ts";
 import { isRegisteredProcessingPermission } from "./processing-profiles.ts";
 
 /** Trailing slash on an issuer path, stripped before the well-known suffix. */
@@ -593,17 +594,29 @@ export const AUTHORIZATION_SERVER_CASES: readonly ConformanceCase[] = [
         purposeDescription: "Fit a document classifier for the requester's private catalog.",
       };
       const control = await arrange("ordinary selection (positive control)", () => submitSelection(ordinary));
-      if (!control || control.status < 200 || control.status >= 400) {
-        return unverified(
-          "The ordinary selection did not reach review, so a training-permission refusal would be inconclusive."
-        );
-      }
       const denied = await submitSelection({
         ...ordinary,
         processingPermissions: [AI_TRAINING_PERMISSION],
       });
       if (!denied) {
         return unverified("The adapter did not observe a response to the training-permission detail.");
+      }
+      // A decoded acceptance of the reserved permission is a violation whether or not the control reached review.
+      if (reachedReview(denied)) {
+        return fail(
+          "The reserved training permission was accepted; it must be refused as invalid_authorization_details.",
+          [
+            {
+              request: { method: "POST", url: "selection: AI training processing permission", headers: {} },
+              response: { status: denied.status, headers: {}, body: JSON.stringify({ accepted: true }) },
+            },
+          ]
+        );
+      }
+      if (!(control && reachedReview(control))) {
+        return unverified(
+          "The ordinary selection did not reach review (no decoded pushed-request success), so a training-permission refusal would be inconclusive."
+        );
       }
       const evidence = [
         {

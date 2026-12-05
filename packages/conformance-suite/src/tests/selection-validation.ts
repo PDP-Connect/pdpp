@@ -32,7 +32,8 @@ function outcomeEvidence(label: string, outcome: SelectionOutcome): Evidence {
 
 /**
  * True only when the outcome is a decoded pushed-authorization-request success
- * (RFC 9126: HTTP 201 and a JSON body carrying a non-empty `request_uri`). A bare
+ * (RFC 9126: HTTP 201 and a JSON body carrying a non-empty `request_uri`; the
+ * in-process reference target names its review handle `session_id`). A bare
  * 2xx, an empty body or a redirect is not evidence the ordinary selection reached
  * review, so it cannot serve as a positive control.
  */
@@ -48,8 +49,8 @@ export function reachedReview(outcome: SelectionOutcome): boolean {
       return false;
     }
   }
-  const uri = typeof body === "object" && body !== null ? (body as { request_uri?: unknown }).request_uri : undefined;
-  return typeof uri === "string" && uri.length > 0;
+  const handle = typeof body === "object" && body !== null ? (body as Record<string, unknown>) : {};
+  return [handle.request_uri, handle.session_id].some((value) => typeof value === "string" && value.length > 0);
 }
 
 /**

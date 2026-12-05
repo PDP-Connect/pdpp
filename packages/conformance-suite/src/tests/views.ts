@@ -35,6 +35,7 @@ import { requestCore } from "../harness/http.ts";
 import type { ConformanceCase } from "../harness/runner.ts";
 import { fail, pass, unverified } from "../harness/runner.ts";
 import type { Evidence } from "../report/result.ts";
+import { reachedReview } from "./selection-validation.ts";
 
 const NO_VIEW_HOOK =
   "The adapter has no declaredViews hook, so the views this AS defines are unknown and no view case can be constructed. Closing this needs a target that declares at least one view.";
@@ -350,11 +351,6 @@ export const VIEW_CASES: readonly ConformanceCase[] = [
       if (!control) {
         return unverified(NO_SELECTION_HOOK);
       }
-      if (control.status >= 400) {
-        return unverified(
-          `The positive control was refused (${control.status}): this target rejects even a view-only selection, so a refusal of view+fields cannot be attributed to the mutual-exclusion rule.`
-        );
-      }
 
       // Both halves are individually valid — a real view, real declared fields
       // — so only a server checking the COMBINATION refuses this.
@@ -368,10 +364,16 @@ export const VIEW_CASES: readonly ConformanceCase[] = [
         outcomeEvidence("selection: view only (control)", control),
         outcomeEvidence("selection: view AND fields", outcome),
       ];
+      // An accepted forbidden combination is a violation whether or not the control could be decoded.
       if (outcome.status < 400) {
         return fail(
           `A selection naming both view '${declared.view}' and an explicit \`fields\` list on stream '${declared.stream}' was accepted (${outcome.status}). Core Section 6: \`view\` is mutually exclusive with \`fields\`; both MUST NOT be present simultaneously. A server that accepts both has to silently pick one, and the owner's review screen then shows a field set the client did not unambiguously request.`,
           evidence
+        );
+      }
+      if (!reachedReview(control)) {
+        return unverified(
+          `The positive control was not a decoded pushed-request success (${control.status}): this target gave no evidence that a view-only selection reaches review, so a refusal of view+fields cannot be attributed to the mutual-exclusion rule.`
         );
       }
       if (outcome.status >= 500 || outcome.errorCode !== SELECTION_ERROR) {
