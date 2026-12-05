@@ -192,6 +192,30 @@ const row = (
 const traceOf = (rows: readonly ReturnType<typeof row>[], controls: readonly CredentialControl[] = [control()]) =>
   baseTrace({ controls, decisions: rows.map((r) => r.decision), egress: rows.map((r) => r.sent) });
 
+it("pairs lifecycle captures only within the declared client-to-AS clock allowance", () => {
+  const grantFacet = "client-public-names-the-grant-once";
+  const request = row("ordered", T, 200, { form: form() });
+  const at = (sentAt: number) => ({ ...request, sent: { ...request.sent, sentAt } });
+  const early = traceOf([at(T - 1)]);
+  assert.equal(stateOf(early, "client-request-shape", grantFacet), "verified");
+  const late = traceOf([at(T + 10)]);
+  assert.equal(stateOf(late, "client-request-shape", grantFacet), "unobserved");
+  assert.equal(stateOf({ ...late, egressClockSkewMs: 10 }, "client-request-shape", grantFacet), "verified");
+  assert.equal(stateOf({ ...late, egressClockSkewMs: 9 }, "client-request-shape", grantFacet), "unobserved");
+  const invalid = evaluateWire({ ...late, egressClockSkewMs: -1 }, EXPECTED, "client-request-shape");
+  assert.ok(invalid.problems.join(" ").includes("clock allowance"));
+  assert.deepEqual(invalid.findings, []);
+  assert.equal(stateOf(traceOf([at(Number.NaN)]), "client-request-shape", grantFacet), "unobserved");
+
+  const independentlyInvalid = row("separate", T, 200, { form: form({ grantIdCount: 2 }) });
+  const combined = traceOf([at(T + 10), independentlyInvalid]);
+  assert.equal(stateOf(combined, "client-request-shape", grantFacet), "violated");
+
+  // A late client record only stops the client-side pairing; the AS decision still counts.
+  assert.equal(stateOf(early, "invalid-request", "as-accepts-valid:form"), "verified");
+  assert.equal(stateOf(late, "invalid-request", "as-accepts-valid:form"), "verified");
+});
+
 it("form positive control: a formless accepted request is not a valid-form control", () => {
   const formless = traceOf([row("ok", T, 200, {})]);
   assert.equal(stateOf(formless, "invalid-request", "as-accepts-valid:form"), "unobserved");
