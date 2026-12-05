@@ -97,7 +97,13 @@ async function wireTarget(defect?: Defect) {
         return;
       case "/introspect":
         if (defect === "introspection-caller-401") {
-          json(401, { error: "invalid_client" });
+          // RFC 7662 section 2.3: a 401 here rejects the caller's own credential, even with a Bearer invalid_token
+          // challenge; only a decoded {active:false} judges the token being introspected.
+          response.writeHead(401, {
+            "content-type": "application/json",
+            "www-authenticate": 'Bearer error="invalid_token"',
+          });
+          response.end(JSON.stringify({ error: "invalid_token" }));
           return;
         }
         if (defect === "introspection-404-generic-error") {

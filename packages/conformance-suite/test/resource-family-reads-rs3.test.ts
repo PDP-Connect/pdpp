@@ -141,10 +141,19 @@ test("RS-23e fails when the seeded record is served with another blob from its i
   const alternateBytes = Buffer.from("different bytes from the seeded blob");
   await behind(
     {
-      answer: (exchange) =>
-        exchange.url.pathname.endsWith(`/blobs/${alternateId}`)
+      // The alternate blob honours the instance selector, so only the blob identity can make this case fail.
+      answer: (exchange) => {
+        if (!exchange.url.pathname.endsWith(`/blobs/${alternateId}`)) {
+          return;
+        }
+        return exchange.url.searchParams.has("instance_id")
           ? { status: 200, headers: { "content-type": "text/plain" }, body: alternateBytes.toString() }
-          : undefined,
+          : {
+              status: 400,
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify({ error: { code: "invalid_request", message: "instance_id is required" } }),
+            };
+      },
       edit: (exchange, answer) => {
         if (!(exchange.url.pathname.includes("/records/") && answer.body.includes("fetch_url"))) {
           return answer;
