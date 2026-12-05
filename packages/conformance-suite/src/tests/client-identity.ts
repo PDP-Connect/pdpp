@@ -157,6 +157,12 @@ export const CLIENT_IDENTITY_CASES: readonly ConformanceCase[] = [
             evidence
           );
         }
+        if (outcome.documentFetched === false) {
+          return unverified(
+            "The AS accepted the identity but reports it never fetched the document the suite served, so the acceptance is not shown to come from resolving that document.",
+            evidence
+          );
+        }
         return pass(evidence);
       } finally {
         await hosted.close();
@@ -198,6 +204,11 @@ export const CLIENT_IDENTITY_CASES: readonly ConformanceCase[] = [
         if (!control) {
           return unverified(NO_HOOK);
         }
+        if (control.accepted && control.documentFetched === false) {
+          return unverified(
+            "The positive control was accepted without the AS fetching the document, so a refusal of a malformed one is not shown to come from document validation."
+          );
+        }
         if (!control.accepted) {
           return unverified(
             `The positive control was refused (${control.status ?? "no status"}, ${control.errorCode ?? "no error code"}): this target does not accept a valid URL-hosted identity from this host at all, so a refusal of a malformed one proves nothing about document validation.`
@@ -235,6 +246,30 @@ export const CLIENT_IDENTITY_CASES: readonly ConformanceCase[] = [
         if (outcome.documentFetched === false) {
           return fail(
             "The document was refused without being fetched. A server that refuses URL-hosted identities without retrieving them is not validating documents at all — it is declining the mechanism, which is the refusal clause 6.1-2 forbids when the only thing wrong is the absence of preregistration.",
+            evidence
+          );
+        }
+        if (outcome.documentFetched !== true) {
+          return unverified(
+            "The refusal carries no evidence that the AS fetched the document, so it is not shown to come from validating the document's identity binding.",
+            evidence
+          );
+        }
+        if (outcome.policyDenied) {
+          return unverified(
+            "The AS denied the malformed document under local policy, which is not a refusal of the document's identity binding.",
+            evidence
+          );
+        }
+        if (outcome.status !== undefined && outcome.status >= 500) {
+          return fail(
+            `The AS answered a document asserting a different client_id with a server error (${outcome.status}), not a refusal of the document. A server that errors on a malformed identity document is not validating the identity binding.`,
+            evidence
+          );
+        }
+        if (outcome.status === undefined || outcome.status < 400) {
+          return unverified(
+            `The non-acceptance carries no 4xx refusal status (${outcome.status ?? "no status"}), so it is not shown to be a validation refusal.`,
             evidence
           );
         }
