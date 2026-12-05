@@ -151,6 +151,15 @@ if [ -n "${PDPP_VANA_STATE_DIR:-}" ]; then
 else
   STATE_DIR="${XDG_RUNTIME_DIR:-${HOME:?HOME or XDG_RUNTIME_DIR must be set}/.cache}/pdpp-vana-target-$PORT"
 fi
+# Absolute from here on. The server is started from inside the tree under the
+# state directory, so a relative path would name one place to the launcher and
+# another to the server. -s keeps symlinks unresolved: a symlinked state dir is
+# refused below, not silently followed.
+STATE_DIR="$(realpath -m -s -- "$STATE_DIR")"
+if [ -n "${PDPP_VANA_PS:-}" ]; then
+  PDPP_VANA_PS="$(realpath -m -s -- "$PDPP_VANA_PS")"
+  export PDPP_VANA_PS
+fi
 # Claim a state directory this script is about to write into, so `stop` may
 # remove it. A directory is ours only if it did not exist or was empty: a
 # caller-supplied directory that already holds other files is never deleted.

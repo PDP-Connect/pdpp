@@ -143,3 +143,24 @@ test("the reported version names the merged ref, its commit and that the tree is
     rmSync(ps, { force: true, recursive: true });
   }
 });
+
+test("a relative state directory and checkout path are made absolute once, at startup", () => {
+  const parent = scratch("vsh-rel-");
+  try {
+    mkdirSync(path.join(parent, "ps"));
+    const r = sourced(
+      `printf '%s\\n' "$STATE_DIR" "$PDPP_VANA_PS" "$RUN_DIR"\ncd /\nprintf '%s\\n' "$STATE_DIR"`,
+      { PDPP_VANA_STATE_DIR: "rel/../rel/state", PDPP_VANA_PS: "ps" },
+      parent,
+    );
+    assert.equal(r.status, 0, r.stderr);
+    assert.deepEqual(r.stdout.split("\n").slice(0, 4), [
+      path.join(parent, "rel/state"),
+      path.join(parent, "ps"),
+      path.join(parent, "rel/state/tree"),
+      path.join(parent, "rel/state"),
+    ]);
+  } finally {
+    rmSync(parent, { force: true, recursive: true });
+  }
+});
