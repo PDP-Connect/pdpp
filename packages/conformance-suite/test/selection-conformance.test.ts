@@ -1216,9 +1216,15 @@ it("a local-policy refusal that carries a grant or token is a failure, not an un
 });
 
 it("selection outcomes count only decoded review and refusal decisions", async () => {
-  const { accepted, denied: deniedSelection } = await import("../src/tests/selection-request-shape.ts");
+  const {
+    accepted,
+    acceptedOutcome,
+    denied: deniedSelection,
+  } = await import("../src/tests/selection-request-shape.ts");
   assert.equal(accepted({ status: 302 }), false);
   assert.equal(accepted({ status: 201, body: { request_uri: "urn:request:1" } }), true);
+  assert.equal(acceptedOutcome({ status: 302 }), false);
+  assert.equal(acceptedOutcome({ status: 200, body: { access_token: "synthetic-token" } }), true);
   assert.equal(
     deniedSelection({ status: 429, errorCode: "invalid_authorization_details" }, "invalid_authorization_details"),
     false

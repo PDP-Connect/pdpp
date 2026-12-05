@@ -71,7 +71,7 @@ export function accepted(outcome: SelectionOutcome): boolean {
 
 /** Acceptance for later OAuth/owner decisions, whose result shape is not an RFC 9126 PAR response. */
 export function acceptedOutcome(outcome: SelectionOutcome): boolean {
-  return outcome.status >= 200 && outcome.status < 400 && outcome.errorCode === undefined;
+  return outcome.status >= 200 && outcome.status < 300 && outcome.errorCode === undefined;
 }
 
 export function denied(outcome: SelectionOutcome, code: string): boolean {
