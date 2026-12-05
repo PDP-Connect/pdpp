@@ -650,6 +650,14 @@ export const SELECTION_VALIDATION_CASES: readonly ConformanceCase[] = [
           `The positive control was not accepted (${control.status}, "${control.errorCode ?? "no error code"}"): this target does not accept time_range even on '${capable.name}', which declares consent_time_field '${capable.consentTimeField}'. A refusal on the incapable stream therefore proves nothing about this clause.`
         );
       }
+      // The same stream must accept an ordinary selection, or the refusal below may have nothing to do with time_range.
+      const ordinary = await adapter.submitSelection?.({ streams: [{ name: incapable.name, fields: ["*"] }] });
+      if (!(ordinary && isAccepted(ordinary))) {
+        return unverified(
+          `Ordinary selection on '${incapable.name}' was not accepted (${ordinary?.status ?? "no outcome"}), so a refusal of time_range on it cannot be attributed to the missing consent_time_field.`
+        );
+      }
+
       const outcome = await adapter.submitSelection?.({
         streams: [{ name: incapable.name, fields: ["*"] }],
         timeRange: { since: "2026-01-01T00:00:00Z" },
@@ -659,6 +667,7 @@ export const SELECTION_VALIDATION_CASES: readonly ConformanceCase[] = [
       }
       const evidence = [
         outcomeEvidence(`selection: time_range on ${capable.name} (control, capable)`, control),
+        outcomeEvidence(`selection: ordinary selection on ${incapable.name} (control)`, ordinary),
         outcomeEvidence(`selection: time_range on ${incapable.name} (no consent_time_field)`, outcome),
       ];
       if (outcome.status < 400) {

@@ -19,6 +19,7 @@ const REDIRECT_WITH_ERROR: SelectionOutcome = { status: 302, errorCode: "invalid
 
 const base = { fields: ["id", "title"], primaryKey: ["id"], recordCount: 1, semantics: "append_only" } as const;
 const plain: SeededStream = { ...base, name: "plain" };
+const required: SeededStream = { ...base, name: "required", expectedOwnerMetadata: { schemaRequired: ["id"] } };
 const capable: SeededStream = {
   ...base,
   name: "capable",
@@ -95,8 +96,6 @@ it("a cursor-only ordinary control that redirects is not accepted", async () => 
   assert.equal(result.outcome, "not-verified", result.detail ?? "");
 });
 
-const required: SeededStream = { ...base, name: "required", expectedOwnerMetadata: { schemaRequired: ["id"] } };
-
 // A server that refuses a selection only because it omits the stream's required field, and accepts the
 // bogus or dotted field when that required field is present.
 function acceptsBogusFieldsButNeedsRequired(request: SelectionRequest): SelectionOutcome {
@@ -115,3 +114,17 @@ for (const caseId of ["AS-2/nonexistent-field-refused", "AS-2/dotted-nested-fiel
     assert.ok(requests.at(-1)?.streams?.[0]?.fields?.includes("id"));
   });
 }
+
+it("time_range refusal on the incapable stream is not attributed when its ordinary selection is also refused", async () => {
+  const { adapter } = scripted((request) => (request.streams?.[0]?.name === "incapable" ? INVALID : ACCEPTED));
+  const result = await run("AS-2/time-range-without-consent-time-field-refused", [capable, incapable], adapter);
+  assert.equal(result.outcome, "not-verified", result.detail ?? "");
+});
+
+it("time_range refusal passes when the incapable stream accepts an ordinary selection", async () => {
+  const { adapter } = scripted((request) =>
+    request.timeRange && request.streams?.[0]?.name === "incapable" ? INVALID : ACCEPTED
+  );
+  const result = await run("AS-2/time-range-without-consent-time-field-refused", [capable, incapable], adapter);
+  assert.equal(result.outcome, "pass", result.detail ?? "");
+});
