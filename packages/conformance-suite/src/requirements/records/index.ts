@@ -1,7 +1,8 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-// Every duty in locked Core, one record per duty sentence, in Core order.
+// Every duty in locked Core, one record per duty atom, in Core order. `text` uses plain-text
+// quote normalization: source Markdown emphasis delimiters (`**`) are omitted without changing words.
 
 import type { RequirementRecord } from "../catalog.ts";
 import { SEC3TO4_RECORDS } from "./sec3to4.ts";
@@ -31,13 +32,19 @@ export function requirementRecord(id: string): RequirementRecord {
   return record;
 }
 
-/** The inventory's records for a case's citation list, in the order given. Throws on an unknown or repeated id. */
+const LEGACY_RECORD_GROUPS: ReadonlyMap<string, readonly string[]> = new Map([["4.3-6", ["4.3-6a", "4.3-6b"]]]);
+
+/** The inventory's records for a case's citation list, expanding legacy family slugs. */
 export function requirementRecords(
   ids: readonly [string, ...string[]]
 ): readonly [RequirementRecord, ...RequirementRecord[]] {
-  if (new Set(ids).size !== ids.length) {
-    throw new Error(`A case cites a record twice: ${ids.join(", ")}.`);
+  const expandedIds = ids.flatMap((id) => LEGACY_RECORD_GROUPS.get(id) ?? [id]);
+  if (new Set(expandedIds).size !== expandedIds.length) {
+    throw new Error(`A case cites a record twice: ${expandedIds.join(", ")}.`);
   }
-  const [first, ...rest] = ids;
+  const [first, ...rest] = expandedIds;
+  if (!first) {
+    throw new Error("A case must cite at least one Core record.");
+  }
   return [requirementRecord(first), ...rest.map(requirementRecord)];
 }

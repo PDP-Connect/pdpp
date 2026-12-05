@@ -2089,7 +2089,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
       kind: "core-condition",
       coreLine: 1650,
       condition:
-        "An erasure instruction covers data that a processing-permission grant of the same client also covers.",
+        "An erasure instruction has reached its effective time and covers data that a processing-permission grant of the same client also covers.",
     },
   },
   {

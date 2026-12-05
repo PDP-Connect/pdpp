@@ -1,7 +1,7 @@
 import type { RequirementRecord } from "../catalog.ts";
 
-// Core lines 147–604 (Sections 3 and 4). `text` is the verbatim Core sentence or list item;
-// a sentence with several duties gives one record per duty (suffixes a, b, c).
+// Core lines 147–604 (Sections 3 and 4). `text` preserves Core words, with Markdown emphasis
+// delimiters omitted; a sentence with several duties gives one record per duty atom (suffixes a, b, c).
 export const SEC3TO4_RECORDS: readonly RequirementRecord[] = [
   {
     coreLine: 227,
@@ -85,13 +85,13 @@ export const SEC3TO4_RECORDS: readonly RequirementRecord[] = [
     evidenceMethod: "isolated-control",
     id: "4.2-2a",
     level: "must",
-    role: "resource-server",
+    role: "collection-runtime",
     text: "Differing `data` is a conflict: a profile-defined ingest or write interface that receives one MUST report the conflict to the producer and SHOULD make it visible to the owner.",
     trigger: {
       kind: "core-condition",
       coreLine: 274,
       condition:
-        "A valid duplicate append_only upsert carries differing data and a profile-defined ingest or write interface receives it",
+        "A valid duplicate append_only upsert carries differing data and the profile-defined ingest or write interface receives it",
     },
   },
   {
@@ -99,13 +99,13 @@ export const SEC3TO4_RECORDS: readonly RequirementRecord[] = [
     evidenceMethod: "isolated-control",
     id: "4.2-2b",
     level: "should",
-    role: "resource-server",
+    role: "collection-runtime",
     text: "Differing `data` is a conflict: a profile-defined ingest or write interface that receives one MUST report the conflict to the producer and SHOULD make it visible to the owner.",
     trigger: {
       kind: "core-condition",
       coreLine: 274,
       condition:
-        "A valid duplicate append_only upsert carries differing data and a profile-defined ingest or write interface receives it",
+        "A valid duplicate append_only upsert carries differing data and the profile-defined ingest or write interface receives it",
     },
   },
   {
@@ -144,7 +144,8 @@ export const SEC3TO4_RECORDS: readonly RequirementRecord[] = [
     trigger: {
       kind: "core-condition",
       coreLine: 282,
-      condition: "For a client-token read",
+      condition:
+        "A client-token read returns a record's data and the frozen required_fields list contains the field, whose stored record version has a value",
     },
   },
   {
