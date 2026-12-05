@@ -48,6 +48,7 @@ test("the published subject carries adapter-authored limits as digests unless th
 });
 
 const UNCOMMITTED = /uncommitted|dirty/iu;
+const SHAREABLE_REPORT = /shareable report/u;
 
 test("a report from a tree with uncommitted suite changes cannot be published as the locked build", () => {
   const dirty = buildReport({ suite: { ...SUITE, revision: "a".repeat(40), dirty: true }, target, run, cases: [] });
@@ -64,6 +65,6 @@ test("the publisher check refuses a shareable report that names a dirty or unkno
     inspectReportClassification(Buffer.from(JSON.stringify({ ...clean, suite: { ...clean.suite, ...suite } })));
   assert.doesNotThrow(() => inspect({}));
   for (const suite of [{ dirty: true }, { dirty: null }, { revision: null }, { dirty: undefined }]) {
-    assert.throws(() => inspect(suite), /shareable report/u, JSON.stringify(suite));
+    assert.throws(() => inspect(suite), SHAREABLE_REPORT, JSON.stringify(suite));
   }
 });
