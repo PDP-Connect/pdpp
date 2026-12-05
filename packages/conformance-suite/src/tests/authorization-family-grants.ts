@@ -621,13 +621,18 @@ export const AUTHORIZATION_GRANT_CASES = [
       grantRow(issued.grant),
       grantRow(rs),
     ];
-    input(
-      surfaces.every((row) => row !== undefined),
-      "Review, grant and introspection rows for the empty-floor stream"
-    );
+    // A row that states a wrong floor fails the record whatever else is missing; only a clean set is gated.
+    const present = surfaces.filter((row) => row !== undefined);
+    const matches = present.every(explicitlyEmpty);
+    if (matches) {
+      input(
+        present.length === surfaces.length,
+        "Review, grant and introspection rows for the empty-floor stream"
+      );
+    }
     return observed(
       "Reviewed, retained, client-visible and RS-visible required fields of a stream that requires none",
-      surfaces.every(explicitlyEmpty),
+      matches,
       "Every surface carries required_fields as an explicit empty array.",
       "A review, grant or introspection result left out required_fields or gave a different set for a stream that requires no field."
     );

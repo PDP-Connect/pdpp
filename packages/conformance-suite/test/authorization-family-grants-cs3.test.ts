@@ -3,7 +3,11 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { AuthorizationFamily, AuthorizationFault } from "../src/harness/families/authorization.ts";
+import type {
+  AuthorizationFamily,
+  AuthorizationFault,
+  AuthorizationReview,
+} from "../src/harness/families/authorization.ts";
 import { runFamilyAssertions } from "../src/harness/runner.ts";
 import { createAuthorizationStandIn } from "../src/harness/standins/authorization.ts";
 import { AUTHORIZATION_CASES } from "../src/tests/authorization-family.ts";
@@ -19,6 +23,19 @@ function standIn(fault?: AuthorizationFault) {
 /** A target whose HTTP responses pass through `rewrite`; everything else is the stand-in's. */
 function rewriting(rewrite: Rewrite, base: AuthorizationFamily = standIn()): AuthorizationFamily {
   return { ...base, request: async (request) => rewrite(request, await base.request(request)) };
+}
+
+/** A target whose owner review observation passes through `change`. */
+function reviewing(change: (review: AuthorizationReview) => AuthorizationReview, base: AuthorizationFamily = standIn()) {
+  const { review } = base;
+  assert.ok(review);
+  return {
+    ...base,
+    review: async (location: string, choice?: Parameters<NonNullable<AuthorizationFamily["review"]>>[1]) => {
+      const observed = await review(location, choice);
+      return observed && change(observed);
+    },
+  };
 }
 
 const isToken = (request: Request) => request.method === "POST" && new URL(request.url).pathname === "/token";
@@ -58,3 +75,16 @@ for (const [status, dropToken, id] of [
     assert.equal(await outcome(id, family), "not-verified");
   });
 }
+
+// P1-2 (AS-51c): a surface that already states a wrong floor fails the record, even when another surface is absent.
+test("AS-51c: one surface omitting required_fields fails even when another surface's row is absent", async () => {
+  const family = reviewing((review) => ({
+    ...review,
+    shown: review.shown && {
+      ...review.shown,
+      streams: review.shown.streams.map(({ required_fields: _floor, ...rest }) => rest as never),
+    },
+    artifact: review.artifact && { ...review.artifact, streams: [] },
+  }));
+  assert.equal(await outcome("AS-51c", family), "fail");
+});
