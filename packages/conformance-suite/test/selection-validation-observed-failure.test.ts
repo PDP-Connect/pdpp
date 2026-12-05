@@ -94,3 +94,24 @@ it("a cursor-only ordinary control that redirects is not accepted", async () => 
   );
   assert.equal(result.outcome, "not-verified", result.detail ?? "");
 });
+
+const required: SeededStream = { ...base, name: "required", expectedOwnerMetadata: { schemaRequired: ["id"] } };
+
+// A server that refuses a selection only because it omits the stream's required field, and accepts the
+// bogus or dotted field when that required field is present.
+function acceptsBogusFieldsButNeedsRequired(request: SelectionRequest): SelectionOutcome {
+  const fields = request.streams?.[0]?.fields ?? [];
+  if (fields.includes("*") || fields.includes("id")) {
+    return ACCEPTED;
+  }
+  return INVALID;
+}
+
+for (const caseId of ["AS-2/nonexistent-field-refused", "AS-2/dotted-nested-field-refused"]) {
+  it(`${caseId} names the required field so only the bogus field can be the reason for refusal`, async () => {
+    const { adapter, requests } = scripted(acceptsBogusFieldsButNeedsRequired);
+    const result = await run(caseId, [required], adapter);
+    assert.equal(result.outcome, "fail", result.detail ?? "");
+    assert.ok(requests.at(-1)?.streams?.[0]?.fields?.includes("id"));
+  });
+}

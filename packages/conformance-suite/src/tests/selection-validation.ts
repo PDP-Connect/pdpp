@@ -4,7 +4,7 @@
 // Public selection validation. Tests of declaration-dependent capabilities
 // require an adapter fixture published independently of owner state.
 
-import type { SelectionOutcome, TargetAdapter } from "../harness/adapter.ts";
+import type { SeededStream, SelectionOutcome, TargetAdapter } from "../harness/adapter.ts";
 import type { ConformanceCase } from "../harness/runner.ts";
 import { fail, pass, unverified } from "../harness/runner.ts";
 import type { Evidence } from "../report/result.ts";
@@ -65,6 +65,12 @@ async function positiveControl(
   }
   return { ok: true };
 }
+
+/**
+ * Schema-required fields must be in every field selection, so that a refusal of a bogus or dotted field
+ * cannot be a refusal for the missing required field.
+ */
+const requiredFields = (stream: SeededStream): readonly string[] => stream.expectedOwnerMetadata?.schemaRequired ?? [];
 
 export const SELECTION_VALIDATION_CASES: readonly ConformanceCase[] = [
   {
@@ -423,7 +429,7 @@ export const SELECTION_VALIDATION_CASES: readonly ConformanceCase[] = [
       }
 
       const outcome = await adapter.submitSelection?.({
-        streams: [{ name: seeded.name, fields: ["pdpp_conformance_nonexistent_field"] }],
+        streams: [{ name: seeded.name, fields: [...requiredFields(seeded), "pdpp_conformance_nonexistent_field"] }],
       });
       if (!outcome) {
         return unverified(NO_HOOK);
@@ -464,7 +470,7 @@ export const SELECTION_VALIDATION_CASES: readonly ConformanceCase[] = [
       }
 
       const outcome = await adapter.submitSelection?.({
-        streams: [{ name: seeded.name, fields: [`${field}.nested`] }],
+        streams: [{ name: seeded.name, fields: [...requiredFields(seeded), `${field}.nested`] }],
       });
       if (!outcome) {
         return unverified(NO_HOOK);
