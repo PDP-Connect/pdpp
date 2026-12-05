@@ -650,6 +650,15 @@ export const AUTHORIZATION_GRANT_CASES = [
     const introspectedBefore = floorOf(grantFrom(record(await introspect(token))));
     const next = await publish();
     const introspected = floorOf(grantFrom(record(await introspect(token))));
+    if (!(isDeepStrictEqual(before, [FIXTURE.floor]) && isDeepStrictEqual(introspected, introspectedBefore))) {
+      // The introspection already shows the floor moved; a later failed refresh cannot make that unobserved.
+      return observed(
+        "One grant's required fields before and after a declaration revision, by introspection",
+        false,
+        "",
+        "A later declaration revision changed the required fields frozen into an existing grant."
+      );
+    }
     const refreshed = await issued.client.refresh(refresh);
     input(refreshed.status === 200, "Successful refresh token exchange");
     const afterRefresh = floorOf(grantFrom(record(await refreshed.json())));
@@ -657,9 +666,7 @@ export const AUTHORIZATION_GRANT_CASES = [
     const later = floorOf((await issue(family, detail)).grant);
     return observed(
       "One grant's required fields before and after a declaration revision, by introspection and refresh",
-      isDeepStrictEqual(before, [FIXTURE.floor]) &&
-        isDeepStrictEqual(introspected, introspectedBefore) &&
-        isDeepStrictEqual(afterRefresh, before) &&
+      isDeepStrictEqual(afterRefresh, before) &&
         Array.isArray(later) &&
         later.includes(next.addedField),
       "The grant's frozen floor stayed unchanged while a new grant froze the revised floor.",

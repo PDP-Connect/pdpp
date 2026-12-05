@@ -88,3 +88,31 @@ test("AS-51c: one surface omitting required_fields fails even when another surfa
   }));
   assert.equal(await outcome("AS-51c", family), "fail");
 });
+
+// P1-2 (AS-51d): a floor the introspection already shows widened fails, whether or not the refresh then succeeds.
+test("AS-51d: an introspected floor widened by a declaration revision fails even when the refresh fails", async () => {
+  const base = standIn();
+  const { introspect } = base;
+  assert.ok(introspect);
+  let reads = 0;
+  const family: AuthorizationFamily = {
+    ...base,
+    introspect: async (token) => {
+      const result = (await introspect(token)) as { authorization_details?: { grant?: { streams?: object[] } }[] };
+      reads += 1;
+      if (reads > 1) {
+        for (const row of result.authorization_details?.[0]?.grant?.streams ?? []) {
+          (row as { required_fields: string[] }).required_fields = ["id", "widened"];
+        }
+      }
+      return result;
+    },
+    request: async (request) => {
+      const form = isToken(request) ? await request.clone().formData() : undefined;
+      const response = await base.request(request);
+      const grantType = form?.get("grant_type");
+      return grantType === "refresh_token" ? new Response(await response.text(), { status: 500 }) : response;
+    },
+  };
+  assert.equal(await outcome("AS-51d", family), "fail");
+});
