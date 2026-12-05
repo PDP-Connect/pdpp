@@ -10,6 +10,8 @@ import { test } from "node:test";
 const WHITESPACE = /\s+/u;
 const REFUSED = /different build|does not match/u;
 const ALREADY = /already running/u;
+const LIVE_SERVER = /live server|stop/u;
+const NOT_OWNED = /does not own|not empty/u;
 const TRAILING_SEMICOLON = /;$/u;
 const PORT_8421 = /^const PORT = 8421;$/mu;
 const PORT_ENV_NAME = /PDPP_VANA_PORT/u;
@@ -303,5 +305,52 @@ test("a whitespace-only recorded identity is not a live owned process", async ()
     });
   } finally {
     rmSync(state, { force: true, recursive: true });
+  }
+});
+
+function composeVerb(env: Record<string, string>) {
+  return spawnSync("bash", [SCRIPT, "compose"], {
+    env: { ...process.env, PDPP_VANA_STATE_DIR: undefined, PDPP_VANA_PORT: "1", ...env },
+    encoding: "utf8",
+    timeout: 20_000,
+  });
+}
+
+test("the compose verb refuses while the recorded server is alive and leaves its tree in place", async () => {
+  const state = ownedScratch("vsh-compose-live-");
+  const { ps, base } = composableFixture();
+  try {
+    await withSleeper((pid) => {
+      const first = composeVerb({ PDPP_VANA_STATE_DIR: state, PDPP_VANA_PS: ps, PDPP_VANA_REF: base });
+      assert.equal(first.status, 0, first.stderr);
+      const marker = path.join(state, "tree", "still-here");
+      writeFileSync(marker, "x");
+      writeFileSync(path.join(state, "server.pid"), `${pid}\n`);
+      writeFileSync(path.join(state, "server.identity"), `${identityOf(pid)}\n`);
+      const r = composeVerb({ PDPP_VANA_STATE_DIR: state, PDPP_VANA_PS: ps, PDPP_VANA_REF: base });
+      assert.notEqual(r.status, 0, "compose must not replace a tree under a live server");
+      assert.match(r.stderr, LIVE_SERVER);
+      assert.ok(statSync(marker).isFile(), "the running server's tree was removed");
+    });
+  } finally {
+    sourced("remove_run_worktree", { PDPP_VANA_STATE_DIR: state, PDPP_VANA_PS: ps });
+    rmSync(state, { force: true, recursive: true });
+    rmSync(ps, { force: true, recursive: true });
+  }
+});
+
+test("the compose verb refuses a non-empty state directory it does not own", () => {
+  const state = scratch("vsh-compose-unowned-");
+  const { ps, base } = composableFixture();
+  try {
+    writeFileSync(path.join(state, "keep.txt"), "caller file");
+    const r = composeVerb({ PDPP_VANA_STATE_DIR: state, PDPP_VANA_PS: ps, PDPP_VANA_REF: base });
+    assert.notEqual(r.status, 0, "compose wrote into a directory it does not own");
+    assert.match(r.stderr, NOT_OWNED);
+    assert.equal(statSync(path.join(state, "keep.txt")).isFile(), true);
+    assert.throws(() => statSync(path.join(state, "tree")), "a tree was written into an unowned directory");
+  } finally {
+    rmSync(state, { force: true, recursive: true });
+    rmSync(ps, { force: true, recursive: true });
   }
 });

@@ -1047,6 +1047,21 @@ cmd_up() {
   log "run:  eval \"\$($0 env)\" && node --import tsx src/cli.ts --target targets/vana-personal-server.json --assessment-json <out>.json --assessment-markdown <out>.md"
 }
 
+# The `compose` verb as an operator runs it. Unlike `up`, which calls cmd_compose
+# under its own lock, this entry point must take the same guards: it replaces
+# the worktree a running server executes from, and writes a tree and identity
+# into the state directory.
+cmd_compose_verb() {
+  require_checkout
+  lock_state_dir
+  claim_state_dir
+  refuse_state_symlinks
+  if recorded_process_alive; then
+    die "PID $(cat "$PID_FILE") is a live server in $STATE_DIR; refusing to replace its tree. Run \`$0 stop\` first, or choose another PDPP_VANA_STATE_DIR."
+  fi
+  cmd_compose
+}
+
 cmd_env() {
   [ -f "$ENV_FILE" ] || die "no target.env in $STATE_DIR; run \`$0 up\` first."
   cat "$ENV_FILE"
@@ -1354,7 +1369,7 @@ case "${1:-}" in
   # `up` would mean an npm install and a server boot per assertion, which is
   # slow enough that the guard would not be run.
   compose)
-    cmd_compose
+    cmd_compose_verb
     printf '%s\n' "$RUN_HEAD"
     ;;
   *)
