@@ -64,6 +64,12 @@ function approvalTrace(change: (trace: RepresentativeApprovalTrace) => Represent
     revision: "sha256:revision-1",
     surface: {
       ...SURFACE,
+      relationship: {
+        grantorId: grantor.id,
+        capacity: grantor.capacity,
+        subjectId: SUBJECT,
+        revision: "sha256:revision-1",
+      },
       ...(index
         ? { capacityLabel: "legal guardian", text: "You approve on behalf of Alex Example, as their legal guardian." }
         : {}),

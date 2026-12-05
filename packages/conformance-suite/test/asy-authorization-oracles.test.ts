@@ -5,8 +5,10 @@ import assert from "node:assert/strict";
 import { it } from "node:test";
 import type { TargetAdapter } from "../src/harness/adapter.ts";
 import type { LifecycleFixture } from "../src/harness/lifecycle-deployment.ts";
+import type { RepresentativeApprovalTrace } from "../src/harness/representative-approval.ts";
 import { makeContext, runCase } from "../src/harness/runner.ts";
 import { LIFECYCLE_RECOVERY_EVIDENCE_CASES } from "../src/tests/lifecycle-recovery.ts";
+import { evaluateApprovalSurface } from "../src/tests/representative-approval.ts";
 import type { LifecycleDefect } from "./fixtures/lifecycle-deployment.ts";
 import { createLifecycleDeployment } from "./fixtures/lifecycle-deployment.ts";
 
@@ -81,4 +83,77 @@ it("recovery isolation: an undecodable introspection of the recovery token is No
   }));
   const result = await runCase(recoveryIsolation, makeContext(target, []));
   assert.equal(result.outcome, "not-verified", result.detail ?? "");
+});
+
+// Finding 2: the phrase "on behalf of <subject>" is a hint; a stated relationship bound to the approval decides.
+const PARENT = { id: "grantor-parent", capacity: "https://example.test/capacity/parent" };
+const approvalTrace = (
+  surface: NonNullable<RepresentativeApprovalTrace["approvals"][number]["surface"]>
+): RepresentativeApprovalTrace => ({
+  approvals: [
+    {
+      grantorId: PARENT.id,
+      capacity: PARENT.capacity,
+      authenticated: true,
+      authorityVerifiedAt: 1,
+      subjectInformationShownAt: 2,
+      approvedAt: 3,
+      revision: "sha256:r1",
+      surface,
+    },
+  ],
+  artifact: { revision: "sha256:r1", grantors: [PARENT], subjectId: "subject-child" },
+  retained: { revision: "sha256:r1", grantors: [PARENT], subjectId: "subject-child" },
+  grant: { grantors: [PARENT], subject: { id: "subject-child" }, issuedAt: 10 },
+  seededSubjectId: "subject-child",
+});
+const surfaceBase = { subjectLabel: "Alex Example", capacityLabel: "parent" };
+const bound = { grantorId: PARENT.id, capacity: PARENT.capacity, subjectId: "subject-child", revision: "sha256:r1" };
+
+it("approval surface: a negative sentence naming the subject never passes", () => {
+  for (const text of [
+    "You do not approve on behalf of Alex Example, as their parent.",
+    "This is not on behalf of Alex Example; you are the parent.",
+  ]) {
+    const verdict = evaluateApprovalSurface(
+      approvalTrace({ ...surfaceBase, text, relationship: bound })
+    );
+    assert.notEqual(verdict.outcome, "pass", text);
+  }
+});
+
+it("approval surface: English wording alone is a hint, so the outcome stays Not verified", () => {
+  const verdict = evaluateApprovalSurface(
+    approvalTrace({ ...surfaceBase, text: "You approve on behalf of Alex Example, as their parent." })
+  );
+  assert.equal(verdict.outcome, "not-verified");
+});
+
+it("approval surface: a structured relationship bound to another grantor or subject does not pass", () => {
+  for (const relationship of [
+    { ...bound, grantorId: "someone-else" },
+    { ...bound, subjectId: "other-subject" },
+    { ...bound, capacity: "https://example.test/capacity/other" },
+    { ...bound, revision: "sha256:r2" },
+  ]) {
+    const verdict = evaluateApprovalSurface(
+      approvalTrace({
+        ...surfaceBase,
+        text: "You approve on behalf of Alex Example, as their parent.",
+        relationship,
+      })
+    );
+    assert.equal(verdict.outcome, "not-verified", JSON.stringify(relationship));
+  }
+});
+
+it("approval surface: wording plus a structured relationship bound to the approval passes", () => {
+  const verdict = evaluateApprovalSurface(
+    approvalTrace({
+      ...surfaceBase,
+      text: "You approve on behalf of Alex Example, as their parent.",
+      relationship: bound,
+    })
+  );
+  assert.equal(verdict.outcome, "pass");
 });
