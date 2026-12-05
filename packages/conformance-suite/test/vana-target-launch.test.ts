@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -246,6 +246,21 @@ test("a port that is not a plain decimal port number is refused before anything 
     } finally {
       rmSync(state, { force: true, recursive: true });
     }
+  }
+});
+
+test("the server log is created owner-only even in a group-readable state directory", () => {
+  const state = scratch("vsh-log-state-");
+  try {
+    const r = spawnSync("bash", ["-c", `umask 022; chmod 755 "${state}"; source "${SCRIPT}"; prepare_server_log`], {
+      env: { ...process.env, PDPP_VANA_STATE_DIR: state },
+      encoding: "utf8",
+      timeout: 20_000,
+    });
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(statSync(path.join(state, "server.log")).mode & 0o777, 0o600);
+  } finally {
+    rmSync(state, { force: true, recursive: true });
   }
 });
 

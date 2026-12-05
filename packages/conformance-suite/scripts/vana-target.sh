@@ -273,6 +273,13 @@ die() {
 [[ "$PORT" =~ ^[1-9][0-9]{0,4}$ ]] && [ "$PORT" -le 65535 ] ||
   die "PDPP_VANA_PORT must be a decimal port number from 1 to 65535, got: $PORT"
 
+# The server log holds the dev token. Create it owner-only before the server
+# writes it, so a group- or world-readable caller-supplied state directory does
+# not expose it.
+prepare_server_log() {
+  (umask 077 && : >> "$LOG_FILE") && chmod 600 -- "$LOG_FILE"
+}
+
 require_checkout() {
   [ -n "${PDPP_VANA_PS:-}" ] ||
     die "PDPP_VANA_PS must point at a personal-server-ts checkout."
@@ -882,6 +889,7 @@ cmd_up() {
   write_launch_manifest || die "could not record the launch manifest."
 
   log "starting server (state $STATE_DIR)"
+  prepare_server_log || die "could not create the server log."
   (
     cd "$RUN_DIR"
     setsid nohup node --import tsx "$BOOT_FILE_NAME" > "$LOG_FILE" 2>&1 < /dev/null &
