@@ -274,10 +274,12 @@ export const SOURCE_ARTIFACT_ORACLES: Readonly<Record<SourceArtifactFault, Oracl
       if (!Array.isArray(stream.primary_key) || properties === undefined) {
         return "unreadable";
       }
-      const violating = stream.primary_key.some((key: unknown) => {
-        const field = typeof key === "string" ? properties[key] : undefined;
-        return !isObject(field) || field.type !== "string";
-      });
+      const violating =
+        stream.primary_key.length === 0 ||
+        stream.primary_key.some((key: unknown) => {
+          const field = typeof key === "string" ? properties[key] : undefined;
+          return !isObject(field) || field.type !== "string";
+        });
       return violating ? "violation" : "ok";
     }),
   "4.6-4": (declaration) =>
@@ -287,7 +289,8 @@ export const SOURCE_ARTIFACT_ORACLES: Readonly<Record<SourceArtifactFault, Oracl
         return "unreadable";
       }
       const { required } = schema;
-      return stream.primary_key.some((key: unknown) => !(Array.isArray(required) && required.includes(key)))
+      return stream.primary_key.length === 0 ||
+        stream.primary_key.some((key: unknown) => !(Array.isArray(required) && required.includes(key)))
         ? "violation"
         : "ok";
     }),
@@ -296,6 +299,9 @@ export const SOURCE_ARTIFACT_ORACLES: Readonly<Record<SourceArtifactFault, Oracl
       const properties = propertiesOf(stream);
       if (!Array.isArray(stream.primary_key) || properties === undefined) {
         return "unreadable";
+      }
+      if (stream.primary_key.length === 0) {
+        return "violation";
       }
       const named = [...stream.primary_key, ...(stream.cursor_field === undefined ? [] : [stream.cursor_field])];
       return named.some((key: unknown) => typeof key !== "string" || !Object.hasOwn(properties, key))

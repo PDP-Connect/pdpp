@@ -344,6 +344,7 @@ export async function startResourceStandIn(names: ResourceNames = DEFAULT_NAMES)
         {
           id: seeded.blob.id,
           instanceId: seeded.blob.instanceId,
+          recordId: seeded.cast.records.blobbed,
           contentType: seeded.blob.contentType,
           bytes: seeded.blob.bytes,
         },

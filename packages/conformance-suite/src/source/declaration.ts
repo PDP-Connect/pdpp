@@ -142,6 +142,8 @@ export type DeclarationCheck =
       status: "pass";
       sourceId: string;
       declarationVersion: string;
+      languageMapsPresent: boolean;
+      consentTimePresent: boolean;
       streams: CheckedStream[];
     }
   | { status: "fail" | "not-tested"; issues: Issue[] };
@@ -587,6 +589,18 @@ export function checkDeclaration(value: unknown): DeclarationCheck {
         status: "pass",
         sourceId: value.source.id,
         declarationVersion: value.declaration_version,
+        languageMapsPresent: [
+          value.display.name,
+          ...(value.selection_presets ?? []).map(({ label }) => label),
+          ...value.streams.flatMap((entry) => [
+            entry.description,
+            entry.display?.label,
+            entry.display?.detail,
+            ...Object.values(entry.display?.fields ?? {}).flatMap((field) => [field.label, field.meaning]),
+            ...(entry.views ?? []).map(({ label }) => label),
+          ]),
+        ].some(isObject),
+        consentTimePresent: value.streams.some(({ consent_time_field }) => consent_time_field !== undefined),
         streams,
       };
 }

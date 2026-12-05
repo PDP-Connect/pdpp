@@ -5,12 +5,20 @@ import { uncitedSentences } from "./citation-occurrences.ts";
 import { SPEC_RECOMMENDATION_EXCLUSIONS, SPEC_SENTENCE_EXCLUSIONS } from "./exclusions.ts";
 import type { ClauseEntry } from "./matrix.ts";
 import type { KeywordFamily, NormativeBlock, SpecSentence } from "./spec-scan.ts";
-import { hasKeywordFamily, makeSpecCitationLocator, normalizeSpecText, scanNormativeBlocks } from "./spec-scan.ts";
+import {
+  hasKeywordFamily,
+  makeSpecCitationLocator,
+  normalizeSpecText,
+  scanNormativeBlocks,
+  scanSpecSentences,
+} from "./spec-scan.ts";
 
 interface FamilyCoverage {
   readonly sentences: number;
   readonly unquoted: readonly SpecSentence[];
 }
+
+const SUBHEADING = /^#{3,6} /u;
 
 export interface SectionCoverage {
   readonly must: FamilyCoverage;
@@ -21,7 +29,8 @@ export interface SectionCoverage {
 function isExcluded(text: string, family: KeywordFamily): boolean {
   return (
     SPEC_SENTENCE_EXCLUSIONS.some((exclusion) => text.startsWith(normalizeSpecText(exclusion.startsWith))) ||
-    (family === "should" && SPEC_RECOMMENDATION_EXCLUSIONS.some((prefix) => text.startsWith(prefix)))
+    (family === "should" &&
+      SPEC_RECOMMENDATION_EXCLUSIONS.some((exclusion) => text === normalizeSpecText(exclusion.sentence)))
   );
 }
 
@@ -54,7 +63,20 @@ export function checkNormativeCompleteness(
 ): readonly SectionCoverage[] {
   const sections = new Map<string, NormativeBlock[]>();
   const locate = makeSpecCitationLocator(specText);
-  for (const block of scanNormativeBlocks(specText)) {
+  const headingLines = new Set(
+    specText.split("\n").flatMap((line, index) => (SUBHEADING.test(line) ? [index + 1] : []))
+  );
+  const headings = scanSpecSentences(specText).filter((sentence) => headingLines.has(sentence.line));
+  const blocksIncludingHeadings: NormativeBlock[] = [
+    ...scanNormativeBlocks(specText),
+    ...headings.map((sentence) => ({
+      lines: [{ line: sentence.line, offset: 0 }],
+      section: sentence.section,
+      sentences: [{ sentence, offset: 0 }],
+      text: sentence.text,
+    })),
+  ];
+  for (const block of blocksIncludingHeadings) {
     if (block.section !== "9") {
       const bucket = sections.get(block.section) ?? [];
       bucket.push(block);

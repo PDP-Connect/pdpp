@@ -625,7 +625,15 @@ export class DataConnectFamilies {
         const blob = currentBlob();
         return {
           blobs: blob
-            ? [{ id: blob, instanceId: FIRST_INSTANCE, contentType: "text/plain", bytes: Buffer.from(BLOB_TEXT) }]
+            ? [
+                {
+                  id: blob,
+                  instanceId: FIRST_INSTANCE,
+                  recordId: RESOURCES.cast.records.blobbed,
+                  contentType: "text/plain",
+                  bytes: Buffer.from(BLOB_TEXT),
+                },
+              ]
             : [],
           cast: RESOURCES.cast,
           sourceId: current(),

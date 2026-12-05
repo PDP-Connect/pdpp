@@ -11,7 +11,7 @@ import { fileURLToPath } from "node:url";
 import { caseRole } from "../src/report/requirements.ts";
 import { isCoreRole, REQUIREMENTS } from "../src/requirements/catalog.ts";
 import { evidenceProcedureFor } from "../src/requirements/evidence-plans.ts";
-import { CLAUSE_MATRIX, DEFAULT_SPEC_VERSION } from "../src/requirements/matrix.ts";
+import { CLAUSE_MATRIX, DEFAULT_SPEC_VERSION, hasClauseCheck } from "../src/requirements/matrix.ts";
 import { makeSpecLocator, missingVerbatimCitations, verbatimClauseFragments } from "../src/requirements/spec-scan.ts";
 import { sourceDeclarationCheckId } from "../src/source/declaration-evidence.ts";
 import { ALL_CASES } from "../src/suite.ts";
@@ -156,6 +156,14 @@ test("a partial clause names its cases and the part they leave out", () => {
     .filter((clause) => clause.partial && (clause.caseIds.length === 0 || !clause.gapNote?.trim()))
     .map((clause) => clause.clauseId);
   assert.deepEqual(bad, [], `Partial clauses need at least one case and a gapNote naming the gap: ${bad.join(", ")}.`);
+});
+
+test("partial cases do not count as full MUST-clause coverage", () => {
+  const partial = CLAUSE_MATRIX.find(
+    (clause) => clause.level === "must" && clause.partial && clause.caseIds.length > 0
+  );
+  assert.ok(partial);
+  assert.equal(hasClauseCheck(partial), false);
 });
 
 test("clause ids are unique", () => {

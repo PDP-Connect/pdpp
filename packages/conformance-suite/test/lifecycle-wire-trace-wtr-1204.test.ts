@@ -140,6 +140,7 @@ it("credential scan: private keys, session cookies and serialized name-value cre
     assert.notEqual(findCredentialMaterial(value), null, JSON.stringify(value));
   }
   assert.equal(findCredentialMaterial({ note: "tokenSha256: abcdef" }), null);
+  assert.equal(findCredentialMaterial({ provenance: { captureId: "private key: unavailable" } }), null);
 });
 
 const form = (over: Partial<LifecycleForm> = {}): LifecycleForm => ({

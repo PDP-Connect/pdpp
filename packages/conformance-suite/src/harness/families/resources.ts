@@ -139,6 +139,8 @@ export interface ResourcesFamily extends ConformanceFamily<"resources", Resource
       readonly bytes?: Uint8Array;
       readonly id: string;
       readonly instanceId: string;
+      /** Seeded record that references this blob. */
+      readonly recordId: string;
       readonly contentType: string;
     }[];
     readonly cast: ResourceCast;

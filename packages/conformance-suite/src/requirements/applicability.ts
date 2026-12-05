@@ -124,20 +124,30 @@ function colocatedDuty(
  *   citing the Core condition and that evidence.
  * - Otherwise, including a false flag with nothing behind it and an unknown declaration: Not verified.
  */
+// biome-ignore lint/complexity/noExcessiveCognitiveComplexity: The branches preserve the separate Core conditions and their observable contradictions.
 export function topologyDecision(
   condition: TopologyCondition,
   target: ApplicabilityTarget,
   cite: CoreCondition = TOPOLOGY_CONDITIONS[condition]
 ): ApplicabilityDecision {
   const declaration = target.applicability?.topology;
-  if (declaration?.state === "unknown") {
-    return missing(condition, declaration);
-  }
   const separatedEvidence =
     declaration?.state === "separated" ? validTopologyEvidence(declaration.evidence) : undefined;
   const colocatedEvidence =
     declaration?.state === "co-located" ? validTopologyEvidence(declaration.evidence) : undefined;
   const flagSeparated = target.capabilities.separatedDeployment;
+  if (declaration?.state === "unknown") {
+    if (condition === "separated-deployment" && (flagSeparated || target.separatedIntrospectionFixture !== undefined)) {
+      return {
+        outcome: "applies",
+        contradiction: "The topology declaration is unknown, but separation is observable.",
+      };
+    }
+    if (condition === "co-located-deployment" && !flagSeparated && target.separatedIntrospectionFixture === undefined) {
+      return { outcome: "applies", contradiction: "The topology declaration is unknown, but co-location is claimed." };
+    }
+    return missing(condition, declaration);
+  }
   if (condition === "separated-deployment") {
     if (flagSeparated || target.separatedIntrospectionFixture !== undefined) {
       return colocatedEvidence

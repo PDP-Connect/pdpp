@@ -125,7 +125,7 @@ function authorizationFamily(config: VanaFamilyConfig, http: Fetch): Authorizati
                 headers: { authorization: `Bearer ${config.operatorToken}`, "content-type": "application/json" },
                 body: JSON.stringify(document),
               });
-              if (response.ok) {
+              if (response.status === 200) {
                 // The Personal Server's route contract (personal-server-ts routes/pdpp-declarations.ts): acceptance
                 // is 200 with the snapshot now retained for the key, never a bare 2xx.
                 const snapshot = (await response.json().catch(() => undefined)) as
@@ -135,6 +135,10 @@ function authorizationFamily(config: VanaFamilyConfig, http: Fetch): Authorizati
                 if (
                   typeof snapshot?.source_id === "string" &&
                   snapshot.source_id !== "" &&
+                  (typeof document !== "object" ||
+                    document === null ||
+                    !("source_id" in document) ||
+                    snapshot.source_id === document.source_id) &&
                   typeof snapshot.digest === "string" &&
                   snapshot.digest !== ""
                 ) {

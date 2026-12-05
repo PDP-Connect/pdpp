@@ -13,6 +13,7 @@ import { SPEC_SOURCE } from "../src/requirements/catalog.ts";
 import { compareConsentTimes } from "../src/source/consent-time.ts";
 import { checkDeclaration } from "../src/source/declaration.ts";
 import { declarationEvidence } from "../src/source/declaration-evidence.ts";
+import { SOURCE_ARTIFACT_ORACLES } from "../src/source/family-oracles.ts";
 import { repeatedLanguageKeyPointers } from "../src/source/raw-language-keys.ts";
 import { runSourceSuite } from "../src/source/runner.ts";
 import { parseSourceTarget } from "../src/source/target.ts";
@@ -262,6 +263,36 @@ test("Source receipts distinguish each invalid static declaration constraint", a
         result.declaration_evidence.every(({ result: verdict }) => verdict === "fail" || verdict === "not-tested")
       );
     });
+  }
+});
+
+test("a present empty primary key violates each primary-key oracle", () => {
+  const declaration = {
+    streams: [{ primary_key: [], schema: { properties: { id: { type: "string" } }, required: ["id"] } }],
+  };
+  for (const clause of ["4.6-3", "4.6-4", "5.3-3"] as const) {
+    assert.equal(SOURCE_ARTIFACT_ORACLES[clause](declaration), "violation", clause);
+  }
+});
+
+test("declaration checks report absent language-map and consent-time triggers as inapplicable with evidence", () => {
+  const declaration = structuredClone(sourceDeclaration()) as unknown as {
+    display: { name: unknown };
+    streams: Record<string, unknown>[];
+  };
+  declaration.display.name = "Library";
+  declaration.streams = declaration.streams.map((stream) =>
+    Object.fromEntries(
+      Object.entries(stream).filter(([key]) => !["consent_time_field", "display", "description", "views"].includes(key))
+    )
+  );
+  const checked = checkDeclaration(declaration);
+  assert.equal(checked.status, "pass");
+  const evidence = declarationEvidence(checked);
+  for (const clause of ["5.5-6", "5.6-2"]) {
+    const entry = evidence.find(({ clause_id }) => clause_id === clause);
+    assert.equal(entry?.result, "not-applicable", clause);
+    assert.ok(entry?.applicability?.condition && entry.applicability.evidence, clause);
   }
 });
 

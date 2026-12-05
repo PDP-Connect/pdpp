@@ -241,7 +241,10 @@ export function assessClause(
     };
   });
   const applicableByRole = roles.map((role) => {
-    const roleCases = cases.filter(({ caseId }) => caseRole(caseId) === role);
+    const roleCases = cases.filter(({ caseId }) => {
+      const caseBinding = caseRole(caseId);
+      return caseBinding === undefined || caseBinding === role;
+    });
     const executable = rollUpClauseResult({
       caseOutcomes: roleCases.map(({ outcome }) => outcome),
       level: clause.level,

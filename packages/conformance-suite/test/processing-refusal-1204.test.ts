@@ -51,6 +51,22 @@ test("AS-14 passes a server that refuses every probed shape", async () => {
   assert.equal(result.outcome, "pass", result.detail ?? "");
 });
 
+test("AS-14 recognizes an OAuth error redirect as a refusal", async () => {
+  const result = await judge((_permissions, has) =>
+    has
+      ? { status: 302, body: "https://client.example/callback?state=expected&error=invalid_authorization_details" }
+      : undefined
+  );
+  assert.equal(result.outcome, "pass", result.detail ?? "");
+});
+
+test("AS-14 counts a code appended to the registered callback as issuance", async () => {
+  const result = await judge((_permissions, has) =>
+    has ? { status: 302, body: "https://client.example/callback?state=expected&code=issued" } : undefined
+  );
+  assert.equal(result.outcome, "fail", result.detail ?? "");
+});
+
 for (const shape of [[null], [""], [{}], { permission: unknown }, [unknown, null]]) {
   test(`AS-14 fails a server that issues an ordinary grant for processing_permissions ${JSON.stringify(shape)}`, async () => {
     const result = await judge((permissions) => (same(permissions, shape) ? issued : undefined));

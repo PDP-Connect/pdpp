@@ -215,7 +215,9 @@ const blobInstance = defineCase("blob-fetch-requires-instance-id", ["RS-23e", "R
   );
   // The intact URL must fetch the blob, or a refusal of the bare URL shows nothing about the selector.
   const blobId = object(object(object(read.json).data).blob_ref).blob_id;
-  const expectedBlob = family.fixture.blobs.find(({ id }) => id === blobId);
+  const expectedBlob = family.fixture.blobs.find(
+    ({ recordId, instanceId }) => recordId === records.blobbed && instanceId === instances.first
+  );
   if (!expectedBlob) {
     if (seen.outcome().outcome === "fail") {
       return seen.outcome();

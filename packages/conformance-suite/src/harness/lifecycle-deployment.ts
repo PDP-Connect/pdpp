@@ -333,6 +333,8 @@ export interface LifecycleFixture {
     options?: { readonly mixed: boolean }
   ) => Promise<{ readonly status: number; readonly body: unknown }>;
   readonly recoveryProbe?: LifecycleRecoveryProbe;
+  /** Exact redirect URI registered for the ordinary authorization control, including its query. */
+  readonly registeredRedirectUri?: string;
   restartAfterRevocationCrash?: () => Promise<void>;
   /** Stop the disposable service, discard volatile state, and reopen the latest durable history. */
   restartFromDurableHistory?: () => Promise<void>;

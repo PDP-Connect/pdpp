@@ -11,6 +11,7 @@ import type { AssessmentReport } from "./result.ts";
 import type { SubjectPins } from "./subject.ts";
 
 export class PublishInputError extends Error {}
+const SHA256_DIGEST = /^[a-f0-9]{64}$/u;
 
 function record(value: unknown, what: string): Record<string, unknown> {
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
@@ -49,10 +50,15 @@ export function buildAttestationContext(input: {
 }): AttestationContext {
   const root = record(input.trustRoot, "The trust root");
   const signers = keyTable(root.signers, "The trust root signers");
+  if (Object.keys(signers).length === 0) {
+    throw new PublishInputError("The trust root must name at least one signer.");
+  }
   const reviewers = root.reviewers === undefined ? undefined : keyTable(root.reviewers, "The trust root reviewers");
   const revoked = input.revocations ?? [];
-  if (!(Array.isArray(revoked) && revoked.every((digest) => typeof digest === "string"))) {
-    throw new PublishInputError("The revocation list must be an array of statement digests.");
+  if (
+    !(Array.isArray(revoked) && revoked.every((digest) => typeof digest === "string" && SHA256_DIGEST.test(digest)))
+  ) {
+    throw new PublishInputError("The revocation list must be an array of lowercase SHA-256 statement digests.");
   }
   return {
     now: input.now,

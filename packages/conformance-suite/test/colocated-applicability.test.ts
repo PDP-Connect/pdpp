@@ -170,14 +170,18 @@ describe("a topology flag starts a case but cannot remove a duty", () => {
     assert.match(decision.outcome === "not-verified" ? decision.missingInput : "", ROLE_MANIFEST);
   });
 
-  it("an unknown declaration is Not verified, even with a true flag's opposite", () => {
+  it("an observable topology claim starts the duty before unknown declaration state is considered", () => {
     assert.equal(
       topologyDecision("separated-deployment", target(false, { topology: { state: "unknown" } })).outcome,
       "not-verified"
     );
     assert.equal(
+      topologyDecision("separated-deployment", target(true, { topology: { state: "unknown" } })).outcome,
+      "applies"
+    );
+    assert.equal(
       topologyDecision("co-located-deployment", target(false, { topology: { state: "unknown" } })).outcome,
-      "not-verified"
+      "applies"
     );
   });
 

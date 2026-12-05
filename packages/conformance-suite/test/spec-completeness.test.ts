@@ -306,8 +306,13 @@ test("every numbered Section 9 item maps to a catalogue requirement", () => {
 });
 
 test("each Core recommendation is accounted for in its own section, including mixed-level sentences", () => {
-  for (const prefix of SPEC_RECOMMENDATION_EXCLUSIONS) {
-    assert.equal(shouldSentences.filter((s) => s.text.startsWith(prefix)).length, 1, prefix);
+  for (const exclusion of SPEC_RECOMMENDATION_EXCLUSIONS) {
+    assert.ok(exclusion.reason.length > 0);
+    assert.equal(
+      shouldSentences.filter((s) => s.text === normalizeSpecText(exclusion.sentence)).length,
+      1,
+      exclusion.sentence
+    );
   }
   const missing = coverage.flatMap((section) => section.should.unquoted);
   assert.deepEqual(

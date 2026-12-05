@@ -6,7 +6,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { renderAssessmentMarkdown } from "../src/report/assessment-markdown.ts";
+import { markdownFromText, renderAssessmentMarkdown } from "../src/report/assessment-markdown.ts";
 import { renderAssessmentText } from "../src/report/assessment-text.ts";
 import { assessmentView } from "../src/report/assessment-view.ts";
 import { renderMarkdown } from "../src/report/markdown.ts";
@@ -27,6 +27,14 @@ const EXIT_ZERO_DISAGREES = /exit code 0 disagrees/u;
 const INCOMPLETE_VERDICT = /incomplete/u;
 const DISAGREES = /disagrees/u;
 const hostile = "bad|`<script>\u001b";
+const RAW_BLOCK_SYNTAX = /<script>|^---$|^- item$|^> quote$|^1\. numbered$/mu;
+const ESCAPED_SCRIPT = /&lt;script&gt;&amp;/u;
+
+test("plain assessment text cannot introduce HTML or Markdown block syntax", () => {
+  const rendered = markdownFromText("title\n<script>&\n---\n- item\n> quote\n1. numbered");
+  assert.doesNotMatch(rendered, RAW_BLOCK_SYNTAX);
+  assert.match(rendered, ESCAPED_SCRIPT);
+});
 const item = (id: string, level: AssertionPlanItem["requirement"]["level"] = "must"): AssertionPlanItem => ({
   caseId: `${id}/case`,
   requirement: {

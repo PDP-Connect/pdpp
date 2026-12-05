@@ -5297,8 +5297,7 @@ const SECTION_7: readonly ClauseEntry[] = [
     requirementIds: [],
     level: "must",
     role: ["authorization-server", "resource-server", "client"],
-    text:
-      "Three independent version axes exist in PDPP. They MUST NOT be conflated: [...] Grant schema version | `grant.version` | Version of the PDPP grant schema. RS MUST reject grants with unsupported major versions, returning 400 `unsupported_version`. [...] Source declaration revision | `grant.source_declaration.version` | Identifies the exact retained declaration snapshot used for consent and issuance. It is opaque evidence metadata. The RS enforces the resolved grant and does not fetch that revision for authorization. [...] HTTP API contract version | `PDPP-Version` request and response header | Identifies the RS HTTP contract selected under [API versioning](#api-versioning). This specification defines the exact identifier `0.1`. It is independent of the document release, `grant.version`, source declaration revision, and profile versions.",
+    text: "Three independent version axes exist in PDPP. They MUST NOT be conflated: [...] Grant schema version | `grant.version` | Version of the PDPP grant schema. RS MUST reject grants with unsupported major versions, returning 400 `unsupported_version`. [...] Source declaration revision | `grant.source_declaration.version` | Identifies the exact retained declaration snapshot used for consent and issuance. It is opaque evidence metadata. The RS enforces the resolved grant and does not fetch that revision for authorization. [...] HTTP API contract version | `PDPP-Version` request and response header | Identifies the RS HTTP contract selected under [API versioning](#api-versioning). This specification defines the exact identifier `0.1`. It is independent of the document release, `grant.version`, source declaration revision, and profile versions.",
     specAnchor: "#version-layering",
     applicability: "always",
     observable: "adapter-observed",
@@ -11146,8 +11145,13 @@ export function clausesWithoutRequirement(): readonly ClauseEntry[] {
 }
 
 /** A clause is checked when a registered case or a Source-runner check asserts its whole text. */
-export function hasClauseCheck(clause: ClauseEntry): boolean {
+export function hasAnyClauseCase(clause: ClauseEntry): boolean {
   return clause.caseIds.length > 0 || (clause.externalCheckIds?.length ?? 0) > 0;
+}
+
+/** Partial executable cases do not check the whole clause. */
+export function hasClauseCheck(clause: ClauseEntry): boolean {
+  return (clause.caseIds.length > 0 && !clause.partial) || (clause.externalCheckIds?.length ?? 0) > 0;
 }
 
 export function uncoveredMustClauses(): readonly ClauseEntry[] {

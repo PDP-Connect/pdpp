@@ -276,7 +276,7 @@ const BEARER_VALUE = /\bbearer\s+[\w.~+/=-]{8,}/iu;
 // A `name=value` pair at the start of the text or after a separator: a bare form body, a query or a fragment.
 const FORM_PAIR = /(?:^|[\s?#&;])(?<name>[^\s?#&;=]+)=(?=[^\s&;#])/gu;
 const NAME_VALUE_CREDENTIAL =
-  /\b(?:private[_ -]?key|session[_ -]?cookie|access[_ -]?token|refresh[_ -]?token|authorization|credential)\s*:\s*["']?[^\s,"'}]+/iu;
+  /\b(?:private[_ -]?key|session[_ -]?cookie|access[_ -]?token|refresh[_ -]?token|authorization|credential)\s*:\s*["']?(?!(?:unavailable|absent|redacted|not\s+provided|none)\b)[^\s,"'}]+/iu;
 const ASYMMETRIC_ALG = /^(?:RS|PS|ES)\d{3}$|^EdDSA$/u;
 const FORBIDDEN_KEYS = new Set([
   "accesstoken",

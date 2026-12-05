@@ -158,7 +158,7 @@ export function vanaResources(config: VanaResourcesConfig, http: Fetch = fetch):
   let blobId: string | undefined;
   // Keys (stream, instance, id) a case wrote that the seeded fixture does not hold; a reseed deletes them.
   const strayWrites = new Map<string, { stream: string; instance: string; key: string }>();
-  const blobs: { id: string; instanceId: string; contentType: string }[] = [];
+  const blobs: { id: string; instanceId: string; recordId: string; contentType: string }[] = [];
 
   const need = <T>(value: T | undefined, name: string): T => {
     if (value === undefined) {
@@ -301,7 +301,12 @@ export function vanaResources(config: VanaResourcesConfig, http: Fetch = fetch):
       throw new MissingFamilyInput(`A blob upload the server accepts (/v1/blobs/ingest answered ${response.status})`);
     }
     blobId = body.blob_id;
-    blobs.push({ id: body.blob_id, instanceId: fixture.instanceId, contentType: fixture.contentType });
+    blobs.push({
+      id: body.blob_id,
+      instanceId: fixture.instanceId,
+      recordId: need(data, "The fixture seeded").cast.records.blobbed,
+      contentType: fixture.contentType,
+    });
   };
 
   const prepare = async (): Promise<void> => {

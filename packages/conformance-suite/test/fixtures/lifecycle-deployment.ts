@@ -691,6 +691,7 @@ export function createLifecycleDeployment(
         throw new Error("Fixture did not open a TCP listener");
       }
       const operations: LifecycleFixture = {
+        registeredRedirectUri: "https://client.example/callback?state=expected",
         revocationUrl: `http://127.0.0.1:${address.port}/revoke`,
         metadataUrl: `http://127.0.0.1:${address.port}/.well-known/oauth-authorization-server`,
         narrowingFixture: { wider: ["id", "public_note", "private_note"], narrower: ["id", "public_note"] },

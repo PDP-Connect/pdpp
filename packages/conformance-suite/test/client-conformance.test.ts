@@ -38,7 +38,8 @@ async function runClientCase(caseId: string, defects: readonly ClientDefect[]) {
 it("CL-32 fails a decoded seeded read missing its known record and leaves an undecoded read unverified", async () => {
   const assertReadOutcome = async (
     readResult: { ok: boolean; status: number; recordIds?: readonly string[] },
-    expected: "fail" | "not-verified"
+    expected: "fail" | "not-verified",
+    surfacesPeerOutcome = false
   ) => {
     const client = await createPdppClientUnderTest();
     try {
@@ -46,7 +47,7 @@ it("CL-32 fails a decoded seeded read missing its known record and leaves an und
         ...makeContext(new ReferenceTargetAdapter(), []),
         client: {
           ...client,
-          surfacesPeerOutcome: false,
+          surfacesPeerOutcome,
           readPage: async (stream) => {
             await client.readPage(stream);
             return readResult;
@@ -61,6 +62,8 @@ it("CL-32 fails a decoded seeded read missing its known record and leaves an und
   await assertReadOutcome({ ok: true, status: 200, recordIds: [] }, "fail");
   await assertReadOutcome({ ok: true, status: 200, recordIds: ["unrelated"] }, "fail");
   await assertReadOutcome({ ok: false, status: 200 }, "not-verified");
+  await assertReadOutcome({ ok: true, status: 200 }, "not-verified");
+  await assertReadOutcome({ ok: false, status: 500 }, "not-verified", true);
 });
 
 describe("client cases pass against the synthetic client adapter and fail injected defects", () => {

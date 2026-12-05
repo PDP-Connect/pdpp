@@ -17,11 +17,11 @@ const config = {
   stream: { name: "items", fields: ["id"] },
 };
 
-function admit(response: Response) {
+function admit(response: Response, document: Record<string, unknown> = { version: "1" }) {
   const families = vanaFamilies(config, (() => Promise.resolve(response)) as typeof fetch);
   const declarations = families.authorization?.declarations;
   assert.ok(declarations);
-  return declarations.admit({ version: "1" });
+  return declarations.admit(document);
 }
 
 it("does not treat an empty 2xx or a non-decision status mentioning validation as a declaration decision", async () => {
@@ -46,4 +46,19 @@ it("does not treat an empty 2xx or a non-decision status mentioning validation a
 it("does not take an invented acknowledgment shape for the route's retained snapshot", async () => {
   await assert.rejects(() => admit(Response.json({ accepted: true })), MissingFamilyInput);
   await assert.rejects(() => admit(Response.json({ version: "r1" })), MissingFamilyInput);
+});
+
+it("requires a retained 200 snapshot bound to the submitted source", async () => {
+  const snapshot = {
+    source_id: config.sourceId,
+    source_kind: "connector",
+    version: "r1",
+    digest: "sha256:abc",
+    streams: ["items"],
+  };
+  await assert.rejects(() => admit(Response.json(snapshot, { status: 202 })), MissingFamilyInput);
+  await assert.rejects(
+    () => admit(Response.json({ ...snapshot, source_id: "https://other.example" }), { source_id: config.sourceId }),
+    MissingFamilyInput
+  );
 });

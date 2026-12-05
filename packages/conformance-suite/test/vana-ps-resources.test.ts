@@ -183,7 +183,9 @@ test("the fixture blob is uploaded and the record that references it carries the
   const { cast } = family.fixture;
   const blobbed = server.store.get(`notes/${HANDLE}/${cast.records.blobbed}`) as { blob_ref: { blob_id: string } };
   assert.equal(blobbed.blob_ref.blob_id, "blob_server_minted");
-  assert.deepEqual(family.fixture.blobs, [{ id: "blob_server_minted", instanceId: HANDLE, contentType: "text/plain" }]);
+  assert.deepEqual(family.fixture.blobs, [
+    { id: "blob_server_minted", instanceId: HANDLE, recordId: cast.records.blobbed, contentType: "text/plain" },
+  ]);
 });
 
 test("a grant goes through the real journey and returns the bearer the token route issued", async () => {

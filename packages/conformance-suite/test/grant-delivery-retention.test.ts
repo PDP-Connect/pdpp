@@ -62,6 +62,7 @@ type Defect =
   | "package-refresh-omits-child"
   | "recovery-adds-data-grant"
   | "client-defaults-invalid-retention"
+  | "introspection-caller-401"
   | "introspection-404-generic-error";
 
 /** Normal reference adapter over a loopback OAuth server. The target's responses
@@ -95,6 +96,10 @@ async function wireTarget(defect?: Defect) {
         json(200, { introspection_endpoint: `http://127.0.0.1:${serverPort()}/introspect` });
         return;
       case "/introspect":
+        if (defect === "introspection-caller-401") {
+          json(401, { error: "invalid_client" });
+          return;
+        }
         if (defect === "introspection-404-generic-error") {
           json(404, { error: null });
           return;
@@ -376,6 +381,15 @@ it("does not call a generic 404 introspection response a token refusal", async (
   );
   assert.ok(testCase);
   const result = await runAgainstWire(testCase, "introspection-404-generic-error");
+  assert.equal(result.outcome, "not-verified", JSON.stringify(result));
+});
+
+it("does not call an introspection caller rejection a subject-token refusal", async () => {
+  const testCase = GRANT_DELIVERY_CASES.find(({ caseId }) =>
+    caseId.endsWith("refresh-result-preserves-immutable-grant")
+  );
+  assert.ok(testCase);
+  const result = await runAgainstWire(testCase, "introspection-caller-401");
   assert.equal(result.outcome, "not-verified", JSON.stringify(result));
 });
 

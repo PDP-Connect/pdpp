@@ -44,7 +44,7 @@ const NON_NORMATIVE_SENTENCES = [
 function isExcluded(text: string): boolean {
   return (
     SPEC_SENTENCE_EXCLUSIONS.some((e) => text.startsWith(e.startsWith)) ||
-    SPEC_RECOMMENDATION_EXCLUSIONS.some((e) => text.startsWith(e)) ||
+    SPEC_RECOMMENDATION_EXCLUSIONS.some((e) => text === normalizeSpecText(e.sentence)) ||
     NON_NORMATIVE_SENTENCES.some((e) => text.startsWith(e.startsWith))
   );
 }

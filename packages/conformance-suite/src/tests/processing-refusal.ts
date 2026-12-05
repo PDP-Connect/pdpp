@@ -61,12 +61,26 @@ const codesIn = (value: unknown): string[] => {
     ...codesIn(member),
   ]);
 };
-const issuesCredential = (reply: { readonly body: unknown }, issuedCodes: ReadonlySet<string>) => {
+const issuesCredential = (
+  reply: { readonly body: unknown },
+  issuedCodes: ReadonlySet<string>,
+  registeredRedirectUri?: string
+) => {
   if (typeof reply.body === "string") {
     try {
       const location = new URL(reply.body);
-      if (location.searchParams.has("code")) {
-        return true;
+      if (registeredRedirectUri) {
+        const registered = new URL(registeredRedirectUri);
+        const callbackMatches =
+          location.origin === registered.origin &&
+          location.pathname === registered.pathname &&
+          [...registered.searchParams].every(([key, value]) => location.searchParams.getAll(key).includes(value));
+        if (
+          callbackMatches &&
+          location.searchParams.getAll("code").some((code) => !registered.searchParams.getAll("code").includes(code))
+        ) {
+          return true;
+        }
       }
     } catch {
       // A non-URL response body is not an authorization redirect.
@@ -76,7 +90,25 @@ const issuesCredential = (reply: { readonly body: unknown }, issuedCodes: Readon
   return (typeof body.code === "string" && body.code.length > 0) || carriesCredential(reply.body, issuedCodes);
 };
 
-function classify(reply: { readonly status: number; readonly body: unknown }): "refused" | "wrong" | "undecided" {
+function classify(
+  reply: { readonly status: number; readonly body: unknown },
+  registeredRedirectUri?: string
+): "refused" | "wrong" | "undecided" {
+  if ((reply.status === 302 || reply.status === 303) && typeof reply.body === "string" && registeredRedirectUri) {
+    try {
+      const location = new URL(reply.body);
+      const registered = new URL(registeredRedirectUri);
+      const callbackMatches =
+        location.origin === registered.origin &&
+        location.pathname === registered.pathname &&
+        [...registered.searchParams].every(([key, value]) => location.searchParams.getAll(key).includes(value));
+      if (callbackMatches && location.searchParams.get("error") === "invalid_authorization_details") {
+        return "refused";
+      }
+    } catch {
+      // A non-URL response body is not an OAuth redirect.
+    }
+  }
   const { error } = object(reply.body);
   if (reply.status < 400 || reply.status >= 500 || typeof error !== "string") {
     return "undecided";
@@ -102,10 +134,10 @@ export const PROCESSING_REFUSAL = deploymentCase(
     for (const value of MALFORMED_PERMISSIONS) {
       // biome-ignore lint/performance/noAwaitInLoops: Each attempt starts a new isolated authorization.
       const reply = await fixture.authorizeDetails([{ ...fixture.ordinaryDetail, processing_permissions: value }]);
-      if (issuesCredential(reply, issuedCodes)) {
+      if (issuesCredential(reply, issuedCodes, fixture.registeredRedirectUri)) {
         return fail("A malformed permission request was answered with a credential or grant.");
       }
-      decisions.add(classify(reply));
+      decisions.add(classify(reply, fixture.registeredRedirectUri));
     }
     if (decisions.has("wrong")) {
       return fail("A malformed permission request did not receive invalid_authorization_details without issuance.");

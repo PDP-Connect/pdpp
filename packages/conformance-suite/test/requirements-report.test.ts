@@ -176,6 +176,25 @@ test("one role's Not applicable case never decides another role's result for the
   }
 });
 
+test("an unresolvable failed case counts against every role bound by its clause", () => {
+  const base = clauseWith(
+    (c) =>
+      c.level === "must" &&
+      c.role.includes("authorization-server") &&
+      c.role.includes("resource-server") &&
+      c.caseIds.length > 0
+  );
+  const clause = { ...base, partial: false, caseIds: [...base.caseIds, "MISSING-ROLE/failed-observation"] };
+  const results = new Map(
+    clause.caseIds.map((caseId) => [caseId, { outcome: caseId.startsWith("MISSING-ROLE/") ? "fail" : "pass" }] as const)
+  );
+  const assessed = assessClause(clause, results as never, new Set(["authorization-server", "resource-server"]));
+  assert.deepEqual(
+    assessed.applicableByRole.map(({ result }) => result),
+    ["fail", "fail"]
+  );
+});
+
 test("roll-up: a gap note describes what the evidence does not establish and never lowers a pass", () => {
   assert.equal(roll(["pass"], "black-box-http", "the expiry half is untested").result, "pass");
 });

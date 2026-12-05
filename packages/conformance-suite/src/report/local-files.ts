@@ -1,7 +1,16 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { existsSync, mkdtempSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  lstatSync,
+  mkdtempSync,
+  readlinkSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 
 export class ReportPathError extends Error {}
@@ -10,6 +19,26 @@ function reportFilePath(path: string): string {
   // A final symlink is replaced by rename. Directory symlinks alias the output.
   const absolute = resolve(path);
   return join(realpathSync(dirname(absolute)), basename(absolute));
+}
+
+function inputPath(path: string): string {
+  const absolute = resolve(path);
+  try {
+    const info = lstatSync(absolute);
+    if (info.isSymbolicLink()) {
+      const target = readlinkSync(absolute);
+      const resolvedTarget = resolve(dirname(absolute), target);
+      return existsSync(resolvedTarget) ? realpathSync(resolvedTarget) : resolvedTarget;
+    }
+    return realpathSync(absolute);
+  } catch {
+    return absolute;
+  }
+}
+
+function comparisonPath(path: string): string {
+  // Windows and the default macOS filesystem are case-insensitive.
+  return process.platform === "win32" || process.platform === "darwin" ? path.toLocaleLowerCase("en-US") : path;
 }
 
 export function writePrivateReport(path: string, contents: string): void {
@@ -25,9 +54,10 @@ export function writePrivateReport(path: string, contents: string): void {
 }
 
 export function checkDestinations(paths: readonly string[], inputs: readonly string[]): void {
-  const destinations = new Set(paths.map(reportFilePath));
+  const destinations = new Set(paths.map((path) => comparisonPath(reportFilePath(path))));
   const aliasesInput = inputs.some(
-    (path) => destinations.has(reportFilePath(path)) || (existsSync(path) && destinations.has(realpathSync(path)))
+    (path) =>
+      destinations.has(comparisonPath(reportFilePath(path))) || destinations.has(comparisonPath(inputPath(path)))
   );
   if (destinations.size !== paths.length || aliasesInput) {
     throw new ReportPathError("Report destinations must be distinct from each other and from inputs.");

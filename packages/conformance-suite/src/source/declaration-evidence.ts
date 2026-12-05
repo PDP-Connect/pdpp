@@ -28,15 +28,18 @@ export function sourceDeclarationCheckId(clauseId: string): string | undefined {
 
 export interface SourceDeclarationEvidence {
   readonly actor: "source-declaration";
+  readonly applicability?: { readonly condition: string; readonly evidence: string };
   readonly check_id: string;
   readonly clause_id: string;
   readonly issue_codes?: readonly string[];
-  readonly result: "pass" | "fail" | "not-tested" | "partial" | "review-required";
+  readonly result: "pass" | "fail" | "not-tested" | "not-applicable" | "partial" | "review-required";
 }
 
 export function declarationEvidence(check: {
   readonly status: DeclarationCheck["status"];
   readonly issues?: readonly Issue[];
+  readonly languageMapsPresent?: boolean;
+  readonly consentTimePresent?: boolean;
 }): SourceDeclarationEvidence[] {
   return Object.entries(SOURCE_DECLARATION_CHECKS).map(([clause, checkId]) => {
     const issueCodes = [
@@ -52,6 +55,26 @@ export function declarationEvidence(check: {
     }
     if (check.status !== "pass") {
       return { ...base, result: "not-tested" };
+    }
+    if (clause === "5.5-6" && check.languageMapsPresent === false) {
+      return {
+        ...base,
+        result: "not-applicable",
+        applicability: {
+          condition: "A localized language map is present.",
+          evidence: "The checked declaration contains no localized language maps.",
+        },
+      };
+    }
+    if (clause === "5.6-2" && check.consentTimePresent === false) {
+      return {
+        ...base,
+        result: "not-applicable",
+        applicability: {
+          condition: "A stream declares consent_time_field.",
+          evidence: "The checked declaration has no consent_time_field in any stream.",
+        },
+      };
     }
     if (clause === "5.6-4") {
       return { ...base, result: "review-required" };
