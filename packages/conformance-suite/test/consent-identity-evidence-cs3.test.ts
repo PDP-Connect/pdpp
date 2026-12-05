@@ -108,3 +108,50 @@ test("AS-48 retrieval: an empty audit is not a pass", async () => {
   });
   assert.equal(await outcome(RETRIEVAL, { declarationFetch }), "not-verified");
 });
+
+const UNACCEPTED = "AS-52/request-naming-an-unaccepted-source-neither-retrieves-nor-accepts-it";
+const NAMED_SOURCE = "https://pdpp-conformance.invalid/source/named-by-request-only";
+const ACCEPTED_SOURCE = "https://pdpp-conformance.invalid/source/accepted";
+
+type Submit = NonNullable<SelectionFixture["submit"]>;
+
+/** Which of the two requests (accepted-source control, request naming an unaccepted source) reach owner review. */
+function submitting(control: boolean, named: boolean): Submit {
+  return async (details) => {
+    const names = JSON.stringify(details).includes(NAMED_SOURCE);
+    const reaches = names ? named : control;
+    return reaches
+      ? { outcome: { status: 200 }, choose: async () => null }
+      : { outcome: { status: 400, errorCode: "invalid_authorization_details" } };
+  };
+}
+
+/** First read before the requests, later reads after; `after` null when the audit is unavailable. */
+function activity(after: { accepted: string[]; retrievals: string[] } | null): NonNullable<SelectionFixture["declarationActivity"]> {
+  let reads = 0;
+  return async () => {
+    reads += 1;
+    return reads === 1 ? { accepted: [ACCEPTED_SOURCE], retrievals: [] } : after;
+  };
+}
+
+const quiet = { accepted: [ACCEPTED_SOURCE], retrievals: [] };
+
+test("AS-52: a request naming an unaccepted source that reaches owner review fails without the after snapshot", async () => {
+  assert.equal(await outcome(UNACCEPTED, { submit: submitting(true, true), declarationActivity: activity(null) }), "fail");
+});
+
+test("AS-52: a request naming an unaccepted source that reaches owner review fails when the control did not", async () => {
+  assert.equal(await outcome(UNACCEPTED, { submit: submitting(false, true), declarationActivity: activity(quiet) }), "fail");
+});
+
+test("AS-52: a retrieval from the named authority fails when the accepted-source control did not reach review", async () => {
+  const retrieved = { accepted: [ACCEPTED_SOURCE], retrievals: ["https://pdpp-conformance.invalid/declaration"] };
+  assert.equal(await outcome(UNACCEPTED, { submit: submitting(false, false), declarationActivity: activity(retrieved) }), "fail");
+});
+
+test("AS-52: a clean capture passes; a missing control or snapshot with nothing observed is Not verified", async () => {
+  assert.equal(await outcome(UNACCEPTED, { submit: submitting(true, false), declarationActivity: activity(quiet) }), "pass");
+  assert.equal(await outcome(UNACCEPTED, { submit: submitting(false, false), declarationActivity: activity(quiet) }), "not-verified");
+  assert.equal(await outcome(UNACCEPTED, { submit: submitting(true, false), declarationActivity: activity(null) }), "not-verified");
+});

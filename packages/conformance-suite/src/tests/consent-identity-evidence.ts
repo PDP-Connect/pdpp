@@ -16,6 +16,7 @@ import { advisory, arrange, fail, pass, unverified } from "../harness/runner.ts"
 import type {
   ConsentLogoRender,
   ConsentLogoVariant,
+  DeclarationActivity,
   DeclarationFetchAttempt,
   DeclarationFetchScenario,
   DeclarationFetchTrace,
@@ -219,6 +220,18 @@ function fetchAddressCase(): ConformanceCase {
 
 const UNACCEPTED_SOURCE = "https://pdpp-conformance.invalid/source/named-by-request-only";
 
+function namedAuthorityOffence(before: DeclarationActivity, after: DeclarationActivity): string | null {
+  const { host } = new URL(UNACCEPTED_SOURCE);
+  if (after.retrievals.some((url) => url.includes(host))) {
+    return "The AS retrieved a declaration from the authority the request named.";
+  }
+  const known = new Set(before.accepted);
+  if (after.accepted.some((authority) => !known.has(authority))) {
+    return "The AS added an accepted authority because a request named a source.";
+  }
+  return null;
+}
+
 function unacceptedAuthorityCase(): ConformanceCase {
   return consentCase(
     { requirementId: "AS-52" },
@@ -238,27 +251,24 @@ function unacceptedAuthorityCase(): ConformanceCase {
         return unverified("The synthetic source is already an accepted authority, so it is not a new one.");
       }
       const control = await fixture.submit([both]);
-      if (!(control?.choose && accepted(control.outcome))) {
-        return unverified("The accepted-source control did not reach owner review.");
-      }
       const named = await fixture.submit([detail(both.streams, { source: { id: UNACCEPTED_SOURCE } })]);
       if (!named) {
         return unverified("No target observation for the request naming an unaccepted source.");
       }
-      const after = await arrange("declaration activity after", activity);
-      if (!after) {
-        return unverified("No trust record and retrieval audit snapshot was captured after the request.");
-      }
+      // Offences first: a failure already observed is not discarded by a missing control or snapshot.
       if (named.choose) {
         return fail("A request naming an unaccepted source reached owner review.");
       }
-      const { host } = new URL(UNACCEPTED_SOURCE);
-      if (after.retrievals.some((url) => url.includes(host))) {
-        return fail("The AS retrieved a declaration from the authority the request named.");
+      const after = await arrange("declaration activity after", activity);
+      const offence = after && namedAuthorityOffence(before, after);
+      if (offence) {
+        return fail(offence);
       }
-      const known = new Set(before.accepted);
-      if (after.accepted.some((authority) => !known.has(authority))) {
-        return fail("The AS added an accepted authority because a request named a source.");
+      if (!(control?.choose && accepted(control.outcome))) {
+        return unverified("The accepted-source control did not reach owner review.");
+      }
+      if (!after) {
+        return unverified("No trust record and retrieval audit snapshot was captured after the request.");
       }
       return pass();
     }
