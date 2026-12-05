@@ -628,7 +628,9 @@ export function makeContext(adapter: TargetAdapter, streams: readonly SeededStre
     streams,
     streamWith: (semantics) => streams.find((s) => s.semantics === semantics),
     path: (suffix) => {
-      if (adapter.queryBaseRequired && adapter.queryBase === undefined) {
+      const queryEndpoint =
+        suffix === "/streams" || suffix.startsWith("/streams/") || suffix === "/blobs" || suffix.startsWith("/blobs/");
+      if (queryEndpoint && adapter.queryBaseRequired && adapter.queryBase === undefined) {
         throw new MissingFamilyInput("The target metadata did not provide a valid pdpp_core_query_base.");
       }
       return `${base}${suffix.startsWith("/") ? suffix : `/${suffix}`}`;
