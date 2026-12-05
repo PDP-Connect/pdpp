@@ -406,6 +406,15 @@ describe("a harness exception is Not verified for the suite, never a verdict on 
     assert.equal(result.detail, "Precondition not arranged: A refresh token for the selected grant");
   });
 
+  it("preserves a suite-authored family input when a case throws it directly", async () => {
+    const result = await runCase(
+      throwing(new MissingFamilyInput("A family read after expiry")),
+      makeContext(stubAdapter("http://example.test"), [STREAM])
+    );
+    assert.equal(result.outcome, "not-verified");
+    assert.equal(result.detail, "A family read after expiry");
+  });
+
   it("redacts a fake credential in a suite-authored precondition without hiding its missing input", async () => {
     const credential = "fake-secret-value";
     const result = await runCase(

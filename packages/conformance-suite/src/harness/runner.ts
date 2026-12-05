@@ -597,6 +597,12 @@ export async function runCase(conformanceCase: ConformanceCase, rawContext: Case
         blockedBy: error.blockedBy,
         cause: "target",
       };
+    } else if (error instanceof MissingFamilyInput) {
+      verdict = {
+        outcome: "not-verified",
+        detail: redactCredentials(error.message),
+        cause: "target",
+      };
     } else if (error instanceof IncompleteExchange) {
       verdict = {
         outcome: "not-verified",
