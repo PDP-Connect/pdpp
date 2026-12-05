@@ -82,6 +82,7 @@ function inspectMigrated(document: Record<string, unknown>, bytes: Uint8Array) {
       {
         clauseId: "migrated-legacy-assessment",
         status: invalid.length ? "fail" : "pass",
+        basis: "legacy-report-structure-only",
         scenariosChecked: migrated.length,
         invalid,
       },
