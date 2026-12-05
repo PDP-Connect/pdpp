@@ -8,7 +8,14 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
 import { LIFECYCLE_ORDERING_CASES } from "../src/tests/lifecycle-ordering.ts";
-import { json, lifecycleTarget, runWithWireEdit, unchanged } from "./fixtures/lifecycle-target.ts";
+import {
+  expectFail,
+  json,
+  lifecycleTarget,
+  rewriteGrants,
+  runWithWireEdit,
+  unchanged,
+} from "./fixtures/lifecycle-target.ts";
 
 const scenario = (suffix: string) => {
   const found = LIFECYCLE_ORDERING_CASES.find(({ caseId }) => caseId.endsWith(`/${suffix}`));
@@ -47,3 +54,29 @@ for (const [label, reply] of [
     assert.notEqual(result.outcome, "pass", result.detail ?? "");
   });
 }
+
+const RETENTION = "compaction-preserves-unresolved-erasure-and-recovery-bindings";
+
+it("history retention fails when an acknowledged erasure is not in effect", async () => {
+  const result = await runWithWireEdit(
+    scenario(RETENTION),
+    lifecycleTarget(() => ({ ownerErase: () => Promise.resolve({ acknowledged: true }) })),
+    unchanged
+  );
+  expectFail(result);
+});
+
+it("history retention fails when the retained report resurrects the grant", async () => {
+  const result = await runWithWireEdit(scenario(RETENTION), lifecycleTarget(), async (request, forward) => {
+    if (!request.body.includes("report=retained")) {
+      return null;
+    }
+    return rewriteGrants(await forward(), (grant) => {
+      grant.read_state = "active";
+      grant.held_data = "permitted";
+      Reflect.deleteProperty(grant, "erasure");
+      Reflect.deleteProperty(grant, "ended_at");
+    });
+  });
+  expectFail(result);
+});

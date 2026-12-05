@@ -69,6 +69,10 @@ function writeRefusal(wire: PdppResponse, actual: Readonly<Record<string, unknow
   return refused || structured ? undefined : unverified("The pending write returned no structured authority decision.");
 }
 
+/** An observed assessment that is not the ended, erasing state. A missing assessment is not observed. */
+const notEnded = (answer: Readonly<Record<string, unknown>>) =>
+  answer.read_state !== undefined && !(answer.read_state === "revoked" && answer.held_data === "erase");
+
 const inFlight = (operation: "query" | "write") =>
   lifecycleCase(
     operation === "query" ? "AS-40" : "AS-44",
@@ -239,6 +243,9 @@ const historyRetention = lifecycleCase(
     }
     await fixture.advanceTo(T0 + 2 * HOUR);
     const original = entry(await query(target), target);
+    if (notEnded(original)) {
+      return fail("The acknowledged owner erasure is not in effect: the grant is still readable.");
+    }
     const instructionId = object(original.erasure).instruction_id;
     const recovery = await fixture.recover(target.clientId, [target.grantId]);
     const token = object(recovery.body).access_token;
@@ -254,7 +261,11 @@ const historyRetention = lifecycleCase(
       retention_basis: "synthetic legal duty",
       retention_scope: "synthetic invoices",
     };
-    if (!matches(entry(await query(target, report, token), target), "revoked", "erase", T0)) {
+    const retained = entry(await query(target, report, token), target);
+    if (notEnded(retained)) {
+      return fail("A retained-duty report brought the erased grant back to a readable state.");
+    }
+    if (!matches(retained, "revoked", "erase", T0)) {
       return unverified("Could not establish a legally retained unresolved duty before compaction.");
     }
     await fixture.advanceTo(T0 + 60 * DAY);
