@@ -1,0 +1,127 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+//
+// Read cases of the resources family judge the decided response, not a response that merely has the right body shape.
+
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { runFamilyCase } from "../src/harness/runner.ts";
+import type { Answer, Exchange } from "./fixtures/edit-proxy.ts";
+import { behind, byId, json, parsed, rowsOf, sinceOf } from "./fixtures/resource-front.ts";
+
+const INSTANCE_PARAM = /instance_id=[^"&]+/u;
+const RECORDS = /\/streams\/[^/]+\/records$/u;
+const BLOB = /\/blobs?\//u;
+const isList = (exchange: Exchange) => RECORDS.test(exchange.url.pathname);
+const verdict = async (id: string, edit: Parameters<typeof behind>[0]) => {
+  let outcome = "";
+  await behind(edit, async (family) => {
+    ({ outcome } = await runFamilyCase(byId(id), { families: { resources: family } }));
+  });
+  return outcome;
+};
+
+// ---- sameSet counts duplicates
+
+const DUPLICATED = (answer: Answer): Answer => {
+  const body = parsed(answer);
+  const data = rowsOf(body);
+  return data.length > 1 ? json(answer, { ...body, data: [data[0], data[0]] }) : answer;
+};
+
+test("RS-22a does not take a list that repeats one record for the expected two", async () => {
+  assert.equal(
+    await verdict("RS-22a", { edit: (exchange, answer) => (isList(exchange) ? DUPLICATED(answer) : answer) }),
+    "fail"
+  );
+});
+
+test("RS-31a does not take an error that names one ungranted field twice for the two it must name", async () => {
+  const outcome = await verdict("RS-31a", {
+    edit: (exchange, answer) => {
+      const body = parsed(answer);
+      const error = (body.error ?? {}) as Record<string, unknown>;
+      return isList(exchange) && answer.status === 403
+        ? json(answer, { ...body, error: { ...error, message: String(error.message).replace("created_at", "body") } })
+        : answer;
+    },
+  });
+  assert.equal(outcome, "fail");
+});
+
+// ---- RS-32a needs two refusals
+
+test("RS-32a does not pass two identical lists that served the ungranted field and refused nothing", async () => {
+  const outcome = await verdict("RS-32a", {
+    answer: (exchange) =>
+      isList(exchange) && exchange.url.searchParams.has("fields")
+        ? {
+            status: 200,
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ data: [], has_more: false }),
+          }
+        : undefined,
+  });
+  assert.equal(outcome, "fail");
+});
+
+// ---- RS-33a needs a 200
+
+test("RS-33a does not pass lists answered 500 whose body is in the expected order", async () => {
+  const outcome = await verdict("RS-33a", {
+    edit: (exchange, answer) => (isList(exchange) ? { ...answer, status: 500 } : answer),
+  });
+  assert.equal(outcome, "fail");
+});
+
+// ---- RS-23a resumed sync status
+
+test("RS-23a does not pass a resumed sync answered 500 whose body holds the right tombstone", async () => {
+  const outcome = await verdict("RS-23a", {
+    edit: (exchange, answer) => {
+      const since = sinceOf(exchange);
+      return isList(exchange) && since !== null && since !== "beginning" ? { ...answer, status: 500 } : answer;
+    },
+  });
+  assert.equal(outcome, "fail");
+});
+
+// ---- blob fetch
+
+test("RS-23e does not take a blanket 400 on every blob fetch for selector enforcement", async () => {
+  const outcome = await verdict("RS-23e", {
+    answer: (exchange) =>
+      BLOB.test(exchange.url.pathname)
+        ? {
+            status: 400,
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ error: { code: "invalid_request", message: "no" } }),
+          }
+        : undefined,
+  });
+  assert.equal(outcome, "fail");
+});
+
+test("RS-23e does not pass a fetch_url bound to another instance", async () => {
+  const outcome = await verdict("RS-23e", {
+    edit: (_exchange, answer) =>
+      answer.body.includes("fetch_url")
+        ? { ...answer, body: answer.body.replace(INSTANCE_PARAM, "instance_id=someone-elses-handle") }
+        : answer,
+  });
+  assert.equal(outcome, "fail");
+});
+
+test("RS-23e does not pass a record read answered 500 that carries a fetch_url", async () => {
+  const outcome = await verdict("RS-23e", {
+    edit: (_exchange, answer) => (answer.body.includes("fetch_url") ? { ...answer, status: 500 } : answer),
+  });
+  assert.equal(outcome, "fail");
+});
+
+test("the unedited stand-in still passes the cases above", async () => {
+  for (const id of ["RS-22a", "RS-31a", "RS-32a", "RS-33a", "RS-23a", "RS-23e"]) {
+    // biome-ignore lint/performance/noAwaitInLoops: one stand-in at a time.
+    assert.equal(await verdict(id, {}), "pass", id);
+  }
+});

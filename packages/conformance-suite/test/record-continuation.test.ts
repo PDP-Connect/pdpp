@@ -46,6 +46,11 @@ type Defect =
   | "accept-invalid-update"
   | "mutate-then-reject"
   | "serve-deleted-later"
+  | "cursor-missing-later"
+  | "cursor-missing-later-no-flag"
+  | "delete-ignored"
+  | "sparse-extra-row"
+  | "sparse-baseline-duplicate"
   | "first-row-unseeded"
   | "first-row-tombstone"
   | "ignore-required"
@@ -214,6 +219,13 @@ function simulate(defect: Defect, semantics: FixtureSemantics) {
     }
     const more = state.offset + limit < state.items.length;
     const last = page.at(-1)?.row;
+    if (defect === "cursor-missing-later" && state.offset > 0 && more) {
+      // A later page that says more follow, and carries no cursor to follow.
+      return reply(200, { object: "list", data, has_more: true });
+    }
+    if (defect === "cursor-missing-later-no-flag" && state.offset > 0 && more) {
+      return reply(200, { object: "list", data });
+    }
     if (defect === "sync-token-key-bare" && state.sync && state.items.length > 0) {
       // A reply that carries only its token: no records and no has_more.
       return reply(200, { object: "list", ...(!more && { next_changes_since: syncToken(state.horizon) }) });
@@ -248,11 +260,20 @@ function simulate(defect: Defect, semantics: FixtureSemantics) {
       ),
     };
   };
+  const sparseRows = (fields: string | null, from: string) =>
+    defect === "sparse-baseline-duplicate" && from === "beginning"
+      ? [sparseRow(fields), sparseRow(fields)]
+      : [sparseRow(fields)];
   const sparseList = (url: URL, reply: (status: number, body: unknown) => void) => {
     const fields = url.searchParams.get("fields");
     const from = url.searchParams.get("changes_since");
     if (from === null) {
-      return reply(200, { object: "list", data: [sparseRow(fields)], has_more: false });
+      const everything = { ...sparseRow(null), data: { ...sparse } };
+      return reply(200, {
+        object: "list",
+        data: defect === "sparse-extra-row" ? [sparseRow(fields), everything] : [sparseRow(fields)],
+        has_more: false,
+      });
     }
     const earlier = from === "beginning" ? undefined : projections.get(from);
     if (from !== "beginning" && earlier === undefined) {
@@ -264,7 +285,7 @@ function simulate(defect: Defect, semantics: FixtureSemantics) {
     projections.set(token, current);
     return reply(200, {
       object: "list",
-      data: earlier === current ? [] : [sparseRow(fields)],
+      data: earlier === current ? [] : sparseRows(fields, from),
       has_more: false,
       next_changes_since: token,
     });
@@ -293,7 +314,9 @@ function simulate(defect: Defect, semantics: FixtureSemantics) {
       if (typeof key !== "string" || key !== data.id || !records.has(key)) {
         return Promise.resolve("rejected");
       }
-      records.delete(key);
+      if (defect !== "delete-ignored") {
+        records.delete(key);
+      }
       return Promise.resolve("accepted");
     }
     const previous = typeof key === "string" ? records.get(key) : undefined;
@@ -494,6 +517,32 @@ describe("record continuation cases", () => {
         assert.equal(result.outcome, "fail", `${semantics} ${defect}: ${result.detail ?? result.outcome}`);
       }
     }
+  });
+
+  it("fails a continuation that says more follow and gives no cursor, instead of taking it as the end", async () => {
+    for (const defect of ["cursor-missing-later", "cursor-missing-later-no-flag"] as const) {
+      // biome-ignore lint/performance/noAwaitInLoops: each defect owns a loopback server.
+      const result = await runCaseWith(DELETION("mutable_state"), defect, "mutable_state");
+      assert.equal(result.outcome, "fail", `${defect}: ${result.detail ?? result.outcome}`);
+    }
+  });
+
+  it("fails an accepted deletion whose record is still read directly and served on a later page", async () => {
+    for (const semantics of ["append_only", "mutable_state"] as const) {
+      // biome-ignore lint/performance/noAwaitInLoops: each semantics owns a loopback server.
+      const result = await runCaseWith(DELETION(semantics), "delete-ignored", semantics);
+      assert.equal(result.outcome, "fail", `${semantics}: ${result.detail ?? result.outcome}`);
+    }
+  });
+
+  it("fails a sparse read that serves a second row of the record with the withheld field", async () => {
+    const result = await runCaseWith(REQUIRED_SET, "sparse-extra-row", "mutable_state");
+    assert.equal(result.outcome, "fail", result.detail ?? result.outcome);
+  });
+
+  it("does not take a baseline sync that repeats the record as the one control it needs", async () => {
+    const result = await runCaseWith(HIDDEN, "sparse-baseline-duplicate", "mutable_state");
+    assert.notEqual(result.outcome, "pass", result.detail ?? result.outcome);
   });
 
   it("derives the sparse read floor from the local grant and not the current declaration", async () => {

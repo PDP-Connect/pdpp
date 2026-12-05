@@ -104,9 +104,13 @@ test("the cases take every identity from the family's fixture", async () => {
 
 /**
  * A fault that discloses the internal subject in a single-record read and its refusal is also a disclosure of
- * the subject to a client, which RS-12b judges on those surfaces too.
+ * the subject to a client, which RS-12b judges on those surfaces too. A store that serves a mixed `fields`
+ * request instead of refusing it refuses neither name, so RS-32a (two refusals alike) has no refusal to compare.
  */
-const ALSO_FAILS: Readonly<Partial<Record<ResourceFault, readonly string[]>>> = { "8.3-2b": ["RS-12b"] };
+const ALSO_FAILS: Readonly<Partial<Record<ResourceFault, readonly string[]>>> = {
+  "8.3-2b": ["RS-12b"],
+  "RS-31a": ["RS-32a"],
+};
 
 for (const fault of RESOURCE_FAULTS) {
   test(`the ${fault} fault fails only its own cases when the store uses other names`, async () => {

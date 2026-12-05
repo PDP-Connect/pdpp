@@ -341,7 +341,8 @@ async function checkHiddenChange(context: CaseContext, fixture: SparseProjection
   const opening = await read("beginning");
   const baseline = terminal(opening);
   const evidence: Evidence[] = [opening.evidence];
-  if (!(baseline && isDeepStrictEqual(sameRows(opening, record.id, record.instanceId)[0]?.data, expected))) {
+  const seeded = sameRows(opening, record.id, record.instanceId);
+  if (!(baseline && seeded.length === 1 && isDeepStrictEqual(seeded[0]?.data, expected))) {
     return unverified("The initial sparse sync did not return the seeded projection and a terminal checkpoint.");
   }
   const first = await read(baseline.checkpoint);
@@ -508,9 +509,19 @@ async function followToTerminal(
       return "A continuation after a mid-session deletion was refused or malformed.";
     }
     collected.push(...data);
-    cursor = envelope?.has_more === true && typeof envelope.next_cursor === "string" ? envelope.next_cursor : undefined;
-    if (envelope?.has_more === false && typeof envelope.next_changes_since !== "string") {
-      return "The terminal page did not carry next_changes_since.";
+    if (envelope?.has_more === true) {
+      // A page that says more follow must say where: a missing cursor is not the end of the session.
+      if (typeof envelope.next_cursor !== "string" || envelope.next_cursor === "") {
+        return "A continuation page said more records follow and carried no next_cursor.";
+      }
+      cursor = envelope.next_cursor;
+    } else if (envelope?.has_more === false) {
+      if (typeof envelope.next_changes_since !== "string") {
+        return "The terminal page did not carry next_changes_since.";
+      }
+      cursor = undefined;
+    } else {
+      return "A continuation page carried no boolean has_more.";
     }
   }
   return cursor === undefined ? collected : "The session did not terminate within the number of seeded records.";
@@ -556,9 +567,7 @@ async function checkDeletionAfterPageOne(context: CaseContext, semantics: Fixtur
   }
   const gone = await read.detail(victim);
   evidence.push(gone.evidence);
-  if (gone.status !== 404) {
-    return unverified("The deleted record was still directly readable, so the deletion was not committed.");
-  }
+  // The later pages are judged whatever the direct read said: a record served after its deletion decides the case.
   const pages = await followToTerminal(context, fixture, query, body.next_cursor, writes.length, evidence);
   if (typeof pages === "string") {
     return fail(pages, evidence);
@@ -568,6 +577,9 @@ async function checkDeletionAfterPageOne(context: CaseContext, semantics: Fixtur
     return fail("A record deleted after page one was served on a later page of the same session.", evidence);
   }
   const ids = [served, ...later.map((row) => String(row.id))];
+  if (gone.status !== 404) {
+    return unverified("The deleted record was still directly readable, so the deletion was not committed.");
+  }
   const byName = (left: string, right: string) => left.localeCompare(right);
   return isDeepStrictEqual(ids.toSorted(byName), [served, survivor].toSorted(byName)) &&
     later.every((row) => row.deleted !== true)
@@ -641,8 +653,8 @@ async function checkLocalRequiredFields(context: CaseContext) {
       query: { fields: requested },
     });
     evidence.push(list.evidence);
-    const [row] = sameRows(list, record.id, record.instanceId);
-    if (list.status !== 200 || !isDeepStrictEqual(row?.data, expected)) {
+    const matching = sameRows(list, record.id, record.instanceId);
+    if (list.status !== 200 || matching.length !== 1 || !isDeepStrictEqual(matching[0]?.data, expected)) {
       return fail(
         "A sparse read did not return exactly the requested field and the required_fields set the local grant context holds.",
         evidence
