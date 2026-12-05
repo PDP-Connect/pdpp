@@ -66,7 +66,8 @@ const endpoints = defineCase("query-endpoints-and-owner-delete", ["RS-1"], async
     `Get a single record returned ${single.status}.`
   );
   const withBlob = dataOf(list).find(
-    (row) => row.instance_id === instances.first && row.id === records.blobbed && object(object(row.data).blob_ref).blob_id
+    (row) =>
+      row.instance_id === instances.first && row.id === records.blobbed && object(object(row.data).blob_ref).blob_id
   );
   const blobRef = object(object(withBlob?.data).blob_ref);
   const fetchUrl = blobRef.fetch_url;
@@ -78,7 +79,10 @@ const endpoints = defineCase("query-endpoints-and-owner-delete", ["RS-1"], async
     if (seen.failed) {
       return seen.outcome();
     }
-    return { outcome: "not-verified", missingInput: "The known bytes of the fixture blob, to compare the blob fetch with" };
+    return {
+      outcome: "not-verified",
+      missingInput: "The known bytes of the fixture blob, to compare the blob fetch with",
+    };
   }
   seen.expect(
     blob?.status === 200 && known !== undefined && Buffer.from(blob.body).equals(Buffer.from(known)),
@@ -100,6 +104,10 @@ const endpoints = defineCase("query-endpoints-and-owner-delete", ["RS-1"], async
   );
   const { ownerToken } = family;
   if (!ownerToken) {
+    // A failure already observed outranks the missing owner token, which only limits the owner-delete check.
+    if (seen.failed) {
+      return seen.outcome();
+    }
     return { outcome: "not-verified", missingInput: "Owner token for the store" };
   }
   const deleted = await seen.get(family, `/streams/${names.primary}/records/${records.deletable}`, {
