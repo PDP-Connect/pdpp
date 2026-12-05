@@ -50,6 +50,8 @@ export async function exerciseProfileAssertion(
     throw new Error(`Missing role for ${caseId}`);
   }
   const profile = { id: registration.id, version: registration.version, sha256: registration.sha256 };
+  const unavailable: string[] = [];
+  let contradiction: string | undefined;
   for (const step of assertion.trials(registration)) {
     const challenge = randomUUID();
     // biome-ignore lint/performance/noAwaitInLoops: The isolated fixture must finish one trial before it resets for the next.
@@ -76,15 +78,22 @@ export async function exerciseProfileAssertion(
         !Array.isArray(receipt.observed)
       )
     ) {
-      return unverified(`Missing or misbound observation for ${step.name}.`);
+      unavailable.push(`Missing or misbound observation for ${step.name}.`);
+      continue;
     }
-    const { contradiction, missing } = inspectTrial(step, receipt.observed);
-    if (contradiction) {
-      return fail(`The received ${contradiction} contradicts the ${step.name} observation.`);
+    const { contradiction: trialContradiction, missing } = inspectTrial(step, receipt.observed);
+    if (trialContradiction) {
+      contradiction ??= `The received ${trialContradiction} contradicts the ${step.name} observation.`;
     }
     if (missing) {
-      return unverified(`Missing ${missing} observation for ${step.name}.`);
+      unavailable.push(`Missing ${missing} observation for ${step.name}.`);
     }
+  }
+  if (contradiction) {
+    return fail(contradiction);
+  }
+  if (unavailable.length) {
+    return unverified(unavailable.join(" "));
   }
   return pass();
 }
