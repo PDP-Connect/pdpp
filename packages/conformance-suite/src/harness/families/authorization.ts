@@ -92,6 +92,11 @@ export interface AuthorizationFamily extends ConformanceFamily<"authorization", 
   readonly entryPoints?: readonly string[];
   /** Clients hosted on the synthetic HTTPS origin. No preregistration is performed. */
   readonly hostedClients?: Readonly<Record<"valid" | "invalid" | "policyDenied", AuthorizationFamily["client"]>>;
+  /**
+   * A processing permission this AS advertises as supported and whose request its owner review can approve.
+   * Without it a case cannot ask for a permission the AS accepts, so what the AS issues for one is Not verified.
+   */
+  readonly processingPermission?: string;
   /** Authenticated RS observation or its co-located equivalent. */
   readonly introspect?: (token: string) => Promise<unknown>;
   readonly metadataUrl: string;

@@ -21,10 +21,24 @@ const mustCases = AUTHORIZATION_CASES.filter(({ requirements }) =>
 const cites = (testCase: FamilyCase<"authorization">, fault: string) =>
   testCase.requirements.some(({ id }) => id === fault);
 
-function run(testCase: FamilyCase<"authorization">, fault?: AuthorizationFault) {
-  const authorization = createAuthorizationStandIn(undefined, { pushedRequests: false });
+async function run(testCase: FamilyCase<"authorization">, fault?: AuthorizationFault) {
+  // Only the case that issues a permission needs a target that supports one; AS-14a assumes none is advertised.
+  const authorization = createAuthorizationStandIn(undefined, {
+    pushedRequests: false,
+    supportsProcessingPermission: testCase.requirements[0]?.id === "AS-36d",
+  });
   authorization.fault(fault);
-  return runFamilyCase(testCase, { families: { authorization } });
+  if (testCase.verdict !== "per-record") {
+    return await runFamilyCase(testCase, { families: { authorization } });
+  }
+  // A case that states its records apart fails when any record fails and passes only when every one passes.
+  const results = await runFamilyAssertions(testCase, { families: { authorization } });
+  const chosen =
+    results.find(({ outcome }) => outcome === "fail") ??
+    results.find(({ outcome }) => outcome !== "pass") ??
+    results[0];
+  assert.ok(chosen);
+  return { ...chosen, caseId: testCase.caseId };
 }
 
 test("a server with no pushed endpoint publishes none, and the stand-in refuses the route", async () => {
@@ -120,7 +134,9 @@ test("without PAR, the accepted valid-identity redirect is the one the owner rev
       if (hosted && url.pathname !== "/.well-known/oauth-authorization-server" && request.method === "GET") {
         seen += 1;
         // The first valid request gets a generic redirect that is not an owner handoff; only a later one is genuine.
-        return seen === 1 ? Promise.resolve(Response.redirect("https://errors.conformance.invalid/page", 302)) : stand.request(request);
+        return seen === 1
+          ? Promise.resolve(Response.redirect("https://errors.conformance.invalid/page", 302))
+          : stand.request(request);
       }
       return stand.request(request);
     },
