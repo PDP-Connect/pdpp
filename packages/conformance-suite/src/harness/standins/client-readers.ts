@@ -243,6 +243,12 @@ export function openResultReaderWith(defects: DefectSet): OpenRecordReader {
       }
       const next = (await response.json()) as ResultToken;
       const streams = resultStreams(next, defects);
+      const hasAccessToken = typeof next.access_token === "string" && next.access_token.trim().length > 0;
+      const allowsMissingGrant = has("ignore-missing-refresh-result") || has("ignore-malformed-refresh-result");
+      const malformedResult = !(hasAccessToken && (streams.length || allowsMissingGrant));
+      if (malformedResult) {
+        return { ok: false, status: response.status };
+      }
       const mixedResult =
         Array.isArray(next.authorization_details) && next.authorization_details.length === 2 && streams.length === 1;
       if (
@@ -293,8 +299,11 @@ const KNOWN_MEMBERS = new Set([
   "pdpp_provider_connect_version",
 ]);
 
-export function openIssuerAppWith(defects: DefectSet): OpenIssuerBoundClient {
+export function openIssuerAppWith(defects: DefectSet, confidentialLifecycle = false): OpenIssuerBoundClient {
   const has = (name: string) => defects.has(name);
+  const lifecycleHeaders = () => ({
+    Authorization: `Basic ${Buffer.from("fixture-client:fixture-lifecycle-secret").toString("base64")}`,
+  });
   interface StoredGrant {
     accessToken: string;
     grantId: string;
@@ -322,6 +331,7 @@ export function openIssuerAppWith(defects: DefectSet): OpenIssuerBoundClient {
     };
     const response = await fetch(metadata.pdpp_grant_lifecycle_endpoint, {
       method: "POST",
+      ...(confidentialLifecycle ? { headers: lifecycleHeaders() } : {}),
       body: new URLSearchParams({ grant_id: grant.grantId, token: grant.accessToken }),
     });
     const body = (await response.json()) as { grants?: { held_data?: string }[] };
@@ -340,6 +350,7 @@ export function openIssuerAppWith(defects: DefectSet): OpenIssuerBoundClient {
         };
         const query = await fetch(metadata.pdpp_grant_lifecycle_endpoint, {
           method: "POST",
+          ...(confidentialLifecycle ? { headers: lifecycleHeaders() } : {}),
           body: new URLSearchParams({ grant_id: grant.grantId, token: grant.accessToken }),
         });
         const { grants } = (await query.json()) as { grants: { erasure?: { instruction_id: string } }[] };
@@ -364,6 +375,7 @@ export function openIssuerAppWith(defects: DefectSet): OpenIssuerBoundClient {
         const retained = has("report-retained");
         const response = await fetch(destination, {
           method: "POST",
+          ...(confidentialLifecycle && !has("report-with-retired-token") ? { headers: lifecycleHeaders() } : {}),
           body: new URLSearchParams({
             grant_id: grant.grantId,
             token: has("report-with-retired-token") ? grant.accessToken : grant.refreshToken,

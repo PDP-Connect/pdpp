@@ -49,6 +49,121 @@ test("sync keeps an in-projection change after a later out-of-projection write",
   }
 });
 
+test("a sync page uses the session snapshot after a later edit", async () => {
+  const isolated = new ReferenceServer([
+    {
+      name: "items",
+      fields: ["id", "value"],
+      primaryKey: ["id"],
+      semantics: "mutable_state",
+      records: [
+        { id: "a", value: "first" },
+        { id: "b", value: "before horizon" },
+      ],
+    },
+  ]);
+  await isolated.start();
+  try {
+    assert.equal(isolated.writeField("items", "b", "value", "at horizon"), true);
+    const url = `${isolated.baseUrl}/v1/streams/items/records`;
+    const headers = { Authorization: "Bearer owner-seeded" };
+    const firstResponse = await fetch(`${url}?changes_since=beginning&limit=1`, { headers });
+    const first = (await firstResponse.json()) as { next_cursor: string };
+    assert.equal(firstResponse.status, 200);
+    assert.equal(isolated.writeField("items", "b", "value", "after horizon"), true);
+
+    const secondResponse = await fetch(`${url}?cursor=${encodeURIComponent(first.next_cursor)}`, { headers });
+    const second = (await secondResponse.json()) as { data: { id: string; data: { value: string } }[] };
+    assert.equal(secondResponse.status, 200);
+    assert.deepEqual(
+      second.data.map(({ id, data }) => [id, data.value]),
+      [["b", "at horizon"]]
+    );
+  } finally {
+    await isolated.stop();
+  }
+});
+
+test("a sync page uses the session snapshot after a later delete", async () => {
+  const isolated = new ReferenceServer([
+    {
+      name: "items",
+      fields: ["id", "value"],
+      primaryKey: ["id"],
+      semantics: "mutable_state",
+      records: [
+        { id: "a", value: "first" },
+        { id: "b", value: "before horizon" },
+      ],
+    },
+  ]);
+  await isolated.start();
+  try {
+    assert.equal(isolated.writeField("items", "b", "value", "at horizon"), true);
+    const url = `${isolated.baseUrl}/v1/streams/items/records`;
+    const headers = { Authorization: "Bearer owner-seeded" };
+    const firstResponse = await fetch(`${url}?changes_since=beginning&limit=1`, { headers });
+    const first = (await firstResponse.json()) as { next_cursor: string };
+    assert.equal(firstResponse.status, 200);
+    assert.equal(isolated.deleteRecord("items", "b"), true);
+
+    const secondResponse = await fetch(`${url}?cursor=${encodeURIComponent(first.next_cursor)}`, { headers });
+    const second = (await secondResponse.json()) as { data: { id: string; data?: { value: string } }[] };
+    assert.equal(secondResponse.status, 200);
+    assert.deepEqual(
+      second.data.map(({ id, data }) => [id, data?.value]),
+      [["b", "at horizon"]]
+    );
+  } finally {
+    await isolated.stop();
+  }
+});
+
+test("compound record keys stay canonical across seed, write, and sync paths", async () => {
+  const isolated = new ReferenceServer([
+    {
+      name: "items",
+      fields: ["tenant", "id", "value"],
+      primaryKey: ["tenant", "id"],
+      semantics: "mutable_state",
+      records: [{ tenant: "acme", id: "7", value: "before" }],
+    },
+  ]);
+  await isolated.start();
+  try {
+    const url = `${isolated.baseUrl}/v1/streams/items/records`;
+    const headers = { Authorization: "Bearer owner-seeded" };
+    const initialResponse = await fetch(`${url}?changes_since=beginning`, { headers });
+    const initial = (await initialResponse.json()) as { next_changes_since: string };
+    assert.equal(initialResponse.status, 200);
+    assert.equal(isolated.writeField("items", '["acme","7"]', "value", "after"), true);
+    const resumedResponse = await fetch(`${url}?changes_since=${encodeURIComponent(initial.next_changes_since)}`, {
+      headers,
+    });
+    const resumed = (await resumedResponse.json()) as {
+      data: { id: string; data: { value: string } }[];
+      next_changes_since: string;
+    };
+    assert.equal(resumedResponse.status, 200);
+    assert.deepEqual(
+      resumed.data.map(({ id, data }) => [id, data.value]),
+      [['["acme","7"]', "after"]]
+    );
+    assert.equal(isolated.deleteRecord("items", '["acme","7"]'), true);
+    const deletedResponse = await fetch(`${url}?changes_since=${encodeURIComponent(resumed.next_changes_since)}`, {
+      headers,
+    });
+    const deleted = (await deletedResponse.json()) as { data: { id: string; deleted?: boolean }[] };
+    assert.equal(deletedResponse.status, 200);
+    assert.deepEqual(
+      deleted.data.map(({ id, deleted: isDeleted }) => [id, isDeleted]),
+      [['["acme","7"]', true]]
+    );
+  } finally {
+    await isolated.stop();
+  }
+});
+
 test("reference writes provisioned records and keeps duplicate-key tombstones per instance", () => {
   const isolated = new ReferenceServer(DEFAULT_FIXTURES);
   const multi = isolated.provisionMultiInstanceStream("fx6_multi");

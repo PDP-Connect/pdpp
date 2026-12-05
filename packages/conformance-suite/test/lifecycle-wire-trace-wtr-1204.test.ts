@@ -414,7 +414,23 @@ it("refusal credit: only the refusals Core 7.21 fixes (400, 401) prove an AS che
       { error: "invalid_token" }
     );
   const bound = [control({ boundKeyThumbprint: "jkt", kind: "refresh" })];
-  assert.equal(stateOf(traceOf([ok, bad(401)], bound), "dpop-binding", "as-refuses:dpop-htm"), "verified");
+  assert.equal(stateOf(traceOf([ok, bad(401)], bound), "dpop-binding", "as-refuses:dpop-htm"), "unobserved");
+  const correctlyCoded = row(
+    "bad",
+    T + 10,
+    401,
+    { dpop: { ...proof("j-bad", T + 10), htm: "GET" }, form: form() },
+    { error: "invalid_dpop_proof" }
+  );
+  assert.equal(stateOf(traceOf([ok, correctlyCoded], bound), "dpop-binding", "as-refuses:dpop-htm"), "verified");
+  const unrelatedCode = row(
+    "bad",
+    T + 10,
+    400,
+    { dpop: { ...proof("j-bad", T + 10), htm: "GET" }, form: form() },
+    { error: "invalid_request" }
+  );
+  assert.equal(stateOf(traceOf([ok, unrelatedCode], bound), "dpop-binding", "as-refuses:dpop-htm"), "unobserved");
   for (const status of [403, 404, 405]) {
     assert.equal(
       stateOf(traceOf([ok, bad(status)], bound), "dpop-binding", "as-refuses:dpop-htm"),
@@ -430,6 +446,18 @@ it("refusal credit: only the refusals Core 7.21 fixes (400, 401) prove an AS che
       traceOf([first, reuse(404)], [control({ boundKeyThumbprint: "jkt", kind: "refresh" })]),
       "dpop-checks",
       "as-refuses:dpop-jti-replay"
+    ),
+    "unobserved"
+  );
+});
+
+it("accepts the registered ES256K signature algorithm as an asymmetric DPoP alg", () => {
+  const acceptedEs256k = row("es256k", T, 200, { dpop: { ...proof("j-es256k", T), alg: "ES256K" }, form: form() });
+  assert.equal(
+    stateOf(
+      traceOf([acceptedEs256k], [control({ boundKeyThumbprint: "jkt", kind: "refresh" })]),
+      "dpop-checks",
+      "as-refuses:dpop-alg"
     ),
     "unobserved"
   );

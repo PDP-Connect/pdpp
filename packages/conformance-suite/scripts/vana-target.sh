@@ -385,7 +385,7 @@ prepare_server_log() {
     log "ERROR: $LOG_FILE is a symlink; refusing to write through it."
     return 1
   fi
-  (umask 077 && : >> "$LOG_FILE") && chmod 600 -- "$LOG_FILE"
+  (umask 077 && : > "$LOG_FILE") && chmod 600 -- "$LOG_FILE"
 }
 
 require_checkout() {
@@ -888,7 +888,7 @@ BOOT
 wait_until_ready() {
   local deadline=$((SECONDS + READY_TIMEOUT_SECONDS))
   while [ "$SECONDS" -lt "$deadline" ]; do
-    if grep -q '"ready":true' "$LOG_FILE" 2>/dev/null &&
+    if recorded_process_alive && grep -q '"ready":true' "$LOG_FILE" 2>/dev/null &&
       curl -fsS -o /dev/null --connect-timeout 2 --max-time 3 \
         "$BASE_URL/.well-known/oauth-protected-resource" 2>/dev/null; then
       log "ready after ~${SECONDS}s on :$PORT"

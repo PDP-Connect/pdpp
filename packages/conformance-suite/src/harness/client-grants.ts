@@ -224,7 +224,7 @@ export function createFixtureGrants(
       return false;
     }
     if (credential.kind === "refresh") {
-      return credential.family.current === key;
+      return credential.family.current === key && readState(credential.family.state, now).read_state === "active";
     }
     return (
       !credential.revoked &&

@@ -525,7 +525,9 @@ export class ReferenceAsAdapter implements TargetAdapter {
     const body = parseJson(await response.text());
     if (response.status >= 400 && response.status < 500 && body) {
       const errorCode = errorCodeOf(body);
-      return { status: response.status, ...(errorCode === undefined ? {} : { errorCode }) };
+      if (errorCode !== undefined) {
+        return { status: response.status, errorCode };
+      }
     }
     if (!(response.ok && body)) {
       throw new PreconditionFailed(`consent review answered ${response.status} without a decoded decision`);

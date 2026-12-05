@@ -217,11 +217,10 @@ test("form PAR binds the selection, PKCE and callback to a single redemption", a
   const { request_uri: expiredUri } = await json<{ request_uri: string }>(eventuallyExpired);
   now += 60_000;
   await error(await resolvePar(as, expiredUri), 400, "invalid_request_uri");
-  assert.ok(
-    peer
-      .requestLog()
-      .some((request) => request.pushedRequestUri === uri && request.body === new URLSearchParams(params).toString())
-  );
+  const parRequest = peer.requestLog().find((request) => request.pushedRequestUri === uri);
+  assert.ok(parRequest);
+  assert.deepEqual(parRequest.body, Object.fromEntries(new URLSearchParams(params)));
+  assert.equal(parRequest.rawBody, new URLSearchParams(params).toString());
 });
 
 test("PAR rejects two Core data-access details without a companion binding", async (t) => {
@@ -1092,7 +1091,11 @@ test("a restart succeeds when another process has tried to take the fixture port
     thief.listen(port, "127.0.0.1", () => resolve(true));
   });
   t.after(() => new Promise<void>((resolve) => (stolen ? thief.close(() => resolve()) : resolve())));
-  assert.equal(stolen, false, `the crashed fixture released port ${port} (${(thief.address() as AddressInfo | null)?.port})`);
+  assert.equal(
+    stolen,
+    false,
+    `the crashed fixture released port ${port} (${(thief.address() as AddressInfo | null)?.port})`
+  );
 
   await controls.restart();
   assert.equal(new URL(metadataUrl).port, String(port));

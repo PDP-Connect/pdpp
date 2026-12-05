@@ -386,23 +386,26 @@ function responseBodyField(body: unknown, field: string): string | undefined {
   return typeof value === "string" ? value : undefined;
 }
 
-async function readBody(request: IncomingMessage): Promise<unknown> {
+async function readBody(
+  request: IncomingMessage
+): Promise<{ readonly value: unknown; readonly captured: unknown; readonly rawBody?: string }> {
   const chunks: Buffer[] = [];
   for await (const chunk of request) {
     chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
   }
   if (chunks.length === 0) {
-    return undefined;
+    return { value: undefined, captured: undefined };
   }
   const text = Buffer.concat(chunks).toString("utf8");
   const mediaType = request.headers["content-type"]?.split(";")[0]?.trim().toLowerCase();
   if (mediaType === "application/x-www-form-urlencoded") {
-    return text;
+    return { value: text, captured: Object.fromEntries(new URLSearchParams(text)), rawBody: text };
   }
   try {
-    return JSON.parse(text);
+    const parsed = JSON.parse(text);
+    return { value: parsed, captured: parsed };
   } catch {
-    return text;
+    return { value: text, captured: text };
   }
 }
 
@@ -501,20 +504,21 @@ async function startFixture(
     const origin = `http://127.0.0.1:${request.socket.localPort}`;
     const url = new URL(request.url ?? "/", origin);
     const exchange = await readBody(request).then(
-      (parsedBody) => ({ body: parsedBody }),
+      (parsedBody) => parsedBody,
       () => undefined
     );
     if (!exchange || response.destroyed) {
       return;
     }
-    const { body } = exchange;
+    const body = exchange.value;
     const captured = {
-      ...(body === undefined ? {} : { body }),
+      ...(exchange.captured === undefined ? {} : { body: exchange.captured }),
       headers: requestHeaders(request),
       method: request.method ?? "GET",
       path: url.pathname,
       query: queryValues(url),
       queryString: url.search,
+      ...(exchange.rawBody === undefined ? {} : { rawBody: exchange.rawBody }),
     };
     const captureIndex = requests.push(captured) - 1;
     if (url.origin !== origin) {

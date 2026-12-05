@@ -953,7 +953,7 @@ export class ReferenceServer {
       // stream, because that is the baseline the client has yet to receive.
       for (const record of stream.records) {
         this.versionClock += 1;
-        const key = recordKey(stream.name, record.id, String(record._instance ?? SEEDED_INSTANCE));
+        const key = this.instanceKey(stream, record);
         this.recordVersions.set(key, this.versionClock);
         this.recordSnapshots.set(key, [{ version: this.versionClock, record: { ...record } }]);
         this.changedFields.set(key, [{ version: this.versionClock, fields: new Set(stream.fields) }]);
@@ -980,7 +980,7 @@ export class ReferenceServer {
     }
     (record as Record<string, unknown>)[field] = value;
     this.versionClock += 1;
-    const key = recordKey(stream, recordId, String(record._instance ?? SEEDED_INSTANCE));
+    const key = this.instanceKey(fixture, record);
     this.recordVersions.set(key, this.versionClock);
     this.recordSnapshots.get(key)?.push({ version: this.versionClock, record: { ...record } });
     const changed = this.changedFields.get(key) ?? [];
@@ -1028,10 +1028,11 @@ export class ReferenceServer {
     }
     (fixture.records as Record_[]).splice(index, 1);
     this.versionClock += 1;
-    const tombstoneKey = recordKey(stream, recordId, String(previous._instance ?? SEEDED_INSTANCE));
+    const canonicalId = this.canonicalKey(fixture, previous);
+    const tombstoneKey = this.instanceKey(fixture, previous);
     this.tombstones.set(tombstoneKey, {
       stream,
-      recordId,
+      recordId: canonicalId,
       previous,
       version: this.versionClock,
       deletedAt: new Date().toISOString(),
@@ -1095,7 +1096,7 @@ export class ReferenceServer {
         ...(r.cursor === null ? {} : { [cursorField]: r.cursor }),
         _instance: r.instanceId,
       }));
-      this.provisionedStreams.push({
+      const fixture: StreamFixture = {
         name,
         fields: ["id", "label", cursorField],
         fieldTypes: { id: "string", label: "string", [cursorField]: "string" },
@@ -1105,10 +1106,11 @@ export class ReferenceServer {
         semantics: "mutable_state",
         multiInstance: true,
         records,
-      });
+      };
+      this.provisionedStreams.push(fixture);
       for (const record of records) {
         this.versionClock += 1;
-        const key = recordKey(name, record.id, String(record._instance ?? SEEDED_INSTANCE));
+        const key = this.instanceKey(fixture, record);
         this.recordVersions.set(key, this.versionClock);
         this.recordSnapshots.set(key, [{ version: this.versionClock, record: { ...record } }]);
         this.changedFields.set(key, [{ version: this.versionClock, fields: new Set(["id", "label", cursorField]) }]);
@@ -2099,9 +2101,11 @@ export class ReferenceServer {
         if (syncHorizon === null) {
           return true;
         }
-        const key = recordKey(fixture.name, record.id, String(record._instance ?? SEEDED_INSTANCE));
-        const version = this.recordVersions.get(key) ?? 0;
-        if (!(version > syncHorizon && version <= sessionHorizon)) {
+        const key = this.instanceKey(fixture, record);
+        const version = this.recordSnapshots
+          .get(key)
+          ?.findLast((snapshot) => snapshot.version <= sessionHorizon)?.version;
+        if (version === undefined || !(version > syncHorizon)) {
           return false;
         }
         // Clause 8.9-13: eligibility is computed on the GRANT-AUTHORIZED
@@ -2201,7 +2205,24 @@ export class ReferenceServer {
         ),
       });
 
-      const storeRecords = foreignOwnerList && !this.has("ignore-subject-scope") ? [] : fixture.records;
+      const currentRecords = foreignOwnerList && !this.has("ignore-subject-scope") ? [] : fixture.records;
+      const deletedByHorizon = new Set(
+        [...this.tombstones.entries()]
+          .filter(([key, tombstone]) => key.startsWith(`${fixture.name}\n`) && tombstone.version <= sessionHorizon)
+          .map(([key]) => key)
+      );
+      const syncRecords = isSync
+        ? [...this.recordSnapshots.entries()]
+            .filter(([key]) => key.startsWith(`${fixture.name}\n`))
+            .flatMap(([key, snapshots]) => {
+              const snapshot = snapshots.findLast((entry) => entry.version <= sessionHorizon);
+              if (snapshot === undefined) {
+                return [];
+              }
+              return deletedByHorizon.has(key) ? [] : [snapshot.record];
+            })
+        : currentRecords;
+      const storeRecords = currentRecords === fixture.records ? syncRecords : currentRecords;
       const eligible = storeRecords.filter(inGrantInstances).filter(withinWindow).filter(eligibleForSync);
       // Clause 4.3-6: a changes_since feed on a grant that lists several
       // instances is still a changes_since feed (Section 9 RS item 7).
@@ -2238,7 +2259,7 @@ export class ReferenceServer {
       // envelope for `fields=name` and strips everything but `id` for
       // `fields=id`.
       const deletions =
-        syncHorizon === null || this.has("omit-tombstones") || storeRecords !== fixture.records
+        syncHorizon === null || this.has("omit-tombstones") || currentRecords !== fixture.records
           ? []
           : [...this.tombstones.values()]
               .filter((tombstone) => {
@@ -2250,9 +2271,7 @@ export class ReferenceServer {
                   return false;
                 }
                 const atStart = this.recordSnapshots
-                  .get(
-                    recordKey(fixture.name, tombstone.recordId, String(tombstone.previous._instance ?? SEEDED_INSTANCE))
-                  )
+                  .get(this.instanceKey(fixture, tombstone.previous))
                   ?.findLast((entry) => entry.version <= syncHorizon)?.record;
                 return (
                   atStart &&
@@ -2667,6 +2686,11 @@ export class ReferenceServer {
       return record.id;
     }
     return JSON.stringify(components, null, this.has("noncanonical-compound-key") ? 2 : 0);
+  }
+
+  /** The shared key for every version, snapshot, changed-field, and tombstone path. */
+  private instanceKey(fixture: StreamFixture, record: Record_): string {
+    return recordKey(fixture.name, this.canonicalKey(fixture, record), String(record._instance ?? SEEDED_INSTANCE));
   }
 
   /** Resolve a Bearer credential to its principal, as introspection would. */

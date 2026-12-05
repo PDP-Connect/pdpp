@@ -40,3 +40,25 @@ it("issues a token with a positive expires_in for an open window", () => {
   const result = grants().issue(grant("2026-01-02T00:00:00Z"));
   assert.ok(result && (result.expires_in ?? 0) > 0);
 });
+
+it("does not let an expired grant's refresh token write lifecycle state", () => {
+  let now = NOW;
+  const fixture = createFixtureGrants(() => now, clientCredentials({ clientId: "fixture-client" }));
+  const issued = fixture.issue(grant("2026-01-01T00:00:01Z"));
+  assert.ok(issued?.refresh_token);
+  now += 2000;
+  let responseBody = "";
+  const response = {
+    writeHead: () => response,
+    end: (body: string) => {
+      responseBody = body;
+      return response;
+    },
+    setHeader: () => response,
+  } as never;
+  fixture.lifecycle(
+    new URLSearchParams({ token: issued.refresh_token, grant_id: "grant-1", pdpp_disposition: "delete" }),
+    response
+  );
+  assert.equal(JSON.parse(responseBody).grants[0].error, "current_authentication_required");
+});

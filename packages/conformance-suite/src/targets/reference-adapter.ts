@@ -242,11 +242,11 @@ function sameDeclarationContent(a: SourceDeclarationSubmission, b: SourceDeclara
       .sort((x, y) => x.name.localeCompare(y.name));
   return isDeepStrictEqual(
     {
-      selectionPresets: a.selectionPresets,
+      ...a,
       streams: normalizeStreams(a.streams),
     },
     {
-      selectionPresets: b.selectionPresets,
+      ...b,
       streams: normalizeStreams(b.streams),
     }
   );

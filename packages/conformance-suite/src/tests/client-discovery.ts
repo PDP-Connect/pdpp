@@ -60,10 +60,17 @@ function observedPermissionRequests(request: ClientRequest, readablePushedUris: 
   const query = new URLSearchParams(request.queryString ?? request.query);
   // biome-ignore lint/suspicious/noUnnecessaryConditions: The capture's header record omits absent headers.
   const contentType = request.headers["content-type"]?.split(";")[0]?.trim().toLowerCase();
-  const form =
-    request.method === "POST" && contentType === "application/x-www-form-urlencoded" && typeof request.body === "string"
-      ? new URLSearchParams(request.body)
-      : undefined;
+  let body: URLSearchParams | undefined;
+  if (typeof request.body === "string") {
+    body = new URLSearchParams(request.body);
+  } else if (request.body && typeof request.body === "object") {
+    body = new URLSearchParams(
+      Object.entries(request.body).flatMap(([key, value]) =>
+        typeof value === "string" ? [[key, value] as [string, string]] : []
+      )
+    );
+  }
+  const form = request.method === "POST" && contentType === "application/x-www-form-urlencoded" ? body : undefined;
   const params = form ? new URLSearchParams([...query, ...form]) : query;
   const rawDetails = params.getAll("authorization_details");
   const parsed = rawDetails.map(parseAuthorizationDetails);
