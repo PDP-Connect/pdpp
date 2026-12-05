@@ -844,6 +844,10 @@ export async function createPdppClientUnderTest(
   >();
   let grantSourceKind: string | undefined;
 
+  // Suite fixtures exercise terminal and two-page syncs; allow 128 pages before
+  // treating a non-terminating continuation chain as a protocol error.
+  const MAX_SYNC_PAGES = 128;
+
   function getPage(stream: string, query: Readonly<Record<string, string>>): Promise<RsResponse> {
     return client.getJson(`/v1/streams/${encodeURIComponent(stream)}/records`, query);
   }
@@ -885,7 +889,9 @@ export async function createPdppClientUnderTest(
     let response = await getPage(stream, query);
     let nextCursor: string | undefined;
     const pageCursors = new Set<string>();
+    let pages = 0;
     while (response.ok) {
+      pages += 1;
       const body = response.body as {
         readonly data: readonly SyncRecord[];
         readonly has_more: boolean;
@@ -903,7 +909,7 @@ export async function createPdppClientUnderTest(
         syncStates.set(stream, { records, nextChangesSince, nextCursor });
         return actionResult(response);
       }
-      if (!cursor || pageCursors.has(cursor)) {
+      if (!cursor || pageCursors.has(cursor) || pages >= MAX_SYNC_PAGES) {
         return { errorCode: "protocol_error", ok: false, status: response.status };
       }
       pageCursors.add(cursor);

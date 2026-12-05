@@ -961,6 +961,22 @@ it("verifies each isolated invalid_request rejection and credits none that has a
   );
 });
 
+it("does not treat a malformed request refused after its credential was disabled as a Core 7.21 violation", () => {
+  const disabledBeforeReceipt = edit((t) => {
+    const credential = t.controls.find(({ id }) => id === "pub-access");
+    assert.ok(credential);
+    Object.assign(credential, { disabledAt: T + 5000 });
+    Object.assign(t.decisions.find(({ transactionId }) => transactionId === "f-malformed") ?? {}, {
+      status: 401,
+      error: "invalid_token",
+    });
+  });
+  assert.equal(
+    states(disabledBeforeReceipt, "invalid-request")["as-rejects-with-invalid-request:form-malformed"],
+    "unobserved"
+  );
+});
+
 it("fails the client whose own capture breaks a request-shape rule, and ignores foreign audit records", () => {
   const publicTwice = edit((t) => tweak(t, "ok-1", withForm({ grantIdCount: 2 })));
   assert.equal(states(publicTwice, "client-request-shape")["client-public-names-the-grant-once"], "violated");

@@ -1229,6 +1229,7 @@ function invalidRequestFacet(transactions: readonly Transaction[], defect: FormD
   const wrong = transactions.filter(
     (tx) =>
       refused(tx.decision.status) &&
+      live(tx) &&
       tx.defects.length === 1 &&
       tx.defects[0] === defect &&
       !(tx.decision.status === 400 && tx.decision.error === "invalid_request")
