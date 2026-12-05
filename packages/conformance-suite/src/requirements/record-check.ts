@@ -39,6 +39,9 @@ function keywordLevels(text: string): ReadonlySet<RequirementLevel> {
 // own heading section. Any other lead-in governs only what follows it directly.
 const SECTION_WIDE = /\bMUST (?:implement|provide) (?:this|it)\b/u;
 const TABLE_OR_RULES = /\bnormative\b|\bconformance requirement\b|\bThe following rules\b/u;
+// "non-normative" and "not a conformance requirement" deny the force the words above grant.
+const NEGATED_FORCE = /\bnon-normative\b|\b(?:not|never|isn't|aren't)\s+(?:be\s+)?(?:a\s+|an\s+)?(?:normative|conformance requirements?)\b/giu;
+const affirmsForce = (lead: string) => TABLE_OR_RULES.test(lead.replace(NEGATED_FORCE, " "));
 // What makes a keyword-free statement binding: a Section 9 conformance lead-in
 // or one of the statements above. A modal in another duty's sentence does not:
 // a keyword lead-in gives a list item that keyword's level instead.
@@ -133,7 +136,7 @@ const TABLE_ROW_OR_ITEM = /^\s*(?:\||\d+\.\s|[-*]\s)/u;
 const SENTENCE_SPLIT = /(?<=[.!?:])\s+(?=[A-Z`"'([])/u;
 
 function isForce(lead: string): boolean {
-  return FORCE.test(lead) || SECTION_WIDE.test(lead) || TABLE_OR_RULES.test(lead);
+  return FORCE.test(lead) || SECTION_WIDE.test(lead) || affirmsForce(lead);
 }
 
 /** The keyword levels of the last sentence of the lead-in that carries a keyword: the duty the list or table below belongs to. */
@@ -175,7 +178,7 @@ function leadInGoverns(lines: readonly string[], leadIn: number, item: number): 
   if (SECTION_WIDE.test(lead)) {
     return withinScope(lines, leadIn, item, ownLevel);
   }
-  if (TABLE_OR_RULES.test(lead)) {
+  if (affirmsForce(lead)) {
     return (
       TABLE_ROW_OR_ITEM.test(lines[item - 1] ?? "") &&
       withinScope(lines, leadIn, item, FOLLOWING_RULES.test(lead) ? ownLevel : 2)
@@ -266,6 +269,44 @@ function polarityDiffers(condition: string, block: string): boolean {
   return nearest.length > 0 && negates(condition, common, true) && !negates(block, common, true);
 }
 
+const CODE_NEGATOR = new Set(["not", "never", "cannot", "without", "absent", "missing", "omitted", "unset"]);
+const CODE_WINDOW = 2;
+const NON_WORD_SPLIT = /[^a-z]+/u;
+const CODE_PLACEHOLDER = "codespan";
+
+/** Whether a negator sits right beside a code span, so a "no" in a table column does not count. */
+const negatesCodeSpan = (text: string): boolean => {
+  const words = text
+    .replace(KEYWORD_SPAN, " ")
+    .replace(CODE_SPAN, ` ${CODE_PLACEHOLDER} `)
+    .toLowerCase()
+    .replace(IDIOM, " ")
+    .replace(CONTRACTED_NOT, " not")
+    .replace(NON_WORD, " ")
+    .split(WORD_SPLIT)
+    .filter(Boolean);
+  return words.some(
+    (word, at) =>
+      word === CODE_PLACEHOLDER &&
+      (words[at - 1] === "no" ||
+        words.slice(Math.max(0, at - CODE_WINDOW), at).some((near) => CODE_NEGATOR.has(near)) ||
+        words.slice(at + 1, at + 1 + CODE_WINDOW).some((near) => CODE_NEGATOR.has(near)))
+  );
+};
+
+/**
+ * A condition accepted only because its code spans appear in the cited block still has to agree with the
+ * clauses that carry those spans: "`foo` is absent" is not stated by a line that says "`foo` is present".
+ */
+function codeClausePolarityDiffers(condition: string, block: string, codeSpans: readonly string[]): boolean {
+  if (negatesCodeSpan(condition)) {
+    // Core may state the negative in another clause of the block ("Absent means all records."), but it must state it somewhere.
+    return !(negatesCodeSpan(block) || block.toLowerCase().split(NON_WORD_SPLIT).some((word) => CODE_NEGATOR.has(word)));
+  }
+  const carrying = block.split(CLAUSE_SPLIT).filter((clause) => codeSpans.every((span) => clause.includes(span)));
+  return carrying.length > 0 && carrying.every(negatesCodeSpan);
+}
+
 /** Content words reduced to a short stem, so "queries" and "query", "directs" and "direction" meet. */
 function contentWords(text: string): ReadonlySet<string> {
   const words = text
@@ -320,6 +361,9 @@ function conditionProblem(
   const namesCode = codeSpans.length > 0 && codeSpans.every((span) => block.includes(span));
   if (!(namesCode || statesCondition(wanted, found))) {
     return `Core line ${trigger.coreLine} does not state the condition "${trigger.condition}"`;
+  }
+  if (namesCode && !statesCondition(wanted, found) && codeClausePolarityDiffers(trigger.condition, block, codeSpans)) {
+    return `Core line ${trigger.coreLine} does not state the condition "${trigger.condition}": its negation differs from Core's`;
   }
   if (polarityDiffers(trigger.condition, block)) {
     return `Core line ${trigger.coreLine} does not state the condition "${trigger.condition}": its negation differs from Core's`;
