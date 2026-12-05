@@ -10,8 +10,15 @@ import { object, rows } from "./record-wire.ts";
 
 const FIXTURE_FIELD = /^pdpp_fixture_[a-z0-9_]+$/u;
 const MESSAGE_WORD = /[\p{L}\p{N}_-]+/gu;
-// Correlation headers and content length can vary between equivalent requests; compare every other header.
-const CORRELATION_HEADERS = new Set(["date", "request-id", "content-length", "x-request-id", "traceparent", "cf-ray"]);
+// Only headers that carry the denial's meaning affect whether two denials are equivalent (Core 2402).
+const DENIAL_HEADERS = new Set([
+  "content-type",
+  "pdpp-version",
+  "cache-control",
+  "www-authenticate",
+  "retry-after",
+  "allow",
+]);
 const PAYLOAD_MEMBERS = new Set(["data", "records", "record", "items", "results", "evidence"]);
 const PREREQUISITES = ["syntax", "active-grant", "stream-authorized"] as const;
 
@@ -113,7 +120,7 @@ function compareDenials(response: PdppResponse): string {
   return JSON.stringify([
     response.status,
     [...response.headers.entries()]
-      .filter(([name]) => !CORRELATION_HEADERS.has(name))
+      .filter(([name]) => DENIAL_HEADERS.has(name))
       .sort(([left], [right]) => left.localeCompare(right)),
     canonical({ ...otherBody, error: otherError }),
   ]);

@@ -270,9 +270,7 @@ function successorDeadline(evidence: Record<string, unknown>): Finding[] {
   return (["live-read", "cached-read", "signed-url"] as const).map((check) => {
     const path = object(evidence[check]);
     if (check !== "live-read" && path.support === "not-supported") {
-      return Object.keys(path).length === 1
-        ? finding(check, "not-applicable", "path-absent-from-pinned-binding")
-        : finding(check, "incomplete", "path-support-conflicts-with-capture");
+      return finding(check, "incomplete", "feature-applicability-evidence-required");
     }
     if (!successorWitnessed) {
       return finding(check, "incomplete", "same-family-successor-and-original-deadline-required");
@@ -430,19 +428,16 @@ export function inspectProfilePublisherEvidence(bytes: Uint8Array) {
       findings = check.evaluate(evidence);
       break;
     case "not-applicable":
-      findings = [
-        document.evidence === undefined
-          ? finding("applicability", "not-applicable", "feature-absent-from-pinned-binding")
-          : finding("applicability", "incomplete", "feature-applicability-conflicts-with-capture"),
-      ];
+      findings = [finding("applicability", "incomplete", "feature-applicability-evidence-required")];
       break;
     default:
       findings = [finding("applicability", "incomplete", "feature-applicability-undocumented")];
   }
 
-  const status: Status =
+  const evaluatedStatus: Status =
     (["fail", "incomplete", "pass"] as const).find((value) => findings.some((row) => row.status === value)) ??
     "not-applicable";
+  const status: Status = provenance === "synthetic" && evaluatedStatus === "pass" ? "incomplete" : evaluatedStatus;
   return {
     actor: "profile-publisher",
     provenance,

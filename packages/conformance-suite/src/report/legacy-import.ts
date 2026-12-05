@@ -288,7 +288,7 @@ function publicSubject(input: unknown): AssessmentSubject {
   };
 }
 
-const TALLY_KEYS = ["pass", "fail", "advisory", "skip", "unsupported", "not-tested"] as const;
+export const TALLY_KEYS = ["pass", "fail", "advisory", "skip", "unsupported", "not-tested"] as const;
 
 /** Migrate a legacy assessment. The result is never complete and never Not applicable. */
 export function importLegacyAssessment(input: unknown, subject: AssessmentSubject): MigratedAssessment {

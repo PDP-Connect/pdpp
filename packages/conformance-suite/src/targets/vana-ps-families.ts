@@ -133,8 +133,9 @@ function authorizationFamily(config: VanaFamilyConfig, http: Fetch): Authorizati
               if (
                 response.status >= 400 &&
                 response.status < 500 &&
-                !NOT_A_DECLARATION_DECISION.has(response.status) &&
-                typeof refusal?.error === "string"
+                [400, 422].includes(response.status) &&
+                typeof refusal?.error === "string" &&
+                /declaration|schema|validation/iu.test(refusal.error)
               ) {
                 return "rejected";
               }

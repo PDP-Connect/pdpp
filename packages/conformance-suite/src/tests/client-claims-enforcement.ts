@@ -196,11 +196,6 @@ export const CLIENT_CLAIMS_ENFORCEMENT_CASES: readonly ConformanceCase[] = [
       if (difference) {
         return fail(difference, evidence);
       }
-      if (control.list.first.status !== 200 || !servedFields(control.list.first.json)?.length) {
-        return unverified(
-          "The claim-free control did not serve a populated narrowed list, so there is nothing to compare the claims-bearing grant against."
-        );
-      }
       if (asked(withClaims.omitted) !== asked(control.omitted)) {
         return fail(
           `A read naming the field '${omitted}', which the grant leaves out and a client claim names, ended ${asked(withClaims.omitted)} (status and served fields); the grant without claims ended ${asked(control.omitted)}.`,
@@ -210,6 +205,11 @@ export const CLIENT_CLAIMS_ENFORCEMENT_CASES: readonly ConformanceCase[] = [
       if (!(decided(control.omitted) && decided(withClaims.omitted))) {
         return unverified(
           `A read naming the field '${omitted}', which the grant leaves out, was not answered with a list or a structured refusal (${asked(control.omitted)} and ${asked(withClaims.omitted)}), so no refusal of that field was observed.`
+        );
+      }
+      if (control.list.first.status !== 200 || !servedFields(control.list.first.json)?.length) {
+        return unverified(
+          "The claim-free control did not serve a populated narrowed list, so there is nothing to compare the claims-bearing grant against."
         );
       }
       if (!(control.list.complete && withClaims.list.complete)) {

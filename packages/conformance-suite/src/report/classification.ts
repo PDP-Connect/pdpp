@@ -6,6 +6,7 @@ import { isCoreRole, SPEC_SOURCE } from "../requirements/catalog.ts";
 import { ALL_CASES } from "../suite.ts";
 import { SUITE_SHA256 } from "../suite-identity.ts";
 import { buildSection9ScenarioEvidence } from "./section9-scenarios.ts";
+import { TALLY_KEYS } from "./legacy-import.ts";
 
 /** Legacy outcomes a migrated row carries unchanged; every other legacy outcome migrates to not-verified. */
 const CARRIED: ReadonlySet<string> = new Set(["pass", "fail", "advisory"]);
@@ -58,7 +59,7 @@ function inspectMigrated(document: Record<string, unknown>, bytes: Uint8Array) {
   const migrated = rows(document.rows);
   const legacy = object(document.legacyTallies);
   const tally = (key: string) => migrated.filter((row) => row.legacyOutcome === key).length;
-  const tallied = new Set<string>([...Object.keys(legacy), ...migrated.map((row) => String(row.legacyOutcome))]);
+  const tallied = new Set<string>([...TALLY_KEYS, ...migrated.map((row) => String(row.legacyOutcome))]);
   const invalid = [
     ...(migrated.length === 0 ? ["no-rows"] : []),
     ...(new Set(migrated.map((row) => row.caseId)).size === migrated.length ? [] : ["duplicate-case"]),

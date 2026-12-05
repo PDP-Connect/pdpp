@@ -6,6 +6,7 @@
 import type { ResourcesFamily } from "../harness/families/resources.ts";
 import type { PdppResponse } from "../harness/http.ts";
 import type { FamilyCase } from "../harness/runner.ts";
+import { MissingFamilyInput } from "../harness/runner.ts";
 import {
   dataOf,
   defineCase,
@@ -213,11 +214,20 @@ const blobInstance = defineCase("blob-fetch-requires-instance-id", ["RS-23e", "R
     `The record read returned ${read.status}; its fetch_url carried instance_id ${JSON.stringify(new URL(fetchUrl).searchParams.get("instance_id"))}, not ${instances.first}.`
   );
   // The intact URL must fetch the blob, or a refusal of the bare URL shows nothing about the selector.
+  const expectedBlobs = family.fixture.blobs.filter(({ instanceId }) => instanceId === instances.first);
+  if (expectedBlobs.length !== 1) {
+    throw new MissingFamilyInput("Exactly one independently arranged blob fixture for the first instance");
+  }
+  const expectedBlob = expectedBlobs[0];
+  if (!expectedBlob) throw new MissingFamilyInput("An independently arranged blob fixture for the first instance");
   const blobId = object(object(object(read.json).data).blob_ref).blob_id;
-  const known = family.fixture.blobs.find(({ id }) => id === blobId)?.bytes;
+  const known = expectedBlob.bytes;
   const control = await seen.raw(family, fetchUrl, { token });
   seen.expect(
-    control.status === 200 && (known === undefined || Buffer.from(control.body).equals(Buffer.from(known))),
+    blobId === expectedBlob.id &&
+      known !== undefined &&
+      control.status === 200 &&
+      Buffer.from(control.body).equals(Buffer.from(known)),
     "The fetch_url with its instance_id fetched the blob.",
     `The fetch_url with its instance_id returned ${control.status}${control.status === 200 ? " with bytes that differ from the stored blob" : ""}, so a refusal of the bare URL cannot be attributed to the missing instance_id.`
   );

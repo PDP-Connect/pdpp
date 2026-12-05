@@ -200,8 +200,9 @@ export function createUuApiAdapter(environment: UuApiEnvironment): TargetAdapter
         const body: unknown = await response.json().catch(() => undefined);
         if (response.ok) {
           // A 2xx status alone is not a read: the body must decode to the record list the route returns.
-          const decoded =
-            typeof body === "object" && body !== null && Array.isArray((body as { records?: unknown }).records);
+          const records =
+            typeof body === "object" && body !== null ? (body as { records?: unknown }).records : undefined;
+          const decoded = Array.isArray(records) && records.length > 0;
           return { ok: decoded, status: response.status };
         }
         return { errorCode: errorCodeOf(body), ok: false, status: response.status };

@@ -29,11 +29,14 @@ function sameGrants(
   expected: readonly Record<string, unknown>[],
   actual: readonly Record<string, unknown>[] | undefined
 ): boolean {
-  return Boolean(
-    actual &&
-      expected.length === actual.length &&
-      expected.every((grant) => actual.some((row) => isDeepStrictEqual(grant, row)))
-  );
+  if (!actual || expected.length !== actual.length) return false;
+  const unmatched = [...actual];
+  for (const grant of expected) {
+    const index = unmatched.findIndex((row) => isDeepStrictEqual(grant, row));
+    if (index < 0) return false;
+    unmatched.splice(index, 1);
+  }
+  return unmatched.length === 0;
 }
 
 const refresh: ConformanceCase = {
@@ -74,6 +77,16 @@ const refresh: ConformanceCase = {
     }
     const observed = await introspectByAnyRoute(adapter, refreshed.accessToken);
     if (observed?.status !== 200) {
+      if (
+        observed &&
+        observed.status >= 400 &&
+        observed.status < 500 &&
+        typeof object(observed.json).error === "object"
+      ) {
+        return fail(
+          `The newly issued refreshed access token was refused by authenticated introspection (${observed.status}).`
+        );
+      }
       return unverified("No authenticated introspection of the refreshed access token.");
     }
     return sameGrants(expected, grantsFrom(observed.json))

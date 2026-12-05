@@ -328,7 +328,8 @@ function credentialFieldPath(key: string, value: unknown, parentPath: string, me
   }
   const field = key.toLowerCase().replaceAll(NON_ALPHANUMERIC, "");
   return inSet(FORBIDDEN_KEYS, field) ||
-    (typeof value === "string" && (inSet(STRUCTURED_EVIDENCE_KEYS, field) || namesCredentialComponent(key)))
+    namesCredentialComponent(key) ||
+    (typeof value === "string" && inSet(STRUCTURED_EVIDENCE_KEYS, field))
     ? memberPath
     : null;
 }
@@ -376,7 +377,9 @@ function namesCredentialComponent(key: string): boolean {
   const components = (key.match(NAME_COMPONENT) ?? []).map((part) => part.toLowerCase());
   const last = components.findLast((part) => !DIGITS.test(part)) ?? "";
   const apiKey = components.some((part, index) => part === "api" && components[index + 1] === "key");
-  return (apiKey || components.some((part) => inSet(CREDENTIAL_NAME_COMPONENTS, part))) && !DESCRIPTOR_COMPONENTS.has(last);
+  return (
+    (apiKey || components.some((part) => inSet(CREDENTIAL_NAME_COMPONENTS, part))) && !DESCRIPTOR_COMPONENTS.has(last)
+  );
 }
 
 function safeDecode(text: string): string {
@@ -392,7 +395,14 @@ function carriesCredential(text: string): boolean {
     return true;
   }
   for (const match of text.matchAll(FORM_PAIR)) {
-    if (inSet(CREDENTIAL_PARAMETERS, safeDecode(match.groups?.name ?? "").toLowerCase().replaceAll(NON_ALPHANUMERIC, ""))) {
+    if (
+      inSet(
+        CREDENTIAL_PARAMETERS,
+        safeDecode(match.groups?.name ?? "")
+          .toLowerCase()
+          .replaceAll(NON_ALPHANUMERIC, "")
+      )
+    ) {
       return true;
     }
   }
@@ -1115,10 +1125,8 @@ function scopeAndPreservationViolations(
 function retryFindings(trace: LifecycleWireTrace): WireFinding[] {
   const facet = "retry-with-revoked-credential-authorizes-nothing-new";
   const findings: WireFinding[] = [];
-  let pairedControls = false;
+  let matchingStatusWithoutAnswer = false;
   for (const revocation of trace.revocations) {
-    let matchingAccepted = false;
-    let mismatchRefused = false;
     const matches = (retry: RevocationRetry) =>
       sameGrantScope(retry.grantIds, revocation.scopeGrantIds) &&
       retry.disposition === revocation.disposition &&
@@ -1129,17 +1137,16 @@ function retryFindings(trace: LifecycleWireTrace): WireFinding[] {
     );
     const recordedFor = (id: string) => trace.instructions.filter((row) => row.transactionId === id);
     findings.push(...scopeAndPreservationViolations(facet, trace.instructions, trace.retries, revocation));
-    const snapshotCoversScope = instructionPreservation(trace.instructions, revocation) !== "no-snapshot";
     for (const retry of retries) {
       if (matches(retry)) {
-        matchingAccepted ||= answered(retry.status) && snapshotCoversScope;
+        // A status-only trace has no answer body, so HTTP 200 cannot prove the retry returned the matching answer.
+        matchingStatusWithoutAnswer ||= answered(retry.status);
       } else if (accepted(retry.status) || recordedFor(retry.transactionId).length) {
         findings.push(violated(facet, `Retry ${retry.transactionId} authorized a new scope, disposition or report.`));
       } else if (refused(retry.status)) {
-        mismatchRefused = true;
+        // A differing refusal remains useful only when paired with a decoded matching answer.
       }
     }
-    pairedControls ||= matchingAccepted && mismatchRefused;
   }
   if (findings.length) {
     return findings;
@@ -1147,7 +1154,9 @@ function retryFindings(trace: LifecycleWireTrace): WireFinding[] {
   if (!trace.revocations.length) {
     return [unobserved(facet, "No retained revocation request with applied effects was recorded.")];
   }
-  if (trace.revocations.some((rev) => outsideRetainedRequest(trace.instructions, trace.retries, rev).unordered.length)) {
+  if (
+    trace.revocations.some((rev) => outsideRetainedRequest(trace.instructions, trace.retries, rev).unordered.length)
+  ) {
     return [
       unobserved(
         facet,
@@ -1156,12 +1165,12 @@ function retryFindings(trace: LifecycleWireTrace): WireFinding[] {
     ];
   }
   return [
-    pairedControls
-      ? verified(
-          facet,
-          "A matching retry completed the recorded operation and a differing retry was refused without a new record."
-        )
-      : unobserved(facet, "No retained operation had both an accepted matching retry and a refused differing retry."),
+    unobserved(
+      facet,
+      matchingStatusWithoutAnswer
+        ? "The matching retry returned HTTP 200, but the trace retains no answer body to verify which assessment it returned."
+        : "No retained operation had both an accepted matching retry and a refused differing retry."
+    ),
   ];
 }
 
@@ -1215,10 +1224,8 @@ function clientAssertionObservable(tx: Transaction): boolean {
   if (tx.control.kind !== "client-assertion") {
     return false;
   }
-  const expiry = tx.decision.claims.assertion?.exp;
-  // An assertion can expire in transit. Judge malformed claims, but do not
-  // infer a client defect from the AS receipt clock alone.
-  return expiry === undefined || !Number.isFinite(expiry) || expiry > tx.decision.receivedAt;
+  // Expiry is adjudicated separately against the AS receipt clock. Other claims remain observable.
+  return true;
 }
 
 function clientFindings(
@@ -1258,7 +1265,7 @@ function clientFindings(
         "client-assertion-audience-and-jti",
         transactions,
         clientAssertionObservable,
-        proofDefected("assertion-missing", "assertion-aud", "assertion-jti", "assertion-exp"),
+        proofDefected("assertion-missing", "assertion-aud", "assertion-jti"),
         "assertion audience, jti and expiry"
       ),
     ];

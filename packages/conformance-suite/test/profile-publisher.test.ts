@@ -175,10 +175,10 @@ test("7.8-2 distinguishes absent paths, unavailable captures and competing expir
   const signed = evidence["signed-url"];
 
   const absent = check({ "signed-url": { support: "not-supported" }, "cached-read": { support: "not-supported" } });
-  assert.equal(absent.status, "pass");
+  assert.equal(absent.status, "incomplete");
   assert.deepEqual(
     absent.findings.map(({ status }) => status),
-    ["pass", "not-applicable", "not-applicable"]
+    ["pass", "incomplete", "incomplete"]
   );
   assert.equal(check({ "signed-url": undefined }).status, "incomplete");
   assert.equal(check({ successor: { ...evidence.successor, familyRef: sha("another family") } }).status, "incomplete");
@@ -316,8 +316,8 @@ test("the standalone publisher command pins each observation file and emits only
   assert.equal(invoke({ ...fixture, evidence: failed }).status, 1);
   assert.equal(invoke({ ...fixture, applicability: undefined }).status, 2);
   const absent = invoke({ ...fixture, applicability: "not-applicable", evidence: undefined });
-  assert.equal(absent.status, 0);
-  assert.equal(JSON.parse(absent.stdout).status, "not-applicable");
+  assert.equal(absent.status, 2);
+  assert.equal(JSON.parse(absent.stdout).status, "incomplete");
 });
 
 // An observed failure wins over a missing input that only limits how a denial or a clean result is read.

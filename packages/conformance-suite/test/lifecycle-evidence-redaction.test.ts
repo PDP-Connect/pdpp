@@ -54,6 +54,11 @@ test("rejects a credential key whatever punctuation separates its words", () => 
   }
 });
 
+test("rejects credential-named container fields even when the value is nested", () => {
+  assert.equal(findCredentialMaterial({ access_token_value: ["opaque"] }), "trace.access_token_value");
+  assert.equal(findCredentialMaterial({ api_key_value: { value: "opaque" } }), "trace.api_key_value");
+});
+
 test("rejects a Bearer value in any member, not only a JWT-shaped one", () => {
   assert.equal(findCredentialMaterial({ note: "Authorization: Bearer abc123opaqueXYZ" }), "trace.note");
   assert.equal(findCredentialMaterial({ note: "uses the bearer scheme" }), null);
@@ -70,24 +75,49 @@ const minimalTrace = () => ({
   retries: [],
   revocations: [],
 });
-const expected = { endpoint: "https://example.invalid/lifecycle", issuer: "https://example.invalid", proofWindowMs: 60_000 };
+const expected = {
+  endpoint: "https://example.invalid/lifecycle",
+  issuer: "https://example.invalid",
+  proofWindowMs: 60_000,
+};
 
 test("an extra member holding a Bearer value is refused, though unknown members are otherwise ignored", () => {
   assert.deepEqual(evaluateWire(minimalTrace(), expected, "revocation-retry").problems, []);
   const label = { ...minimalTrace(), note: "extra" };
   assert.deepEqual(evaluateWire(label, expected, "revocation-retry").problems, []);
-  const nested = { ...minimalTrace(), provenance: { captureId: "c", origin: "operator-ordinary-traffic", authz: "Bearer abc123opaqueXYZ" } };
+  const nested = {
+    ...minimalTrace(),
+    provenance: { captureId: "c", origin: "operator-ordinary-traffic", authz: "Bearer abc123opaqueXYZ" },
+  };
   assert.ok(evaluateWire(nested, expected, "revocation-retry").problems.some((p) => p.includes("credential material")));
 });
 
 test("an opaque token in a trace URL is refused before the trace is evaluated", () => {
-  const claims = { method: "POST", operation: "query", url: "https://example.invalid/lifecycle?access_token=opaque123" };
+  const claims = {
+    method: "POST",
+    operation: "query",
+    url: "https://example.invalid/lifecycle?access_token=opaque123",
+  };
   const trace = {
     ...minimalTrace(),
-    decisions: [{ claims, claimsSha256: claimsDigest(claims as never), clientId: "c", credentialId: "x", origin: "ordinary-request", receivedAt: 1, status: 200, transactionId: "t" }],
+    decisions: [
+      {
+        claims,
+        claimsSha256: claimsDigest(claims as never),
+        clientId: "c",
+        credentialId: "x",
+        origin: "ordinary-request",
+        receivedAt: 1,
+        status: 200,
+        transactionId: "t",
+      },
+    ],
   };
   const { problems } = evaluateWire(trace, expected, "revocation-retry");
-  assert.ok(problems.some((p) => p.includes("credential material")), problems.join("|"));
+  assert.ok(
+    problems.some((p) => p.includes("credential material")),
+    problems.join("|")
+  );
 });
 
 test("rejects an opaque credential under a field whose name only contains a credential name", () => {

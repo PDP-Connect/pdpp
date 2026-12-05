@@ -133,6 +133,31 @@ test("a resource grant seeds a fresh source with two connections, then asks the 
   }
 });
 
+test("the relay rewrites the resource metadata origin in WWW-Authenticate and preserves unrelated headers", async () => {
+  const relay = await startAliasRelay(
+    RS,
+    async () =>
+      new Response(null, {
+        status: 401,
+        headers: {
+          "www-authenticate":
+            'Bearer realm="https://rs.test", resource_metadata="https://rs.test/.well-known/oauth-protected-resource"',
+          etag: '"unchanged"',
+          "set-cookie": "session=untouched; HttpOnly",
+        },
+      })
+  );
+  try {
+    const response = await fetch(`${relay.origin}/v1/streams`);
+    assert.equal(response.status, 401);
+    assert.match(response.headers.get("www-authenticate") ?? "", new RegExp(relay.origin.replaceAll(".", "\\."), "u"));
+    assert.equal(response.headers.get("etag"), '"unchanged"');
+    assert.equal(response.headers.get("set-cookie"), "session=untouched; HttpOnly");
+  } finally {
+    await relay.stop();
+  }
+});
+
 test("each ask for the resources family starts a new source, so one case's writes never reach the next", async () => {
   const product = fakeProduct();
   const supply = new DataConnectFamilies(config(product.send));

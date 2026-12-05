@@ -1061,6 +1061,14 @@ export async function createPdppClientUnderTest(
         await getPage(stream, { changes_since: "beginning" });
         return { errorCode: response.error.code, errorType: response.error.type, ok: false, status: 410 };
       }
+      if (response.ok && !isListEnvelope(response.body, sentCursor !== undefined)) {
+        return {
+          errorCode: "protocol_error",
+          ok: false,
+          ...(grantSourceKind === undefined ? {} : { sourceKindRead: grantSourceKind }),
+          status: response.status,
+        };
+      }
       return actionResult(response, grantSourceKind);
     },
     syncAgain: async (stream) => {

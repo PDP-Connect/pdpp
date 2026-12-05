@@ -307,7 +307,13 @@ export const GRANT_INTEGRITY_CASES: readonly ConformanceCase[] = [
         if (!rows) {
           continue;
         }
-        const names = rows.map((row) => row.name).filter((name) => typeof name === "string");
+        const malformed = rows.some((row) => typeof row.name !== "string" || row.name.length === 0);
+        if (malformed) {
+          return fail(`The ${surface} contained a stream row with no non-empty string name.`, [
+            resolvedGrantEvidence(rows),
+          ]);
+        }
+        const names = rows.map((row) => row.name as string);
         evidence.push(resolvedGrantEvidence(names, surface));
         if (new Set(names).size !== names.length) {
           return fail(`The ${surface} repeats a stream name, which Section 7.2 requires to be unique.`, evidence);
@@ -362,9 +368,13 @@ export const GRANT_INTEGRITY_CASES: readonly ConformanceCase[] = [
           [resolvedGrantEvidence(reviewed)]
         );
       }
-      if (reviewed.length === 0) {
+      if (
+        reviewed.length === 0 ||
+        new Set(reviewed.map((entry) => entry.name)).size !== streams.length ||
+        streams.some((stream) => !reviewed.some((entry) => entry.name === stream.name))
+      ) {
         return fail(
-          "The target staged a wildcard stream request and then reviewed a grant naming no streams at all, so the wildcard resolved to nothing rather than to the declared streams.",
+          "The target staged a wildcard stream request and reviewed a grant that did not contain every declared stream exactly once.",
           [resolvedGrantEvidence(reviewed)]
         );
       }
@@ -433,6 +443,10 @@ export const GRANT_INTEGRITY_CASES: readonly ConformanceCase[] = [
           `The successor access token returned no decoded record list before the replay (${beforeReplay.status}), so a refusal afterwards would not isolate family revocation.`
         );
       }
+      const firstBeforeReplay = await requestCore(adapter.baseUrl, recordsPath, { token: first.accessToken });
+      if (!servedList(firstBeforeReplay, seeded.recordCount)) {
+        return unverified("The pre-rotation access token did not serve a decoded record list before replay.");
+      }
 
       // Leg 2: replay the superseded token. This models exactly the attacker
       // scenario rotation exists to catch.
@@ -475,6 +489,10 @@ export const GRANT_INTEGRITY_CASES: readonly ConformanceCase[] = [
       if (introspection.kind === "violation") {
         return fail(introspection.detail, [introspection.evidence]);
       }
+      const firstIntrospection = observeIntrospection(await introspectByAnyRoute(adapter, first.accessToken));
+      if (firstIntrospection.kind === "violation") {
+        return fail(firstIntrospection.detail, [firstIntrospection.evidence]);
+      }
 
       // The RS half may lag by the introspection-cache ceiling (Section 8,
       // Revocation); poll on the shared clock rather than demanding a refusal on
@@ -483,6 +501,17 @@ export const GRANT_INTEGRITY_CASES: readonly ConformanceCase[] = [
       if ("undecided" in polled) {
         return unverified(
           `Every read until the propagation deadline answered ${polled.undecided.status}, a timeout, throttle or server fault, so family revocation is not demonstrated.`
+        );
+      }
+      const firstPolled = await pollResourceServerRefusal(adapter.baseUrl, recordsPath, first.accessToken);
+      if ("stillServed" in firstPolled) {
+        return fail("After refresh-token reuse, the pre-rotation access token still served records.", [
+          firstPolled.stillServed.evidence,
+        ]);
+      }
+      if ("undecided" in firstPolled) {
+        return unverified(
+          `The pre-rotation access token could not be judged after replay (${firstPolled.undecided.status}).`
         );
       }
       if ("stillServed" in polled) {
@@ -499,9 +528,9 @@ export const GRANT_INTEGRITY_CASES: readonly ConformanceCase[] = [
       }
       // A refusal alone does not show that the AS revoked the family, so the pass
       // needs the observed `active: false` above.
-      if (introspection.kind === "unobserved") {
+      if (introspection.kind === "unobserved" || firstIntrospection.kind === "unobserved") {
         return unverified(
-          `The successor token was refused, but introspection gave no observed inactive state (${introspection.reason}). A refusal alone does not show that the AS revoked the family.`
+          `A family-linked access token was refused, but introspection gave no observed inactive state (${introspection.kind === "unobserved" ? introspection.reason : firstIntrospection.kind === "unobserved" ? firstIntrospection.reason : "unknown"}). A refusal alone does not show that the AS revoked the family.`
         );
       }
       return pass([introspection.evidence, afterReuse.evidence]);

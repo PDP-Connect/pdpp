@@ -100,11 +100,15 @@ const STEP_BODY_EXCERPT = 200;
 /** `Bearer <value>`, and `<name>[": =]<value>` for any name that mentions a token, secret, password or key. */
 const BEARER_VALUE = /\bBearer\s+[^\s"',;]+/giu;
 const CREDENTIAL_VALUE =
-  /(?<name>[\w-]*(?:token|secret|password|passwd|api[_-]?key|authorization|credential)[\w-]*"?\s*[:=]\s*)(?:"[^"]*"|[^\s"',;&}]+)/giu;
+  /(?<name>[\w-]*(?:token|secret|password|passwd|api[_-]?key|authorization|credential|assertion|dpop|private[_-]?key|session|cookie)[\w-]*"?\s*[:=]\s*)(?:"[^"]*"|[^\s"',;&}]+)/giu;
+const JWT_VALUE = /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/gu;
 
 /** Keeps a target's refusal readable and removes anything shaped like a credential it may have echoed. */
 export function redactCredentials(text: string): string {
-  return text.replace(BEARER_VALUE, "Bearer [redacted]").replace(CREDENTIAL_VALUE, '$<name>"[redacted]"');
+  return text
+    .replace(BEARER_VALUE, "Bearer [redacted]")
+    .replace(CREDENTIAL_VALUE, '$<name>"[redacted]"')
+    .replace(JWT_VALUE, "[redacted]");
 }
 
 /**

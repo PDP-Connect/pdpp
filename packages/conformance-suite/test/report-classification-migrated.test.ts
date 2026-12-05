@@ -19,6 +19,7 @@ test("a migrated legacy inspection fails a row, tally or exit code a real import
   // A tally for an outcome the rows carry must be present and exact.
   assert.equal(migratedStatus({ ...good, legacyTallies: {} }), "fail");
   assert.equal(migratedStatus({ ...good, legacyTallies: { pass: 1, fail: 0 }, exitCode: 2 }), "pass");
+  assert.equal(migratedStatus({ ...good, legacyTallies: { pass: 1 } }), "fail", "an omitted zero tally is invalid");
   assert.equal(migratedStatus({ ...good, legacyTallies: { skip: 1 } }), "fail");
   // The exit code of a migrated file is never complete and is a number.
   for (const exitCode of [undefined, "0", "2", 0, null, 3, 1.5]) {
