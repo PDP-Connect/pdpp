@@ -1,0 +1,60 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import type { AuthorizationFamily, AuthorizationFault } from "../src/harness/families/authorization.ts";
+import { runFamilyAssertions } from "../src/harness/runner.ts";
+import { createAuthorizationStandIn } from "../src/harness/standins/authorization.ts";
+import { AUTHORIZATION_CASES } from "../src/tests/authorization-family.ts";
+
+type Rewrite = (request: Request, response: Response) => Promise<Response> | Response;
+
+function standIn(fault?: AuthorizationFault) {
+  const stand = createAuthorizationStandIn();
+  stand.fault(fault);
+  return stand;
+}
+
+/** A target whose HTTP responses pass through `rewrite`; everything else is the stand-in's. */
+function rewriting(rewrite: Rewrite, base: AuthorizationFamily = standIn()): AuthorizationFamily {
+  return { ...base, request: async (request) => rewrite(request, await base.request(request)) };
+}
+
+const isToken = (request: Request) => request.method === "POST" && new URL(request.url).pathname === "/token";
+
+/** The outcome of the record whose own id is `id` (its case may hold several records). */
+async function outcome(id: string, family: AuthorizationFamily) {
+  const testCase = AUTHORIZATION_CASES.find(({ caseId }) => caseId.startsWith(`${id}/authorization-family-`));
+  assert.ok(testCase, id);
+  const results = await runFamilyAssertions(testCase, { families: { authorization: family } });
+  const own = results.length === 1 ? results[0] : results.find(({ caseId }) => caseId.endsWith(`@${id}`));
+  assert.ok(own, id);
+  return own.outcome;
+}
+
+// P1-1: a token endpoint error that carries grant-shaped JSON issued nothing.
+for (const [status, dropToken, id] of [
+  [500, false, "AS-4"],
+  [401, false, "AS-4"],
+  [200, true, "AS-4"],
+  [500, false, "AS-11a"],
+  [500, false, "AS-13a"],
+  [500, false, "AS-24a"],
+  [500, false, "AS-28a"],
+  [500, false, "AS-29a"],
+] as const) {
+  test(`${id}: a ${status} token response ${dropToken ? "without" : "with"} an access token that looks like an issued grant is not a pass`, async () => {
+    const family = rewriting(async (request, response) => {
+      if (!(isToken(request) && response.status === 200)) {
+        return response;
+      }
+      const body = (await response.json()) as Record<string, unknown>;
+      if (dropToken) {
+        body.access_token = undefined;
+      }
+      return new Response(JSON.stringify(body), { status, headers: response.headers });
+    });
+    assert.equal(await outcome(id, family), "not-verified");
+  });
+}

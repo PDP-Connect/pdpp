@@ -6,6 +6,7 @@ import type { Detail } from "../harness/client-selection.ts";
 import { DATA_ACCESS } from "../harness/client-selection.ts";
 import type { AuthorizationFamily, AuthorizationOwnerChoice } from "../harness/families/authorization.ts";
 import { grantSchemaViolations } from "../harness/grant-schema.ts";
+import { MissingFamilyInput } from "../harness/runner.ts";
 import { SELECTION_FIXTURE as FIXTURE, DECLARATION_SELECTION_FIXTURE as SEEDS } from "../harness/selection-fixture.ts";
 import {
   accepted,
@@ -77,7 +78,12 @@ export async function stage(
   return { client, review, finish };
 }
 
-export async function issue(
+/**
+ * Approve a request and redeem its code. `grant` is what the token response issued: a response that is
+ * not a 200 with an access token (an error that happens to carry grant-shaped JSON, RFC 6749 Section 5.2)
+ * issued nothing, so its grant is empty and `issued` is false.
+ */
+export async function attempt(
   family: AuthorizationFamily,
   detail: Detail,
   choice?: AuthorizationOwnerChoice,
@@ -88,7 +94,23 @@ export async function issue(
   const { query, code } = await prior.finish();
   const response = code ? await prior.client.redeem(code) : undefined;
   const body = record(await response?.json());
-  return { ...prior, query, response, body, grant: grantFrom(body) };
+  const issued = response?.status === 200 && !!text(body.access_token);
+  return { ...prior, query, response, body, issued, grant: issued ? grantFrom(body) : {} };
+}
+
+/** `attempt`, where a redeemed code that handed out no usable credentials leaves the case Not verified. */
+export async function issue(
+  family: AuthorizationFamily,
+  detail: Detail,
+  choice?: AuthorizationOwnerChoice,
+  identity = family.client,
+  parameters: Readonly<Record<string, string>> = {}
+) {
+  const result = await attempt(family, detail, choice, identity, parameters);
+  if (result.response && !result.issued) {
+    throw new MissingFamilyInput("Successful token exchange for the issued grant");
+  }
+  return result;
 }
 
 /** The minimum fixture: a request whose required stream carries a minimum, and the approval at that minimum. */
