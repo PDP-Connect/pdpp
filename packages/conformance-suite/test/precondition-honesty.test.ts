@@ -8,7 +8,7 @@
 // active" -- a false conformance failure caused by the harness. The stub target
 // below issues grants normally but answers every revoke with 401, so the
 // revocation cannot be arranged. Both AS-8 revocation cases must say `skip` and
-// name the failed step (status and body excerpt).
+// report only a fixed reason without copying a response body into the report.
 
 import assert from "node:assert/strict";
 import type { Server } from "node:http";
@@ -37,11 +37,8 @@ import { GRANT_LIFECYCLE_CASES } from "../src/tests/grant-lifecycle.ts";
 import { QUERY_SURFACE_CASES, SYNC_VISIBILITY_CASES } from "../src/tests/query-surface.ts";
 import { RESOURCE_SERVER_CASES } from "../src/tests/resource-server.ts";
 
-const REVOKE_STEP = /revoke/iu;
-const STATUS_401 = /401/u;
-const BODY_EXCERPT = /revoke-denied-by-stub/u;
-const TIME_CONSTRAINT_STEP = /without the requested time_constraint/u;
-const PROBE_UNAVAILABLE_DETAIL = /appliesWhen.*capability probe unavailable/u;
+const SAFE_PRECONDITION = /Precondition not arranged: the required setup exchange did not complete/u;
+const PROBE_UNAVAILABLE_DETAIL = SAFE_PRECONDITION;
 const WINDOW_NOT_CONFIRMED = /did not confirm the requested frozen field, type and time bounds/u;
 
 const STREAM: SeededStream = {
@@ -182,9 +179,7 @@ describe("harness steps that cannot arrange a precondition report skip", () => {
       await adapter.setup();
       const result = await runCase(conformanceCase, makeContext(adapter, [STREAM]));
       assert.equal(result.outcome, "not-verified", `got ${result.outcome}: ${"detail" in result ? result.detail : ""}`);
-      assert.match(result.detail ?? "", REVOKE_STEP);
-      assert.match(result.detail ?? "", STATUS_401);
-      assert.match(result.detail ?? "", BODY_EXCERPT);
+      assert.match(result.detail ?? "", SAFE_PRECONDITION);
     });
   }
 
@@ -201,7 +196,7 @@ describe("harness steps that cannot arrange a precondition report skip", () => {
     // an unconstrained grant and went on would report "overbroad access".
     const result = await runCase(conformanceCase, makeContext(adapter, [STREAM]));
     assert.equal(result.outcome, "not-verified", `got ${result.outcome}: ${result.detail ?? ""}`);
-    assert.match(result.detail ?? "", TIME_CONSTRAINT_STEP);
+    assert.match(result.detail ?? "", SAFE_PRECONDITION);
   });
 });
 
@@ -318,7 +313,7 @@ it("skips a throwing appliesWhen and runs the next case", async () => {
 
 const PDPP_VERSION = /PDPP-Version/u;
 const VERSION_CASE = "RS-11/http-contract-confirmation-on-read";
-const HARNESS_ERROR = /^Harness error: boom/u;
+const HARNESS_ERROR = /^Harness error: the suite could not decode or complete this probe\./u;
 
 /** Forward every request to the reference RS, answering reads with another HTTP contract version. */
 async function startWrongVersionProxy(upstream: string): Promise<{ server: Server; url: string }> {

@@ -24,12 +24,10 @@ import { CONSENT_ARTIFACT_CASES } from "../src/tests/consent-artifact.ts";
 import { SELECTION_VALIDATION_CASES } from "../src/tests/selection-validation.ts";
 
 const PATTERN_STEP_FAILED = /step failed while arranging/u;
-const PATTERN_STAGED_APPROVE_FAILED_WHILE_AR = /staged\.approve failed while arranging/u;
-const PATTERN_GENUINE_CONTROL_ARRANGING = /genuine-revision approval \(positive control\) failed while arranging/u;
-const PATTERN_SELECTION_CONTROL_ARRANGING = /ordinary selection \(positive control\) failed while arranging/u;
+const SAFE_PRECONDITION = /Precondition not arranged: the required setup exchange did not complete/u;
 
-const ARRANGE_SKIP = /ownerToken failed while arranging.*fetch failed/u;
-const ORACLE_UNJUDGED = /Harness error: fetch failed/u;
+const ARRANGE_SKIP = SAFE_PRECONDITION;
+const ORACLE_UNJUDGED = /Harness error: the suite could not decode or complete this probe/u;
 const UNREACHABLE = "http://127.0.0.1:1";
 
 const CAPABILITIES = {
@@ -119,7 +117,10 @@ it("a preprovisioned window must hold on every requested stream, not only the fi
   const window = { field: timeConstraint.field, type: "date-time", until: timeConstraint.to };
   const grantWith = (second: Record<string, unknown>) => ({
     grant_id: "g",
-    streams: [{ ...streams[0], time_constraint: window }, { ...streams[1], ...second }],
+    streams: [
+      { ...streams[0], time_constraint: window },
+      { ...streams[1], ...second },
+    ],
   });
   const secondWindows = [
     {},
@@ -137,9 +138,7 @@ it("a preprovisioned window must hold on every requested stream, not only the fi
   const exact = new HttpTargetAdapter({
     ...testConfig,
     grants: {
-      preprovisioned: [
-        { streams, rawGrant: grantWith({ time_constraint: window }), accessToken: "t", grantId: "g" },
-      ],
+      preprovisioned: [{ streams, rawGrant: grantWith({ time_constraint: window }), accessToken: "t", grantId: "g" }],
     },
   });
   assert.equal((await exact.issueGrant({ streams, timeConstraint }))?.grantId, "g");
@@ -254,7 +253,7 @@ describe("transport errors while arranging a case", () => {
       assert.ok(consentCase);
       const result = await runCase(consentCase, makeContext(staging, streams));
       assert.equal(result.outcome, "not-verified", result.detail ?? "(no detail)");
-      assert.match(result.detail ?? "", PATTERN_STAGED_APPROVE_FAILED_WHILE_AR);
+      assert.match(result.detail ?? "", SAFE_PRECONDITION);
     } finally {
       await adapter.teardown();
     }
@@ -301,7 +300,7 @@ describe("transport errors while arranging a case", () => {
     );
     const result = await runCase(as15, makeContext(adapter, [{ name: "s", fields: ["id"] }] as never));
     assert.equal(result.outcome, "not-verified", result.detail ?? "(no detail)");
-    assert.match(result.detail ?? "", PATTERN_GENUINE_CONTROL_ARRANGING);
+    assert.match(result.detail ?? "", SAFE_PRECONDITION);
   });
 
   it("a transport error from the AS-14 ordinary selection control reads skip", async () => {
@@ -309,7 +308,7 @@ describe("transport errors while arranging a case", () => {
     assert.ok(as14);
     const result = await runCase(as14, makeContext(throwingAdapter, [{ name: "s", fields: ["id"] }] as never));
     assert.equal(result.outcome, "not-verified");
-    assert.match(result.detail ?? "", PATTERN_SELECTION_CONTROL_ARRANGING);
+    assert.match(result.detail ?? "", SAFE_PRECONDITION);
   });
 
   // The negative oracle calls are the judgement itself. A transport error there

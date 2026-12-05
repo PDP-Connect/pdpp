@@ -31,7 +31,12 @@ function reply(body: unknown, status = 200): Response {
 }
 
 function fakeProduct(options: { refuse?: string } = {}) {
-  const control = { refuse: options.refuse, introspectionStatus: 200, introspectionBody: { active: true } as unknown };
+  const control = {
+    refuse: options.refuse,
+    introspectionStatus: 200,
+    introspectionBody: { active: true } as unknown,
+    introspectionRaw: undefined as string | undefined,
+  };
   const calls: Call[] = [];
   let drafts = 0;
   let clients = 0;
@@ -45,6 +50,9 @@ function fakeProduct(options: { refuse?: string } = {}) {
       return reply({ error: "no" }, 403);
     }
     if (path === "/introspect") {
+      if (control.introspectionRaw !== undefined) {
+        return new Response(control.introspectionRaw, { status: control.introspectionStatus });
+      }
       return reply(control.introspectionBody, control.introspectionStatus);
     }
     if (path === "/oauth/register") {
@@ -125,6 +133,41 @@ test("the token family retains the HTTP status with the introspection body", asy
     assert.deepEqual(await families.tokens?.introspect("fake-token"), {
       status: 401,
       body: { active: false },
+    });
+  } finally {
+    await supply.stop();
+  }
+});
+
+test("introspection decoding keeps non-JSON credential echoes out of family results", async () => {
+  const product = fakeProduct();
+  product.control.introspectionStatus = 503;
+  product.control.introspectionRaw = "probe opaque-fake-value";
+  const supply = new DataConnectFamilies(config(product.send));
+  const families = await supply.start();
+  try {
+    const result = await families.tokens?.introspect("opaque-fake-value");
+    const reportText = JSON.stringify(result);
+    assert.deepEqual(result, { status: 503, body: undefined });
+    assert.equal(reportText.includes("opaque-fake-value"), false);
+  } finally {
+    await supply.stop();
+  }
+});
+
+test("authorization introspection keeps subject_id and grant at the old top level", async () => {
+  const product = fakeProduct();
+  product.control.introspectionBody = { subject_id: "subject-fake", grant: { grant_id: "grant-fake" } };
+  const supply = new DataConnectFamilies(config(product.send));
+  const families = await supply.start();
+  try {
+    const authorization = families.authorization;
+    const tokens = families.tokens;
+    assert.ok(authorization?.introspect && tokens?.introspect);
+    assert.deepEqual(await authorization.introspect("fake-token"), product.control.introspectionBody);
+    assert.deepEqual(await tokens.introspect("fake-token"), {
+      status: 200,
+      body: product.control.introspectionBody,
     });
   } finally {
     await supply.stop();

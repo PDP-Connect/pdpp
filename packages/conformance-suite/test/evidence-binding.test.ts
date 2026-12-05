@@ -329,7 +329,10 @@ describe("missing or unconvincing evidence is skipped, never credited", () => {
   });
 
   it("skips when the verifier cannot run", async () => {
-    await skipped({ verify: () => Promise.reject(new Error("verifier crashed")) }, "verifier crashed");
+    await skipped(
+      { verify: () => Promise.reject(new Error("verifier crashed")) },
+      "Precondition not arranged: the required setup exchange did not complete."
+    );
   });
 
   it("skips a refs edit that the verifier rejects for a reason outside the mapping proof", async () => {

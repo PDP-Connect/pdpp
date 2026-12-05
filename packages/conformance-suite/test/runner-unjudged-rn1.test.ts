@@ -103,3 +103,16 @@ it("keeps a decoded review mismatch in a family case as a conformance failure", 
   assert.equal(result.evidence?.[0]?.source, "owner review");
   assert.equal(result.evidence?.[0]?.observation, "The decoded review widened the requested fields.");
 });
+
+it("does not copy a thrown response-body value into a reported missing input", async () => {
+  const credential = "opaque-fake-value";
+  const testCase: FamilyCase<"authorization"> = {
+    caseId: "synthetic/private-error",
+    family: "authorization",
+    requirements: requirementRecords([A]),
+    run: () => Promise.reject(new Error(`response body echoed ${credential}`)),
+  };
+  const result = await runFamilyCase(testCase, adapter);
+  assert.equal(result.outcome, "not-verified");
+  assert.equal(JSON.stringify(result).includes(credential), false);
+});
