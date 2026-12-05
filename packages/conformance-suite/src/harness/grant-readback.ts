@@ -18,7 +18,7 @@ function strings(value: unknown): string[] | undefined {
 function grantStreams(artifact: unknown, grantId: string): readonly unknown[] | undefined {
   const grant = object(artifact);
   const streams = grant?.streams;
-  return Array.isArray(streams) && (grant?.grant_id === undefined || grant.grant_id === grantId) ? streams : undefined;
+  return Array.isArray(streams) && grant?.grant_id === grantId ? streams : undefined;
 }
 
 export function returnedGrantStreams(artifact: unknown, grantId: string): IssuedGrant["streams"] | undefined {
@@ -26,11 +26,13 @@ export function returnedGrantStreams(artifact: unknown, grantId: string): Issued
   if (!Array.isArray(streams)) {
     return;
   }
-  return streams.flatMap((entry: unknown) => {
+  const read = streams.map((entry: unknown) => {
     const member = object(entry);
     const fields = strings(member?.fields);
-    return typeof member?.name === "string" && fields ? [{ name: member.name, fields }] : [];
+    return typeof member?.name === "string" && fields ? { name: member.name, fields } : undefined;
   });
+  // An entry that cannot be read makes the whole read-back unverified; dropping it would show a smaller grant.
+  return read.every((entry) => entry !== undefined) ? read : undefined;
 }
 
 export function hasFrozenWindow(artifact: unknown, grantId: string): boolean {

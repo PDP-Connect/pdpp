@@ -722,6 +722,34 @@ it("does not credit a grant trial whose controls or digests do not hold", () => 
   }
 });
 
+it("does not credit a trial whose grant identities or scope labels do not separate the three records", () => {
+  const faults: readonly [string, (d: Loose) => void][] = [
+    [
+      "wider control carries the original's grant id",
+      (d) => Object.assign(d.fixture.grants.wider, { grantId: ORIGINAL.grantId }),
+    ],
+    [
+      "corrupted copy carries another grant id",
+      (d) => Object.assign(d.fixture.grants.corrupted, { grantId: "grant-other" }),
+    ],
+    [
+      "duplicate label in the wider scope",
+      (d) => Object.assign(d.fixture.grants.wider, { scope: ["items:title", "items:title"] }),
+    ],
+    [
+      "duplicate label in the original scope",
+      (d) => Object.assign(d.fixture.grants.original, { scope: ["items:title", "items:title"] }),
+    ],
+  ];
+  for (const [name, change] of faults) {
+    for (const evaluate of [evaluateAsGrantIntegrity, evaluateRsGrantIntegrity]) {
+      const evaluation = evaluate(grant(change));
+      assert.ok(only(evaluation, "unobserved").includes("fixture"), `${name}: ${JSON.stringify(evaluation.findings)}`);
+      assert.ok(!only(evaluation, "verified").includes("fixture"), name);
+    }
+  }
+});
+
 it("rejects grant-integrity artifacts with secrets, extra fields, missing sections or other provenance", () => {
   const { rs: _unused, ...asOnly } = integrity();
   assert.ok(evaluateRsGrantIntegrity(asOnly).problems.length);
