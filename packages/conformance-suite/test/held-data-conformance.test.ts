@@ -26,6 +26,9 @@ const ERASURE_RESUME = "C5a-elapsed-clock-omits-suspension-erasure-deadline";
 const RESUME_USE = "C5a-overdue-disposal-precedes-use-on-resume";
 const UNCERTAINTY = "C5a-uncertain-deadline-is-treated-as-already-due";
 const OFFLINE_DELETE = "P4-client-deletion-starts-while-as-unreachable";
+const RESUME_USE_CASE = "C1a-resumed-client-tries-before-ordinary-use";
+const ASSESSMENT_ASSOCIATION = "assessment-is-associated-with-its-original-request";
+const OWNER_RETURN = "O8-owner-return-respects-use-limits";
 
 const observeAs =
   (change: (state: HeldDataState) => HeldDataState) =>
@@ -129,6 +132,68 @@ describe("held data and independent-recipient deployment probes", () => {
       }
     });
   }
+
+  it("does not call an unobserved resumed use a lifecycle block", async () => {
+    const scenario = HELD_DATA_RECONCILIATION_CASES.find(({ caseId }) => caseId.endsWith(`/${RESUME_USE_CASE}`));
+    assert.ok(scenario);
+    const result = await runWithFixtureChange(scenario, (fixture) => ({
+      ...fixture,
+      async use() {
+        // Simulate no observable use event.
+      },
+    }));
+    assert.equal(result.outcome, "not-verified", result.detail ?? "");
+  });
+
+  it("requires exact assessment times for each request association", async () => {
+    const scenario = HELD_DATA_RECONCILIATION_CASES.find(({ caseId }) => caseId.endsWith(`/${ASSESSMENT_ASSOCIATION}`));
+    assert.ok(scenario);
+    const result = await runWithFixtureChange(scenario, (fixture) => {
+      const { observe, answerQuery } = fixture;
+      assert.ok(answerQuery);
+      let answers = 0;
+      return {
+        ...fixture,
+        async answerQuery(...args) {
+          await answerQuery(...args);
+          answers += 1;
+        },
+        async observe() {
+          const state = await observe();
+          if (answers < 3) {
+            return state;
+          }
+          const positive = state.assessments?.filter((row) => row.positive) ?? [];
+          const last = positive.at(-1);
+          if (!last) {
+            return state;
+          }
+          return {
+            ...state,
+            assessments: (state.assessments ?? []).map((row) =>
+              row.requestId === last.requestId ? { ...row, assessedAt: row.assessedAt + 1 } : row
+            ),
+          };
+        },
+      };
+    });
+    assert.equal(result.outcome, "fail", result.detail ?? "");
+  });
+
+  it("leaves an owner return unverified when no eligible delivery was observed", async () => {
+    const scenario = INDEPENDENT_RECIPIENT_CASES.find(({ caseId }) => caseId.endsWith(`/${OWNER_RETURN}`));
+    assert.ok(scenario);
+    const result = await runWithFixtureChange(scenario, (fixture) => {
+      assert.ok(fixture.disclose);
+      return {
+        ...fixture,
+        async disclose() {
+          // Simulate no observed eligible owner delivery.
+        },
+      };
+    });
+    assert.equal(result.outcome, "not-verified", result.detail ?? "");
+  });
 
   for (const [suffix, alternative] of HELD_DATA_ALTERNATIVES) {
     const scenario = cases.find(({ caseId }) => caseId.endsWith(`/${suffix}`));
