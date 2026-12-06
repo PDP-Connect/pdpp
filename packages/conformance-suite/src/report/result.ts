@@ -336,6 +336,8 @@ function nonblankText(value: unknown): value is string {
   return typeof value === "string" && value.trim().length > 0;
 }
 
+// The case/adapter must independently establish that this condition is absent.
+// This layer checks the exact citation and sourced evidence, not the semantics of its prose.
 function samePlannedCondition(value: unknown, scheduled: CoreCondition): boolean {
   if (typeof value !== "object" || value === null) {
     return false;
