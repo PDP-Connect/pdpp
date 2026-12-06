@@ -614,13 +614,27 @@ export const CLIENT_CASES: readonly ConformanceCase[] = [
         return unverified("Requires a ClientUnderTest adapter with a fixture request log.");
       }
       const opaqueCursor = "eyJjdXJzb3IiOiLihJzihJ3ihJ4ifQ";
-      client.fixture.configure({ kind: "page", nextCursor: opaqueCursor, nextChangesSince: CHANGES_SINCE });
+      client.fixture.configure({
+        kind: "paginated-session",
+        first: { kind: "page", hasMore: true, nextCursor: opaqueCursor },
+        terminal: { kind: "page", nextChangesSince: CHANGES_SINCE },
+      });
       const before = client.fixture.requestLog().length;
+      await client.readPage(STREAM);
+      const initialReads = recordReadsAfter(client, before);
+      if (initialReads.length !== 1 || initialReads[0]?.query.cursor || initialReads[0]?.responseStatus !== 200) {
+        return unverified("A completed first page from the peer that issued the fixture cursor.");
+      }
+      const afterIssuance = client.fixture.requestLog().length;
       await client.readPage(STREAM, opaqueCursor);
-      const [request] = recordReadsAfter(client, before);
-      return request?.query.cursor === opaqueCursor
-        ? pass()
-        : fail(`Expected cursor=${opaqueCursor}; observed ${JSON.stringify(request?.query ?? {})}.`);
+      const followUps = recordReadsAfter(client, afterIssuance);
+      if (followUps.length === 0) {
+        return unverified("A subsequent read that reached the peer after cursor issuance.");
+      }
+      if (followUps.length !== 1 || followUps[0]?.query.cursor !== opaqueCursor) {
+        return fail("The peer did not receive exactly one subsequent read with the byte-identical cursor it issued.");
+      }
+      return observedReadPass([...initialReads, ...followUps], "The peer's issued cursor was forwarded unchanged.");
     },
   },
 

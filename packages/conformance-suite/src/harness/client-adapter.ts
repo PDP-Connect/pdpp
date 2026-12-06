@@ -202,7 +202,7 @@ export interface ClientUnderTest {
    * Whether the client has local policy that depends on source provenance.
    * Core Section 9 client item 8 binds only such a client ("a client with no
    * provenance-dependent policy has nothing to check"), so the provenance case
-   * is `unsupported` unless this is true. Absent means not declared.
+   * needs policy evidence. False or absent does not independently establish that the condition is inapplicable.
    */
   readonly declaresProvenancePolicy?: boolean;
   readonly fixture: ClientFixture;
