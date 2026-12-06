@@ -24,6 +24,7 @@ import { errorBody, isNonDecision, request, requestCore, requestCoreBytes } from
 import { isValidMediaType } from "../harness/media-type.ts";
 import type { CaseContext, CaseVerdict, ConformanceCase } from "../harness/runner.ts";
 import { fail, pass, unverified } from "../harness/runner.ts";
+import { noteCandidate490OwnerViews } from "../report/candidate-490.ts";
 import type { Evidence } from "../report/result.ts";
 import { object, rows } from "./record-wire.ts";
 import { resolvedFieldAllowlist } from "./resolved-grant.ts";
@@ -2716,6 +2717,7 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
         );
       }
 
+      noteCandidate490OwnerViews(response.evidence, expected.views, body?.views);
       return pass([response.evidence]);
     },
   },

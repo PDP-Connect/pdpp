@@ -3,7 +3,7 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { attachCandidate490, candidate490Heading, candidate490Report } from "../src/report/candidate-490.ts";
+import { attachCandidate490, candidate490Heading, candidate490Report, noteCandidate490OwnerViews } from "../src/report/candidate-490.ts";
 
 const supportedCases = [
   ["AS-12/authorization-family-declared-view-field-membership", "AS-12/view-in-schema"],
@@ -47,4 +47,29 @@ test("without the candidate the normal report object and exact serialized bytes 
     ...locked,
     coreCandidate: candidate490Report([]),
   });
+});
+
+test("client disconnect is an unscored statement slot even when an unrelated UI case passed", () => {
+  const preview = candidate490Report([{ caseId: "CL-18/refusal", outcome: "pass" }]);
+  assert.deepEqual(preview.clientDisconnect, { state: "manual-evidence-only", signedStatement: null });
+  assert.match(candidate490Heading(preview), /Client disconnect: signed statement not supplied; not scored/);
+  assert.deepEqual(preview.applicability, []);
+});
+
+test("RS-14 uses only matched nonempty decoded views, and an observed failure wins", () => {
+  const caseId = "RS-14/owner-metadata-full-current-document";
+  const evidence = { source: "fixture", observation: "HTTP 200" };
+  const locked = [{ caseId, outcome: "pass" as const, evidence: [evidence] }];
+  const before = JSON.stringify(locked);
+  const views = [{ name: "test", fields: ["title"] }];
+  for (const [declared, decoded] of [[[], []], [views, undefined], [views, [{ name: "wrong" }]]]) {
+    noteCandidate490OwnerViews(evidence, declared, decoded);
+    assert.deepEqual(candidate490Report(locked).applicability, []);
+  }
+  assert.deepEqual(candidate490Report(locked).applicability, []);
+  noteCandidate490OwnerViews(evidence, views, structuredClone(views));
+  assert.equal(candidate490Report(locked).applicability[0]?.subcase, "RS-14/owner-stream-metadata-views");
+  assert.deepEqual(candidate490Report([...locked, { caseId, outcome: "fail" }]).applicability, []);
+  assert.equal(JSON.stringify(locked), before);
+  assert.deepEqual(candidate490Report(JSON.parse(before)).applicability, []);
 });
