@@ -18,6 +18,8 @@ import { makeContext, runCase } from "../src/harness/runner.ts";
 import { ALL_CASES } from "../src/suite.ts";
 import { ReferenceTargetAdapter } from "../src/targets/reference-adapter.ts";
 
+type Refusal = "oauth" | "reference" | "generic";
+
 const AS18 =
   ALL_CASES.find((c) => c.caseId === "AS-18/introspection-requires-authentication") ??
   assert.fail("AS-18/introspection-requires-authentication must exist");
@@ -27,8 +29,11 @@ class IntrospectionServer {
   private port = 0;
   private readonly requireCredential: boolean;
 
-  constructor(requireCredential: boolean) {
+  private readonly shape: Refusal;
+
+  constructor(requireCredential: boolean, shape: Refusal) {
     this.requireCredential = requireCredential;
+    this.shape = shape;
   }
 
   get baseUrl(): string {
@@ -45,7 +50,13 @@ class IntrospectionServer {
       if (req.url === "/introspect" && req.method === "POST") {
         if (this.requireCredential && !req.headers.authorization) {
           res.statusCode = 401;
-          res.end(JSON.stringify({ error: "invalid_client" }));
+          res.setHeader("WWW-Authenticate", 'Basic realm="introspection"');
+          const bodies = {
+            oauth: { error: "invalid_client" },
+            reference: { error: { type: "authentication_error", code: "context.authentication_failed" } },
+            generic: {},
+          };
+          res.end(JSON.stringify(bodies[this.shape]));
           return;
         }
         res.end(JSON.stringify({ active: true }));
@@ -79,8 +90,8 @@ class SeparatedAdapter extends ReferenceTargetAdapter {
   }
 }
 
-async function runAgainstIntrospection(requireCredential: boolean) {
-  const as = new IntrospectionServer(requireCredential);
+async function runAgainstIntrospection(requireCredential: boolean, shape: Refusal = "oauth") {
+  const as = new IntrospectionServer(requireCredential, shape);
   await as.start();
   const adapter = new SeparatedAdapter(as.baseUrl);
   const { streams } = await adapter.setup();
@@ -96,6 +107,16 @@ describe("AS-18 discriminates an authenticated from an open introspection endpoi
   it("passes when the endpoint refuses a caller with no credential", async () => {
     const result = await runAgainstIntrospection(true);
     assert.equal(result.outcome, "pass", result.detail ?? "expected pass");
+  });
+
+  it("accepts the pinned reference AS's structured authentication refusal", async () => {
+    const result = await runAgainstIntrospection(true, "reference");
+    assert.equal(result.outcome, "pass", result.detail ?? "expected structured pass");
+  });
+
+  it("does not count a bare challenge as a decoded refusal", async () => {
+    const result = await runAgainstIntrospection(true, "generic");
+    assert.equal(result.outcome, "not-verified", result.detail ?? "expected unknown");
   });
 
   it("fails when the endpoint answers an unauthenticated caller", async () => {
