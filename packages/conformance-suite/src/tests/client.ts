@@ -14,7 +14,13 @@ import type { ConformanceCase } from "../harness/runner.ts";
 import { fail, pass, unverified } from "../harness/runner.ts";
 import { CLIENT_AUTHORIZATION_RESULT_CASES } from "./client-authorization-results.ts";
 import { CLIENT_DISCOVERY_CASES } from "./client-discovery.ts";
-import { requestAfter, selectionAttempts, surfacedHandlingInput, surfacesPeerOutcome } from "./client-observation.ts";
+import {
+  completedAuthorizationEvidence,
+  requestAfter,
+  selectionAttempts,
+  surfacedHandlingInput,
+  surfacesPeerOutcome,
+} from "./client-observation.ts";
 import { CLIENT_READ_DECISION_CASES } from "./client-read-decisions.ts";
 import { CLIENT_RECORD_CASES } from "./client-records.ts";
 import { CLIENT_VIEW_CASES } from "./client-view-opacity.ts";
@@ -515,6 +521,7 @@ export const CLIENT_CASES: readonly ConformanceCase[] = [
       if (requests.length === 0) {
         return unverified("The client sent no authorization request to the fixture.");
       }
+      let decodedSelection = false;
       const offences = requests.flatMap((request) => {
         const params =
           request.method === "GET"
@@ -527,6 +534,7 @@ export const CLIENT_CASES: readonly ConformanceCase[] = [
           }
         }
         const requested = requestedDetail(params);
+        decodedSelection ||= requested !== undefined;
         if (requested && !isDeepStrictEqual(requested.source, FIXTURE_SELECTION.source)) {
           found.push("a source other than the one it was given");
         }
@@ -538,10 +546,11 @@ export const CLIENT_CASES: readonly ConformanceCase[] = [
         return found;
       });
       if (offences.length > 0) {
-        return fail(`The authorization request introduced ${[...new Set(offences)].join(", ")}.`);
+        return fail("The authorization request introduced a source binding or forbidden declaration/authority member.");
       }
-      return authorized.ok && client.fixture.issuedAuthorizations().length > issued
-        ? pass()
+      const evidence = completedAuthorizationEvidence(client, before, issued, authorized);
+      return decodedSelection && evidence
+        ? pass([evidence])
         : unverified("The peer did not observe a completed supported fixture authorization.");
     },
   },

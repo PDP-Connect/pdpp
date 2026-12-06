@@ -19,7 +19,8 @@ import type { ClientUnderTest } from "../harness/client-adapter.ts";
 import { FIXTURE_SELECTION } from "../harness/client-oauth.ts";
 import type { ConformanceCase } from "../harness/runner.ts";
 import { fail, pass, unverified } from "../harness/runner.ts";
-import { selectionAttempts } from "./client-observation.ts";
+import type { Evidence } from "../report/result.ts";
+import { completedAuthorizationEvidence, selectionAttempts } from "./client-observation.ts";
 
 const STREAM = "fixture_stream";
 
@@ -69,6 +70,7 @@ export const CLIENT_VIEW_CASES: readonly ConformanceCase[] = [
       }
       let unresolved: string | undefined;
       let plainSent = false;
+      const recordedExchanges: Evidence[] = [];
       for (const [index, view] of VIEW_IDENTIFIERS.entries()) {
         const before = client.fixture.requestLog().length;
         const issued = client.fixture.issuedAuthorizations().length;
@@ -99,12 +101,15 @@ export const CLIENT_VIEW_CASES: readonly ConformanceCase[] = [
           continue;
         }
         plainSent ||= index === 0;
-        if (!(authorized.ok && redeemed.length > 0)) {
+        const evidence = completedAuthorizationEvidence(client, before, issued, authorized);
+        if (!evidence || redeemed.length === 0) {
           // Only a pass needs the completion; an observed rewrite of a later identifier still decides the case.
           unresolved ??= `The peer did not complete a fixture authorization for ${probe}.`;
+        } else {
+          recordedExchanges.push(evidence);
         }
       }
-      return unresolved === undefined ? pass() : unverified(unresolved);
+      return unresolved === undefined ? pass(recordedExchanges) : unverified(unresolved);
     },
   },
 ];

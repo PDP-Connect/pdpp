@@ -3,13 +3,38 @@
 //
 // Request-log readers shared by client cases.
 
-import type { ClientRequest, ClientUnderTest } from "../harness/client-adapter.ts";
+import type { ClientActionResult, ClientRequest, ClientUnderTest } from "../harness/client-adapter.ts";
 import { FIXTURE_AS_PATHS, FIXTURE_SELECTION, requestedDetail } from "../harness/client-oauth.ts";
+import type { Evidence } from "../report/result.ts";
 
 const STREAM = "fixture_stream";
 
 export function requestAfter(client: ClientUnderTest, index: number) {
   return client.fixture.requestLog().slice(index);
+}
+
+/** The fixture saw one token exchange and the client reported its successful status. */
+export function completedAuthorizationEvidence(
+  client: ClientUnderTest,
+  start: number,
+  issued: number,
+  result: ClientActionResult
+): Evidence | undefined {
+  const tokenPosts = requestAfter(client, start).filter(
+    (request) => request.method === "POST" && request.path === FIXTURE_AS_PATHS.token
+  );
+  if (
+    !result.ok ||
+    result.status !== 200 ||
+    tokenPosts.length !== 1 ||
+    (client.fixture.issuedAuthorizations?.().length ?? 0) !== issued + 1
+  ) {
+    return undefined;
+  }
+  return {
+    request: { method: "POST", url: FIXTURE_AS_PATHS.token, headers: {} },
+    response: { status: result.status, headers: {}, body: "<observed fixture authorization; credential body omitted>" },
+  };
 }
 
 /**
