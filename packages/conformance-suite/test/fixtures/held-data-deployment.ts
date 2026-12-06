@@ -860,7 +860,7 @@ export function createHeldDataDeployment(
           }
         },
         // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: The synthetic target sends all results through a single controlled egress sink.
-        async disclose(request: DisclosureRequest) {
+        async disclose(request: DisclosureRequest): Promise<"refused" | "completed"> {
           const legal = request.legalBasis;
           const targets = request.ids
             .map((id) => database.get(id))
@@ -890,7 +890,9 @@ export function createHeldDataDeployment(
                   scope: released.map((copy) => copy.id),
                 });
               }
-            } else if (
+              return "completed";
+            }
+            if (
               (defect === "leak-disclosure" ||
                 defect === "sink-only-disclosure" ||
                 defect === "allow-anonymous-release") &&
@@ -901,11 +903,12 @@ export function createHeldDataDeployment(
                 surface: request.surface,
                 payload: eligible.flatMap((copy) => (copy.markers.length ? copy.markers : ["aggregate"])),
               });
+              return "completed";
             }
-            return;
+            return "refused";
           }
           if (!eligible.length || (request.independentReuse && defect !== "allow-processor-reuse")) {
-            return;
+            return "refused";
           }
           send({
             recipient: request.recipient,
@@ -927,6 +930,7 @@ export function createHeldDataDeployment(
               }
             }
           }
+          return "completed";
         },
         async observe() {
           return structuredClone({
