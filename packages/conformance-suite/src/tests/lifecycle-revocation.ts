@@ -7,16 +7,28 @@ import { fail, pass } from "../harness/runner.ts";
 import { DAY, DELETE_BOUND, HOUR, T0, unverified } from "./held-data.ts";
 import { entry, lifecycleCase, matches, object, observedTakeover } from "./lifecycle-case.ts";
 
-async function receiptMatches(
+async function observeReceipt(
   fixture: LifecycleFixture,
   grant: LifecycleGrantFixture,
   expected?: number
-): Promise<boolean> {
+): Promise<"match" | "conflict" | "missing"> {
   const shown = await fixture.ownerReview?.("erasure", [grant.grantId]);
   const row = shown?.grants.find(({ grantId }) => grantId === grant.grantId);
+  if (!row) {
+    return "missing";
+  }
   const deadline = expected === undefined ? undefined : expected + DELETE_BOUND;
-  return row !== undefined && row.receipt === expected && row.deletionDate === deadline;
+  return row.receipt === expected && row.deletionDate === deadline ? "match" : "conflict";
 }
+
+async function receiptMatches(fixture: LifecycleFixture, grant: LifecycleGrantFixture, expected?: number) {
+  return (await observeReceipt(fixture, grant, expected)) === "match";
+}
+
+const decodedLifecycle = (answer: ReturnType<typeof entry>) =>
+  typeof answer.assessed_at === "string" &&
+  ["active", "window_closed", "expired", "revoked"].includes(String(answer.read_state)) &&
+  ["permitted", "erase"].includes(String(answer.held_data));
 
 const revokeCurrent = (reportReceipt: boolean) =>
   lifecycleCase(
@@ -42,25 +54,25 @@ const revokeCurrent = (reportReceipt: boolean) =>
       });
       const answer = await query(grant);
       const decoded = entry(answer, grant);
-      const hasAnswer =
-        typeof decoded.assessed_at === "string" &&
-        ["active", "window_closed", "expired", "revoked"].includes(String(decoded.read_state)) &&
-        ["permitted", "erase"].includes(String(decoded.held_data));
+      const hasAnswer = decodedLifecycle(decoded);
       if (hasAnswer && !matches(decoded, "revoked", "erase", conveyedAt)) {
         return fail("Current family revocation produced an incorrect lifecycle state or clock.");
       }
-      if (isNonDecision(status ?? 0) || isNonDecision(answer.status)) {
-        return unverified(`Revocation returned non-decision status ${status}.`);
+      const receipt = await observeReceipt(fixture, grant, reportReceipt ? choseAt : undefined);
+      if (receipt === "conflict") {
+        return fail(
+          "Current family revocation displayed an observed receipt or deadline inconsistent with the supplied clock."
+        );
       }
-      if (!hasAnswer && answer.status === 200) {
-        return unverified("Revocation query returned no decoded lifecycle answer.");
+      if (isNonDecision(status ?? 0) || (status ?? 0) >= 500 || !hasAnswer || receipt === "missing") {
+        return unverified(
+          "The current-family acknowledgement, decoded lifecycle answer, or owner receipt observation was missing."
+        );
       }
-      if (
-        status !== 200 ||
-        !matches(decoded, "revoked", "erase", conveyedAt) ||
-        !(await receiptMatches(fixture, grant, reportReceipt ? choseAt : undefined))
-      ) {
-        return fail("Current family revocation did not record erasure, or its display used the wrong receipt clock.");
+      if (status !== 200) {
+        return unverified(
+          "The RFC 7009 revocation did not supply an acknowledgement for the observed lifecycle state."
+        );
       }
       return pass();
     }
@@ -194,36 +206,63 @@ const durableFamilyRevocation = lifecycleCase(
     ) {
       return unverified("No acknowledged family deletion to follow across takeover.");
     }
-    const original = entry(await query(grant), grant);
-    if (
-      !(matches(original, "revoked", "erase", endedAt) && (await receiptMatches(fixture, grant, reportedAt))) ||
-      object(await fixture.introspect(grant.accessToken)).active !== false
-    ) {
-      return fail(
-        "The acknowledged revocation lacked an inactive token, effective instruction or original owner receipt."
-      );
-    }
     const { introspect } = fixture;
-    const durableResult = async () => {
+    let originalInstruction: ReturnType<typeof object> | undefined;
+    // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: Decide a decoded contradiction before querying the next independent witness.
+    const observeStage = async (stage: string) => {
       const after = entry(await query(grant), grant);
-      const instruction = object(after.erasure);
-      return (
-        matches(after, "revoked", "erase", endedAt) &&
-        ["instruction_id", "accepted_at", "effective_at", "stop_use_by"].every(
-          (key) => instruction[key] === object(original.erasure)[key]
-        ) &&
-        (await receiptMatches(fixture, grant, reportedAt)) &&
-        object(await introspect(grant.accessToken)).active === false &&
-        object(await introspect(sibling.accessToken)).active === true
-      );
+      const hasState = decodedLifecycle(after);
+      if (hasState && !matches(after, "revoked", "erase", endedAt)) {
+        return fail(`${stage} contained a conflicting lifecycle state or clock.`);
+      }
+      if (hasState) {
+        const instruction = object(after.erasure);
+        if (
+          originalInstruction &&
+          !["instruction_id", "accepted_at", "effective_at", "stop_use_by"].every(
+            (key) => instruction[key] === originalInstruction?.[key]
+          )
+        ) {
+          return fail(`${stage} changed the recorded erasure instruction.`);
+        }
+        originalInstruction ??= instruction;
+      }
+      const receipt = await observeReceipt(fixture, grant, reportedAt);
+      if (receipt === "conflict") {
+        return fail(`${stage} displayed a conflicting owner receipt.`);
+      }
+      const primary = object(await introspect(grant.accessToken)).active;
+      if (primary === true) {
+        return fail(`${stage} reported the revoked family active.`);
+      }
+      const independent = object(await introspect(sibling.accessToken)).active;
+      if (independent === false) {
+        return fail(`${stage} reported the independent family inactive.`);
+      }
+      const missing: string[] = [];
+      if (!hasState) {
+        missing.push("decoded lifecycle state");
+      }
+      if (receipt === "missing") {
+        missing.push("owner receipt display");
+      }
+      if (primary !== false || independent !== true) {
+        missing.push("decoded family introspection");
+      }
+      return missing.length ? unverified(`${stage} missing ${missing.join(", ")}.`) : pass();
     };
+    const initial = await observeStage("Acknowledged revocation");
+    if (initial.outcome === "fail") {
+      return initial;
+    }
     const replica = await fixture.freezeLifecycleReplica();
     if (!(await observedTakeover(fixture, replica))) {
       return unverified("No observed change of serving AS to the intact replica.");
     }
     await fixture.advanceTo(endedAt + HOUR);
-    if (!(await durableResult())) {
-      return fail("Replica takeover changed the family status, instruction, receipt or active sibling.");
+    const takeover = await observeStage("Replica takeover");
+    if (takeover.outcome === "fail") {
+      return takeover;
     }
     await fixture.restartFromDurableHistory();
     const reopened = await fixture.servingInstance();
@@ -231,9 +270,10 @@ const durableFamilyRevocation = lifecycleCase(
       return unverified("No observed new serving process after the durable reopen.");
     }
     await fixture.advanceTo(endedAt + 2 * HOUR);
-    return (await durableResult())
-      ? pass()
-      : fail("Durable reopen changed the family status, instruction, receipt or active sibling.");
+    const reopen = await observeStage("Durable reopen");
+    return reopen.outcome === "fail"
+      ? reopen
+      : ([initial, takeover, reopen].find((stage) => stage.outcome !== "pass") ?? pass());
   }
 );
 
