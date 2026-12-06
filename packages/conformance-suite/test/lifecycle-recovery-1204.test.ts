@@ -59,14 +59,15 @@ const outcome = async (suffix: string, target: TargetAdapter) => {
 };
 
 const ISOLATION = "recovery-does-not-create-or-reopen-data-grant";
-/** Replace every refusal on the read surface with another status. */
-const readsRefusedAs = (status: number) => (fixture: LifecycleFixture) => ({
-  read: async (token: string, clientId?: string) => {
-    const real = (await fixture.read?.(token, clientId)) ?? 0;
-    return real === 401 ? status : real;
-  },
-});
-
+/** Replace every decoded refusal with a supplied synthetic response observation. */
+const readsRefusedAs =
+  (status: number, decodedDecision = false) =>
+  (fixture: LifecycleFixture) => ({
+    readObservation: async (token: string) => {
+      const real = await fixture.readObservation?.(token);
+      return real && real.status !== 401 ? real : { status, decodedDecision };
+    },
+  });
 it("the clean fixture still passes recovery isolation", async () => {
   const result = await outcome(
     ISOLATION,
@@ -78,6 +79,7 @@ it("the clean fixture still passes recovery isolation", async () => {
 for (const [name, status] of [
   ["a redirect", 302],
   ["an empty status", 0],
+  ["an undecoded 2xx reply", 204],
 ] as const) {
   it(`${name} after recovery is not a reopened read and not a refusal`, async () => {
     const result = await outcome(ISOLATION, targetWith(readsRefusedAs(status)));
@@ -91,8 +93,8 @@ it("a 404 after recovery is not described as a service error", async () => {
   assert.doesNotMatch(result.detail ?? "", SERVICE_ERROR);
 });
 
-it("a 2xx read with the recovered credential still fails", async () => {
-  const result = await outcome(ISOLATION, targetWith(readsRefusedAs(204)));
+it("a decoded read with the recovered credential still fails", async () => {
+  const result = await outcome(ISOLATION, targetWith(readsRefusedAs(200, true)));
   assert.equal(result.outcome, "fail", result.detail ?? "");
 });
 

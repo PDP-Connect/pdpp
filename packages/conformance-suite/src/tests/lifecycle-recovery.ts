@@ -177,23 +177,45 @@ const reviewBinding = lifecycleCase(
   }
 );
 
+async function observeRecoveryReads(
+  read: NonNullable<LifecycleFixture["readObservation"]>,
+  credentials: readonly string[]
+) {
+  let allRefused = true;
+  for (const credential of credentials) {
+    // biome-ignore lint/performance/noAwaitInLoops: preserve a decoded result before any later unavailable probe.
+    const observation = await read(credential);
+    if (observation.decodedDecision && observation.status >= 200 && observation.status < 300) {
+      return "served" as const;
+    }
+    allRefused &&= observation.decodedDecision && [401, 403].includes(observation.status);
+  }
+  return allRefused ? ("all-refused" as const) : ("undecided" as const);
+}
+
 const recoveryDoesNotIssueGrant = lifecycleCase(
   "AS-47",
   "recovery-does-not-create-or-reopen-data-grant",
   "Approving recovery preserves the existing data-grant inventory and read lifecycle.",
   "adapter-observed",
+  // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: Independently observed failures are decided before later probes.
   async (fixture, query) => {
     const probe = fixture.recoveryProbe;
-    if (!(probe?.inventory && fixture.recover && fixture.introspect && fixture.read)) {
+    if (!(probe?.inventory && fixture.recover && fixture.introspect && fixture.readObservation)) {
       return unverified("No data-grant inventory and ordinary read/introspection controls.");
     }
+    const read = fixture.readObservation.bind(fixture);
+    const canRead = async (credential: string) => {
+      const reply = await read(credential);
+      return reply.decodedDecision && reply.status === 200;
+    };
     const pair = await liveAndEnded(fixture);
     if (!pair) {
       return unverified("No active and revoked same-client grants.");
     }
     const [live, ended] = pair;
     const spent = await fixture.issue({ client: live.clientId, ownerId: OWNER, accessMode: "single_use" });
-    if (!spent || spent.expiresAt <= spent.tokenExpiresAt || (await fixture.read(spent.accessToken)) !== 200) {
+    if (!spent || spent.expiresAt <= spent.tokenExpiresAt || !(await canRead(spent.accessToken))) {
       return unverified("No observed single-use window with a later underlying grant expiry.");
     }
     await fixture.advanceTo(spent.tokenExpiresAt);
@@ -201,10 +223,7 @@ const recoveryDoesNotIssueGrant = lifecycleCase(
       return unverified("The single-use read window was not closed while its underlying grant remained in force.");
     }
     const before = await probe.inventory(OWNER, live.clientId);
-    if (
-      ![live, ended, spent].every(({ grantId }) => before.includes(grantId)) ||
-      (await fixture.read(live.accessToken)) !== 200
-    ) {
+    if (!([live, ended, spent].every(({ grantId }) => before.includes(grantId)) && (await canRead(live.accessToken)))) {
       return unverified("The data-grant inventory or positive read control is missing.");
     }
     const result = await fixture.recover(live.clientId, [live.grantId, ended.grantId, spent.grantId]);
@@ -215,37 +234,43 @@ const recoveryDoesNotIssueGrant = lifecycleCase(
         : fail("The valid recovery request did not yield a credential.");
     }
     const after = await probe.inventory(OWNER, live.clientId);
-    const [spentRead, endedRead, tokenRead] = [
-      await fixture.read(spent.accessToken),
-      await fixture.read(ended.accessToken),
-      await fixture.read(token),
-    ];
+    const newAuthority = () => fail("Lifecycle recovery created a data grant or reopened authority to read.");
+    if (!isDeepStrictEqual(sorted(before), sorted(after))) {
+      return newAuthority();
+    }
+    const reads = await observeRecoveryReads(read, [spent.accessToken, ended.accessToken, token]);
+    if (reads === "served") {
+      return newAuthority();
+    }
     const introspected = object(await fixture.introspect(token));
-    const reads = [spentRead, endedRead, tokenRead];
-    // A decoded contradiction or successful protected read is an observed failure. Missing answers limit credit.
+    if (introspected.active === true) {
+      return newAuthority();
+    }
+    const contradicts = (answer: ReturnType<typeof entry>, readState: string, endedAt?: number) =>
+      typeof answer.assessed_at === "string" &&
+      typeof answer.read_state === "string" &&
+      typeof answer.held_data === "string" &&
+      !matches(answer, readState, "permitted", endedAt);
     const endedAnswer = entry(await query(ended, {}, token), ended);
+    if (contradicts(endedAnswer, "revoked", T0 + HOUR)) {
+      return newAuthority();
+    }
     const spentAnswer = entry(await query(spent, {}, token), spent);
-    const contradicts = (answer: typeof endedAnswer, readState: string, endedAt?: number) =>
-      Object.keys(answer).length > 0 && !matches(answer, readState, "permitted", endedAt);
-    if (
-      !isDeepStrictEqual(sorted(before), sorted(after)) ||
-      contradicts(endedAnswer, "revoked", T0 + HOUR) ||
-      contradicts(spentAnswer, "window_closed") ||
-      reads.some((status) => status >= 200 && status < 300) ||
-      introspected.active === true
-    ) {
-      return fail("Lifecycle recovery created a data grant or reopened authority to read.");
+    if (contradicts(spentAnswer, "window_closed")) {
+      return newAuthority();
     }
     // The denials only isolate recovery if the same read surface still works and answers with a refusal.
-    if ((await fixture.read(live.accessToken)) !== 200) {
+    if (!(await canRead(live.accessToken))) {
       return unverified("No healthy read of the unchanged live grant after recovery to show the denials are specific.");
     }
-    if (Object.keys(endedAnswer).length === 0 || Object.keys(spentAnswer).length === 0) {
+    if (
+      !(matches(endedAnswer, "revoked", "permitted", T0 + HOUR) && matches(spentAnswer, "window_closed", "permitted"))
+    ) {
       return unverified(
         "The lifecycle answer for the ended or spent grant after recovery was missing or undecodable, so its state is unknown."
       );
     }
-    return reads.every((status) => status === 401 || status === 403) && introspected.active === false
+    return reads === "all-refused" && introspected.active === false
       ? pass()
       : unverified(
           "A read or introspection after recovery gave no authorization refusal or inactive answer (redirect or no decodable response)."

@@ -243,7 +243,7 @@ const compactionRestore = lifecycleCase(
       !(
         fixture.captureMain &&
         fixture.restoreMain &&
-        fixture.read &&
+        fixture.readObservation &&
         fixture.compactLifecycleHistory &&
         fixture.restartFromDurableHistory &&
         fixture.erasureEvidence
@@ -252,7 +252,9 @@ const compactionRestore = lifecycleCase(
       return unverified("No declared restore, normal compaction, durable reopen and terminal history readback.");
     }
     const grant = await fixture.issue({});
-    if (!grant || (await fixture.read(grant.accessToken)) !== 200) {
+    const read = fixture.readObservation.bind(fixture);
+    const served = (result: Awaited<ReturnType<typeof read>>) => result.status === 200 && result.decodedDecision;
+    if (!(grant && served(await read(grant.accessToken)))) {
       return unverified("No live read control before snapshot.");
     }
     const snapshot = await fixture.captureMain();
@@ -262,25 +264,40 @@ const compactionRestore = lifecycleCase(
     await fixture.advanceTo(T0 + HOUR);
     await fixture.compactLifecycleHistory();
     await fixture.restoreMain(snapshot);
-    const afterRestore = await fixture.read(grant.accessToken);
-    if (afterRestore === 200) {
+    const afterRestore = await read(grant.accessToken);
+    if (served(afterRestore)) {
       return fail("Restoring the older state after compaction revived ended read authority.");
     }
     await fixture.restartFromDurableHistory();
+    const afterReopen = await read(grant.accessToken);
+    if (served(afterReopen)) {
+      return fail("Durable reopen revived ended read authority.");
+    }
     const instruction = await fixture.erasureEvidence.instruction(grant.grantId);
-    const afterReopen = await fixture.read(grant.accessToken);
-    if (instruction?.completedAt !== T0 || afterReopen === 200) {
+    if (instruction && instruction.completedAt !== T0) {
       return fail("Compaction lost the completed terminal record or reopening revoked read authority became possible.");
     }
     // Only a refusal counts as revoked authority. A 5xx or other non-decision shows the read path is down.
-    if (!(refused(afterRestore) && refused(afterReopen))) {
+    if (
+      !(
+        afterRestore.decodedDecision &&
+        refused(afterRestore.status) &&
+        afterReopen.decodedDecision &&
+        refused(afterReopen.status)
+      )
+    ) {
       return unverified(
-        `Reads of the ended grant returned ${afterRestore} and ${afterReopen}, not an authentication refusal (401 or 403).`
+        `Reads of the ended grant returned ${afterRestore.status} and ${afterReopen.status}, not an authentication refusal (401 or 403).`
+      );
+    }
+    if (!instruction) {
+      return unverified(
+        "No decoded instruction readback established the preceding erasure completion after durable reopen."
       );
     }
     // A refusal of every token also fits a dead read path, so a fresh grant must still read after the reopen.
     const live = await fixture.issue({});
-    return live && (await fixture.read(live.accessToken)) === 200
+    return live && served(await read(live.accessToken))
       ? pass()
       : unverified("No live read control succeeded after the durable reopen, so the refusals prove nothing.");
   }

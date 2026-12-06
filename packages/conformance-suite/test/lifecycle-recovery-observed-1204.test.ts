@@ -88,3 +88,14 @@ it("an observed new data grant still fails although the lifecycle answers are un
   const result = await run(targetWith(unrecognizedToken, "recovery-creates-data-grant"));
   assert.equal(result.outcome, "fail", result.detail ?? "");
 });
+
+it("recovery isolation cannot pass on status-only reads", async () => {
+  const result = await run(
+    targetWith((fixture) => {
+      const { read } = fixture;
+      assert.ok(read);
+      return { readObservation: async (token) => ({ status: await read(token), decodedDecision: false }) };
+    })
+  );
+  assert.equal(result.outcome, "not-verified", result.detail ?? "");
+});
