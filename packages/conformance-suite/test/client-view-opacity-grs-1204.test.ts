@@ -45,6 +45,18 @@ describe("CL-1 view opacity: an unsent first identifier does not hide a later re
     assert.equal(result.outcome, "not-verified", result.detail ?? "");
   });
 
+  it("does not infer rewriting from an interrupted later probe after the ordinary control", async () => {
+    const result = await run((view) => (view.startsWith("HTTP://") ? undefined : view));
+    assert.equal(result.outcome, "not-verified", result.detail ?? "");
+  });
+
+  it("never prints a returned identifier in a failure detail", async () => {
+    const marker = "urn:fixture:returned-private-marker";
+    const result = await run((view) => (view.startsWith("HTTP://") ? marker : view));
+    assert.equal(result.outcome, "fail");
+    assert.ok(!result.detail?.includes(marker));
+  });
+
   it("stays unverified, not failed, when no identifier is ever sent", async () => {
     const result = await run(() => undefined);
     assert.equal(result.outcome, "not-verified", result.detail ?? "");

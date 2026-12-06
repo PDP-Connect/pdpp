@@ -48,7 +48,7 @@ it("a URI-like view dropped after the plain-identifier control is a failure, not
   assert.equal(result.outcome, "fail", result.detail ?? "");
 });
 
-it("a URI-like view the client refuses locally after a working control is a failure", async () => {
+it("a later URI-like view with no observed result is not verified", async () => {
   const result = await runView((client) => ({
     ...client,
     authorize: (selection) => {
@@ -56,7 +56,7 @@ it("a URI-like view the client refuses locally after a working control is a fail
       return row?.view === PLAIN_VIEW ? client.authorize(selection) : Promise.resolve({ ok: false, status: 0 });
     },
   }));
-  assert.equal(result.outcome, "fail", result.detail ?? "");
+  assert.equal(result.outcome, "not-verified", result.detail ?? "");
 });
 
 it("an application that sends no view even for the plain identifier stays Not verified", async () => {
