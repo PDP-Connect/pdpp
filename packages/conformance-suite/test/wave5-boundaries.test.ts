@@ -33,7 +33,7 @@ test("captured redirect fragments and embedded user info are never included in e
     )
   );
   const response = await request("https://issuer.invalid", "/fixture");
-  const location = response.evidence.response.headers.location;
+  const { location } = response.evidence.response.headers;
   assert.ok(location, "the redirect location is recorded");
   assert.equal(location.includes(MARKER), false);
   assert.equal(redactCredentials(`fixture link https://${MARKER}@storage.invalid/object`).includes(MARKER), false);

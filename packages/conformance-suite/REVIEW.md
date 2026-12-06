@@ -268,7 +268,6 @@ passes the selected gate (`--level registered` by default, or
 eligibility still needs the public committee recommendation. This command
 does not award, renew, publish, or revoke a status.
 
-
 The automated Registered gate does not accept reviewed residuals by default.
 `--allow-reviewed-residual` is an explicit programme trial pending the
 governance decision, not a default or a status award. Have intake record the
