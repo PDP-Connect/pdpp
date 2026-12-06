@@ -27,8 +27,8 @@ async function receiptMatches(fixture: LifecycleFixture, grant: LifecycleGrantFi
 
 const decodedLifecycle = (answer: ReturnType<typeof entry>) =>
   typeof answer.assessed_at === "string" &&
-  ["active", "window_closed", "expired", "revoked"].includes(String(answer.read_state)) &&
-  ["permitted", "erase"].includes(String(answer.held_data));
+  typeof answer.read_state === "string" &&
+  typeof answer.held_data === "string";
 
 const revokeCurrent = (reportReceipt: boolean) =>
   lifecycleCase(

@@ -10,6 +10,7 @@ import type { AssertionOutcome } from "../report/result.ts";
 import { timeMarkers, tokenDisclosure } from "./record-continuation.ts";
 import {
   dataOf,
+  decodedListReply,
   defineCase,
   errorOf,
   grantOf,
@@ -391,9 +392,12 @@ const sessionShape = defineCase("session-order-expansion-and-opaque-tokens", ["R
   seen.expectDecision(
     resourceDecision(
       expanded,
-      () => expanded.status === 400 && errorOf(expanded).code === "invalid_request",
+      () =>
+        expanded.status === 400 &&
+        errorOf(expanded).code === "invalid_request" &&
+        errorOf(expanded).type === "invalid_request_error",
       "decoded expansion refusal or returned session",
-      expanded.status === 200 && Array.isArray(object(expanded.json).data)
+      decodedListReply(expanded)
     ),
     "expand[] on changes_since was refused.",
     `expand[] on changes_since returned ${expanded.status}.`

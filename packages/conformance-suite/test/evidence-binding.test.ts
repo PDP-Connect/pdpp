@@ -179,6 +179,7 @@ interface Options {
   readonly fixture?: Partial<EvidenceBindingFixture> | "absent";
   readonly pins?: TargetAdapter["independentPins"];
   readonly serve?: (defect: Defect) => Json;
+  readonly status?: number;
   readonly verify?: EvidenceBindingFixture["verify"];
 }
 
@@ -195,7 +196,7 @@ async function run(caseId: string, options: Options = {}) {
       url.pathname === `/v1/streams/${STREAM}/records/${RECORD}` &&
       url.searchParams.get("instance_id") === INSTANCE;
     response
-      .writeHead(found ? 200 : 404, { "content-type": "application/json" })
+      .writeHead(found ? (options.status ?? 200) : 404, { "content-type": "application/json" })
       .end(JSON.stringify(found ? body : {}));
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -386,7 +387,7 @@ describe("only what the target served over HTTP is graded", () => {
 
   it("does not let the fixture supply the proof it grades", async () => {
     const stale = await run(REFS, { fixture: { accessToken: "wrong" } });
-    assert.equal(stale.outcome, "fail");
+    assert.equal(stale.outcome, "not-verified");
   });
 });
 
@@ -515,4 +516,17 @@ describe("production attribution", () => {
     };
     assert.equal(deploymentScope(tested, release).scope, "matches-supplied-production");
   });
+});
+
+it("does not judge evidence binding from a non-decisive detail response", async () => {
+  const [binding] = EVIDENCE_BINDING_CASES;
+  assert.ok(binding);
+  const transient = await run(binding.caseId, { status: 503, serve: () => ({}) });
+  assert.equal(transient.outcome, "not-verified");
+  const undecodable = await run(binding.caseId, { serve: () => ({}) });
+  assert.equal(undecodable.outcome, "not-verified");
+  const wrong = await run(binding.caseId, {
+    serve: (defect) => ({ ...servedRecord(defect), id: "wrong-fixture-record" }),
+  });
+  assert.equal(wrong.outcome, "fail");
 });

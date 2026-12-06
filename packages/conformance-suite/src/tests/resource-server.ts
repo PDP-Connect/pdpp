@@ -24,6 +24,8 @@ import { errorBody, isNonDecision, request, requestCore, requestCoreBytes } from
 import { isValidMediaType } from "../harness/media-type.ts";
 import type { CaseContext, CaseVerdict, ConformanceCase } from "../harness/runner.ts";
 import { fail, pass, unverified } from "../harness/runner.ts";
+import { decodeWireDecision } from "../harness/verdict-policy.ts";
+import { noteCandidate490OwnerViews } from "../report/candidate-490.ts";
 import type { Evidence } from "../report/result.ts";
 import { object, rows } from "./record-wire.ts";
 import { resolvedFieldAllowlist } from "./resolved-grant.ts";
@@ -266,6 +268,42 @@ function verifyBlobBytes(evidence: Evidence, body: Uint8Array, fixture: BlobFixt
     return pass([evidence]);
   }
   return unverified("The blobFixture hook supplied neither rawBytes nor an independent digest to verify against.");
+}
+
+function unsupportedShapeVerdict(
+  response: Awaited<ReturnType<typeof requestCore>>,
+  role: "client" | "owner",
+  evidence: readonly Evidence[]
+): CaseVerdict {
+  const error = errorBody(response);
+  const decision = decodeWireDecision(
+    { status: response.status, body: response.json },
+    {
+      accepted: ({ body }) => {
+        const page = asList(body);
+        return page?.object === "list" && Array.isArray(page.data) ? true : undefined;
+      },
+      refused: ({ status }) =>
+        status >= 400 &&
+        status < 500 &&
+        typeof error?.type === "string" &&
+        error.type.trim() &&
+        typeof error.code === "string" &&
+        error.code.trim()
+          ? error.code
+          : undefined,
+    },
+    `No decoded ${role}-token refusal or served record page for the unsupported bracketed parameter.`
+  );
+  if ("missingInput" in decision) {
+    return unverified(decision.missingInput, evidence);
+  }
+  if (decision.decision === "accepted") {
+    return fail(`A ${role}-token request with limit[x] was served (${response.status}) instead of rejected.`, evidence);
+  }
+  return response.status === 400 && decision.code === "invalid_request" && error?.type === "invalid_request_error"
+    ? pass(evidence)
+    : fail(`The ${role}-token limit[x] did not return the required structured 400 invalid_request.`, evidence);
 }
 
 /**
@@ -2141,24 +2179,9 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
         query: { "limit[x]": "5" },
       });
       evidence.push(clientResponse.evidence);
-      if (isNonDecision(clientResponse.status)) {
-        return unverified(`HTTP ${clientResponse.status} did not decide this resource-server check.`, [
-          clientResponse.evidence,
-        ]);
-      }
-      if (clientResponse.status === 200) {
-        return fail(
-          "A client-token request with limit[x] (an unsupported bracketed shape of the known 'limit' parameter) was served (200) instead of rejected. Section 8 requires unsupported query shapes to be rejected with 400, not silently ignored.",
-          evidence
-        );
-      }
-      if (isNonDecision(clientResponse.status)) {
-        return unverified(`HTTP ${clientResponse.status} did not decide this resource-server check.`, [
-          clientResponse.evidence,
-        ]);
-      }
-      if (clientResponse.status !== 400) {
-        return fail(`Expected 400 for a client-token limit[x], got ${clientResponse.status}.`, evidence);
+      const clientVerdict = unsupportedShapeVerdict(clientResponse, "client", evidence);
+      if (clientVerdict.outcome !== "pass") {
+        return clientVerdict;
       }
 
       if (!adapter.capabilities.ownerTokens) {
@@ -2187,27 +2210,7 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
         query: { ...ownerQuery, "limit[x]": "5" },
       });
       evidence.push(ownerResponse.evidence);
-      if (isNonDecision(ownerResponse.status)) {
-        return unverified(`HTTP ${ownerResponse.status} did not decide this resource-server check.`, [
-          ownerResponse.evidence,
-        ]);
-      }
-      if (ownerResponse.status === 200) {
-        return fail(
-          "An owner-token request with limit[x] was served (200) instead of rejected. Section 8 binds the unsupported-shape rejection to both token kinds.",
-          evidence
-        );
-      }
-      if (isNonDecision(ownerResponse.status)) {
-        return unverified(`HTTP ${ownerResponse.status} did not decide this resource-server check.`, [
-          ownerResponse.evidence,
-        ]);
-      }
-      if (ownerResponse.status !== 400) {
-        return fail(`Expected 400 for an owner-token limit[x], got ${ownerResponse.status}.`, evidence);
-      }
-
-      return pass(evidence);
+      return unsupportedShapeVerdict(ownerResponse, "owner", evidence);
     },
   },
 
@@ -2723,6 +2726,7 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
         );
       }
 
+      noteCandidate490OwnerViews(response.evidence, expected.views, body?.views);
       return pass([response.evidence]);
     },
   },

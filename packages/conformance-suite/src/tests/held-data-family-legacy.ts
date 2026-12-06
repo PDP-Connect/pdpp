@@ -11,6 +11,7 @@ import type { CaseRecords, ConformanceCase, FamilyCase } from "../harness/runner
 import { makeContext, runCase } from "../harness/runner.ts";
 import type { AssertionOutcome, CaseApplicability, Evidence } from "../report/result.ts";
 import { ReferenceTargetAdapter } from "../targets/reference-adapter.ts";
+import { finishHeldDataScenario } from "./held-data.ts";
 
 export const PEER_LOG = "Peer fixture request log and client readback";
 
@@ -47,10 +48,7 @@ export function outcomeOf(
         }
         return { outcome: "pass", evidence: [first, ...rest] };
       }
-      if ("detail" in result && !detail.trim()) {
-        return { outcome: "not-verified", missingInput: `Observed evidence supporting: ${assertion}` };
-      }
-      return { outcome: "pass", evidence: [{ source: PEER_LOG, observation: assertion }] };
+      return { outcome: "not-verified", missingInput: `Observed evidence supporting: ${assertion}` };
     case "fail":
       return {
         outcome: "fail",
@@ -89,12 +87,13 @@ export function legacyFamilyCase({ client: options, legacy, requirements }: Lega
         requirementId: requirements[0].id,
         requirementIds: requirements.map(({ id }) => id),
       });
-      try {
-        const result = await runCase(legacy, { ...makeContext(new ReferenceTargetAdapter(), []), client });
-        return outcomeOf(requirements, legacy.assertion, result);
-      } finally {
-        await client.fixture.close();
-      }
+      return finishHeldDataScenario(
+        () => client.fixture.close(),
+        async () => {
+          const result = await runCase(legacy, { ...makeContext(new ReferenceTargetAdapter(), []), client });
+          return outcomeOf(requirements, legacy.assertion, result);
+        }
+      );
     },
   };
 }

@@ -16,7 +16,7 @@
 
 import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
-import { requestCore } from "../harness/http.ts";
+import { errorBody, requestCore } from "../harness/http.ts";
 import type {
   EvidenceBindingEdit,
   EvidenceBindingFixture,
@@ -24,6 +24,7 @@ import type {
 } from "../harness/record-operator-fixture.ts";
 import type { CaseContext, CaseVerdict, ConformanceCase } from "../harness/runner.ts";
 import { arrange, fail, pass, unverified } from "../harness/runner.ts";
+import { decodeWireDecision } from "../harness/verdict-policy.ts";
 import type { Evidence } from "../report/result.ts";
 import { object } from "./record-wire.ts";
 
@@ -139,10 +140,41 @@ async function openBinding({ adapter, path }: CaseContext): Promise<Opened> {
     { token: fixture.accessToken, query: { instance_id: fixture.instanceId } }
   );
   const evidence = [response.evidence];
-  const record = object(response.json);
+  const decision = decodeWireDecision(
+    { status: response.status, body: response.json },
+    {
+      accepted: ({ body }) => {
+        const row = object(body);
+        return row?.object === "record" &&
+          typeof row.stream === "string" &&
+          typeof row.id === "string" &&
+          typeof row.instance_id === "string" &&
+          object(row.data)
+          ? row
+          : undefined;
+      },
+      refused: ({ status }) => {
+        const error = errorBody(response);
+        return status >= 400 &&
+          status < 500 &&
+          typeof error?.type === "string" &&
+          error.type.trim() &&
+          typeof error.code === "string"
+          ? error.code
+          : undefined;
+      },
+    },
+    "The pinned fixture detail read did not establish a decoded record or refusal."
+  );
+  if ("missingInput" in decision) {
+    return { verdict: unverified(decision.missingInput, evidence) };
+  }
+  if (decision.decision === "refused") {
+    return { verdict: fail("The authorized fixture detail read returned a decoded refusal.", evidence) };
+  }
+  const record = decision.value;
   if (
     response.status !== 200 ||
-    record?.object !== "record" ||
     record.stream !== fixture.stream ||
     record.id !== fixture.recordId ||
     record.instance_id !== fixture.instanceId

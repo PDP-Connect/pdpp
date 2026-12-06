@@ -52,7 +52,15 @@ export interface AdmissionsOptions {
 const FULL_COMMIT = /^[a-f0-9]{40}$/u;
 const knownRole = (value: unknown): value is AdmissionRole => isCoreRole(value) || value === "source-declaration";
 const key = (assertion: AssessedAssertion) => `${assertion.requirement.id}/${assertion.caseId}`;
-const isRequired = (entry: PlannedRecord) => !["should", "should-not", "may"].includes(entry.record.level);
+const buckets = ["required", "should", "may"] as const;
+type AssertionBucket = (typeof buckets)[number];
+const bucketFor = (level: PlannedRecord["record"]["level"]): AssertionBucket => {
+  if (level === "should" || level === "should-not") {
+    return "should";
+  }
+  return level === "may" ? "may" : "required";
+};
+const isRequired = (entry: PlannedRecord) => bucketFor(entry.record.level) === "required";
 
 function hasProof(value: AssessedAssertion): boolean {
   return (
@@ -86,10 +94,12 @@ function acceptable(value: AssessedAssertion): boolean {
 }
 
 function indexedAssertions(report: AssessmentReport) {
-  const byCase = new Map<string, AssessedAssertion[]>();
-  for (const row of [...report.required, ...report.should, ...report.may]) {
-    const id = key(row);
-    byCase.set(id, [...(byCase.get(id) ?? []), row]);
+  const byCase = new Map<string, { bucket: AssertionBucket; row: AssessedAssertion }[]>();
+  for (const bucket of buckets) {
+    for (const row of report[bucket]) {
+      const id = key(row);
+      byCase.set(id, [...(byCase.get(id) ?? []), { bucket, row }]);
+    }
   }
   return byCase;
 }
@@ -115,9 +125,11 @@ function requiredBlockers(
     }
     return entry.cases.every((planned) => {
       const hits = byCase.get(`${id}/${planned.caseId}`);
-      const value = hits?.[0];
+      const hit = hits?.[0];
+      const value = hit?.row;
       return (
         hits?.length === 1 &&
+        hit?.bucket === "required" &&
         value !== undefined &&
         isDeepStrictEqual(value.requirement, planned.requirement) &&
         acceptable(value)
@@ -229,10 +241,76 @@ function verifiedBlockers(role: AdmissionRole, intake: IntakeFacts): AdmissionBl
 const plainObject = (value: unknown): Record<string, unknown> | undefined =>
   value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : undefined;
 const recordRow = (value: unknown): boolean => typeof plainObject(plainObject(value)?.record)?.id === "string";
+const evidenceRow = (value: unknown): boolean => {
+  const row = plainObject(value);
+  return typeof row?.source === "string" && typeof row.observation === "string";
+};
 const assertionRow = (value: unknown): boolean => {
   const row = plainObject(value);
-  return typeof row?.caseId === "string" && typeof plainObject(row.requirement)?.id === "string";
+  const condition = plainObject(row?.condition);
+  return (
+    typeof row?.caseId === "string" &&
+    typeof plainObject(row.requirement)?.id === "string" &&
+    (row.evidence === undefined || (Array.isArray(row.evidence) && row.evidence.every(evidenceRow))) &&
+    (row.outcome !== "not-applicable" ||
+      (typeof condition?.coreLine === "number" && typeof condition.condition === "string"))
+  );
 };
+const suiteShape = (value: unknown): boolean => {
+  if (value === undefined) {
+    return true;
+  }
+  const suite = plainObject(value);
+  return (
+    typeof suite?.version === "string" &&
+    (suite.revision === null || typeof suite.revision === "string") &&
+    (suite.dirty === null || typeof suite.dirty === "boolean")
+  );
+};
+
+export function malformedAdmissionInput(reason: string) {
+  return {
+    authorization: "eligibility-only" as const,
+    subject: null,
+    roles: [],
+    inputBlockers: [blocker("6a", reason)],
+  };
+}
+
+function scopeBlockers(report: AssessmentReport, plan: AssessmentPlan, byCase: ReturnType<typeof indexedAssertions>) {
+  const expected = new Map(
+    plan.cases.map(({ caseId, requirement }) => [`${requirement.id}/${caseId}`, bucketFor(requirement.level)])
+  );
+  const invalidAssertions = new Set<string>();
+  for (const [id, rows] of byCase) {
+    if (rows.length !== 1 || rows[0]?.bucket !== expected.get(id)) {
+      for (const { row } of rows) {
+        invalidAssertions.add(row.requirement.id);
+      }
+    }
+  }
+  const knownIds = new Set(plan.entries.map(({ record }) => record.id));
+  const seenIds = new Set<string>();
+  const invalidRecords = new Set<string>();
+  for (const { record } of report.records) {
+    if (!knownIds.has(record.id) || seenIds.has(record.id)) {
+      invalidRecords.add(record.id);
+    }
+    seenIds.add(record.id);
+  }
+  return [
+    ...(invalidAssertions.size
+      ? [
+          blocker("6a", "Assertion rows are unplanned, repeated or in the wrong outcome section.", [
+            ...invalidAssertions,
+          ]),
+        ]
+      : []),
+    ...(invalidRecords.size
+      ? [blocker("6a", "The report contains unplanned or repeated record rows.", [...invalidRecords])]
+      : []),
+  ];
+}
 
 /** Evaluate eligibility only. Verified still needs the public committee recommendation under §5.1. */
 export function assessAdmissions(
@@ -264,15 +342,11 @@ export function assessAdmissions(
     typeof submitted.subject.version !== "string" ||
     !report.subject.version.trim() ||
     typeof submitted.spec?.sha256 !== "string" ||
+    !suiteShape(submitted.suite) ||
     report.records.some((row) => !recordRow(row)) ||
     [...report.required, ...report.should, ...report.may].some((row) => !assertionRow(row))
   ) {
-    return {
-      authorization: "eligibility-only" as const,
-      subject: null,
-      roles: [],
-      inputBlockers: [blocker("6a", "Assessment shape is not usable as reproducible suite evidence.")],
-    };
+    return malformedAdmissionInput("Assessment shape is not usable as reproducible suite evidence.");
   }
   const roles: readonly ClauseRole[] = intake.roles;
   const plan =
@@ -280,18 +354,7 @@ export function assessAdmissions(
     buildAssessmentPlan({ roles, artifacts: roles.includes("source-declaration") ? ["source-declaration"] : [] });
   const byCase = indexedAssertions(report);
   const reviewed = reviewedSlots(report, intake, options);
-  const common = intakeBlockers(report, intake);
-  const expected = new Set(plan.cases.map(({ requirement, caseId }) => `${requirement.id}/${caseId}`));
-  const extraIds = [
-    ...new Set(
-      [...byCase]
-        .filter(([id]) => !expected.has(id))
-        .flatMap(([, rows]) => rows.map(({ requirement }) => requirement.id))
-    ),
-  ];
-  if (extraIds.length) {
-    common.push(blocker("6a", "The report contains assertions not in the pinned role plan.", extraIds));
-  }
+  const common = [...intakeBlockers(report, intake), ...scopeBlockers(report, plan, byCase)];
   return {
     authorization: "eligibility-only" as const,
     subject: { id: report.subject.id, version: report.subject.version },
@@ -302,7 +365,11 @@ export function assessAdmissions(
       const missing = requiredBlockers(entries, byCase, report, reviewed);
       if (!entries.some(isRequired) || missing.length) {
         registered.push(
-          blocker("6a", "Required executable or eligible residual evidence is absent or does not pass.", missing)
+          blocker(
+            "6a",
+            `Required executable or eligible residual evidence for ${role} is absent or does not pass.`,
+            missing
+          )
         );
       }
       registered.push(...roleBlockers(role, report, intake));

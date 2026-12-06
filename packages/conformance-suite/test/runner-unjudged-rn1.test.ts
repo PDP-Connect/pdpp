@@ -116,3 +116,65 @@ it("does not copy a thrown response-body value into a reported missing input", a
   assert.equal(result.outcome, "not-verified");
   assert.equal(JSON.stringify(result).includes(credential), false);
 });
+
+const sourced: AssertionOutcome = { outcome: "fail", detail: "Witnessed contradiction", evidence };
+const opaque: AssertionOutcome = {
+  outcome: "fail",
+  detail: "No attributed evidence",
+  evidence: [{ source: " ", observation: " " }],
+};
+
+it("the aggregate runner keeps a sourced failure despite a stale single-record unjudged note", async () => {
+  const candidate: FamilyCase<"authorization"> = {
+    caseId: "fixture/single-observed",
+    family: "authorization",
+    requirements: requirementRecords([A]),
+    unjudged: { [A]: "stale registration" },
+    run: () => Promise.resolve(sourced),
+  };
+  assert.equal((await runFamilyCase(candidate, adapter)).outcome, "fail");
+  assert.equal((await runFamilyAssertions(candidate, adapter))[0]?.outcome, "fail");
+});
+
+it("a shared Pass is not credited when an unobserved duty was declared", async () => {
+  const candidate: FamilyCase<"authorization"> = {
+    caseId: "fixture/unobserved-bound",
+    family: "authorization",
+    requirements: requirementRecords([A, B]),
+    unjudged: { [B]: "unobserved fixture control" },
+    verdict: "every-record",
+    run: () => Promise.resolve(pass),
+  };
+  const got = await runFamilyCase(candidate, adapter);
+  assert.equal(got.outcome, "not-verified");
+});
+
+it("blank family evidence cannot cause a decision", async () => {
+  const candidate: FamilyCase<"authorization"> = {
+    caseId: "fixture/no-observation",
+    family: "authorization",
+    requirements: requirementRecords([A, B]),
+    unjudged: { [B]: "unobserved fixture control" },
+    run: () => Promise.resolve({ byRecord: { [A]: { outcome: "pass", evidence: opaque.evidence }, [B]: opaque } }),
+  };
+  const outcomes = await runFamilyAssertions(candidate, adapter);
+  assert.deepEqual(
+    outcomes.map(({ outcome }) => outcome),
+    ["not-verified", "not-verified"]
+  );
+});
+
+it("a recorded single-duty failure survives an unrelated teardown exception", async () => {
+  const { recordDecodedFailure } = await import("../src/harness/verdict-policy.ts");
+  const candidate: FamilyCase<"authorization"> = {
+    caseId: "fixture/recorded-before-teardown",
+    family: "authorization",
+    requirements: requirementRecords([A]),
+    run: () => {
+      recordDecodedFailure("inert fixture", "Observed contradictory answer");
+      throw new Error("unrelated controlled teardown");
+    },
+  };
+  assert.equal((await runFamilyCase(candidate, adapter)).outcome, "fail");
+  assert.equal((await runFamilyAssertions(candidate, adapter))[0]?.outcome, "fail");
+});

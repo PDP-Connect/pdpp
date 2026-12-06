@@ -374,8 +374,11 @@ function checkWindowExitDelta(
   evidence: readonly Evidence[]
 ) {
   const refusal = errorBody(response);
-  if (response.status === 400) {
+  if (response.status === 400 && typeof refusal?.code === "string" && typeof refusal.type === "string") {
     return fail("The client sync rejected its own checkpoint under the same grant and query.", evidence);
+  }
+  if (response.status === 400) {
+    return unverified("The resumed 400 did not include a decoded protocol refusal.", evidence);
   }
   if (response.status === 410) {
     return refusal?.code === "cursor_expired" && refusal.type === "gone_error"

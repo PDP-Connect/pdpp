@@ -14,6 +14,7 @@ import { createServer } from "node:http";
 import { describe, it } from "node:test";
 import type { GrantRequest, TargetAdapter } from "../src/harness/adapter.ts";
 import { PreconditionFailed } from "../src/harness/adapter.ts";
+import { ObservedConformanceFailure } from "../src/harness/observed-conformance-failure.ts";
 import type { ConformanceCase } from "../src/harness/runner.ts";
 import { arrange, makeContext, pass, runCase } from "../src/harness/runner.ts";
 import type { HttpTargetConfig, PreprovisionedGrant } from "../src/targets/http-target.ts";
@@ -338,3 +339,29 @@ describe("transport errors while arranging a case", () => {
     assert.equal(result.cause, "suite");
   });
 });
+
+for (const boundary of ["arrange", "guarded-hook", "applicability"] as const) {
+  it(`keeps an observed contradiction across the ${boundary} boundary`, async () => {
+    const observed = () => {
+      throw new ObservedConformanceFailure("A decoded fixture response contradicted its requirement.", []);
+    };
+    const adapter = httpTarget();
+    Object.assign(adapter, { issueGrant: observed });
+    const probe: ConformanceCase = {
+      caseId: "RS-1/preserve-observation",
+      requirementId: "RS-1",
+      assertion: "Synthetic check of scope-preserving exception flow.",
+      ...(boundary === "applicability" && { appliesWhen: observed }),
+      run: async ({ adapter: guarded }) => {
+        if (boundary === "guarded-hook") {
+          await guarded.issueGrant({ streams: [] });
+        } else if (boundary === "arrange") {
+          await arrange("arrangement probe", () => Promise.resolve().then(observed));
+        }
+        return pass();
+      },
+    };
+    const result = await runCase(probe, makeContext(adapter, []));
+    assert.equal(result.outcome, "fail", result.detail ?? "");
+  });
+}

@@ -2982,6 +2982,7 @@ describe("ordinary disposable Section 4 operator cases", () => {
     ["expired-checkpoint", "not-verified"],
     ["malformed-expiry", "fail"],
     ["rejected-checkpoint", "fail"],
+    ["bare-checkpoint-refusal", "not-verified"],
     ["no-grant-capture", "not-verified"],
     ["missing-grant-id", "not-verified"],
     ["wrong-grant-id", "not-verified"],
@@ -3103,6 +3104,9 @@ describe("ordinary disposable Section 4 operator cases", () => {
             const code = variant === "expired-checkpoint" ? "cursor_expired" : "not_found";
             return reply(410, { error: { code, type: "gone_error" } });
           }
+          if (variant === "bare-checkpoint-refusal") {
+            return reply(400, {});
+          }
           if (variant === "rejected-checkpoint") {
             return reply(400, { error: { code: "invalid_cursor", type: "invalid_request_error" } });
           }
@@ -3138,6 +3142,7 @@ describe("ordinary disposable Section 4 operator cases", () => {
       }
       const expectedStatus: Partial<Record<string, number>> = {
         "rejected-checkpoint": 400,
+        "bare-checkpoint-refusal": 400,
         "expired-checkpoint": 410,
         "malformed-expiry": 410,
         "incomplete-delta": 200,

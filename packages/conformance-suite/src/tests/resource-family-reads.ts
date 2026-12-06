@@ -8,6 +8,7 @@ import type { PdppResponse } from "../harness/http.ts";
 import type { FamilyCase } from "../harness/runner.ts";
 import {
   dataOf,
+  decodedRecordReply,
   defineCase,
   errorOf,
   fetchUrlOf,
@@ -73,9 +74,12 @@ const invalidExcluded = defineCase(
         seen.expectDecision(
           resourceDecision(
             response,
-            () => response.status === 404 && errorOf(response).code === "not_found",
+            () =>
+              response.status === 404 &&
+              errorOf(response).code === "not_found" &&
+              errorOf(response).type === "not_found_error",
             "decoded refusal or served record for invalid time",
-            response.status === 200 && object(object(response.json).data).id === id
+            decodedRecordReply(response, id)
           ),
           `The record with ${why} read as not found.`,
           `The record with ${why} returned ${response.status}; it must not be readable.`
@@ -163,9 +167,12 @@ const instanceHandles = defineCase("instance-handles-on-records-and-reads", ["RS
   seen.expectDecision(
     resourceDecision(
       uncovered,
-      () => uncovered.status === 404 && errorOf(uncovered).code === "not_found",
+      () =>
+        uncovered.status === 404 &&
+        errorOf(uncovered).code === "not_found" &&
+        errorOf(uncovered).type === "not_found_error",
       "decoded refusal or served record for the uncovered instance",
-      uncovered.status === 200 && object(object(uncovered.json).data).id === records.shared
+      decodedRecordReply(uncovered, records.shared)
     ),
     "An instance the grant does not cover read as not found.",
     "The uncovered instance did not produce the required not_found refusal."

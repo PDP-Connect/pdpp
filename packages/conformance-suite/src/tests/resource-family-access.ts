@@ -8,6 +8,8 @@ import { isNonDecision } from "../harness/http.ts";
 import type { FamilyCase } from "../harness/runner.ts";
 import {
   dataOf,
+  decodedListReply,
+  decodedRecordReply,
   defineCase,
   errorOf,
   grantOf,
@@ -156,9 +158,9 @@ const endpoints = defineCase("query-endpoints-and-owner-delete", ["RS-1"], async
   seen.expectDecision(
     resourceDecision(
       after,
-      () => after.status === 404 && errorOf(after).code === "not_found",
+      () => after.status === 404 && errorOf(after).code === "not_found" && errorOf(after).type === "not_found_error",
       "decoded deleted-record refusal or served record",
-      after.status === 200 && object(object(after.json).data).id === records.deletable
+      decodedRecordReply(after, records.deletable)
     ),
     "The deleted record is gone for the owner.",
     `The deleted record still read as ${after.status}.`
@@ -289,9 +291,12 @@ const predicate = defineCase("client-request-predicates-rejected", ["RS-5b"], as
     seen.expectDecision(
       resourceDecision(
         response,
-        () => response.status === 400 && errorOf(response).code === "invalid_request",
+        () =>
+          response.status === 400 &&
+          errorOf(response).code === "invalid_request" &&
+          errorOf(response).type === "invalid_request_error",
         "decoded invalid_request or a decoded list response",
-        response.status === 200 && Array.isArray(object(response.json).data)
+        decodedListReply(response)
       ),
       `${Object.keys(query)[0]} was rejected.`,
       `${Object.keys(query)[0]} returned ${response.status}; a client request-time predicate must be rejected.`
@@ -398,9 +403,12 @@ const unknownParameters = defineCase("unknown-parameters-and-shapes-rejected", [
     seen.expectDecision(
       resourceDecision(
         response,
-        () => response.status === 400 && errorOf(response).code === "invalid_request",
+        () =>
+          response.status === 400 &&
+          errorOf(response).code === "invalid_request" &&
+          errorOf(response).type === "invalid_request_error",
         "decoded invalid_request or a decoded list response",
-        response.status === 200 && Array.isArray(object(response.json).data)
+        decodedListReply(response)
       ),
       `${name} was rejected with 400.`,
       `${name} returned ${response.status}; unknown or unsupported parameters must be rejected, not ignored.`

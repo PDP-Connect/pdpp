@@ -253,7 +253,8 @@ const compactionRestore = lifecycleCase(
     }
     const grant = await fixture.issue({});
     const read = fixture.readObservation.bind(fixture);
-    const served = (result: Awaited<ReturnType<typeof read>>) => result.status === 200 && result.decodedDecision;
+    const served = (result: Awaited<ReturnType<typeof read>>) =>
+      result.status >= 200 && result.status < 300 && result.decodedDecision;
     if (!(grant && served(await read(grant.accessToken)))) {
       return unverified("No live read control before snapshot.");
     }

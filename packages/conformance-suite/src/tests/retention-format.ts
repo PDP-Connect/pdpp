@@ -1,9 +1,9 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { isNonDecision } from "../harness/http.ts";
 import type { ConformanceCase } from "../harness/runner.ts";
 import { fail, pass } from "../harness/runner.ts";
+import { decodeWireDecision } from "../harness/verdict-policy.ts";
 import { heldDataCase, holds, record, T0, unverified } from "./held-data.ts";
 import { reachedReview } from "./selection-validation.ts";
 
@@ -35,17 +35,26 @@ const rejectsInvalidRetention: ConformanceCase = {
         unresolved ??= `The AS response to retention duration ${JSON.stringify(duration)} was not observed.`;
         continue;
       }
-      // A 5xx or redirect is not the target's validation decision; only an observed decision can fail.
-      if (
-        !(
-          reachedReview(negative) ||
-          (negative.status >= 400 && negative.status < 500 && !isNonDecision(negative.status) && negative.errorCode)
-        )
-      ) {
-        unresolved ??= `Retention duration ${JSON.stringify(duration)} drew HTTP ${negative.status}, which is not a validation decision.`;
+      const decision = decodeWireDecision(
+        { status: negative.status, body: negative.body },
+        {
+          accepted: () => (reachedReview(negative) ? true : undefined),
+          refused: ({ status }) =>
+            status >= 400 && status < 500 && typeof negative.errorCode === "string" && negative.errorCode.trim()
+              ? negative.errorCode
+              : undefined,
+        },
+        `Retention duration ${JSON.stringify(duration)} did not yield a decoded validation decision.`
+      );
+      if ("missingInput" in decision) {
+        unresolved ??= decision.missingInput;
         continue;
       }
-      if (negative.status !== 400 || negative.errorCode !== "invalid_authorization_details") {
+      if (
+        decision.decision !== "refused" ||
+        negative.status !== 400 ||
+        decision.code !== "invalid_authorization_details"
+      ) {
         return fail(
           `Retention duration ${JSON.stringify(duration)} did not produce HTTP 400 invalid_authorization_details.`
         );

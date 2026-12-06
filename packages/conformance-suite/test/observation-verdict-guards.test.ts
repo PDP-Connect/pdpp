@@ -8,6 +8,7 @@ import { test } from "node:test";
 import type { Node } from "typescript/unstable/ast";
 import {
   isBinaryExpression,
+  isBlock,
   isCallExpression,
   isConditionalExpression,
   isFunctionLikeDeclaration,
@@ -28,17 +29,15 @@ import {
   visitEachChild,
 } from "typescript/unstable/ast";
 import { API } from "typescript/unstable/sync";
-import { Observation } from "../src/tests/resource-family-kit.ts";
+import { tokenDecision } from "../src/tests/lifecycle-issuance.ts";
+import { Observation, resourceDecision } from "../src/tests/resource-family-kit.ts";
 
 const root = resolve(import.meta.dirname, "..");
 const existing = new Set<string>();
 
 // Pinned findings, not exceptions to the protocol. Keeping this distinct from the existing
 // direct-status inventory lets independently landed case fixes remove hits without losing the gate.
-const expandedBaseline = new Set([
-  // The operator window negative branches on HTTP status without deciding the response body.
-  "src/tests/record-operator.ts:checkWindowExitDelta:bare-refusal-verdict:1",
-]);
+const expandedBaseline = new Set<string>();
 
 function sources(dir: string): string[] {
   return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
@@ -105,6 +104,7 @@ function observationReceiver(node: Node) {
 
 const BARE_REFUSAL_STATUSES = new Set(["400", "401", "403", "404"]);
 const THROWING_ARRANGEMENTS = new Set(["arrange", "grantOf", "input"]);
+const THROWING_ARRANGEMENT_PREFIX = /^(?:arrange|setup)[A-Z]/u;
 const LIFETIME_NAMES = /expir|lifetime|deadline/iu;
 const WEAK_BYTE_FIELDS = new Set(["matches", "decoded", "decodedDecision"]);
 
@@ -162,7 +162,11 @@ function canDiscardByThrow(node: Node): boolean {
   if (isThrowStatement(node) && isNewExpression(node.expression) && isIdentifier(node.expression.expression)) {
     return ["MissingFamilyInput", "PreconditionFailed", "IncompleteExchange"].includes(node.expression.expression.text);
   }
-  return isCallExpression(node) && isIdentifier(node.expression) && THROWING_ARRANGEMENTS.has(node.expression.text);
+  return (
+    isCallExpression(node) &&
+    isIdentifier(node.expression) &&
+    (THROWING_ARRANGEMENTS.has(node.expression.text) || THROWING_ARRANGEMENT_PREFIX.test(node.expression.text))
+  );
 }
 
 function branches(node: Node): [Node, Node[]] | undefined {
@@ -174,6 +178,11 @@ function branches(node: Node): [Node, Node[]] | undefined {
   }
   return undefined;
 }
+
+const directReturn = (node: Node) => {
+  const statement = isBlock(node) && node.statements.length === 1 ? node.statements[0] : node;
+  return statement && isReturnStatement(statement) ? statement : undefined;
+};
 
 function inspection(rootNode: Node, file: string) {
   const hits = new Map<string, number>();
@@ -246,25 +255,41 @@ function inspection(rootNode: Node, file: string) {
           flag("ambiguous-lifetime-failure");
         }
       }
-      if (
-        isPropertyAccessExpression(condition) &&
-        condition.name.text === "failed" &&
-        isIdentifier(condition.expression) &&
-        receivers.has(condition.expression.text) &&
-        alternatives.some((part) =>
-          hasNode(
-            part,
-            (child) =>
-              isReturnStatement(child) &&
-              child.expression !== undefined &&
-              isCallExpression(child.expression) &&
-              isPropertyAccessExpression(child.expression.expression) &&
-              child.expression.expression.name.text === "outcome"
-          )
-        )
-      ) {
-        // Only following statements are reached without the established failure.
-        judged.delete(condition.expression.text);
+      if (isIfStatement(node)) {
+        const returned = directReturn(node.thenStatement)?.expression;
+        const guardedReceiver =
+          isPropertyAccessExpression(condition) &&
+          condition.name.text === "failed" &&
+          isIdentifier(condition.expression) &&
+          receivers.has(condition.expression.text) &&
+          returned &&
+          isCallExpression(returned) &&
+          isPropertyAccessExpression(returned.expression) &&
+          returned.expression.name.text === "outcome" &&
+          isIdentifier(returned.expression.expression) &&
+          returned.expression.expression.text === condition.expression.text
+            ? condition.expression.text
+            : undefined;
+        scan(condition, functionName, receivers, judged);
+        const thenJudged = new Set(judged);
+        const elseJudged = new Set(judged);
+        scan(node.thenStatement, functionName, new Set(receivers), thenJudged);
+        if (guardedReceiver) {
+          elseJudged.delete(guardedReceiver);
+        }
+        if (node.elseStatement) {
+          scan(node.elseStatement, functionName, new Set(receivers), elseJudged);
+        }
+        judged.clear();
+        for (const item of elseJudged) {
+          judged.add(item);
+        }
+        if (!returned) {
+          for (const item of thenJudged) {
+            judged.add(item);
+          }
+        }
+        return;
       }
     }
     if (judged.size && canDiscardByThrow(node)) {
@@ -344,6 +369,13 @@ test("new direct verdict bypasses and status-only controls cannot enter the sour
       const grant = grantOf(family, []);
       return seen.outcome();
     };
+    const conditionallyProtected = () => {
+      const seen = new Observation("fixture");
+      seen.expect(false, "ok", "bad");
+      if (x) { if (seen.failed) return seen.outcome(); }
+      const grant = setupResourceFixture();
+      return seen.outcome();
+    };
     const expiry = () => {
       if (reply.status === 200 && !reply.matches) return fail("unexpected lifetime");
       return unverified("no decoded bytes");
@@ -366,6 +398,7 @@ test("new direct verdict bypasses and status-only controls cannot enter the sour
       results.filter((hit) => hit.startsWith("probe:")).sort((a, b) => a.localeCompare(b, "en")),
       [
         "probe:bareAny:bare-refusal-verdict:1",
+        "probe:conditionallyProtected:throw-bypasses-observation:1",
         "probe:expiry:ambiguous-lifetime-failure:1",
         "probe:refusal:bare-refusal-verdict:1",
         "probe:sample:status-only-response:1",
@@ -373,6 +406,9 @@ test("new direct verdict bypasses and status-only controls cannot enter the sour
         "probe:withRead:throw-bypasses-observation:2",
       ]
     );
+    for (const recorded of expandedBaseline) {
+      assert.ok(results.includes(recorded), `Remove resolved baseline finding: ${recorded}`);
+    }
     const unknown = results.filter(
       (hit) => !(hit.startsWith("probe:") || existing.has(hit) || expandedBaseline.has(hit))
     );
@@ -381,4 +417,56 @@ test("new direct verdict bypasses and status-only controls cannot enter the sour
     api.close();
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("resource decoder never credits a purported control outside its protocol decision class", () => {
+  for (const status of [0, 101, 302, 408, 429, 500, 503, 601]) {
+    let matched = false;
+    assert.deepEqual(
+      resourceDecision(
+        { status, json: {} },
+        () => {
+          matched = true;
+          return true;
+        },
+        "resource control",
+        true
+      ),
+      { decision: "non-decision", missingInput: "resource control" }
+    );
+    assert.equal(matched, false);
+  }
+  const unsupported = { status: 404, json: { error: { code: "", type: "not_found_error" } } };
+  const ordinary = { status: 404, json: { error: { code: "not_found", type: "not_found_error" } } };
+  assert.deepEqual(
+    resourceDecision(unsupported, () => false, "resource refusal"),
+    {
+      decision: "missing",
+      missingInput: "resource refusal",
+    }
+  );
+  assert.deepEqual(
+    resourceDecision({ status: 403, json: undefined }, () => true, "resource refusal", true),
+    {
+      decision: "missing",
+      missingInput: "resource refusal",
+    }
+  );
+  assert.deepEqual(
+    resourceDecision(ordinary, () => false, "resource refusal"),
+    { decision: "decoded", matches: false }
+  );
+  assert.deepEqual(
+    resourceDecision({ status: 204, json: undefined }, () => true, "explicit delete decision", true),
+    {
+      decision: "decoded",
+      matches: true,
+    }
+  );
+});
+
+test("token evidence does not treat temporary unavailability or framing as refusal", () => {
+  assert.equal(tokenDecision(503, { error: "temporarily_unavailable" }), "undecided");
+  assert.equal(tokenDecision(400, {}), "undecided");
+  assert.equal(tokenDecision(400, { error: "invalid_grant" }), "refused");
 });

@@ -8,6 +8,7 @@ import type { PdppResponse, RequestOptions } from "../harness/http.ts";
 import { isNonDecision, request } from "../harness/http.ts";
 import type { FamilyCase } from "../harness/runner.ts";
 import { MissingFamilyInput } from "../harness/runner.ts";
+import { decodeWireDecision, recordDecodedFailure } from "../harness/verdict-policy.ts";
 import type { AssertionEvidence, AssertionOutcome, Evidence } from "../report/result.ts";
 import { requirementRecords } from "../requirements/records/index.ts";
 
@@ -64,6 +65,9 @@ export class Observation {
     if (value.decision !== "decoded") {
       this.unresolved(value.missingInput);
       return;
+    }
+    if (!value.matches) {
+      recordDecodedFailure(this.source, failure);
     }
     this.expect(value.matches, success, failure);
   }
@@ -135,6 +139,23 @@ export function input<T>(value: T | undefined | null | false, name: string): T {
   return value;
 }
 
+const successfulReply = (reply: Pick<PdppResponse, "status">) => reply.status >= 200 && reply.status < 300;
+
+export const decodedListReply = (reply: Pick<PdppResponse, "status" | "json">) =>
+  successfulReply(reply) && Array.isArray(object(reply.json).data);
+
+export function decodedRecordReply(reply: Pick<PdppResponse, "status" | "json">, id: string): boolean {
+  const envelope = object(reply.json);
+  const { data } = envelope;
+  return (
+    successfulReply(reply) &&
+    typeof data === "object" &&
+    data !== null &&
+    !Array.isArray(data) &&
+    (envelope.id === id || object(data).id === id)
+  );
+}
+
 /** Admit only a structured error or an operation-specific decoded success. */
 export function resourceDecision(
   reply: Pick<PdppResponse, "status" | "json">,
@@ -142,15 +163,21 @@ export function resourceDecision(
   missingInput: string,
   decodedSuccess = false
 ) {
-  if (isNonDecision(reply.status) || reply.status >= 500) {
-    return { decision: "non-decision", missingInput } as const;
+  const decoded = decodeWireDecision(
+    { status: reply.status, body: reply.json },
+    {
+      accepted: () => (decodedSuccess ? true : undefined),
+      refused: ({ body }) => {
+        const { code, type } = object(object(body).error);
+        return typeof code === "string" && typeof type === "string" && type.trim() ? code : undefined;
+      },
+    },
+    missingInput
+  );
+  if (decoded.decision === "accepted" || decoded.decision === "refused") {
+    return { decision: "decoded", matches: matches() } as const;
   }
-  const error = object(object(reply.json).error);
-  const decodedRefusal =
-    reply.status >= 400 && reply.status < 500 && typeof error.code === "string" && typeof error.type === "string";
-  return decodedRefusal || decodedSuccess
-    ? ({ decision: "decoded", matches: matches() } as const)
-    : ({ decision: "missing", missingInput } as const);
+  return { decision: decoded.decision === "non-decision" ? "non-decision" : "missing", missingInput } as const;
 }
 export const dataOf = (response: PdppResponse): readonly Record<string, unknown>[] =>
   rows(object(response.json).data).map(object);

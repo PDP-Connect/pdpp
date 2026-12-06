@@ -26,11 +26,13 @@ test("an unconditional Core duty cannot be assessed as not applicable", () => {
     condition: item.requirement.trigger as CoreCondition,
     evidence: [{ source: "Adapter declaration", observation: "The deployment has no lifecycle recovery." }],
   };
-  assert.throws(
-    () =>
-      buildAssessmentReport({ subject: { id: "test AS", version: "1", limits: [] }, plan: [item], results: [result] }),
-    { message: "An unconditional requirement cannot be not applicable: AS-47/recovery-required" }
-  );
+  const report = buildAssessmentReport({
+    subject: { id: "test AS", version: "1", limits: [] },
+    plan: [item],
+    results: [result],
+  });
+  assert.equal(report.records[0]?.outcome, "not-verified");
+  assert.ok(report.records[0]?.missingInputs.some((input) => input.includes(item.caseId)));
 });
 
 const NAMES_EVIDENCE = /evidence/iu;
@@ -93,7 +95,7 @@ const judged = (outcome: "pass" | "fail", evidence: Evidence): AssertionResult =
 const assessOrdinary = (result: AssertionResult) =>
   buildAssessmentReport({ subject: { id: "as", version: "1", limits: [] }, plan: [ordinary], results: [result] });
 
-test("a pass or fail needs a sourced, nonblank observation; blank evidence leaves the requirement not verified", () => {
+test("a blank pass stays unverified and detail-backed failure stays visible", () => {
   for (const outcome of ["pass", "fail"] as const) {
     const blank: readonly Evidence[] = [
       [{ source: "", observation: "   " }],
@@ -103,8 +105,11 @@ test("a pass or fail needs a sourced, nonblank observation; blank evidence leave
     for (const evidence of blank) {
       const report = assessOrdinary(judged(outcome, evidence));
       const [record] = report.records;
-      assert.equal(record?.outcome, "not-verified", `${outcome} ${JSON.stringify(evidence)}`);
-      assert.match(record?.missingInputs.join(" ") ?? "", NAMES_EVIDENCE);
+      assert.equal(record?.outcome, outcome === "pass" ? "not-verified" : "fail");
+      if (outcome === "pass") {
+        assert.match(record?.missingInputs.join(" ") ?? "", NAMES_EVIDENCE);
+      }
+
       assert.notEqual(report.exitCode, 0);
     }
   }
@@ -131,4 +136,23 @@ test("an empty-evidence pass is downgraded without hiding another case's observe
   });
   assert.equal(report.required.find(({ caseId }) => caseId === ordinary.caseId)?.outcome, "not-verified");
   assert.equal(report.required.find(({ caseId }) => caseId === "AS-10/other")?.outcome, "fail");
+});
+
+test("detail-backed failures survive while malformed signed and conditional assertions do not abort the report", () => {
+  const signed = {
+    ...ordinary,
+    caseId: "AS-10/malformed-signed-slot",
+    requirement: { ...ordinary.requirement, id: "AS-10", evidenceMethod: "signed-statement" as const },
+  };
+  const report = buildAssessmentReport({
+    subject: { id: "fixture", version: "1", limits: [] },
+    plan: [ordinary, signed],
+    results: [
+      { ...judged("fail", [{ source: "", observation: " " }]), caseId: ordinary.caseId },
+      { ...judged("fail", [{ source: "fixture", observation: "Unexpected" }]), caseId: signed.caseId },
+    ],
+  });
+  assert.equal(report.required.find(({ caseId }) => caseId === ordinary.caseId)?.outcome, "fail");
+  assert.equal(report.required.find(({ caseId }) => caseId === signed.caseId)?.outcome, "not-verified");
+  assert.equal(report.exitCode, 1);
 });

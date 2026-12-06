@@ -38,6 +38,7 @@ import type { FamilyAdapters } from "./family.ts";
 import { CoreContractUnavailable } from "./http.ts";
 import { IncompleteExchange } from "./incomplete-exchange.ts";
 import { ObservedConformanceFailure } from "./observed-conformance-failure.ts";
+import { withSingleAssertionRecorder } from "./verdict-policy.ts";
 
 /** The records a family case asserts: at least one, each taken from the inventory. */
 export type CaseRecords = readonly [RequirementRecord, ...RequirementRecord[]];
@@ -86,6 +87,34 @@ export function familyPlanItems(
   return testCase.requirements.map((requirement) => ({ caseId: assertionId(testCase, requirement), requirement }));
 }
 
+const isMissingObservation = (error: unknown) =>
+  error instanceof MissingFamilyInput ||
+  error instanceof PreconditionFailed ||
+  error instanceof IncompleteExchange ||
+  error instanceof CoreContractUnavailable;
+
+const hasNamedObservation = (outcome: AssertionOutcome): boolean =>
+  "evidence" in outcome &&
+  Array.isArray(outcome.evidence) &&
+  outcome.evidence.some(({ source, observation }) => source.trim() && observation.trim());
+
+function isSourcedFailure(outcome: AssertionOutcome | undefined): boolean {
+  return outcome?.outcome === "fail" && hasNamedObservation(outcome);
+}
+
+function runRecordedFamilyCase<Kind extends keyof FamilyAdapters>(
+  testCase: FamilyCase<Kind>,
+  family: FamilyAdapters[Kind]
+) {
+  const run = () => testCase.run(family);
+  if (testCase.requirements.length === 1) {
+    // Once a protocol contradiction has been recorded, a fixture error or teardown cannot erase it.
+    return withSingleAssertionRecorder(run, () => true);
+  }
+  // The shared recorder has no record identity. Do not attribute its result to multiple duties.
+  return run();
+}
+
 export async function runFamilyCase<Kind extends keyof FamilyAdapters>(
   testCase: FamilyCase<Kind>,
   adapter: Pick<TargetAdapter, "families">
@@ -96,9 +125,24 @@ export async function runFamilyCase<Kind extends keyof FamilyAdapters>(
     return { caseId, outcome: "not-verified", missingInput: `Family adapter: ${testCase.family}` };
   }
   try {
-    const outcome = await testCase.run(family);
+    const outcome = await runRecordedFamilyCase(testCase, family);
     if (isPerRecord(outcome)) {
       return unjudged(caseId, new Error("a per-record outcome needs runFamilyAssertions"));
+    }
+    if (isSourcedFailure(outcome)) {
+      return { caseId, ...outcome };
+    }
+    if (testCase.requirements.length > 1) {
+      const unobserved = testCase.requirements.filter(({ id }) => testCase.unjudged?.[id] !== undefined);
+      if (unobserved.length > 0 || testCase.verdict !== "every-record") {
+        const missing = unobserved.length ? unobserved.map(({ id }) => id).join(", ") : "all cited records";
+        return {
+          caseId,
+          outcome: "not-verified",
+          missingInput: `Per-record observations for ${missing} in ${caseId}`,
+          cause: "suite",
+        };
+      }
     }
     const [record] = testCase.requirements;
     if (testCase.requirements.length === 1 && record) {
@@ -116,7 +160,7 @@ export async function runFamilyCase<Kind extends keyof FamilyAdapters>(
     const refused = testCase.requirements
       .map((cited) => recordOutcome(cited, caseId, outcome))
       .find((result) => result.outcome === "not-verified" && outcome.outcome === "not-applicable");
-    return refused ?? { caseId, ...outcome };
+    return refused ?? checkPassEvidence(caseId, outcome);
   } catch (error) {
     if (error instanceof ObservedConformanceFailure) {
       const [observed] = error.evidence;
@@ -155,7 +199,7 @@ export async function runFamilyAssertions<Kind extends keyof FamilyAdapters>(
   }
   let outcome: AssertionOutcome | PerRecordOutcomes;
   try {
-    outcome = await testCase.run(family);
+    outcome = await runRecordedFamilyCase(testCase, family);
   } catch (error) {
     if (error instanceof ObservedConformanceFailure) {
       const [observed] = error.evidence;
@@ -177,34 +221,27 @@ export async function runFamilyAssertions<Kind extends keyof FamilyAdapters>(
   return testCase.requirements.map((record): AssertionResult => {
     const caseId = assertionId(testCase, record);
     if (isPerRecord(outcome)) {
-      const own = outcome.byRecord[record.id];
-      if (own?.outcome === "fail") {
-        return recordOutcome(record, caseId, own);
-      }
-      const unobserved = testCase.unjudged?.[record.id];
-      if (unobserved !== undefined) {
-        return {
-          caseId,
-          outcome: "not-verified",
-          missingInput: `Observation of ${record.id}: ${unobserved}`,
-          cause: "suite",
-        };
-      }
-      return own
-        ? recordOutcome(record, caseId, own)
-        : {
-            caseId,
-            outcome: "not-verified",
-            missingInput: `Observation of ${record.id}: ${testCase.caseId} returned no outcome for it`,
-            cause: "suite",
-          };
+      return perRecordAssertion(
+        record,
+        caseId,
+        outcome.byRecord[record.id],
+        testCase.unjudged?.[record.id],
+        testCase.caseId
+      );
+    }
+    if (testCase.requirements.length === 1 && isSourcedFailure(outcome)) {
+      return recordOutcome(record, caseId, outcome);
     }
     const unobserved = testCase.unjudged?.[record.id];
+    const unboundFailure =
+      outcome.outcome === "fail"
+        ? ` Case ${testCase.caseId} observed failure; it did not attribute that result to this duty.`
+        : "";
     if (unobserved !== undefined) {
       return {
         caseId,
         outcome: "not-verified",
-        missingInput: `Observation of ${record.id}: ${unobserved}`,
+        missingInput: `Observation of ${record.id}: ${unobserved}${unboundFailure}`,
         cause: "suite",
       };
     }
@@ -212,7 +249,7 @@ export async function runFamilyAssertions<Kind extends keyof FamilyAdapters>(
       return {
         caseId,
         outcome: "not-verified",
-        missingInput: `Per-record outcome of ${record.id}: ${testCase.caseId} cites ${testCase.requirements.length} records and returned one verdict that does not say which it judges`,
+        missingInput: `Per-record outcome of ${record.id}: ${testCase.caseId} cites ${testCase.requirements.length} records and returned one verdict that does not say which it judges.${unboundFailure}`,
         cause: "suite",
       };
     }
@@ -224,9 +261,35 @@ export async function runFamilyAssertions<Kind extends keyof FamilyAdapters>(
  * Not applicable carries one Core condition, so it holds only for a record whose trigger is that
  * condition; any other record stays Not verified, naming the condition it still needs.
  */
+function perRecordAssertion(
+  record: RequirementRecord,
+  caseId: string,
+  own: AssertionOutcome | undefined,
+  unobserved: string | undefined,
+  familyCaseId: string
+): AssertionResult {
+  if (own && isSourcedFailure(own)) {
+    return recordOutcome(record, caseId, own);
+  }
+  if (unobserved !== undefined || own === undefined) {
+    const reason = unobserved ?? `${familyCaseId} returned no outcome for it`;
+    return { caseId, outcome: "not-verified", missingInput: `Observation of ${record.id}: ${reason}`, cause: "suite" };
+  }
+  if (own.outcome === "fail" && !hasNamedObservation(own)) {
+    return { caseId, outcome: "not-verified", missingInput: `Named failure observation for ${caseId}`, cause: "suite" };
+  }
+  return recordOutcome(record, caseId, own);
+}
+
+function checkPassEvidence(caseId: string, outcome: AssertionOutcome): AssertionResult {
+  return outcome.outcome === "pass" && !hasNamedObservation(outcome)
+    ? { caseId, outcome: "not-verified", missingInput: `Named observation for ${caseId}`, cause: "suite" }
+    : { ...outcome, caseId };
+}
+
 function recordOutcome(record: RequirementRecord, caseId: string, outcome: AssertionOutcome): AssertionResult {
   if (outcome.outcome !== "not-applicable") {
-    return { ...outcome, caseId };
+    return checkPassEvidence(caseId, outcome);
   }
   const { trigger } = record;
   const matches =
@@ -490,7 +553,7 @@ const ARRANGEMENT_HOOKS: ReadonlySet<string | symbol> = new Set([
  * Run one ARRANGEMENT step -- a call whose only purpose is to set the scene for
  * the oracle (approving a staged request to read its grant, minting a token,
  * reading a prerequisite introspection). A non-`PreconditionFailed` throw means
- * the precondition did not exist, so it becomes one and the case reads `not-verified`.
+ * the precondition did not exist, so it becomes one and the case reads `not-verified`, except when the throw already preserves a decoded contradiction.
  *
  * Use this for methods on objects an arrangement hook RETURNS (the hook proxy
  * below cannot see those) and for prerequisite oracle-adjacent reads. Never wrap
@@ -500,11 +563,7 @@ export async function arrange<T>(label: string, step: () => Promise<T>): Promise
   try {
     return await step();
   } catch (error) {
-    if (
-      error instanceof PreconditionFailed ||
-      error instanceof MissingFamilyInput ||
-      error instanceof CoreContractUnavailable
-    ) {
+    if (isMissingObservation(error) || error instanceof ObservedConformanceFailure) {
       throw error;
     }
     throw new PreconditionFailed(`${label} failed while arranging the case.`, { cause: error });
@@ -533,11 +592,7 @@ function caseApplies(conformanceCase: ConformanceCase, context: CaseContext): bo
     }
     return applies;
   } catch (error) {
-    if (
-      error instanceof PreconditionFailed ||
-      error instanceof MissingFamilyInput ||
-      error instanceof CoreContractUnavailable
-    ) {
+    if (isMissingObservation(error) || error instanceof ObservedConformanceFailure) {
       throw error;
     }
     throw new PreconditionFailed("Applicability could not be determined while arranging the case.", { cause: error });

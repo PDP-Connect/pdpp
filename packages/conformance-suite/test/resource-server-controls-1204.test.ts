@@ -123,3 +123,23 @@ describe("a control read that is no decoded page is not a working read", () => {
     assert.equal(result.outcome, "not-verified", JSON.stringify(result));
   });
 });
+
+for (const [status, body] of [
+  [400, {}],
+  [200, {}],
+  [503, {}],
+] as const) {
+  it(`an unsupported query shape with framing-only HTTP ${status} stays Not verified`, async () => {
+    const result = await drive(
+      "RS-10/unsupported-bracketed-shape-rejected",
+      (url, bearer) => {
+        if (!url.searchParams.has("limit[x]")) {
+          return SERVED;
+        }
+        return bearer === "owner" ? { status, body } : refusal(400, "invalid_request");
+      },
+      {}
+    );
+    assert.equal(result.outcome, "not-verified");
+  });
+}

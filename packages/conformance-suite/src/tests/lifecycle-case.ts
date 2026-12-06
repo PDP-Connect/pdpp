@@ -120,20 +120,34 @@ export function deploymentCase(
       if (!fixture) {
         return { ...unverified("The adapter could not arrange an isolated lifecycle fixture."), observation };
       }
+      let verdict: CaseVerdict;
       try {
-        const verdict = await run(fixture, deployment, adapter);
-        const missing =
-          !(operationSurfaces.length && failureDomains.length) ||
-          gaps?.length ||
-          (kind === "adapter-observed" && !storageSurfaces.length);
-        const verified =
-          verdict.outcome === "pass" && missing
-            ? unverified("The adapter did not observe every required operation, storage or failure-domain probe.")
-            : verdict;
-        return { ...verified, observation };
-      } finally {
-        await fixture.close();
+        verdict = await run(fixture, deployment, adapter);
+      } catch (error) {
+        // A second error during cleanup must not replace the primary failure.
+        await Promise.resolve()
+          .then(() => fixture.close())
+          .catch(() => undefined);
+        throw error;
       }
+      try {
+        await fixture.close();
+      } catch {
+        // Cleanup is not protocol evidence and cannot erase an observed violation.
+        return {
+          ...(verdict.outcome === "fail" ? verdict : unverified("The isolated lifecycle fixture could not be closed.")),
+          observation,
+        };
+      }
+      const missing =
+        !(operationSurfaces.length && failureDomains.length) ||
+        gaps?.length ||
+        (kind === "adapter-observed" && !storageSurfaces.length);
+      const verified =
+        verdict.outcome === "pass" && missing
+          ? unverified("The adapter did not observe every required operation, storage or failure-domain probe.")
+          : verdict;
+      return { ...verified, observation };
     },
   };
 }

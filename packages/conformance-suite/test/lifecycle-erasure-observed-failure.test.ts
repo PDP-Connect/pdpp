@@ -262,3 +262,21 @@ it("compaction cannot prove recovery from status-only restore refusals", async (
   );
   assert.equal(result.outcome, "not-verified", result.detail ?? "");
 });
+
+it("a decoded successful non-200 read after restoration still disproves erasure enforcement", async () => {
+  const result = await outcome(
+    COMPACTION,
+    target((fixture) => {
+      const { readObservation } = fixture;
+      assert.ok(readObservation);
+      let calls = 0;
+      return {
+        async readObservation(token) {
+          calls += 1;
+          return calls === 2 ? { status: 206, decodedDecision: true } : readObservation(token);
+        },
+      };
+    })
+  );
+  assert.equal(result.outcome, "fail", result.detail ?? "");
+});
