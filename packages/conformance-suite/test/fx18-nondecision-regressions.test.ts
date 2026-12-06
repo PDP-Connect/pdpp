@@ -187,3 +187,44 @@ it("keeps a decoded active lifecycle contradiction when the later control query 
   });
   assert.equal(result.outcome, "fail", result.detail ?? "");
 });
+
+it("HTTP 501 after acknowledged current-family revocation is missing lifecycle evidence", async () => {
+  const scenario = find(LIFECYCLE_REVOCATION_CASES, "P4-current-family-token-records-owner-delete");
+  let conveyed = false;
+  const target = lifecycleTarget((fixture) => {
+    const { revokeToken } = fixture;
+    assert.ok(revokeToken);
+    return {
+      async revokeToken(...args) {
+        const status = await revokeToken(...args);
+        conveyed = true;
+        return status;
+      },
+    };
+  });
+  const result = await runWithWireEdit(scenario, target, async (request, forward) =>
+    conveyed && request.url.endsWith("/lifecycle") ? json(501, {}) : forward()
+  );
+  assert.equal(result.outcome, "not-verified", result.detail ?? "");
+});
+
+it("missing introspection after takeover is not evidence that durable revocation changed", async () => {
+  const scenario = find(LIFECYCLE_REVOCATION_CASES, "P4-family-delete-survives-takeover-and-reopen");
+  const target = lifecycleTarget((fixture) => {
+    const { freezeLifecycleReplica, introspect } = fixture;
+    assert.ok(freezeLifecycleReplica && introspect);
+    let replicaSeen = false;
+    return {
+      async freezeLifecycleReplica() {
+        const replica = await freezeLifecycleReplica();
+        replicaSeen = true;
+        return replica;
+      },
+      introspect(token) {
+        return replicaSeen ? Promise.resolve(undefined) : introspect(token);
+      },
+    };
+  });
+  const result = await runWithWireEdit(scenario, target, (_request, forward) => forward());
+  assert.equal(result.outcome, "not-verified", result.detail ?? "");
+});
