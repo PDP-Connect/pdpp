@@ -151,7 +151,8 @@ describe("co-located topology does not exempt always-applicable AS requirements"
 const MANIFEST = {
   kind: "role-manifest",
   source: "https://operator.example/roles.json",
-  observation: "One deployment unit serves the AS and the RS; no introspection endpoint exists.",
+  observedState: "co-located",
+  sha256: "7".repeat(64),
 } as const;
 const target = (
   separated: boolean,
@@ -194,7 +195,7 @@ describe("a topology flag starts a case but cannot remove a duty", () => {
     assert.equal(decision.condition.coreLine, 2534);
     assert.deepEqual(decision.evidence[0], {
       source: `role-manifest: ${MANIFEST.source}`,
-      observation: MANIFEST.observation,
+      observation: `Observed co-located deployment (evidence SHA-256 ${MANIFEST.sha256}).`,
     });
   });
 
@@ -212,13 +213,26 @@ describe("a topology flag starts a case but cannot remove a duty", () => {
     assert.equal(unlisted.outcome, "not-verified");
   });
 
-  it("does not treat an observation that cannot determine topology as co-location evidence", () => {
+  it("a legacy manifest with ambiguous unobserved wording cannot remove a duty", () => {
     const decision = topologyDecision(
       "separated-deployment",
       target(false, {
         topology: {
           state: "co-located",
-          evidence: [{ ...MANIFEST, observation: "The topology could not be determined." }],
+          evidence: [{ kind: MANIFEST.kind, source: MANIFEST.source, observation: "Co-location was not observed." }],
+        },
+      })
+    );
+    assert.equal(decision.outcome, "not-verified");
+  });
+
+  it("an evidence state must positively agree with the declared topology", () => {
+    const decision = topologyDecision(
+      "separated-deployment",
+      target(false, {
+        topology: {
+          state: "co-located",
+          evidence: [{ ...MANIFEST, observedState: "separated" }],
         },
       })
     );
@@ -229,7 +243,10 @@ describe("a topology flag starts a case but cannot remove a duty", () => {
     const decision = topologyDecision(
       "co-located-deployment",
       target(true, {
-        topology: { state: "separated", evidence: [{ ...MANIFEST, kind: "verified-metadata" }] },
+        topology: {
+          state: "separated",
+          evidence: [{ ...MANIFEST, kind: "verified-metadata", observedState: "separated" }],
+        },
       })
     );
     assert.ok(decision.outcome === "not-applicable");
@@ -247,7 +264,10 @@ describe("a topology flag starts a case but cannot remove a duty", () => {
   it("a separated flag cannot remove the co-located duty without evidence of separation", () => {
     assert.equal(topologyDecision("co-located-deployment", target(true)).outcome, "not-verified");
     const separated: ApplicabilityDeclarations = {
-      topology: { state: "separated", evidence: [{ ...MANIFEST, kind: "verified-metadata" }] },
+      topology: {
+        state: "separated",
+        evidence: [{ ...MANIFEST, kind: "verified-metadata", observedState: "separated" }],
+      },
     };
     assert.equal(topologyDecision("co-located-deployment", target(true, separated)).outcome, "not-applicable");
     assert.equal(topologyDecision("co-located-deployment", target(false)).outcome, "applies");
@@ -255,7 +275,10 @@ describe("a topology flag starts a case but cannot remove a duty", () => {
 
   it("a separated manifest cannot remove the co-located duty from a target that claims no separation", () => {
     const separated: ApplicabilityDeclarations = {
-      topology: { state: "separated", evidence: [{ ...MANIFEST, kind: "verified-metadata" }] },
+      topology: {
+        state: "separated",
+        evidence: [{ ...MANIFEST, kind: "verified-metadata", observedState: "separated" }],
+      },
     };
     const decision = topologyDecision("co-located-deployment", target(false, separated));
     assert.ok(decision.outcome === "applies" && decision.contradiction, JSON.stringify(decision));

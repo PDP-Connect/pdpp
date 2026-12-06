@@ -16,8 +16,11 @@ export type TopologyEvidenceKind = (typeof TOPOLOGY_EVIDENCE_KINDS)[number];
 
 export interface TopologyEvidence {
   readonly kind: TopologyEvidenceKind;
-  readonly observation: string;
-  /** Where the observation came from: the manifest's identity, or the metadata document's URL. */
+  /** Legacy prose may be parsed for compatibility but is never evidence. */
+  readonly observation?: string;
+  /** The independently observed state and content identity of its evidence document. */
+  readonly observedState?: "separated" | "co-located";
+  readonly sha256?: string;
   readonly source: string;
 }
 
@@ -58,20 +61,23 @@ export interface ApplicabilityTarget {
 }
 
 const nonBlank = (value: unknown): value is string => typeof value === "string" && value.trim().length > 0;
-const uncertainty = /\b(?:unknown|undetermined|could not (?:be )?determined|unable to determine|not established)\b/iu;
+const digest = /^[0-9a-f]{64}$/u;
 
-/** Evidence that is on the accepted list and says something. Empty, unlisted or blank evidence counts for nothing. */
-export function validTopologyEvidence(evidence: readonly TopologyEvidence[] | undefined) {
+export function validTopologyEvidence(
+  evidence: readonly TopologyEvidence[] | undefined,
+  state: "separated" | "co-located"
+) {
   const valid = (evidence ?? []).filter(
     (item) =>
       TOPOLOGY_EVIDENCE_KINDS.some((kind) => kind === item?.kind) &&
       nonBlank(item.source) &&
-      nonBlank(item.observation) &&
-      !uncertainty.test(item.observation)
+      item.observedState === state &&
+      typeof item.sha256 === "string" &&
+      digest.test(item.sha256)
   );
-  const [first, ...rest] = valid.map(({ kind, source, observation }) => ({
+  const [first, ...rest] = valid.map(({ kind, source, sha256 }) => ({
     source: `${kind}: ${source}`,
-    observation,
+    observation: `Observed ${state} deployment (evidence SHA-256 ${sha256}).`,
   }));
   return first ? ([first, ...rest] as const) : undefined;
 }
@@ -80,7 +86,7 @@ function missing(condition: TopologyCondition, declaration: TopologyDeclaration 
   const state = condition === "separated-deployment" ? "co-located" : "separated";
   const why =
     declaration?.state === state
-      ? "The declared evidence is not a role manifest or verified metadata."
+      ? "The declared evidence does not include a matching observed state and document SHA-256."
       : "A topology flag alone cannot remove this duty.";
   return {
     outcome: "not-verified",
@@ -135,9 +141,9 @@ export function topologyDecision(
 ): ApplicabilityDecision {
   const declaration = target.applicability?.topology;
   const separatedEvidence =
-    declaration?.state === "separated" ? validTopologyEvidence(declaration.evidence) : undefined;
+    declaration?.state === "separated" ? validTopologyEvidence(declaration.evidence, declaration.state) : undefined;
   const colocatedEvidence =
-    declaration?.state === "co-located" ? validTopologyEvidence(declaration.evidence) : undefined;
+    declaration?.state === "co-located" ? validTopologyEvidence(declaration.evidence, declaration.state) : undefined;
   const flagSeparated = target.capabilities.separatedDeployment;
   if (declaration?.state === "unknown") {
     if (condition === "separated-deployment" && (flagSeparated || target.separatedIntrospectionFixture !== undefined)) {
@@ -190,22 +196,16 @@ export function parseApplicabilityDeclarations(value: unknown): ApplicabilityDec
   }
   const evidence = topology.evidence.map((item): TopologyEvidence => {
     const entry = object(item);
-    if (
-      !(
-        entry &&
-        TOPOLOGY_EVIDENCE_KINDS.some((kind) => kind === entry.kind) &&
-        nonBlank(entry.source) &&
-        nonBlank(entry.observation)
-      )
-    ) {
-      throw new Error(
-        "Topology evidence must be a role manifest or verified metadata, with its source and observation."
-      );
+    if (!(entry && TOPOLOGY_EVIDENCE_KINDS.some((kind) => kind === entry.kind) && nonBlank(entry.source))) {
+      throw new Error("Topology evidence must be a role manifest or verified metadata, with its source.");
     }
     return {
       kind: entry.kind as TopologyEvidenceKind,
       source: entry.source as string,
-      observation: entry.observation as string,
+      ...((entry.observedState === "separated" || entry.observedState === "co-located") && {
+        observedState: entry.observedState,
+      }),
+      ...(typeof entry.sha256 === "string" && { sha256: entry.sha256 }),
     };
   });
   return { topology: { state: topology.state, evidence } };
