@@ -47,11 +47,16 @@ export type CaseRecords = readonly [RequirementRecord, ...RequirementRecord[]];
  * Family cases use the typed assertion path. Legacy ConformanceCase keeps its v2 verdict.
  * One case can observe several Core sentences; each cited record gets the case's outcome.
  */
+export interface CitedFailureRecorder {
+  /** Record only a decoded, attributable failure. Do not pass raw response prose. */
+  recordFailure: (recordId: string, source: string, detail: string) => void;
+}
+
 export interface FamilyCase<Kind extends keyof FamilyAdapters> {
   readonly caseId: string;
   readonly family: Kind;
   readonly requirements: CaseRecords;
-  run: (family: FamilyAdapters[Kind]) => Promise<AssertionOutcome | PerRecordOutcomes>;
+  run: (family: FamilyAdapters[Kind], recorder?: CitedFailureRecorder) => Promise<AssertionOutcome | PerRecordOutcomes>;
   /** Cited records the case's verdict does not judge, each with what the case leaves unobserved. */
   readonly unjudged?: Readonly<Record<string, string>>;
   /**
@@ -69,6 +74,8 @@ export interface PerRecordOutcomes {
   readonly byRecord: Readonly<Record<string, AssertionOutcome>>;
 }
 
+const SAFE_RECORD_ID = /^(?:[A-Z]{2,5}|[0-9]{1,2}(?:\.[0-9]{1,2}){1,2})-[0-9]{1,3}[a-z]{0,3}$/u;
+
 const isPerRecord = (outcome: AssertionOutcome | PerRecordOutcomes): outcome is PerRecordOutcomes =>
   "byRecord" in outcome;
 
@@ -80,10 +87,17 @@ export function assertionId(
   return testCase.requirements.length === 1 ? testCase.caseId : `${testCase.caseId}@${record.id}`;
 }
 
+function assertUniqueCitations(testCase: Pick<FamilyCase<keyof FamilyAdapters>, "caseId" | "requirements">): void {
+  if (new Set(testCase.requirements.map(({ id }) => id)).size !== testCase.requirements.length) {
+    throw new Error(`Duplicate cited requirement in ${testCase.caseId}.`);
+  }
+}
+
 /** One planned assertion per cited record, in citation order. */
 export function familyPlanItems(
   testCase: Pick<FamilyCase<keyof FamilyAdapters>, "caseId" | "requirements">
 ): readonly AssertionPlanItem[] {
+  assertUniqueCitations(testCase);
   return testCase.requirements.map((requirement) => ({ caseId: assertionId(testCase, requirement), requirement }));
 }
 
@@ -111,8 +125,39 @@ function runRecordedFamilyCase<Kind extends keyof FamilyAdapters>(
     // Once a protocol contradiction has been recorded, a fixture error or teardown cannot erase it.
     return withSingleAssertionRecorder(run, () => true);
   }
-  // The shared recorder has no record identity. Do not attribute its result to multiple duties.
-  return run();
+  return runWithCitedFailures(testCase, family);
+}
+
+async function runWithCitedFailures<Kind extends keyof FamilyAdapters>(
+  testCase: FamilyCase<Kind>,
+  family: FamilyAdapters[Kind]
+): Promise<AssertionOutcome | PerRecordOutcomes> {
+  const recorded = new Map<string, AssertionOutcome>();
+  let result: AssertionOutcome | PerRecordOutcomes;
+  try {
+    result = await testCase.run(family, {
+      recordFailure(recordId, source, detail) {
+        if (!recorded.has(recordId) && source.trim() && detail.trim()) {
+          recorded.set(recordId, { outcome: "fail", detail, evidence: [{ source, observation: detail }] });
+        }
+      },
+    });
+  } catch (error) {
+    if (recorded.size === 0) {
+      throw error;
+    }
+    return { byRecord: Object.fromEntries(recorded) };
+  }
+  if (recorded.size === 0) {
+    return result;
+  }
+  let outcomes: Readonly<Record<string, AssertionOutcome>> = {};
+  if (isPerRecord(result)) {
+    outcomes = result.byRecord;
+  } else if (testCase.verdict === "every-record") {
+    outcomes = Object.fromEntries(testCase.requirements.map(({ id }) => [id, result]));
+  }
+  return { byRecord: { ...outcomes, ...Object.fromEntries(recorded) } };
 }
 
 export async function runFamilyCase<Kind extends keyof FamilyAdapters>(
@@ -120,6 +165,7 @@ export async function runFamilyCase<Kind extends keyof FamilyAdapters>(
   adapter: Pick<TargetAdapter, "families">
 ): Promise<AssertionResult> {
   const { caseId } = testCase;
+  assertUniqueCitations(testCase);
   const family = adapter.families?.[testCase.family];
   if (!family) {
     return { caseId, outcome: "not-verified", missingInput: `Family adapter: ${testCase.family}` };
@@ -189,6 +235,7 @@ export async function runFamilyAssertions<Kind extends keyof FamilyAdapters>(
   testCase: FamilyCase<Kind>,
   adapter: Pick<TargetAdapter, "families">
 ): Promise<readonly AssertionResult[]> {
+  assertUniqueCitations(testCase);
   const family = adapter.families?.[testCase.family];
   if (!family) {
     return testCase.requirements.map((record) => ({
@@ -218,16 +265,26 @@ export async function runFamilyAssertions<Kind extends keyof FamilyAdapters>(
       return testCase.requirements.map((record) => ({ ...unjudgedCase, caseId: assertionId(testCase, record) }));
     }
   }
+  const cited = new Set(testCase.requirements.map(({ id }) => id));
+  const stray = isPerRecord(outcome) ? Object.keys(outcome.byRecord).filter((id) => !cited.has(id)) : [];
+  const label = (id: string) => (SAFE_RECORD_ID.test(id) ? id : "an invalid record ID");
   return testCase.requirements.map((record): AssertionResult => {
     const caseId = assertionId(testCase, record);
     if (isPerRecord(outcome)) {
-      return perRecordAssertion(
-        record,
-        caseId,
-        outcome.byRecord[record.id],
-        testCase.unjudged?.[record.id],
-        testCase.caseId
-      );
+      const own = outcome.byRecord[record.id];
+      if (stray.length) {
+        const problem = `Uncited result IDs: ${stray.map(label).join(", ")}`;
+        if (own?.outcome === "fail" && isSourcedFailure(own)) {
+          return recordOutcome(record, caseId, { ...own, detail: `${own.detail} (${problem}.)` });
+        }
+        return {
+          caseId,
+          outcome: "not-verified",
+          missingInput: `A result attributed only to cited records; ${problem}`,
+          cause: "suite",
+        };
+      }
+      return perRecordAssertion(record, caseId, own, testCase.unjudged?.[record.id], testCase.caseId);
     }
     if (testCase.requirements.length === 1 && isSourcedFailure(outcome)) {
       return recordOutcome(record, caseId, outcome);
@@ -689,16 +746,39 @@ export async function runCase(conformanceCase: ConformanceCase, rawContext: Case
 }
 
 function resultOf(verdict: CaseVerdict) {
-  return verdict.outcome === "pass"
-    ? { outcome: "pass" as const, ...(verdict.evidence && { evidence: verdict.evidence }) }
-    : {
-        outcome: verdict.outcome,
-        detail: verdict.detail,
-        ...("evidence" in verdict && verdict.evidence ? { evidence: verdict.evidence } : {}),
-        ...("applicability" in verdict && verdict.applicability ? { applicability: verdict.applicability } : {}),
-        ...("blockedBy" in verdict && verdict.blockedBy ? { blockedBy: verdict.blockedBy } : {}),
-        ...("cause" in verdict && verdict.cause ? { cause: verdict.cause } : {}),
+  if (verdict.outcome === "pass") {
+    const { evidence } = verdict;
+    if (
+      !(
+        Array.isArray(evidence) &&
+        evidence.some(
+          (entry) =>
+            typeof entry?.request?.method === "string" &&
+            entry.request.method.trim() &&
+            typeof entry.request.url === "string" &&
+            entry.request.url.trim() &&
+            Number.isInteger(entry?.response?.status) &&
+            entry.response.status >= 100 &&
+            entry.response.status < 600
+        )
+      )
+    ) {
+      return {
+        outcome: "not-verified" as const,
+        detail: "Missing input: a recorded wire observation for this assertion.",
+        cause: "suite" as const,
       };
+    }
+    return { outcome: "pass" as const, evidence };
+  }
+  return {
+    outcome: verdict.outcome,
+    detail: verdict.detail,
+    ...("evidence" in verdict && verdict.evidence ? { evidence: verdict.evidence } : {}),
+    ...("applicability" in verdict && verdict.applicability ? { applicability: verdict.applicability } : {}),
+    ...("blockedBy" in verdict && verdict.blockedBy ? { blockedBy: verdict.blockedBy } : {}),
+    ...("cause" in verdict && verdict.cause ? { cause: verdict.cause } : {}),
+  };
 }
 
 /** Reuse an observation across related cases in one run, including concurrent consumers. */
