@@ -239,7 +239,8 @@ pnpm --filter @pdpp/conformance-suite exec node --import tsx src/cli.ts admissio
 ```
 
 The intake workflow, not the applicant's report, supplies the checked facts:
-`roles` (actual Core role names or `source-declaration`),
+`roles` (Accessor = `client`, Operator = `authorization-server` /
+`resource-server`, Source = `source-declaration`),
 `specificationVersion`, `completeForm`, `accountabilityConfirmed`, `dco`,
 `reproductionVerified`, and the exact `suiteRevision`. It also supplies
 applicable Source evidence (`sourceSchemaValidated`, `sourceEndpointsResolved`,
@@ -255,12 +256,26 @@ signed-statement slot, never an executable assertion. To use them, pass
 file. The verified intake `reportSubjectSha256` must bind the exact
 assessed subject to those artifact/configuration pins. Trust keys and
 revocations belong to the maintainer, not the applicant. The provisional
-policy is on; use `--disallow-reviewed-residual` to turn it off. Neither
+policy is off for Registered; opt in with `--allow-reviewed-residual` only
+for an explicit programme trial pending a governance decision. Neither
 policy rewrites the suite verdict. Renewal uses a new assessment and newly
 screened evidence; old coverage is not carried over.
 
 Each role has separate Registered and Verified eligibility and Appendix A
 blockers with affected requirement IDs. Exit 0 means every requested role
-passes the Registered gate; exit 2 means at least one does not. Verified
+passes the selected gate (`--level registered` by default, or
+`--level verified`); exit 2 means returned or malformed evidence. Verified
 eligibility still needs the public committee recommendation. This command
 does not award, renew, publish, or revoke a status.
+
+
+The automated Registered gate does not accept reviewed residuals by default.
+`--allow-reviewed-residual` is an explicit programme trial pending the
+governance decision, not a default or a status award. Have intake record the
+verified `reportSubjectId` and `reportSubjectVersion` rather than copying them
+from applicant-supplied JSON. Verified Source additionally needs
+`sourcePublisherIsDataHolder` and committee review under §5.5.
+
+`admissions --level registered` (default) and `--level verified` set the
+eligibility exit-code target; 0 = all requested roles eligible at that level,
+2 = at least one returned role. Verified eligibility is not committee approval.
