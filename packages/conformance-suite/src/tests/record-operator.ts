@@ -45,6 +45,32 @@ export function ownerReads(context: CaseContext, fixture: RecordOperatorFixture)
   };
 }
 
+function protocolError(response: PdppResponse) {
+  const refusal = errorBody(response);
+  return response.status >= 400 &&
+    response.status < 500 &&
+    ![408, 429].includes(response.status) &&
+    typeof refusal?.code === "string" &&
+    typeof refusal.type === "string"
+    ? refusal
+    : undefined;
+}
+
+function decodedList(response: PdppResponse) {
+  return (
+    response.status === 200 && rows(response.json) !== undefined && typeof object(response.json)?.has_more === "boolean"
+  );
+}
+
+function decodedDetail(response: PdppResponse) {
+  const body = object(response.json);
+  return (
+    response.status === 200 &&
+    typeof body?.id === "string" &&
+    (body.deleted === true || object(body.data) !== undefined)
+  );
+}
+
 export function terminal(response: PdppResponse) {
   const envelope = object(response.json);
   const records = rows(response.json);
@@ -86,6 +112,7 @@ export function matchesStored(
   );
 }
 
+// biome-ignore lint/complexity/noExcessiveCognitiveComplexity: Decide independently decoded before-and-after reads without losing known contradictions.
 async function checkDuplicate(context: CaseContext, variant: "retry" | "conflict") {
   const arranged = await openEmptyOperator(context, "append_only");
   if (!arranged) {
@@ -101,9 +128,14 @@ async function checkDuplicate(context: CaseContext, variant: "retry" | "conflict
   const baseline = terminal(opened);
   const evidence = [opened.evidence, before.evidence];
   if (
-    !(baseline && matchesStored(before, fixture, original) && baseline.records.some((row) => row.id === original.key))
+    (decodedDetail(before) && !matchesStored(before, fixture, original)) ||
+    protocolError(before) ||
+    ((decodedList(opened) || protocolError(opened)) && !baseline?.records.some((row) => row.id === original.key))
   ) {
-    return fail("An accepted insert was missing from the owner detail or initial sync.", evidence);
+    return fail("An accepted insert was missing from the decoded owner detail or initial sync.", evidence);
+  }
+  if (!(baseline && matchesStored(before, fixture, original))) {
+    return unverified("No decoded owner detail and initial sync were both observed.", evidence);
   }
   const { history } = fixture;
   const priorHistory = history ? await arrange("capture independent version counts", () => history("original")) : null;
@@ -125,8 +157,15 @@ async function checkDuplicate(context: CaseContext, variant: "retry" | "conflict
     return fail(`The producer observed ${result} for the ${variant} submission.`, evidence);
   }
   const closed = terminal(delta);
-  if (!(matchesStored(after, fixture, original) && closed) || closed.records.length !== 0) {
+  if (
+    (decodedDetail(after) && !matchesStored(after, fixture, original)) ||
+    protocolError(after) ||
+    ((decodedList(delta) || protocolError(delta)) && closed?.records.length !== 0)
+  ) {
     return fail("The duplicate changed stored data or emitted_at, or produced a sync event.", evidence);
+  }
+  if (!(matchesStored(after, fixture, original) && closed)) {
+    return unverified("No decoded owner detail and duplicate delta completed the comparison.", evidence);
   }
   if (priorHistory && history) {
     const current = await arrange("read durable counts after the duplicate", () => history("original"));
@@ -373,17 +412,18 @@ function checkWindowExitDelta(
   tombstone: Record<string, unknown>,
   evidence: readonly Evidence[]
 ) {
-  const refusal = errorBody(response);
-  if (response.status === 400) {
-    return fail("The client sync rejected its own checkpoint under the same grant and query.", evidence);
+  const refusal = protocolError(response);
+  if (refusal && response.status === 410 && refusal.code === "cursor_expired" && refusal.type === "gone_error") {
+    return unverified("The client checkpoint expired before the resumed horizon could be observed.", evidence);
   }
-  if (response.status === 410) {
-    return refusal?.code === "cursor_expired" && refusal.type === "gone_error"
-      ? unverified("The client checkpoint expired before the resumed horizon could be observed.", evidence)
-      : fail("The client sync returned 410 without the required cursor_expired error.", evidence);
+  if (refusal) {
+    return fail(
+      "The client sync returned a decoded refusal for its own checkpoint under the same grant and query.",
+      evidence
+    );
   }
-  if (response.status !== 200) {
-    return unverified("The resumed client sync did not capture a complete horizon.", evidence);
+  if (!decodedList(response)) {
+    return unverified("The resumed client sync did not capture a decoded horizon or a structured refusal.", evidence);
   }
   const delta = terminal(response);
   if (!delta) {
@@ -500,6 +540,7 @@ export const RECORD_OPERATOR_CASES: readonly ConformanceCase[] = [
     clauseId: "4.4-7",
     observation: { kind: "adapter-observed" },
     assertion: "Losing the state needed for a previously usable horizon returns 410 cursor_expired.",
+    // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: Keep the old refusal and fresh control in the same evidence window.
     async run(context) {
       const arranged = await openEmptyOperator(context, "mutable_state");
       const removeHistory = arranged?.fixture.removeHistory;
@@ -517,7 +558,9 @@ export const RECORD_OPERATOR_CASES: readonly ConformanceCase[] = [
       const initial = await sync("beginning");
       const baseline = terminal(initial);
       if (!baseline?.records.some((row) => row.id === write.key)) {
-        return fail("The owner could not establish the original visible horizon.", [initial.evidence]);
+        return decodedList(initial) || protocolError(initial)
+          ? fail("The owner could not establish the original visible horizon.", [initial.evidence])
+          : unverified("No decoded original horizon was observed.", [initial.evidence]);
       }
       if ((await fixture.write(deletion(write, "original"))) !== "accepted") {
         return unverified("The fixture did not commit the original record's deletion.");
@@ -526,7 +569,9 @@ export const RECORD_OPERATOR_CASES: readonly ConformanceCase[] = [
       const retained = terminal(before);
       const evidence = [initial.evidence, before.evidence];
       if (!retained?.records.some((row) => row.id === write.key && row.deleted === true)) {
-        return fail("Before history removal the original horizon did not yield the known removal.", evidence);
+        return decodedList(before) || protocolError(before)
+          ? fail("Before history removal the original horizon did not yield the known removal.", evidence)
+          : unverified("No decoded read captured the known removal before history loss.", evidence);
       }
       if (!(await arrange("remove only the original history", () => removeHistory(baseline.checkpoint)))) {
         return unverified("The fixture could not establish loss of the history needed to determine visibility.");
@@ -534,12 +579,22 @@ export const RECORD_OPERATOR_CASES: readonly ConformanceCase[] = [
       const refused = await sync(baseline.checkpoint);
       const fresh = await sync(retained.checkpoint);
       evidence.push(refused.evidence, fresh.evidence);
-      return refused.status === 410 && errorBody(refused)?.code === "cursor_expired" && terminal(fresh)
+      const expiration = protocolError(refused);
+      const expected =
+        refused.status === 410 && expiration?.code === "cursor_expired" && expiration.type === "gone_error";
+      const freshResult = terminal(fresh);
+      if (
+        (!expected && (expiration || decodedList(refused))) ||
+        (!freshResult && (protocolError(fresh) || decodedList(fresh)))
+      ) {
+        return fail(
+          "The original checkpoint did not return cursor_expired, or a decoded fresh checkpoint response was wrong.",
+          evidence
+        );
+      }
+      return expected && freshResult
         ? pass(evidence)
-        : fail(
-            "The original checkpoint did not return cursor_expired, or a fresh checkpoint stopped working.",
-            evidence
-          );
+        : unverified("The old checkpoint refusal or fresh checkpoint control was not decoded.", evidence);
     },
   },
 ];

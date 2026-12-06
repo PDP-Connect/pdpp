@@ -2849,7 +2849,7 @@ describe("ordinary disposable Section 4 operator cases", () => {
         const from = url.searchParams.get("changes_since") ?? "";
         const earlier = from === "beginning" ? new Map<string, FixtureRecordWrite>() : checkpoints.get(from);
         if (!earlier && defect !== "silently-reset-history") {
-          reply(410, { error: { code: "cursor_expired" } });
+          reply(410, { error: { code: "cursor_expired", type: "gone_error" } });
           return;
         }
         const data = [
@@ -2927,6 +2927,10 @@ describe("ordinary disposable Section 4 operator cases", () => {
     ["expired-checkpoint", "not-verified"],
     ["malformed-expiry", "fail"],
     ["rejected-checkpoint", "fail"],
+    ["bare-checkpoint-rejection", "not-verified"],
+    ["bare-checkpoint-expiry", "not-verified"],
+    ["unreadable-window-delta", "not-verified"],
+    ["unreadable-window-opening", "not-verified"],
     ["no-grant-capture", "not-verified"],
     ["missing-grant-id", "not-verified"],
     ["wrong-grant-id", "not-verified"],
@@ -3032,6 +3036,9 @@ describe("ordinary disposable Section 4 operator cases", () => {
           const checkpoint = url.searchParams.get("changes_since");
           const visible = [...stored].filter(([, row]) => String(row.data.event_at) >= from);
           if (checkpoint === "beginning") {
+            if (variant === "unreadable-window-opening") {
+              return reply(200, null);
+            }
             return {
               has_more: false,
               data: visible.map(([, row]) =>
@@ -3044,6 +3051,12 @@ describe("ordinary disposable Section 4 operator cases", () => {
           assert.deepEqual(visible, []);
           assert.equal(stored.size, 2);
           resumed = true;
+          if (variant === "bare-checkpoint-rejection" || variant === "bare-checkpoint-expiry") {
+            return reply(variant === "bare-checkpoint-rejection" ? 400 : 410, null);
+          }
+          if (variant === "unreadable-window-delta") {
+            return reply(200, null);
+          }
           if (variant === "expired-checkpoint" || variant === "malformed-expiry") {
             const code = variant === "expired-checkpoint" ? "cursor_expired" : "not_found";
             return reply(410, { error: { code, type: "gone_error" } });
