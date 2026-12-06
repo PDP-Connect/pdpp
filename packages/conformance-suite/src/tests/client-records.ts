@@ -12,7 +12,7 @@ import type {
   OpenRecordReader,
 } from "../harness/client-record-reader.ts";
 import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
-import { fail, notApplicable, pass, unverified } from "../harness/runner.ts";
+import { fail, pass, unverified } from "../harness/runner.ts";
 import { surfacesPeerOutcome } from "./client-observation.ts";
 
 export const STREAM = "fixture_stream";
@@ -436,17 +436,8 @@ export const CLIENT_RECORD_CASES: readonly ConformanceCase[] = [
         return unverified("Requires an adapter declaring its provenance policy.");
       }
       if (!client.declaresProvenancePolicy) {
-        return notApplicable(
-          "The client declares no provenance-dependent policy. Section 9 client item 8 binds only a client whose local policy depends on source provenance; one with no such policy has nothing to check.",
-          {
-            condition: { coreLine: 2627, condition: "Where local policy depends on source provenance" },
-            evidence: [
-              {
-                source: "Client declaration",
-                observation: "The client declares that no local policy depends on source provenance.",
-              },
-            ],
-          }
+        return unverified(
+          "Supply independent evidence that no local policy depends on source provenance under Core line 2627, or enable and observe the provenance-dependent policy. The adapter flag alone does not establish absence."
         );
       }
       for (const kind of [...KNOWN_KINDS, UNKNOWN_KIND]) {

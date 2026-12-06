@@ -122,17 +122,23 @@ it("CL-7 allows an HTTP fallback that discards malformed identifiers", async () 
   }
 });
 
-it("CL-8/reads-source-kind-from-grant is not applicable for a client with no provenance-dependent policy", async () => {
+it("CL-8 keeps a bare absence claim unverified for both provenance cases", async () => {
   const client = await createPdppClientUnderTest([], { declaresProvenancePolicy: false });
   const target = new ReferenceTargetAdapter();
   try {
-    const result = await runCase(caseById("CL-8/reads-source-kind-from-grant"), {
-      ...makeContext(target, []),
-      client,
-    });
-    assert.equal(result.outcome, "not-applicable", result.detail ?? "(no detail)");
-    assert.equal(result.applicability?.condition?.coreLine, 2627);
-    assert.ok(result.applicability?.evidence?.length);
+    for (const id of [
+      "CL-8/reads-source-kind-from-grant",
+      "CL-8/unknown-source-kind-does-not-satisfy-known-kind-policy",
+    ]) {
+      // biome-ignore lint/performance/noAwaitInLoops: both rows share one test fixture
+      const result = await runCase(caseById(id), {
+        ...makeContext(target, []),
+        client,
+      });
+      assert.equal(result.outcome, "not-verified", id);
+      assert.ok(result.detail?.includes("independent evidence"), id);
+      assert.equal(result.applicability, undefined);
+    }
   } finally {
     await client.fixture.close();
   }
