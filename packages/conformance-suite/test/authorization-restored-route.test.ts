@@ -39,3 +39,9 @@ test("only decoded acceptance or a defined refusal is decisive", async () => {
   assert.deepEqual(await restoredRouteDecision(accepted), { decision: "accepted", value: true });
   assert.deepEqual(await restoredRouteDecision(refused), { decision: "refused", code: "invalid_request" });
 });
+
+test("accepts the structured rejection that actually names unsupported stored state", async () => {
+  const typed = { error: { type: "authentication_error", code: "authorization_state.unsupported_legacy_shape" } };
+  assert.equal((await restoredRouteDecision(Response.json(typed, { status: 401 }))).decision, "refused");
+  assert.equal((await restoredRouteDecision(Response.json(typed, { status: 503 }))).decision, "non-decision");
+});

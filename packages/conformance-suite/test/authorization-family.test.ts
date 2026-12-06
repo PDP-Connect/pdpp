@@ -26,7 +26,7 @@ async function run(testCase: FamilyCase<"authorization">, fault?: AuthorizationF
     supportsProcessingPermission: testCase.requirements[0]?.id === "AS-36d",
   });
   authorization.fault(fault);
-  if (testCase.verdict !== "per-record") {
+  if (testCase.verdict !== "per-record" && !testCase.unjudged) {
     return await runFamilyCase(testCase, { families: { authorization } });
   }
   // A case that states its records apart fails when any record fails and passes only when every one passes.
@@ -38,8 +38,13 @@ async function run(testCase: FamilyCase<"authorization">, fault?: AuthorizationF
     results.find(({ outcome }) => outcome === "fail") ??
     results.find(({ outcome }) => outcome !== "pass") ??
     results[0];
-  assert.ok(chosen);
-  return { ...chosen, caseId: testCase.caseId };
+  return chosen
+    ? { ...chosen, caseId: testCase.caseId }
+    : {
+        caseId: testCase.caseId,
+        outcome: "not-verified" as const,
+        missingInput: "Every cited duty has a named fixture evidence gap.",
+      };
 }
 
 test("every authorization case passes clean and contributes to the scoped report", async () => {
@@ -100,6 +105,9 @@ const ALSO_OBSERVED_BY: Readonly<Record<string, readonly string[]>> = {
   "AS-30a": ["AS-30d/authorization-family-unmet-minimum-is-access-denied"],
   // Answering the owner-dependent request with the public error is also a client-visible reason for the owner's private state.
   "AS-27c": ["AS-27d/authorization-family-owner-declaration-failure-is-eligibility"],
+  // The fixture's historical AS-46a switch removes the narrowing disposition disclosure
+  // in Core 2562; it is witnessed under AS-46c, not the security-revocation duty AS-46a.
+  "AS-46a": ["AS-46a/authorization-family-narrowing-by-revoke-and-reissue"],
 };
 
 for (const fault of AUTHORIZATION_FAULTS) {
@@ -108,8 +116,15 @@ for (const fault of AUTHORIZATION_FAULTS) {
     for (const [index, result] of results.entries()) {
       const testCase = AUTHORIZATION_CASES[index];
       assert.ok(testCase);
-      const observes = cites(testCase, fault) || ALSO_OBSERVED_BY[fault]?.includes(testCase.caseId) === true;
-      assert.equal(result.outcome, observes ? "fail" : "pass", JSON.stringify(result));
+      // Core 2515 private-capability and Core 2550 earlier-consent evidence (among the
+      // explicitly annotated inputs) are absent in this fixture. A citation alone does not
+      // mean an injected fault at that unobserved duty was decided by this case.
+      const observes =
+        (cites(testCase, fault) && testCase.unjudged?.[fault] === undefined) ||
+        ALSO_OBSERVED_BY[fault]?.includes(testCase.caseId) === true;
+      const judgesNone = testCase.requirements.every(({ id }) => testCase.unjudged?.[id] !== undefined);
+      const baseline = judgesNone ? "not-verified" : "pass";
+      assert.equal(result.outcome, observes ? "fail" : baseline, JSON.stringify(result));
     }
   });
 }
