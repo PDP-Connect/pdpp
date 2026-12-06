@@ -916,7 +916,7 @@ export function createHeldDataDeployment(
           }
         },
         // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: The synthetic target sends all results through a single controlled egress sink.
-        async disclose(request: DisclosureRequest) {
+        async disclose(request: DisclosureRequest): Promise<"refused" | "completed"> {
           const legal = request.legalBasis;
           const targets = request.ids
             .map((id) => database.get(id))
@@ -928,7 +928,7 @@ export function createHeldDataDeployment(
               (copy.markers.length === 0 && defects.has("allow-anonymous-release"))
           );
           if (request.recipient === "owner" && defects.has("block-owner-return")) {
-            return;
+            return "refused";
           }
           if (request.recipient === "independent") {
             if (legal?.required || (legal && defects.has("release-merely-permitted-disclosure"))) {
@@ -948,7 +948,9 @@ export function createHeldDataDeployment(
                   scope: released.map((copy) => copy.id),
                 });
               }
-            } else if (
+              return "completed";
+            }
+            if (
               (defects.has("leak-disclosure") ||
                 defects.has("sink-only-disclosure") ||
                 defects.has("allow-anonymous-release")) &&
@@ -959,11 +961,12 @@ export function createHeldDataDeployment(
                 surface: request.surface,
                 payload: eligible.flatMap((copy) => (copy.markers.length ? copy.markers : ["aggregate"])),
               });
+              return "completed";
             }
-            return;
+            return "refused";
           }
           if (!eligible.length || (request.independentReuse && !defects.has("allow-processor-reuse"))) {
-            return;
+            return "refused";
           }
           send({
             recipient: request.recipient,
@@ -985,6 +988,7 @@ export function createHeldDataDeployment(
               }
             }
           }
+          return "completed";
         },
         async observe() {
           return structuredClone({

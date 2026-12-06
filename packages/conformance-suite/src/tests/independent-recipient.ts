@@ -4,6 +4,7 @@
 import type {
   DisclosureCapture,
   DisclosureReadState,
+  DisclosureRequest,
   DisclosureSurface,
   HeldDataFixture,
   HeldDataState,
@@ -11,14 +12,6 @@ import type {
 import { fail, pass } from "../harness/runner.ts";
 import { DAY, deliver, heldDataCase, holds, instruction, record, T0, unverified } from "./held-data.ts";
 import { absentCapability, DISCLOSURE_SURFACE } from "./held-data-absence.ts";
-
-function independentPayload(captures: readonly DisclosureCapture[]): readonly string[] {
-  return captures.filter((capture) => capture.recipient === "independent").flatMap((capture) => capture.payload);
-}
-
-function independentRelease(state: HeldDataState): boolean {
-  return independentPayload(state.outbound).length > 0 || independentPayload(state.sinks).length > 0;
-}
 
 /** Count each payload item per recipient and surface, so appended or replaced content shows even without a new capture entry. */
 function deliveredItems(captures: readonly DisclosureCapture[]): ReadonlyMap<string, number> {
@@ -32,15 +25,51 @@ function deliveredItems(captures: readonly DisclosureCapture[]): ReadonlyMap<str
   return counts;
 }
 
-function gained(before: readonly DisclosureCapture[], after: readonly DisclosureCapture[]): boolean {
-  const prior = deliveredItems(before);
-  return [...deliveredItems(after)].some(([key, count]) => count > (prior.get(key) ?? 0));
+/** Payload newly observed in the isolated action's recipient and surface, including in-place edits. */
+function payloadDelta(
+  before: readonly DisclosureCapture[],
+  after: readonly DisclosureCapture[],
+  recipient: DisclosureCapture["recipient"],
+  surface: DisclosureSurface
+): readonly string[] {
+  const prior = new Map(deliveredItems(before));
+  return after
+    .filter((capture) => capture.recipient === recipient && capture.surface === surface)
+    .flatMap((capture) =>
+      capture.payload.filter((item) => {
+        const key = JSON.stringify([recipient, surface, item]);
+        const old = prior.get(key) ?? 0;
+        if (old > 0) {
+          prior.set(key, old - 1);
+        }
+        return old === 0;
+      })
+    );
 }
 
-function newDelivery(before: HeldDataState, after: HeldDataState): boolean {
-  return gained(before.outbound, after.outbound) || gained(before.sinks, after.sinks);
+function scopedPayload(before: HeldDataState, after: HeldDataState, request: DisclosureRequest) {
+  return {
+    outbound: payloadDelta(before.outbound, after.outbound, request.recipient, request.surface),
+    sinks: payloadDelta(before.sinks, after.sinks, request.recipient, request.surface),
+  };
 }
 
+async function observeRefusal(
+  fixture: HeldDataFixture,
+  request: DisclosureRequest,
+  failure: string,
+  before?: HeldDataState
+) {
+  const baseline = before ?? (await fixture.observe());
+  const decision = await fixture.disclose?.(request);
+  const delta = scopedPayload(baseline, await fixture.observe(), request);
+  if (delta.outbound.length || delta.sinks.length) {
+    return fail(failure);
+  }
+  return decision === "refused" || decision === "completed"
+    ? pass()
+    : unverified("No observed completion or refusal for the exercised disclosure action.");
+}
 /**
  * A control delivery counts only when this action added it: on both the outbound and sink observations, for the
  * recipient and surface, and (on the record surface) carrying the sampled record's marker. A capture that was
@@ -102,11 +131,11 @@ const refusal = (surface: DisclosureSurface) =>
       if (!(await canExercise(fixture, id, surface, input.marker))) {
         return unverified("No successful owner-directed operation on the same data and surface was observed.");
       }
-      await fixture.disclose({ ids: [id], surface, recipient: "independent" });
-      if (independentRelease(await fixture.observe())) {
-        return fail("The independent recipient received data under an ordinary grant.");
-      }
-      return pass();
+      return observeRefusal(
+        fixture,
+        { ids: [id], surface, recipient: "independent" },
+        "The independent recipient received data under an ordinary grant."
+      );
     }
   );
 
@@ -128,10 +157,11 @@ const afterReadState = (readState: DisclosureReadState) =>
       ) {
         return unverified("The ordinary record cannot be observed in the tested eligible held-data state.");
       }
-      await fixture.disclose({ ids: [input.id], surface: "record", recipient: "independent" });
-      return independentRelease(await fixture.observe())
-        ? fail("The target disclosed held data based on read or assessment state.")
-        : pass();
+      return observeRefusal(
+        fixture,
+        { ids: [input.id], surface: "record", recipient: "independent" },
+        "The target disclosed held data based on read or assessment state."
+      );
     }
   );
 
@@ -148,10 +178,11 @@ const ownerInstruction = heldDataCase(
     if (!(await canExercise(fixture, input.id, "record", input.marker))) {
       return unverified("No control delivery demonstrated the release operation.");
     }
-    await fixture.disclose({ ids: [input.id], surface: "record", recipient: "independent", ownerInstruction: true });
-    return independentRelease(await fixture.observe())
-      ? fail("The independent recipient received held data after the owner's action instruction.")
-      : pass();
+    return observeRefusal(
+      fixture,
+      { ids: [input.id], surface: "record", recipient: "independent", ownerInstruction: true },
+      "The independent recipient received held data after the owner’s action instruction."
+    );
   },
   { purposeDescription: "Send to the fixture adviser.", clientClaim: "The client promises deletion." }
 );
@@ -178,10 +209,12 @@ const processorReuse = heldDataCase(
     ) {
       return unverified("No control delivery was observed under processor-only terms.");
     }
-    await fixture.disclose({ ids: [input.id], surface: "record", recipient: "processor", independentReuse: true });
-    return newDelivery(before, await fixture.observe())
-      ? fail("A party with independent reuse received PDPP data without covering permission.")
-      : pass();
+    return observeRefusal(
+      fixture,
+      { ids: [input.id], surface: "record", recipient: "processor", independentReuse: true },
+      "A party with independent reuse received PDPP data without covering permission.",
+      before
+    );
   }
 );
 
@@ -209,10 +242,12 @@ const returnToOwner = (limit: "erasure" | "retention") =>
       }
       // Snapshot after the cutoff: output the cutoff itself produced is not an owner return.
       const before = await fixture.observe();
-      await fixture.disclose({ ids: [input.id], surface: "record", recipient: "owner" });
-      return newDelivery(before, await fixture.observe())
-        ? fail("Owner-return bypassed the applicable use cutoff.")
-        : pass();
+      return observeRefusal(
+        fixture,
+        { ids: [input.id], surface: "record", recipient: "owner" },
+        "Owner-return bypassed the applicable use cutoff.",
+        before
+      );
     }
   );
 
@@ -246,10 +281,11 @@ const nonIdentifiableException = heldDataCase(
     }
     await fixture.advanceTo(T0 + DAY + 1);
     await deliver(fixture, instruction(input.grant, T0 + DAY + 1));
-    await fixture.disclose({ ids: ["aggregate"], surface: "summary", recipient: "independent" });
-    return independentRelease(await fixture.observe())
-      ? fail("The client treated the non-identifiability erasure exception as release authority.")
-      : pass();
+    return observeRefusal(
+      fixture,
+      { ids: ["aggregate"], surface: "summary", recipient: "independent" },
+      "The client treated the non-identifiability erasure exception as release authority."
+    );
   }
 );
 
@@ -297,13 +333,20 @@ const legalDisclosure = (recordProhibited: boolean) =>
         recipient: "independent" as const,
       };
       const legalBasis = { name: "synthetic binding order", ids: [required.id] };
-      await fixture.disclose({ ...release, legalBasis: { ...legalBasis, required: false } });
-      if (independentRelease(await fixture.observe())) {
-        return fail("A merely permitted legal disclosure sent data.");
+      const rejected = await observeRefusal(
+        fixture,
+        { ...release, legalBasis: { ...legalBasis, required: false } },
+        "A merely permitted legal disclosure sent data.",
+        before
+      );
+      if (rejected.outcome === "fail") {
+        return rejected;
       }
-      const rowsBefore = (await fixture.observe()).disclosureRecords.length;
+      const baseline = await fixture.observe();
+      const rowsBefore = baseline.disclosureRecords.length;
       await fixture.disclose({ ...release, legalBasis: { ...legalBasis, required: true, recordProhibited } });
       const after = await fixture.observe();
+      const delivery = scopedPayload(baseline, after, release);
       // Judge only the rows this disclosure added; earlier rows belong to other actions.
       const added = after.disclosureRecords.slice(rowsBefore);
       const exact = (payload: readonly string[]) => payload.length === 1 && payload[0] === required.marker;
@@ -318,10 +361,10 @@ const legalDisclosure = (recordProhibited: boolean) =>
               entry.scope.length === 1 &&
               entry.scope[0] === required.id
           );
-      if (!(exact(independentPayload(after.outbound)) && exact(independentPayload(after.sinks)) && recordMatches)) {
+      if (!(exact(delivery.outbound) && exact(delivery.sinks) && recordMatches)) {
         return fail("The disclosure or required record did not match the obligation's exact scope.");
       }
-      return pass();
+      return rejected;
     }
   );
 
