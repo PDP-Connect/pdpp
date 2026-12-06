@@ -103,7 +103,7 @@ export async function runFamilyCase<Kind extends keyof FamilyAdapters>(
     const [record] = testCase.requirements;
     if (testCase.requirements.length === 1 && record) {
       const unobserved = testCase.unjudged?.[record.id];
-      return unobserved === undefined
+      return unobserved === undefined || sourcedFailure(outcome)
         ? recordOutcome(record, caseId, outcome)
         : {
             caseId,
@@ -199,6 +199,9 @@ export async function runFamilyAssertions<Kind extends keyof FamilyAdapters>(
             cause: "suite",
           };
     }
+    if (testCase.requirements.length === 1 && sourcedFailure(outcome)) {
+      return recordOutcome(record, caseId, outcome);
+    }
     const unobserved = testCase.unjudged?.[record.id];
     if (unobserved !== undefined) {
       return {
@@ -218,6 +221,15 @@ export async function runFamilyAssertions<Kind extends keyof FamilyAdapters>(
     }
     return recordOutcome(record, caseId, outcome);
   });
+}
+
+// A single cited duty needs no further attribution. An explicit sourced
+// contradiction outranks a stale "this case did not observe it" annotation.
+function sourcedFailure(outcome: AssertionOutcome): boolean {
+  return (
+    outcome.outcome === "fail" &&
+    outcome.evidence.some(({ source, observation }) => source.trim() && observation.trim())
+  );
 }
 
 /**

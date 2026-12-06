@@ -116,3 +116,21 @@ it("does not copy a thrown response-body value into a reported missing input", a
   assert.equal(result.outcome, "not-verified");
   assert.equal(JSON.stringify(result).includes(credential), false);
 });
+
+it("keeps sourced failure of a single unambiguously cited duty over a stale unjudged annotation", async () => {
+  const testCase: FamilyCase<"authorization"> = {
+    caseId: "synthetic/single-direct-failure",
+    family: "authorization",
+    requirements: requirementRecords([A]),
+    unjudged: { [A]: "A different fixture did not arrive" },
+    run: async () => ({ outcome: "fail", detail: "Decoded policy mismatch", evidence }),
+  };
+  assert.equal((await runFamilyCase(testCase, adapter)).outcome, "fail");
+  assert.equal((await runFamilyAssertions(testCase, adapter))[0]?.outcome, "fail");
+  const unobserved: FamilyCase<"authorization"> = {
+    ...testCase,
+    run: async () => ({ outcome: "not-verified", missingInput: "Decoded policy decision" }),
+  };
+  assert.equal((await runFamilyCase(unobserved, adapter)).outcome, "not-verified");
+  assert.equal((await runFamilyAssertions(unobserved, adapter))[0]?.outcome, "not-verified");
+});
