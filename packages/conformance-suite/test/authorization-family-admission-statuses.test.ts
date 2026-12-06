@@ -55,15 +55,15 @@ test("AS-21 does not take a server error as a refusal of the route", async () =>
   assert.equal(result.outcome, "not-verified", JSON.stringify(result));
 });
 
-test("AS-21 takes the OAuth temporarily_unavailable error as a structured refusal", async () => {
+test("AS-21 does not treat a temporary outage as a route decision", async () => {
   const result = await runFamilyCase(found("AS-21a"), {
     families: { authorization: blockedWith(503, false, "temporarily_unavailable") },
   });
-  assert.equal(result.outcome, "pass", JSON.stringify(result));
+  assert.equal(result.outcome, "not-verified", JSON.stringify(result));
 });
 
 test("AS-21 still passes when the route refuses with a client-error decision", async () => {
-  const result = await runFamilyCase(found("AS-21a"), { families: { authorization: blockedWith(401) } });
+  const result = await runFamilyCase(found("AS-21a"), { families: { authorization: blockedWith(400, false, "invalid_request") } });
   assert.equal(result.outcome, "pass", JSON.stringify(result));
 });
 
@@ -311,5 +311,14 @@ for (const status of [401, 503]) {
     };
     const result = await runCase(testCase, makeContext(adapter, [stream]));
     assert.equal(result.outcome, "not-verified", result.detail ?? "");
+  });
+}
+
+for (const [status, error] of [[401, ""], [429, "temporarily_unavailable"], [302, ""]] as const) {
+  test(`AS-21 leaves the route unverified from HTTP ${status} without a decisive response`, async () => {
+    const result = await runFamilyCase(found("AS-21a"), {
+      families: { authorization: blockedWith(status, false, error) },
+    });
+    assert.equal(result.outcome, "not-verified");
   });
 }
