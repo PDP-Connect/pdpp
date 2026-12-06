@@ -204,3 +204,49 @@ test("CLI exits by the records when the stored exit code says the report passed"
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("not-verified family observations provide authored next steps without changing the verdict", () => {
+  const missing: AssertionResult = {
+    caseId: "one/case",
+    outcome: "not-verified",
+    missingInput: "Family adapter: resources",
+  };
+  const familyReport = buildAssessmentReport({
+    subject: { id: "fixture", version: "1", limits: [] },
+    plan: [present(plan[0])],
+    results: [missing],
+  });
+  const view = assessmentView(familyReport);
+  assert.equal(view.roles[0]?.counts.notVerified, 1);
+  assert.equal(view.roles[0]?.assertions[0]?.outcome, "not-verified");
+  for (const rendered of [renderAssessmentText(familyReport), renderAssessmentMarkdown(familyReport)]) {
+    assert.ok(rendered.includes("Family adapter: resources"));
+    assert.ok(rendered.includes("Next step:"));
+    assert.ok(rendered.includes("Record operator adapters"));
+  }
+});
+
+test("reference and advisory duties without cases are visible in the assessment view and text", () => {
+  const gapsReport = buildAssessmentReport({
+    subject: { id: "fixture", version: "1", limits: [] },
+    plan: [],
+    results: [],
+    inventory: {
+      entries: [present(plan[4]).requirement, present(plan[5]).requirement].map((record) => ({
+        kind: "gap",
+        record,
+        cause: "suite",
+        missingInput: "Suite case",
+      })),
+      outOfScope: [],
+    },
+  });
+  const view = assessmentView(gapsReport);
+  assert.equal(view.shouldGaps[0]?.requirementId, "advice");
+  assert.equal(view.mayGaps[0]?.requirementId, "choice");
+  for (const rendered of [renderAssessmentText(gapsReport), renderAssessmentMarkdown(gapsReport)]) {
+    assert.ok(rendered.includes("NOT VERIFIED · advice"));
+    assert.ok(rendered.includes("NOT VERIFIED · choice"));
+    assert.ok(rendered.includes("Next step:"));
+  }
+});
