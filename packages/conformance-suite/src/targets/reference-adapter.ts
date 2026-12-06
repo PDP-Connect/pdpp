@@ -906,22 +906,24 @@ export class ReferenceTargetAdapter implements TargetAdapter {
       ...(claims?.commitments?.length ? { client_claims: this.bindClaims(claims.commitments) } : {}),
     };
 
+    const approve = async (approveRevision?: string) => {
+      if (
+        approveRevision !== undefined &&
+        approveRevision !== revision &&
+        !this.defects.has("accept-forged-review-revision")
+      ) {
+        return { grant: null, approvalRefusal: { status: 400, code: "invalid_request" } };
+      }
+      return { grant: await this.issueGrant(request) };
+    };
     return {
       handle,
       requestClientId: CLIENT_IDENTITY,
       reviewRevision: revision,
       approvalArtifact: async () => artifact,
       approvalArtifactFormat: "synthetic-approval-review",
-      approve: async (approveRevision?: string) => {
-        if (
-          approveRevision !== undefined &&
-          approveRevision !== revision &&
-          !this.defects.has("accept-forged-review-revision")
-        ) {
-          return null;
-        }
-        return await this.issueGrant(request);
-      },
+      approve: async (revisionValue?: string) => (await approve(revisionValue)).grant,
+      approveWithTokenResponse: approve,
     };
   }
 
