@@ -26,8 +26,6 @@ export function runAdmissions(args: string[]): number {
       "intake-signature": { type: "string" },
       subject: { type: "string" },
       revocations: { type: "string" },
-      "disallow-reviewed-residual": { type: "boolean" },
-      "allow-reviewed-residual": { type: "boolean" },
       level: { type: "string", default: "registered" },
       help: { type: "boolean" },
     },
@@ -42,7 +40,6 @@ export function runAdmissions(args: string[]): number {
     !(report && intake) ||
     Boolean(values["programme-key"]) !== Boolean(values["intake-signature"]) ||
     (level !== "registered" && level !== "verified") ||
-    (values["allow-reviewed-residual"] && values["disallow-reviewed-residual"]) ||
     ([statements, trustRoot, subject, revocations].some(Boolean) &&
       !(statements && trustRoot && subject && revocations))
   ) {

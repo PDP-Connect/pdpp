@@ -7,7 +7,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { admissionExitCode } from "../src/cli/admissions.ts";
+import { admissionExitCode, runAdmissions } from "../src/cli/admissions.ts";
 import type { IntakeFacts } from "../src/report/admissions.ts";
 import { admissionIntakePayload, admissionPlanSha256, assessAdmissions } from "../src/report/admissions.ts";
 import type { AttestedStatement } from "../src/report/attestation.ts";
@@ -151,16 +151,27 @@ test("a screened self-attestation closes Registered; Verified still needs a comm
     selfDecision.attestedSlots?.map(({ statementSha256: digest }) => digest),
     [statementSha256(self)]
   );
-  assert.equal(
-    fixtureAdmissions(packet.report, submitted, { ...options, allowReviewedResidualForRegistered: true }).roles[0]
-      ?.registered.eligible,
-    true
-  );
-  assert.equal(
-    fixtureAdmissions(packet.report, submitted, { ...options, allowReviewedResidualForRegistered: false }).roles[0]
-      ?.registered.eligible,
-    true
-  );
+  // A third party's otherwise valid statement is not a self-attestation: even
+  // with "other" in the trust root, Registered stays ineligible.
+  const other = generateKeyPairSync("ed25519");
+  const thirdParty = { ...self, signer: "other" };
+  const thirdPartyStatement = {
+    ...thirdParty,
+    signature: sign(null, Buffer.from(statementPayload(thirdParty)), other.privateKey).toString("base64"),
+  };
+  const thirdPartyDecision = fixtureAdmissions(packet.report, submitted, {
+    ...options,
+    statements: [thirdPartyStatement],
+    context: {
+      ...options.context,
+      verifier: ed25519Verifier({
+        app: signer.publicKey.export({ type: "spki", format: "pem" }).toString(),
+        other: other.publicKey.export({ type: "spki", format: "pem" }).toString(),
+      }),
+    },
+  });
+  assert.equal(thirdPartyDecision.roles[0]?.registered.eligible, false);
+  assert.deepEqual(thirdPartyDecision.attestedSlots, []);
   const revoked = {
     ...options,
     context: { ...options.context, revokedStatementSha256: new Set([statementSha256(fields)]) },
@@ -183,7 +194,6 @@ test("a screened self-attestation closes Registered; Verified still needs a comm
     };
     const rejected = fixtureAdmissions(packet.report, submitted, {
       ...options,
-      allowReviewedResidualForRegistered: true,
       statements: [resealed],
     });
     assert.equal(rejected.roles[0]?.registered.eligible, false);
@@ -494,5 +504,11 @@ test("unsigned intake, altered signed facts and forged aggregate values cannot a
     const decision = fixtureAdmissions(variant, intake, { plan });
     assert.equal(decision.roles[0]?.registered.eligible, false);
     assert.ok(decision.roles[0]?.registered.blockers.some(({ reason }) => reason.includes("trusted plan")));
+  }
+});
+
+test("the admissions CLI rejects the removed reviewed-residual flags", () => {
+  for (const flag of ["--allow-reviewed-residual", "--disallow-reviewed-residual"]) {
+    assert.throws(() => runAdmissions(["--report", "report.json", "--intake", "intake.json", flag]), /Unknown option/);
   }
 });

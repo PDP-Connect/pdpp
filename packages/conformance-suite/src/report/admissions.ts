@@ -85,8 +85,6 @@ interface AdmissionBlocker {
 export interface AdmissionsOptions {
   /** Actual input-byte digest computed by the trusted file reader, never read from the report. */
   readonly actualReportSha256?: string;
-  /** Deprecated compatibility flag; verified self-attestation is admitted by default. */
-  readonly allowReviewedResidualForRegistered?: boolean;
   readonly context?: AttestationContext;
   /** Trusted inventory override for tests or a pinned program's published suite; never from the submitted report. */
   readonly plan?: AssessmentPlan;
@@ -250,6 +248,17 @@ function screenedSlots(report: AssessmentReport, intake: IntakeFacts, options: A
   }
   try {
     const checked = screenAttestations(report, statements, { ...context, maxAgeDays: context.maxAgeDays ?? 365 });
+    // Registered coverage is a self-attestation: each accepted statement's signer
+    // principal must be the accountable party for this subject, not merely a
+    // trusted signer. The CLI trust root names principals by signer name, so
+    // there the signer must equal the subject party id.
+    const accountable = checked.accepted.every(({ statement }) => {
+      const identity = context.verifier.identify({ party: statement.signer, role: "signer" });
+      return identity ? identity.principal === context.subject.party.id : statement.signer === context.subject.party.id;
+    });
+    if (!accountable) {
+      return { covered: new Set<string>(), attested: [], exactSet: false };
+    }
     const attested = checked.accepted.flatMap(({ statement, label, closes }) =>
       closes.map((requirementId) => ({ requirementId, label, statementSha256: statementSha256(statement) }))
     );
