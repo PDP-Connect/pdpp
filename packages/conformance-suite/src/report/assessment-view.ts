@@ -1,6 +1,8 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
+
 import type { AssessedAssertion, AssessmentReport, RecordAssessment } from "./result.ts";
+import { scoreAssessmentRecords } from "./result.ts";
 
 // View values are safe as HTML text, and cannot inject terminal control sequences.
 export function assessmentText(value: string): string {
@@ -144,6 +146,7 @@ export function assessmentView(report: AssessmentReport) {
       dirty: report.suite.dirty,
     },
     scope: { inScope: report.counts.inScope, outOfScope: report.counts.outOfScope },
+    executableScore: scoreAssessmentRecords(report.records),
     exitCode: report.exitCode,
     exitCodeDisagrees,
     impliedExitCode: implied,

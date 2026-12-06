@@ -175,6 +175,15 @@ export interface AssessmentSuite {
   readonly version: string;
 }
 
+/** Executable obligations only. An out-of-scope duty or signed slot is never scored. */
+export interface AssessmentScore {
+  readonly applicable: number;
+  readonly failed: number;
+  readonly notApplicable: number;
+  readonly passed: number;
+  readonly unverified: number;
+}
+
 export interface AssessmentReport {
   readonly counts: AssessmentCounts;
   readonly exitCode: 0 | 1 | 2;
@@ -186,6 +195,8 @@ export interface AssessmentReport {
   /** Statements the screen refused, with each reason. Present only after `screenAssessment`. */
   readonly refused?: readonly RefusedStatement[];
   readonly required: readonly AssessedAssertion[];
+  /** Absent only on a historical report. Derived from its records when rendered. */
+  readonly scored?: AssessmentScore;
   readonly should: readonly AssessedAssertion[];
   readonly signedStatements: readonly SignedStatement[];
   /** The slots that accepted statements closed. Present only after `screenAssessment`; absent means unscreened. */
@@ -198,6 +209,21 @@ export interface AssessmentReport {
 
 const isRequiredLevel = (level: RequirementRecord["level"]) =>
   !(level === "should" || level === "should-not" || level === "may");
+
+export function scoreAssessmentRecords(records: readonly RecordAssessment[]): AssessmentScore {
+  const executable = records.filter(
+    ({ record }) => isRequiredLevel(record.level) && record.evidenceMethod !== "signed-statement"
+  );
+  const count = (outcome: RecordOutcome) => executable.filter((entry) => entry.outcome === outcome).length;
+  const notApplicable = count("not-applicable");
+  return {
+    applicable: executable.length - notApplicable,
+    failed: count("fail"),
+    passed: count("pass"),
+    unverified: count("not-verified"),
+    notApplicable,
+  };
+}
 
 function assessmentExitCode(subject: AssessmentSubject, required: readonly RecordAssessment[]): 0 | 1 | 2 {
   if (required.some(({ outcome }) => outcome === "fail")) {
@@ -369,7 +395,15 @@ function vetPlannedOutcome(item: AssertionPlanItem, result: AssertionResult): As
 }
 
 function plannedOutcomeProblem(item: AssertionPlanItem, result: AssertionOutcome): string | undefined {
-  const { evidenceMethod, trigger } = item.requirement;
+  const { evidenceMethod, level, trigger } = item.requirement;
+  if (result.outcome === "fail" && level === "may") {
+    return `A permission can be used or left unused: ${item.caseId} is not a failing obligation.`;
+  }
+  // The current result contract carries no authenticated determination of whether a
+  // recommendation's observed departure is justified. Do not infer it from prose.
+  if (result.outcome === "fail" && (level === "should" || level === "should-not")) {
+    return `Evidence that the observed departure was unjustified under Core for ${item.caseId}`;
+  }
   switch (result.outcome) {
     case "pass":
     case "fail":
@@ -463,6 +497,7 @@ export function buildAssessmentReport({
     records,
     outOfScope,
     counts: countRecords(records, outOfScope, signedStatements),
+    scored: scoreAssessmentRecords(records),
     exitCode: assessmentExitCode(
       subject,
       records.filter(({ record }) => isRequiredLevel(record.level))

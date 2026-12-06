@@ -15,6 +15,8 @@ import { TOKEN_LIFECYCLE_CASES } from "../src/tests/token-family.ts";
 
 const SUITE_CASE = /suite case/iu;
 const ARTIFACT = /artifact/iu;
+const DUPLICATE_DUTY = /Duplicate requirement record ID/u;
+const WRONG_ROLE = /asserts the wrong role/u;
 const subject = { id: "fake adapter", version: "0", limits: [] };
 const inScopeRoles = [...CORE_ROLES];
 const claimed = (role: (typeof CORE_ROLES)[number]) => CORE_RECORDS.filter((record) => record.role === role);
@@ -143,4 +145,29 @@ test("a signed statement is counted as attested but does not score a record", ()
   assert.equal(row?.outcome, "not-verified");
   assert.equal(report.counts.attested, 1);
   assert.equal(claimed("client").length > 0, true);
+});
+
+test("a duplicate duty ID cannot produce multiple plan rows", () => {
+  const [record] = CORE_RECORDS;
+  assert.ok(record);
+  assert.throws(
+    () => buildAssessmentPlan({ roles: [record.role], records: [record, record], cases: [] }),
+    DUPLICATE_DUTY
+  );
+});
+
+test("the duty plan refuses a case bound to a different role for the same ID", () => {
+  const [first] = TOKEN_LIFECYCLE_CASES;
+  assert.ok(first);
+  const [item] = familyPlanItems(first);
+  assert.ok(item);
+  const role = item.requirement.role === "resource-server" ? "authorization-server" : "resource-server";
+  assert.throws(
+    () =>
+      buildAssessmentPlan({
+        roles: [...CORE_ROLES],
+        cases: [{ ...item, requirement: { ...item.requirement, role } }],
+      }),
+    WRONG_ROLE
+  );
 });

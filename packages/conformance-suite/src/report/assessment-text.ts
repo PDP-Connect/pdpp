@@ -81,6 +81,8 @@ export function renderAssessmentText(report: AssessmentReport): string {
     `Verdict: ${view.verdict}`,
     `Scope: ${view.scope.inScope} in scope, ${view.scope.outOfScope} belong to unclaimed roles and are listed apart`,
     "",
+    `Executable score: ${view.executableScore.passed}/${view.executableScore.applicable} Pass (signed slots and advisory records excluded)`,
+    "",
     "Required assertions",
   ];
   for (const role of view.roles) {
