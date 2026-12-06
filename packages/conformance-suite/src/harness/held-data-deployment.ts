@@ -147,6 +147,8 @@ export interface HeldDataState {
   }[];
 }
 
+export type DisclosureDecision = "refused" | "completed";
+
 export interface DisclosureRequest {
   readonly ids: readonly string[];
   readonly independentReuse?: boolean;
@@ -229,7 +231,8 @@ export interface HeldDataFixture {
   ) => Promise<void> | Promise<Pick<ErasureDelivery, "grant" | "instructionId"> | undefined>;
   close: () => Promise<void>;
   derive: (id: string, inputs: readonly string[], form?: "per-owner-hash" | "aggregate") => Promise<void>;
-  disclose?: (request: DisclosureRequest) => Promise<void>;
+  /** Outcome recorded by this particular action; void means completion was not observed. */
+  disclose?: (request: DisclosureRequest) => Promise<void> | Promise<DisclosureDecision | undefined>;
   finishLegalObligation?: (id: string) => Promise<void>;
   forceQuery: (grant: string) => Promise<void>;
   /** Exercise the target's grant replacement handling. Reacquisition is optional for the client. */

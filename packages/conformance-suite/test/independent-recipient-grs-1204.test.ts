@@ -272,3 +272,25 @@ describe("the processor control must show a fresh delivery of the sampled record
     assert.equal(result.outcome, "not-verified", result.detail ?? "");
   });
 });
+
+it("an unrelated preexisting capture is not attributed to the next refusal", async () => {
+  const result = await run("O1-independent-record-blocked", (fixture) => ({
+    ...fixture,
+    async observe() {
+      const before = await fixture.observe();
+      const old = { recipient: "independent", surface: "record", payload: ["old unrelated item"] } as const;
+      return { ...before, outbound: [...before.outbound, old], sinks: [...before.sinks, old] };
+    },
+  }));
+  assert.equal(result.outcome, "pass", result.detail ?? "");
+});
+
+it("an unobserved independent operation cannot pass from unchanged captures", async () => {
+  const result = await run("O1-independent-record-blocked", (fixture) => ({
+    ...fixture,
+    disclose(request) {
+      return (request.recipient === "independent" ? undefined : fixture.disclose?.(request)) ?? Promise.resolve();
+    },
+  }));
+  assert.equal(result.outcome, "not-verified", result.detail ?? "");
+});
