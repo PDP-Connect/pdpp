@@ -11,7 +11,7 @@ import type { AssessmentReport } from "../report/result.ts";
 import { readSubjectPins, SubjectPinError } from "../report/subject.ts";
 
 const usage =
-  "admissions --report FILE --intake FILE [--statements FILE --trust-root FILE --subject FILE --revocations FILE] [--level registered|verified] [--allow-reviewed-residual]";
+  "admissions --report FILE --intake FILE [--statements FILE --trust-root FILE --subject FILE --revocations FILE] [--programme-key FILE --intake-signature FILE] [--level registered|verified]";
 const read = (file: string): unknown => JSON.parse(readFileSync(file, "utf8"));
 
 export function runAdmissions(args: string[]): number {
@@ -22,6 +22,8 @@ export function runAdmissions(args: string[]): number {
       intake: { type: "string" },
       statements: { type: "string" },
       "trust-root": { type: "string" },
+      "programme-key": { type: "string" },
+      "intake-signature": { type: "string" },
       subject: { type: "string" },
       revocations: { type: "string" },
       "disallow-reviewed-residual": { type: "boolean" },
@@ -38,6 +40,7 @@ export function runAdmissions(args: string[]): number {
   const trustRoot = values["trust-root"];
   if (
     !(report && intake) ||
+    Boolean(values["programme-key"]) !== Boolean(values["intake-signature"]) ||
     (level !== "registered" && level !== "verified") ||
     (values["allow-reviewed-residual"] && values["disallow-reviewed-residual"]) ||
     ([statements, trustRoot, subject, revocations].some(Boolean) &&
@@ -54,7 +57,8 @@ export function runAdmissions(args: string[]): number {
       subject,
       revocations,
       level,
-      useReviewedResidual: values["allow-reviewed-residual"] === true,
+      programmeKey: values["programme-key"],
+      intakeSignature: values["intake-signature"],
     });
   } catch (error) {
     if (!(error instanceof SyntaxError || error instanceof PublishInputError || error instanceof SubjectPinError)) {
@@ -67,13 +71,14 @@ export function runAdmissions(args: string[]): number {
 
 interface InputPaths {
   intake: string;
+  intakeSignature: string | undefined;
   level: "registered" | "verified";
+  programmeKey: string | undefined;
   report: string;
   revocations: string | undefined;
   statements: string | undefined;
   subject: string | undefined;
   trustRoot: string | undefined;
-  useReviewedResidual: boolean;
 }
 
 const printDecision = (decision: ReturnType<typeof assessAdmissions>) =>
@@ -118,10 +123,18 @@ function assessSubmittedFiles({
   subject,
   revocations,
   level,
-  useReviewedResidual,
+  programmeKey,
+  intakeSignature,
 }: InputPaths): number {
   const options: AdmissionsOptions = {
-    allowReviewedResidualForRegistered: useReviewedResidual,
+    ...(programmeKey && intakeSignature
+      ? {
+          programmeIntake: {
+            maintainerKey: readFileSync(programmeKey, "utf8"),
+            signature: readFileSync(intakeSignature, "utf8").trim(),
+          },
+        }
+      : {}),
     ...(statements && trustRoot && subject && revocations
       ? {
           statements: checkedStatements(read(statements)),

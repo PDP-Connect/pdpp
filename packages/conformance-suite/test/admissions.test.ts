@@ -8,7 +8,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { admissionExitCode } from "../src/cli/admissions.ts";
-import { assessAdmissions } from "../src/report/admissions.ts";
+import type { IntakeFacts } from "../src/report/admissions.ts";
+import { admissionIntakePayload, admissionPlanSha256, assessAdmissions } from "../src/report/admissions.ts";
 import type { AttestedStatement } from "../src/report/attestation.ts";
 import {
   ed25519Verifier,
@@ -56,20 +57,39 @@ const intake = {
   accessorLegalAttestationAttached: true,
 };
 
-const fixtureAdmissions: typeof assessAdmissions = (report, intakeFacts, options) =>
-  assessAdmissions(
-    report,
-    intakeFacts
-      ? { ...intakeFacts, reproducedReportSha256: createHash("sha256").update(JSON.stringify(report)).digest("hex") }
-      : intakeFacts,
-    options
-  );
+const programme = generateKeyPairSync("ed25519");
+const proofFor = (facts: IntakeFacts) => ({
+  maintainerKey: programme.publicKey.export({ type: "spki", format: "pem" }).toString(),
+  signature: sign(null, admissionIntakePayload(facts), programme.privateKey).toString("base64"),
+});
+const fixtureAdmissions: typeof assessAdmissions = (report, intakeFacts, options) => {
+  const attached =
+    report && options?.statements && options.plan
+      ? assessPlan({
+          subject: report.subject,
+          plan: options.plan,
+          results: [...report.required, ...report.should, ...report.may],
+          signedStatements: options.statements,
+          ...(report.suite && { suite: report.suite }),
+        })
+      : report;
+  const facts = intakeFacts && {
+    ...intakeFacts,
+    reproducedReportSha256: createHash("sha256").update(JSON.stringify(attached)).digest("hex"),
+    ...(options?.plan && { programmePlanSha256: admissionPlanSha256(options.plan) }),
+  };
+  return assessAdmissions(attached, facts, {
+    ...options,
+    ...(facts && { programmeIntake: proofFor(facts) }),
+  });
+};
 
 test("complete evidence admits; an omitted required executable cites Appendix A 6a and its requirement", () => {
   const good = reported(false, true);
   const yes = fixtureAdmissions(good.report, intake, { plan: good.plan });
   assert.equal(yes.roles[0]?.registered.eligible, true);
-  assert.equal(yes.roles[0]?.verified.eligible, true);
+  // Readiness for recommendation does not itself grant Verified.
+  assert.equal(yes.roles[0]?.verified.eligible, false);
   const bad = reported(false, false);
   const no = fixtureAdmissions(bad.report, intake, { plan: bad.plan });
   assert.equal(no.roles[0]?.registered.eligible, false);
@@ -80,7 +100,7 @@ test("complete evidence admits; an omitted required executable cites Appendix A 
   );
 });
 
-test("only freshly screened, independently reviewed residual evidence can close Registered", () => {
+test("a screened self-attestation closes Registered; Verified still needs a committee recommendation", () => {
   const packet = reported(true, true);
   const signer = generateKeyPairSync("ed25519"),
     reviewer = generateKeyPairSync("ed25519");
@@ -115,7 +135,22 @@ test("only freshly screened, independently reviewed residual evidence can close 
       ),
     },
   };
-  assert.equal(fixtureAdmissions(packet.report, submitted, options).roles[0]?.registered.eligible, false);
+  assert.equal(fixtureAdmissions(packet.report, submitted, options).roles[0]?.registered.eligible, true);
+  const { reviewer: _reviewer, ...rest } = fields;
+  const self = { ...rest, kind: "self-signed" as const };
+  const selfStatement = {
+    ...self,
+    signature: sign(null, Buffer.from(statementPayload(self)), signer.privateKey).toString("base64"),
+  };
+  const selfDecision = fixtureAdmissions(packet.report, submitted, { ...options, statements: [selfStatement] });
+  const mismatched = assessAdmissions(packet.report, submitted, { ...options, statements: [selfStatement] });
+  assert.ok(mismatched.roles[0]?.registered.blockers.some(({ reason }) => reason.includes("screened statement set")));
+  assert.equal(selfDecision.roles[0]?.registered.eligible, true);
+  assert.equal(selfDecision.roles[0]?.verified.eligible, false);
+  assert.deepEqual(
+    selfDecision.attestedSlots?.map(({ statementSha256: digest }) => digest),
+    [statementSha256(self)]
+  );
   assert.equal(
     fixtureAdmissions(packet.report, submitted, { ...options, allowReviewedResidualForRegistered: true }).roles[0]
       ?.registered.eligible,
@@ -124,7 +159,7 @@ test("only freshly screened, independently reviewed residual evidence can close 
   assert.equal(
     fixtureAdmissions(packet.report, submitted, { ...options, allowReviewedResidualForRegistered: false }).roles[0]
       ?.registered.eligible,
-    false
+    true
   );
   const revoked = {
     ...options,
@@ -281,7 +316,7 @@ test("Verified-only prerequisites leave a passing Registered result alone", () =
   const { plan, report } = reported(false, true);
   const yes = fixtureAdmissions(report, intake, { plan });
   assert.equal(admissionExitCode(yes, "registered"), 0);
-  assert.equal(admissionExitCode(yes, "verified"), 0);
+  assert.equal(admissionExitCode(yes, "verified"), 2);
   for (const [change, item] of [
     [{ corporateIdentityAttached: false }, "9"],
     [{ accessorLegalAttestationAttached: false }, "10"],
@@ -374,10 +409,12 @@ test("a report with the same subject and suite must match the reproducer's diges
   const bound = {
     ...intake,
     reproducedReportSha256: createHash("sha256").update(JSON.stringify(report)).digest("hex"),
+    programmePlanSha256: admissionPlanSha256(plan),
   };
-  assert.equal(assessAdmissions(report, bound, { plan }).roles[0]?.registered.eligible, true);
+  const programmeIntake = proofFor(bound);
+  assert.equal(assessAdmissions(report, bound, { plan, programmeIntake }).roles[0]?.registered.eligible, true);
   const variant = { ...report, subject: { ...report.subject, limits: ["separately supplied synthetic report"] } };
-  assert.equal(assessAdmissions(variant, bound, { plan }).roles[0]?.registered.eligible, false);
+  assert.equal(assessAdmissions(variant, bound, { plan, programmeIntake }).roles[0]?.registered.eligible, false);
 });
 
 test("malformed auxiliary or intake structures return coded blockers, not a process error", () => {
@@ -433,5 +470,29 @@ test("malformed auxiliary or intake structures return coded blockers, not a proc
     }
   } finally {
     rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("unsigned intake, altered signed facts and forged aggregate values cannot admit", () => {
+  const { plan, report } = reported(false, true);
+  const facts = {
+    ...intake,
+    reproducedReportSha256: createHash("sha256").update(JSON.stringify(report)).digest("hex"),
+    programmePlanSha256: admissionPlanSha256(plan),
+  };
+  assert.equal(assessAdmissions(report, facts, { plan }).roles[0]?.registered.eligible, false);
+  const programmeIntake = proofFor(facts);
+  assert.equal(
+    assessAdmissions(report, { ...facts, corporateIdentityAttached: false }, { plan, programmeIntake }).roles[0]
+      ?.registered.eligible,
+    false
+  );
+  for (const variant of [
+    { ...report, counts: { ...report.counts, pass: report.counts.pass + 1 } },
+    { ...report, exitCode: 2 as const },
+  ]) {
+    const decision = fixtureAdmissions(variant, intake, { plan });
+    assert.equal(decision.roles[0]?.registered.eligible, false);
+    assert.ok(decision.roles[0]?.registered.blockers.some(({ reason }) => reason.includes("trusted plan")));
   }
 });
