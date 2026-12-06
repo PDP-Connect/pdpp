@@ -365,6 +365,8 @@ export interface StagedApproval {
    */
   readonly approveWithTokenResponse?: (revision?: string) => Promise<{
     readonly grant: IssuedGrant | null;
+    /** A decoded refusal from the approval endpoint itself, not a later token exchange. */
+    readonly approvalRefusal?: { readonly status: number; readonly code: string };
     readonly tokenResponseBody?: unknown;
   }>;
   /** Opaque handle for the pending request (a session id, request_uri, ...). */

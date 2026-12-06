@@ -192,6 +192,7 @@ interface OAuthStaged {
 
 interface ApprovalRefusal {
   readonly errorCode?: string;
+  readonly phase?: "approval";
   readonly status: number;
 }
 
@@ -601,7 +602,7 @@ export class ReferenceAsAdapter implements TargetAdapter {
     if (response.status !== 302 || !code) {
       const errorCode = errorCodeOf(parseJson(await response.text()));
       if (response.status >= 400 && response.status < 500 && errorCode !== undefined) {
-        return { status: response.status, errorCode };
+        return { status: response.status, errorCode, phase: "approval" };
       }
       throw new PreconditionFailed(`consent approval answered ${response.status} without an authorization code`);
     }
@@ -670,7 +671,13 @@ export class ReferenceAsAdapter implements TargetAdapter {
       approvalConsumed = true;
       const outcome = await this.approveAndRedeem(started, revision);
       if ("status" in outcome) {
-        return { grant: null };
+        return {
+          grant: null,
+          ...(outcome.phase === "approval" &&
+            outcome.errorCode && {
+              approvalRefusal: { status: outcome.status, code: outcome.errorCode },
+            }),
+        };
       }
       if (outcome.grant) {
         lastCode = outcome.code;

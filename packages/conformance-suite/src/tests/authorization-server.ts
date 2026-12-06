@@ -447,22 +447,33 @@ export const AUTHORIZATION_SERVER_CASES: readonly ConformanceCase[] = [
         );
       }
 
-      const forged = await staged.approve("pdpp-conformance-never-issued-revision");
-      if (forged) {
+      const neverIssued = "pdpp-conformance-never-issued-revision";
+      const attempted = staged.approveWithTokenResponse
+        ? await staged.approveWithTokenResponse(neverIssued)
+        : { grant: await staged.approve(neverIssued) };
+      if (attempted.grant) {
         return fail(
-          `An approval carrying a revision the server never issued was accepted and produced grant ${forged.grantId}. Section 9 AS item 15 requires the final decision to be bound to an immutable review revision; a server that does not check it cannot detect a stale approval either, so a user can approve something other than what they reviewed.`
+          "An approval carrying a revision the server never issued produced a grant, contrary to Core Section 7.2."
         );
       }
 
-      // Positive control: the real revision must still work, or the refusal
-      // above would prove only that approval is broken.
-      const genuine = await arrange("genuine-revision approval (positive control)", () =>
-        staged.approve(staged.reviewRevision)
-      );
+      // Core does not promise the declined attempt can be reused. Make a new review.
+      const genuine = await arrange("genuine-revision approval (positive control)", async () => {
+        const fresh = await adapter.stageApproval?.({ streams: [{ name: stream.name, fields: [...stream.fields] }] });
+        return fresh?.reviewRevision ? await fresh.approve(fresh.reviewRevision) : null;
+      });
       if (!genuine) {
-        return unverified(
-          "The forged revision was refused, but so was the genuine one, so this run cannot show the server distinguishes them."
-        );
+        return unverified("No separately staged approval with the server-issued genuine revision worked.");
+      }
+      const refusal = attempted.approvalRefusal;
+      if (
+        !(
+          refusal &&
+          (refusal.status === 400 || refusal.status === 409) &&
+          ["invalid_request", "stale_review", "invalid_authorization_details"].includes(refusal.code)
+        )
+      ) {
+        return unverified("No decoded revision refusal was observed at the approval endpoint.");
       }
       return pass();
     },
