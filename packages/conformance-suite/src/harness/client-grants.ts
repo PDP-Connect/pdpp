@@ -4,7 +4,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { ServerResponse } from "node:http";
 import { compareConsentTimes, isConsentTimeValue, parseRfc3339Instant } from "../source/consent-time.ts";
-import type { clientCredentials } from "./client-credentials.ts";
+import type { clientCredentials } from "./client-authentication.ts";
 import type { Disposition, FixtureGrant } from "./client-selection.ts";
 import { DATA_ACCESS, LIFECYCLE_RECOVERY } from "./client-selection.ts";
 import type { TokenLifecycleFault } from "./families/tokens.ts";
