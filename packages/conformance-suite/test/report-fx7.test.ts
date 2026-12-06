@@ -27,8 +27,10 @@ test("destination checks resolve broken symlink aliases", (t) => {
   assert.throws(() => checkDestinations([destination], [input]), ReportPathError);
 });
 
-test("destination checks fold path case on case-insensitive platforms", {
-  skip: process.platform !== "win32" && process.platform !== "darwin",
-}, () => {
-  assert.throws(() => checkDestinations(["/tmp/Report.md", "/tmp/report.md"], []), ReportPathError);
+test("destination checks fold path case when configured insensitive on any host", (t) => {
+  const root = mkdtempSync(join(tmpdir(), "pdpp-fx7-case-policy-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const paths = [join(root, "Report.md"), join(root, "report.md")];
+  assert.throws(() => checkDestinations(paths, [], { caseSensitive: false }), ReportPathError);
+  assert.doesNotThrow(() => checkDestinations(paths, [], { caseSensitive: true }));
 });
