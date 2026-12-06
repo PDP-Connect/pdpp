@@ -20,10 +20,17 @@ PIN=c421ab74354f40440320d55b89600fffb7873679
 here=$(cd "$(dirname "$0")/.." && pwd)
 sandbox="$here/../../scripts/test-sandbox/test-sandbox"
 
+invalid() { printf '%s\n' "$1" >&2; exit 64; }
+
 if [[ "${1:-}" == inner ]]; then
-  : "${UU_API_REF:?}" "${UU_OUT:?}" "${UU_TARGET_COMMIT:?}"
-  # UU API's pin runs on Node 24.22.1 (the earlier assessment's runtime); set UU_NODE_BIN to use another.
-  if [[ -n "${UU_NODE_BIN:-}" ]]; then export PATH="$UU_NODE_BIN:$PATH"; fi
+  # Check before touching the output, generating keys, or starting a service.
+  if [[ -z "${UU_PARENT_NETNS:-}" ]] ||
+    ! inner_netns=$(readlink /proc/self/ns/net 2>/dev/null) ||
+    [[ -z "$inner_netns" || "$inner_netns" == "$UU_PARENT_NETNS" ]]; then
+    invalid 'The inner entrypoint requires the isolated network namespace; use the run command.'
+  fi
+  [[ -n "${UU_API_REF:-}" && -n "${UU_OUT:-}" && -n "${UU_TARGET_COMMIT:-}" ]] ||
+    invalid 'Missing sandbox inputs; use the run command.'
   export NEXT_TELEMETRY_DISABLED=1 NODE_ENV=development
   export PGDATABASE=postgres
   export DATABASE_URL_UNPOOLED=$DATABASE_URL
@@ -89,12 +96,25 @@ if [[ ! -x "$sandbox" ]]; then
   printf 'The vendored test-sandbox is missing or not executable; use a complete PDPP checkout.\n' >&2
   exit 64
 fi
+if [[ -n "${UU_NODE_BIN:-}" ]]; then export PATH="$UU_NODE_BIN:$PATH"; fi
+for tool in git curl node python3 readlink; do
+  command -v "$tool" >/dev/null 2>&1 || invalid "Missing prerequisite: $tool."
+done
+node -e 'process.exit(process.versions.node.split(".")[0] === "24" ? 0 : 1)' >/dev/null 2>&1 ||
+  invalid 'Missing prerequisite: Node.js 24.'
+python3 -c 'import sys; sys.exit(sys.version_info.major != 3)' >/dev/null 2>&1 ||
+  invalid 'Missing prerequisite: Python 3.'
+UU_PARENT_NETNS=$(readlink /proc/self/ns/net 2>/dev/null) ||
+  invalid 'Missing prerequisite: readable Linux network namespace.'
+[[ -n "$UU_PARENT_NETNS" ]] || invalid 'Missing prerequisite: readable Linux network namespace.'
+export UU_PARENT_NETNS
 UU_API_REF=$(cd "$UU_API_REF" && pwd)
 if ! target_commit=$(git -C "$UU_API_REF" rev-parse --verify HEAD 2>/dev/null); then
   printf 'The UU API checkout must have a Git commit.\n' >&2
   exit 64
 fi
-if [[ -n "$(git -C "$UU_API_REF" status --porcelain)" ]]; then
+target_status=$(git -C "$UU_API_REF" status --porcelain 2>/dev/null) || invalid 'Could not check the UU API checkout status.'
+if [[ -n "$target_status" ]]; then
   printf 'Expected a clean UU API checkout.\n' >&2
   exit 64
 fi
@@ -105,16 +125,26 @@ elif [[ "$allow_unpinned" != true ]]; then
   printf 'Expected reference %s. Use --allow-unpinned to assess a different clean commit.\n' "$PIN" >&2
   exit 64
 fi
-mkdir -p "$out"
-export UU_API_REF UU_OUT=$(cd "$out" && pwd)
+if ! mkdir -p -- "$out" 2>/dev/null || [[ ! -d "$out" || ! -w "$out" ]]; then
+  invalid 'Output path must be a writable directory.'
+fi
+UU_OUT=$(cd "$out" && pwd) || invalid 'Output path must be a writable directory.'
+export UU_API_REF UU_OUT
 export UU_TARGET_COMMIT=$target_commit
 if [[ -n "$(ls -A "$UU_OUT")" ]]; then printf 'Output directory must be empty.\n' >&2; exit 64; fi
 cd "$here"
-suite_commit=$(git rev-parse --verify HEAD)
-if [[ -n "$(git status --porcelain)" ]]; then
+suite_commit=$(git rev-parse --verify HEAD 2>/dev/null) || invalid 'The PDPP suite checkout must have a Git commit.'
+suite_status=$(git status --porcelain 2>/dev/null) || invalid 'Could not check the PDPP suite checkout status.'
+if [[ -n "$suite_status" ]]; then
   printf 'Expected a clean PDPP suite checkout for reproducible provenance.\n' >&2
   exit 64
 fi
+[[ -x "$UU_API_REF/node_modules/.bin/next" ]] ||
+  invalid 'Missing prerequisite: installed UU API dependencies (next).'
+(cd "$UU_API_REF" && node -e 'require.resolve("pg");require.resolve("drizzle-orm/node-postgres/migrator")') >/dev/null 2>&1 ||
+  invalid 'Missing prerequisite: installed UU API dependencies (pg and drizzle-orm).'
+node -e 'require.resolve("tsx");require.resolve("pg")' >/dev/null 2>&1 ||
+  invalid 'Missing prerequisite: installed PDPP suite dependencies (tsx and pg).'
 printf '{"schema_version":1,"target":"vana-com/uu-api","target_role":"client","target_commit":"%s","reference_commit":"%s","reference_pin":%s,"suite_commit":"%s","target_dirty":false,"suite_dirty":false,"command":"uu-api-target.sh run"}\n' \
   "$target_commit" "$PIN" "$is_reference" "$suite_commit" > "$UU_OUT/uu-api.provenance.json"
 rc=0

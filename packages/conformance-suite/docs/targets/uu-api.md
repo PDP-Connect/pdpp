@@ -83,8 +83,7 @@ Account, Personal Server, Hydra, billing and paid reads (x402). Production and r
 ## Run from a fresh clone
 
 Install the locked dependencies in this PDPP checkout and a second, **clean**
-`vana-com/uu-api` checkout. On PATH provide Git, curl, the supported Node
-runtime, Python 3, and a host that can run the vendored sandbox with user
+`vana-com/uu-api` checkout. On PATH provide Git, curl, Node.js 24, Python 3, readlink, and a host that can run the vendored sandbox with user
 namespaces, its required cgroup controls, and PostgreSQL 18 server tools.
 The run does not use a host `psql` or `pnpm`; install dependencies using each
 checkout's declared package manager before starting the network-blocked run. Set `UU_NODE_BIN` to a Node **bin directory** only if
@@ -103,7 +102,9 @@ not the reference when the product commit differs.
 
 A complete pass exits 0, an observed required failure exits 1, and incomplete
 evidence exits 2. Invalid setup exits 64; inability to produce an assessment
-is an infrastructure failure (70), not a conformance verdict. None of the
+is an infrastructure failure (70), not a conformance verdict. The internal
+entrypoint refuses to start unless the sandbox has changed the network
+namespace from the outer process. Use only the public run command. None of the
 codes constitutes acceptance or permission to publish.
 
 For handoff, review and share `uu-api.report.json`, `uu-api.report.md` and
