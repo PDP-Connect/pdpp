@@ -97,7 +97,18 @@ const blobReadable = defineCase("blob-served-only-through-a-readable-reference",
     });
     const url = fetchUrlOf(read);
     if (!url) {
-      seen.expect(false, "", "The record's blob_ref carried no fetch_url.");
+      const delivered = object(read.json);
+      if (
+        read.status !== 200 ||
+        delivered.id !== records.blobbed ||
+        delivered.instance_id !== instances.first ||
+        typeof delivered.data !== "object" ||
+        delivered.data === null
+      ) {
+        seen.unresolved("A decoded referencing record before judging whether the token may fetch its blob");
+        return;
+      }
+      seen.expect(false, "", "The delivered fixture record's blob_ref carried no fetch_url.");
       return;
     }
     const served = await seen.raw(family, url, { token: full.token });

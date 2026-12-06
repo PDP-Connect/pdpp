@@ -366,7 +366,7 @@ const binding = defineCase("tokens-bind-to-their-query-context", ["RS-21a"], asy
   return seen.outcome();
 });
 
-const sessionShape = defineCase("session-order-expansion-and-opaque-tokens", ["RS-21b", "RS-21a"], async (family) => {
+const sessionShape = defineCase("session-order-expansion-and-opaque-tokens", ["RS-21b"], async (family) => {
   const { instances, records, streams: names, titles } = family.fixture.cast;
   const seen = new Observation("A changes_since session");
   const { token } = await grantOf(family, [{ ...primaryGrant(family), fields: ["id", "title", "created_at"] }]);

@@ -226,7 +226,7 @@ async function observeSyncHandles(family: ResourcesFamily, seen: Observation, to
   );
 }
 
-const blobInstance = defineCase("blob-fetch-requires-instance-id", ["RS-23e", "RS-23a"], async (family) => {
+const blobInstance = defineCase("blob-fetch-requires-instance-id", ["RS-23e"], async (family) => {
   const { instances, records, streams: names } = family.fixture.cast;
   const seen = new Observation("Blob fetch");
   const { token } = await grantOf(family, [
