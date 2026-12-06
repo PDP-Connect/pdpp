@@ -31,18 +31,7 @@ import { API } from "typescript/unstable/sync";
 import { Observation } from "../src/tests/resource-family-kit.ts";
 
 const root = resolve(import.meta.dirname, "..");
-// Existing direct status assertions. One owner DELETE legitimately has no response body;
-// remaining flags need case-specific decoders. This list is not an exhaustive semantic audit.
-const existing = new Set<string>([
-  "src/tests/resource-family-access.ts:client-request-predicates-rejected:status-only-response:1",
-  "src/tests/resource-family-access.ts:metadata-names-issuer-and-query-base:status-only-response:1",
-  "src/tests/resource-family-access.ts:query-endpoints-and-owner-delete:status-only-response:2",
-  "src/tests/resource-family-access.ts:unknown-parameters-and-shapes-rejected:status-only-response:1",
-  "src/tests/resource-family-reads.ts:absent-or-invalid-time-excluded-everywhere:status-only-response:1",
-  "src/tests/resource-family-reads.ts:instance-handles-on-records-and-reads:status-only-response:1",
-  "src/tests/resource-family-sync.ts:session-order-expansion-and-opaque-tokens:status-only-response:1",
-  "src/tests/resource-family-sync.ts:session-returns-only-changes-in-the-projection:status-only-response:1",
-]);
+const existing = new Set<string>();
 
 // Pinned findings, not exceptions to the protocol. Keeping this distinct from the existing
 // direct-status inventory lets independently landed case fixes remove hits without losing the gate.

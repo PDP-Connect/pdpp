@@ -8,7 +8,17 @@ import type { PdppResponse } from "../harness/http.ts";
 import type { FamilyCase } from "../harness/runner.ts";
 import type { AssertionOutcome } from "../report/result.ts";
 import { timeMarkers, tokenDisclosure } from "./record-continuation.ts";
-import { dataOf, defineCase, errorOf, grantOf, idsOf, input, Observation, object } from "./resource-family-kit.ts";
+import {
+  dataOf,
+  defineCase,
+  errorOf,
+  grantOf,
+  idsOf,
+  input,
+  Observation,
+  object,
+  resourceDecision,
+} from "./resource-family-kit.ts";
 
 const primaryGrant = (family: ResourcesFamily) =>
   ({
@@ -74,13 +84,18 @@ const delta = defineCase("session-returns-only-changes-in-the-projection", ["RS-
     query: { changes_since: resume, limit: "100" },
   });
   const ids = idsOf(second);
-  seen.expectResponse(
-    second,
-    second.status === 200,
-    "The resumed session returned 200.",
-    `The resumed session returned ${second.status}.`,
-    "A protocol decision for the second resource-server reply"
-  );
+  const decodedSession =
+    second.status === 200 &&
+    Array.isArray(object(second.json).data) &&
+    typeof object(second.json).has_more === "boolean";
+  if (!decodedSession) {
+    seen.expectDecision(
+      resourceDecision(second, () => false, "decoded resumed session"),
+      "Resumed session.",
+      "The resumed session returned a decoded refusal."
+    );
+    return seen.outcome();
+  }
   seen.expect(
     ids.includes(`${instances.first}/${records.shared}`),
     "A record whose projection changed was returned.",
@@ -354,12 +369,15 @@ const sessionShape = defineCase("session-order-expansion-and-opaque-tokens", ["R
     token,
     query: { changes_since: "beginning", "expand[]": "folder" },
   });
-  seen.expectResponse(
-    expanded,
-    expanded.status === 400,
+  seen.expectDecision(
+    resourceDecision(
+      expanded,
+      () => expanded.status === 400 && errorOf(expanded).code === "invalid_request",
+      "decoded expansion refusal or returned session",
+      expanded.status === 200 && Array.isArray(object(expanded.json).data)
+    ),
     "expand[] on changes_since was refused.",
-    `expand[] on changes_since returned ${expanded.status}.`,
-    "A protocol decision for the expanded resource-server reply"
+    `expand[] on changes_since returned ${expanded.status}.`
   );
   const resume = next(session);
   const plain = await seen.get(family, `/streams/${names.primary}/records`, { token, query: { limit: "2" } });
