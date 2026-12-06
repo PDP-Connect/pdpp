@@ -7,7 +7,7 @@ import { PdppConceptDoc, PdppConceptPage } from "@/components/layout/concept-pag
 import { PdppAppDirectory } from "@/components/site/app-directory.tsx";
 import { Text } from "@/components/typography/text.tsx";
 import { buildDirectory } from "@/lib/app-directory.ts";
-import { readConnectorSnapshot, readRegisterEntries } from "@/lib/app-directory-sources.ts";
+import { readConnectorEvidence, readConnectorSnapshot, readRegisterEntries } from "@/lib/app-directory-sources.ts";
 import { readPublicSupporters } from "@/lib/public-supporters.ts";
 import { repoBlobUrl } from "@/lib/site-facts.ts";
 
@@ -28,12 +28,14 @@ const DATA_CONNECTORS_URL = "https://github.com/PDP-Connect/data-connectors";
 // collected and nothing is sent anywhere. The search runs in the visitor's
 // browser over rows built here, so the page is static between regenerations.
 export default async function Page() {
-  const [snapshot, supporters, register] = await Promise.all([
-    readConnectorSnapshot(),
+  const pinnedRevision = process.env.PDPP_UAT_CATALOGUE_REVISION;
+  const [snapshot, supporters, register, evidence] = await Promise.all([
+    readConnectorSnapshot({ pinnedRevision }),
     readPublicSupporters(),
     readRegisterEntries(),
+    readConnectorEvidence(),
   ]);
-  const directory = buildDirectory({ register, snapshot, supporters });
+  const directory = buildDirectory({ evidence, register, snapshot, supporters });
 
   return (
     <PdppConceptPage>
@@ -43,8 +45,9 @@ export default async function Page() {
             Is your app on PDPP?
           </Text>
           <Text as="p" className="max-w-[68ch]" size="lede" wrap="pretty">
-            Search for an app to see what you can do with its data through PDPP today, and whether the company has
-            signed or registered.
+            {pinnedRevision
+              ? "Search the assessed connector releases and open the available test evidence."
+              : "Search for an app to see what you can do with its data through PDPP today, and whether the company has signed or registered."}
           </Text>
           <Text as="p" className="max-w-[68ch]" color="muted" size="small" wrap="pretty">
             Each connector is open source and brings your data from that app into PDPP. A company has not signed the
@@ -57,7 +60,8 @@ export default async function Page() {
         </div>
 
         <Text as="p" className="mt-12 max-w-[68ch]" color="subtle" size="small" wrap="pretty">
-          Connector catalogue updated {directory.catalogueUpdated}. Company status comes from the public{" "}
+          {pinnedRevision ? "UAT connector catalogue captured" : "Connector catalogue updated"}{" "}
+          {directory.catalogueUpdated}. Company status comes from the public{" "}
           <Link className="hover:text-primary" href="/principles#supporters">
             Supporters
           </Link>{" "}

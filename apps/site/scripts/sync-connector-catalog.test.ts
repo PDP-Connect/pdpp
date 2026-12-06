@@ -87,6 +87,33 @@ test("buildSnapshot keeps only what the page needs, sorted by display name", () 
   });
 });
 
+test("only retains a collection profile for the exact published connector release", () => {
+  const digest = `sha256:${"a".repeat(64)}`;
+  const catalog = {
+    ...CATALOG,
+    connectors: [
+      { ...CATALOG.connectors[0], latest: { digest, version: "1.0.0" } },
+      { ...CATALOG.connectors[1], latest: { digest, version: "2.0.0" } },
+    ],
+  };
+  const { connectors } = buildSnapshot({
+    catalog,
+    layerDigest: "sha256:layer",
+    manifestDigest: "sha256:manifest",
+    manifests: {
+      strava: { version: "1.0.0", protocol_version: "0.1.0" },
+      spotify: { version: "1.0.0", protocol_version: "0.1.0" },
+    },
+  });
+  const [spotify, strava] = connectors;
+  assert.deepEqual(strava?.release, {
+    version: "1.0.0",
+    digest,
+    collection_profile_version: "0.1.0",
+  });
+  assert.equal(spotify?.release, undefined);
+});
+
 test("buildSnapshot treats a manifest that was never fetched as no labels", () => {
   const snapshot = buildSnapshot({
     catalog: CATALOG,
