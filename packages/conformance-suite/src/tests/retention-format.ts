@@ -1,9 +1,9 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { isNonDecision } from "../harness/http.ts";
 import type { ConformanceCase } from "../harness/runner.ts";
 import { fail, pass } from "../harness/runner.ts";
-import { hasDecision } from "./declaration-admission.ts";
 import { heldDataCase, holds, record, T0, unverified } from "./held-data.ts";
 import { reachedReview } from "./selection-validation.ts";
 
@@ -36,7 +36,12 @@ const rejectsInvalidRetention: ConformanceCase = {
         continue;
       }
       // A 5xx or redirect is not the target's validation decision; only an observed decision can fail.
-      if (!hasDecision({ accepted: negative.status >= 200 && negative.status < 300, status: negative.status })) {
+      if (
+        !(
+          reachedReview(negative) ||
+          (negative.status >= 400 && negative.status < 500 && !isNonDecision(negative.status) && negative.errorCode)
+        )
+      ) {
         unresolved ??= `Retention duration ${JSON.stringify(duration)} drew HTTP ${negative.status}, which is not a validation decision.`;
         continue;
       }

@@ -52,18 +52,21 @@ const NO_HOOK =
 /** The dialect clause 5.2-5 fixes. */
 const SCHEMA_DIALECT = "https://json-schema.org/draft/2020-12/schema";
 
-function outcomeEvidence(label: string, outcome: DeclarationOutcome): Evidence {
-  return {
-    request: { method: "POST", url: label, headers: {} },
-    response: {
-      status: outcome.status ?? (outcome.accepted ? 200 : 400),
-      headers: {},
-      body:
-        typeof outcome.body === "string"
-          ? outcome.body
-          : JSON.stringify(outcome.body ?? { accepted: outcome.accepted, retained: outcome.retainedContent }),
+function outcomeEvidence(label: string, outcome: DeclarationOutcome): Evidence[] {
+  if (outcome.status === undefined) {
+    return [];
+  }
+  const decisionLabel = outcome.accepted ? "<decoded admission>" : "<decoded refusal>";
+  return [
+    {
+      request: { method: "POST", url: label, headers: {} },
+      response: {
+        status: outcome.status,
+        headers: {},
+        body: hasDecision(outcome) ? decisionLabel : "<admission decision unobserved>",
+      },
     },
-  };
+  ];
 }
 
 /**
@@ -119,10 +122,8 @@ async function acceptedControl(
   if (!outcome) {
     return { reason: NO_HOOK };
   }
-  if (!outcome.accepted) {
-    return {
-      reason: `The positive control was refused (${outcome.errorCode ?? outcome.status ?? "no code"}), so this target refuses even a well-formed declaration under its own accepted authority and the negatives below cannot distinguish correct validation from blanket refusal.`,
-    };
+  if (!(hasDecision(outcome) && outcome.accepted)) {
+    return { reason: "The positive control did not produce a corroborated acceptance of a well-formed declaration." };
   }
   return { outcome };
 }
@@ -167,8 +168,8 @@ export const DECLARATION_VALIDITY_CASES: readonly ConformanceCase[] = [
         return unverified(NO_HOOK);
       }
       const evidence = [
-        outcomeEvidence(`declaration: cursor_field '${firstField}' (control)`, control.outcome),
-        outcomeEvidence("declaration: cursor_field names an undeclared field", outcome),
+        ...outcomeEvidence(`declaration: cursor_field '${firstField}' (control)`, control.outcome),
+        ...outcomeEvidence("declaration: cursor_field names an undeclared field", outcome),
       ];
       if (!hasDecision(outcome)) {
         return unverified(NOT_A_DECISION);
@@ -224,8 +225,8 @@ export const DECLARATION_VALIDITY_CASES: readonly ConformanceCase[] = [
         return unverified(NO_HOOK);
       }
       const evidence = [
-        outcomeEvidence(`declaration: consent_time_field '${firstField}' (control)`, control.outcome),
-        outcomeEvidence("declaration: consent_time_field names an undeclared field", outcome),
+        ...outcomeEvidence(`declaration: consent_time_field '${firstField}' (control)`, control.outcome),
+        ...outcomeEvidence("declaration: consent_time_field names an undeclared field", outcome),
       ];
       if (!hasDecision(outcome)) {
         return unverified(NOT_A_DECISION);
@@ -244,7 +245,7 @@ export const DECLARATION_VALIDITY_CASES: readonly ConformanceCase[] = [
       if (!ineligible) {
         return unverified("The adapter did not observe a declaration with an ineligible consent_time_field format.");
       }
-      evidence.push(outcomeEvidence("declaration: consent_time_field lacks an eligible format", ineligible));
+      evidence.push(...outcomeEvidence("declaration: consent_time_field lacks an eligible format", ineligible));
       if (!hasDecision(ineligible)) {
         return unverified(NOT_A_DECISION);
       }
@@ -315,8 +316,8 @@ export const DECLARATION_VALIDITY_CASES: readonly ConformanceCase[] = [
         return unverified(NO_HOOK);
       }
       const evidence = [
-        outcomeEvidence("declaration: purely local embedded schema (control)", control.outcome),
-        outcomeEvidence("declaration: embedded schema with a remote $ref", outcome),
+        ...outcomeEvidence("declaration: purely local embedded schema (control)", control.outcome),
+        ...outcomeEvidence("declaration: embedded schema with a remote $ref", outcome),
       ];
       if (!hasDecision(outcome)) {
         return unverified(NOT_A_DECISION);

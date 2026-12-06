@@ -68,16 +68,32 @@ const editName =
     declaration(revision, { display: { ...display, name } });
 const editFieldLabel = (label: unknown): Change => editBooks({ display: { fields: { title: { label } } } });
 
-/** True only for a structured admission decision: 2xx accepted, or 4xx refused. A 5xx or 3xx is not a decision. */
+const DECISION_CODE = /^[a-z][a-z0-9_:-]*$/u;
+
+/** Require attributable admission evidence rather than an adapter's status-derived boolean. */
 export function hasDecision(outcome: DeclarationOutcome | null): outcome is DeclarationOutcome {
   if (outcome === null || typeof outcome.accepted !== "boolean") {
     return false;
   }
   const { status } = outcome;
+  const fixture = outcome.decisionSource === "in-process-fixture";
   if (status === undefined) {
-    return true;
+    return fixture;
   }
-  return outcome.accepted ? status >= 200 && status < 300 : status >= 400 && status < 500;
+  if (outcome.accepted) {
+    return (
+      status >= 200 &&
+      status < 300 &&
+      (fixture || outcome.decisionSource === "decoded-admission" || Boolean(outcome.retainedContent?.length))
+    );
+  }
+  return (
+    status >= 400 &&
+    status < 500 &&
+    status !== 408 &&
+    status !== 429 &&
+    (fixture || (typeof outcome.errorCode === "string" && DECISION_CODE.test(outcome.errorCode)))
+  );
 }
 
 function controlFailure(outcome: DeclarationOutcome | null, description: string): CaseVerdict | null {
