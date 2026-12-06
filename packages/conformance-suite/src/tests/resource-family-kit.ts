@@ -156,7 +156,40 @@ export function decodedRecordReply(reply: Pick<PdppResponse, "status" | "json">,
   );
 }
 
-/** Admit only a structured error or an operation-specific decoded success. */
+// The core HTTP status establishes the class; only a recognized code for that
+// status and a recognized envelope type can supply protocol evidence. The
+// operation comparison can still flag a known but incorrect type.
+const CORE_RESOURCE_REFUSALS = new Map<string, number>([
+  ["invalid_cursor", 400],
+  ["invalid_request", 400],
+  ["invalid_expand", 400],
+  ["unknown_field", 400],
+  ["unsupported_version", 400],
+  ["authentication_error", 401],
+  ["authorization_state.unsupported_legacy_shape", 401],
+  ["field_not_granted", 403],
+  ["insufficient_scope", 403],
+  ["grant_stream_not_allowed", 403],
+  ["grant_time_range_exceeded", 403],
+  ["grant_expired", 401],
+  ["grant_revoked", 401],
+  ["grant_invalid", 403],
+  ["disclosure_unavailable", 403],
+  ["blob_not_found", 404],
+  ["not_found", 404],
+  ["cursor_expired", 410],
+]);
+const CORE_ERROR_TYPES = new Set([
+  "invalid_request_error",
+  "authentication_error",
+  "permission_error",
+  "not_found_error",
+  "gone_error",
+  "rate_limit_error",
+  "api_error",
+]);
+
+/** Admit only a decoded protocol refusal or an operation-specific decoded success. */
 export function resourceDecision(
   reply: Pick<PdppResponse, "status" | "json">,
   matches: () => boolean,
@@ -167,9 +200,14 @@ export function resourceDecision(
     { status: reply.status, body: reply.json },
     {
       accepted: () => (decodedSuccess ? true : undefined),
-      refused: ({ body }) => {
+      refused: ({ body, status }) => {
         const { code, type } = object(object(body).error);
-        return typeof code === "string" && typeof type === "string" && type.trim() ? code : undefined;
+        return typeof code === "string" &&
+          typeof type === "string" &&
+          CORE_RESOURCE_REFUSALS.get(code) === status &&
+          CORE_ERROR_TYPES.has(type)
+          ? code
+          : undefined;
       },
     },
     missingInput
