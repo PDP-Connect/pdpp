@@ -40,8 +40,6 @@ const existing = new Set<string>([
   "src/tests/resource-family-access.ts:unknown-parameters-and-shapes-rejected:status-only-response:1",
   "src/tests/resource-family-reads.ts:absent-or-invalid-time-excluded-everywhere:status-only-response:1",
   "src/tests/resource-family-reads.ts:instance-handles-on-records-and-reads:status-only-response:1",
-  "src/tests/resource-family-sync.ts:session-order-expansion-and-opaque-tokens:status-only-response:1",
-  "src/tests/resource-family-sync.ts:session-returns-only-changes-in-the-projection:status-only-response:1",
 ]);
 
 // Pinned findings, not exceptions to the protocol. Keeping this distinct from the existing
@@ -49,10 +47,6 @@ const existing = new Set<string>([
 const expandedBaseline = new Set([
   // The operator window negative branches on HTTP status without deciding the response body.
   "src/tests/record-operator.ts:checkWindowExitDelta:bare-refusal-verdict:1",
-  // A later blob prerequisite can throw after an earlier read has been judged.
-  "src/tests/resource-family-reads.ts:blob-fetch-requires-instance-id:throw-bypasses-observation:1",
-  // Two subsequent independent grants can throw after preceding cursor evidence was judged.
-  "src/tests/resource-family-sync.ts:tokens-bind-to-their-query-context:throw-bypasses-observation:2",
   // A nonmatching pre-deadline storage response can be interpreted as an expiry failure.
   "src/tests/signed-blob-expiry.ts:checkStorageLifetime:ambiguous-lifetime-failure:1",
 ]);

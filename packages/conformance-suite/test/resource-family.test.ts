@@ -137,7 +137,11 @@ for (const fault of RESOURCE_FAULTS) {
       JSON.stringify(results.filter(({ outcome }) => outcome !== "pass"))
     );
     for (const result of results) {
-      assert.ok(result.outcome === "pass" || result.outcome === "fail", JSON.stringify(result));
+      if (fault === "RS-6" && result.outcome === "not-verified") {
+        assert.ok(result.missingInput.includes("decoded"), JSON.stringify(result));
+      } else {
+        assert.ok(result.outcome === "pass" || result.outcome === "fail", JSON.stringify(result));
+      }
     }
   });
 }
@@ -250,6 +254,78 @@ test("a server that refuses the optional instance_id on a record read is judged 
       const result = await runFamilyCase(byId(id), { families: { resources: single } });
       assert.equal(result.outcome, "pass", `${id}: ${JSON.stringify(result)}`);
     }
+  } finally {
+    await front.close();
+    await peer.close();
+  }
+});
+
+test("continuation without a structured changed-context refusal is not verified", async () => {
+  const peer = await startResourceStandIn();
+  const front = await through(peer, {
+    request: (url) =>
+      url.searchParams.get("order") === "asc" && url.searchParams.has("cursor")
+        ? new Response(null, { status: 400 })
+        : undefined,
+  });
+  try {
+    const outcome = await runFamilyCase(byId("RS-21a"), { families: { resources: front.family } });
+    assert.equal(outcome.outcome, "not-verified", JSON.stringify(outcome));
+  } finally {
+    await front.close();
+    await peer.close();
+  }
+});
+
+test("a missing-instance blob response without a structured error cannot verify refusal", async () => {
+  const peer = await startResourceStandIn();
+  const front = await through(peer, {
+    request: (url) =>
+      url.pathname.includes("/blobs/") && !url.searchParams.has("instance_id")
+        ? new Response(null, { status: 400 })
+        : undefined,
+  });
+  try {
+    const outcome = await runFamilyCase(byId("RS-23e"), { families: { resources: front.family } });
+    assert.equal(outcome.outcome, "not-verified", JSON.stringify(outcome));
+  } finally {
+    await front.close();
+    await peer.close();
+  }
+});
+
+test("an unstructured session expansion 400 cannot establish refusal", async () => {
+  const peer = await startResourceStandIn();
+  const front = await through(peer, {
+    request: (url) =>
+      url.searchParams.has("changes_since") && url.searchParams.has("expand[]")
+        ? new Response(null, { status: 400 })
+        : undefined,
+  });
+  try {
+    const outcome = await runFamilyCase(byId("RS-21b"), { families: { resources: front.family } });
+    assert.equal(outcome.outcome, "not-verified", JSON.stringify(outcome));
+  } finally {
+    await front.close();
+    await peer.close();
+  }
+});
+
+test("a bare resumed sync 200 does not prove a delta or a missing change", async () => {
+  const peer = await startResourceStandIn();
+  const front = await through(peer, {
+    request: (url) => {
+      const since = url.searchParams.get("changes_since");
+      return since && since !== "beginning" ? new Response(null, { status: 200 }) : undefined;
+    },
+  });
+  try {
+    const candidate = RESOURCE_CASES.find(({ caseId }) =>
+      caseId.endsWith("/session-returns-only-changes-in-the-projection")
+    );
+    assert.ok(candidate);
+    const outcome = await runFamilyCase(candidate, { families: { resources: front.family } });
+    assert.equal(outcome.outcome, "not-verified", JSON.stringify(outcome));
   } finally {
     await front.close();
     await peer.close();

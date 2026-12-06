@@ -102,7 +102,7 @@ test("RS-21a does not take an inert 200 for the same-context sync control", asyn
     async (family) => {
       const result = await runFamilyCase(byId("RS-21a"), { families: { resources: family } });
       assert.equal(controls, 1);
-      assert.equal(result.outcome, "fail", JSON.stringify(result));
+      assert.equal(result.outcome, "not-verified", JSON.stringify(result));
     }
   );
 });

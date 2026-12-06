@@ -74,13 +74,15 @@ const delta = defineCase("session-returns-only-changes-in-the-projection", ["RS-
     query: { changes_since: resume, limit: "100" },
   });
   const ids = idsOf(second);
-  seen.expectResponse(
-    second,
-    second.status === 200,
-    "The resumed session returned 200.",
-    `The resumed session returned ${second.status}.`,
-    "A protocol decision for the second resource-server reply"
-  );
+  if (
+    !(
+      second.status === 200 &&
+      Array.isArray(object(second.json).data) &&
+      typeof object(second.json).has_more === "boolean"
+    )
+  ) {
+    return seen.unobservable("A decoded list from the resumed changes_since session.");
+  }
   seen.expect(
     ids.includes(`${instances.first}/${records.shared}`),
     "A record whose projection changed was returned.",
@@ -259,21 +261,35 @@ const ownerTombstones: FamilyCase<"resources"> = {
   verdict: "per-record",
 };
 
+// biome-ignore lint/complexity/noExcessiveCognitiveComplexity: Keep independent cursor and sync decisions in one ordered Observation.
 const binding = defineCase("tokens-bind-to-their-query-context", ["RS-21a"], async (family) => {
   const { streams: names } = family.fixture.cast;
   const seen = new Observation("Reusing continuation tokens");
   const path = `/streams/${names.primary}/records`;
   const selection = { ...primaryGrant(family), fields: ["id", "title", "created_at"] };
   const { token } = await grantOf(family, [selection]);
-  const refused = (response: PdppResponse) => response.status === 400 && errorOf(response).code === "invalid_cursor";
-  /** One request that differs from the token's issuing context in exactly one dimension, and must be refused. */
+  /** Only attributable list/error replies may decide comparisons. */
+  const isList = (response: PdppResponse) =>
+    response.status === 200 &&
+    Array.isArray(object(response.json).data) &&
+    typeof object(response.json).has_more === "boolean";
+  const isError = (response: PdppResponse) =>
+    response.status >= 400 &&
+    response.status < 500 &&
+    ![408, 429].includes(response.status) &&
+    typeof errorOf(response).code === "string" &&
+    typeof errorOf(response).type === "string";
+  const compare = (response: PdppResponse, matches: boolean, label: string) =>
+    seen.expectDecision(
+      isList(response) || isError(response)
+        ? { decision: "decoded", matches }
+        : { decision: "missing", missingInput: `a decoded ${label} reply` },
+      `The ${label} matched its protocol requirement.`,
+      `The decoded ${label} contradicted its protocol requirement.`
+    );
   const mismatch = async (what: string, request: Parameters<typeof seen.get>[2]) => {
     const response = await seen.get(family, path, request);
-    seen.expect(
-      refused(response),
-      `A token reused ${what} was refused as invalid_cursor.`,
-      `A token reused ${what} returned ${answered(response)}, not 400 invalid_cursor.`
-    );
+    compare(response, response.status === 400 && errorOf(response).code === "invalid_cursor", `token reused ${what}`);
   };
   const firstPage = await seen.get(family, path, { token, query: { limit: "2" } });
   const cursor = object(firstPage.json).next_cursor;
@@ -282,16 +298,17 @@ const binding = defineCase("tokens-bind-to-their-query-context", ["RS-21a"], asy
     const same = await seen.get(family, path, { token, query: { limit: "2", cursor } });
     // A continuation is a decoded list that goes on from the first page, not an empty page or a repeat of it.
     const firstIds = new Set(idsOf(firstPage));
-    seen.expectResponse(
-      same,
-      same.status === 200 && dataOf(same).length > 0 && idsOf(same).every((id) => !firstIds.has(id)),
-      "The same page cursor in the same context continued the list.",
-      `The same page cursor in its own context returned ${answered(same)}, so a refusal of a changed context shows nothing.`,
-      "A protocol decision for the same resource-server reply"
-    );
+    const continued = isList(same) && dataOf(same).length > 0 && idsOf(same).every((id) => !firstIds.has(id));
+    compare(same, continued, "same-context page continuation");
+    if (!continued) {
+      return seen.outcome();
+    }
     await mismatch("under another order", { token, query: { limit: "2", cursor, order: "asc" } });
     await mismatch("with other fields", { token, query: { limit: "2", cursor, fields: "id" } });
     await mismatch("as a changes_since token", { token, query: { limit: "2", changes_since: cursor } });
+    if (seen.failed) {
+      return seen.outcome();
+    }
     const other = await grantOf(family, [selection]);
     await mismatch("under another grant", { token: other.token, query: { limit: "2", cursor } });
     // The owner scope is judged only where the owner can read the list at all; that is RS-13's subject.
@@ -304,22 +321,26 @@ const binding = defineCase("tokens-bind-to-their-query-context", ["RS-21a"], asy
       await mismatch("by a client, from the owner's scope", { token, query: { limit: "2", cursor: ownerCursor } });
     }
   } else {
-    seen.expect(false, "", "The first page carried no next_cursor.");
+    if (!isList(firstPage)) {
+      return seen.unobservable("a decoded opening client page");
+    }
+    seen.expect(false, "", "The decoded first page carried no next_cursor.");
   }
   const session = await seen.get(family, path, { token, query: { changes_since: "beginning", limit: "100" } });
   const resume = next(session);
   if (typeof resume === "string") {
     const same = await seen.get(family, path, { token, query: { changes_since: resume, limit: "100" } });
     // A continued session is a decoded list that ends in a checkpoint of its own; a bare 200 shows neither.
-    seen.expectResponse(
-      same,
-      same.status === 200 && Array.isArray(object(same.json).data) && typeof next(same) === "string",
-      "The same changes_since token in the same context continued the session.",
-      `The same changes_since token in its own context returned ${answered(same)}, so a refusal of a changed context shows nothing.`,
-      "A protocol decision for the same resource-server reply"
-    );
+    const continued = isList(same) && typeof next(same) === "string";
+    compare(same, continued, "same-context sync continuation");
+    if (!continued) {
+      return seen.outcome();
+    }
     await mismatch("with other fields", { token, query: { changes_since: resume, fields: "id", limit: "100" } });
     await mismatch("as a page cursor", { token, query: { cursor: resume, limit: "100" } });
+    if (seen.failed) {
+      return seen.outcome();
+    }
     const other = await grantOf(family, [selection]);
     await mismatch("under another grant", { token: other.token, query: { changes_since: resume, limit: "100" } });
   } else {
@@ -354,12 +375,20 @@ const sessionShape = defineCase("session-order-expansion-and-opaque-tokens", ["R
     token,
     query: { changes_since: "beginning", "expand[]": "folder" },
   });
-  seen.expectResponse(
-    expanded,
-    expanded.status === 400,
+  const expansionError = errorOf(expanded);
+  const decodedExpansion =
+    expanded.status >= 400 &&
+    expanded.status < 500 &&
+    ![408, 429].includes(expanded.status) &&
+    typeof expansionError.code === "string" &&
+    typeof expansionError.type === "string";
+  const acceptedExpansion = expanded.status === 200 && Array.isArray(object(expanded.json).data);
+  seen.expectDecision(
+    decodedExpansion || acceptedExpansion
+      ? { decision: "decoded", matches: expanded.status === 400 && expansionError.code === "invalid_request" }
+      : { decision: "missing", missingInput: "a decoded changes_since expansion decision" },
     "expand[] on changes_since was refused.",
-    `expand[] on changes_since returned ${expanded.status}.`,
-    "A protocol decision for the expanded resource-server reply"
+    "The decoded reply did not refuse expand[] on changes_since."
   );
   const resume = next(session);
   const plain = await seen.get(family, `/streams/${names.primary}/records`, { token, query: { limit: "2" } });
