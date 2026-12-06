@@ -13,10 +13,8 @@ import type { AssertionResult, SignedStatement } from "../src/report/result.ts";
 import { buildAssessmentReport } from "../src/report/result.ts";
 import { TOKEN_LIFECYCLE_CASES } from "../src/tests/token-family.ts";
 
-const UNKNOWN_OUTCOME = /Unknown assertion outcome/u;
 const UNEXPECTED_503 = /HTTP 503/u;
 const GRANT_EXPIRY = /grant expiry/u;
-const WRONG_CONDITION = /planned Core condition/u;
 const now = Date.parse("2026-12-01T00:00:00Z");
 const object = (value: unknown): Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
@@ -165,10 +163,14 @@ test("the report rejects a legacy skip and an inapplicability claim about the wr
   const item = plan.find(({ requirement }) => requirement.id === "AS-25");
   assert.ok(item && item.requirement.trigger.kind !== "unconditional");
   const legacy = { caseId: item.caseId, outcome: "skip" };
-  assert.throws(
-    () => buildAssessmentReport({ subject, plan: [item], results: [legacy as unknown as AssertionResult] }),
-    UNKNOWN_OUTCOME
-  );
+  const malformed = buildAssessmentReport({ subject, plan: [item], results: [legacy as unknown as AssertionResult] });
+  assert.equal(malformed.exitCode, 2);
+  assert.deepEqual(malformed.required[0], {
+    ...item,
+    outcome: "not-verified",
+    missingInput: `Recognized assertion outcome for ${item.caseId}`,
+    cause: "suite",
+  });
 
   const wrongCondition: AssertionResult = {
     caseId: item.caseId,
@@ -176,7 +178,14 @@ test("the report rejects a legacy skip and an inapplicability claim about the wr
     condition: { coreLine: 1483, condition: "The AS issues a single_use grant." },
     evidence: [{ source: "Synthetic issuance inventory", observation: "No single-use grants were issued." }],
   };
-  assert.throws(() => buildAssessmentReport({ subject, plan: [item], results: [wrongCondition] }), WRONG_CONDITION);
+  const wrong = buildAssessmentReport({ subject, plan: [item], results: [wrongCondition] });
+  assert.equal(wrong.exitCode, 2);
+  assert.deepEqual(wrong.required[0], {
+    ...item,
+    outcome: "not-verified",
+    missingInput: `Evidence for the planned Core condition of ${item.caseId}`,
+    cause: "suite",
+  });
 });
 
 test("revocation reaches introspection on every authorization server, whoever starts the revocation", () => {
