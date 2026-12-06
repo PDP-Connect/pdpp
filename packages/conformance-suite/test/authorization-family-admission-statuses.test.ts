@@ -286,7 +286,14 @@ for (const status of [401, 503]) {
       applicability: {
         topology: {
           state: "separated" as const,
-          evidence: [{ kind: "verified-metadata" as const, source: "fixture", observation: "AS and RS are separated" }],
+          evidence: [
+            {
+              kind: "verified-metadata" as const,
+              source: "fixture",
+              observedState: "separated" as const,
+              sha256: "4".repeat(64),
+            },
+          ],
         },
       },
       issueGrant: async () => ({ accessToken: "synthetic-access-token" }),
