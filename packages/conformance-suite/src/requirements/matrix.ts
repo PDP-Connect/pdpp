@@ -5914,16 +5914,14 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.16-1",
-    requirementIds: ["CL-25"],
+    requirementIds: [],
     level: "must",
     role: ["client"],
     text: "A client that offers the owner a way to disconnect it, or to end its access, MUST state in that flow what happens to held data.",
     specAnchor: "#client-disconnect",
     applicability: "the condition the clause states holds",
-    observable: "review-only",
-    caseIds: [],
-    gapNote:
-      "The obligation governs what the authorization server shows or retains during owner review, which the black-box adapter cannot observe.",
+    observable: "adapter-observed",
+    caseIds: ["7.16-1/disconnect-states-held-data-consequences"],
   },
   {
     clauseId: "7.16-2",
@@ -5933,8 +5931,8 @@ const SECTION_7: readonly ClauseEntry[] = [
     text: "It MUST let the owner choose `keep` or `delete`, with neither preselected.",
     specAnchor: "#client-disconnect",
     applicability: "the client offers a way to disconnect or end its access",
-    observable: "black-box-http",
-    caseIds: [],
+    observable: "adapter-observed",
+    caseIds: ["7.16-2/disconnect-offers-unselected-choices"],
   },
   {
     clauseId: "7.17-1",

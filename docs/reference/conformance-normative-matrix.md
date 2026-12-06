@@ -41,12 +41,12 @@ Clauses enumerated: **775**.
 | MUST clauses | Count |
 | --- | --- |
 | Total | **706** |
-| With an AS, RS or client case | **630** |
+| With an AS, RS or client case | **632** |
 | With a separate Source declaration check | **12** |
 | With a separate report publisher check | **2** |
 | With a separate profile publisher check | **3** |
 | Without a case · specification-review | **25** |
-| Without a case · deployment-review | **33** |
+| Without a case · deployment-review | **31** |
 | Without a case · mixed-evidence | **1** |
 
 These counts partition the MUST inventory. Of the clauses with deployment cases, **486** have explicit limits on what those cases establish. Source and publisher checks produce separate receipts. Each implementation result also depends on its role, scope, observed behavior and applicable review.
@@ -59,7 +59,7 @@ These are plan counts before a target runs. Each row includes conditional clause
 | --- | ---: | ---: | ---: | ---: |
 | authorization-server | 371 | 93 | 256 | 22 |
 | resource-server | 201 | 22 | 174 | 5 |
-| client | 119 | 29 | 85 | 5 |
+| client | 119 | 31 | 85 | 3 |
 
 | Level | Clauses |
 | --- | --- |
@@ -84,9 +84,9 @@ above the clause total.
 
 | Observable | Clauses |
 | --- | --- |
-| black-box-http | 387 |
-| adapter-observed | 156 |
-| review-only | 85 |
+| black-box-http | 386 |
+| adapter-observed | 158 |
+| review-only | 84 |
 | declaration-static | 23 |
 | client-capture | 122 |
 | artifact-static | 2 |
@@ -408,7 +408,7 @@ For Core `data-access` details, if it offers client-initiated revocation, ends g
 | --- | --- | --- | --- | --- | --- | --- |
 | `7.15-3` | 1569 | SHOULD | client-capture | — | — | — |
 | `7.18-30` | 1654 | MUST | client-capture | `AS-43/D5-deletion-date-only-after-authenticated-receipt`<br>`AS-25/P4-family-delete-without-owner-receipt-date`<br>`AS-39/D5-conveyed-delete-without-receipt-date` | — | — |
-| `7.21-2` | 1692 | MUST | black-box-http | `AS-39/D2-expired-token-and-indistinguishable-grant-errors` | — | — |
+| `7.21-2` | 1692 | MUST | black-box-http | `AS-39/D2-expired-token-and-indistinguishable-grant-errors`<br>`AS-39/advertises-valid-lifecycle-endpoint` | — | — |
 | `10.8-1` | 2777 | MUST | black-box-http | `AS-25/P5-family-refresh-without-disposition`<br>`AS-25/P4-current-family-token-records-owner-delete`<br>`AS-25/P4-superseded-refresh-public-authentication`<br>`AS-25/P4-superseded-refresh-confidential-authentication` | Current and superseded refresh tokens are exercised over one grant. Other access tokens, multi-grant refresh families and scope variants remain unverified. | [revocation-scope](#revocation-scope) |
 | `10.8-2` | 2777 | MUST | black-box-http | `AS-25/P5-family-access-without-disposition`<br>`AS-25/P5-standalone-access-without-disposition` | — | — |
 | `10.8-3` | 2777 | MUST | black-box-http | `AS-25/P5-family-access-without-disposition`<br>`AS-25/P5-standalone-access-without-disposition` | — | — |
@@ -651,7 +651,7 @@ Provides the grant lifecycle operation and advertises `pdpp_grant_lifecycle_endp
 | --- | --- | --- | --- | --- | --- | --- |
 | `7.18-30` | 1654 | MUST | client-capture | `AS-43/D5-deletion-date-only-after-authenticated-receipt`<br>`AS-25/P4-family-delete-without-owner-receipt-date`<br>`AS-39/D5-conveyed-delete-without-receipt-date` | — | — |
 | `7.21-1` | 1688 | MUST | black-box-http | `AS-39/D2-expired-token-and-indistinguishable-grant-errors` | One public-client query and write refusal are exercised. Other authentication modes and operation shapes remain unverified. | [lifecycle-discovery-and-shape](#lifecycle-discovery-and-shape) |
-| `7.21-2` | 1692 | MUST | black-box-http | `AS-39/D2-expired-token-and-indistinguishable-grant-errors` | — | — |
+| `7.21-2` | 1692 | MUST | black-box-http | `AS-39/D2-expired-token-and-indistinguishable-grant-errors`<br>`AS-39/advertises-valid-lifecycle-endpoint` | — | — |
 | `7.21-3` | 1698 | MUST | client-capture | `CL-21/observed-client-names-grants-as-lifecycle-requires` | The client's own capture of public-client lifecycle requests is checked for one grant_id. A client that sent none stays unverified. Only records the operator already holds are read; the suite sends no request, so a condition absent from them stays unverified. | [lifecycle-discovery-and-shape](#lifecycle-discovery-and-shape) |
 | `7.21-4` | 1709 | MUST | black-box-http | `CL-21/observed-client-names-grants-as-lifecycle-requires` | Corrected to the client role: the clause states what a write names, and the AS's refusal of a malformed request is 7.21-5. Only writes the client captured are judged. Only records the operator already holds are read; the suite sends no request, so a condition absent from them stays unverified. | [lifecycle-discovery-and-shape](#lifecycle-discovery-and-shape) |
 | `7.21-5` | 1709 | MUST | black-box-http | `AS-39/D2d-observed-malformed-requests-are-rejected-with-invalid-request` | Refusals recorded for a malformed request, a missing grant_id, instruction_id, reported_at or retained_until, an unknown report, disposition or token_type_hint value, and a request carrying both report and pdpp_disposition must each be HTTP 400 invalid_request. A missing token is not judged. The 7.21-25 date checks stay with their own case. Only records the operator already holds are read; the suite sends no request, so a condition absent from them stays unverified. | [lifecycle-discovery-and-shape](#lifecycle-discovery-and-shape) |
@@ -1736,9 +1736,7 @@ Imposes the held-data duties on every party acting for it, and relays erasure in
 
 If it offers its own disconnect, states what happens to held data and offers `keep` and `delete` with neither preselected. Treats `delete` as an erasure instruction effective at once.
 
-| Clause | Spec line | Level | Observable | Cases | Gap | Evidence procedure |
-| --- | --- | --- | --- | --- | --- | --- |
-| `7.16-1` | 1582 | MUST | review-only | — | The obligation governs what the authorization server shows or retains during owner review, which the black-box adapter cannot observe. | [client-disconnect](#client-disconnect) |
+No clause in sections 4-8 or 10 maps to this item.
 
 ### CL-26 (client, MUST)
 
@@ -2019,7 +2017,8 @@ reports.
 | `7.14-4` | 1558 | MUST | client-capture | `CL-23/C5a-uncertain-deadline-is-treated-as-already-due` | — | — |
 | `7.14-5` | 1558 | MUST | adapter-observed | `CL-23/C5a-overdue-disposal-precedes-use-on-resume` | — | — |
 | `7.14-6` | 1558 | MUST | adapter-observed | `CL-23/C5a-uncertain-deadline-is-treated-as-already-due` | — | — |
-| `7.16-2` | 1582 | MUST | black-box-http | — | Pending evidence procedure: client-disconnect. | [client-disconnect](#client-disconnect) |
+| `7.16-1` | 1582 | MUST | adapter-observed | `7.16-1/disconnect-states-held-data-consequences` | — | — |
+| `7.16-2` | 1582 | MUST | adapter-observed | `7.16-2/disconnect-offers-unselected-choices` | — | — |
 | `8.0-1` | 1951 | MUST | black-box-http | `RS-1/list-streams-envelope`<br>`8.5-5/advertised-default-resolves-at-query-base`<br>`RS-1/single-record-read`<br>`RS-23/blob-fetch-url-selects-and-requires-instance` | Exercises discovery and granted stream, record and attachment reads. Each remaining Section 8 operation and each independent client/server pair needs its own observations. | [core-rs-operations](#core-rs-operations) |
 | `8.3-2` | 1997 | MUST | black-box-http | `7.4-6/separated-client-records-omit-internal-subject` | Checks a list response with a distinct synthetic internal subject. Other disclosure surfaces are unobserved. | [pairwise-identity](#pairwise-identity) |
 | `8.3-3` | 2002 | MUST | black-box-http | `AS-9/separated-core-client-context-carries-approved-bindings`<br>`RS-24/separated-instance-binding-faults-fail-closed` | Checks ordinary Core instance mappings and a malformed response in one separated list read. Other operations and token contexts are unobserved. | [instance-introspection-bindings](#instance-introspection-bindings) |
@@ -3715,21 +3714,6 @@ own evidence record and leaves the automated result unchanged.
 - [`7.15-13` (line 1578)](../../packages/conformance-suite/spec/spec-core.md#ending-paths) — authorization-server
 - [`7.15-14` (line 1578)](../../packages/conformance-suite/spec/spec-core.md#ending-paths) — authorization-server (the condition the clause states holds)
 - [`7.15-18` (line 1578)](../../packages/conformance-suite/spec/spec-core.md#ending-paths) — authorization-server
-
-### client-disconnect
-
-**Method.** deployment-review. **Profile scope.** Core 0.1.
-
-**Setup.** Open the target client's own disconnect flow while it holds data under a valid grant. Record the initial choices and submit keep and delete in separate fresh grants.
-
-**Controls.** Open the flow without making a choice, and use an unaffected grant to detect unintended scope changes.
-
-**Observe.** Capture held-data wording, selected/default controls, local instruction record, outbound request and held-data state.
-
-**Applicability evidence.** Identify whether the client offers disconnect and distinguish this surface from the AS's owner action.
-
-- [`7.16-1` (line 1582)](../../packages/conformance-suite/spec/spec-core.md#client-disconnect) — client (the condition the clause states holds)
-- [`7.16-2` (line 1582)](../../packages/conformance-suite/spec/spec-core.md#client-disconnect) — client (the client offers a way to disconnect or end its access)
 
 ### assessment-current-state
 

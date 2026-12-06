@@ -193,9 +193,20 @@ export type {
  * HTTP outcome and grant provenance needed by cases; they do not expose
  * client internals.
  */
+export interface ClientDisconnectCapture {
+  /** UI controls observed before the owner interacted, not settings returned by configuration. */
+  readonly choices: readonly { readonly choice: "keep" | "delete"; readonly selected: boolean }[];
+  /** Consequences independently decoded from what the flow actually displayed before any choice. */
+  readonly heldDataConsequences?: { readonly keep?: "retained"; readonly delete?: "deleted" } | null;
+  /** Outcome of trying each branch in a separate fresh, equivalent flow; absent is unobserved. */
+  readonly submittedChoices?: { readonly keep?: boolean; readonly delete?: boolean };
+}
+
 export interface ClientUnderTest {
   /** Attempt the supplied selection through the application's normal authorization path, including local refusals. */
   authorize: (selection: ClientSelection) => Promise<ClientActionResult>;
+  /** Drive and independently capture the owner-facing flow for a disposable fixture; null means no decision. */
+  readonly captureDisconnectFlow?: () => Promise<ClientDisconnectCapture | null>;
   /**
    * Whether the client has local policy that depends on source provenance.
    * Core Section 9 client item 8 binds only such a client ("a client with no
