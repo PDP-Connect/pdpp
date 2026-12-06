@@ -4,7 +4,7 @@
 #
 # Assess UU API (vana-com/uu-api) in the PDPP client role, once, in one sandbox.
 #
-# One command: verify the pinned checkout, then inside `test-sandbox --net none --pg 18`: migrate a
+# One command: verify the pinned checkout, then inside `TEST_SANDBOX_DISABLE=0 TEST_SANDBOX_PG_UNSAFE_HOST=0 TEST_SANDBOX_REQUIRE=1 "$sandbox" --net none --pg 18`: migrate a
 # disposable Postgres, boot UU API (`next dev`, fake auth, no hosted secrets), run the client
 # cases against the suite's own peer through the CLI, write the report, stop the server. Nothing outlives the run: the
 # server's PID lives in a shell variable and the EXIT trap kills exactly that child.
@@ -18,6 +18,7 @@ umask 077
 
 PIN=c421ab74354f40440320d55b89600fffb7873679
 here=$(cd "$(dirname "$0")/.." && pwd)
+sandbox="$here/../../scripts/test-sandbox/test-sandbox"
 
 if [[ "${1:-}" == inner ]]; then
   : "${UU_API_REF:?}" "${UU_OUT:?}" "${UU_TARGET_COMMIT:?}"
@@ -70,14 +71,22 @@ out=
 allow_unpinned=false
 while (( $# )); do
   case "$1" in
-    --uu-checkout) UU_API_REF=${2:?}; shift 2 ;;
+    --uu-checkout|--out)
+      if [[ $# -lt 2 || -z "$2" || "$2" == --* ]]; then
+        printf 'Option %s requires a directory.\n' "$1" >&2; exit 64
+      fi
+      if [[ "$1" == --uu-checkout ]]; then UU_API_REF=$2; else out=$2; fi
+      shift 2 ;;
     --allow-unpinned) allow_unpinned=true; shift ;;
-    --out) out=${2:?}; shift 2 ;;
     *) printf 'Unsupported option: %s\n' "$1" >&2; exit 64 ;;
   esac
 done
 if [[ -z "${UU_API_REF:-}" || -z "$out" || ! -d "$UU_API_REF" ]]; then
   printf 'Pass --uu-checkout pointing to an existing Git checkout and --out DIR.\n' >&2
+  exit 64
+fi
+if [[ ! -x "$sandbox" ]]; then
+  printf 'The vendored test-sandbox is missing or not executable; use a complete PDPP checkout.\n' >&2
   exit 64
 fi
 UU_API_REF=$(cd "$UU_API_REF" && pwd)
@@ -109,7 +118,7 @@ fi
 printf '{"schema_version":1,"target":"vana-com/uu-api","target_role":"client","target_commit":"%s","reference_commit":"%s","reference_pin":%s,"suite_commit":"%s","target_dirty":false,"suite_dirty":false,"command":"uu-api-target.sh run"}\n' \
   "$target_commit" "$PIN" "$is_reference" "$suite_commit" > "$UU_OUT/uu-api.provenance.json"
 rc=0
-test-sandbox --net none --pg 18 --mem 16G --timeout 1500 --receipt "$UU_OUT/sandbox-receipt.json" -- bash "$0" inner || rc=$?
+TEST_SANDBOX_DISABLE=0 TEST_SANDBOX_PG_UNSAFE_HOST=0 TEST_SANDBOX_REQUIRE=1 "$sandbox" --net none --pg 18 --mem 16G --timeout 1500 --receipt "$UU_OUT/sandbox-receipt.json" -- bash "$0" inner || rc=$?
 [[ "$rc" != 64 ]] || exit 64
 [[ -s "$UU_OUT/uu-api.report.json" ]] || exit 70
 case "$rc" in 0|1|2) exit "$rc" ;; *) exit 70 ;; esac

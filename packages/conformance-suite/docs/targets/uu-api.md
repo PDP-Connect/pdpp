@@ -84,14 +84,16 @@ Account, Personal Server, Hydra, billing and paid reads (x402). Production and r
 
 Install the locked dependencies in this PDPP checkout and a second, **clean**
 `vana-com/uu-api` checkout. On PATH provide Git, curl, the supported Node
-runtime, and PDPP's `test-sandbox` with PostgreSQL 18 and its disposable DB
-connection environment. Set `UU_NODE_BIN` to a Node **bin directory** only if
+runtime, Python 3, and a host that can run the vendored sandbox with user
+namespaces, its required cgroup controls, and PostgreSQL 18 server tools.
+The run does not use a host `psql` or `pnpm`; install dependencies using each
+checkout's declared package manager before starting the network-blocked run. Set `UU_NODE_BIN` to a Node **bin directory** only if
 overriding PATH. No production database or third-party credentials belong here.
 
 From this repository's root:
 
 ```sh
-pnpm --filter @pdpp/conformance-suite assess:uu-api --uu-checkout /path/to/uu-api --out /path/to/empty-output
+bash packages/conformance-suite/scripts/uu-api-target.sh run --uu-checkout /path/to/uu-api --out /path/to/empty-output
 ```
 
 This assesses the **client** role only. Without `--allow-unpinned`, the product
