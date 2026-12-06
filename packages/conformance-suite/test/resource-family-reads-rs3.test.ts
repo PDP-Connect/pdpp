@@ -208,3 +208,13 @@ test("the unedited stand-in still passes the cases above", async () => {
     assert.equal(await verdict(id, {}), "pass", id);
   }
 });
+
+test("RS-31a leaves an outage unverified rather than judging its unavailable field list", async () => {
+  const outcome = await verdict("RS-31a", {
+    answer: (exchange) =>
+      isList(exchange) && exchange.url.searchParams.has("fields")
+        ? { status: 503, headers: {}, body: "synthetic unavailable" }
+        : undefined,
+  });
+  assert.equal(outcome, "not-verified");
+});

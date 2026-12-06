@@ -7,6 +7,7 @@ import type { ResourcesFamily } from "../harness/families/resources.ts";
 import type { PdppResponse } from "../harness/http.ts";
 import type { FamilyCase } from "../harness/runner.ts";
 import { MissingFamilyInput } from "../harness/runner.ts";
+import { decodeWireDecision } from "../harness/verdict-policy.ts";
 import {
   dataOf,
   defineCase,
@@ -336,24 +337,35 @@ const mixedFields = defineCase("mixed-fields-request-refused-whole", ["RS-31a"],
     query: { fields: "title,body,created_at" },
   });
   const error = errorOf(response);
-  const message = String(error.message ?? "");
+  const message = typeof error.message === "string" ? error.message : "";
   const fieldTokens = message.match(/[A-Za-z_][A-Za-z0-9_]*/gu) ?? [];
   const named = [...new Set(fieldTokens.filter((field) => ["title", "body", "created_at"].includes(field)))];
-  seen.expectResponse(
-    response,
-    response.status === 403 &&
-      error.code === "field_not_granted" &&
-      error.param === "fields" &&
-      object(response.json).data === undefined,
-    "The whole read was refused as field_not_granted with no records.",
-    `The mixed request returned ${response.status} ${String(error.code)}; it must be 403 field_not_granted with no records.`,
-    "A protocol decision for the response resource-server reply"
+  const decoded = decodeWireDecision(
+    { status: response.status, body: response.json },
+    {
+      accepted: ({ body }) => (Array.isArray(object(body).data) ? true : undefined),
+      refused: ({ status }) =>
+        status >= 400 && status < 500 && error.code === "field_not_granted" ? "field_not_granted" : undefined,
+    },
+    "A decoded records response or field-specific refusal for the mixed selection"
   );
-  seen.expect(
-    sameSet(named, ["body", "created_at"]),
-    "The error named exactly the ungranted fields.",
-    `The error message "${message}" did not name exactly body and created_at.`
-  );
+  if ("missingInput" in decoded) {
+    seen.unresolved(decoded.missingInput);
+  } else {
+    seen.expectDecision(
+      {
+        decision: "decoded",
+        matches:
+          decoded.decision === "refused" &&
+          response.status === 403 &&
+          error.param === "fields" &&
+          object(response.json).data === undefined &&
+          sameSet(named, ["body", "created_at"]),
+      },
+      "The whole request was refused, identifying exactly the ungranted fields.",
+      "The decoded mixed-field reply did not refuse the whole request and name exactly the ungranted fields."
+    );
+  }
   return seen.outcome();
 });
 
