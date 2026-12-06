@@ -242,7 +242,7 @@ The intake workflow, not the applicant's report, supplies the checked facts:
 `roles` (Accessor = `client`, Operator = `authorization-server` /
 `resource-server`, Source = `source-declaration`),
 `specificationVersion`, `completeForm`, `accountabilityConfirmed`, `dco`,
-`reproductionVerified`, and the exact `suiteRevision`. It also supplies
+`reproductionVerified`, the exact `suiteRevision`, and `reproducedReportSha256` (the lowercase SHA-256 of the exact report bytes independently verified by the reproducer, not a digest supplied by the applicant). Changing or reserializing the report after reproduction requires binding a newly verified digest. It also supplies
 applicable Source evidence (`sourceSchemaValidated`, `sourceEndpointsResolved`,
 and `sourceUpdate` / `sourceSubmitterAuthorized` for an update), and the
 Verified evidence checks (`corporateIdentityAttached`; for Accessor,

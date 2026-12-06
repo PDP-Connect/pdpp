@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import type { ClauseRole } from "../requirements/catalog.ts";
 import { isCoreRole, SPEC_SOURCE } from "../requirements/catalog.ts";
@@ -23,6 +24,8 @@ export interface IntakeFacts {
   /** Digest of the assessed party and exact artifact/config identity, verified by intake. */
   readonly reportSubjectSha256?: string;
   readonly reportSubjectVersion?: string;
+  /** SHA-256 of the exact report bytes the reproducer verified, independently of the applicant. */
+  readonly reproducedReportSha256?: string;
   readonly reproductionVerified?: boolean;
   readonly roles: readonly AdmissionRole[];
   readonly sourceEndpointsResolved?: boolean;
@@ -41,6 +44,8 @@ interface AdmissionBlocker {
 }
 
 export interface AdmissionsOptions {
+  /** Actual input-byte digest computed by the trusted file reader, never read from the report. */
+  readonly actualReportSha256?: string;
   /** Pending programme decision: reviewed residual can close Registered only when explicitly enabled. */
   readonly allowReviewedResidualForRegistered?: boolean;
   readonly context?: AttestationContext;
@@ -49,6 +54,7 @@ export interface AdmissionsOptions {
   readonly statements?: readonly AttestedStatement[];
 }
 
+const SHA256 = /^[a-f0-9]{64}$/u;
 const FULL_COMMIT = /^[a-f0-9]{40}$/u;
 const knownRole = (value: unknown): value is AdmissionRole => isCoreRole(value) || value === "source-declaration";
 const key = (assertion: AssessedAssertion) => `${assertion.requirement.id}/${assertion.caseId}`;
@@ -146,7 +152,7 @@ const blocker = (
   requirementIds: readonly string[] = []
 ): AdmissionBlocker => ({ item, reason, requirementIds });
 
-function intakeBlockers(report: AssessmentReport, intake: IntakeFacts): AdmissionBlocker[] {
+function intakeBlockers(report: AssessmentReport, intake: IntakeFacts, actualReportSha256: string): AdmissionBlocker[] {
   const common: AdmissionBlocker[] = [];
   if (intake.completeForm !== true) {
     common.push(blocker("1", "Participation form has not been confirmed complete."));
@@ -167,6 +173,13 @@ function intakeBlockers(report: AssessmentReport, intake: IntakeFacts): Admissio
   }
   if (intake.dco !== true) {
     common.push(blocker("4", "Submission DCO sign-off has not been confirmed."));
+  }
+  if (
+    typeof intake.reproducedReportSha256 !== "string" ||
+    !SHA256.test(intake.reproducedReportSha256) ||
+    intake.reproducedReportSha256 !== actualReportSha256
+  ) {
+    common.push(blocker("6a", "The assessed report does not match the reproducer’s verified report digest."));
   }
   const { suite } = report;
   if (
@@ -281,33 +294,47 @@ function scopeBlockers(report: AssessmentReport, plan: AssessmentPlan, byCase: R
   const expected = new Map(
     plan.cases.map(({ caseId, requirement }) => [`${requirement.id}/${caseId}`, bucketFor(requirement.level)])
   );
-  const invalidAssertions = new Set<string>();
+  const knownIds = new Set(plan.entries.map(({ record }) => record.id));
+  const invalidAssertionIds = new Set<string>();
+  let invalidAssertionCount = 0;
   for (const [id, rows] of byCase) {
     if (rows.length !== 1 || rows[0]?.bucket !== expected.get(id)) {
+      invalidAssertionCount += rows.length;
       for (const { row } of rows) {
-        invalidAssertions.add(row.requirement.id);
+        if (knownIds.has(row.requirement.id)) {
+          invalidAssertionIds.add(row.requirement.id);
+        }
       }
     }
   }
-  const knownIds = new Set(plan.entries.map(({ record }) => record.id));
   const seenIds = new Set<string>();
-  const invalidRecords = new Set<string>();
+  const invalidRecordIds = new Set<string>();
+  let invalidRecordCount = 0;
   for (const { record } of report.records) {
     if (!knownIds.has(record.id) || seenIds.has(record.id)) {
-      invalidRecords.add(record.id);
+      invalidRecordCount += 1;
+      if (knownIds.has(record.id)) {
+        invalidRecordIds.add(record.id);
+      }
     }
     seenIds.add(record.id);
   }
   return [
-    ...(invalidAssertions.size
+    ...(invalidAssertionCount
       ? [
-          blocker("6a", "Assertion rows are unplanned, repeated or in the wrong outcome section.", [
-            ...invalidAssertions,
-          ]),
+          blocker(
+            "6a",
+            `${invalidAssertionCount} assertion rows are unplanned, repeated or in the wrong outcome section.`,
+            [...invalidAssertionIds]
+          ),
         ]
       : []),
-    ...(invalidRecords.size
-      ? [blocker("6a", "The report contains unplanned or repeated record rows.", [...invalidRecords])]
+    ...(invalidRecordCount
+      ? [
+          blocker("6a", `The report contains ${invalidRecordCount} unplanned or repeated record rows.`, [
+            ...invalidRecordIds,
+          ]),
+        ]
       : []),
   ];
 }
@@ -354,10 +381,15 @@ export function assessAdmissions(
     buildAssessmentPlan({ roles, artifacts: roles.includes("source-declaration") ? ["source-declaration"] : [] });
   const byCase = indexedAssertions(report);
   const reviewed = reviewedSlots(report, intake, options);
-  const common = [...intakeBlockers(report, intake), ...scopeBlockers(report, plan, byCase)];
+  const actualReportSha256 =
+    options.actualReportSha256 ?? createHash("sha256").update(JSON.stringify(report)).digest("hex");
+  const common = [...intakeBlockers(report, intake, actualReportSha256), ...scopeBlockers(report, plan, byCase)];
   return {
     authorization: "eligibility-only" as const,
-    subject: { id: report.subject.id, version: report.subject.version },
+    subject:
+      intake.reportSubjectId === report.subject.id && intake.reportSubjectVersion === report.subject.version
+        ? { id: intake.reportSubjectId, version: intake.reportSubjectVersion }
+        : null,
     inputBlockers: [],
     roles: intake.roles.map((role) => {
       const registered = [...common];
