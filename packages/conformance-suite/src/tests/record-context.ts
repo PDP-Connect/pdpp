@@ -115,8 +115,8 @@ function continuationDecision(response: PdppResponse): boolean {
     return false;
   }
   const error = errorBody(response);
-  return response.status === 200
-    ? rows(response.json) !== undefined && typeof object(response.json)?.has_more === "boolean"
+  return response.status >= 200 && response.status < 300
+    ? rows(response.json) !== undefined
     : response.status >= 400 && typeof error?.code === "string" && typeof error.type === "string";
 }
 
