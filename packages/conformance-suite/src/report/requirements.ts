@@ -146,7 +146,18 @@ export function rollUpClauseResult(input: {
   if (scopedCases.every((outcome) => outcome === "not-applicable")) {
     return { result: "not-applicable" };
   }
-  return { result: level === "should" && scopedCases.includes("advisory") ? "advisory" : "pass" };
+  if (scopedCases.includes("advisory")) {
+    if (level === "should") {
+      return { result: "advisory" };
+    }
+    if (!scopedCases.includes("pass")) {
+      return withReason(
+        "not-verified",
+        gap ?? "No passing mandatory assertion was observed; only advisory evidence was recorded."
+      );
+    }
+  }
+  return { result: "pass" };
 }
 
 export interface ClauseRoleRollUp extends ClauseRollUp {
