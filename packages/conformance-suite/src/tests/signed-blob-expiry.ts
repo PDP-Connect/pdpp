@@ -74,6 +74,23 @@ function deadlineValue(
     : undefined;
 }
 
+/** Admit only attributable storage evidence to the lifetime verdict. */
+export function storageDeadlineVerdict(
+  phase: "before" | "deadline",
+  observation: { status: number; matches: boolean }
+): "continue" | "served" | "refused" | "not-verified" {
+  if (phase === "before") {
+    return observation.matches ? "continue" : "not-verified";
+  }
+  if (isNonDecision(observation.status)) {
+    return "not-verified";
+  }
+  if (observation.matches) {
+    return "served";
+  }
+  return [401, 403, 404, 410].includes(observation.status) ? "refused" : "not-verified";
+}
+
 async function checkStorageLifetime(
   fixture: SignedBlobExpiryFixture,
   signed: URL,
@@ -82,12 +99,9 @@ async function checkStorageLifetime(
 ) {
   const before = await readSignature(signed, fixture.sha256);
   evidence.push(before.evidence);
-  if (isNonDecision(before.status)) {
-    return unverified(`The pre-deadline storage read returned ${before.status} without a decision.`, evidence);
-  }
-  if (!before.matches) {
-    return fail(
-      `The issued signature did not serve the expected fixture bytes before the bound (HTTP ${before.status}).`,
+  if (storageDeadlineVerdict("before", before) !== "continue") {
+    return unverified(
+      `No pre-deadline storage response matched the fixture bytes (HTTP ${before.status}); the signature may expire early.`,
       evidence
     );
   }
@@ -100,13 +114,16 @@ async function checkStorageLifetime(
   }
   const expired = await readSignature(signed, fixture.sha256);
   evidence.push(expired.evidence);
-  if (isNonDecision(expired.status)) {
-    return unverified(`The deadline storage read returned ${expired.status} without a decision.`, evidence);
-  }
-  // A signature that still serves the exact bytes at the deadline fails on its own;
-  // the control is needed only to read a denial as a pass.
-  if (expired.matches) {
+  const decision = storageDeadlineVerdict("deadline", expired);
+  // Matching bytes disprove expiry even without the fresh control.
+  if (decision === "served") {
     return fail("At the observed deadline the original signature still served the exact fixture bytes.", evidence);
+  }
+  if (decision !== "refused") {
+    return unverified(
+      `The deadline storage response neither served the fixture bytes nor gave a supported refusal (HTTP ${expired.status}).`,
+      evidence
+    );
   }
   const fresh = fixtureUrl(await arrange("mint a valid independent loopback control", fixture.controlUrl), fixture);
   if (!fresh || fresh.href === signed.href) {
@@ -120,12 +137,7 @@ async function checkStorageLifetime(
   if (!control.matches) {
     return unverified("The independent signed storage control did not serve fixture bytes at the deadline.");
   }
-  return [401, 403, 404, 410].includes(expired.status)
-    ? pass(evidence)
-    : fail(
-        `At the observed deadline the original signature returned HTTP ${expired.status} despite a working storage control.`,
-        evidence
-      );
+  return pass(evidence);
 }
 
 const DEADLINES = ["cache", "introspection", "token", "grant"] as const;

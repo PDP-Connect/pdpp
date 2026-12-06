@@ -2481,6 +2481,8 @@ describe("signed fixture URL lifetime", () => {
   };
   type Mode =
     | "correct"
+    | "early-denial"
+    | "ambiguous-deadline"
     | "late"
     | "late-control-down"
     | "outside-fixture"
@@ -2509,6 +2511,15 @@ describe("signed fixture URL lifetime", () => {
         Number.isSafeInteger(expires) &&
         signature === sign(expires, nonce) &&
         now < expires;
+      if (
+        mode === "ambiguous-deadline" &&
+        nonce === "original" &&
+        now >= expires &&
+        signature === sign(expires, nonce)
+      ) {
+        response.writeHead(200).end("storage intermediary response, not fixture bytes");
+        return;
+      }
       response.writeHead(valid ? 200 : 403).end(valid ? bytes : undefined);
     });
     try {
@@ -2553,7 +2564,10 @@ describe("signed fixture URL lifetime", () => {
             return reply(503, { error: { code: "temporarily_unavailable" } });
           }
           const lateExpiry = kind === "introspection" ? now + 60_000 : bound.limit + 1000;
-          const expiry = mode === "late" || mode === "late-control-down" ? lateExpiry : bound.limit;
+          let expiry = mode === "late" || mode === "late-control-down" ? lateExpiry : bound.limit;
+          if (mode === "early-denial") {
+            expiry = now - 1;
+          }
           const location =
             mode === "outside-fixture"
               ? `${origin}/different-fixture-path?mode=inert`
@@ -2591,7 +2605,18 @@ describe("signed fixture URL lifetime", () => {
     const outside = await runExpiryCase("cache", "outside-fixture");
     assert.equal(outside.outcome, "not-verified", outside.detail ?? "");
     const unsigned = await runExpiryCase("cache", "unsigned");
-    assert.equal(unsigned.outcome, "fail", unsigned.detail ?? "");
+    // Unknown pre-deadline access cannot demonstrate that the maximum lifetime was exceeded (Core 2376–2378).
+    assert.equal(unsigned.outcome, "not-verified", unsigned.detail ?? "");
+  });
+
+  it("does not report early storage refusal as excessive signature lifetime", async () => {
+    const result = await runExpiryCase("cache", "early-denial");
+    assert.equal(result.outcome, "not-verified", result.detail ?? "");
+  });
+
+  it("does not mistake unrelated deadline bytes for the fixture blob when a staging control is healthy", async () => {
+    const result = await runExpiryCase("cache", "ambiguous-deadline");
+    assert.equal(result.outcome, "not-verified", result.detail ?? "");
   });
 
   it("leaves a signed blob request answered 429 not verified", async () => {
