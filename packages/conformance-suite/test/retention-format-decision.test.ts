@@ -41,7 +41,8 @@ it("AS-31 retention is not failed by a response that is not a decision", async (
 });
 
 it("AS-31 retention still fails an observed wrong decision", async () => {
-  assert.equal(await outcomeFor({ status: 201 }), "fail");
+  assert.equal(await outcomeFor(CONTROL), "fail");
+  assert.equal(await outcomeFor({ status: 201 }), "not-verified");
   assert.equal(await outcomeFor({ status: 400, errorCode: "invalid_request" }), "fail");
   assert.equal(await outcomeFor({ status: 400, errorCode: "invalid_authorization_details" }), "pass");
 });
@@ -80,7 +81,7 @@ it("AS-31 retention keeps probing after one inconclusive duration and lets a fai
         );
       },
     }) as unknown as TargetAdapter;
-  const accepted = await runCase(CASE, makeContext(answers("P1M", { status: 201 }), [STREAM]));
+  const accepted = await runCase(CASE, makeContext(answers("P1M", CONTROL), [STREAM]));
   assert.equal(accepted.outcome, "fail");
   const clean = await runCase(
     CASE,

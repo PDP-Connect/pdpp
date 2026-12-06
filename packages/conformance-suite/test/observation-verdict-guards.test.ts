@@ -42,8 +42,6 @@ const expandedBaseline = new Set([
   "src/tests/resource-family-reads.ts:blob-fetch-requires-instance-id:throw-bypasses-observation:1",
   // Two subsequent independent grants can throw after preceding cursor evidence was judged.
   "src/tests/resource-family-sync.ts:tokens-bind-to-their-query-context:throw-bypasses-observation:2",
-  // A nonmatching pre-deadline storage response can be interpreted as an expiry failure.
-  "src/tests/signed-blob-expiry.ts:checkStorageLifetime:ambiguous-lifetime-failure:1",
 ]);
 
 function sources(dir: string): string[] {

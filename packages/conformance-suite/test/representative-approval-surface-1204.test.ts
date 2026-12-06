@@ -79,5 +79,5 @@ it("a refusal that showed nothing and was not authenticated is still not verifie
 });
 
 it("a refusal that showed nothing to an authenticated grantor passes", () => {
-  assert.equal(evaluateRefusal({ ...refusal, shownCanaries: [] }).outcome, "pass");
+  assert.equal(evaluateRefusal({ ...refusal, authorityDecision: "refused", shownCanaries: [] }).outcome, "pass");
 });

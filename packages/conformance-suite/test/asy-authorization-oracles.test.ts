@@ -64,8 +64,15 @@ for (const [name, status] of [
   it(`recovery isolation: ${name} after recovery is Not verified, not a reopened read`, async () => {
     assert.ok(recoveryIsolation);
     const target = lifecycleTarget(undefined, (fixture) => {
-      const { read } = fixture;
-      return read ? { read: async (token, clientId) => ((await read(token, clientId)) === 401 ? status : 200) } : {};
+      const { readObservation } = fixture;
+      return readObservation
+        ? {
+            readObservation: async (token) => {
+              const original = await readObservation(token);
+              return original.status === 401 ? { status, decodedDecision: false } : original;
+            },
+          }
+        : {};
     });
     const result = await runCase(recoveryIsolation, makeContext(target, []));
     assert.equal(result.outcome, "not-verified", result.detail ?? "");
