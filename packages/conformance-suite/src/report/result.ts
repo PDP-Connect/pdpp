@@ -19,6 +19,7 @@
 //     GOVERNANCE.md Section 5, and no output of this suite substitutes for it.
 
 import type { TargetReviewIdentity } from "../harness/adapter.ts";
+import { redactCredentials } from "../harness/adapter.ts";
 import type { CoreCondition, Requirement, RequirementRecord, Role } from "../requirements/catalog.ts";
 import { isCoreRole, REQUIREMENTS, requirementById, SPEC_SOURCE } from "../requirements/catalog.ts";
 import type { EvidenceProcedure } from "../requirements/evidence-plans.ts";
@@ -331,45 +332,57 @@ export function countRecords(
 const hasSourcedEvidence = (evidence: readonly AssertionEvidence[] | undefined) =>
   Boolean(evidence?.some(({ observation, source }) => observation?.trim() && source?.trim()));
 
-/** A result without sourced evidence is not verified, naming that evidence. */
-function vetPlannedOutcome(item: AssertionPlanItem, result: AssertionResult): AssertionResult {
-  assertPlannedOutcome(item, result);
-  const needsEvidence = result.outcome === "pass" || result.outcome === "fail" || result.outcome === "not-applicable";
-  return needsEvidence && !hasSourcedEvidence(result.evidence)
-    ? {
-        caseId: result.caseId,
-        outcome: "not-verified",
-        missingInput: `Sourced evidence ${
-          result.outcome === "not-applicable" ? "that the condition does not hold" : "of the observation"
-        } for ${item.caseId}`,
-      }
-    : result;
+function nonblankText(value: unknown): value is string {
+  return typeof value === "string" && value.trim().length > 0;
 }
 
-function assertPlannedOutcome(item: AssertionPlanItem, result: AssertionOutcome) {
+function samePlannedCondition(value: unknown, scheduled: CoreCondition): boolean {
+  if (typeof value !== "object" || value === null) {
+    return false;
+  }
+  const supplied = value as Partial<CoreCondition>;
+  return supplied.coreLine === scheduled.coreLine && supplied.condition === scheduled.condition;
+}
+
+/** A malformed assertion is evidence missing for this case, not a failure to produce the report. */
+function vetPlannedOutcome(item: AssertionPlanItem, result: AssertionResult): AssertionResult {
+  const problem = plannedOutcomeProblem(item, result);
+  if (problem) {
+    return { caseId: result.caseId, outcome: "not-verified", missingInput: problem, cause: "suite" };
+  }
+  const needsEvidence = result.outcome === "pass" || result.outcome === "fail" || result.outcome === "not-applicable";
+  if (!needsEvidence || hasSourcedEvidence(result.evidence)) {
+    return result;
+  }
+  if (result.outcome === "fail" && nonblankText(result.detail)) {
+    const detail = redactCredentials(result.detail.trim());
+    return { ...result, detail, evidence: [{ source: item.caseId, observation: detail }] };
+  }
+  const missing = result.outcome === "not-applicable" ? "that the condition does not hold" : "of the observation";
+  return {
+    caseId: result.caseId,
+    outcome: "not-verified",
+    missingInput: `Sourced evidence ${missing} for ${item.caseId}`,
+  };
+}
+
+function plannedOutcomeProblem(item: AssertionPlanItem, result: AssertionOutcome): string | undefined {
   const { evidenceMethod, trigger } = item.requirement;
   switch (result.outcome) {
     case "pass":
     case "fail":
-      if (evidenceMethod === "signed-statement") {
-        throw new Error(`Signed statements do not score an assertion: ${item.caseId}`);
-      }
-      return;
+      return evidenceMethod === "signed-statement" ? `A screened statement for ${item.caseId}` : undefined;
     case "not-applicable":
       if (trigger.kind === "unconditional") {
-        throw new Error(`An unconditional requirement cannot be not applicable: ${item.caseId}`);
+        return `A verdict for the unconditional duty ${item.caseId}; no absence condition applies.`;
       }
-      if (result.condition.coreLine !== trigger.coreLine || result.condition.condition !== trigger.condition) {
-        throw new Error(`Missing evidence for the planned Core condition: ${item.caseId}`);
-      }
-      return;
+      return samePlannedCondition(result.condition, trigger)
+        ? undefined
+        : `Evidence for the planned Core condition of ${item.caseId}`;
     case "not-verified":
-      if (!result.missingInput.trim()) {
-        throw new Error(`Unnamed missing input for ${item.caseId}.`);
-      }
-      return;
+      return nonblankText(result.missingInput) ? undefined : `Named missing input for ${item.caseId}`;
     default:
-      throw new Error(`Unknown assertion outcome for ${item.caseId}.`);
+      return `Recognized assertion outcome for ${item.caseId}`;
   }
 }
 

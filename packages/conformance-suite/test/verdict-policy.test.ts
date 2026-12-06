@@ -6,6 +6,8 @@ import { test } from "node:test";
 import type { FamilyCase } from "../src/harness/runner.ts";
 import { MissingFamilyInput, runFamilyAssertions } from "../src/harness/runner.ts";
 import { decodeWireDecision } from "../src/harness/verdict-policy.ts";
+import { assessClause } from "../src/report/requirements.ts";
+import { CLAUSE_MATRIX } from "../src/requirements/matrix.ts";
 import { requirementRecords } from "../src/requirements/records/index.ts";
 import { Observation } from "../src/tests/resource-family-kit.ts";
 
@@ -44,4 +46,40 @@ test("a decoded failure survives a later thrown missing input without leaking ac
   ]);
   assert.equal(failed[0]?.outcome, "fail");
   assert.equal(missing[0]?.outcome, "not-verified");
+});
+
+test("a shared failed observation remains visible even when none of its records can own it", async () => {
+  const requirements = requirementRecords(["RS-1", "RS-13"]);
+  const candidate: FamilyCase<"resources"> = {
+    caseId: "fixture/unbound-failure",
+    family: "resources",
+    requirements,
+    unjudged: Object.fromEntries(requirements.map(({ id }) => [id, "this detail was not observed"])),
+    verdict: "every-record",
+    run: async () => ({
+      outcome: "fail",
+      detail: "Independent observation failed",
+      evidence: [{ source: "fixture", observation: "Wrong result" }],
+    }),
+  };
+  const outcomes = await runFamilyAssertions(candidate, { families: { resources: {} } } as never);
+  assert.ok(outcomes.every((row) => row.outcome === "not-verified" && row.missingInput.includes("observed failure")));
+});
+
+test("a role-ambiguous unresolved case prevents a passing bound case from closing the duty", () => {
+  const base = CLAUSE_MATRIX.find((c) => c.level === "must" && c.role.includes("resource-server"));
+  assert.ok(base);
+  const unresolved = "MISSING-ROLE/incomplete";
+  const scoped = "RS-1/fixture-bound-observation";
+  const clause = { ...base, observable: "black-box-http" as const, partial: false, caseIds: [scoped, unresolved] };
+  const result = assessClause(
+    clause,
+    new Map([
+      [scoped, { outcome: "pass" as const }],
+      [unresolved, { outcome: "not-verified" as const }],
+    ]),
+    new Set(["resource-server"])
+  );
+  assert.equal(result.result, "not-verified");
+  assert.ok(result.reason?.includes(unresolved));
 });

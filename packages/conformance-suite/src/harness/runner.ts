@@ -215,11 +215,15 @@ export async function runFamilyAssertions<Kind extends keyof FamilyAdapters>(
           };
     }
     const unobserved = testCase.unjudged?.[record.id];
+    const unboundFailure =
+      outcome.outcome === "fail"
+        ? ` Case ${testCase.caseId} observed failure; it did not attribute that result to this duty.`
+        : "";
     if (unobserved !== undefined) {
       return {
         caseId,
         outcome: "not-verified",
-        missingInput: `Observation of ${record.id}: ${unobserved}`,
+        missingInput: `Observation of ${record.id}: ${unobserved}${unboundFailure}`,
         cause: "suite",
       };
     }
@@ -227,7 +231,7 @@ export async function runFamilyAssertions<Kind extends keyof FamilyAdapters>(
       return {
         caseId,
         outcome: "not-verified",
-        missingInput: `Per-record outcome of ${record.id}: ${testCase.caseId} cites ${testCase.requirements.length} records and returned one verdict that does not say which it judges`,
+        missingInput: `Per-record outcome of ${record.id}: ${testCase.caseId} cites ${testCase.requirements.length} records and returned one verdict that does not say which it judges.${unboundFailure}`,
         cause: "suite",
       };
     }
