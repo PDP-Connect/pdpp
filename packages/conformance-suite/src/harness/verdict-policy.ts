@@ -1,0 +1,87 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+import { AsyncLocalStorage } from "node:async_hooks";
+import type { AssertionOutcome } from "../report/result.ts";
+
+type Failure = Extract<AssertionOutcome, { readonly outcome: "fail" }>;
+
+interface DecisionInput {
+  readonly body: unknown;
+  readonly status: number;
+}
+interface DecisionContract<T> {
+  readonly accepted: (response: DecisionInput) => T | undefined;
+  readonly refused: (response: DecisionInput) => string | undefined;
+  /** For operations that define what an otherwise non-decisive redirect means. */
+  readonly signedDelivery?: (response: DecisionInput) => T | undefined;
+}
+export type WireDecision<T> =
+  | { readonly decision: "accepted"; readonly value: T }
+  | { readonly decision: "refused"; readonly code: string }
+  | { readonly decision: "non-decision" | "undecodable"; readonly missingInput: string };
+
+/** HTTP alone cannot settle a protocol question unless the operation's contract explicitly says so. */
+export function decodeWireDecision<T>(
+  response: DecisionInput,
+  contract: DecisionContract<T>,
+  missingInput: string
+): WireDecision<T> {
+  const { status } = response;
+  if (status === 302 && contract.signedDelivery) {
+    const signed = contract.signedDelivery(response);
+    if (signed !== undefined) {
+      return { decision: "accepted", value: signed };
+    }
+  }
+  if (status < 200 || (status >= 300 && status < 400) || [408, 429, 502, 503, 504].includes(status)) {
+    return { decision: "non-decision", missingInput };
+  }
+  if (status < 300) {
+    const value = contract.accepted(response);
+    if (value !== undefined) {
+      return { decision: "accepted", value };
+    }
+  } else {
+    const code = contract.refused(response);
+    if (code) {
+      return { decision: "refused", code };
+    }
+  }
+  return { decision: "undecodable", missingInput };
+}
+
+interface RecordedFailure {
+  first?: Failure;
+}
+const scope = new AsyncLocalStorage<RecordedFailure>();
+
+/** Only a caller that already decoded and attributed a wrong decision may call this. */
+export function recordDecodedFailure(source: string, detail: string): void {
+  const recorded = scope.getStore();
+  if (recorded && !recorded.first && source.trim() && detail.trim()) {
+    recorded.first = { outcome: "fail", detail, evidence: [{ source, observation: detail }] };
+  }
+}
+
+/**
+ * This recorder belongs to one unambiguous assertion only. Never apply an
+ * unlabelled decoded fault to a multi-record case or another concurrent case.
+ */
+export function withSingleAssertionRecorder<T>(
+  run: () => Promise<T> | T,
+  isMissingObservation: (error: unknown) => boolean
+): Promise<T | Failure> {
+  const recorded: RecordedFailure = {};
+  return scope.run(recorded, async () => {
+    try {
+      const result = await run();
+      return recorded.first ?? result;
+    } catch (error) {
+      if (recorded.first && isMissingObservation(error)) {
+        return recorded.first;
+      }
+      throw error;
+    }
+  });
+}

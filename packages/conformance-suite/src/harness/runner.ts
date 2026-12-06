@@ -38,6 +38,7 @@ import type { FamilyAdapters } from "./family.ts";
 import { CoreContractUnavailable } from "./http.ts";
 import { IncompleteExchange } from "./incomplete-exchange.ts";
 import { ObservedConformanceFailure } from "./observed-conformance-failure.ts";
+import { withSingleAssertionRecorder } from "./verdict-policy.ts";
 
 /** The records a family case asserts: at least one, each taken from the inventory. */
 export type CaseRecords = readonly [RequirementRecord, ...RequirementRecord[]];
@@ -86,6 +87,20 @@ export function familyPlanItems(
   return testCase.requirements.map((requirement) => ({ caseId: assertionId(testCase, requirement), requirement }));
 }
 
+const isMissingObservation = (error: unknown) =>
+  error instanceof MissingFamilyInput ||
+  error instanceof PreconditionFailed ||
+  error instanceof IncompleteExchange ||
+  error instanceof CoreContractUnavailable;
+
+function runRecordedFamilyCase<Kind extends keyof FamilyAdapters>(
+  testCase: FamilyCase<Kind>,
+  family: FamilyAdapters[Kind]
+) {
+  const run = () => testCase.run(family);
+  return testCase.requirements.length === 1 ? withSingleAssertionRecorder(run, isMissingObservation) : run();
+}
+
 export async function runFamilyCase<Kind extends keyof FamilyAdapters>(
   testCase: FamilyCase<Kind>,
   adapter: Pick<TargetAdapter, "families">
@@ -96,7 +111,7 @@ export async function runFamilyCase<Kind extends keyof FamilyAdapters>(
     return { caseId, outcome: "not-verified", missingInput: `Family adapter: ${testCase.family}` };
   }
   try {
-    const outcome = await testCase.run(family);
+    const outcome = await runRecordedFamilyCase(testCase, family);
     if (isPerRecord(outcome)) {
       return unjudged(caseId, new Error("a per-record outcome needs runFamilyAssertions"));
     }
@@ -155,7 +170,7 @@ export async function runFamilyAssertions<Kind extends keyof FamilyAdapters>(
   }
   let outcome: AssertionOutcome | PerRecordOutcomes;
   try {
-    outcome = await testCase.run(family);
+    outcome = await runRecordedFamilyCase(testCase, family);
   } catch (error) {
     if (error instanceof ObservedConformanceFailure) {
       const [observed] = error.evidence;

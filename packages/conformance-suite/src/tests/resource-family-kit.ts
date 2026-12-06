@@ -8,6 +8,7 @@ import type { PdppResponse, RequestOptions } from "../harness/http.ts";
 import { isNonDecision, request } from "../harness/http.ts";
 import type { FamilyCase } from "../harness/runner.ts";
 import { MissingFamilyInput } from "../harness/runner.ts";
+import { recordDecodedFailure } from "../harness/verdict-policy.ts";
 import type { AssertionEvidence, AssertionOutcome, Evidence } from "../report/result.ts";
 import { requirementRecords } from "../requirements/records/index.ts";
 
@@ -64,6 +65,9 @@ export class Observation {
     if (value.decision !== "decoded") {
       this.unresolved(value.missingInput);
       return;
+    }
+    if (!value.matches) {
+      recordDecodedFailure(this.source, failure);
     }
     this.expect(value.matches, success, failure);
   }
