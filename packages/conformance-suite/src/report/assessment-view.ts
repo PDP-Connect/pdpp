@@ -150,7 +150,18 @@ export function assessmentView(report: AssessmentReport) {
     verdict,
     roles,
     should: report.should.map(assertionView),
+    shouldGaps: report.records
+      .filter(
+        ({ record, basis, outcome }) =>
+          (record.level === "should" || record.level === "should-not") &&
+          basis !== "cases" &&
+          outcome === "not-verified"
+      )
+      .map(gapView),
     may: report.may.map(assertionView),
+    mayGaps: report.records
+      .filter(({ record, basis, outcome }) => record.level === "may" && basis !== "cases" && outcome === "not-verified")
+      .map(gapView),
     screened: report.slots !== undefined,
     signedStatements: report.signedStatements.map((s) => ({
       label: signedStatementLabel(report.slots !== undefined, s.kind),
