@@ -137,3 +137,13 @@ describe("ReferenceAsAdapter.submitDeclaration needs a decision before it report
     );
   });
 });
+
+it("does not turn an authentication or route failure into a declaration decision", () => {
+  for (const [status, errorCode] of [
+    [401, "unauthorized"],
+    [403, "forbidden"],
+    [404, "not_found"],
+  ] as const) {
+    assert.equal(hasDecision({ accepted: false, status, errorCode }), false);
+  }
+});

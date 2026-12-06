@@ -90,6 +90,7 @@ export function hasDecision(outcome: DeclarationOutcome | null): outcome is Decl
   return (
     status >= 400 &&
     status < 500 &&
+    ![401, 403, 404].includes(status) &&
     status !== 408 &&
     status !== 429 &&
     (fixture || (typeof outcome.errorCode === "string" && DECISION_CODE.test(outcome.errorCode)))

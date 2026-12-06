@@ -168,7 +168,7 @@ export const DECLARATION_VALIDITY_CASES: readonly ConformanceCase[] = [
         return unverified(NO_HOOK);
       }
       const evidence = [
-        ...outcomeEvidence(`declaration: cursor_field '${firstField}' (control)`, control.outcome),
+        ...outcomeEvidence("declaration: cursor_field control", control.outcome),
         ...outcomeEvidence("declaration: cursor_field names an undeclared field", outcome),
       ];
       if (!hasDecision(outcome)) {

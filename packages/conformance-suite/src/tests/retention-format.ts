@@ -39,7 +39,11 @@ const rejectsInvalidRetention: ConformanceCase = {
       if (
         !(
           reachedReview(negative) ||
-          (negative.status >= 400 && negative.status < 500 && !isNonDecision(negative.status) && negative.errorCode)
+          (negative.status >= 400 &&
+            negative.status < 500 &&
+            !isNonDecision(negative.status) &&
+            ![401, 403, 404].includes(negative.status) &&
+            negative.errorCode)
         )
       ) {
         unresolved ??= `Retention duration ${JSON.stringify(duration)} drew HTTP ${negative.status}, which is not a validation decision.`;

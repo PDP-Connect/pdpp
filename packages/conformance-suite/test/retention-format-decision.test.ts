@@ -89,3 +89,16 @@ it("AS-31 retention keeps probing after one inconclusive duration and lets a fai
   );
   assert.equal(clean.outcome, "not-verified");
 });
+
+it("AS-31 does not treat an authentication, authorization or route failure as a duration decision", async () => {
+  const replies = [
+    { status: 401, errorCode: "invalid_client" },
+    { status: 403, errorCode: "forbidden" },
+    { status: 404, errorCode: "not_found" },
+  ];
+  const results = await Promise.all(replies.map(outcomeFor));
+  assert.deepEqual(
+    results,
+    replies.map(() => "not-verified")
+  );
+});
