@@ -505,7 +505,7 @@ const ARRANGEMENT_HOOKS: ReadonlySet<string | symbol> = new Set([
  * Run one ARRANGEMENT step -- a call whose only purpose is to set the scene for
  * the oracle (approving a staged request to read its grant, minting a token,
  * reading a prerequisite introspection). A non-`PreconditionFailed` throw means
- * the precondition did not exist, so it becomes one and the case reads `not-verified`.
+ * the precondition did not exist, so it becomes one and the case reads `not-verified`, except when the throw already preserves a decoded contradiction.
  *
  * Use this for methods on objects an arrangement hook RETURNS (the hook proxy
  * below cannot see those) and for prerequisite oracle-adjacent reads. Never wrap
@@ -515,11 +515,7 @@ export async function arrange<T>(label: string, step: () => Promise<T>): Promise
   try {
     return await step();
   } catch (error) {
-    if (
-      error instanceof PreconditionFailed ||
-      error instanceof MissingFamilyInput ||
-      error instanceof CoreContractUnavailable
-    ) {
+    if (isMissingObservation(error) || error instanceof ObservedConformanceFailure) {
       throw error;
     }
     throw new PreconditionFailed(`${label} failed while arranging the case.`, { cause: error });
@@ -548,11 +544,7 @@ function caseApplies(conformanceCase: ConformanceCase, context: CaseContext): bo
     }
     return applies;
   } catch (error) {
-    if (
-      error instanceof PreconditionFailed ||
-      error instanceof MissingFamilyInput ||
-      error instanceof CoreContractUnavailable
-    ) {
+    if (isMissingObservation(error) || error instanceof ObservedConformanceFailure) {
       throw error;
     }
     throw new PreconditionFailed("Applicability could not be determined while arranging the case.", { cause: error });
