@@ -27,6 +27,7 @@ export function decodeWireDecision<T>(
   contract: DecisionContract<T>,
   missingInput: string
 ): WireDecision<T> {
+  if (!missingInput.trim()) throw new TypeError("A wire decision must name its missing input.");
   const { status } = response;
   if (status === 302 && contract.signedDelivery) {
     const signed = contract.signedDelivery(response);
@@ -70,7 +71,7 @@ export function recordDecodedFailure(source: string, detail: string): void {
  */
 export function withSingleAssertionRecorder<T>(
   run: () => Promise<T> | T,
-  isMissingObservation: (error: unknown) => boolean
+  _isMissingObservation: (error: unknown) => boolean
 ): Promise<T | Failure> {
   const recorded: RecordedFailure = {};
   return scope.run(recorded, async () => {
@@ -78,7 +79,7 @@ export function withSingleAssertionRecorder<T>(
       const result = await run();
       return recorded.first ?? result;
     } catch (error) {
-      if (recorded.first && isMissingObservation(error)) {
+      if (recorded.first) {
         return recorded.first;
       }
       throw error;
