@@ -20,6 +20,7 @@ export type LifecycleDefect =
   | "single-use-refresh"
   | "omit-revocation-discovery"
   | "blank-lifecycle-discovery"
+  | "padded-lifecycle-discovery"
   | "undecoded-read"
   | "accept-unknown-disposition"
   | "infer-missing-family-link"
@@ -534,7 +535,10 @@ export function createLifecycleDeployment(
               pdpp_processing_permissions_supported: advertisedPermissions,
             }),
             ...(defect !== "omit-revocation-discovery" && { revocation_endpoint: operations.revocationUrl }),
-            pdpp_grant_lifecycle_endpoint: defect === "blank-lifecycle-discovery" ? "  " : "/lifecycle",
+            pdpp_grant_lifecycle_endpoint:
+              { "blank-lifecycle-discovery": "  ", "padded-lifecycle-discovery": " /lifecycle " }[
+                defect as "blank-lifecycle-discovery" | "padded-lifecycle-discovery"
+              ] ?? "/lifecycle",
             pdpp_package_disconnect_endpoint: "/disconnect",
             authorization_details_types_supported: [
               "https://pdpp.dev/data-access",

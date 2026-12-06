@@ -41,6 +41,14 @@ export function capabilityAbsent(
     : undefined;
 }
 
+export function lifecycleEndpoint(advertised: unknown, metadataUrl: string): URL | null {
+  const endpoint =
+    typeof advertised === "string" && advertised.length > 0 && advertised === advertised.trim()
+      ? URL.parse(advertised, metadataUrl)
+      : null;
+  return endpoint && (endpoint.protocol === "http:" || endpoint.protocol === "https:") ? endpoint : null;
+}
+
 export function lifecycleCase(
   requirementId: string,
   suffix: string,
@@ -50,14 +58,13 @@ export function lifecycleCase(
 ): ConformanceCase {
   return deploymentCase(requirementId, suffix, assertion, kind, async (fixture, deployment) => {
     const metadata = await request(fixture.metadataUrl, fixture.metadataUrl);
-    const advertised = object(metadata.json).pdpp_grant_lifecycle_endpoint;
-    const endpoint = typeof advertised === "string" ? advertised.trim() : "";
+    const endpoint = lifecycleEndpoint(object(metadata.json).pdpp_grant_lifecycle_endpoint, fixture.metadataUrl);
     if (metadata.status !== 200 || !endpoint) {
       return unverified("Lifecycle discovery did not provide an endpoint for this query.");
     }
     const lifecycle: LifecycleClient = async (grant, fields, token = grant.accessToken) => {
-      const auth = await grant.lifecycleAuthentication?.(new URL(endpoint, fixture.metadataUrl).href, token);
-      return request(fixture.metadataUrl, endpoint, {
+      const auth = await grant.lifecycleAuthentication?.(endpoint.href, token);
+      return request(fixture.metadataUrl, endpoint.href, {
         method: "POST",
         headers: { ...auth?.headers, "Content-Type": "application/x-www-form-urlencoded" },
         body: new URLSearchParams({ ...auth?.fields, grant_id: grant.grantId, token, ...fields }).toString(),
