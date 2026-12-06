@@ -2630,7 +2630,7 @@ describe("signed fixture URL lifetime", () => {
   });
 });
 
-it("separate stream grants distinguish stream denial, an empty view, a missing target and a redacted reference", async () => {
+it("separate stream grants distinguish stream denial, an empty view, a missing target and a redacted reference", async (t) => {
   const referringStream = "assignments";
   const targetStream = "notes";
   const instance = "fixture-instance";
@@ -2674,6 +2674,9 @@ it("separate stream grants distinguish stream denial, an empty view, a missing t
   const caseId = "RS-2/lookup-under-independent-stream-grants";
   for (const defect of [
     undefined,
+    "unavailable-target-control",
+    "unavailable-denial-leg",
+    "unavailable-and-observed-contradiction",
     "pool-target",
     "pool-referrer",
     "resolve-with-other-grant",
@@ -2690,90 +2693,117 @@ it("separate stream grants distinguish stream denial, an empty view, a missing t
     "list-leak-under-target-only",
   ]) {
     // biome-ignore lint/performance/noAwaitInLoops: close each disposable server before installing the next fault.
-    const result = await runWireFixture(
-      caseId,
-      (url, token, reply) => {
-        const isTarget = url.pathname.startsWith(`/v1/streams/${targetStream}/`);
-        const isList = url.pathname.endsWith("/records");
-        // A list read of the other stream leaks although the detail lookup is refused correctly.
-        if (defect === "list-leak-under-referring-only" && isTarget && isList && token === "Bearer referring") {
-          return {
-            object: "list",
-            data: [{ id: targetData.id, instance_id: instance, data: targetData }],
-            has_more: false,
-          };
-        }
-        if (defect === "list-leak-under-target-only" && !isTarget && isList && token === "Bearer target") {
-          return {
-            object: "list",
-            data: [{ id: fixture.referring.id, instance_id: instance, data: { link: {} } }],
-            has_more: false,
-          };
-        }
-        const row = {
-          id: targetData.id,
-          instance_id: instance,
-          data: defect === "raw-target" ? { ...targetData, private: true } : targetData,
-        };
-        // Detail lookups stay correctly refused; only the list of the other stream leaks.
-        if (
-          defect === "list-leak-to-referring" &&
-          isTarget &&
-          token === "Bearer referring" &&
-          url.pathname.endsWith("/records")
-        ) {
-          return { object: "list", data: [row], has_more: false };
-        }
-        if (
-          defect === "list-leak-to-target" &&
-          !isTarget &&
-          token === "Bearer target" &&
-          url.pathname.endsWith("/records")
-        ) {
-          const link = { source_id: sourceId, stream: targetStream, redacted: true };
-          return {
-            object: "list",
-            data: [{ id: fixture.referring.id, instance_id: instance, data: { link } }],
-            has_more: false,
-          };
-        }
-        if (isTarget && token === "Bearer target" && defect === "refuse-all-bounded") {
-          return reply(404, { error: { code: "not_found", type: "not_found_error" } });
-        }
-        if (isTarget && token === "Bearer bounded") {
-          const visible =
-            defect === "lexical-time"
-              ? targetData.updated < windowed.time_constraint.until
-              : Date.parse(targetData.updated) < Date.parse(windowed.time_constraint.until);
-          if (url.pathname.endsWith("/records")) {
-            if (defect === "denied-instead-of-empty") {
-              return reply(403, { error: { type: "permission_error", code: "grant_stream_not_allowed" } });
-            }
-            return { object: "list", data: visible || defect === "excluded-in-list" ? [row] : [], has_more: false };
+    await t.test(defect ?? "all decoded and correct", async () => {
+      const result = await runWireFixture(
+        caseId,
+        (url, token, reply) => {
+          const isTarget = url.pathname.startsWith(`/v1/streams/${targetStream}/`);
+          const isList = url.pathname.endsWith("/records");
+          if (defect === "unavailable-target-control" && isTarget && isList && token === "Bearer target") {
+            return reply(503, { error: { code: "temporarily_unavailable", type: "api_error" } });
           }
-          return visible || defect === "excluded-in-detail"
-            ? row
-            : reply(404, { error: { code: "not_found", type: "not_found_error" } });
-        }
-        if (isTarget && (token === "Bearer target" || defect === "pool-target")) {
-          if (url.pathname.endsWith("/records")) {
-            return { object: "list", data: defect === "always-empty-list" ? [] : [row], has_more: false };
+          if (
+            (defect === "unavailable-denial-leg" || defect === "unavailable-and-observed-contradiction") &&
+            isTarget &&
+            isList &&
+            token === "Bearer referring"
+          ) {
+            return reply(503, { error: { code: "temporarily_unavailable", type: "api_error" } });
           }
-          return row;
-        }
-        if (!isTarget && (token === "Bearer referring" || defect === "pool-referrer")) {
-          const link = { source_id: sourceId, stream: targetStream, redacted: true };
-          return {
-            id: fixture.referring.id,
+          if (
+            defect === "unavailable-and-observed-contradiction" &&
+            !isTarget &&
+            !isList &&
+            token === "Bearer target"
+          ) {
+            return { id: fixture.referring.id, instance_id: instance, data: { link: {} } };
+          }
+          // A list read of the other stream leaks although the detail lookup is refused correctly.
+          if (defect === "list-leak-under-referring-only" && isTarget && isList && token === "Bearer referring") {
+            return {
+              object: "list",
+              data: [{ id: targetData.id, instance_id: instance, data: targetData }],
+              has_more: false,
+            };
+          }
+          if (defect === "list-leak-under-target-only" && !isTarget && isList && token === "Bearer target") {
+            return {
+              object: "list",
+              data: [{ id: fixture.referring.id, instance_id: instance, data: { link: {} } }],
+              has_more: false,
+            };
+          }
+          const row = {
+            id: targetData.id,
             instance_id: instance,
-            data: { link: defect === "resolve-with-other-grant" ? { ...link, record_id: targetData.id } : link },
+            data: defect === "raw-target" ? { ...targetData, private: true } : targetData,
           };
-        }
-        return reply(403, { error: { type: "permission_error", code: "grant_stream_not_allowed" } });
-      },
-      { resourceReferenceFixture: async () => fixture }
-    );
-    assert.equal(result.outcome, defect ? "fail" : "pass", `${defect}: ${result.detail ?? result.outcome}`);
+          // Detail lookups stay correctly refused; only the list of the other stream leaks.
+          if (
+            defect === "list-leak-to-referring" &&
+            isTarget &&
+            token === "Bearer referring" &&
+            url.pathname.endsWith("/records")
+          ) {
+            return { object: "list", data: [row], has_more: false };
+          }
+          if (
+            defect === "list-leak-to-target" &&
+            !isTarget &&
+            token === "Bearer target" &&
+            url.pathname.endsWith("/records")
+          ) {
+            const link = { source_id: sourceId, stream: targetStream, redacted: true };
+            return {
+              object: "list",
+              data: [{ id: fixture.referring.id, instance_id: instance, data: { link } }],
+              has_more: false,
+            };
+          }
+          if (isTarget && token === "Bearer target" && defect === "refuse-all-bounded") {
+            return reply(404, { error: { code: "not_found", type: "not_found_error" } });
+          }
+          if (isTarget && token === "Bearer bounded") {
+            const visible =
+              defect === "lexical-time"
+                ? targetData.updated < windowed.time_constraint.until
+                : Date.parse(targetData.updated) < Date.parse(windowed.time_constraint.until);
+            if (url.pathname.endsWith("/records")) {
+              if (defect === "denied-instead-of-empty") {
+                return reply(403, { error: { type: "permission_error", code: "grant_stream_not_allowed" } });
+              }
+              return { object: "list", data: visible || defect === "excluded-in-list" ? [row] : [], has_more: false };
+            }
+            return visible || defect === "excluded-in-detail"
+              ? row
+              : reply(404, { error: { code: "not_found", type: "not_found_error" } });
+          }
+          if (isTarget && (token === "Bearer target" || defect === "pool-target")) {
+            if (url.pathname.endsWith("/records")) {
+              return { object: "list", data: defect === "always-empty-list" ? [] : [row], has_more: false };
+            }
+            return row;
+          }
+          if (!isTarget && (token === "Bearer referring" || defect === "pool-referrer")) {
+            const link = { source_id: sourceId, stream: targetStream, redacted: true };
+            return {
+              id: fixture.referring.id,
+              instance_id: instance,
+              data: { link: defect === "resolve-with-other-grant" ? { ...link, record_id: targetData.id } : link },
+            };
+          }
+          return reply(403, { error: { type: "permission_error", code: "grant_stream_not_allowed" } });
+        },
+        { resourceReferenceFixture: async () => fixture }
+      );
+      const unavailable = defect === "unavailable-target-control" || defect === "unavailable-denial-leg";
+      const complete = defect ? "fail" : "pass";
+      const expected = unavailable ? "not-verified" : complete;
+      assert.equal(result.outcome, expected, `${defect}: ${result.detail ?? result.outcome}`);
+      if (defect === "unavailable-and-observed-contradiction") {
+        assert.ok(result.detail?.includes("denial 2"), result.detail ?? "");
+      }
+    });
   }
 });
 

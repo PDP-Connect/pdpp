@@ -3,10 +3,12 @@
 
 import { isDeepStrictEqual } from "node:util";
 import type { IssuedGrant } from "../harness/adapter.ts";
-import { errorBody, requestCore } from "../harness/http.ts";
+import type { PdppResponse } from "../harness/http.ts";
+import { errorBody, isNonDecision, requestCore } from "../harness/http.ts";
 import type { ConformanceCase } from "../harness/runner.ts";
 import { fail, pass, unverified } from "../harness/runner.ts";
 import { object, rows } from "./record-wire.ts";
+import { Observation } from "./resource-family-kit.ts";
 
 function streamTerms(grant: IssuedGrant) {
   const streams = object(grant.rawGrant)?.streams;
@@ -34,6 +36,33 @@ function grantsBelongTogether(grants: IssuedGrant[], sourceId: string) {
       );
     })
   );
+}
+
+/** Compare only attributable protocol replies, without treating a proxy response as a violation. */
+export function crossStreamDecision(
+  response: Pick<PdppResponse, "status" | "json">,
+  matches: boolean,
+  shape: "list" | "record",
+  missingInput: string
+) {
+  if (isNonDecision(response.status) || response.status >= 500) {
+    return { decision: "non-decision", missingInput } as const;
+  }
+  const body = object(response.json);
+  const error = object(body?.error);
+  const decodedError =
+    response.status >= 400 &&
+    response.status < 500 &&
+    typeof error?.code === "string" &&
+    typeof error.type === "string";
+  const decodedRead =
+    response.status === 200 &&
+    (shape === "list"
+      ? rows(response.json) !== undefined
+      : typeof body?.id === "string" && typeof body.instance_id === "string" && object(body.data) !== undefined);
+  return decodedError || decodedRead
+    ? ({ decision: "decoded", matches } as const)
+    : ({ decision: "missing", missingInput } as const);
 }
 
 export const CROSS_STREAM_LOOKUP: ConformanceCase = {
@@ -98,34 +127,42 @@ export const CROSS_STREAM_LOOKUP: ConformanceCase = {
     const listed = rows(allowedList.json);
     const row = object(allowed.json);
     const source = object(ref.json);
-    if (
-      allowedList.status !== 200 ||
-      listed?.length !== 1 ||
-      listed[0]?.id !== targetId ||
-      listed[0].instance_id !== target.instanceId ||
-      !isDeepStrictEqual(listed[0].data, expectedData) ||
-      allowed.status !== 200 ||
-      row?.id !== targetId ||
-      row.instance_id !== target.instanceId ||
-      !isDeepStrictEqual(row.data, expectedData)
-    ) {
-      return fail("The target-only grant did not return its projected target.", evidence);
+    const observation = new Observation("cross-stream comparison");
+    function compare(response: PdppResponse, shape: "list" | "record", matches: boolean, label: string) {
+      observation.expectDecision(crossStreamDecision(response, matches, shape, label), label, `${label} disagreed.`);
     }
-    if (
-      ref.status !== 200 ||
-      source?.id !== referring.id ||
-      source.instance_id !== sourceOnly.referringInstanceId ||
-      !isDeepStrictEqual(object(source.data)?.[referring.field], {
-        source_id: target.sourceId,
-        stream: target.stream,
-        redacted: true,
-      })
-    ) {
-      return fail(
-        "A separate grant for the target changed the redacted reference under the referring-only grant.",
-        evidence
-      );
-    }
+    compare(
+      allowedList,
+      "list",
+      allowedList.status === 200 &&
+        listed?.length === 1 &&
+        listed[0]?.id === targetId &&
+        listed[0].instance_id === target.instanceId &&
+        isDeepStrictEqual(listed[0].data, expectedData),
+      "target-only list control"
+    );
+    compare(
+      allowed,
+      "record",
+      allowed.status === 200 &&
+        row?.id === targetId &&
+        row.instance_id === target.instanceId &&
+        isDeepStrictEqual(row.data, expectedData),
+      "target-only record control"
+    );
+    compare(
+      ref,
+      "record",
+      ref.status === 200 &&
+        source?.id === referring.id &&
+        source.instance_id === sourceOnly.referringInstanceId &&
+        isDeepStrictEqual(object(source.data)?.[referring.field], {
+          source_id: target.sourceId,
+          stream: target.stream,
+          redacted: true,
+        }),
+      "referring-only redaction control"
+    );
     // Listing the other stream is an independent path; denying its detail does not prove the list is denied.
     const sourceList = records(referring.stream);
     const denied = await Promise.all([
@@ -135,34 +172,43 @@ export const CROSS_STREAM_LOOKUP: ConformanceCase = {
       requestCore(adapter.baseUrl, sourceList, { token: targetOnly.accessToken }),
     ]);
     evidence.push(...denied.map((r) => r.evidence));
-    if (
-      !denied.every(
-        (r) =>
-          r.status === 403 &&
-          errorBody(r)?.type === "permission_error" &&
-          errorBody(r)?.code === "grant_stream_not_allowed" &&
-          !Object.hasOwn(object(r.json) ?? {}, "data")
-      )
-    ) {
-      return fail(
-        "A detail or list read outside its stream grant did not return a structured stream denial.",
-        evidence
+    for (const [index, response] of denied.entries()) {
+      const shape = index < 2 ? "record" : "list";
+      compare(
+        response,
+        shape,
+        response.status === 403 &&
+          errorBody(response)?.type === "permission_error" &&
+          errorBody(response)?.code === "grant_stream_not_allowed" &&
+          !Object.hasOwn(object(response.json) ?? {}, "data"),
+        `independent stream denial ${index + 1} (${shape})`
       );
     }
     const empty = await requestCore(adapter.baseUrl, targetList, { token: excluded.grant.accessToken });
     const miss = await read(excluded.grant, targetDetail, target.instanceId);
     evidence.push(empty.evidence, miss.evidence);
-    return empty.status === 200 &&
-      rows(empty.json)?.length === 0 &&
-      object(empty.json)?.has_more === false &&
+    compare(
+      empty,
+      "list",
+      empty.status === 200 && rows(empty.json)?.length === 0 && object(empty.json)?.has_more === false,
+      "time-bounded terminal empty list"
+    );
+    compare(
+      miss,
+      "record",
       miss.status === 404 &&
-      errorBody(miss)?.code === "not_found" &&
-      errorBody(miss)?.type === "not_found_error" &&
-      !Object.hasOwn(object(miss.json) ?? {}, "data")
-      ? pass(evidence)
-      : fail(
-          "A bounded grant did not return a terminal empty list and a record-not-found response for the same excluded target.",
-          evidence
-        );
+        errorBody(miss)?.code === "not_found" &&
+        errorBody(miss)?.type === "not_found_error" &&
+        !Object.hasOwn(object(miss.json) ?? {}, "data"),
+      "time-bounded structured record miss"
+    );
+    const verdict = observation.outcome();
+    if (verdict.outcome === "fail") {
+      return fail(verdict.detail, evidence);
+    }
+    if (verdict.outcome === "not-verified") {
+      return unverified(verdict.missingInput, evidence);
+    }
+    return pass(evidence);
   },
 };
