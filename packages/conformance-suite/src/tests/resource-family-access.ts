@@ -71,7 +71,7 @@ const sameSet = (a: readonly string[], b: readonly string[]) =>
 
 const endpoints = defineCase("query-endpoints-and-owner-delete", ["RS-1"], async (family) => {
   const { instances, records, streams: names } = family.fixture.cast;
-  const seen = new Observation("Core query endpoints and owner delete");
+  const seen = new Observation("Core query endpoints and owner delete", true);
   const { token } = await grantOf(family, [
     { name: names.primary, fields: ["id", "title", "blob_ref"], instanceIds: [instances.first] },
     { name: names.related, fields: ["id", "name"], instanceIds: [instances.first] },
@@ -170,7 +170,7 @@ const endpoints = defineCase("query-endpoints-and-owner-delete", ["RS-1"], async
 
 const enforcement = defineCase("grant-constraints-bound-every-read", ["RS-2a"], async (family) => {
   const { instances, records, streams: names } = family.fixture.cast;
-  const seen = new Observation("Grant enforcement on client reads");
+  const seen = new Observation("Grant enforcement on client reads", true);
   const narrow = await grantOf(family, [
     {
       name: names.primary,
@@ -197,7 +197,7 @@ const enforcement = defineCase("grant-constraints-bound-every-read", ["RS-2a"], 
     list.status === 200 &&
       sameSet(idsOf(list), [`${instances.first}/${records.shared}`, `${instances.first}/${records.blobbed}`]),
     "Only the granted resources were returned.",
-    `The resources filter returned ${idsOf(list).join(", ") || list.status}.`,
+    "The resources filter did not limit the list to its fixture records.",
     "A protocol decision for the list resource-server reply"
   );
   const hidden = await seen.get(family, `/streams/${names.primary}/records/${records.deletable}`, {
@@ -210,7 +210,7 @@ const enforcement = defineCase("grant-constraints-bound-every-read", ["RS-2a"], 
     typeof hiddenError === "string" || (hidden.status === 200 && object(hiddenRecord.data).id === records.deletable);
   seen.expectDecision(
     !isNonDecision(hidden.status) && decoded
-      ? { decision: "decoded", matches: hidden.status === 404 && hiddenError === "not_found" }
+      ? { decision: "decoded", reply: hidden, matches: hidden.status === 404 && hiddenError === "not_found" }
       : { decision: "non-decision", missingInput: "the excluded-record refusal or a decoded disclosure" },
     "A record outside the resources filter read as not found.",
     `A record outside the resources filter returned ${hidden.status}.`
@@ -235,7 +235,7 @@ const enforcement = defineCase("grant-constraints-bound-every-read", ["RS-2a"], 
         `${instances.second}/${records.secondOnly}`,
       ]),
     "Only records of the granted instance were returned.",
-    `A grant for ${instances.second} returned ${idsOf(instanceList).join(", ") || instanceList.status}.`,
+    "The instance-restricted grant did not yield the expected fixture records.",
     "A protocol decision for the instanceList resource-server reply"
   );
   return seen.outcome();
@@ -243,7 +243,7 @@ const enforcement = defineCase("grant-constraints-bound-every-read", ["RS-2a"], 
 
 const oneGrant = defineCase("each-disclosure-under-one-grant", ["RS-2b", "RS-2a"], async (family) => {
   const { instances, streams: names } = family.fixture.cast;
-  const seen = new Observation("Two grants for one client over one stream");
+  const seen = new Observation("Two grants for one client over one stream", true);
   const titles = await grantOf(family, [
     { name: names.primary, fields: ["id", "title"], instanceIds: [instances.first] },
   ]);
@@ -281,7 +281,7 @@ const oneGrant = defineCase("each-disclosure-under-one-grant", ["RS-2b", "RS-2a"
 
 const predicate = defineCase("client-request-predicates-rejected", ["RS-5b"], async (family) => {
   const { instances, streams: names } = family.fixture.cast;
-  const seen = new Observation("Client record list with request-time predicates");
+  const seen = new Observation("Client record list with request-time predicates", true);
   const { token } = await grantOf(family, [
     { name: names.primary, fields: ["id", "title", "created_at"], instanceIds: [instances.first] },
   ]);
@@ -307,7 +307,7 @@ const predicate = defineCase("client-request-predicates-rejected", ["RS-5b"], as
 
 const errors = defineCase("structured-errors", ["RS-6"], async (family) => {
   const { instances, records, streams: names } = family.fixture.cast;
-  const seen = new Observation("Errors from client reads");
+  const seen = new Observation("Errors from client reads", true);
   const { token } = await grantOf(family, [
     { name: names.primary, fields: ["id", "title"], instanceIds: [instances.first] },
   ]);
@@ -364,7 +364,8 @@ const errors = defineCase("structured-errors", ["RS-6"], async (family) => {
         typeof error.message === "string" &&
         typeof error.request_id === "string",
       `The ${probe.label} error carried type, code, message and request_id.`,
-      `The ${probe.label} response was ${response.status} ${JSON.stringify(response.json)}, not ${probe.status} ${probe.type}/${probe.code} with message and request_id.`
+      `The ${probe.label} response had status ${response.status} but did not match the expected error envelope.`,
+      typeof error.code === "string" && typeof error.type === "string" ? [response] : []
     );
   }
   return seen.outcome();
@@ -372,7 +373,7 @@ const errors = defineCase("structured-errors", ["RS-6"], async (family) => {
 
 const noFilters = defineCase("filter-rejected-before-declaration", ["RS-9a"], async (family) => {
   const { instances, streams: names } = family.fixture.cast;
-  const seen = new Observation("Client record list with filter parameters");
+  const seen = new Observation("Client record list with filter parameters", true);
   const { token } = await grantOf(family, [
     { name: names.primary, fields: ["id", "title"], instanceIds: [instances.first] },
   ]);
@@ -383,7 +384,7 @@ const noFilters = defineCase("filter-rejected-before-declaration", ["RS-9a"], as
       response,
       response.status === 400 && errorOf(response).code === "invalid_request",
       `${name} was rejected as invalid_request.`,
-      `${name} returned ${response.status} ${String(errorOf(response).code)}; Core requires 400 invalid_request without consulting the declaration.`,
+      `${name} returned ${response.status}; Core requires 400 invalid_request without consulting the declaration.`,
       "A protocol decision for the response resource-server reply"
     );
   }
@@ -392,7 +393,7 @@ const noFilters = defineCase("filter-rejected-before-declaration", ["RS-9a"], as
 
 const unknownParameters = defineCase("unknown-parameters-and-shapes-rejected", ["RS-10"], async (family) => {
   const { instances, streams: names } = family.fixture.cast;
-  const seen = new Observation("Client record list with unsupported parameters");
+  const seen = new Observation("Client record list with unsupported parameters", true);
   const { token } = await grantOf(family, [
     { name: names.primary, fields: ["id", "title"], instanceIds: [instances.first] },
   ]);
@@ -419,7 +420,7 @@ const unknownParameters = defineCase("unknown-parameters-and-shapes-rejected", [
 
 const versioning = defineCase("version-selection-and-rejection", ["RS-11a"], async (family) => {
   const { instances, streams: names } = family.fixture.cast;
-  const seen = new Observation("PDPP-Version on client reads");
+  const seen = new Observation("PDPP-Version on client reads", true);
   const { token } = await grantOf(family, [
     { name: names.primary, fields: ["id", "title"], instanceIds: [instances.first] },
   ]);
@@ -430,7 +431,7 @@ const versioning = defineCase("version-selection-and-rejection", ["RS-11a"], asy
     absent,
     absent.status === 200 && absent.headers.get("pdpp-version") === "0.1",
     "An absent header selected 0.1.",
-    `An absent PDPP-Version returned ${absent.status} with version ${absent.headers.get("pdpp-version")}.`,
+    `An absent PDPP-Version returned ${absent.status} without the expected version.`,
     "A protocol decision for the absent resource-server reply"
   );
   const exact = await read({ "PDPP-Version": "0.1" });
@@ -452,7 +453,7 @@ const versioning = defineCase("version-selection-and-rejection", ["RS-11a"], asy
         error.param === "PDPP-Version" &&
         !response.headers.has("pdpp-version"),
       `${alias} was rejected as unsupported without a selected contract.`,
-      `${alias} returned ${response.status} ${String(error.code)}; it is not an alias of 0.1.`,
+      `${alias} returned ${response.status}; it is not an alias of 0.1.`,
       "A protocol decision for the response resource-server reply"
     );
   }
@@ -464,7 +465,7 @@ const versioning = defineCase("version-selection-and-rejection", ["RS-11a"], asy
       response,
       response.status === 400 && error.code === "invalid_request" && error.param === "PDPP-Version",
       `${JSON.stringify(malformed)} was rejected as invalid_request.`,
-      `${JSON.stringify(malformed)} returned ${response.status} ${String(error.code)}, not 400 invalid_request.`,
+      `${JSON.stringify(malformed)} returned ${response.status}, not 400 invalid_request.`,
       "A protocol decision for the response resource-server reply"
     );
   }
@@ -487,7 +488,7 @@ const versioning = defineCase("version-selection-and-rejection", ["RS-11a"], asy
 
 const clientMetadata = defineCase("client-stream-metadata-is-a-grant-projection", ["RS-15a"], async (family) => {
   const { instances, streams: names } = family.fixture.cast;
-  const seen = new Observation("Stream metadata read with a client token");
+  const seen = new Observation("Stream metadata read with a client token", true);
   const sorted = await grantOf(family, [
     { name: names.primary, fields: ["id", "title", "created_at"], instanceIds: [instances.first] },
   ]);
@@ -521,7 +522,7 @@ const clientMetadata = defineCase("client-stream-metadata-is-a-grant-projection"
 });
 
 const protectedMetadata = defineCase("protected-resource-metadata-and-challenge", ["RS-16a"], async (family) => {
-  const seen = new Observation("RFC 9728 metadata and unauthenticated request");
+  const seen = new Observation("RFC 9728 metadata and unauthenticated request", true);
   const resource = new URL(family.resource);
   const metadataUrl = new URL(
     `/.well-known/oauth-protected-resource${resource.pathname.replace(TRAILING_SLASH, "")}`,
@@ -559,7 +560,7 @@ const protectedMetadata = defineCase("protected-resource-metadata-and-challenge"
 });
 
 const metadataMembers = defineCase("metadata-names-issuer-and-query-base", ["RS-16a"], async (family) => {
-  const seen = new Observation("RFC 9728 metadata document");
+  const seen = new Observation("RFC 9728 metadata document", true);
   const metadata = await seen.raw(family, new URL("/.well-known/oauth-protected-resource", family.resource).href, {
     headers: { "PDPP-Version": "9.9" },
   });
@@ -580,7 +581,8 @@ const metadataMembers = defineCase("metadata-names-issuer-and-query-base", ["RS-
     rows(document.authorization_servers).length > 0 &&
       rows(document.authorization_servers).every((entry) => typeof entry === "string"),
     "authorization_servers named the issuer.",
-    "Metadata omitted authorization_servers although the issuer set is enumerable."
+    "Metadata omitted authorization_servers although the issuer set is enumerable.",
+    [metadata]
   );
   const base = typeof document.pdpp_core_query_base === "string" ? document.pdpp_core_query_base : "";
   seen.expect(
@@ -589,7 +591,8 @@ const metadataMembers = defineCase("metadata-names-issuer-and-query-base", ["RS-
       typeof document.pdpp_self_export_supported === "boolean" &&
       typeof document.pdpp_provider_connect_version === "string",
     "The Core query base and the other members have their documented types.",
-    "A required pdpp_ member was missing or had the wrong type."
+    "A required pdpp_ member was missing or had the wrong type.",
+    [metadata]
   );
   return seen.outcome();
 });

@@ -2,6 +2,46 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { ConformanceFamily, FamilyControls, StandInFamily } from "../family.ts";
+import type { PdppResponse } from "../http.ts";
+
+const METHODS = new Set(["DELETE", "GET", "HEAD", "OPTIONS", "PATCH", "POST", "PUT"]);
+
+const METADATA_ROUTE = /\/\.well-known\/oauth-protected-resource(?:\/|$)/u;
+const RECORD_ROUTE = /\/streams\/[^/]+\/records\/[^/]+$/u;
+const RECORDS_ROUTE = /\/streams\/[^/]+\/records$/u;
+const STREAM_ROUTE = /\/streams\/[^/]+$/u;
+const BLOB_ROUTE = /\/blobs\/[^/]+$/u;
+
+function routeShape(path: string): string {
+  if (METADATA_ROUTE.test(path)) {
+    return "/.well-known/oauth-protected-resource";
+  }
+  if (RECORD_ROUTE.test(path)) {
+    return "/(query-base)/streams/(stream)/records/(record)";
+  }
+  if (RECORDS_ROUTE.test(path)) {
+    return "/(query-base)/streams/(stream)/records";
+  }
+  if (STREAM_ROUTE.test(path)) {
+    return "/(query-base)/streams/(stream)";
+  }
+  if (path.endsWith("/streams")) {
+    return "/(query-base)/streams";
+  }
+  return BLOB_ROUTE.test(path) ? "/(query-base)/blobs/(blob)" : "/(resource)";
+}
+
+/** Project the received exchange onto fields safe to carry in a conformance report. */
+export function describeResourceExchange(response: PdppResponse): string {
+  const { request: sent } = response.evidence;
+  const url = URL.parse(sent.url);
+  const method = METHODS.has(sent.method) ? sent.method : "(other method)";
+  const bearer = Object.hasOwn(sent.headers, "authorization");
+  const location = response.headers.has("location");
+  const body =
+    typeof response.json === "object" && response.json !== null && !Array.isArray(response.json) ? response.json : {};
+  return `${method} ${routeShape(url?.pathname ?? "")} → HTTP ${response.status}; authorization present: ${bearer}; redirect location present: ${location}; instance selector present: ${url?.searchParams.has("instance_id") ?? false}; cursor present: ${url?.searchParams.has("cursor") ?? false}; sync token parameter present: ${url?.searchParams.has("changes_since") ?? false}; next cursor present: ${Object.hasOwn(body, "next_cursor")}; next sync token present: ${Object.hasOwn(body, "next_changes_since")}`;
+}
 
 /** One stream of an ordinary client selection. The adapter arranges it through normal OAuth review. */
 export interface ResourceStreamSelection {

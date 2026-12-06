@@ -4,29 +4,35 @@
 // Resource Server family cases. Each case cites the inventory records it observes; the stand-in's fault for that id changes the behavior the case observes.
 
 import type { ResourceStreamSelection, ResourcesFamily } from "../harness/families/resources.ts";
+import { describeResourceExchange } from "../harness/families/resources.ts";
 import type { PdppResponse, RequestOptions } from "../harness/http.ts";
 import { isNonDecision, request } from "../harness/http.ts";
 import type { FamilyCase } from "../harness/runner.ts";
 import { MissingFamilyInput } from "../harness/runner.ts";
 import { decodeWireDecision, recordDecodedFailure } from "../harness/verdict-policy.ts";
-import type { AssertionEvidence, AssertionOutcome, Evidence } from "../report/result.ts";
+import type { AssertionEvidence, AssertionOutcome } from "../report/result.ts";
 import { requirementRecords } from "../requirements/records/index.ts";
 
 export const object = (value: unknown): Readonly<Record<string, unknown>> =>
   typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
 export const rows = (value: unknown): readonly unknown[] => (Array.isArray(value) ? value : []);
 
-/** Collects exchanges and the first thing that did not match, then decides. */
+const decodedReplies = new WeakMap<object, object>();
+
+/** Binds protocol decisions to safe metadata of the responses actually used for the assertion. */
 export class Observation {
-  private readonly exchanges: Evidence[] = [];
+  private readonly captured = new WeakMap<object, string>();
+  private readonly deciding = new Map<object, string>();
   private readonly problems: string[] = [];
   private readonly observed: string[] = [];
   private readonly unresolvedLegs: string[] = [];
 
   private readonly source: string;
+  private readonly requireCapture: boolean;
 
-  constructor(source: string) {
+  constructor(source: string, requireCapture = false) {
     this.source = source;
+    this.requireCapture = requireCapture;
   }
 
   async get(
@@ -35,18 +41,28 @@ export class Observation {
     options: RequestOptions & { readonly query?: Record<string, string | undefined> } = {}
   ): Promise<PdppResponse> {
     const response = await request(family.queryBase, `${family.queryBase}${path}`, options);
-    this.exchanges.push(response.evidence);
+    if (!isNonDecision(response.status)) {
+      this.captured.set(response, describeResourceExchange(response));
+    }
     return response;
   }
 
   /** An exchange against any URL, for metadata and challenges. */
   async raw(family: ResourcesFamily, url: string, options: RequestOptions = {}): Promise<PdppResponse> {
     const response = await request(family.queryBase, url, options);
-    this.exchanges.push(response.evidence);
+    if (!isNonDecision(response.status)) {
+      this.captured.set(response, describeResourceExchange(response));
+    }
     return response;
   }
 
-  expect(matches: boolean, success: string, failure: string): void {
+  expect(matches: boolean, success: string, failure: string, replies: readonly object[] = []): void {
+    for (const response of replies) {
+      const captured = this.captured.get(response);
+      if (captured !== undefined) {
+        this.deciding.set(response, captured);
+      }
+    }
     if (matches) {
       this.observed.push(success);
     } else {
@@ -57,7 +73,7 @@ export class Observation {
   /** A control is judged only after its operation-specific decoder returns an actual decision. */
   expectDecision(
     value:
-      | { readonly decision: "decoded"; readonly matches: boolean }
+      | { readonly decision: "decoded"; readonly matches: boolean; readonly reply?: PdppResponse }
       | { readonly decision: "missing" | "non-decision"; readonly missingInput: string },
     success: string,
     failure: string
@@ -69,7 +85,8 @@ export class Observation {
     if (!value.matches) {
       recordDecodedFailure(this.source, failure);
     }
-    this.expect(value.matches, success, failure);
+    const reply = value.reply ?? decodedReplies.get(value);
+    this.expect(value.matches, success, failure, reply === undefined ? [] : [reply]);
   }
 
   /** Judge a response's status; use expectDecision for controls requiring decoded evidence. */
@@ -84,7 +101,7 @@ export class Observation {
       this.unresolved(missingInput);
       return;
     }
-    this.expect(matches, success, failure);
+    this.expect(matches, success, failure, matches ? [response] : []);
   }
 
   /** Record a needed leg whose response did not decide the protocol question. */
@@ -121,12 +138,16 @@ export class Observation {
         source: this.source,
         observation,
       },
+      ...[...this.deciding.values()].map((exchange) => ({ source: this.source, observation: exchange })),
     ];
     if (this.problems.length > 0) {
       return { outcome: "fail", detail: this.problems.join(" "), evidence };
     }
     if (this.unresolvedLegs.length > 0) {
       return { outcome: "not-verified", missingInput: `A protocol decision for ${this.unresolvedLegs.join("; ")}` };
+    }
+    if (this.requireCapture && this.deciding.size === 0) {
+      return { outcome: "not-verified", missingInput: `A captured deciding response for ${this.source}` };
     }
     return { outcome: "pass", evidence };
   }
@@ -175,7 +196,9 @@ export function resourceDecision(
     missingInput
   );
   if (decoded.decision === "accepted" || decoded.decision === "refused") {
-    return { decision: "decoded", matches: matches() } as const;
+    const outcome = { decision: "decoded", matches: matches() } as const;
+    decodedReplies.set(outcome, reply);
+    return outcome;
   }
   return { decision: decoded.decision === "non-decision" ? "non-decision" : "missing", missingInput } as const;
 }
