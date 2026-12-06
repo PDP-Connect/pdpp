@@ -29,7 +29,7 @@ async function run(testCase: FamilyCase<"authorization">, fault?: AuthorizationF
     supportsProcessingPermission: testCase.requirements[0]?.id === "AS-36d",
   });
   authorization.fault(fault);
-  if (testCase.verdict !== "per-record") {
+  if (testCase.verdict !== "per-record" && !testCase.unjudged) {
     return await runFamilyCase(testCase, { families: { authorization } });
   }
   // A case that states its records apart fails when any record fails and passes only when every one passes.
@@ -41,8 +41,13 @@ async function run(testCase: FamilyCase<"authorization">, fault?: AuthorizationF
     results.find(({ outcome }) => outcome === "fail") ??
     results.find(({ outcome }) => outcome !== "pass") ??
     results[0];
-  assert.ok(chosen);
-  return { ...chosen, caseId: testCase.caseId };
+  return chosen
+    ? { ...chosen, caseId: testCase.caseId }
+    : {
+        caseId: testCase.caseId,
+        outcome: "not-verified" as const,
+        missingInput: "Every cited duty has a named fixture evidence gap.",
+      };
 }
 
 test("a server with no pushed endpoint publishes none, and the stand-in refuses the route", async () => {
@@ -57,8 +62,11 @@ test("a server with no pushed endpoint publishes none, and the stand-in refuses 
 
 test("every authorization MUST case passes on the clean stand-in without PAR", async () => {
   const results = await Promise.all(mustCases.map((testCase) => run(testCase)));
-  for (const result of results) {
-    assert.equal(result.outcome, "pass", JSON.stringify(result));
+  for (const [index, result] of results.entries()) {
+    const selected = mustCases[index];
+    assert.ok(selected);
+    const judgesNone = selected.requirements.every(({ id }) => selected.unjudged?.[id] !== undefined);
+    assert.equal(result.outcome, judgesNone ? "not-verified" : "pass", JSON.stringify(result));
   }
 });
 
@@ -75,6 +83,9 @@ const ALSO_OBSERVED_BY: Readonly<Record<string, readonly string[]>> = {
   "AS-30a": ["AS-30d/authorization-family-unmet-minimum-is-access-denied"],
   // Answering the owner-dependent request with the public error also tells the client the owner's private state.
   "AS-27c": ["AS-27d/authorization-family-owner-declaration-failure-is-eligibility"],
+  // The fixture's historical AS-46a switch removes the narrowing disposition disclosure
+  // in Core 2562; it is witnessed under AS-46c, not the security-revocation duty AS-46a.
+  "AS-46a": ["AS-46a/authorization-family-narrowing-by-revoke-and-reissue"],
 };
 
 for (const fault of AUTHORIZATION_FAULTS.filter((id) => id !== PAR_RECOMMENDATION)) {
@@ -83,11 +94,13 @@ for (const fault of AUTHORIZATION_FAULTS.filter((id) => id !== PAR_RECOMMENDATIO
     for (const [index, result] of results.entries()) {
       const testCase = mustCases[index];
       assert.ok(testCase);
-      assert.equal(
-        result.outcome,
-        cites(testCase, fault) || ALSO_OBSERVED_BY[fault]?.includes(testCase.caseId) === true ? "fail" : "pass",
-        `${testCase.caseId}: ${JSON.stringify(result)}`
-      );
+      // No-PAR does not add the omitted, named controls (for example Core 2515 and 2550).
+      const observes =
+        (cites(testCase, fault) && testCase.unjudged?.[fault] === undefined) ||
+        ALSO_OBSERVED_BY[fault]?.includes(testCase.caseId) === true;
+      const judgesNone = testCase.requirements.every(({ id }) => testCase.unjudged?.[id] !== undefined);
+      const baseline = judgesNone ? "not-verified" : "pass";
+      assert.equal(result.outcome, observes ? "fail" : baseline, `${testCase.caseId}: ${JSON.stringify(result)}`);
     }
   });
 }
