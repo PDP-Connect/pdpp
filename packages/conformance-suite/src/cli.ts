@@ -24,6 +24,7 @@ import type { TargetAdapter } from "./harness/adapter.ts";
 import { rolePlan } from "./plan.ts";
 import { renderAssessmentMarkdown } from "./report/assessment-markdown.ts";
 import { renderAssessmentText } from "./report/assessment-text.ts";
+import { attachCandidate490, candidate490Heading, candidate490Report } from "./report/candidate-490.ts";
 import { inspectReportClassification } from "./report/classification.ts";
 import {
   importLegacyAssessment,
@@ -66,6 +67,9 @@ Options:
                      Validate local target configuration and role before running cases.
                      Requires --target. A module factory can start resources when loaded.
   --case <id>        Rerun one case against the selected target. Other evidence stays incomplete.
+  --core-candidate 490
+                     Include an applicability preview alongside the unchanged locked Core report.
+                     Pending editor wording, never a conformance classification.
   --match-report <path>
                      Check the target against an earlier shareable Core report before cases run.
                      Reproduce the same target and fixture. After a repair, run the new build separately.
@@ -407,6 +411,7 @@ function parseCli() {
     options: {
       target: { type: "string" },
       case: { type: "string" },
+      "core-candidate": { type: "string" },
       "match-report": { type: "string" },
       plan: { type: "string" },
       "check-target": { type: "string" },
@@ -434,6 +439,14 @@ async function main(): Promise<number> {
   if (values.help) {
     process.stdout.write(USAGE);
     return 0;
+  }
+  if (values["core-candidate"] !== undefined) {
+    if (values["core-candidate"] !== "490") {
+      throw new CliError("The only supported Core candidate is 490.");
+    }
+    if (values["check-target"] || values["import-legacy"] || values["check-classification"] || values.plan) {
+      throw new CliError("--core-candidate 490 is available only when running cases.");
+    }
   }
   if (values["check-target"] !== undefined) {
     return checkTarget(values.target, values["check-target"], Object.keys(values));
@@ -511,43 +524,69 @@ async function runTarget(values: ReturnType<typeof parseCli>["values"] & { targe
     );
     checkDestinations(paths, artifacts);
   }
-  return writeRunOutputs(values, diagnostics, assessment, spec);
+  return writeRunOutputs(
+    values,
+    diagnostics,
+    assessment,
+    spec,
+    candidateForRun(values["core-candidate"], diagnostics, observed)
+  );
 }
 
 type RunValues = ReturnType<typeof parseCli>["values"];
+
+function candidateForRun(
+  candidateId: string | undefined,
+  diagnostics: ConformanceReport,
+  assessment: AssessmentReport | undefined
+) {
+  if (candidateId !== "490") {
+    return;
+  }
+  return candidate490Report([
+    ...diagnostics.requirements.flatMap((requirement) => requirement.cases),
+    ...diagnostics.clauseCases,
+    ...(assessment ? [...assessment.required, ...assessment.should, ...assessment.may] : []),
+  ]);
+}
 
 /** Write every requested report, print the run, and return the exit code. */
 function writeRunOutputs(
   values: RunValues,
   diagnostics: ConformanceReport,
   assessment: AssessmentReport | undefined,
-  spec: ReturnType<typeof readSpecText>
+  spec: ReturnType<typeof readSpecText>,
+  candidate: ReturnType<typeof candidateForRun>
 ): number {
   const report = shareableReport(diagnostics);
+  const heading = candidate ? candidate490Heading(candidate) : "";
   const markdown = renderMarkdown(report);
   const requirements = values["requirements-json"] ? buildRequirementsReport(report, spec) : undefined;
 
   if (values.json) {
-    writePrivateReport(values.json, `${JSON.stringify(report, null, 2)}\n`);
+    writePrivateReport(values.json, `${JSON.stringify(attachCandidate490(report, candidate), null, 2)}\n`);
   }
   if (values["requirements-json"] && requirements) {
     writePrivateReport(values["requirements-json"], `${JSON.stringify(requirements, null, 2)}\n`);
   }
   if (values.markdown) {
-    writePrivateReport(values.markdown, markdown);
+    writePrivateReport(values.markdown, heading + markdown);
   }
   if (values["private-diagnostics"]) {
     const privateReport = { ...diagnostics, disclosure: "private-diagnostics" };
     writePrivateReport(values["private-diagnostics"], `${JSON.stringify(privateReport, null, 2)}\n`);
   }
   if (assessment && values["assessment-json"]) {
-    writePrivateReport(values["assessment-json"], `${JSON.stringify(assessment, null, 2)}\n`);
+    writePrivateReport(
+      values["assessment-json"],
+      `${JSON.stringify(attachCandidate490(assessment, candidate), null, 2)}\n`
+    );
   }
   if (assessment && values["assessment-markdown"]) {
-    writePrivateReport(values["assessment-markdown"], renderAssessmentMarkdown(assessment));
+    writePrivateReport(values["assessment-markdown"], heading + renderAssessmentMarkdown(assessment));
   }
   if (!values.quiet) {
-    process.stdout.write(renderRunOutput(report, markdown));
+    process.stdout.write(heading + renderRunOutput(report, markdown));
     if (assessment) {
       process.stdout.write(`\n${renderAssessmentText(assessment)}`);
     }
