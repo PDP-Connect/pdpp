@@ -115,7 +115,8 @@ export function evaluateOwnerDelete(transcript: OwnerDeleteTranscript, streamsUr
       problems,
     };
   }
-  if ([401, 403, 404, 405].includes(status) && response.code?.trim() && response.type?.trim()) {
+  const decodedUnavailable = status === 501 && response.code === "not_implemented" && response.type === "api_error";
+  if (decodedUnavailable || ([401, 403, 404, 405].includes(status) && response.code?.trim() && response.type?.trim())) {
     return {
       findings: [violated(ENDPOINT, `The decoded target refused an authorized owner DELETE with HTTP ${status}.`)],
       problems,

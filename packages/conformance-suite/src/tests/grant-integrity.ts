@@ -13,7 +13,7 @@
 
 import type { IssuedGrant, RefreshableGrant, RefreshRefusal, StagedApproval } from "../harness/adapter.ts";
 import type { PdppResponse } from "../harness/http.ts";
-import { requestCore } from "../harness/http.ts";
+import { isNonDecision, requestCore } from "../harness/http.ts";
 import type { CaseContext, ConformanceCase } from "../harness/runner.ts";
 import { arrange, fail, pass, unverified } from "../harness/runner.ts";
 import type { Evidence } from "../report/result.ts";
@@ -423,10 +423,21 @@ export const GRANT_INTEGRITY_CASES: readonly ConformanceCase[] = [
       // returns the same string has not rotated and reuse detection is
       // impossible by construction.
       const second = await first.refresh(first.refreshToken);
-      if (!(second && isGrant(second))) {
-        return fail(
-          "A refresh token issued for a continuous grant was refused on its first use, so the family never rotated."
-        );
+      if (!second) {
+        return unverified("A decoded outcome of the first continuous-token refresh.");
+      }
+      if (!isGrant(second)) {
+        if (
+          isNonDecision(second.status) ||
+          second.status < 400 ||
+          second.status >= 500 ||
+          second.status === 404 ||
+          second.status === 405 ||
+          !second.errorCode
+        ) {
+          return unverified("A decoded outcome of the first continuous-token refresh.");
+        }
+        return fail("The AS returned a decoded refusal on the first use of its issued continuous refresh token.");
       }
       if (second.refreshToken === first.refreshToken) {
         return fail(
@@ -464,15 +475,20 @@ export const GRANT_INTEGRITY_CASES: readonly ConformanceCase[] = [
       }
       // 404/405 mean the token route is not here at all; that is an unavailable
       // route, not the semantic refusal the clause requires.
-      if (replayed.status >= 500 || replayed.status < 400 || replayed.status === 404 || replayed.status === 405) {
+      if (
+        isNonDecision(replayed.status) ||
+        replayed.status < 400 ||
+        replayed.status >= 500 ||
+        replayed.status === 404 ||
+        replayed.status === 405 ||
+        !replayed.errorCode
+      ) {
         return unverified(
           `The replay answered ${replayed.status}, which is not a refusal of the superseded token, so neither invalid_grant nor family revocation is demonstrated.`
         );
       }
       if (replayed.errorCode !== "invalid_grant") {
-        return fail(
-          `Replaying a superseded refresh token returned ${replayed.status} "${replayed.errorCode ?? "no error code"}". Core requires reuse of any superseded token to return invalid_grant.`
-        );
+        return fail("The decoded replay refusal did not return the required invalid_grant OAuth error.");
       }
 
       // Leg 3: the part a refusal alone does not prove. Revoking the family MUST

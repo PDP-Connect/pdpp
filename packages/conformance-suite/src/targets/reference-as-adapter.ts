@@ -193,7 +193,19 @@ interface OAuthStaged {
 interface ApprovalRefusal {
   readonly errorCode?: string;
   readonly phase?: "approval";
+  readonly revisionField?: true;
   readonly status: number;
+}
+
+async function approvalRefusalOf(response: Response): Promise<ApprovalRefusal | undefined> {
+  const refusalBody = parseJson(await response.text()) as { error?: { param?: unknown } | string | null } | null;
+  const errorCode = errorCodeOf(refusalBody);
+  if (response.status < 400 || response.status >= 500 || errorCode === undefined) {
+    return undefined;
+  }
+  const detail = refusalBody?.error;
+  const revisionField = typeof detail === "object" && detail !== null && detail.param === "approval_review_revision";
+  return { status: response.status, errorCode, phase: "approval", ...(revisionField && { revisionField: true }) };
 }
 
 export class ReferenceAsAdapter implements TargetAdapter {
@@ -600,9 +612,9 @@ export class ReferenceAsAdapter implements TargetAdapter {
     const location = response.headers.get("location");
     const code = location ? new URL(location, this.config.asUrl).searchParams.get("code") : null;
     if (response.status !== 302 || !code) {
-      const errorCode = errorCodeOf(parseJson(await response.text()));
-      if (response.status >= 400 && response.status < 500 && errorCode !== undefined) {
-        return { status: response.status, errorCode, phase: "approval" };
+      const refusal = await approvalRefusalOf(response);
+      if (refusal) {
+        return refusal;
       }
       throw new PreconditionFailed(`consent approval answered ${response.status} without an authorization code`);
     }
@@ -675,7 +687,11 @@ export class ReferenceAsAdapter implements TargetAdapter {
           grant: null,
           ...(outcome.phase === "approval" &&
             outcome.errorCode && {
-              approvalRefusal: { status: outcome.status, code: outcome.errorCode },
+              approvalRefusal: {
+                status: outcome.status,
+                code: outcome.errorCode,
+                ...(outcome.revisionField && { revisionField: true as const }),
+              },
             }),
         };
       }
