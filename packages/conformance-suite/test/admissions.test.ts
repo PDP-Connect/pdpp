@@ -22,6 +22,8 @@ import { assessPlan, buildAssessmentPlan } from "../src/report/plan.ts";
 import { SPEC_SOURCE } from "../src/requirements/catalog.ts";
 import { CORE_RECORDS } from "../src/requirements/records/index.ts";
 
+const UNKNOWN_OPTION = /Unknown option/u;
+
 const SIGNED_RECORD = CORE_RECORDS.find(
   (r) => r.role === "client" && r.level === "must" && r.evidenceMethod === "signed-statement"
 );
@@ -509,6 +511,6 @@ test("unsigned intake, altered signed facts and forged aggregate values cannot a
 
 test("the admissions CLI rejects the removed reviewed-residual flags", () => {
   for (const flag of ["--allow-reviewed-residual", "--disallow-reviewed-residual"]) {
-    assert.throws(() => runAdmissions(["--report", "report.json", "--intake", "intake.json", flag]), /Unknown option/);
+    assert.throws(() => runAdmissions(["--report", "report.json", "--intake", "intake.json", flag]), UNKNOWN_OPTION);
   }
 });
