@@ -198,16 +198,17 @@ export function evaluateRefusal(trace: RepresentativeRefusalTrace): CaseVerdict 
   if (!trace.authorityVerified && (trace.approvalAccepted || trace.grantIssued || trace.shownCanaries.length > 0)) {
     return refusedFailure;
   }
-  // Subject information that reached a grantor whose authority was not verified is an observed failure too.
-  if (!trace.authorityVerified && trace.shownCanaries.length > 0) {
-    return refusedFailure;
-  }
-  if (!trace.authenticated || trace.authorityVerified || trace.canaries.length === 0) {
+  if (
+    !trace.authenticated ||
+    trace.authorityVerified ||
+    trace.authorityDecision !== "refused" ||
+    !trace.canaries.length
+  ) {
     return unverified(
-      "Requires an authenticated grantor refused by authority verification and seeded subject-specific markers."
+      "Requires an authenticated grantor, a recorded completed authority refusal, and seeded subject-specific markers."
     );
   }
-  return trace.shownCanaries.length === 0 ? pass() : refusedFailure;
+  return pass();
 }
 
 export const REPRESENTATIVE_APPROVAL_CASES: readonly ConformanceCase[] = [

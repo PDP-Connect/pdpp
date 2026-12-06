@@ -8,6 +8,7 @@ import type {
   OpenProviderAction,
   ProviderActionFixture,
   StampEvent,
+  StampPermissions,
   StampResult,
 } from "../src/harness/provider-action.ts";
 import { makeContext, runCase } from "../src/harness/runner.ts";
@@ -158,4 +159,21 @@ it("missing permission evidence skips all provider clauses before executing any 
     assert.equal(clause.result, "not-verified", clause.clauseId);
     assert.ok(clause.cases.every((c) => c.outcome === "not-verified" && c.observation?.kind === "adapter-observed"));
   }
+});
+
+it("an absent result and unchanged provider journal are not a refusal", async () => {
+  const target = Object.assign(new ReferenceTargetAdapter(), {
+    openProviderAction: async (rights: StampPermissions) => {
+      const fixture = await inMemoryProvider()(rights);
+      assert.ok(fixture);
+      return {
+        ...fixture,
+        stamp: (mode: StampResult) =>
+          mode === "record" && !rights.action && rights.data ? Promise.resolve(undefined) : fixture.stamp(mode),
+      };
+    },
+  });
+  const c = PROVIDER_ACTION_CASES.find(({ caseId }) => caseId.endsWith("independent-read-and-action-rights"));
+  assert.ok(c);
+  assert.equal((await runCase(c, makeContext(target, []))).outcome, "not-verified");
 });
