@@ -135,6 +135,23 @@ export function input<T>(value: T | undefined | null | false, name: string): T {
   return value;
 }
 
+const successfulReply = (reply: Pick<PdppResponse, "status">) => reply.status >= 200 && reply.status < 300;
+
+export const decodedListReply = (reply: Pick<PdppResponse, "status" | "json">) =>
+  successfulReply(reply) && Array.isArray(object(reply.json).data);
+
+export function decodedRecordReply(reply: Pick<PdppResponse, "status" | "json">, id: string): boolean {
+  const envelope = object(reply.json);
+  const { data } = envelope;
+  return (
+    successfulReply(reply) &&
+    typeof data === "object" &&
+    data !== null &&
+    !Array.isArray(data) &&
+    (envelope.id === id || object(data).id === id)
+  );
+}
+
 /** Admit only a structured error or an operation-specific decoded success. */
 export function resourceDecision(
   reply: Pick<PdppResponse, "status" | "json">,

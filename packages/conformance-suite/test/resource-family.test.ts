@@ -102,6 +102,17 @@ test("the cases take every identity from the family's fixture", async () => {
   }
 });
 
+const RS6_MISSING = [
+  ["RS-1/query-endpoints-and-owner-delete", "decoded deleted-record refusal or served record"],
+  ["RS-5b/client-request-predicates-rejected", "decoded invalid_request or a decoded list response"],
+  ["RS-10/unknown-parameters-and-shapes-rejected", "decoded invalid_request or a decoded list response"],
+  ["RS-22c/absent-or-invalid-time-excluded-everywhere", "decoded refusal or served record for invalid time"],
+  ["RS-23a/instance-handles-on-records-and-reads", "decoded refusal or served record for the uncovered instance"],
+  ["RS-23e/blob-fetch-requires-instance-id", "decoded missing-instance refusal or the known blob bytes"],
+  ["RS-21a/tokens-bind-to-their-query-context", "decoded token reused under another order reply"],
+  ["RS-21b/session-order-expansion-and-opaque-tokens", "decoded expansion refusal or returned session"],
+] as const;
+
 /**
  * A fault that discloses the internal subject in a single-record read and its refusal is also a disclosure of
  * the subject to a client, which RS-12b judges on those surfaces too. A store that serves a mixed `fields`
@@ -136,12 +147,17 @@ for (const fault of RESOURCE_FAULTS) {
       ).map(({ caseId }) => caseId),
       JSON.stringify(results.filter(({ outcome }) => outcome !== "pass"))
     );
-    for (const result of results) {
-      if (fault === "RS-6" && result.outcome === "not-verified") {
-        assert.ok(result.missingInput.includes("decoded"), JSON.stringify(result));
-      } else {
-        assert.ok(result.outcome === "pass" || result.outcome === "fail", JSON.stringify(result));
-      }
+    const unverified = results.flatMap((result) =>
+      result.outcome === "not-verified" ? [[result.caseId, result.missingInput] as const] : []
+    );
+    const expected = fault === "RS-6" ? RS6_MISSING : [];
+    assert.deepEqual(
+      unverified.map(([caseId]) => caseId),
+      expected.map(([caseId]) => caseId)
+    );
+    for (const [index, [, missing]] of unverified.entries()) {
+      const reason = expected[index]?.[1];
+      assert.ok(reason && missing.includes(reason), missing);
     }
   });
 }
@@ -205,6 +221,32 @@ async function through(
     family: { ...peer, queryBase: `http://127.0.0.1:${port}/v1`, resource: `http://127.0.0.1:${port}` },
     close: () => new Promise<void>((resolve) => server.close(() => resolve())),
   };
+}
+
+const PREDICATE_REPLIES = [
+  ["wrong typed refusal", { error: { code: "invalid_request", type: "api_error" } }, 400, "fail"],
+  ["decoded acceptance", { data: [{ id: "fixture-row" }], has_more: false }, 201, "fail"],
+  ["bare refusal", {}, 400, "not-verified"],
+] as const;
+
+for (const [label, body, status, expected] of PREDICATE_REPLIES) {
+  test(`RS-5b records a ${label} without treating bare framing as proof`, async () => {
+    const peer = await startResourceStandIn();
+    const front = await through(peer, {
+      request: (url) =>
+        url.pathname.endsWith("/records") &&
+        (url.searchParams.has("filter[title]") || url.searchParams.has("filter[created_at][gte]"))
+          ? Response.json(body, { status })
+          : undefined,
+    });
+    try {
+      const result = await runFamilyCase(byId("RS-5b"), { families: { resources: front.family } });
+      assert.equal(result.outcome, expected);
+    } finally {
+      await front.close();
+      await peer.close();
+    }
+  });
 }
 
 test("a store that holds one instance does not Fail RS-13 for want of a second", async () => {
