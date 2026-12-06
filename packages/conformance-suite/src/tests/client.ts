@@ -9,18 +9,32 @@
 import { isDeepStrictEqual } from "node:util";
 import { PreconditionFailed } from "../harness/adapter.ts";
 import type { ClientFixtureResponse, ClientUnderTest, SyncRecord } from "../harness/client-adapter.ts";
+import { captureClientSessions, registerCapturedClientSession } from "../harness/client-adapter.ts";
 import { FIXTURE_SELECTION, requestedDetail } from "../harness/client-oauth.ts";
 import type { ConformanceCase } from "../harness/runner.ts";
 import { fail, pass, unverified } from "../harness/runner.ts";
 import { CLIENT_AUTHORIZATION_RESULT_CASES } from "./client-authorization-results.ts";
 import { CLIENT_DISCOVERY_CASES } from "./client-discovery.ts";
-import { requestAfter, selectionAttempts, surfacedHandlingInput, surfacesPeerOutcome } from "./client-observation.ts";
+import {
+  capturedExchangeEvidence,
+  completedAuthorizationEvidence,
+  observedRecordReads,
+  requestAfter,
+  selectionAttempts,
+  surfacedHandlingInput,
+  surfacesPeerOutcome,
+} from "./client-observation.ts";
 import { CLIENT_READ_DECISION_CASES } from "./client-read-decisions.ts";
 import { CLIENT_RECORD_CASES } from "./client-records.ts";
 import { CLIENT_VIEW_CASES } from "./client-view-opacity.ts";
 
 const STREAM = "fixture_stream";
 /** The wire cases read what the client sent to the peer; a read that never arrived there judges nothing. */
+function observedReadPass(requests: ReturnType<typeof recordReadsAfter>, facts: string) {
+  const evidence = observedRecordReads(requests, facts);
+  return evidence ? pass(evidence) : unverified("Finished responses matching the fixture's recorded requests.");
+}
+
 const UNREACHED = "A client read that reached the peer's record route (the peer saw no record request).";
 const PARAMETER_OFFENCE = /declaration|authority|source/iu;
 const MEMBER_OFFENCE = /declaration|authority/iu;
@@ -68,7 +82,7 @@ const clientThrew = (error: unknown) => {
 const attempt = (action: Promise<unknown>): Promise<void> =>
   action.then(() => undefined, clientThrew).then(() => undefined);
 
-export const CLIENT_CASES: readonly ConformanceCase[] = [
+const CLIENT_CASE_LIST: readonly ConformanceCase[] = [
   // CL-1 and CL-6 remain honest skips: this batch does not add a client
   // envelope-only case or a storage-lifecycle oracle.
 
@@ -102,11 +116,15 @@ export const CLIENT_CASES: readonly ConformanceCase[] = [
         ...(client.fixture.issuedAuthorizations?.() ?? []).map(({ accessToken }) => accessToken),
       ]);
       const usedAccessToken = requests.every(({ headers }) => accepted.has(headers.authorization?.slice(7) ?? ""));
-      return requests.length === 1 && usedAccessToken
-        ? pass()
-        : fail(
-            `Expected one record request bearing the access token the peer issued; observed ${requests.length} request(s)${usedAccessToken ? "" : " and a bearer that is not the peer's access token"}.`
-          );
+      if (requests.length !== 1 || !usedAccessToken) {
+        return fail(
+          `Expected one record request bearing the access token the peer issued; observed ${requests.length} request(s)${usedAccessToken ? "" : " and a bearer that is not the peer's access token"}.`
+        );
+      }
+      if (requests[0]?.responseStatus !== 401) {
+        return unverified("The expected completed revocation response was not observed.");
+      }
+      return observedReadPass(requests, "Peer matched the requested bearer to its issued token and recorded one read.");
     },
   },
 
@@ -455,7 +473,10 @@ export const CLIENT_CASES: readonly ConformanceCase[] = [
       return reads.length === 2 &&
         reads[1]?.query.cursor === NEXT_CURSOR &&
         reads.every(({ headers }) => headers["pdpp-version"] === "0.1")
-        ? pass()
+        ? observedReadPass(
+            reads,
+            "The peer logged 0.1 on the first request and on the request with its continuation cursor."
+          )
         : fail("Expected contract 0.1 on both the first and subsequent synchronization requests.");
     },
   },
@@ -473,6 +494,7 @@ export const CLIENT_CASES: readonly ConformanceCase[] = [
       if (!(first.ok && sameCopy(await client.storedCopy(STREAM), [INITIAL_RECORD]))) {
         return fail("A correctly versioned synchronization response did not establish the baseline.");
       }
+      const observed: ReturnType<typeof recordReadsAfter>[number][] = [];
       const changed = { ...INITIAL_RECORD, data: { title: "Data from an unconfirmed contract" } };
       for (const version of [null, "9.0", ["0.1", "0.1"]]) {
         client.fixture.configure({ kind: "page", records: [changed], nextChangesSince: "unconfirmed", version });
@@ -489,8 +511,12 @@ export const CLIENT_CASES: readonly ConformanceCase[] = [
         ) {
           return fail(`The client used or retried a response with PDPP-Version ${JSON.stringify(version)}.`);
         }
+        observed.push(...requests);
       }
-      return pass();
+      return observedReadPass(
+        observed,
+        "Three controlled version variants each produced one read; stored-copy readback matched the seeded baseline each time."
+      );
     },
   },
 
@@ -515,6 +541,7 @@ export const CLIENT_CASES: readonly ConformanceCase[] = [
       if (requests.length === 0) {
         return unverified("The client sent no authorization request to the fixture.");
       }
+      let decodedSelection = false;
       const offences = requests.flatMap((request) => {
         const params =
           request.method === "GET"
@@ -527,6 +554,7 @@ export const CLIENT_CASES: readonly ConformanceCase[] = [
           }
         }
         const requested = requestedDetail(params);
+        decodedSelection ||= requested !== undefined;
         if (requested && !isDeepStrictEqual(requested.source, FIXTURE_SELECTION.source)) {
           found.push("a source other than the one it was given");
         }
@@ -538,10 +566,11 @@ export const CLIENT_CASES: readonly ConformanceCase[] = [
         return found;
       });
       if (offences.length > 0) {
-        return fail(`The authorization request introduced ${[...new Set(offences)].join(", ")}.`);
+        return fail("The authorization request introduced a source binding or forbidden declaration/authority member.");
       }
-      return authorized.ok && client.fixture.issuedAuthorizations().length > issued
-        ? pass()
+      const evidence = completedAuthorizationEvidence(client, before, issued, authorized);
+      return decodedSelection && evidence
+        ? pass([evidence])
         : unverified("The peer did not observe a completed supported fixture authorization.");
     },
   },
@@ -587,13 +616,27 @@ export const CLIENT_CASES: readonly ConformanceCase[] = [
         return unverified("Requires a ClientUnderTest adapter with a fixture request log.");
       }
       const opaqueCursor = "eyJjdXJzb3IiOiLihJzihJ3ihJ4ifQ";
-      client.fixture.configure({ kind: "page", nextCursor: opaqueCursor, nextChangesSince: CHANGES_SINCE });
+      client.fixture.configure({
+        kind: "paginated-session",
+        first: { kind: "page", hasMore: true, nextCursor: opaqueCursor },
+        terminal: { kind: "page", nextChangesSince: CHANGES_SINCE },
+      });
       const before = client.fixture.requestLog().length;
+      await client.readPage(STREAM);
+      const initialReads = recordReadsAfter(client, before);
+      if (initialReads.length !== 1 || initialReads[0]?.query.cursor || initialReads[0]?.responseStatus !== 200) {
+        return unverified("A completed first page from the peer that issued the fixture cursor.");
+      }
+      const afterIssuance = client.fixture.requestLog().length;
       await client.readPage(STREAM, opaqueCursor);
-      const [request] = recordReadsAfter(client, before);
-      return request?.query.cursor === opaqueCursor
-        ? pass()
-        : fail(`Expected cursor=${opaqueCursor}; observed ${JSON.stringify(request?.query ?? {})}.`);
+      const followUps = recordReadsAfter(client, afterIssuance);
+      if (followUps.length === 0) {
+        return unverified("A subsequent read that reached the peer after cursor issuance.");
+      }
+      if (followUps.length !== 1 || followUps[0]?.query.cursor !== opaqueCursor) {
+        return fail("The peer did not receive exactly one subsequent read with the byte-identical cursor it issued.");
+      }
+      return observedReadPass([...initialReads, ...followUps], "The peer's issued cursor was forwarded unchanged.");
     },
   },
 
@@ -653,14 +696,17 @@ export const CLIENT_CASES: readonly ConformanceCase[] = [
           `The client acted on the cursor_expired code of a 403 response: it sent ${reads.length} record requests, not 1.`
         );
       }
+      if (reads[0]?.responseStatus !== 403) {
+        return unverified("The peer's completed 403 response was not observed.");
+      }
       if (!surfacesPeerOutcome(client)) {
-        return pass();
+        return observedReadPass(reads, "The peer completed the 403 carrying cursor_expired and logged no retry.");
       }
       if ("threw" in result) {
         return fail(`The client threw on a 403 carrying a status-incompatible code: ${result.threw}`);
       }
       return !result.ok && result.status === 403 && result.errorCode === "cursor_expired"
-        ? pass()
+        ? observedReadPass(reads, "The peer logged one exchange and the client surfaced the matching 403.")
         : fail(`Expected the actual 403 to remain authoritative; observed ${JSON.stringify(result)}.`);
     },
   },
@@ -782,3 +828,40 @@ export const CLIENT_CASES: readonly ConformanceCase[] = [
   ...CLIENT_READ_DECISION_CASES,
   ...CLIENT_VIEW_CASES,
 ];
+
+/**
+ * A client Pass carries the exchanges the capture harness recorded while the
+ * case ran, attached here in one place rather than recorded per case. The
+ * direct fixture's exchanges from the case's start and every fixture or
+ * issuer session the case itself started are the observation the check
+ * consumed, tied to the record this case decides. A case that already
+ * recorded its own evidence keeps it; a failure is unchanged, so fault
+ * injection still fails on the case's own oracle. A Pass resting on no
+ * completed captured exchange is not verified, naming that missing input.
+ */
+function withCapturedEvidence(testCase: ConformanceCase): ConformanceCase {
+  return {
+    ...testCase,
+    async run(context) {
+      const { client } = context;
+      const start = client?.fixture.requestLog().length ?? 0;
+      const { result: verdict, sessions } = await captureClientSessions(async () => {
+        if (client) {
+          registerCapturedClientSession(() => client.fixture.requestLog().slice(start));
+        }
+        return await testCase.run(context);
+      });
+      if (verdict.outcome !== "pass" || verdict.evidence?.length) {
+        return verdict;
+      }
+      const evidence = capturedExchangeEvidence(sessions);
+      return evidence.length
+        ? { ...verdict, evidence }
+        : unverified(
+            "A completed captured peer exchange supporting this client check: the harness captured none while the case ran."
+          );
+    },
+  };
+}
+
+export const CLIENT_CASES: readonly ConformanceCase[] = CLIENT_CASE_LIST.map(withCapturedEvidence);
