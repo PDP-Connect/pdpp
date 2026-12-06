@@ -117,10 +117,10 @@ function stringListViolation(
   uniqueNonEmpty: boolean
 ): GrantSchemaViolation | null {
   if (!Array.isArray(value)) {
-    return { path, message: `${rule} Got ${JSON.stringify(value)}.` };
+    return { path, message: `${rule}` };
   }
   if (!value.every((member) => typeof member === "string")) {
-    return { path, message: `${rule} Got a non-string member: ${JSON.stringify(value)}.` };
+    return { path, message: `${rule} Got a non-string member.` };
   }
   if (!uniqueNonEmpty) {
     return null;
@@ -129,10 +129,10 @@ function stringListViolation(
     return { path, message: `${rule} Got an empty array.` };
   }
   if (!value.every(isNonEmptyString)) {
-    return { path, message: `${rule} Got an empty-string member: ${JSON.stringify(value)}.` };
+    return { path, message: `${rule} Got an empty-string member.` };
   }
   if (new Set(value).size !== value.length) {
-    return { path, message: `${rule} Got duplicate members: ${JSON.stringify(value)}.` };
+    return { path, message: `${rule} Got duplicate members.` };
   }
   return null;
 }
@@ -146,14 +146,14 @@ function exactObjectViolation(
   rule: string
 ): GrantSchemaViolation[] {
   if (!isRecord(value)) {
-    return [{ path, message: `${rule} Got ${JSON.stringify(value)}.` }];
+    return [{ path, message: `${rule}` }];
   }
   const violations: GrantSchemaViolation[] = [];
   for (const key of required) {
     if (!isNonEmptyString(value[key])) {
       violations.push({
         path: `${path}.${key}`,
-        message: `${rule} \`${key}\` is absent or not a non-empty string (got ${JSON.stringify(value[key])}).`,
+        message: `${rule} \`${key}\` is absent or not a non-empty string.`,
       });
     }
   }
@@ -161,8 +161,8 @@ function exactObjectViolation(
   for (const key of Object.keys(value)) {
     if (!allowed.has(key)) {
       violations.push({
-        path: `${path}.${key}`,
-        message: `${rule} \`${key}\` is not one of its permitted keys (${[...allowed].join(", ")}).`,
+        path: `${path}.<unknown>`,
+        message: `${rule} The object includes an unknown member; allowed keys: ${[...allowed].join(", ")}.`,
       });
     }
   }
@@ -176,7 +176,7 @@ const TIME_CONSTRAINT_KEYS = new Set(["field", "type", "since", "until"]);
 
 function timeConstraintViolations(tc: unknown, at: string): GrantSchemaViolation[] {
   if (!isRecord(tc)) {
-    return [{ path: at, message: `${TIME_CONSTRAINT_RULE} Got ${JSON.stringify(tc)}.` }];
+    return [{ path: at, message: `${TIME_CONSTRAINT_RULE}` }];
   }
   const violations: GrantSchemaViolation[] = [];
   if (!isNonEmptyString(tc.field)) {
@@ -191,8 +191,8 @@ function timeConstraintViolations(tc: unknown, at: string): GrantSchemaViolation
   for (const key of Object.keys(tc)) {
     if (!TIME_CONSTRAINT_KEYS.has(key)) {
       violations.push({
-        path: `${at}.${key}`,
-        message: `${TIME_CONSTRAINT_RULE} \`${key}\` is not one of its members (field, type, since, until).`,
+        path: `${at}.<unknown>`,
+        message: `${TIME_CONSTRAINT_RULE} The constraint includes an unknown member.`,
       });
     }
   }
@@ -206,7 +206,7 @@ function timeConstraintViolations(tc: unknown, at: string): GrantSchemaViolation
     if (tc[bound] !== undefined && !isTemporalScalar(tc[bound])) {
       violations.push({
         path: `${at}.${bound}`,
-        message: `${TIME_CONSTRAINT_RULE} \`${bound}\`, when present, is an ISO 8601 string. Got ${JSON.stringify(tc[bound])}.`,
+        message: `${TIME_CONSTRAINT_RULE} \`${bound}\`, when present, is an ISO 8601 string.`,
       });
     }
   }
@@ -215,13 +215,13 @@ function timeConstraintViolations(tc: unknown, at: string): GrantSchemaViolation
 
 function streamNameViolations(name: unknown, at: string): GrantSchemaViolation[] {
   if (!isNonEmptyString(name)) {
-    return [{ path: at, message: `StreamGrant \`name\` is required. Got ${JSON.stringify(name)}.` }];
+    return [{ path: at, message: "StreamGrant `name` is required." }];
   }
   if (name.includes("*")) {
     return [
       {
         path: at,
-        message: `StreamGrant \`name\` is "always concrete; no wildcards in issued grants". Got ${JSON.stringify(name)}.`,
+        message: `StreamGrant \`name\` is "always concrete; no wildcards in issued grants".`,
       },
     ];
   }
@@ -264,7 +264,7 @@ function clientDisplayViolations(client: unknown): GrantSchemaViolation[] {
   return [
     {
       path: "client.client_display",
-      message: `Section 7's \`client_display\`, when retained, is requester identity metadata resolved by the AS. Got ${JSON.stringify(client.client_display)}, which is not an object.`,
+      message: `Section 7's \`client_display\`, when retained, is requester identity metadata resolved by the AS. The returned member is not an object.`,
     },
   ];
 }
@@ -274,26 +274,26 @@ const RETENTION_RULE =
 
 function retentionViolations(retention: unknown): GrantSchemaViolation[] {
   if (!isRecord(retention)) {
-    return [{ path: "retention", message: `${RETENTION_RULE} Got ${JSON.stringify(retention)}.` }];
+    return [{ path: "retention", message: `${RETENTION_RULE}` }];
   }
   const violations: GrantSchemaViolation[] = [];
   if (typeof retention.max_duration !== "string" || !POSITIVE_DAYS.test(retention.max_duration)) {
     violations.push({
       path: "retention.max_duration",
-      message: `${RETENTION_RULE} \`max_duration\` is absent or not a string. Got ${JSON.stringify(retention.max_duration)}.`,
+      message: `${RETENTION_RULE} \`max_duration\` is absent or not a string.`,
     });
   }
   if (!ON_EXPIRY.has(retention.on_expiry as string)) {
     violations.push({
       path: "retention.on_expiry",
-      message: `${RETENTION_RULE} Got ${JSON.stringify(retention.on_expiry)}.`,
+      message: `${RETENTION_RULE} The returned on_expiry is unsupported.`,
     });
   }
   for (const key of Object.keys(retention)) {
     if (key !== "max_duration" && key !== "on_expiry") {
       violations.push({
-        path: `retention.${key}`,
-        message: `${RETENTION_RULE} \`${key}\` is not one of its members (max_duration, on_expiry).`,
+        path: "retention.<unknown>",
+        message: `${RETENTION_RULE} Retention includes an unknown member.`,
       });
     }
   }
@@ -306,7 +306,7 @@ function streamViolations(stream: unknown, index: number): GrantSchemaViolation[
     return [
       {
         path: at,
-        message: `Section 7 requires each \`streams\` member to be a StreamGrant object. Got ${JSON.stringify(stream)}.`,
+        message: "Section 7 requires each `streams` member to be a StreamGrant object.",
       },
     ];
   }
@@ -380,7 +380,7 @@ function purposeViolations(code: unknown, description: unknown): GrantSchemaViol
   if (typeof code !== "string" || !ABSOLUTE_URI.test(code)) {
     violations.push({
       path: "purpose_code",
-      message: `Section 7 requires \`purpose_code\` as a URI. Got ${JSON.stringify(code)}.`,
+      message: "Section 7 requires `purpose_code` as a URI.",
     });
   }
   if (
@@ -479,28 +479,26 @@ function grantorViolations(grantors: unknown): GrantSchemaViolation[] {
  */
 export function grantSchemaViolations(artifact: unknown): readonly GrantSchemaViolation[] {
   if (!isRecord(artifact)) {
-    return [
-      { path: "", message: `Section 7 requires the grant to be a JSON object. Got ${JSON.stringify(artifact)}.` },
-    ];
+    return [{ path: "", message: "Section 7 requires the grant to be a JSON object." }];
   }
   const violations: GrantSchemaViolation[] = [];
 
   if (artifact.version !== REQUIRED_GRANT_VERSION) {
     violations.push({
       path: "version",
-      message: `Section 7 requires \`version\` to be exactly "${REQUIRED_GRANT_VERSION}". Got ${JSON.stringify(artifact.version)}.`,
+      message: `Section 7 requires \`version\` to be exactly "${REQUIRED_GRANT_VERSION}".`,
     });
   }
   if (!isNonEmptyString(artifact.grant_id)) {
     violations.push({
       path: "grant_id",
-      message: `Section 7 requires \`grant_id\`. Got ${JSON.stringify(artifact.grant_id)}.`,
+      message: "Section 7 requires `grant_id`.",
     });
   }
   if (!isTemporalScalar(artifact.issued_at)) {
     violations.push({
       path: "issued_at",
-      message: `Section 7 requires \`issued_at\` as an ISO 8601 string. Got ${JSON.stringify(artifact.issued_at)}.`,
+      message: "Section 7 requires `issued_at` as an ISO 8601 string.",
     });
   }
 
@@ -563,14 +561,14 @@ export function grantSchemaViolations(artifact: unknown): readonly GrantSchemaVi
   if (!ACCESS_MODES.has(artifact.access_mode as string)) {
     violations.push({
       path: "access_mode",
-      message: `Section 7 requires \`access_mode\` to be exactly "single_use" or "continuous". Got ${JSON.stringify(artifact.access_mode)}.`,
+      message: `Section 7 requires \`access_mode\` to be exactly "single_use" or "continuous".`,
     });
   }
 
   if (!Array.isArray(artifact.streams) || artifact.streams.length === 0) {
     violations.push({
       path: "streams",
-      message: `Section 7 requires \`streams\` as a non-empty StreamGrant array, always expanded, no wildcards. Got ${JSON.stringify(artifact.streams)}.`,
+      message: "Section 7 requires `streams` as a non-empty StreamGrant array, always expanded, no wildcards.",
     });
   } else {
     artifact.streams.forEach((stream, index) => {
@@ -589,7 +587,7 @@ export function grantSchemaViolations(artifact: unknown): readonly GrantSchemaVi
   if (artifact.selection_preset !== undefined && typeof artifact.selection_preset !== "string") {
     violations.push({
       path: "selection_preset",
-      message: `Section 7's optional \`selection_preset\` is a string when present. Got ${JSON.stringify(artifact.selection_preset)}.`,
+      message: `Section 7's optional \`selection_preset\` is a string when present.`,
     });
   }
 
@@ -600,7 +598,7 @@ export function grantSchemaViolations(artifact: unknown): readonly GrantSchemaVi
   if (artifact.expires_at !== undefined && !isTemporalScalar(artifact.expires_at)) {
     violations.push({
       path: "expires_at",
-      message: `Section 7's optional \`expires_at\` is an ISO 8601 string when present; absent means no expiry. Got ${JSON.stringify(artifact.expires_at)}.`,
+      message: `Section 7's optional \`expires_at\` is an ISO 8601 string when present; absent means no expiry.`,
     });
   }
 

@@ -15,7 +15,7 @@ import { ReferenceAsAdapter } from "../src/targets/reference-as-adapter.ts";
 import { hasDecision } from "../src/tests/declaration-admission.ts";
 
 const HTTP_400 = /HTTP 400/u;
-const REVOKE_DENIED = /revoke-denied/u;
+const REFUSED_STEP = /step was refused: HTTP 401/u;
 const SECRET = "ownertok-9f8e7d6c5b4a";
 
 describe("describeRefusedStep never prints credential material the target echoes", () => {
@@ -33,9 +33,10 @@ describe("describeRefusedStep never prints credential material the target echoes
       assert.match(text, HTTP_400);
     });
   }
-  it("keeps an ordinary refusal reason", async () => {
+  it("keeps only the suite step and HTTP status", async () => {
     const text = await describeRefusedStep("step", new Response('{"error":"revoke-denied"}', { status: 401 }));
-    assert.match(text, REVOKE_DENIED);
+    assert.match(text, REFUSED_STEP);
+    assert.ok(!text.includes("revoke-denied"));
   });
 });
 

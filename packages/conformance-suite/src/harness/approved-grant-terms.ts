@@ -128,12 +128,12 @@ const STREAM_MEMBERS = new Set([
 function unknownMembers(record: Record<string, unknown>, known: ReadonlySet<string>, label: string): string[] {
   return Object.keys(record)
     .filter((member) => !known.has(member))
-    .map((member) => `${label} carries member ${JSON.stringify(member)}, which Core Section 7 does not define`);
+    .map(() => `${label} carries an unknown member, which Core Section 7 does not define`);
 }
 
 function streamDifferences(frozen: Record<string, unknown>, approved: ApprovedStreamTerms): string[] {
   const found: string[] = [];
-  const label = `stream ${approved.name}`;
+  const label = "Approved stream";
   found.push(...unknownMembers(frozen, STREAM_MEMBERS, label));
   const lists: readonly [string, unknown, readonly string[] | undefined][] = [
     ["fields", frozen.fields, approved.fields],
@@ -142,14 +142,12 @@ function streamDifferences(frozen: Record<string, unknown>, approved: ApprovedSt
   ];
   for (const [member, actual, expected] of lists) {
     if (!sameSet(distinctStrings(actual), expected ?? [])) {
-      found.push(`${label} ${member} ${JSON.stringify(actual)} differ from approved ${JSON.stringify(expected)}`);
+      found.push(`${label} ${member} differ from the approved set`);
     }
   }
   const resources = frozen.resources === undefined ? undefined : distinctStrings(frozen.resources);
   if (approved.resources === undefined ? frozen.resources !== undefined : !sameSet(resources, approved.resources)) {
-    found.push(
-      `${label} resources ${JSON.stringify(frozen.resources)} differ from approved ${JSON.stringify(approved.resources)}`
-    );
+    found.push(`${label} resources differ from the approved set`);
   }
   const { timeConstraint } = approved;
   const approvedWindow = timeConstraint && {
@@ -178,14 +176,12 @@ export function grantTermDifferences(grant: unknown, approved: ApprovedGrantTerm
   ];
   for (const [member, actual, expected] of scalars) {
     if (actual !== expected) {
-      found.push(`${member} ${JSON.stringify(actual)} differs from approved ${JSON.stringify(expected)}`);
+      found.push(`${member} differs from the approved value`);
     }
   }
   const permissions = frozen.processing_permissions === undefined ? [] : distinctStrings(frozen.processing_permissions);
   if (!sameSet(permissions, approved.processingPermissions)) {
-    found.push(
-      `processing_permissions ${JSON.stringify(frozen.processing_permissions)} differ from approved ${JSON.stringify(approved.processingPermissions)}`
-    );
+    found.push("processing_permissions differ from the approved set");
   }
   if (carriesProcessingPermission(frozen.extensions)) {
     found.push("extensions carries a processing permission, which Core carries only in processing_permissions");
@@ -194,7 +190,7 @@ export function grantTermDifferences(grant: unknown, approved: ApprovedGrantTerm
   const approvedNames = new Set(approved.streams.map(({ name }) => name));
   for (const row of rows) {
     if (!(row && typeof row.name === "string" && approvedNames.has(row.name))) {
-      found.push(`stream ${JSON.stringify(row?.name)} was not approved`);
+      found.push("The issued grant contains a stream that was not approved");
     }
   }
   for (const stream of approved.streams) {
@@ -203,7 +199,7 @@ export function grantTermDifferences(grant: unknown, approved: ApprovedGrantTerm
     if (matches.length === 1 && only) {
       found.push(...streamDifferences(only, stream));
     } else {
-      found.push(`stream ${stream.name} appears ${matches.length} times, not once`);
+      found.push(`An approved stream appears ${matches.length} times, not once`);
     }
   }
   return found;

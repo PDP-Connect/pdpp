@@ -145,7 +145,7 @@ const MUTANTS: readonly {
   },
   {
     rule: "`subject` carries no key beyond `id`",
-    path: "subject.email",
+    path: "subject.<unknown>",
     mutate: (g) => {
       g.subject = { id: "user_abc123", email: "owner@example.test" };
     },
