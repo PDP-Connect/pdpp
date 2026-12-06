@@ -13,7 +13,7 @@ import type {
 } from "../harness/held-data-deployment.ts";
 import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
 import { fail, unverified as notVerified, pass } from "../harness/runner.ts";
-import type { AssertionEvidence } from "../report/result.ts";
+import type { AssertionEvidence, AssertionOutcome } from "../report/result.ts";
 import { absentCapability, DOWNSTREAM_HOLDERS, OWN_DISCONNECT } from "./held-data-absence.ts";
 
 export const HOUR = 60 * 60 * 1000;
@@ -21,7 +21,36 @@ export const DAY = 24 * HOUR;
 export const T0 = Date.UTC(2026, 6, 1);
 export const DELETE_BOUND = 30 * DAY;
 
-export type HeldDataVerdict = CaseVerdict & { readonly heldDataEvidence?: AssertionEvidence };
+export type HeldDataVerdict = CaseVerdict & {
+  readonly heldDataEvidence?: AssertionEvidence;
+  readonly heldDataByRecord?: Readonly<Partial<Record<string, AssertionOutcome>>>;
+};
+
+export function judgeHeldDataReadback<T>(
+  readback: T,
+  checks: Readonly<Record<string, (value: T) => boolean | undefined>>,
+  observations: Readonly<Record<string, { pass: string; fail: string; missing: string }>>
+): Readonly<Partial<Record<string, AssertionOutcome>>> {
+  return Object.fromEntries(
+    Object.entries(checks).map(([id, check]): [string, AssertionOutcome] => {
+      const verdict = check(readback);
+      const facts = observations[id];
+      if (verdict === undefined || !facts) {
+        return [
+          id,
+          { outcome: "not-verified", missingInput: facts?.missing ?? "A named held-data readback predicate." },
+        ];
+      }
+      const evidence: [AssertionEvidence] = [
+        {
+          source: "Controlled held-data fixture readback",
+          observation: verdict ? facts.pass : facts.fail,
+        },
+      ];
+      return verdict ? [id, { outcome: "pass", evidence }] : [id, { outcome: "fail", detail: facts.fail, evidence }];
+    })
+  );
+}
 
 export function heldDataPass(observation: string): HeldDataVerdict {
   return { outcome: "pass", heldDataEvidence: { source: "Held-data fixture readback", observation } };
@@ -329,6 +358,50 @@ const stopUse = (receipt: number, label: string, outage = false) =>
     }
   );
 
+function redeliveryReadback(readback: {
+  coveredRemains: boolean;
+  independentHeld: boolean;
+  receiptObserved: boolean;
+}): HeldDataVerdict {
+  const { coveredRemains } = readback;
+  const heldDataByRecord = judgeHeldDataReadback(
+    readback,
+    {
+      "C4-1": (view) => {
+        if (view.coveredRemains) {
+          return false;
+        }
+        return view.independentHeld || undefined;
+      },
+      // A changed receipt disproves stability; an unchanged receipt with surviving data is
+      // insufficient to distinguish an extended deletion deadline from missed execution.
+      "C4-2": (view) => {
+        if (!view.receiptObserved) {
+          return false;
+        }
+        return (!view.coveredRemains && view.independentHeld) || undefined;
+      },
+    },
+    {
+      "C4-1": {
+        pass: "Covered copy and derivative absent at the original deletion bound; the independent control survived.",
+        fail: "A covered copy or derivative was still present at the original deletion bound.",
+        missing: "Independent surviving copy establishing that the readback discriminated covered copies.",
+      },
+      "C4-2": {
+        pass: "The same first receipt remained recorded after redelivery, and deletion completed by its original bound.",
+        fail: "The first-receipt record changed or duplicated after redelivery.",
+        missing: "Direct evidence of the deadline or completed selective deletion by the first receipt's bound.",
+      },
+    }
+  );
+  const fallback =
+    coveredRemains || !readback.independentHeld || !readback.receiptObserved
+      ? fail("Covered data survived, an independent control was lost, or redelivery changed first receipt.")
+      : pass();
+  return { ...fallback, heldDataByRecord };
+}
+
 const deletion = (scenario: "retention-first" | "redelivery" | "package-child") =>
   heldDataCase(
     "CL-22",
@@ -382,6 +455,14 @@ const deletion = (scenario: "retention-first" | "redelivery" | "package-child") 
           (copy.markers.includes(covered.marker) && !copy.inputs.includes(independent.id))
       );
       const firstReceipt = state.receipts.filter((entry) => entry.instructionId === erase.instructionId);
+      if (scenario === "redelivery") {
+        return redeliveryReadback({
+          coveredRemains,
+          independentHeld: holds(state, independent.id),
+          receiptObserved: firstReceipt.length === 1 && recordedReceipt(state, erase, receipt),
+        });
+      }
+
       if (
         coveredRemains ||
         !holds(state, independent.id) ||

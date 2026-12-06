@@ -20,6 +20,8 @@ export interface LegacyBinding {
   /** Options for the family's client. */
   readonly client?: HeldDataClientOptions | undefined;
   readonly legacy: ConformanceCase;
+  /** The shared scenario proves its separately named, explicitly returned record predicates. */
+  readonly perRecord?: boolean;
   readonly requirements: CaseRecords;
 }
 
@@ -80,11 +82,17 @@ export function outcomeOf(
   }
 }
 
-export function legacyFamilyCase({ client: options, legacy, requirements }: LegacyBinding): FamilyCase<"heldData"> {
+export function legacyFamilyCase({
+  client: options,
+  legacy,
+  perRecord,
+  requirements,
+}: LegacyBinding): FamilyCase<"heldData"> {
   return {
     caseId: legacy.caseId,
     family: "heldData",
     requirements,
+    ...(perRecord && { verdict: "per-record" }),
     async run(family: HeldDataFamily) {
       const client = await family.openClient({
         ...options,
@@ -96,17 +104,31 @@ export function legacyFamilyCase({ client: options, legacy, requirements }: Lega
         () => client.fixture.close(),
         async () => {
           let heldDataEvidence: AssertionEvidence | undefined;
+          let heldDataByRecord: HeldDataVerdict["heldDataByRecord"];
           const result = await runCase(
             {
               ...legacy,
               async run(context) {
                 const verdict: HeldDataVerdict = await legacy.run(context);
-                ({ heldDataEvidence } = verdict);
+                ({ heldDataEvidence, heldDataByRecord } = verdict);
                 return verdict;
               },
             },
             { ...makeContext(new ReferenceTargetAdapter(), []), client }
           );
+          if (perRecord) {
+            return {
+              byRecord: Object.fromEntries(
+                requirements.map(({ id }) => [
+                  id,
+                  heldDataByRecord?.[id] ?? {
+                    outcome: "not-verified",
+                    missingInput: result.detail ?? "A completed observation for this record.",
+                  },
+                ])
+              ),
+            };
+          }
           return outcomeOf(requirements, legacy.assertion, { ...result, heldDataEvidence });
         }
       );

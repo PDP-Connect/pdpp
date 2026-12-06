@@ -30,7 +30,15 @@ const cites = (testCase: (typeof HELD_DATA_FAMILY_CASES)[number], id: string) =>
 async function run(testCase: (typeof HELD_DATA_FAMILY_CASES)[number], fault?: HeldDataFault) {
   const standIn = createHeldDataStandIn();
   standIn.fault(fault);
-  return await runFamilyCase(testCase, { families: { heldData: standIn } });
+  const adapter = { families: { heldData: standIn } };
+  if (testCase.verdict === "per-record") {
+    const results = await runFamilyAssertions(testCase, adapter);
+    const exact = results.find(({ caseId }) => caseId === `${testCase.caseId}@${fault}`);
+    const result = exact ?? results.find(({ outcome }) => outcome !== "pass") ?? results[0];
+    assert.ok(result, testCase.caseId);
+    return { ...result, caseId: testCase.caseId };
+  }
+  return await runFamilyCase(testCase, adapter);
 }
 
 test("every held-data case cites inventory records and passes the record oracle", async () => {

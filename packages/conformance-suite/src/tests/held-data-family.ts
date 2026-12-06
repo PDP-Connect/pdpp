@@ -12,4 +12,4 @@ export const HELD_DATA_FAMILY_CASES: readonly FamilyCase<"heldData">[] = [
   ...HELD_DATA_CLIENT_CASES,
   ...HELD_DATA_RETAINED_CASES,
   ...HELD_DATA_RECIPIENT_CASES,
-].map(judged);
+].map((testCase) => (testCase.verdict === "per-record" ? testCase : judged(testCase)));

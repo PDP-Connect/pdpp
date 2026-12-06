@@ -11,9 +11,11 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { HeldDataFault } from "../src/harness/families/held-data.ts";
 import { heldDataDefects } from "../src/harness/families/held-data.ts";
-import { familyPlanItems, runFamilyCase } from "../src/harness/runner.ts";
+import { assertionId, familyPlanItems, runFamilyAssertions, runFamilyCase } from "../src/harness/runner.ts";
 import { createHeldDataStandIn } from "../src/harness/standins/held-data-stand-in.ts";
+import type { AssertionResult } from "../src/report/result.ts";
 import { buildAssessmentReport } from "../src/report/result.ts";
+import type { RequirementRecord } from "../src/requirements/catalog.ts";
 import { CORE_RECORDS } from "../src/requirements/records/index.ts";
 import { HELD_DATA_FAMILY_CASES } from "../src/tests/held-data-family.ts";
 import { HELD_DATA_UNOBSERVED_CELLS } from "../src/tests/held-data-family-records.ts";
@@ -79,7 +81,19 @@ test("each cited cell of a narrowed row has its own defect, and the case fails u
       assert.ok(heldDataDefects(caseId, cells, cell)?.length, `${caseId} ${cell}`);
       const standIn = createHeldDataStandIn();
       standIn.fault(cell as HeldDataFault);
-      // biome-ignore lint/performance/noAwaitInLoops: each cell's fault needs its own stand-in and peer.
+      if (testCase.verdict === "per-record") {
+        const citedRequirement: RequirementRecord | undefined = testCase.requirements.find(({ id }) => id === cell);
+        assert.ok(citedRequirement, cell);
+        // biome-ignore lint/performance/noAwaitInLoops: each cell's fault needs its own peer.
+        const results: readonly AssertionResult[] = await runFamilyAssertions(testCase, {
+          families: { heldData: standIn },
+        });
+        assert.equal(
+          results.find((entry) => entry.caseId === assertionId(testCase, citedRequirement))?.outcome,
+          "fail"
+        );
+        continue;
+      }
       const result: Awaited<ReturnType<typeof runFamilyCase>> = await runFamilyCase(testCase, {
         families: { heldData: standIn },
       });
