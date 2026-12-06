@@ -218,6 +218,8 @@ export function normalizeGrant(grant: Record<string, unknown>): Record<string, u
   };
 }
 
+const INTROSPECTION_BASIC = /^Basic\s+realm="introspection"$/iu;
+
 export const AUTHORIZATION_SERVER_CASES: readonly ConformanceCase[] = [
   // ---------------------------------------------------------------- AS-9 ---
   // AS-9 is `applicability: "always"` (grant-bound tokens with PDPP extension
@@ -569,7 +571,9 @@ export const AUTHORIZATION_SERVER_CASES: readonly ConformanceCase[] = [
         headers: { "content-type": "application/x-www-form-urlencoded" },
         body: `token=${encodeURIComponent(grant.accessToken)}`,
       });
-      const body = response.json as (IntrospectionBody & { error?: string | { code?: string } }) | undefined;
+      const body = response.json as
+        | (IntrospectionBody & { error?: string | { code?: string; type?: string } | null })
+        | undefined;
       if (response.status === 200 && body?.active === true) {
         return fail("Introspection returned a decoded active grant without resource-server authentication.", [
           response.evidence,
@@ -577,7 +581,17 @@ export const AUTHORIZATION_SERVER_CASES: readonly ConformanceCase[] = [
       }
       const error = typeof body?.error === "string" ? body.error : body?.error?.code;
       // A generic challenge could be from a proxy; this adapter does not bind a realm to the AS.
-      if ((response.status === 401 || response.status === 403) && error === "invalid_client") {
+      const structuredReferenceRefusal =
+        response.status === 401 &&
+        typeof body?.error === "object" &&
+        body.error !== null &&
+        body.error.type === "authentication_error" &&
+        error === "context.authentication_failed" &&
+        INTROSPECTION_BASIC.test(response.headers.get("www-authenticate") ?? "");
+      if (
+        ((response.status === 401 || response.status === 403) && error === "invalid_client") ||
+        structuredReferenceRefusal
+      ) {
         return pass([response.evidence]);
       }
       return unverified("No decoded introspection authentication result attributable to this endpoint was observed.");
