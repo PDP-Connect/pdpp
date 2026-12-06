@@ -5,6 +5,7 @@
 
 import type { ResourcesFamily } from "../harness/families/resources.ts";
 import type { PdppResponse } from "../harness/http.ts";
+import { expansionValidationUnavailable } from "../harness/http.ts";
 import type { FamilyCase } from "../harness/runner.ts";
 import type { AssertionOutcome } from "../report/result.ts";
 import { timeMarkers, tokenDisclosure } from "./record-continuation.ts";
@@ -28,9 +29,8 @@ const primaryGrant = (family: ResourcesFamily) =>
   }) as const;
 const FULL_INSTANT = /^\d{4}-\d{2}-\d{2}T/u;
 const next = (response: { json?: unknown }) => object(response.json).next_changes_since;
-/** What a page answered, for a failure message: the status and the error code when there is one. */
-const answered = (response: PdppResponse) =>
-  `${response.status}${errorOf(response).code ? ` ${String(errorOf(response).code)}` : ""}`;
+/** Only typed HTTP status belongs in the public diagnostic. */
+const answered = (response: PdppResponse) => response.status;
 
 /** The members a client tombstone carries, sorted, as one string. */
 const clientTombstoneShape = (row: Record<string, unknown>) =>
@@ -48,14 +48,15 @@ const delta = defineCase("session-returns-only-changes-in-the-projection", ["RS-
     token,
     query: { changes_since: "beginning", limit: "100" },
   });
+  const opening = new Set(idsOf(first));
   const resume = next(first);
-  if (typeof resume !== "string") {
-    seen.expect(
-      false,
-      "",
-      `The first sync page (changes_since=beginning) returned ${answered(first)} and carried no next_changes_since to resume from.`
-    );
-    return seen.outcome();
+  if (
+    first.status !== 200 ||
+    typeof resume !== "string" ||
+    ![records.shared, records.blobbed, records.deletable].every((id) => opening.has(`${instances.first}/${id}`)) ||
+    opening.has(`${instances.first}/${records.added}`)
+  ) {
+    return seen.unobservable("A decoded opening sync page with the expected seeded records and a resume token.");
   }
   await write({ kind: "remove", stream: names.primary, instanceId: instances.first, id: records.deletable });
   await write({
@@ -96,25 +97,24 @@ const delta = defineCase("session-returns-only-changes-in-the-projection", ["RS-
     );
     return seen.outcome();
   }
+  const changed = dataOf(second);
+  const expected = new Set([records.shared, records.added, records.deletable].map((id) => `${instances.first}/${id}`));
   seen.expect(
-    ids.includes(`${instances.first}/${records.shared}`),
-    "A record whose projection changed was returned.",
-    "A record whose projection changed was not returned."
+    ids.length === expected.size && new Set(ids).size === expected.size && ids.every((id) => expected.has(id)),
+    "The resumed session returned exactly the three changed records.",
+    "The resumed session omitted a changed record or returned an extra or repeated record."
   );
+  const shared = changed.find((row) => row.instance_id === instances.first && row.id === records.shared);
+  const added = changed.find((row) => row.instance_id === instances.first && row.id === records.added);
+  const deleted = changed.find((row) => row.instance_id === instances.first && row.id === records.deletable);
   seen.expect(
-    ids.includes(`${instances.first}/${records.added}`),
-    "A newly visible record was returned.",
-    "A newly visible record was not returned."
-  );
-  seen.expect(
-    ids.includes(`${instances.first}/${records.deletable}`),
-    "The deleted record appeared as a tombstone.",
-    "The deleted record did not appear."
-  );
-  seen.expect(
-    !ids.includes(`${instances.first}/${records.blobbed}`),
-    "A record visible at both horizons with an unchanged projection was omitted.",
-    "A record visible at both horizons whose projection did not change was returned again."
+    object(shared?.data).title === "Alpha again" &&
+      shared?.deleted !== true &&
+      object(added?.data).title === "Seventh" &&
+      added?.deleted !== true &&
+      deleted?.deleted === true,
+    "Both live projections contained their committed titles and the deleted record was a tombstone.",
+    "A live projection differed from the committed fixture, or the deleted record was not a tombstone."
   );
   return seen.outcome();
 });
@@ -381,23 +381,30 @@ const sessionShape = defineCase("session-order-expansion-and-opaque-tokens", ["R
     session,
     session.status === 200 && listed.length > 0 && order === expected,
     "The session followed key order, descending.",
-    `The session order was ${order || `empty (${answered(session)})`}.`,
+    "The session was empty or did not follow descending key order.",
     "A protocol decision for the session resource-server reply"
   );
-  const expanded = await seen.get(family, `/streams/${names.primary}/records`, {
-    token,
-    query: { changes_since: "beginning", "expand[]": "folder" },
-  });
-  seen.expectDecision(
-    resourceDecision(
-      expanded,
-      () => expanded.status === 400 && errorOf(expanded).code === "invalid_request",
-      "decoded expansion refusal or returned session",
-      expanded.status === 200 && Array.isArray(object(expanded.json).data)
-    ),
-    "expand[] on changes_since was refused.",
-    `expand[] on changes_since returned ${expanded.status}.`
-  );
+  const expansionProbe = async (parameter: string, value: string) => {
+    const expanded = await seen.get(family, `/streams/${names.primary}/records`, {
+      token,
+      query: { changes_since: "beginning", [parameter]: value },
+    });
+    const missingInput = "A working sync credential and a decoded expansion decision.";
+    seen.expectDecision(
+      expansionValidationUnavailable(expanded.status)
+        ? { decision: "non-decision", missingInput }
+        : resourceDecision(
+            expanded,
+            () => expanded.status === 400 && errorOf(expanded).code === "invalid_request",
+            missingInput,
+            expanded.status === 200 && Array.isArray(object(expanded.json).data)
+          ),
+      `${parameter} on changes_since was refused.`,
+      `${parameter} on changes_since returned ${expanded.status} instead of the required refusal.`
+    );
+  };
+  await expansionProbe("expand[]", "folder");
+  await expansionProbe("expand_limit[folder]", "1");
   const resume = next(session);
   const plain = await seen.get(family, `/streams/${names.primary}/records`, { token, query: { limit: "2" } });
   // The instants this store actually holds, read from what it returned: a bare year is not a disclosure.

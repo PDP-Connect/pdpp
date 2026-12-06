@@ -565,10 +565,13 @@ export async function runCase(conformanceCase: ConformanceCase, rawContext: Case
   };
 
   let verdict: CaseVerdict;
+  let contradiction: string | undefined;
   try {
-    const topologyVerdict = conformanceCase.topology
-      ? topologyGate(context.adapter, conformanceCase.topology)
-      : undefined;
+    const { verdict: topologyVerdict, contradiction: observedContradiction } = topologyForCase(
+      context.adapter,
+      conformanceCase.topology
+    );
+    contradiction = observedContradiction;
     if (topologyVerdict) {
       return { ...base, ...resultOf(topologyVerdict), durationMs: Date.now() - startedAt };
     }
@@ -630,7 +633,23 @@ export async function runCase(conformanceCase: ConformanceCase, rawContext: Case
 
   const durationMs = Date.now() - startedAt;
   const observed = { ...base, ...(verdict.observation && { observation: verdict.observation }) };
-  return { ...observed, ...resultOf(verdict), durationMs };
+  const result = resultOf(verdict);
+  return {
+    ...observed,
+    ...result,
+    ...(contradiction && {
+      applicability: { ...("applicability" in result ? result.applicability : undefined), contradiction },
+    }),
+    durationMs,
+  };
+}
+
+function topologyForCase(adapter: TargetAdapter, condition?: TopologyCondition) {
+  const decision = condition ? topologyDecision(condition, adapter) : undefined;
+  return {
+    verdict: decision ? verdictFor(decision) : undefined,
+    contradiction: decision?.outcome === "applies" ? decision.contradiction : undefined,
+  };
 }
 
 function resultOf(verdict: CaseVerdict) {

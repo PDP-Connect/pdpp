@@ -212,3 +212,63 @@ test("RS-21b is not passed by sessions that served nothing, because an absent to
     }
   );
 });
+
+test("RS-21b checks expand_limit as an independent sync parameter", async () => {
+  await behind(
+    {
+      forward: (exchange) => {
+        const url = new URL(exchange.url);
+        if (beginsSync(exchange)) {
+          url.searchParams.delete("expand_limit[folder]");
+        }
+        return { ...exchange, url };
+      },
+    },
+    async (family) => {
+      const result = await runFamilyCase(byId("RS-21b"), { families: { resources: family } });
+      assert.equal(result.outcome, "fail", JSON.stringify(result));
+    }
+  );
+});
+
+test("RS-21b does not blame expansion behavior for a lost credential", async () => {
+  await behind(
+    {
+      answer: (exchange) =>
+        exchange.url.searchParams.has("expand[]")
+          ? {
+              status: 401,
+              headers: { "content-type": "application/json" },
+              body: '{"error":{"code":"invalid_token","type":"authentication_error"}}',
+            }
+          : undefined,
+    },
+    async (family) => {
+      const result = await runFamilyCase(byId("RS-21b"), { families: { resources: family } });
+      assert.equal(result.outcome, "not-verified", JSON.stringify(result));
+    }
+  );
+});
+
+test("RS-7b rejects a stale title in an otherwise complete resumed delta", async () => {
+  await behind(
+    (peer) => ({
+      edit: (exchange, answer) => {
+        if (!clientSync(peer, exchange)) {
+          return answer;
+        }
+        const body = parsed(answer);
+        const data = rowsOf(body).map((row) =>
+          row.id === peer.fixture.cast.records.shared
+            ? { ...row, data: { ...(row.data as Record<string, unknown>), title: "stale fixture title" } }
+            : row
+        );
+        return json(answer, { ...body, data });
+      },
+    }),
+    async (family) => {
+      const result = await runFamilyCase(byId("RS-7b"), { families: { resources: family } });
+      assert.equal(result.outcome, "fail", JSON.stringify(result));
+    }
+  );
+});

@@ -9,6 +9,7 @@
 
 import type { AssertionEvidence } from "../report/result.ts";
 import type { CoreCondition } from "./catalog.ts";
+import { DOCUMENT_REFERENCE, usableDeploymentSource } from "./evidence-reference.ts";
 
 /** Evidence the design accepts for a topology condition. A bare flag or an operator's say-so is not on the list. */
 export const TOPOLOGY_EVIDENCE_KINDS = ["role-manifest", "verified-metadata"] as const;
@@ -63,6 +64,18 @@ export interface ApplicabilityTarget {
 const nonBlank = (value: unknown): value is string => typeof value === "string" && value.trim().length > 0;
 const digest = /^[0-9a-f]{64}$/u;
 
+const controlsOrSpace = /[\s\p{Cc}\p{Cf}]/u;
+// A public document reference may be described in a report, but credentials,
+// query parameters and arbitrary prose may not become attribution.
+function topologySource(value: unknown): value is string {
+  if (!nonBlank(value) || value.length > 512 || controlsOrSpace.test(value)) {
+    return false;
+  }
+  return usableDeploymentSource(value)
+    ? !(new URL(value).search || new URL(value).hash)
+    : DOCUMENT_REFERENCE.test(value);
+}
+
 export function validTopologyEvidence(
   evidence: readonly TopologyEvidence[] | undefined,
   state: "separated" | "co-located"
@@ -70,10 +83,11 @@ export function validTopologyEvidence(
   const valid = (evidence ?? []).filter(
     (item) =>
       TOPOLOGY_EVIDENCE_KINDS.some((kind) => kind === item?.kind) &&
-      nonBlank(item.source) &&
+      topologySource(item.source) &&
       item.observedState === state &&
       typeof item.sha256 === "string" &&
-      digest.test(item.sha256)
+      digest.test(item.sha256) &&
+      item.sha256 !== "0".repeat(64)
   );
   const [first, ...rest] = valid.map(({ kind, source, sha256 }) => ({
     source: `${kind}: ${source}`,
@@ -194,19 +208,24 @@ export function parseApplicabilityDeclarations(value: unknown): ApplicabilityDec
   if ((topology?.state !== "separated" && topology?.state !== "co-located") || !Array.isArray(topology.evidence)) {
     throw new Error("A topology declaration needs a state (separated, co-located or unknown) and its evidence.");
   }
-  const evidence = topology.evidence.map((item): TopologyEvidence => {
+  const evidence = topology.evidence.flatMap((item): TopologyEvidence[] => {
     const entry = object(item);
     if (!(entry && TOPOLOGY_EVIDENCE_KINDS.some((kind) => kind === entry.kind) && nonBlank(entry.source))) {
       throw new Error("Topology evidence must be a role manifest or verified metadata, with its source.");
     }
-    return {
-      kind: entry.kind as TopologyEvidenceKind,
-      source: entry.source as string,
-      ...((entry.observedState === "separated" || entry.observedState === "co-located") && {
-        observedState: entry.observedState,
-      }),
-      ...(typeof entry.sha256 === "string" && { sha256: entry.sha256 }),
-    };
+    if (!topologySource(entry.source)) {
+      return [];
+    }
+    return [
+      {
+        kind: entry.kind as TopologyEvidenceKind,
+        source: entry.source,
+        ...((entry.observedState === "separated" || entry.observedState === "co-located") && {
+          observedState: entry.observedState,
+        }),
+        ...(typeof entry.sha256 === "string" && { sha256: entry.sha256 }),
+      },
+    ];
   });
   return { topology: { state: topology.state, evidence } };
 }

@@ -37,6 +37,7 @@ import { REQUIREMENTS } from "../src/requirements/catalog.ts";
 import { ALL_CASES, runSuite } from "../src/suite.ts";
 import { ReferenceTargetAdapter } from "../src/targets/reference-adapter.ts";
 
+const TOPOLOGY_CONTRADICTION = /co-located.*separat/iu;
 const BAD_DECLARATION = /topology|Applicability|evidence/iu;
 const ROLE_MANIFEST = /role manifest or verified metadata/iu;
 
@@ -329,4 +330,39 @@ describe("a topology flag starts a case but cannot remove a duty", () => {
       assert.throws(() => parseApplicabilityDeclarations(bad), BAD_DECLARATION);
     }
   });
+});
+
+it("rejects unresolvable or unsafe topology sources without waiving the duty or reflecting the source", () => {
+  for (const source of [
+    "x",
+    `https://${"user"}:${"pw"}@operator.example/doc`,
+    "https://operator.example/a?token=synthetic",
+    "https://operator.example/a\n",
+    `https://operator.example/${"x".repeat(2500)}`,
+  ]) {
+    const decl = { topology: { state: "co-located", evidence: [{ ...MANIFEST, source }] } } as const;
+    const decision = topologyDecision("separated-deployment", target(false, decl));
+    assert.equal(decision.outcome, "not-verified");
+    assert.equal(JSON.stringify(decision).includes("synthetic"), false);
+  }
+  const unauthenticatedDigest = {
+    topology: { state: "co-located", evidence: [{ ...MANIFEST, sha256: "0".repeat(64) }] },
+  } as const;
+  assert.equal(topologyDecision("separated-deployment", target(false, unauthenticatedDigest)).outcome, "not-verified");
+});
+
+it("records the witnessed topology contradiction without replacing the case verdict", async () => {
+  const separated = ALL_CASES.find((candidate) => candidate.caseId === "AS-18/introspection-requires-authentication");
+  assert.ok(separated);
+  const adapter = new ReferenceTargetAdapter();
+  Object.assign(adapter, {
+    capabilities: { ...adapter.capabilities, separatedDeployment: true },
+    applicability: { topology: { state: "co-located", evidence: [MANIFEST] } },
+  });
+  const result = await runCase(
+    { ...separated, run: () => Promise.resolve({ outcome: "pass" }) },
+    makeContext(adapter, [])
+  );
+  assert.equal(result.outcome, "pass");
+  assert.match(result.applicability?.contradiction ?? "", TOPOLOGY_CONTRADICTION);
 });

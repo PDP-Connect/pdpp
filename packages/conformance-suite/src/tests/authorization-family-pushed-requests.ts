@@ -3,6 +3,7 @@
 
 import type { FamilyCase } from "../harness/runner.ts";
 import { MissingFamilyInput } from "../harness/runner.ts";
+import { usableDeploymentSource } from "../requirements/evidence-reference.ts";
 import { requirementRecord } from "../requirements/records/index.ts";
 import {
   accepted,
@@ -18,14 +19,6 @@ function usableEndpoint(value: unknown): boolean {
     return false;
   }
   return new URL(value).protocol === "https:";
-}
-
-function usableDeploymentSource(value: string): boolean {
-  if (!URL.canParse(value)) {
-    return false;
-  }
-  const source = new URL(value);
-  return source.protocol === "https:" && source.hostname !== "" && !source.username && !source.password;
 }
 
 /**

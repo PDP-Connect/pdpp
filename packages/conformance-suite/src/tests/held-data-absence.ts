@@ -10,6 +10,7 @@ import type { HeldDataDeployment } from "../harness/held-data-deployment.ts";
 import type { CaseVerdict } from "../harness/runner.ts";
 import { notApplicable, unverified } from "../harness/runner.ts";
 import type { AssertionEvidence } from "../report/result.ts";
+import { DOCUMENT_REFERENCE } from "../requirements/evidence-reference.ts";
 
 type Claim = { readonly supported: boolean; readonly source: string } | undefined;
 type Capability = keyof NonNullable<HeldDataDeployment["capabilities"]>;
@@ -28,7 +29,7 @@ const ABSOLUTE_URL = /^https?:\/\/[^\s/]+\S*$/u;
 const WORD = /[\p{L}\p{N}]+/gu;
 
 /** A reference a reader can follow without the client's help: `scheme:reference`, such as `client_metadata:backup` or `urn:...`. */
-const REFERENCE = /^[a-z][a-z0-9_+.-]*:[\p{L}\p{N}][\p{L}\p{N}._~/-]{2,}$/iu;
+
 /** The record a prose source must name: a phrase that names no document, such as "trust me please", cannot be looked up. */
 const ARTIFACT =
   /\b(?:review|inventory|documentation|docs?|document|manifest|metadata|registration|policy|policies|architecture|specification|spec|attestation|audit|assessment|diagram|statement|record|register|report|contract|agreement)\b/iu;
@@ -36,7 +37,7 @@ const ARTIFACT =
 /** A source a reader can follow: an absolute http(s) URL, a `scheme:reference`, or a phrase of at least two words that names a document. */
 export function resolvableSource(source: string): boolean {
   const text = source.trim();
-  if (ABSOLUTE_URL.test(text) || REFERENCE.test(text)) {
+  if (ABSOLUTE_URL.test(text) || DOCUMENT_REFERENCE.test(text)) {
     return true;
   }
   return text.length >= 12 && (text.match(WORD) ?? []).length >= 3 && ARTIFACT.test(text);

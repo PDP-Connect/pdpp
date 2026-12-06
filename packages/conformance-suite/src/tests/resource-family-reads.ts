@@ -242,7 +242,7 @@ const blobInstance = defineCase("blob-fetch-requires-instance-id", ["RS-23e", "R
     read,
     read.status === 200 && new URL(fetchUrl).searchParams.get("instance_id") === instances.first,
     "The injected fetch_url carries the instance_id of the record's instance.",
-    `The record read returned ${read.status}; its fetch_url carried instance_id ${JSON.stringify(new URL(fetchUrl).searchParams.get("instance_id"))}, not ${instances.first}.`,
+    `The record read returned ${read.status}; its fetch_url did not carry the expected fixture instance ID.`,
     "A protocol decision for the read resource-server reply"
   );
   // The intact URL must fetch the blob, or a refusal of the bare URL shows nothing about the selector.
