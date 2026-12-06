@@ -76,9 +76,15 @@ while (( $# )); do
     *) printf 'Unsupported option: %s\n' "$1" >&2; exit 64 ;;
   esac
 done
-: "${UU_API_REF:?Set UU_API_REF to a uu-api checkout}" "${out:?Pass --out DIR}"
+if [[ -z "${UU_API_REF:-}" || -z "$out" || ! -d "$UU_API_REF" ]]; then
+  printf 'Pass --uu-checkout pointing to an existing Git checkout and --out DIR.\n' >&2
+  exit 64
+fi
 UU_API_REF=$(cd "$UU_API_REF" && pwd)
-target_commit=$(git -C "$UU_API_REF" rev-parse --verify HEAD)
+if ! target_commit=$(git -C "$UU_API_REF" rev-parse --verify HEAD 2>/dev/null); then
+  printf 'The UU API checkout must have a Git commit.\n' >&2
+  exit 64
+fi
 if [[ -n "$(git -C "$UU_API_REF" status --porcelain)" ]]; then
   printf 'Expected a clean UU API checkout.\n' >&2
   exit 64
@@ -96,9 +102,14 @@ export UU_TARGET_COMMIT=$target_commit
 if [[ -n "$(ls -A "$UU_OUT")" ]]; then printf 'Output directory must be empty.\n' >&2; exit 64; fi
 cd "$here"
 suite_commit=$(git rev-parse --verify HEAD)
-printf '{"schema_version":1,"target":"vana-com/uu-api","target_role":"client","target_commit":"%s","reference_commit":"%s","reference_pin":%s,"suite_commit":"%s"}\n' \
+if [[ -n "$(git status --porcelain)" ]]; then
+  printf 'Expected a clean PDPP suite checkout for reproducible provenance.\n' >&2
+  exit 64
+fi
+printf '{"schema_version":1,"target":"vana-com/uu-api","target_role":"client","target_commit":"%s","reference_commit":"%s","reference_pin":%s,"suite_commit":"%s","target_dirty":false,"suite_dirty":false,"command":"uu-api-target.sh run"}\n' \
   "$target_commit" "$PIN" "$is_reference" "$suite_commit" > "$UU_OUT/uu-api.provenance.json"
 rc=0
 test-sandbox --net none --pg 18 --mem 16G --timeout 1500 --receipt "$UU_OUT/sandbox-receipt.json" -- bash "$0" inner || rc=$?
+[[ "$rc" != 64 ]] || exit 64
 [[ -s "$UU_OUT/uu-api.report.json" ]] || exit 70
 case "$rc" in 0|1|2) exit "$rc" ;; *) exit 70 ;; esac
