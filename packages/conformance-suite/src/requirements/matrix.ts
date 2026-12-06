@@ -78,6 +78,8 @@ export interface ClauseEntry {
   readonly role: readonly ClauseRole[];
   readonly specAnchor: string;
   readonly specFile?: string;
+  /** Atomic signed-statement slots; these are not executable checks or score credit. */
+  readonly statementSlotIds?: readonly string[];
   readonly text: string;
 }
 
@@ -1521,6 +1523,7 @@ const SECTION_5: readonly ClauseEntry[] = [
     applicability: "always",
     observable: "review-only",
     caseIds: [],
+    statementSlotIds: ["5.3-10"],
     gapNote:
       "The obligation binds a profile, a registry or an evidence mechanism that Core leaves to a companion document, so no Core wire behavior exists to observe.",
   },
@@ -1632,6 +1635,7 @@ const SECTION_5: readonly ClauseEntry[] = [
     applicability: "always",
     observable: "review-only",
     caseIds: [],
+    statementSlotIds: ["5.5-4"],
     gapNote:
       "The obligation binds a profile, a registry or an evidence mechanism that Core leaves to a companion document, so no Core wire behavior exists to observe.",
   },
@@ -1724,6 +1728,7 @@ const SECTION_5: readonly ClauseEntry[] = [
     applicability: "a source's period or summary records can include data outside their own consent-time value",
     observable: "review-only",
     caseIds: [],
+    statementSlotIds: ["5.6-4"],
     gapNote:
       "The published flag alone does not establish what the records can contain. Review the source's period semantics and representative full records.",
   },
@@ -10882,6 +10887,7 @@ const ADDITIONAL_CLAUSES: readonly ClauseEntry[] = [
     applicability: "source serves summary records",
     observable: "review-only",
     caseIds: [],
+    statementSlotIds: ["5.L877-1"],
     gapNote: "Compare summary and ordinary record streams in the published declaration and a full export.",
   },
   {
