@@ -3,7 +3,7 @@
 
 import assert from "node:assert/strict";
 import { it } from "node:test";
-import { clientCredentials } from "../src/harness/client-credentials.ts";
+import { clientCredentials } from "../src/harness/client-authentication.ts";
 import { createFixtureGrants } from "../src/harness/client-grants.ts";
 import type { FixtureGrant } from "../src/harness/client-selection.ts";
 

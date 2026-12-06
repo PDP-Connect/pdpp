@@ -4,7 +4,7 @@
 // biome-ignore-all lint/suspicious/useAwait: The family contract is async and this stand-in runs in process.
 
 import { createHash, createHmac, randomBytes, randomUUID } from "node:crypto";
-import { clientCredentials } from "../client-credentials.ts";
+import { clientCredentials } from "../client-authentication.ts";
 import { createFixtureGrants } from "../client-grants.ts";
 import { FIXTURE_AS_PATHS, parseAuthorizationDetails } from "../client-oauth.ts";
 import type { ClientFixtureSource, Detail, FixtureGrant } from "../client-selection.ts";

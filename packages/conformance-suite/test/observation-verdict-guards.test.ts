@@ -46,7 +46,7 @@ function sources(dir: string): string[] {
     if (entry.isDirectory()) {
       return sources(path);
     }
-    return entry.name.endsWith(".ts") && entry.name !== "client-credentials.ts" ? [path] : [];
+    return entry.name.endsWith(".ts") && entry.name !== "client-authentication.ts" ? [path] : [];
   });
 }
 
