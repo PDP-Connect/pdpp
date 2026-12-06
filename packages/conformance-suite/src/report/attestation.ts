@@ -13,7 +13,7 @@
 import { createHash, createPublicKey, verify } from "node:crypto";
 import type { AssessedAssertion, AssessmentReport, SignedStatement } from "./result.ts";
 import type { SubjectPins } from "./subject.ts";
-import { byCode } from "./subject.ts";
+import { byCode, readSubjectPins } from "./subject.ts";
 
 export type AttestationLabel = "Attested, not reviewed" | "Attested — reviewed";
 
@@ -232,7 +232,13 @@ export function instant(value: unknown): number {
 }
 
 /** Refuse a configuration that would silently skip a freshness check. */
-function assertContext({ now, maxAgeDays }: AttestationContext): void {
+const DEFAULT_FRESHNESS_DAYS = 365;
+
+function assertContext({ now, maxAgeDays, subject, revokedStatementSha256 }: AttestationContext): void {
+  readSubjectPins(subject);
+  if (!(revokedStatementSha256 instanceof Set)) {
+    throw new TypeError("An explicit authoritative statement-revocation set is required.");
+  }
   if (!(now instanceof Date && Number.isFinite(now.getTime()))) {
     throw new RangeError("The evaluator clock (now) must be a valid date.");
   }
@@ -280,8 +286,9 @@ function freshness(s: AttestedStatement, { now, maxAgeDays }: AttestationContext
   if (expires <= at) {
     return { reason: "stale", detail: "The statement expired." };
   }
-  if (maxAgeDays !== undefined && at - issued > maxAgeDays * DAY_MS) {
-    return { reason: "stale", detail: `The statement is older than the ${maxAgeDays}-day freshness window.` };
+  const windowDays = maxAgeDays ?? DEFAULT_FRESHNESS_DAYS;
+  if (at - issued > windowDays * DAY_MS || expires - issued > windowDays * DAY_MS) {
+    return { reason: "stale", detail: `The statement age or validity exceeds the ${windowDays}-day freshness window.` };
   }
   return null;
 }
@@ -312,6 +319,10 @@ function statementRefusals(s: AttestedStatement, context: AttestationContext): r
     return [problem];
   }
   const found: Refusal[] = [];
+  const author = context.verifier.identify({ party: s.signer, role: "signer" });
+  if (!author || author.principal !== context.subject.party.id) {
+    found.push({ reason: "wrong-subject", detail: "The trusted signing key does not belong to the assessed party." });
+  }
   if (context.revokedStatementSha256.has(statementSha256(s))) {
     found.push({ reason: "revoked", detail: "The signer withdrew this statement." });
   }
@@ -477,5 +488,10 @@ export function screenAttestations(
     }
   }
   const attached: SignedStatement[] = accepted.map(({ statement }) => statement);
-  return { accepted, refused, report: { ...report, signedStatements: attached }, slots: closedSlots(report, accepted) };
+  return {
+    accepted,
+    refused,
+    report: { ...report, signedStatements: attached, attestationScreenedAt: context.now.toISOString() },
+    slots: closedSlots(report, accepted),
+  };
 }
