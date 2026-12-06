@@ -6,6 +6,7 @@
 import type { PdppResponse } from "../harness/http.ts";
 import type { FamilyCase } from "../harness/runner.ts";
 import { MissingFamilyInput } from "../harness/runner.ts";
+import { decodeWireDecision } from "../harness/verdict-policy.ts";
 import type { AssertionOutcome } from "../report/result.ts";
 import {
   dataOf,
@@ -34,11 +35,54 @@ async function observing(seen: Observation, body: () => Promise<void>): Promise<
   return seen.outcome();
 }
 
-const notFound = (response: PdppResponse): boolean =>
-  response.status === 404 && errorOf(response).code === "blob_not_found";
-
-/** Core 2364: a blob id alone grants nothing, so a fetch with no bearer is refused (401) or not found. */
-const refusedWithoutToken = (response: PdppResponse): boolean => response.status === 401 || notFound(response);
+/** A no-token refusal may be 401; the scoped fetches must say blob_not_found. */
+function observeBlobRefusal(
+  seen: Observation,
+  reply: PdppResponse,
+  control: PdppResponse,
+  allowUnauthorized: boolean,
+  expected: string,
+  wrong: string
+): void {
+  const decision = decodeWireDecision(
+    { status: reply.status, body: reply.json },
+    {
+      accepted: () =>
+        control.status === 200 && control.body.length && Buffer.from(reply.body).equals(Buffer.from(control.body))
+          ? true
+          : undefined,
+      refused: ({ status }) => {
+        const { code, type } = errorOf(reply);
+        if (
+          status >= 400 &&
+          status < 500 &&
+          typeof code === "string" &&
+          code.trim() &&
+          typeof type === "string" &&
+          type.trim()
+        ) {
+          return code;
+        }
+      },
+    },
+    "decoded blob refusal or bytes matching the authorized control"
+  );
+  if ("missingInput" in decision) {
+    seen.unresolved(decision.missingInput);
+    return;
+  }
+  seen.expectDecision(
+    {
+      decision: "decoded",
+      matches:
+        decision.decision === "refused" &&
+        ((allowUnauthorized && reply.status === 401) ||
+          (reply.status === 404 && decision.code === "blob_not_found" && errorOf(reply).type === "not_found_error")),
+    },
+    expected,
+    wrong
+  );
+}
 
 const blobReadable = defineCase("blob-served-only-through-a-readable-reference", ["RS-18a"], (family) => {
   const { instances, records, streams: names } = family.fixture.cast;
@@ -72,8 +116,11 @@ const blobReadable = defineCase("blob-served-only-through-a-readable-reference",
     );
     witnessMissing = served.status === 200 && known === undefined;
     const anonymous = await seen.raw(family, url);
-    seen.expect(
-      refusedWithoutToken(anonymous),
+    observeBlobRefusal(
+      seen,
+      anonymous,
+      served,
+      true,
       "A fetch with no token was refused.",
       `A fetch with no token got ${anonymous.status} instead of a refusal.`
     );
@@ -81,8 +128,11 @@ const blobReadable = defineCase("blob-served-only-through-a-readable-reference",
       { name: names.primary, fields: ["id", "title"], instanceIds: [instances.first] },
     ]);
     const projected = await seen.raw(family, url, { token: hidden.token });
-    seen.expect(
-      notFound(projected),
+    observeBlobRefusal(
+      seen,
+      projected,
+      served,
+      false,
       "A token whose projection leaves out the reference was refused as blob_not_found.",
       `A token whose projection leaves out the reference got ${projected.status}.`
     );
@@ -90,15 +140,21 @@ const blobReadable = defineCase("blob-served-only-through-a-readable-reference",
       { name: names.primary, fields: ["id", "blob_ref"], instanceIds: [instances.first], resources: [records.shared] },
     ]);
     const unreadable = await seen.raw(family, url, { token: narrow.token });
-    seen.expect(
-      notFound(unreadable),
+    observeBlobRefusal(
+      seen,
+      unreadable,
+      served,
+      false,
       "A token that cannot read the referencing record was refused as blob_not_found.",
       `A token that cannot read the referencing record got ${unreadable.status}.`
     );
     await write({ kind: "remove", stream: names.primary, instanceId: instances.first, id: records.blobbed });
     const gone = await seen.raw(family, url, { token: full.token });
-    seen.expect(
-      notFound(gone),
+    observeBlobRefusal(
+      seen,
+      gone,
+      served,
+      false,
       "After the referencing record was removed the blob was refused as blob_not_found.",
       `After the referencing record was removed the blob got ${gone.status}.`
     );
