@@ -41,12 +41,20 @@ export function capabilityAbsent(
     : undefined;
 }
 
-export function lifecycleEndpoint(advertised: unknown, metadataUrl: string): URL | null {
-  const endpoint =
-    typeof advertised === "string" && advertised.length > 0 && advertised === advertised.trim()
-      ? URL.parse(advertised, metadataUrl)
-      : null;
-  return endpoint && (endpoint.protocol === "http:" || endpoint.protocol === "https:") ? endpoint : null;
+const HTTP_ENDPOINT = /^https?:\/\//iu;
+function hasUrlControl(value: string): boolean {
+  return Array.from(value).some((character) => {
+    const code = character.charCodeAt(0);
+    return code <= 32 || code === 127;
+  });
+}
+
+export function lifecycleEndpoint(advertised: unknown): URL | null {
+  if (typeof advertised !== "string" || !HTTP_ENDPOINT.test(advertised) || hasUrlControl(advertised)) {
+    return null;
+  }
+  const endpoint = URL.parse(advertised);
+  return endpoint && !endpoint.username && !endpoint.password && !advertised.includes("#") ? endpoint : null;
 }
 
 export function lifecycleCase(
@@ -58,7 +66,7 @@ export function lifecycleCase(
 ): ConformanceCase {
   return deploymentCase(requirementId, suffix, assertion, kind, async (fixture, deployment) => {
     const metadata = await request(fixture.metadataUrl, fixture.metadataUrl);
-    const endpoint = lifecycleEndpoint(object(metadata.json).pdpp_grant_lifecycle_endpoint, fixture.metadataUrl);
+    const endpoint = lifecycleEndpoint(object(metadata.json).pdpp_grant_lifecycle_endpoint);
     if (metadata.status !== 200 || !endpoint) {
       return unverified("Lifecycle discovery did not provide an endpoint for this query.");
     }

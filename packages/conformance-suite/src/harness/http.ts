@@ -57,6 +57,7 @@ const REDIRECT_SIGNATURE = /^(?:sig|signature|(?:x-amz|x-goog)-signature)$/iu;
 
 function redactUrl(url: URL, redirect = false): string {
   const safe = new URL(url);
+  safe.hash = ""; // Fragments are not HTTP evidence and may carry credential material.
   for (const key of new Set(safe.searchParams.keys())) {
     if (credentialEvidenceName(key) || (redirect && REDIRECT_SIGNATURE.test(key))) {
       safe.searchParams.set(key, REDACTED);

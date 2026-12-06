@@ -100,7 +100,7 @@ function signedBlobShape(location: string | null, blobId: string): SignedBlobSha
   }
 }
 
-function matchesSignedHandoff(
+export function matchesSignedHandoff(
   response: { status: number; headers: Headers },
   expected: SignedBlobShape | undefined,
   blobId: string
@@ -112,14 +112,13 @@ function matchesSignedHandoff(
   if (!actual) {
     return false;
   }
-  // Independent attribution to the exact fixture blob is enough even when
-  // a direct positive control cannot provide a signed-storage baseline.
+  // A syntactically plausible redirect does not prove delivery. Without a
+  // matching authorized handoff, leave it unresolved and never follow it.
   return (
-    actual.namesFixtureBlob ||
-    (expected !== undefined &&
-      actual.origin === expected.origin &&
-      actual.path === expected.path &&
-      actual.signingFields === expected.signingFields)
+    expected !== undefined &&
+    actual.origin === expected.origin &&
+    actual.path === expected.path &&
+    actual.signingFields === expected.signingFields
   );
 }
 

@@ -419,9 +419,10 @@ export function createFixtureGrants(
       return existing.some((row) => (compareConsentTimes(at, row.reported_at, "date-time") ?? 1) > 0);
     }
     const receipt = existing.find((row) => row.report === "received");
-    // Core permits completion before the AS accepted a conveyed owner choice.
-    // Only a known first receipt orders that completion.
-    return receipt !== undefined && (compareConsentTimes(at, receipt.reported_at, "date-time") ?? -1) < 0;
+    // An authenticated owner-choice receipt can be earlier than AS acceptance;
+    // absent that receipt, only the recorded acceptance establishes a lower bound.
+    const earliest = receipt?.reported_at ?? erasure.accepted_at;
+    return (compareConsentTimes(at, earliest, "date-time") ?? -1) < 0;
   }
 
   function lifecycleAnswers(form: URLSearchParams, now: number) {

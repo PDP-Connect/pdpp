@@ -144,6 +144,7 @@ function redactNamedValues(text: string): string {
   return pieces.length === 0 ? text : pieces.join("") + text.slice(begin);
 }
 const JWT_VALUE = /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/gu;
+const URL_USERINFO = /(?<scheme>https?:\/\/)[^\s/?#@<>"']+@/giu;
 const CREDENTIAL_KEY =
   /(?:token|secret|password|passwd|api[_-]?key|authorization|credential|assertion|dpop|private[_-]?key|session|cookie|code|bearer)/iu;
 
@@ -152,7 +153,9 @@ export function redactCredentials(text: string): string {
   const redactText = (value: string) =>
     redactNamedValues(
       value.replace(AUTHORIZATION_VALUE, "Authorization: [redacted]").replace(BEARER_VALUE, "Bearer [redacted]")
-    ).replace(JWT_VALUE, "[redacted]");
+    )
+      .replace(JWT_VALUE, "[redacted]")
+      .replace(URL_USERINFO, "$<scheme>[redacted]@");
   try {
     const parsed: unknown = JSON.parse(text);
     const visit = (value: unknown, parentKey = ""): unknown => {

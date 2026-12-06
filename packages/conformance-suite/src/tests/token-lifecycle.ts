@@ -235,7 +235,7 @@ const lifecycleDiscovery = deploymentCase(
     if (response.status !== 200 || !Array.isArray(metadata.authorization_details_types_supported)) {
       return unverified("A decoded OAuth metadata document for the lifecycle discovery duty.");
     }
-    return lifecycleEndpoint(metadata.pdpp_grant_lifecycle_endpoint, fixture.metadataUrl)
+    return lifecycleEndpoint(metadata.pdpp_grant_lifecycle_endpoint)
       ? pass()
       : fail("Decoded OAuth metadata did not advertise a well-formed lifecycle endpoint.");
   }
