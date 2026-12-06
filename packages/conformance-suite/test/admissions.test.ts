@@ -42,6 +42,8 @@ const intake = {
   specificationVersion: SPEC_SOURCE.revision,
   completeForm: true,
   accountabilityConfirmed: true,
+  reportSubjectId: "app",
+  reportSubjectVersion: "1",
   dco: true,
   reproductionVerified: true,
   suiteRevision: "a".repeat(40),
@@ -99,7 +101,12 @@ test("only freshly screened, independently reviewed residual evidence can close 
       ),
     },
   };
-  assert.equal(assessAdmissions(packet.report, submitted, options).roles[0]?.registered.eligible, true);
+  assert.equal(assessAdmissions(packet.report, submitted, options).roles[0]?.registered.eligible, false);
+  assert.equal(
+    assessAdmissions(packet.report, submitted, { ...options, allowReviewedResidualForRegistered: true }).roles[0]
+      ?.registered.eligible,
+    true
+  );
   assert.equal(
     assessAdmissions(packet.report, submitted, { ...options, allowReviewedResidualForRegistered: false }).roles[0]
       ?.registered.eligible,
@@ -127,4 +134,40 @@ test("only freshly screened, independently reviewed residual evidence can close 
       ?.registered.eligible,
     false
   );
+});
+
+test("unexpected required rows and an intake subject mismatch cannot admit a clean report", () => {
+  const good = reported(false, true);
+  const extra = {
+    ...good.report,
+    required: [
+      ...good.report.required,
+      {
+        caseId: "not-in-plan",
+        requirement: required.requirement,
+        outcome: "fail" as const,
+        detail: "decoded fixture failure",
+        evidence: [{ source: "fixture", observation: "refused" }] as const,
+      },
+    ],
+  };
+  const a = assessAdmissions(extra, intake, { plan: good.plan }).roles[0]?.registered;
+  assert.equal(a?.eligible, false);
+  assert.ok(
+    a.blockers.some(({ item, requirementIds }) => item === "6a" && requirementIds.includes(required.requirement.id))
+  );
+  const b = assessAdmissions(good.report, { ...intake, reportSubjectVersion: "other" }, { plan: good.plan }).roles[0]
+    ?.registered;
+  assert.equal(b?.eligible, false);
+  assert.ok(b.blockers.some(({ item }) => item === "3"));
+});
+
+test("malformed evidence and unrecognized roles return cited blockers instead of an eligible role", () => {
+  const good = reported(false, true);
+  const wrongShape = { ...good.report, spec: undefined } as unknown as typeof good.report;
+  const malformed = assessAdmissions(wrongShape, intake, { plan: good.plan });
+  assert.deepEqual(malformed.roles, []);
+  assert.equal(malformed.inputBlockers.at(0)?.item, "6a");
+  const badRoles = { ...intake, roles: ["client", "client"] as const };
+  assert.equal(assessAdmissions(good.report, badRoles).inputBlockers.at(0)?.item, "1");
 });

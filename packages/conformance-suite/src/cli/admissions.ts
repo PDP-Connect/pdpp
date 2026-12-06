@@ -10,7 +10,7 @@ import type { AssessmentReport } from "../report/result.ts";
 import type { SubjectPins } from "../report/subject.ts";
 
 const usage =
-  "admissions --report FILE --intake FILE [--statements FILE --trust-root FILE --subject FILE --revocations FILE] [--disallow-reviewed-residual]";
+  "admissions --report FILE --intake FILE [--statements FILE --trust-root FILE --subject FILE --revocations FILE] [--level registered|verified] [--allow-reviewed-residual]";
 const read = (file: string): unknown => JSON.parse(readFileSync(file, "utf8"));
 
 export function runAdmissions(args: string[]): number {
@@ -24,6 +24,8 @@ export function runAdmissions(args: string[]): number {
       subject: { type: "string" },
       revocations: { type: "string" },
       "disallow-reviewed-residual": { type: "boolean" },
+      "allow-reviewed-residual": { type: "boolean" },
+      level: { type: "string", default: "registered" },
       help: { type: "boolean" },
     },
   });
@@ -31,17 +33,19 @@ export function runAdmissions(args: string[]): number {
     process.stdout.write(`${usage}\n`);
     return 0;
   }
-  const { report, intake, statements, subject, revocations } = values;
+  const { report, intake, statements, subject, revocations, level } = values;
   const trustRoot = values["trust-root"];
   if (
     !(report && intake) ||
+    (level !== "registered" && level !== "verified") ||
+    (values["allow-reviewed-residual"] && values["disallow-reviewed-residual"]) ||
     ([statements, trustRoot, subject, revocations].some(Boolean) &&
       !(statements && trustRoot && subject && revocations))
   ) {
     throw new Error(usage);
   }
   const options: AdmissionsOptions = {
-    allowReviewedResidualForRegistered: !values["disallow-reviewed-residual"],
+    allowReviewedResidualForRegistered: values["allow-reviewed-residual"] === true,
     ...(statements && trustRoot && subject && revocations
       ? {
           statements: readStatements(read(statements)),
@@ -56,5 +60,5 @@ export function runAdmissions(args: string[]): number {
   };
   const decision = assessAdmissions(read(report) as AssessmentReport, read(intake) as IntakeFacts, options);
   process.stdout.write(`${JSON.stringify(decision, null, 2)}\n`);
-  return decision.roles.every(({ registered }) => registered.eligible) ? 0 : 2;
+  return decision.roles.length > 0 && decision.roles.every((role) => role[level].eligible) ? 0 : 2;
 }
