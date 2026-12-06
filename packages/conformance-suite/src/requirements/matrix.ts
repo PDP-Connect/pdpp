@@ -74,6 +74,8 @@ export interface ClauseEntry {
    * not do this, because the machine-readable result ignores prose.
    */
   readonly partial?: boolean;
+  /** Report-artifact taxonomy checks; not evidence for all of a clause or a target deployment. */
+  readonly publisherCheckIds?: readonly ("9.4-1" | "9.5-1")[];
   readonly requirementIds: readonly string[];
   readonly role: readonly ClauseRole[];
   readonly specAnchor: string;
@@ -10270,6 +10272,8 @@ const SECTION_9: readonly ClauseEntry[] = [
     applicability: "always",
     observable: "artifact-static",
     caseIds: [],
+    publisherCheckIds: ["9.4-1"],
+    partial: true,
     gapNote:
       "Partial. Run --check-classification on the shareable report. It compares the kind and roles of each held-data assertion (scenarios P, C and D) with the pinned plan. It does not check the onward-disclosure assertions (O scenarios), which 9.5-1 covers.",
   },
@@ -10283,6 +10287,8 @@ const SECTION_9: readonly ClauseEntry[] = [
     applicability: "always",
     observable: "artifact-static",
     caseIds: [],
+    publisherCheckIds: ["9.5-1"],
+    partial: true,
     gapNote:
       "Partial. Run --check-classification on the shareable report. It compares the kind and roles of each onward-disclosure assertion (O scenarios) with the pinned plan. It does not check the held-data assertions (P, C and D scenarios), which 9.4-1 covers.",
   },

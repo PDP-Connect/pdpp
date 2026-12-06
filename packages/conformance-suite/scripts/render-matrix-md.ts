@@ -63,6 +63,7 @@ function clauseRow(clause: ClauseEntry): string {
   const cases =
     [
       ...clause.caseIds.map((id) => `\`${id}\``),
+      ...(clause.publisherCheckIds ?? []).map((id) => `Publisher artifact: \`--check-classification\` → \`${id}\``),
       ...(sourceCheck ? [`Source: \`${sourceCheck}\``] : []),
       ...(profileCheck ? [`Profile publisher: \`${profileCheck}\``] : []),
     ].join("<br>") || "—";
