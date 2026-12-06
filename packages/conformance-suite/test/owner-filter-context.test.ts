@@ -39,6 +39,7 @@ type Behavior =
   | "wrong-replay-type"
   | "wrong-replay-status"
   | "unavailable-replay"
+  | "bare-replay"
   | "expired-replay"
   | "rate-limited-replay"
   | "interrupted-replay";
@@ -76,6 +77,8 @@ async function observe(t: TestContext, family: Family, behavior: Behavior) {
           return reply(400, { error: { ...INVALID_CURSOR.error, type: "api_error" } });
         case "wrong-replay-status":
           return reply(404, INVALID_CURSOR);
+        case "bare-replay":
+          return reply(400, null);
         case "unavailable-replay":
           return reply(503, UNAVAILABLE);
         case "expired-replay":
@@ -323,3 +326,8 @@ for (const [family, behavior] of [
     ]);
   });
 }
+
+it("an unreadable exact-filter refusal is not a mismatch verdict", async (t) => {
+  const result = await observe(t, "page", "bare-replay");
+  assert.equal(result.result.outcome, "not-verified");
+});
