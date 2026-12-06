@@ -6,12 +6,16 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { fileURLToPath } from "node:url";
 import { markdownFromText, renderAssessmentMarkdown } from "../src/report/assessment-markdown.ts";
 import { renderAssessmentText } from "../src/report/assessment-text.ts";
 import { assessmentView } from "../src/report/assessment-view.ts";
 import { renderMarkdown } from "../src/report/markdown.ts";
 import type { AssertionPlanItem, AssertionResult } from "../src/report/result.ts";
 import { buildAssessmentReport, buildReport } from "../src/report/result.ts";
+
+const cliPath = fileURLToPath(new URL("../src/cli/assess-report.ts", import.meta.url));
+const packageRoot = fileURLToPath(new URL("..", import.meta.url));
 
 const present = <T>(value: T | undefined): T => {
   if (value === undefined) {
@@ -122,7 +126,8 @@ test("CLI prints a report and returns its assessment exit code", () => {
           })
         )
       );
-      const run = spawnSync(process.execPath, ["--import", "tsx", "src/cli/assess-report.ts", file, "--markdown"], {
+      const run = spawnSync(process.execPath, ["--import", "tsx", cliPath, file, "--markdown"], {
+        cwd: packageRoot,
         encoding: "utf8",
       });
       assert.equal(run.status, code, run.stderr);
@@ -195,7 +200,8 @@ test("CLI exits by the records when the stored exit code says the report passed"
   try {
     const file = join(dir, "tampered.json");
     writeFileSync(file, JSON.stringify({ ...report, exitCode: 0 }));
-    const run = spawnSync(process.execPath, ["--import", "tsx", "src/cli/assess-report.ts", file], {
+    const run = spawnSync(process.execPath, ["--import", "tsx", cliPath, file], {
+      cwd: packageRoot,
       encoding: "utf8",
     });
     assert.equal(run.status, 1, run.stderr);
