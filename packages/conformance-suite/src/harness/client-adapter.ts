@@ -71,6 +71,8 @@ export interface ClientRequest {
   readonly queryString?: string;
   /** Request body as received, retaining repeated form keys in order. */
   readonly rawBody?: string;
+  /** The loopback peer finished writing this response. An uncompleted exchange has no status. */
+  readonly responseStatus?: number;
 }
 
 export interface ClientActionResult {
@@ -557,6 +559,12 @@ async function startFixture(
       ...(exchange.rawBody === undefined ? {} : { rawBody: exchange.rawBody }),
     };
     const captureIndex = requests.push(captured) - 1;
+    response.once("finish", () => {
+      const prior = requests[captureIndex];
+      if (prior) {
+        requests[captureIndex] = { ...prior, responseStatus: response.statusCode };
+      }
+    });
     if (url.origin !== origin) {
       writeJson(response, 400, { error: "invalid_request" });
       return;

@@ -16,6 +16,7 @@ import { CLIENT_AUTHORIZATION_RESULT_CASES } from "./client-authorization-result
 import { CLIENT_DISCOVERY_CASES } from "./client-discovery.ts";
 import {
   completedAuthorizationEvidence,
+  observedRecordReads,
   requestAfter,
   selectionAttempts,
   surfacedHandlingInput,
@@ -27,6 +28,11 @@ import { CLIENT_VIEW_CASES } from "./client-view-opacity.ts";
 
 const STREAM = "fixture_stream";
 /** The wire cases read what the client sent to the peer; a read that never arrived there judges nothing. */
+function observedReadPass(requests: ReturnType<typeof recordReadsAfter>, facts: string) {
+  const evidence = observedRecordReads(requests, facts);
+  return evidence ? pass(evidence) : unverified("Finished responses matching the fixture's recorded requests.");
+}
+
 const UNREACHED = "A client read that reached the peer's record route (the peer saw no record request).";
 const PARAMETER_OFFENCE = /declaration|authority|source/iu;
 const MEMBER_OFFENCE = /declaration|authority/iu;
@@ -108,11 +114,15 @@ export const CLIENT_CASES: readonly ConformanceCase[] = [
         ...(client.fixture.issuedAuthorizations?.() ?? []).map(({ accessToken }) => accessToken),
       ]);
       const usedAccessToken = requests.every(({ headers }) => accepted.has(headers.authorization?.slice(7) ?? ""));
-      return requests.length === 1 && usedAccessToken
-        ? pass()
-        : fail(
-            `Expected one record request bearing the access token the peer issued; observed ${requests.length} request(s)${usedAccessToken ? "" : " and a bearer that is not the peer's access token"}.`
-          );
+      if (requests.length !== 1 || !usedAccessToken) {
+        return fail(
+          `Expected one record request bearing the access token the peer issued; observed ${requests.length} request(s)${usedAccessToken ? "" : " and a bearer that is not the peer's access token"}.`
+        );
+      }
+      if (requests[0]?.responseStatus !== 401) {
+        return unverified("The expected completed revocation response was not observed.");
+      }
+      return observedReadPass(requests, "Peer matched the requested bearer to its issued token and recorded one read.");
     },
   },
 
@@ -461,7 +471,10 @@ export const CLIENT_CASES: readonly ConformanceCase[] = [
       return reads.length === 2 &&
         reads[1]?.query.cursor === NEXT_CURSOR &&
         reads.every(({ headers }) => headers["pdpp-version"] === "0.1")
-        ? pass()
+        ? observedReadPass(
+            reads,
+            "The peer logged 0.1 on the first request and on the request with its continuation cursor."
+          )
         : fail("Expected contract 0.1 on both the first and subsequent synchronization requests.");
     },
   },
@@ -479,6 +492,7 @@ export const CLIENT_CASES: readonly ConformanceCase[] = [
       if (!(first.ok && sameCopy(await client.storedCopy(STREAM), [INITIAL_RECORD]))) {
         return fail("A correctly versioned synchronization response did not establish the baseline.");
       }
+      const observed: ReturnType<typeof recordReadsAfter>[number][] = [];
       const changed = { ...INITIAL_RECORD, data: { title: "Data from an unconfirmed contract" } };
       for (const version of [null, "9.0", ["0.1", "0.1"]]) {
         client.fixture.configure({ kind: "page", records: [changed], nextChangesSince: "unconfirmed", version });
@@ -495,8 +509,12 @@ export const CLIENT_CASES: readonly ConformanceCase[] = [
         ) {
           return fail(`The client used or retried a response with PDPP-Version ${JSON.stringify(version)}.`);
         }
+        observed.push(...requests);
       }
-      return pass();
+      return observedReadPass(
+        observed,
+        "Three controlled version variants each produced one read; stored-copy readback matched the seeded baseline each time."
+      );
     },
   },
 
@@ -662,14 +680,17 @@ export const CLIENT_CASES: readonly ConformanceCase[] = [
           `The client acted on the cursor_expired code of a 403 response: it sent ${reads.length} record requests, not 1.`
         );
       }
+      if (reads[0]?.responseStatus !== 403) {
+        return unverified("The peer's completed 403 response was not observed.");
+      }
       if (!surfacesPeerOutcome(client)) {
-        return pass();
+        return observedReadPass(reads, "The peer completed the 403 carrying cursor_expired and logged no retry.");
       }
       if ("threw" in result) {
         return fail(`The client threw on a 403 carrying a status-incompatible code: ${result.threw}`);
       }
       return !result.ok && result.status === 403 && result.errorCode === "cursor_expired"
-        ? pass()
+        ? observedReadPass(reads, "The peer logged one exchange and the client surfaced the matching 403.")
         : fail(`Expected the actual 403 to remain authoritative; observed ${JSON.stringify(result)}.`);
     },
   },

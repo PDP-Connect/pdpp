@@ -13,6 +13,25 @@ export function requestAfter(client: ClientUnderTest, index: number) {
   return client.fixture.requestLog().slice(index);
 }
 
+/** Project only finished fixture exchanges. Never include raw path parameters, tokens or bodies. */
+export function observedRecordReads(
+  requests: readonly ClientRequest[],
+  observation: string
+): readonly Evidence[] | undefined {
+  if (!requests.length || requests.some(({ responseStatus }) => responseStatus === undefined)) {
+    return undefined;
+  }
+  return requests.flatMap(({ method, responseStatus }) =>
+    responseStatus === undefined
+      ? []
+      : [
+          {
+            request: { method, url: "/v1/streams/(fixture)/records", headers: {} },
+            response: { status: responseStatus, headers: {}, body: observation },
+          },
+        ]
+  );
+}
 /** The fixture saw one token exchange and the client reported its successful status. */
 export function completedAuthorizationEvidence(
   client: ClientUnderTest,
