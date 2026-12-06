@@ -24,7 +24,7 @@ import { isDeepStrictEqual } from "node:util";
 import type { SeededStream, TargetAdapter } from "../harness/adapter.ts";
 import { PreconditionFailed } from "../harness/adapter.ts";
 import type { PdppResponse } from "../harness/http.ts";
-import { CoreContractUnavailable, errorBody, requestCore } from "../harness/http.ts";
+import { CoreContractUnavailable, errorBody, isNonDecision, requestCore } from "../harness/http.ts";
 import type { CaseContext, CaseVerdict, ConformanceCase } from "../harness/runner.ts";
 import { arrange, fail, pass, unverified } from "../harness/runner.ts";
 import type { Evidence } from "../report/result.ts";
@@ -109,6 +109,17 @@ function terminalToken(response: PdppResponse): string | undefined {
     : undefined;
 }
 
+/** A list payload or a protocol error is required to distinguish contradiction from unavailability. */
+function continuationDecision(response: PdppResponse): boolean {
+  if (isNonDecision(response.status) || response.status >= 500) {
+    return false;
+  }
+  const error = errorBody(response);
+  return response.status === 200
+    ? rows(response.json) !== undefined && typeof object(response.json)?.has_more === "boolean"
+    : response.status >= 400 && typeof error?.code === "string" && typeof error.type === "string";
+}
+
 /** Whether the refusal matches the Section 8 error table. */
 function refusalFault(response: PdppResponse, label: string, token: "page cursor" | "changes_since token") {
   const error = errorBody(response);
@@ -117,6 +128,19 @@ function refusalFault(response: PdppResponse, label: string, token: "page cursor
   }
   const received = [response.status, error?.code, error?.type].filter(Boolean).join(" ");
   return `A ${token} used with ${label} returned ${received}. Section 8 requires 400 invalid_cursor with type invalid_request_error. The control reads for both contexts succeeded.`;
+}
+
+function recordReplay(walk: Walk, reply: PdppResponse, label: string, token: "page cursor" | "changes_since token") {
+  if (!continuationDecision(reply)) {
+    walk.missing.push(`${label} (the changed-context replay had no decoded protocol reply)`);
+    return;
+  }
+  const fault = refusalFault(reply, label, token);
+  if (fault) {
+    walk.failures.push(fault);
+  } else {
+    walk.observed.push(label);
+  }
 }
 
 /** Page cursors: each changed context is tested with a newly issued cursor. */
@@ -132,6 +156,10 @@ async function walkPageCursors(adapter: TargetAdapter, origin: Caller, variants:
   // Page size is outside the bound context. Following with a different size still advances the list.
   const same = await read(adapter, origin, { cursor, limit: "2" }, walk);
   const sameRows = rows(same.json);
+  if (!continuationDecision(same)) {
+    lacking("unchanged page-cursor comparison had no decoded protocol reply");
+    return;
+  }
   if (same.status !== 200 || !sameRows?.length || sameRows.some((row) => identity(row) === identity(firstRow))) {
     walk.failures.push(
       `Following next_cursor under the unchanged context returned HTTP ${same.status} without the next fixture record.`
@@ -168,12 +196,7 @@ async function walkPageCursors(adapter: TargetAdapter, origin: Caller, variants:
       continue;
     }
     const replay = await read(adapter, caller, { cursor: issued, limit: "1" }, walk);
-    const fault = refusalFault(replay, variant.label, "page cursor");
-    if (fault) {
-      walk.failures.push(fault);
-      continue;
-    }
-    walk.observed.push(variant.label);
+    recordReplay(walk, replay, variant.label, "page cursor");
   }
 }
 
@@ -187,6 +210,10 @@ async function walkSyncTokens(adapter: TargetAdapter, origin: Caller, variants: 
     return;
   }
   const same = await read(adapter, origin, { changes_since: checkpoint, limit: "100" }, walk);
+  if (!continuationDecision(same)) {
+    lacking("unchanged changes_since comparison had no decoded protocol reply");
+    return;
+  }
   if (!terminalToken(same)) {
     walk.failures.push(
       `A changes_since checkpoint was refused (${same.status}) when resumed with the unchanged context that produced it.`
@@ -213,12 +240,7 @@ async function walkSyncTokens(adapter: TargetAdapter, origin: Caller, variants: 
       continue;
     }
     const replay = await read(adapter, caller, { changes_since: issued, limit: "100" }, walk);
-    const fault = refusalFault(replay, variant.label, "changes_since token");
-    if (fault) {
-      walk.failures.push(fault);
-      continue;
-    }
-    walk.observed.push(variant.label);
+    recordReplay(walk, replay, variant.label, "changes_since token");
   }
 }
 
@@ -263,10 +285,10 @@ async function judged(subject: string, run: (walk: Walk) => Promise<readonly str
     return verdict(walk, await run(walk), subject);
   } catch (error) {
     if (error instanceof ForeignRows) {
-      return unverified(`${subject}: a read returned a record outside the caller's disposable fixture inventory.`);
+      return verdict(walk, ["a later read was outside the caller's disposable fixture inventory"], subject);
     }
     if (error instanceof CoreContractUnavailable) {
-      return unverified(error.message);
+      return verdict(walk, [error.message], subject);
     }
     throw error;
   }
@@ -688,6 +710,9 @@ async function checkExactFilterReplay(
     }
     if (status === 410 && errorBody(replay)?.code === "cursor_expired") {
       return unverified("The owner exact filter replay reported expiry (HTTP 410 cursor_expired).", evidence);
+    }
+    if (!continuationDecision(replay)) {
+      return unverified("The owner exact filter replay had no decoded protocol reply.", evidence);
     }
     const fault = refusalFault(
       replay,
