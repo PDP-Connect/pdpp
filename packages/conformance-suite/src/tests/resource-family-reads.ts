@@ -17,6 +17,7 @@ import {
   instanceQuery,
   Observation,
   object,
+  resourceDecision,
 } from "./resource-family-kit.ts";
 
 /** Equal as multisets: a value listed twice is not the same as two different values. */
@@ -55,6 +56,9 @@ const invalidExcluded = defineCase(
     const { instances, time } = family.fixture.cast;
     const seen = new Observation("Reads under a time constraint");
     for (const entry of time.constrained) {
+      if (seen.failed) {
+        return seen.outcome();
+      }
       // biome-ignore lint/performance/noAwaitInLoops: each iteration records its exchange on the shared Observation, so the evidence order must follow the probe order.
       const { token } = await grantOf(family, [
         { name: entry.stream, fields: ["id", entry.field], instanceIds: [instances.first], timeRange: entry.range },
@@ -67,12 +71,15 @@ const invalidExcluded = defineCase(
       for (const { id, why } of entry.invalid) {
         // biome-ignore lint/performance/noAwaitInLoops: each iteration records its exchange on the shared Observation, so the evidence order must follow the probe order.
         const response = await read(id);
-        seen.expectResponse(
-          response,
-          response.status === 404,
+        seen.expectDecision(
+          resourceDecision(
+            response,
+            () => response.status === 404 && errorOf(response).code === "not_found",
+            "decoded refusal or served record for invalid time",
+            response.status === 200 && object(object(response.json).data).id === id
+          ),
           `The record with ${why} read as not found.`,
-          `The record with ${why} returned ${response.status}; it must not be readable.`,
-          "A protocol decision for the response resource-server reply"
+          `The record with ${why} returned ${response.status}; it must not be readable.`
         );
       }
       const valid = await read(entry.valid);
@@ -147,19 +154,22 @@ const instanceHandles = defineCase("instance-handles-on-records-and-reads", ["RS
       object(object(second.json).data).title === titles.sharedSecond &&
       object(second.json).instance_id === instances.second,
     "The same key in two instances was told apart by instance_id.",
-    `A read of ${records.shared} in ${instances.second} returned ${second.status} ${second.text.slice(0, 160)}.`,
+    `A read of ${records.shared} in ${instances.second} returned HTTP ${second.status} or an unexpected decoded record.`,
     "A protocol decision for the second resource-server reply"
   );
   const uncovered = await seen.get(family, `/streams/${names.primary}/records/${records.shared}`, {
     token,
     query: { instance_id: instances.absent },
   });
-  seen.expectResponse(
-    uncovered,
-    uncovered.status === 404,
+  seen.expectDecision(
+    resourceDecision(
+      uncovered,
+      () => uncovered.status === 404 && errorOf(uncovered).code === "not_found",
+      "decoded refusal or served record for the uncovered instance",
+      uncovered.status === 200 && object(object(uncovered.json).data).id === records.shared
+    ),
     "An instance the grant does not cover read as not found.",
-    `An uncovered instance returned ${uncovered.status}, not 404.`,
-    "A protocol decision for the uncovered resource-server reply"
+    "The uncovered instance did not produce the required not_found refusal."
   );
   await observeSyncHandles(family, seen, token);
   return seen.outcome();

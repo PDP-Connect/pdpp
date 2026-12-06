@@ -135,6 +135,23 @@ export function input<T>(value: T | undefined | null | false, name: string): T {
   return value;
 }
 
+/** Admit only a structured error or an operation-specific decoded success. */
+export function resourceDecision(
+  reply: Pick<PdppResponse, "status" | "json">,
+  matches: () => boolean,
+  missingInput: string,
+  decodedSuccess = false
+) {
+  if (isNonDecision(reply.status) || reply.status >= 500) {
+    return { decision: "non-decision", missingInput } as const;
+  }
+  const error = object(object(reply.json).error);
+  const decodedRefusal =
+    reply.status >= 400 && reply.status < 500 && typeof error.code === "string" && typeof error.type === "string";
+  return decodedRefusal || decodedSuccess
+    ? ({ decision: "decoded", matches: matches() } as const)
+    : ({ decision: "missing", missingInput } as const);
+}
 export const dataOf = (response: PdppResponse): readonly Record<string, unknown>[] =>
   rows(object(response.json).data).map(object);
 export const idsOf = (response: PdppResponse): readonly string[] =>

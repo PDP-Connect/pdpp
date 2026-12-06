@@ -16,6 +16,7 @@ import {
   Observation,
   object,
   resolveFetchUrl,
+  resourceDecision,
   rows,
 } from "./resource-family-kit.ts";
 
@@ -142,23 +143,25 @@ const endpoints = defineCase("query-endpoints-and-owner-delete", ["RS-1"], async
     method: "DELETE",
     query: instanceQuery(family, instances.first),
   });
-  seen.expectResponse(
-    deleted,
-    deleted.status === 204,
+  // Core defines DELETE success as a 204 with no response body; the following read checks the effect.
+  seen.expectDecision(
+    resourceDecision(deleted, () => deleted.status === 204, "completed owner DELETE", deleted.status === 204),
     "The owner's DELETE returned 204.",
-    `The owner's DELETE returned ${deleted.status}, not 204.`,
-    "A protocol decision for the deleted resource-server reply"
+    `The owner's DELETE returned ${deleted.status}, not 204.`
   );
   const after = await seen.get(family, `/streams/${names.primary}/records/${records.deletable}`, {
     token: ownerToken,
     query: instanceQuery(family, instances.first),
   });
-  seen.expectResponse(
-    after,
-    after.status === 404,
+  seen.expectDecision(
+    resourceDecision(
+      after,
+      () => after.status === 404 && errorOf(after).code === "not_found",
+      "decoded deleted-record refusal or served record",
+      after.status === 200 && object(object(after.json).data).id === records.deletable
+    ),
     "The deleted record is gone for the owner.",
-    `The deleted record still read as ${after.status}.`,
-    "A protocol decision for the after resource-server reply"
+    `The deleted record still read as ${after.status}.`
   );
   return seen.outcome();
 });
@@ -283,12 +286,15 @@ const predicate = defineCase("client-request-predicates-rejected", ["RS-5b"], as
   for (const query of [{ "filter[title]": "Alpha" }, { "filter[created_at][gte]": "2026-02-01T00:00:00Z" }]) {
     // biome-ignore lint/performance/noAwaitInLoops: each iteration records its exchange on the shared Observation, so the evidence order must follow the probe order.
     const response = await seen.get(family, `/streams/${names.primary}/records`, { token, query });
-    seen.expectResponse(
-      response,
-      response.status === 400,
+    seen.expectDecision(
+      resourceDecision(
+        response,
+        () => response.status === 400 && errorOf(response).code === "invalid_request",
+        "decoded invalid_request or a decoded list response",
+        response.status === 200 && Array.isArray(object(response.json).data)
+      ),
       `${Object.keys(query)[0]} was rejected.`,
-      `${Object.keys(query)[0]} returned ${response.status}; a client request-time predicate must be rejected.`,
-      "A protocol decision for the response resource-server reply"
+      `${Object.keys(query)[0]} returned ${response.status}; a client request-time predicate must be rejected.`
     );
   }
   return seen.outcome();
@@ -389,12 +395,15 @@ const unknownParameters = defineCase("unknown-parameters-and-shapes-rejected", [
     const name = Object.keys(query)[0] ?? "";
     // biome-ignore lint/performance/noAwaitInLoops: each iteration records its exchange on the shared Observation, so the evidence order must follow the probe order.
     const response = await seen.get(family, `/streams/${names.primary}/records`, { token, query });
-    seen.expectResponse(
-      response,
-      response.status === 400,
+    seen.expectDecision(
+      resourceDecision(
+        response,
+        () => response.status === 400 && errorOf(response).code === "invalid_request",
+        "decoded invalid_request or a decoded list response",
+        response.status === 200 && Array.isArray(object(response.json).data)
+      ),
       `${name} was rejected with 400.`,
-      `${name} returned ${response.status}; unknown or unsupported parameters must be rejected, not ignored.`,
-      "A protocol decision for the response resource-server reply"
+      `${name} returned ${response.status}; unknown or unsupported parameters must be rejected, not ignored.`
     );
   }
   return seen.outcome();
@@ -496,7 +505,7 @@ const clientMetadata = defineCase("client-stream-metadata-is-a-grant-projection"
         capabilities === 0 &&
         keys(body).every((member) => closed.includes(member)),
       `The client projection ${label} listed only granted fields and frozen facts.`,
-      `The client stream metadata ${label} was ${response.text.slice(0, 300)}; it must carry only granted fields and frozen facts, with no current declaration facts.`,
+      `The client stream metadata ${label} was an unexpected decoded projection (HTTP ${response.status}); it must carry only granted fields and frozen facts.`,
       "A protocol decision for the response resource-server reply"
     );
   }
@@ -547,13 +556,18 @@ const metadataMembers = defineCase("metadata-names-issuer-and-query-base", ["RS-
     headers: { "PDPP-Version": "9.9" },
   });
   const document = object(metadata.json);
-  seen.expectResponse(
-    metadata,
-    metadata.status === 200,
-    "Metadata was served regardless of PDPP-Version.",
-    `Metadata returned ${metadata.status} when a PDPP-Version was sent.`,
-    "A protocol decision for the metadata resource-server reply"
-  );
+  if (
+    !(
+      metadata.status === 200 &&
+      metadata.json !== null &&
+      typeof metadata.json === "object" &&
+      !Array.isArray(metadata.json)
+    )
+  ) {
+    const decision = resourceDecision(metadata, () => false, "decoded protected-resource metadata");
+    seen.expectDecision(decision, "Decoded metadata.", "A decoded refusal rejected the metadata request.");
+    return seen.outcome();
+  }
   seen.expect(
     rows(document.authorization_servers).length > 0 &&
       rows(document.authorization_servers).every((entry) => typeof entry === "string"),

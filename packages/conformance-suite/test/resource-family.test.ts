@@ -137,7 +137,11 @@ for (const fault of RESOURCE_FAULTS) {
       JSON.stringify(results.filter(({ outcome }) => outcome !== "pass"))
     );
     for (const result of results) {
-      assert.ok(result.outcome === "pass" || result.outcome === "fail", JSON.stringify(result));
+      if (fault === "RS-6" && result.outcome === "not-verified") {
+        assert.ok(result.missingInput.includes("decoded"), JSON.stringify(result));
+      } else {
+        assert.ok(result.outcome === "pass" || result.outcome === "fail", JSON.stringify(result));
+      }
     }
   });
 }
@@ -249,6 +253,31 @@ test("a server that refuses the optional instance_id on a record read is judged 
       // biome-ignore lint/performance/noAwaitInLoops: one case at a time
       const result = await runFamilyCase(byId(id), { families: { resources: single } });
       assert.equal(result.outcome, "pass", `${id}: ${JSON.stringify(result)}`);
+    }
+  } finally {
+    await front.close();
+    await peer.close();
+  }
+});
+
+test("a bare 404 cannot certify a time exclusion or an uncovered instance", async () => {
+  const peer = await startResourceStandIn();
+  const { cast } = peer.fixture;
+  const invalid = new Set(cast.time.constrained.flatMap((entry) => entry.invalid.map(({ id }) => id)));
+  const front = await through(peer, {
+    request: (url) => {
+      const id = url.pathname.split("/").at(-1) ?? "";
+      return RECORD_PATH.test(url.pathname) &&
+        (invalid.has(id) || url.searchParams.get("instance_id") === cast.instances.absent)
+        ? new Response(null, { status: 404 })
+        : undefined;
+    },
+  });
+  try {
+    for (const id of ["RS-22c", "RS-23a"]) {
+      // biome-ignore lint/performance/noAwaitInLoops: exercise each negative oracle in sequence.
+      const result = await runFamilyCase(byId(id), { families: { resources: front.family } });
+      assert.equal(result.outcome, "not-verified", JSON.stringify(result));
     }
   } finally {
     await front.close();
