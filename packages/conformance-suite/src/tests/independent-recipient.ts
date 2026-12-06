@@ -61,8 +61,18 @@ async function observeRefusal(
   before?: HeldDataState
 ) {
   const baseline = before ?? (await fixture.observe());
-  const decision = await fixture.disclose?.(request);
-  const delta = scopedPayload(baseline, await fixture.observe(), request);
+  let decision: Awaited<ReturnType<NonNullable<HeldDataFixture["disclose"]>>> | undefined;
+  try {
+    decision = await fixture.disclose?.(request);
+  } catch {
+    // The independent witness may still contain a completed delivery.
+    decision = undefined;
+  }
+  const after = await fixture.observe().catch(() => undefined);
+  if (!after) {
+    return unverified("The independent disclosure witness did not return post-operation observations.");
+  }
+  const delta = scopedPayload(baseline, after, request);
   if (delta.outbound.length || delta.sinks.length) {
     return fail(failure);
   }

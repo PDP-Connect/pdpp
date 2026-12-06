@@ -43,6 +43,7 @@ it("AS-31 retention is not failed by a response that is not a decision", async (
 it("AS-31 retention still fails an observed wrong decision", async () => {
   assert.equal(await outcomeFor(CONTROL), "fail");
   assert.equal(await outcomeFor({ status: 201 }), "not-verified");
+  assert.equal(await outcomeFor({ status: 400, errorCode: " " }), "not-verified");
   assert.equal(await outcomeFor({ status: 400, errorCode: "invalid_request" }), "fail");
   assert.equal(await outcomeFor({ status: 400, errorCode: "invalid_authorization_details" }), "pass");
 });

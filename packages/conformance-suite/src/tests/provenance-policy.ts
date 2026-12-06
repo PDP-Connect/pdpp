@@ -24,6 +24,7 @@ import { errorBody, requestCore } from "../harness/http.ts";
 import type { ProvenancePolicyFixture, ProvenanceSibling } from "../harness/record-operator-fixture.ts";
 import type { CaseContext, ConformanceCase } from "../harness/runner.ts";
 import { arrange, fail, pass, unverified } from "../harness/runner.ts";
+import { decodeWireDecision } from "../harness/verdict-policy.ts";
 import { digestFault } from "./evidence-binding.ts";
 import { object } from "./record-wire.ts";
 
@@ -99,10 +100,7 @@ export const PROVENANCE_POLICY_CASES: readonly ConformanceCase[] = [
       const evidence = [...knownEvidence, unknown.response.evidence];
       const { routing } = unknown;
       if (routing?.startsWith(KNOWN_PREFIX)) {
-        return fail(
-          `The grant with unrecognized source.kind ${fixture.siblings.unknown.kind} was routed as a known provenance class (${routing}).`,
-          evidence
-        );
+        return fail("The grant with an unrecognized source kind was routed as a known provenance class.", evidence);
       }
       if (known.response.status !== 200 || known.row?.id !== fixture.recordId || known.routing !== knownPath) {
         return unverified(
@@ -112,7 +110,7 @@ export const PROVENANCE_POLICY_CASES: readonly ConformanceCase[] = [
       }
       if (!(routing && UNKNOWN_OUTCOMES.has(routing))) {
         return unverified(
-          `The RS reported no classified routing for the unrecognized sibling (${routing ?? "none"}), so its handling is unverified.`,
+          "The RS reported no classified routing for the unrecognized sibling, so its handling is unverified.",
           evidence
         );
       }
@@ -122,12 +120,22 @@ export const PROVENANCE_POLICY_CASES: readonly ConformanceCase[] = [
           evidence
         );
       }
-      // Only a structured 403 proves a live grant was refused for its authorization class.
-      if (
-        routing === "refused" &&
-        !(unknown.response.status === 403 && typeof errorBody(unknown.response)?.code === "string")
-      ) {
-        return unverified("The captured response did not establish an authorization refusal.", evidence);
+      if (routing === "refused") {
+        const reply = unknown.response;
+        const decision = decodeWireDecision(
+          { status: reply.status, body: reply.json },
+          {
+            accepted: () => undefined,
+            refused: ({ status }) => {
+              const code = errorBody(reply)?.code;
+              return status === 403 && typeof code === "string" && code.trim() ? code : undefined;
+            },
+          },
+          "The captured response did not establish an authorization refusal."
+        );
+        if (decision.decision !== "refused") {
+          return unverified("The captured response did not establish an authorization refusal.", evidence);
+        }
       }
       if (routing === "unknown-class" && unknown.response.status !== 200) {
         return unverified("The fixture did not observe the unknown-class read complete.", evidence);

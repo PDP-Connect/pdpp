@@ -241,12 +241,20 @@ async function checkStream(
 }
 
 async function probeEndpoint(endpoint: SourceTarget["endpoints"][number]): Promise<Check> {
-  const read = await readTarget(endpoint.url, endpoint.method);
+  const read = await readTarget(endpoint.url, endpoint.method, {
+    readBody: endpoint.public && endpoint.method === "GET",
+  });
   if (read.kind === "unavailable") {
     return { status: "not-tested", diagnostic: true, code: read.code };
   }
   const http_status = read.status;
   if (http_status >= 200 && http_status < 300) {
+    if (endpoint.public && http_status === 200) {
+      const payload = parseJson(read.body);
+      if (!isObject(payload) || Object.keys(payload).length === 0 || "error" in payload) {
+        return { status: "not-tested", diagnostic: true, code: "public-endpoint-response-unverified", http_status };
+      }
+    }
     return { status: "pass", diagnostic: true, http_status };
   }
   if (endpoint.public && (http_status === 404 || http_status === 410)) {
@@ -324,9 +332,15 @@ export async function runSourceSuite(target: SourceTarget, ownerToken?: string):
     // biome-ignore lint/performance/noAwaitInLoops: Keep probes serial to bound load on the deployment.
     probes.push({ index, ...(await probeEndpoint(endpoint)) });
   }
-  const inventory = target.endpointInventoryComplete
-    ? ({ status: "pass" } as const)
-    : ({ status: "not-tested", code: "endpoint-inventory-incomplete" } as const);
+  const publicProbes = probes.filter(({ index }) => target.endpoints[index]?.public === true);
+  let inventory: Check = { status: "pass" };
+  if (publicProbes.some(({ status }) => status === "fail")) {
+    inventory = { status: "fail", code: "declared-public-endpoint-missing" };
+  } else if (!target.endpointInventoryComplete) {
+    inventory = { status: "not-tested", code: "endpoint-inventory-incomplete" };
+  } else if (publicProbes.some(({ status }) => status !== "pass")) {
+    inventory = { status: "not-tested", code: "public-endpoint-response-unverified" };
+  }
   const endpoint_inventory = { ...inventory, probes };
 
   const recordChecks: StreamCheck[] = [];

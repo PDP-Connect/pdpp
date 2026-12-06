@@ -226,6 +226,20 @@ describe("absent or unconvincing evidence leaves 6.7-3 unverified", () => {
   });
 });
 
+it("does not count a blank error code and does not echo a routing observation", async () => {
+  const blank = await run("refuse", { refusal: { status: 403, body: { error: { code: " " } } } });
+  assert.equal(blank.outcome, "not-verified");
+  const unknownRouting = "inert-routing-marker";
+  const unrouted = await run("as-unknown", {
+    fixture: {
+      observeRouting: (token) =>
+        Promise.resolve(token === KNOWN.accessToken ? "known:resource-binding" : unknownRouting),
+    },
+  });
+  assert.equal(unrouted.outcome, "not-verified");
+  assert.equal(unrouted.detail?.includes(unknownRouting), false);
+});
+
 describe("6.7-3 an observed violation is not hidden by a broken control", () => {
   it("fails an unrecognized kind routed as known although the known sibling did not take the named path", async () => {
     for (const options of [

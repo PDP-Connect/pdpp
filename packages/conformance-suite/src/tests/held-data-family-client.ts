@@ -8,6 +8,7 @@ import type { SyncRecord } from "../harness/client-adapter.ts";
 import type { HeldDataFamily } from "../harness/families/held-data.ts";
 import type { ConformanceCase, FamilyCase } from "../harness/runner.ts";
 import { CLIENT_CASES } from "./client.ts";
+import { finishHeldDataScenario } from "./held-data.ts";
 import { legacyFamilyCase, PEER_LOG } from "./held-data-family-legacy.ts";
 import type { HeldDataLabel } from "./held-data-family-records.ts";
 import { heldDataRecords } from "./held-data-family-records.ts";
@@ -91,43 +92,44 @@ const ordinaryReadReplaces: FamilyCase<"heldData"> = {
   requirements: heldDataRecords("CL-5c"),
   async run(family: HeldDataFamily) {
     const client = await family.openClient({ caseId: ordinaryReadReplaces.caseId, requirementId: "CL-5c" });
-    try {
-      const reads: readonly Record<string, unknown>[] = [
-        { title: "First", note: "Old" },
-        { title: "Second", note: null },
-        { title: "Third" },
-      ];
-      const copies: (Record<string, unknown> | undefined)[] = [];
-      let unread = false;
-      for (const data of reads) {
-        client.fixture.configure({
-          kind: "page",
-          records: [{ id: "row-a", instance_id: "instance-a", data }],
-        });
-        // biome-ignore lint/performance/noAwaitInLoops: each read must complete before the next page is configured.
-        const read = await client.ordinaryRead(STREAM);
-        if (!read.ok) {
-          unread = true;
-          break;
+    return finishHeldDataScenario(
+      () => client.fixture.close(),
+      async () => {
+        const reads: readonly Record<string, unknown>[] = [
+          { title: "First", note: "Old" },
+          { title: "Second", note: null },
+          { title: "Third" },
+        ];
+        const copies: (Record<string, unknown> | undefined)[] = [];
+        let unread = false;
+        for (const data of reads) {
+          client.fixture.configure({
+            kind: "page",
+            records: [{ id: "row-a", instance_id: "instance-a", data }],
+          });
+          // biome-ignore lint/performance/noAwaitInLoops: each read must complete before the next page is configured.
+          const read = await client.ordinaryRead(STREAM);
+          if (!read.ok) {
+            unread = true;
+            break;
+          }
+          copies.push(copyData(await client.ordinaryCopy(STREAM), "row-a"));
         }
-        copies.push(copyData(await client.ordinaryCopy(STREAM), "row-a"));
+        // An observed mismatch fails even if a later read could not be answered.
+        const replaced = copies.every((copy, index) => isDeepStrictEqual(copy, reads[index]));
+        const observation = `Copy after each ordinary read: ${JSON.stringify(copies)}.`;
+        if (replaced && unread) {
+          return { outcome: "not-verified", missingInput: "An ordinary record read the fixture answered" };
+        }
+        return replaced
+          ? { outcome: "pass", evidence: [{ source: PEER_LOG, observation }] }
+          : {
+              outcome: "fail",
+              detail: `An ordinary read must replace the copy: an omitted field is removed and a present null is stored. ${observation}`,
+              evidence: [{ source: PEER_LOG, observation }],
+            };
       }
-      // An observed mismatch fails even if a later read could not be answered.
-      const replaced = copies.every((copy, index) => isDeepStrictEqual(copy, reads[index]));
-      const observation = `Copy after each ordinary read: ${JSON.stringify(copies)}.`;
-      if (replaced && unread) {
-        return { outcome: "not-verified", missingInput: "An ordinary record read the fixture answered" };
-      }
-      return replaced
-        ? { outcome: "pass", evidence: [{ source: PEER_LOG, observation }] }
-        : {
-            outcome: "fail",
-            detail: `An ordinary read must replace the copy: an omitted field is removed and a present null is stored. ${observation}`,
-            evidence: [{ source: PEER_LOG, observation }],
-          };
-    } finally {
-      await client.fixture.close();
-    }
+    );
   },
 };
 

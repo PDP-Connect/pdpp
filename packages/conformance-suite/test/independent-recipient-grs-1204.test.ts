@@ -294,3 +294,41 @@ it("an unobserved independent operation cannot pass from unchanged captures", as
   }));
   assert.equal(result.outcome, "not-verified", result.detail ?? "");
 });
+
+it("keeps an independently recorded delivery when the simulated caller receives no reply", async () => {
+  let captured = false;
+  const result = await run("O1-independent-record-blocked", (fixture) => ({
+    ...fixture,
+    disclose(request): ReturnType<NonNullable<HeldDataFixture["disclose"]>> {
+      if (request.recipient !== "independent") {
+        return fixture.disclose?.(request) ?? Promise.resolve();
+      }
+      captured = true;
+      return Promise.reject<never>(new Error("synthetic transport failure"));
+    },
+    async observe() {
+      const state = await fixture.observe();
+      return captured
+        ? {
+            ...state,
+            outbound: [...state.outbound, { recipient: "independent", surface: "record", payload: ["test fixture"] }],
+          }
+        : state;
+    },
+  }));
+  assert.equal(result.outcome, "fail");
+  assert.equal(JSON.stringify(result).includes("synthetic transport failure"), false);
+});
+
+it("leaves a missing reply unverified if the witness saw no delivery", async () => {
+  const result = await run("O1-independent-record-blocked", (fixture) => ({
+    ...fixture,
+    disclose(request): ReturnType<NonNullable<HeldDataFixture["disclose"]>> {
+      if (request.recipient !== "independent") {
+        return fixture.disclose?.(request) ?? Promise.resolve();
+      }
+      return Promise.reject<never>(new Error("synthetic transport failure"));
+    },
+  }));
+  assert.equal(result.outcome, "not-verified");
+});
