@@ -9,8 +9,9 @@
 import type { HeldDataClientOptions, HeldDataFamily } from "../harness/families/held-data.ts";
 import type { CaseRecords, ConformanceCase, FamilyCase } from "../harness/runner.ts";
 import { makeContext, runCase } from "../harness/runner.ts";
-import type { AssertionOutcome, CaseApplicability, Evidence } from "../report/result.ts";
+import type { AssertionEvidence, AssertionOutcome, CaseApplicability, Evidence } from "../report/result.ts";
 import { ReferenceTargetAdapter } from "../targets/reference-adapter.ts";
+import type { HeldDataVerdict } from "./held-data.ts";
 import { finishHeldDataScenario } from "./held-data.ts";
 
 export const PEER_LOG = "Peer fixture request log and client readback";
@@ -33,11 +34,15 @@ export function outcomeOf(
     readonly detail?: string;
     readonly evidence?: readonly Evidence[] | undefined;
     readonly applicability?: CaseApplicability;
+    readonly heldDataEvidence?: AssertionEvidence | undefined;
   }
 ): AssertionOutcome {
   const detail = result.detail ?? "";
   switch (result.outcome) {
     case "pass":
+      if (result.heldDataEvidence) {
+        return { outcome: "pass", evidence: [result.heldDataEvidence] };
+      }
       if (result.evidence?.length) {
         const [first, ...rest] = result.evidence.map(({ request, response }) => ({
           source: "Captured peer exchange",
@@ -90,8 +95,19 @@ export function legacyFamilyCase({ client: options, legacy, requirements }: Lega
       return finishHeldDataScenario(
         () => client.fixture.close(),
         async () => {
-          const result = await runCase(legacy, { ...makeContext(new ReferenceTargetAdapter(), []), client });
-          return outcomeOf(requirements, legacy.assertion, result);
+          let heldDataEvidence: AssertionEvidence | undefined;
+          const result = await runCase(
+            {
+              ...legacy,
+              async run(context) {
+                const verdict: HeldDataVerdict = await legacy.run(context);
+                ({ heldDataEvidence } = verdict);
+                return verdict;
+              },
+            },
+            { ...makeContext(new ReferenceTargetAdapter(), []), client }
+          );
+          return outcomeOf(requirements, legacy.assertion, { ...result, heldDataEvidence });
         }
       );
     },

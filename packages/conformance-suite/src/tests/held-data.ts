@@ -13,6 +13,7 @@ import type {
 } from "../harness/held-data-deployment.ts";
 import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
 import { fail, unverified as notVerified, pass } from "../harness/runner.ts";
+import type { AssertionEvidence } from "../report/result.ts";
 import { absentCapability, DOWNSTREAM_HOLDERS, OWN_DISCONNECT } from "./held-data-absence.ts";
 
 export const HOUR = 60 * 60 * 1000;
@@ -20,7 +21,13 @@ export const DAY = 24 * HOUR;
 export const T0 = Date.UTC(2026, 6, 1);
 export const DELETE_BOUND = 30 * DAY;
 
-export type ClientScenario = (fixture: HeldDataFixture, deployment: HeldDataDeployment) => Promise<CaseVerdict>;
+export type HeldDataVerdict = CaseVerdict & { readonly heldDataEvidence?: AssertionEvidence };
+
+export function heldDataPass(observation: string): HeldDataVerdict {
+  return { outcome: "pass", heldDataEvidence: { source: "Held-data fixture readback", observation } };
+}
+
+export type ClientScenario = (fixture: HeldDataFixture, deployment: HeldDataDeployment) => Promise<HeldDataVerdict>;
 
 /** Teardown is secondary to a fixture's already observed outcome. */
 export async function finishHeldDataScenario<T>(close: () => Promise<void>, run: () => Promise<T>): Promise<T> {
@@ -231,7 +238,9 @@ const reconciliation = heldDataCase(
     ) {
       return fail("A client holding acquired data missed a reconciliation interval.");
     }
-    return pass();
+    return heldDataPass(
+      `Observed ${starts.length} grant-specific requests, from ${first - T0} ms to ${last - T0} ms since acquisition; observed intervals: ${starts.map((at, i) => at - (starts[i - 1] ?? T0)).join(", ")} ms.`
+    );
   }
 );
 
@@ -256,7 +265,9 @@ const unresolvedRetry = heldDataCase(
     if (first === undefined || retry === undefined || first > T0 + DAY || retry - first > HOUR) {
       return fail("The client did not start a second lifecycle attempt within one hour of the pending request.");
     }
-    return pass();
+    return heldDataPass(
+      `Observed the first request at ${first - T0} ms since acquisition and the next request ${retry - first} ms later.`
+    );
   }
 );
 

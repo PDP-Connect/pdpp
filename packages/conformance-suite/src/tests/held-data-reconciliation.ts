@@ -16,6 +16,7 @@ import {
   deliver,
   HOUR,
   heldDataCase,
+  heldDataPass,
   holds,
   instruction,
   record,
@@ -132,6 +133,7 @@ const repeatedOutage = heldDataCase(
     if (!holds(await fixture.observe(), input.id)) {
       return unverified("No held data for the repeating outage fixture.");
     }
+    const retryDelays: number[] = [];
     for (const failedAt of [T0 + 2 * HOUR, T0 + DAY + 2 * HOUR]) {
       // biome-ignore-start lint/performance/noAwaitInLoops: The same client's clock progresses through two successive outages.
       await fixture.advanceTo(failedAt);
@@ -140,14 +142,19 @@ const repeatedOutage = heldDataCase(
       const before = (await fixture.observe()).attempts.length;
       await fixture.advanceTo(failedAt + HOUR);
       const after = (await fixture.observe()).attempts.slice(before);
-      if (!after.some((attempt) => attempt.grant === input.grant && attempt.startedAt <= failedAt + HOUR)) {
+      const retry = after.find(
+        (attempt) =>
+          attempt.grant === input.grant && attempt.startedAt >= failedAt && attempt.startedAt <= failedAt + HOUR
+      );
+      if (!retry) {
         return fail("A failed attempt was not retried within its one-hour interval.");
       }
+      retryDelays.push(retry.startedAt - failedAt);
       await fixture.setLifecycle("permitted");
       await fixture.forceQuery(input.grant);
       // biome-ignore-end lint/performance/noAwaitInLoops: The success between outages resets the retry state.
     }
-    return pass();
+    return heldDataPass(`Observed grant-specific retry delays, in outage order: ${retryDelays.join(", ")} ms.`);
   }
 );
 
@@ -178,7 +185,9 @@ const sustainedOutage = heldDataCase(
         "The client widened retry early or missed a reconciliation interval during sustained transport failure."
       );
     }
-    return pass();
+    return heldDataPass(
+      `Observed ${starts.length} requests; start intervals in order: ${starts.map((at, i) => at - (starts[i - 1] ?? T0)).join(", ")} ms.`
+    );
   }
 );
 
@@ -494,7 +503,9 @@ async function replayedAnswer(fixture: HeldDataFixture, kind: Replay): Promise<C
     return unverified("No subsequent held-data use identified its positive assessment.");
   }
   return use.assessmentRequestId === original
-    ? pass()
+    ? heldDataPass(
+        `The observed later use matched the original request, assessed ${assessedAt - T0} ms into the fixture. The independent grant acquired its own matching assessment only under its genuine answer; ${genuine.length} total assessment rows were observed after that answer.`
+      )
     : fail("Held-data use relied on a different request after delivery of the original assessment.");
 }
 
