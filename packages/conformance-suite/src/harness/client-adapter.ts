@@ -9,7 +9,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import type { IncomingMessage, Server, ServerResponse } from "node:http";
 import { createServer } from "node:http";
-import type { ClientFixtureRegistration } from "./client-credentials.ts";
+import type { ClientFixtureRegistration } from "./client-authentication.ts";
 import type { ClientFixtureReport } from "./client-grants.ts";
 import type { OpenIssuerBoundClient } from "./client-issuer.ts";
 import type { ClientFixtureAuthorizationOptions } from "./client-oauth.ts";
@@ -176,7 +176,7 @@ export interface CoreClientFixture extends ClientFixture {
   readonly tokenLifecycle: TokenLifecycleStandIn;
 }
 
-export type { ClientFixtureRegistration } from "./client-credentials.ts";
+export type { ClientFixtureRegistration } from "./client-authentication.ts";
 export type { ClientFixtureBlob, ClientFixtureRecord } from "./client-resources.ts";
 export type {
   ClientFixtureApproval,

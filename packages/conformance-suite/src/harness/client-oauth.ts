@@ -5,8 +5,8 @@ import { createHash, randomUUID } from "node:crypto";
 import type { ServerResponse } from "node:http";
 import { isConsentTimeValue } from "../source/consent-time.ts";
 import type { ClientFixtureAuthorizationMetadata } from "./client-adapter.ts";
-import type { ClientFixtureRegistration } from "./client-credentials.ts";
-import { clientCredentials } from "./client-credentials.ts";
+import type { ClientFixtureRegistration } from "./client-authentication.ts";
+import { clientCredentials } from "./client-authentication.ts";
 import { createFixtureGrants, expiryOf, invalidClient, oauthJson } from "./client-grants.ts";
 import type { ClientFixtureApproval, ClientFixtureSource, Detail, FixtureGrant } from "./client-selection.ts";
 import {
