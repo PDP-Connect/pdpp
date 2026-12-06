@@ -12,6 +12,7 @@
 // Supporters and conformance registers, and the first line of a row never says
 // the company is on PDPP, supports it, or takes part.
 
+import type { RequiredChecksSummary } from "./connector-evidence.ts";
 import type { PublicSupporter } from "./public-supporters.ts";
 
 export type ConnectorTier = "supported" | "preview" | "development";
@@ -22,6 +23,7 @@ export interface ConnectorSnapshot {
     display_name: string;
     key: string;
     labels: readonly string[];
+    release?: { version: string; digest: string; collection_profile_version: string };
     /** Folder in PDP-Connect/data-connectors, e.g. "connectors/spotify"; null when no manifest was found. */
     source_path?: string | null;
     tier: ConnectorTier;
@@ -31,6 +33,16 @@ export interface ConnectorSnapshot {
   manifest_digest: string;
   source: string;
   source_commit: string;
+}
+
+export interface ConnectorTestEvidence {
+  artifact_digest: string;
+  collection_profile_version: string;
+  connector_key: string;
+  environment: "fixture" | "provider-live";
+  report_sha256: string;
+  run_date: string;
+  summary?: RequiredChecksSummary;
 }
 
 /** One row of the conformance register (public/register/index.json). */
@@ -52,11 +64,11 @@ export const TIER_LABELS: Record<ConnectorTier, string | null> = {
 
 const MAX_LABELS = 4;
 const CONNECTORS_REPO = "https://github.com/PDP-Connect/data-connectors";
-const ENDED_STATE = /lapsed|withdrawn|revoked|expired/i;
-const TRAILING_PARENTHETICAL = /\s*\(([^)]*)\)\s*$/;
+const ENDED_STATE = /lapsed|withdrawn|revoked|expired/iu;
+const TRAILING_PARENTHETICAL = /\s*\(([^)]*)\)\s*$/u;
 const NON_ALPHANUMERIC = /[^\p{L}\p{N}]+/gu;
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"] as const;
-const ISO_DATE = /^(\d{4})-(\d{2})-(\d{2})/;
+const ISO_DATE = /^(\d{4})-(\d{2})-(\d{2})/u;
 
 /** "2026-09-05" or "2026-11-04T02:08:53Z" to "5 Sep 2026" (UTC, no locale). */
 export function formatDate(value: string): string {
@@ -110,6 +122,7 @@ export interface DirectoryEntry {
   sourceUrl: string | null;
   /** Muted line. On a connector row, the company's status only when a register names it; else empty. */
   status: string;
+  testEvidence?: { run: string; url: string; summary?: RequiredChecksSummary };
   tier: ConnectorTier | null;
   tierLabel: string | null;
 }
@@ -201,12 +214,14 @@ function collectCompanies(
   return companies;
 }
 
-/** Joins the three lists into the rows the page shows. */
+/** Joins the published inputs into the rows the page shows. */
 export function buildDirectory({
+  evidence = [],
   register,
   snapshot,
   supporters,
 }: {
+  evidence?: readonly ConnectorTestEvidence[];
   register: readonly RegisterEntry[];
   snapshot: ConnectorSnapshot;
   supporters: readonly PublicSupporter[];
@@ -217,6 +232,12 @@ export function buildDirectory({
 
   for (const connector of snapshot.connectors) {
     const name = appName(connector.display_name);
+    const report = evidence.find(
+      (item) =>
+        item.connector_key === connector.key &&
+        item.artifact_digest === connector.release?.digest &&
+        item.collection_profile_version === connector.release.collection_profile_version
+    );
     const match = companyNames(connector.display_name).find((candidate) => companies.has(candidate));
     const company = match ? companies.get(match) : undefined;
     if (match) {
@@ -232,6 +253,13 @@ export function buildDirectory({
       sourceUrl: connector.source_path
         ? `${CONNECTORS_REPO}/tree/${snapshot.source_commit}/${connector.source_path}`
         : null,
+      ...(report && {
+        testEvidence: {
+          run: `${report.environment === "fixture" ? "Fixture run" : "Live-provider run"} · ${formatDate(report.run_date)}`,
+          url: `/apps/evidence/${report.report_sha256}`,
+          ...(report.summary && { summary: report.summary }),
+        },
+      }),
       // The page says once, above the list, that companies have not signed
       // unless a row says so; repeating it on every row is noise.
       status: company ? statusLine(company.name, company) : "",

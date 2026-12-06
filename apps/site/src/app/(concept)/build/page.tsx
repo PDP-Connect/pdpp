@@ -127,6 +127,8 @@ export default function Page() {
             <a className="hover:text-primary" href={GITHUB_REPO_URL} rel="noopener noreferrer" target="_blank">
               Open Core, clone the reference implementation
             </a>
+            {" · "}
+            <Link href="/conformance">Test your implementation</Link>
           </Text>
         </div>
 
