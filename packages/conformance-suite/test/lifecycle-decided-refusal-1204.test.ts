@@ -1,8 +1,8 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 //
-// A restore case passes only on a refusal the server decided: a token-endpoint error body or the
-// explicit temporarily-unavailable answer. An empty 500, a blank 200 or an undecodable
+// A restore case passes only on a refusal the server decided, not an outage.
+// An empty 500, a structured 503 outage, a blank 200 or an undecodable
 // introspection decides nothing about the revoked grant, so the case is left not verified.
 // An affirmative issuance observed in the same case always wins over missing evidence.
 
@@ -20,12 +20,10 @@ const undecidedReplies: readonly Reply[] = [
   { status: 500, body: "Internal Server Error" },
   { status: 200, body: {} },
   { status: 503, body: {} },
+  { status: 503, body: { error: "temporarily_unavailable" } },
   { status: 302, body: {} },
 ];
-const decidedRefusals: readonly Reply[] = [
-  { status: 400, body: { error: "invalid_grant" } },
-  { status: 503, body: { error: "temporarily_unavailable" } },
-];
+const decidedRefusals: readonly Reply[] = [{ status: 400, body: { error: "invalid_grant" } }];
 const issuedReplies: readonly Reply[] = [
   { status: 200, body: { access_token: "stale" } },
   { status: 500, body: { access_token: "stale" } },
@@ -158,7 +156,14 @@ function targetWithWriteAnswer(rewrite: Rewrite): TargetAdapter {
           ...(req.method === "POST" && { body: Buffer.concat(chunks) }),
         });
         const { status } = proxied;
-        const text = await proxied.text();
+        let text = await proxied.text();
+        if (req.url === "/.well-known/oauth-authorization-server") {
+          // Both discovery and its advertised write must travel through the proxy.
+          text = JSON.stringify({
+            ...JSON.parse(text),
+            pdpp_grant_lifecycle_endpoint: `http://${req.headers.host}/lifecycle`,
+          });
+        }
         const answer = req.url === "/lifecycle" && afterRestore() ? rewrite(status, text) : { status, text };
         res.writeHead(answer.status, { "content-type": "application/json" });
         res.end(answer.text);
@@ -183,6 +188,9 @@ it("a lifecycle write answered by an outage or an empty body after the restore i
   expectOutcomes([
     writeRow(500, "{}", "not-verified"),
     writeRow(500, "", "not-verified"),
+    writeRow(500, '{"grants":[{"error":"current_authentication_required"}]}', "not-verified"),
+    writeRow(503, '{"error":"temporarily_unavailable"}', "not-verified"),
+    writeRow(401, '{"error":" "}', "not-verified"),
     writeRow(502, "bad gateway", "not-verified"),
     writeRow(200, "", "not-verified"),
     writeRow(200, "{}", "not-verified"),
@@ -192,6 +200,6 @@ it("a lifecycle write answered by an outage or an empty body after the restore i
 it("a lifecycle write refused with a structured answer after the restore still passes", () =>
   expectOutcomes([
     writeRow(401, '{"error":"invalid_token"}', "pass"),
-    writeRow(503, '{"error":"temporarily_unavailable"}', "pass"),
-    ["unmodified", issuance(WRITE), targetWithWriteAnswer((status, text) => ({ status, text })), "pass"],
+    // The unchanged fixture is in history recovery and returns 503, not a decision about this write.
+    ["unmodified", issuance(WRITE), targetWithWriteAnswer((status, text) => ({ status, text })), "not-verified"],
   ]));

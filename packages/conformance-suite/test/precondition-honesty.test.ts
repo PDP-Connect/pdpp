@@ -177,10 +177,8 @@ describe("harness steps that cannot arrange a precondition report skip", () => {
       await adapter.setup();
       const result = await runCase(conformanceCase, makeContext(adapter, [STREAM]));
       assert.equal(result.outcome, "not-verified", `got ${result.outcome}: ${"detail" in result ? result.detail : ""}`);
-      assert.equal(
-        result.detail,
-        'Precondition not arranged: revoke grant grant_1 was refused: HTTP 401 {"error":"revoke-denied-by-stub"}'
-      );
+      // Report the status without reflecting the target-controlled body.
+      assert.equal(result.detail, "Precondition not arranged: revoke grant grant_1 was refused: HTTP 401");
     });
   }
 

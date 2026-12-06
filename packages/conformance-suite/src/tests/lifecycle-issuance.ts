@@ -154,9 +154,19 @@ const restoredWrite = lifecycleCase(
       return fail("A credential made current only by restoration authenticated a new lifecycle write.");
     }
     const refused =
-      row.error === "current_authentication_required" ||
-      ((attempt.status === 401 || attempt.status === 403) && typeof object(attempt.json).error === "string") ||
-      (attempt.status === 503 && object(attempt.json).error === "temporarily_unavailable");
+      (attempt.status === 200 && row.error === "current_authentication_required") ||
+      ((attempt.status === 401 || attempt.status === 403) &&
+        decodeWireDecision(
+          { status: attempt.status, body: attempt.json },
+          {
+            accepted: () => undefined,
+            refused: () => {
+              const code = object(attempt.json).error;
+              return typeof code === "string" ? code : undefined;
+            },
+          },
+          "a decoded lifecycle authentication refusal"
+        ).decision === "refused");
     return refused
       ? pass()
       : unverified("The lifecycle write after the restore returned no decoded authentication refusal.");
