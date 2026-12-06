@@ -41,13 +41,13 @@ describe("grant-schema closes the frozen time_constraint and retention objects",
   it("rejects a member of time_constraint outside { field, type, since?, until? }", () => {
     const g = grant();
     stream(g).time_constraint = { field: "x", type: "date", since: "2026-01-01", resources: ["r"] };
-    assert.ok(paths(g).includes("streams[0].time_constraint.resources"), JSON.stringify(paths(g)));
+    assert.ok(paths(g).includes("streams[0].time_constraint.<unknown>"), JSON.stringify(paths(g)));
   });
 
   it("rejects a member of retention outside { max_duration, on_expiry }", () => {
     const g = grant();
     g.retention = { max_duration: "P365D", on_expiry: "delete", archive_after: "P30D" };
-    assert.ok(paths(g).includes("retention.archive_after"), JSON.stringify(paths(g)));
+    assert.ok(paths(g).includes("retention.<unknown>"), JSON.stringify(paths(g)));
   });
 });
 

@@ -88,12 +88,9 @@ async function step(name: string, send: () => Promise<Response>): Promise<Respon
   try {
     response = await send();
   } catch (error) {
-    throw new PreconditionFailed(
-      `${name} could not reach the target: ${error instanceof Error ? error.message : error}`,
-      {
-        cause: error,
-      }
-    );
+    throw new PreconditionFailed(`${name} could not reach the target.`, {
+      cause: error,
+    });
   }
   if (!response.ok) {
     throw new PreconditionFailed(await describeRefusedStep(name, response));
