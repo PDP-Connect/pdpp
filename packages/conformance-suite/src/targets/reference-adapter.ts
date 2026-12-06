@@ -704,7 +704,7 @@ export class ReferenceTargetAdapter implements TargetAdapter {
       return { accepted: false, status: 400, errorCode: "declaration_equivocation" };
     }
     this.acceptedDeclarationDocuments.set(key, structuredClone(document));
-    return { accepted: true, status: 200 };
+    return { accepted: true, status: 200, decisionSource: "in-process-fixture" };
   }
 
   /**

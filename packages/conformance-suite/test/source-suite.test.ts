@@ -937,7 +937,7 @@ test("exact AS admission cases distinguish each invalid declaration from valid s
           if (decision?.accepted === false) {
             rejected += 1;
             if (rejected === defect) {
-              return { accepted: true, status: 200 };
+              return { accepted: true, status: 200, decisionSource: "in-process-fixture" };
             }
           }
           return decision;
@@ -969,8 +969,8 @@ test("AS embedded-schema admission distinguishes local fragments from references
   const localDynamicRef = "#book-title";
   const remoteDynamicRef = "https://schemas.example/mutable/meta#book-title";
   const relativeRef = "field.json";
-  const local = { accepted: true, status: 200 };
-  const nonlocal = { accepted: false, status: 400 };
+  const local = { accepted: true, status: 200, decisionSource: "in-process-fixture" as const };
+  const nonlocal = { accepted: false, status: 400, decisionSource: "in-process-fixture" as const };
   for (const [reference, decision, expected] of [
     [undefined, undefined, "pass"],
     [localRef, nonlocal, "fail"],
@@ -1019,7 +1019,11 @@ test("AS consent-time admission fails when only the nullable date-time control i
     ).streams[0]?.schema.properties.checkout_day;
     assert.deepEqual(time?.type, ["string", "null"]);
     submittedFormats.push(time.format);
-    return Promise.resolve(time.format === "date" ? { status: 200, accepted: true } : { status: 400, accepted: false });
+    return Promise.resolve(
+      time.format === "date"
+        ? { status: 200, accepted: true, decisionSource: "in-process-fixture" }
+        : { status: 400, accepted: false, decisionSource: "in-process-fixture" }
+    );
   };
   const result = await runCase(admissionCase, makeContext(adapter, []));
   assert.deepEqual(submittedFormats, ["date", "date-time"]);

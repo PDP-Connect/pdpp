@@ -761,6 +761,8 @@ export interface DeclarationOutcome {
   readonly accepted: boolean;
   /** Raw body, for report evidence. */
   readonly body?: unknown;
+  /** Evidence provenance; do not set this from HTTP status or from the submitted input alone. */
+  readonly decisionSource?: "decoded-admission" | "in-process-fixture";
   /** Machine-readable error code, when the refusal carried one. */
   readonly errorCode?: string;
   /**

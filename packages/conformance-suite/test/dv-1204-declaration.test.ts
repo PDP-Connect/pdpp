@@ -27,7 +27,7 @@ function caseNamed<T extends { readonly caseId: string }>(cases: readonly T[], i
   return found;
 }
 
-const ACCEPTED: DeclarationOutcome = { accepted: true, status: 200 };
+const ACCEPTED: DeclarationOutcome = { accepted: true, status: 200, decisionSource: "in-process-fixture" };
 const REFUSED: DeclarationOutcome = { accepted: false, status: 400, errorCode: "invalid_source_declaration" };
 const UNAVAILABLE: DeclarationOutcome = { accepted: false, status: 503 };
 
