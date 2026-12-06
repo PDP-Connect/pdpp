@@ -9,12 +9,14 @@
 import { isDeepStrictEqual } from "node:util";
 import { PreconditionFailed } from "../harness/adapter.ts";
 import type { ClientFixtureResponse, ClientUnderTest, SyncRecord } from "../harness/client-adapter.ts";
+import { captureClientSessions, registerCapturedClientSession } from "../harness/client-adapter.ts";
 import { FIXTURE_SELECTION, requestedDetail } from "../harness/client-oauth.ts";
 import type { ConformanceCase } from "../harness/runner.ts";
 import { fail, pass, unverified } from "../harness/runner.ts";
 import { CLIENT_AUTHORIZATION_RESULT_CASES } from "./client-authorization-results.ts";
 import { CLIENT_DISCOVERY_CASES } from "./client-discovery.ts";
 import {
+  capturedExchangeEvidence,
   completedAuthorizationEvidence,
   observedRecordReads,
   requestAfter,
@@ -80,7 +82,7 @@ const clientThrew = (error: unknown) => {
 const attempt = (action: Promise<unknown>): Promise<void> =>
   action.then(() => undefined, clientThrew).then(() => undefined);
 
-export const CLIENT_CASES: readonly ConformanceCase[] = [
+const CLIENT_CASE_LIST: readonly ConformanceCase[] = [
   // CL-1 and CL-6 remain honest skips: this batch does not add a client
   // envelope-only case or a storage-lifecycle oracle.
 
@@ -826,3 +828,40 @@ export const CLIENT_CASES: readonly ConformanceCase[] = [
   ...CLIENT_READ_DECISION_CASES,
   ...CLIENT_VIEW_CASES,
 ];
+
+/**
+ * A client Pass carries the exchanges the capture harness recorded while the
+ * case ran, attached here in one place rather than recorded per case. The
+ * direct fixture's exchanges from the case's start and every fixture or
+ * issuer session the case itself started are the observation the check
+ * consumed, tied to the record this case decides. A case that already
+ * recorded its own evidence keeps it; a failure is unchanged, so fault
+ * injection still fails on the case's own oracle. A Pass resting on no
+ * completed captured exchange is not verified, naming that missing input.
+ */
+function withCapturedEvidence(testCase: ConformanceCase): ConformanceCase {
+  return {
+    ...testCase,
+    async run(context) {
+      const { client } = context;
+      const start = client?.fixture.requestLog().length ?? 0;
+      const { result: verdict, sessions } = await captureClientSessions(async () => {
+        if (client) {
+          registerCapturedClientSession(() => client.fixture.requestLog().slice(start));
+        }
+        return await testCase.run(context);
+      });
+      if (verdict.outcome !== "pass" || verdict.evidence?.length) {
+        return verdict;
+      }
+      const evidence = capturedExchangeEvidence(sessions);
+      return evidence.length
+        ? { ...verdict, evidence }
+        : unverified(
+            "A completed captured peer exchange supporting this client check: the harness captured none while the case ran."
+          );
+    },
+  };
+}
+
+export const CLIENT_CASES: readonly ConformanceCase[] = CLIENT_CASE_LIST.map(withCapturedEvidence);
