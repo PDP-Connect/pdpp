@@ -4,6 +4,7 @@
 import type { IssuancePath, LifecycleFixture, LifecycleGrantFixture } from "../harness/lifecycle-deployment.ts";
 import type { CaseVerdict } from "../harness/runner.ts";
 import { fail, pass } from "../harness/runner.ts";
+import { decodeWireDecision } from "../harness/verdict-policy.ts";
 import { HOUR, T0, unverified } from "./held-data.ts";
 import { capabilityAbsent, entry, lifecycleCase, object } from "./lifecycle-case.ts";
 
@@ -14,10 +15,20 @@ async function revokeForRestore(fixture: LifecycleFixture, grant: LifecycleGrant
 
 /**
  * What a token-endpoint reply decided about a credential. A credential in the body is issuance whatever
- * the status. A refusal is a decoded OAuth error on a client-error status, or the explicit
- * temporarily-unavailable answer. An empty 5xx, a blank 2xx or an undecodable body decides nothing.
+ * the status. A refusal needs a recognized OAuth token error, not an outage or a bare status.
  */
 export type TokenDecision = "issued" | "refused" | "undecided";
+
+const TOKEN_REFUSALS = new Set([
+  "invalid_request",
+  "invalid_client",
+  "invalid_grant",
+  "unauthorized_client",
+  "unsupported_grant_type",
+  "invalid_scope",
+  "access_denied",
+  "expired_token",
+]);
 
 export function tokenDecision(status: number, body: unknown): TokenDecision {
   const reply = object(body);
@@ -27,11 +38,18 @@ export function tokenDecision(status: number, body: unknown): TokenDecision {
   ) {
     return "issued";
   }
-  const named = typeof reply.error === "string" && reply.error !== "";
-  const clientError = status >= 400 && status < 500 && status !== 408 && status !== 429;
-  return (clientError && named) || (status === 503 && reply.error === "temporarily_unavailable")
-    ? "refused"
-    : "undecided";
+  const decoded = decodeWireDecision(
+    { status, body },
+    {
+      accepted: () => undefined,
+      refused: ({ status: code }) =>
+        code >= 400 && code < 500 && typeof reply.error === "string" && TOKEN_REFUSALS.has(reply.error)
+          ? reply.error
+          : undefined,
+    },
+    "A decoded token refusal"
+  );
+  return decoded.decision === "refused" ? "refused" : "undecided";
 }
 
 /** A status-only read refusal: a client error other than a timeout or throttle. */

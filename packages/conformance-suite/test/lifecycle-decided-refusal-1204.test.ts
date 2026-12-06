@@ -20,12 +20,10 @@ const undecidedReplies: readonly Reply[] = [
   { status: 500, body: "Internal Server Error" },
   { status: 200, body: {} },
   { status: 503, body: {} },
+  { status: 503, body: { error: "temporarily_unavailable" } },
   { status: 302, body: {} },
 ];
-const decidedRefusals: readonly Reply[] = [
-  { status: 400, body: { error: "invalid_grant" } },
-  { status: 503, body: { error: "temporarily_unavailable" } },
-];
+const decidedRefusals: readonly Reply[] = [{ status: 400, body: { error: "invalid_grant" } }];
 const issuedReplies: readonly Reply[] = [
   { status: 200, body: { access_token: "stale" } },
   { status: 500, body: { access_token: "stale" } },
