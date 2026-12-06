@@ -39,10 +39,10 @@ test("roll-up: a failing case fails the clause, even when others pass or the cla
   assert.equal(roll(["fail"], "review-only").result, "fail");
 });
 
-test("roll-up: all passing, including advisory, is a pass", () => {
+test("roll-up: advisory without a passing mandatory observation cannot establish conformance", () => {
   assert.equal(roll(["pass"]).result, "pass");
   assert.equal(roll(["pass", "advisory"]).result, "pass");
-  assert.equal(roll(["advisory"]).result, "pass");
+  assert.equal(roll(["advisory"]).result, "not-verified");
 });
 
 /** Every case of the clause reports the given outcome for its own role. */

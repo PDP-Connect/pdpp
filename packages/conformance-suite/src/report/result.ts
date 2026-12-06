@@ -1003,7 +1003,7 @@ export function allApplicableMustsTestedAndPassed(parts: {
     // Coverage is checked here, not left to the caller's classification of what is missing.
     [...registeredIds].every((caseId) => resulted.has(caseId) || !inScope(caseId) || dispositioned.has(caseId)) &&
     parts.applicableMusts.length > 0 &&
-    parts.applicableMusts.every((r) => r.outcome === "pass" || r.outcome === "advisory") &&
+    parts.applicableMusts.every((r) => r.outcome === "pass") &&
     parts.incompleteMustClauses.length === 0 &&
     parts.failedMustClauses.length === 0 &&
     parts.unattributedMissingCaseIds.length === 0 &&
