@@ -315,14 +315,15 @@ it("the wildcard review and OAuth delivery detect independently omitted fields",
       assert.ok(staged);
       return {
         ...staged,
-        approve: async (revision) => {
-          const grant = await staged.approve(revision);
-          assert.ok(grant);
-          const body = structuredClone(grant.tokenResponseBody) as {
+        approveWithTokenResponse: async (revision) => {
+          assert.ok(staged.approveWithTokenResponse);
+          const observed = await staged.approveWithTokenResponse(revision);
+          assert.ok(observed.grant);
+          const body = structuredClone(observed.tokenResponseBody) as {
             authorization_details: [{ grant: { streams: [{ fields: string[] }] } }];
           };
           body.authorization_details[0].grant.streams[0].fields.pop();
-          return { ...grant, tokenResponseBody: body };
+          return { ...observed, tokenResponseBody: body };
         },
       };
     };

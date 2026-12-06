@@ -914,7 +914,8 @@ export class ReferenceTargetAdapter implements TargetAdapter {
       ) {
         return { grant: null, approvalRefusal: { status: 400, code: "invalid_request" } };
       }
-      return { grant: await this.issueGrant(request) };
+      const grant = await this.issueGrant(request);
+      return { grant, tokenResponseBody: grant?.tokenResponseBody };
     };
     return {
       handle,

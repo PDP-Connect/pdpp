@@ -38,10 +38,6 @@ const existing = new Set<string>();
 const expandedBaseline = new Set([
   // The operator window negative branches on HTTP status without deciding the response body.
   "src/tests/record-operator.ts:checkWindowExitDelta:bare-refusal-verdict:1",
-  // A later blob prerequisite can throw after an earlier read has been judged.
-  "src/tests/resource-family-reads.ts:blob-fetch-requires-instance-id:throw-bypasses-observation:1",
-  // Two subsequent independent grants can throw after preceding cursor evidence was judged.
-  "src/tests/resource-family-sync.ts:tokens-bind-to-their-query-context:throw-bypasses-observation:2",
 ]);
 
 function sources(dir: string): string[] {

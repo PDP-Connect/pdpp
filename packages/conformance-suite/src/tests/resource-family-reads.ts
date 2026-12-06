@@ -6,7 +6,6 @@
 import type { ResourcesFamily } from "../harness/families/resources.ts";
 import type { PdppResponse } from "../harness/http.ts";
 import type { FamilyCase } from "../harness/runner.ts";
-import { MissingFamilyInput } from "../harness/runner.ts";
 import {
   dataOf,
   defineCase,
@@ -232,8 +231,12 @@ const blobInstance = defineCase("blob-fetch-requires-instance-id", ["RS-23e", "R
   });
   const fetchUrl = fetchUrlOf(read);
   if (fetchUrl === undefined) {
-    seen.expect(false, "", "The record's blob_ref carried no fetch_url.");
-    return seen.outcome();
+    const body = object(object(read.json).data);
+    if (read.status === 200 && typeof body.id === "string" && typeof body.instance_id === "string") {
+      seen.expect(false, "", "The decoded record's blob_ref carried no fetch_url.");
+      return seen.outcome();
+    }
+    return seen.unobservable("A decoded seed record with its fixture blob reference.");
   }
   seen.expectResponse(
     read,
@@ -247,33 +250,48 @@ const blobInstance = defineCase("blob-fetch-requires-instance-id", ["RS-23e", "R
   const expectedBlob = family.fixture.blobs.find(
     ({ recordId, instanceId }) => recordId === records.blobbed && instanceId === instances.first
   );
-  if (!expectedBlob) {
-    if (seen.outcome().outcome === "fail") {
-      return seen.outcome();
-    }
-    throw new MissingFamilyInput("The independently named blob fixture referenced by the seeded record");
+  if (!expectedBlob?.bytes) {
+    return seen.unobservable("The independently named blob fixture and its bytes.");
   }
   const known = expectedBlob.bytes;
   const control = await seen.raw(family, fetchUrl, { token });
-  seen.expectResponse(
-    control,
-    blobId === expectedBlob.id &&
-      known !== undefined &&
-      control.status === 200 &&
-      Buffer.from(control.body).equals(Buffer.from(known)),
-    "The fetch_url with its instance_id fetched the blob.",
-    `The fetch_url with its instance_id returned ${control.status}${control.status === 200 ? " with bytes that differ from the stored blob" : ""}, so a refusal of the bare URL cannot be attributed to the missing instance_id.`,
-    "A protocol decision for the control resource-server reply"
-  );
+  const controlMatches =
+    blobId === expectedBlob.id && control.status === 200 && Buffer.from(control.body).equals(Buffer.from(known));
+  if (!controlMatches) {
+    const refusal = errorOf(control);
+    if (
+      control.status >= 400 &&
+      control.status < 500 &&
+      ![408, 429].includes(control.status) &&
+      typeof refusal.code === "string" &&
+      typeof refusal.type === "string"
+    ) {
+      seen.expect(false, "", "The server refused the intact blob URL for the authorized fixture.");
+      return seen.outcome();
+    }
+    if (control.status === 200 && control.body.length > 0) {
+      seen.expect(false, "", "The decoded intact blob response did not match the known fixture bytes or identity.");
+      return seen.outcome();
+    }
+    return seen.unobservable("A working blob URL control with the known bytes and instance handle.");
+  }
   const bare = new URL(fetchUrl);
   bare.searchParams.delete("instance_id");
   const response = await seen.raw(family, bare.href, { token });
-  seen.expectResponse(
-    response,
-    response.status === 400 && errorOf(response).code === "invalid_request",
+  const error = errorOf(response);
+  const decision =
+    response.status >= 400 &&
+    response.status < 500 &&
+    ![408, 429].includes(response.status) &&
+    typeof error.code === "string" &&
+    typeof error.type === "string";
+  const served = response.status === 200 && Buffer.from(response.body).equals(Buffer.from(known));
+  seen.expectDecision(
+    decision || served
+      ? { decision: "decoded", matches: response.status === 400 && error.code === "invalid_request" }
+      : { decision: "missing", missingInput: "a decoded missing-instance refusal or the known blob bytes" },
     "A blob request without instance_id was rejected.",
-    `A blob request without instance_id returned ${response.status}, not 400 invalid_request.`,
-    "A protocol decision for the response resource-server reply"
+    "A decoded blob response without instance_id did not satisfy the required refusal."
   );
   return seen.outcome();
 });

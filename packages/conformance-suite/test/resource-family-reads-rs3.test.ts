@@ -118,7 +118,7 @@ test("RS-23e does not take a blanket 400 on every blob fetch for selector enforc
         ? {
             status: 400,
             headers: { "content-type": "application/json" },
-            body: JSON.stringify({ error: { code: "invalid_request", message: "no" } }),
+            body: JSON.stringify({ error: { type: "invalid_request_error", code: "invalid_request", message: "no" } }),
           }
         : undefined,
   });
