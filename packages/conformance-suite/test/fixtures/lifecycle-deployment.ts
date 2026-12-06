@@ -538,7 +538,7 @@ export function createLifecycleDeployment(
             pdpp_grant_lifecycle_endpoint:
               { "blank-lifecycle-discovery": "  ", "padded-lifecycle-discovery": " /lifecycle " }[
                 defect as "blank-lifecycle-discovery" | "padded-lifecycle-discovery"
-              ] ?? "/lifecycle",
+              ] ?? new URL("/lifecycle", operations.revocationUrl).href,
             pdpp_package_disconnect_endpoint: "/disconnect",
             authorization_details_types_supported: [
               "https://pdpp.dev/data-access",
