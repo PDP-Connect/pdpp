@@ -21,6 +21,7 @@ import {
   selection,
   text,
 } from "./authorization-family-support.ts";
+import { restoredRouteDecision } from "./authorization-restored-route.ts";
 import { INSTANT_RANGE } from "./selection-request-shape.ts";
 
 const source = { id: "urn:conformance:source:admission", kind: "connector" };
@@ -267,12 +268,7 @@ export const AUTHORIZATION_ADMISSION_CASES = [
     const { active } = record(await introspect(previous));
     const wrongVersion = await load({ version: "unsupported", grants: [before.grant] });
     const blockedRoutes = await client.submit([selection()]);
-    const blockedError = record(
-      await blockedRoutes
-        .clone()
-        .json()
-        .catch(() => ({}))
-    ).error;
+    const route = await restoredRouteDecision(blockedRoutes);
     const blockedRead = record(await introspect(previous)).active;
     const wrongShape = await load({ version: "0.1", grants: "malformed" });
     const recovered = await load({ version: "0.1", grants: [] });
@@ -281,7 +277,7 @@ export const AUTHORIZATION_ADMISSION_CASES = [
       "Restored authorization state, request handling and introspection",
       active === true &&
         !wrongVersion &&
-        blockedRoutes.status >= 400 &&
+        route.decision !== "accepted" &&
         blockedRead === false &&
         !wrongShape &&
         recovered &&
@@ -291,14 +287,10 @@ export const AUTHORIZATION_ADMISSION_CASES = [
       "Unsupported version and malformed state fail closed, and a clean replacement requires fresh consent.",
       "The AS used unsupported authorization facts or reconstructed authority without fresh consent."
     );
-    // A bare server error is not the route's refusal: it cannot tell a rejected state from a crash. The OAuth
-    // `temporarily_unavailable` error (RFC 6749 section 4.1.2.1) is a structured refusal to handle the request. Any other
-    // observed failure still wins; only a clean remainder with an undecided route answer is left Not verified.
-    const undecidedRoute = blockedRoutes.status >= 500 && blockedError !== "temporarily_unavailable";
-    if (verdict.outcome === "pass" && undecidedRoute) {
+    if (verdict.outcome === "pass" && (route.decision === "non-decision" || route.decision === "undecodable")) {
       return {
         outcome: "not-verified",
-        missingInput: `A refusal of the authorization routes under unsupported state; they answered HTTP ${blockedRoutes.status}, which is not a refusal decision`,
+        missingInput: route.missingInput,
         cause: "target",
       };
     }

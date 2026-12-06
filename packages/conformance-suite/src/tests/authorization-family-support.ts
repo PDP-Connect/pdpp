@@ -12,6 +12,7 @@ import type {
 import type { FamilyCase } from "../harness/runner.ts";
 import { MissingFamilyInput } from "../harness/runner.ts";
 import { SELECTION_FIXTURE as FIXTURE } from "../harness/selection-fixture.ts";
+import { decodeWireDecision } from "../harness/verdict-policy.ts";
 import type { AssertionOutcome } from "../report/result.ts";
 import { requirementRecords } from "../requirements/records/index.ts";
 import { PURPOSE_CODE } from "./selection-request-shape.ts";
@@ -214,6 +215,63 @@ export async function publicRefusal(response: Response): Promise<boolean> {
   );
 }
 
+const shapeMissing = "A decoded response for each valid and invalid pushed authorization request";
+
+async function shapeDecision(response: Response | undefined) {
+  if (!response) {
+    return { decision: "non-decision" as const, missingInput: shapeMissing };
+  }
+  const body = record(await response.json().catch(() => undefined));
+  return decodeWireDecision(
+    { status: response.status, body },
+    {
+      accepted: ({ status }) =>
+        status === 201 &&
+        typeof body.request_uri === "string" &&
+        body.request_uri.length > 0 &&
+        typeof body.expires_in === "number" &&
+        Number.isFinite(body.expires_in) &&
+        body.expires_in > 0
+          ? true
+          : undefined,
+      refused: ({ status }) =>
+        status === 400 &&
+        !response.headers.has("location") &&
+        body.error === "invalid_authorization_details" &&
+        ["access_token", "refresh_token", "code", "authorization_details", "grant_id"].every((key) => !(key in body))
+          ? "invalid_authorization_details"
+          : undefined,
+    },
+    shapeMissing
+  );
+}
+
+async function judgeAuthorizationShapes(
+  controls: readonly (Response | undefined)[],
+  invalid: readonly (Response | undefined)[]
+): Promise<AssertionOutcome> {
+  const source = "OAuth pushed authorization requests";
+  const [positive, negative] = await Promise.all([
+    Promise.all(controls.map(shapeDecision)),
+    Promise.all(invalid.map(shapeDecision)),
+  ]);
+  if (negative.some(({ decision }) => decision === "accepted")) {
+    return observed(source, false, "", "A malformed selection received a decoded pushed authorization acceptance.");
+  }
+  if (positive.some(({ decision }) => decision === "refused")) {
+    return observed(source, false, "", "A valid selection received a decoded invalid-authorization-details refusal.");
+  }
+  if (
+    !(
+      positive.every(({ decision }) => decision === "accepted") &&
+      negative.every(({ decision }) => decision === "refused")
+    )
+  ) {
+    return { outcome: "not-verified", missingInput: shapeMissing, cause: "target" };
+  }
+  return observed(source, true, "Valid selections were accepted and invalid selections were refused.", "");
+}
+
 export function shapeCase(
   ids: readonly [AuthorizationFault, ...string[]],
   slug: string,
@@ -222,13 +280,11 @@ export function shapeCase(
 ) {
   return defineAuthorizationCase(ids, slug, async (family) => {
     const client = await oauth(family);
-    const positive = await Promise.all(controls.map(async (value) => accepted(await client.submit(value))));
-    const negative = await Promise.all(invalid.map(async (value) => publicRefusal(await client.submit(value))));
-    return observed(
-      "OAuth pushed authorization requests",
-      positive.every(Boolean) && negative.every(Boolean),
-      `Accepted ${positive.length} valid selections and classified ${negative.length} invalid selections.`,
-      `Unexpected PAR decisions. Valid accepted: ${positive.join(", ")}. Invalid classified: ${negative.join(", ")}.`
-    );
+    const submit = (value: readonly unknown[]) => client.submit(value).catch(() => undefined);
+    const [positive, negative] = await Promise.all([
+      Promise.all(controls.map(submit)),
+      Promise.all(invalid.map(submit)),
+    ]);
+    return judgeAuthorizationShapes(positive, negative);
   });
 }
