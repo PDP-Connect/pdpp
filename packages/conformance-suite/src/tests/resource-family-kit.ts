@@ -8,7 +8,7 @@ import type { PdppResponse, RequestOptions } from "../harness/http.ts";
 import { isNonDecision, request } from "../harness/http.ts";
 import type { FamilyCase } from "../harness/runner.ts";
 import { MissingFamilyInput } from "../harness/runner.ts";
-import { recordDecodedFailure } from "../harness/verdict-policy.ts";
+import { decodeWireDecision, recordDecodedFailure } from "../harness/verdict-policy.ts";
 import type { AssertionEvidence, AssertionOutcome, Evidence } from "../report/result.ts";
 import { requirementRecords } from "../requirements/records/index.ts";
 
@@ -146,15 +146,21 @@ export function resourceDecision(
   missingInput: string,
   decodedSuccess = false
 ) {
-  if (isNonDecision(reply.status) || reply.status >= 500) {
-    return { decision: "non-decision", missingInput } as const;
+  const decoded = decodeWireDecision(
+    { status: reply.status, body: reply.json },
+    {
+      accepted: () => (decodedSuccess ? true : undefined),
+      refused: ({ body }) => {
+        const { code, type } = object(object(body).error);
+        return typeof code === "string" && typeof type === "string" && type.trim() ? code : undefined;
+      },
+    },
+    missingInput
+  );
+  if (decoded.decision === "accepted" || decoded.decision === "refused") {
+    return { decision: "decoded", matches: matches() } as const;
   }
-  const error = object(object(reply.json).error);
-  const decodedRefusal =
-    reply.status >= 400 && reply.status < 500 && typeof error.code === "string" && typeof error.type === "string";
-  return decodedRefusal || decodedSuccess
-    ? ({ decision: "decoded", matches: matches() } as const)
-    : ({ decision: "missing", missingInput } as const);
+  return { decision: decoded.decision === "non-decision" ? "non-decision" : "missing", missingInput } as const;
 }
 export const dataOf = (response: PdppResponse): readonly Record<string, unknown>[] =>
   rows(object(response.json).data).map(object);

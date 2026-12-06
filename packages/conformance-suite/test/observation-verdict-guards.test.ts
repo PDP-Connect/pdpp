@@ -28,7 +28,8 @@ import {
   visitEachChild,
 } from "typescript/unstable/ast";
 import { API } from "typescript/unstable/sync";
-import { Observation } from "../src/tests/resource-family-kit.ts";
+import { tokenDecision } from "../src/tests/lifecycle-issuance.ts";
+import { Observation, resourceDecision } from "../src/tests/resource-family-kit.ts";
 
 const root = resolve(import.meta.dirname, "..");
 const existing = new Set<string>();
@@ -380,4 +381,56 @@ test("new direct verdict bypasses and status-only controls cannot enter the sour
     api.close();
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("resource decoder never credits a purported control outside its protocol decision class", () => {
+  for (const status of [0, 101, 302, 408, 429, 500, 503, 601]) {
+    let matched = false;
+    assert.deepEqual(
+      resourceDecision(
+        { status, json: {} },
+        () => {
+          matched = true;
+          return true;
+        },
+        "resource control",
+        true
+      ),
+      { decision: "non-decision", missingInput: "resource control" }
+    );
+    assert.equal(matched, false);
+  }
+  const unsupported = { status: 404, json: { error: { code: "", type: "not_found_error" } } };
+  const ordinary = { status: 404, json: { error: { code: "not_found", type: "not_found_error" } } };
+  assert.deepEqual(
+    resourceDecision(unsupported, () => false, "resource refusal"),
+    {
+      decision: "missing",
+      missingInput: "resource refusal",
+    }
+  );
+  assert.deepEqual(
+    resourceDecision({ status: 403 }, () => true, "resource refusal", true),
+    {
+      decision: "missing",
+      missingInput: "resource refusal",
+    }
+  );
+  assert.deepEqual(
+    resourceDecision(ordinary, () => false, "resource refusal"),
+    { decision: "decoded", matches: false }
+  );
+  assert.deepEqual(
+    resourceDecision({ status: 204 }, () => true, "explicit delete decision", true),
+    {
+      decision: "decoded",
+      matches: true,
+    }
+  );
+});
+
+test("token evidence does not treat temporary unavailability or framing as refusal", () => {
+  assert.equal(tokenDecision(503, { error: "temporarily_unavailable" }), "undecided");
+  assert.equal(tokenDecision(400, {}), "undecided");
+  assert.equal(tokenDecision(400, { error: "invalid_grant" }), "refused");
 });

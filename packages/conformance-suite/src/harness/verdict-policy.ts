@@ -21,6 +21,15 @@ export type WireDecision<T> =
   | { readonly decision: "refused"; readonly code: string }
   | { readonly decision: "non-decision" | "undecodable"; readonly missingInput: string };
 
+/** Transfer status that cannot independently decide a protocol duty. */
+export const cannotDecideFromWire = (status: number): boolean =>
+  !Number.isInteger(status) ||
+  status < 200 ||
+  (status >= 300 && status < 400) ||
+  status === 408 ||
+  status === 429 ||
+  status >= 500;
+
 /** HTTP alone cannot settle a protocol question unless the operation's contract explicitly says so. */
 export function decodeWireDecision<T>(
   response: DecisionInput,
@@ -34,7 +43,7 @@ export function decodeWireDecision<T>(
       return { decision: "accepted", value: signed };
     }
   }
-  if (status < 200 || (status >= 300 && status < 400) || [408, 429, 502, 503, 504].includes(status)) {
+  if (cannotDecideFromWire(status)) {
     return { decision: "non-decision", missingInput };
   }
   if (status < 300) {
@@ -44,7 +53,7 @@ export function decodeWireDecision<T>(
     }
   } else {
     const code = contract.refused(response);
-    if (code) {
+    if (code?.trim()) {
       return { decision: "refused", code };
     }
   }
