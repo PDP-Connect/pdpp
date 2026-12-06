@@ -63,11 +63,21 @@ export function buildAssessmentPlan({
 }): AssessmentPlan {
   const claimed = new Set<ClauseRole>(roles);
   const supplied = new Set<ClauseRole>(artifacts);
-  const known = new Set(records.map(({ id }) => id));
+  const known = new Map<string, RequirementRecord>();
+  for (const record of records) {
+    if (known.has(record.id)) {
+      throw new Error(`Duplicate requirement record ID ${record.id}.`);
+    }
+    known.set(record.id, record);
+  }
   const byRecord = new Map<string, AssertionPlanItem[]>();
   for (const item of cases) {
-    if (!known.has(item.requirement.id)) {
+    const declared = known.get(item.requirement.id);
+    if (!declared) {
       throw new Error(`Case ${item.caseId} asserts unknown requirement record ${item.requirement.id}.`);
+    }
+    if (declared.role !== item.requirement.role) {
+      throw new Error(`Case ${item.caseId} asserts the wrong role for requirement record ${item.requirement.id}.`);
     }
     byRecord.set(item.requirement.id, [...(byRecord.get(item.requirement.id) ?? []), item]);
   }

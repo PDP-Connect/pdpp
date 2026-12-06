@@ -144,3 +144,27 @@ test("a signed statement is counted as attested but does not score a record", ()
   assert.equal(report.counts.attested, 1);
   assert.equal(claimed("client").length > 0, true);
 });
+
+test("a duplicate duty ID cannot produce multiple plan rows", () => {
+  const [record] = CORE_RECORDS;
+  assert.ok(record);
+  assert.throws(
+    () => buildAssessmentPlan({ roles: [record.role], records: [record, record], cases: [] }),
+    /Duplicate requirement record ID/
+  );
+});
+
+test("the duty plan refuses a case bound to a different role for the same ID", () => {
+  const [first] = TOKEN_LIFECYCLE_CASES;
+  assert.ok(first);
+  const [item] = familyPlanItems(first);
+  assert.ok(item);
+  const role = item.requirement.role === "resource-server" ? "authorization-server" : "resource-server";
+  assert.throws(
+    () => buildAssessmentPlan({
+      roles: [...CORE_ROLES],
+      cases: [{ ...item, requirement: { ...item.requirement, role } }],
+    }),
+    /asserts the wrong role/
+  );
+});

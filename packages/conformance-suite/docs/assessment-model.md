@@ -9,6 +9,35 @@ of 1,249 in-scope duties. They are distinct projections of distinct inputs:
 creates the duty plan and labels missing cases, and `src/harness/runner.ts`
 requires the family adapter inputs. The mismatch is not a score on the product.
 
+## Atomic duty inventory
+
+Use the locked normative prose and field tables as the source inventory.
+Exclude explicitly non-normative examples, notes, and the TypeScript examples.
+Use role lists as a reconciliation index: trace each item back to its
+normative obligation; do not count a restatement as another duty. A duty is
+one independently decidable predicate, attached to its actor and applicability
+condition. Split a compound paragraph when two predicates can be violated
+independently. Do not split alternate ways of satisfying one predicate.
+One duty can have several source citations and cases; a shared citation can
+also contain multiple independent predicates. Preserve those distinctions in
+the inventory rather than counting lines or BCP 14 terms.
+
+The planner currently consumes the curated `CORE_RECORDS` inventory and
+rejects duplicate IDs and case-to-record role mismatches. That check does not
+prove that two different IDs represent different duties or that every
+normative predicate was inventoried. An independent source reconciliation is
+still required: pin the locked text, review the predicate-to-citation mapping,
+and fail on any unmatched predicate, duplicate mapping or extra row. The
+historical 1,249 above is a measured inventory, not a proven Core denominator.
+
+Required predicates are the conformance score. A permission (MAY/OPTIONAL)
+must not become a failing obligation merely because it was not exercised.
+For a recommendation, distinguish a decoded observable departure from a
+missing explanation; absent wire evidence does not establish unjustified
+deviation. Signed statements require verified signer identity and role,
+exact duty and subject binding, freshness and revocation checks. They remain
+separately labeled evidence and never turn an outcome into Pass.
+
 ## Attribution and migration
 
 Convert each defensible legacy case into a registered case that emits explicit
@@ -39,9 +68,10 @@ test result. This ledger gates publication and should not drift from admission.
 
 ## Work inventory
 
-The companion handoff file `assessment-backlog.tsv` was derived from the pinned bundled
-stand-in's assessment, clause case index and legacy report. It lists candidates,
-not proposed Pass mappings. Exact legacy IDs are candidates for the first
+The handoff inventory is not checked into this revision; its historical
+counts below are not mechanically verified here. The intended inventory is
+derived from the bundled stand-in's assessment, clause case index and legacy
+report, and lists candidates, not proposed Pass mappings. Exact legacy IDs are candidates for the first
 mechanical migration, not automatic verdicts. Same-line and parent matches
 must be inspected against the atomic text. A `no-indexed-case` row means no
 match by those lookups, not proof that no semantic equivalent exists.
