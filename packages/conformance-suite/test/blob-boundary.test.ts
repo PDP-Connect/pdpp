@@ -262,7 +262,11 @@ for (const caseId of [OUTSIDE_CASE, PROJECTION_CASE, WINDOW_CASE, NO_TOKEN_CASE]
     assert.equal((await run(caseId, "signed-storage")).outcome, "fail");
   });
 }
-for (const mode of ["consent-redirect", "login-redirect", "direct-then-redirect"] as const) {
+it("a positive direct response does not hide a signed redirect for the same negative blob fixture", async () => {
+  assert.equal((await run(NO_TOKEN_CASE, "direct-then-redirect")).outcome, "fail");
+});
+
+for (const mode of ["consent-redirect", "login-redirect"] as const) {
   it(`does not infer signed delivery for ${mode}`, async () => {
     assert.equal((await run(OUTSIDE_CASE, mode)).outcome, "not-verified");
   });
