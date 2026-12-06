@@ -759,7 +759,7 @@ test("probe indexes follow the endpoint order bound by the target digest", async
   fixture.manifest.endpoint_inventory.endpoints.reverse();
   const reversed = await runSourceSuite(parseSourceTarget(fixture.manifest), OWNER_TOKEN);
 
-  assert.equal(forward.status, "pass");
+  assert.equal(forward.status, "fail");
   assert.equal(reversed.status, forward.status);
   assert.equal(forward.declaration.status, "pass");
   assert.deepEqual(reversed.declaration, forward.declaration);
@@ -775,7 +775,7 @@ test("probe indexes follow the endpoint order bound by the target digest", async
   ]);
 });
 
-test("diagnostic endpoint replies do not change the normative source assessment", async (t) => {
+test("an unavailable declared public endpoint cannot verify the inventory", async (t) => {
   const healthy = await sourceFixture(t);
   const limited = await sourceFixture(t, {
     serve(_request, response, url) {
@@ -788,8 +788,9 @@ test("diagnostic endpoint replies do not change the normative source assessment"
   });
   const healthyReport = await runSourceSuite(parseSourceTarget(healthy.manifest), OWNER_TOKEN);
   const limitedReport = await runSourceSuite(parseSourceTarget(limited.manifest), OWNER_TOKEN);
-  assert.equal(limitedReport.endpoint_inventory.status, healthyReport.endpoint_inventory.status);
-  assert.equal(limitedReport.status, healthyReport.status);
+  assert.equal(healthyReport.endpoint_inventory.status, "pass");
+  assert.equal(limitedReport.endpoint_inventory.status, "not-tested");
+  assert.equal(limitedReport.status, "not-tested");
   assert.equal(limitedReport.endpoint_inventory.probes[0]?.diagnostic, true);
   assert.equal(limitedReport.endpoint_inventory.probes[0]?.status, "not-tested");
 });
@@ -1321,4 +1322,24 @@ test("a failing Source report stays exit 1 and is printed when the report file c
   assert.ok(stderr.join("").includes("Could not write the Source report"));
   assert.equal(JSON.parse(stdout.join("")).status, "fail");
   assert.equal(code, 1);
+});
+
+test("a 200 fallback response does not verify a declared public endpoint", async (t) => {
+  const fixture = await sourceFixture(t, {
+    serve(_request, response, url) {
+      if (url.pathname !== "/public") {
+        return false;
+      }
+      response.writeHead(200, { "content-type": "text/html" }).end("<p>inert fallback</p>");
+      return true;
+    },
+  });
+  fixture.manifest.endpoint_inventory.endpoints.splice(0, 1, {
+    url: `${fixture.origin}/public`,
+    method: "GET",
+    public: true,
+  });
+  const report = await runSourceSuite(parseSourceTarget(fixture.manifest), OWNER_TOKEN);
+  assert.equal(report.endpoint_inventory.status, "not-tested");
+  assert.equal(report.status, "not-tested");
 });

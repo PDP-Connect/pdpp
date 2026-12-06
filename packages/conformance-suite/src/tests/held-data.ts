@@ -22,6 +22,33 @@ export const DELETE_BOUND = 30 * DAY;
 
 export type ClientScenario = (fixture: HeldDataFixture, deployment: HeldDataDeployment) => Promise<CaseVerdict>;
 
+/** Teardown is secondary to a fixture's already observed outcome. */
+export async function finishHeldDataScenario<T>(close: () => Promise<void>, run: () => Promise<T>): Promise<T> {
+  let verdict: T;
+  try {
+    verdict = await run();
+  } catch (scenarioError) {
+    const cleanup = await Promise.resolve()
+      .then(close)
+      .then(
+        () => ({ ok: true }) as const,
+        (error: unknown) => ({ ok: false, error }) as const
+      );
+    if (!cleanup.ok) {
+      const combined = new Error("The held-data scenario and its teardown both failed.", { cause: scenarioError });
+      Object.defineProperty(combined, "cleanupError", { value: cleanup.error });
+      throw combined;
+    }
+    throw scenarioError;
+  }
+  try {
+    await close();
+  } catch {
+    // The teardown issue cannot replace an already witnessed result.
+  }
+  return verdict;
+}
+
 export function heldDataCase(
   requirementId: string,
   suffix: string,
@@ -67,24 +94,25 @@ export function heldDataCase(
       if (!fixture) {
         return { ...unverified("The adapter could not arrange an isolated held-data fixture."), observation };
       }
-      try {
-        const verdict = await run(fixture, deployment);
-        const observed = { ...observation, ...verdict.observation };
-        const scope = {
-          ...observed.deployment,
-          ...(gaps && { unverified: [...new Set([...gaps, ...(observed.deployment.unverified ?? [])])] }),
-        };
-        const missing =
-          !(scope.operationSurfaces.length && scope.storageSurfaces.length && scope.failureDomains.length) ||
-          scope.unverified?.length;
-        const verified =
-          verdict.outcome === "pass" && missing
-            ? unverified("The adapter did not observe every required operation, storage or failure-domain probe.")
-            : verdict;
-        return { ...verified, observation: { ...observed, deployment: scope } };
-      } finally {
-        await fixture.close();
-      }
+      return finishHeldDataScenario(
+        () => fixture.close(),
+        async () => {
+          const verdict = await run(fixture, deployment);
+          const observed = { ...observation, ...verdict.observation };
+          const scope = {
+            ...observed.deployment,
+            ...(gaps && { unverified: [...new Set([...gaps, ...(observed.deployment.unverified ?? [])])] }),
+          };
+          const missing =
+            !(scope.operationSurfaces.length && scope.storageSurfaces.length && scope.failureDomains.length) ||
+            scope.unverified?.length;
+          const verified =
+            verdict.outcome === "pass" && missing
+              ? unverified("The adapter did not observe every required operation, storage or failure-domain probe.")
+              : verdict;
+          return { ...verified, observation: { ...observed, deployment: scope } };
+        }
+      );
     },
   };
 }
