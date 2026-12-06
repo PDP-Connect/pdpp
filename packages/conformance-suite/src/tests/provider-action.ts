@@ -49,10 +49,17 @@ function providerCase(
 const discloses = (id: string, row: ProviderActionFixture["row"]) =>
   id.includes(row.title) || id.includes(row.privateNote);
 
-async function exercise(fixture: ProviderActionFixture, result: StampResult) {
+async function exercise(fixture: ProviderActionFixture, result: StampResult, replyOptional = false) {
   const journal = () => arrange("independent stamp journal", () => fixture.journal());
   const offset = (await journal()).length;
-  const body = await fixture.stamp(result);
+  let body: unknown;
+  try {
+    body = await fixture.stamp(result);
+  } catch (error) {
+    if (!replyOptional) throw error;
+    // The independent sink may already show an effect even if a caller reply is unavailable.
+    body = undefined;
+  }
   const events = (await journal()).slice(offset);
   const ids = events.flatMap((event) => (event.kind === "append" ? [event.operationId] : []));
   const id = ids.length === 1 && ids[0] ? ids[0] : undefined;
@@ -99,7 +106,7 @@ async function checkPair(open: OpenProviderAction, rights: StampPermissions) {
   let missing: CaseVerdict | undefined;
   for (const mode of ["record", "title-length"] as const) {
     // biome-ignore lint/performance/noAwaitInLoops: correlate each reply with its own journal interval.
-    const verdict = checkActionResult(await exercise(fixture, mode), mode, rights, fixture.row.title);
+    const verdict = checkActionResult(await exercise(fixture, mode, !(rights.action && rights.data)), mode, rights, fixture.row.title);
     if (verdict.outcome === "fail") {
       return verdict;
     }
