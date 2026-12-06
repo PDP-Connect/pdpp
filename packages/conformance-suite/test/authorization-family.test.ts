@@ -1,0 +1,669 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import type { AuthorizationFault, AuthorizationReview } from "../src/harness/families/authorization.ts";
+import { AUTHORIZATION_FAULTS, AUTHORIZATION_MEMORY_LIMIT } from "../src/harness/families/authorization.ts";
+import type { FamilyCase } from "../src/harness/runner.ts";
+import { assertionId, familyPlanItems, runFamilyAssertions, runFamilyCase } from "../src/harness/runner.ts";
+import { SELECTION_FIXTURE as FIXTURE } from "../src/harness/selection-fixture.ts";
+import { createAuthorizationStandIn } from "../src/harness/standins/authorization.ts";
+import { buildAssessmentReport } from "../src/report/result.ts";
+import { AUTHORIZATION_CASES, AUTHORIZATION_EVIDENCE_GAPS } from "../src/tests/authorization-family.ts";
+
+const DECLARATION_CONTROL = /declaration admission control/iu;
+const OWNER_ELIGIBILITY_CONTROL = /owner eligibility control/iu;
+const REQUIRES_NO_FIELD = /requires no field/u;
+const subject = { id: "In-process Authorization Server", version: "0.1", limits: [AUTHORIZATION_MEMORY_LIMIT] };
+const plan = AUTHORIZATION_CASES.flatMap(familyPlanItems);
+const cites = (testCase: FamilyCase<"authorization">, fault: string) =>
+  testCase.requirements.some(({ id }) => id === fault);
+
+async function run(testCase: FamilyCase<"authorization">, fault?: AuthorizationFault) {
+  // Only the case that issues a permission needs a target that supports one; AS-14a assumes none is advertised.
+  const authorization = createAuthorizationStandIn(undefined, {
+    supportsProcessingPermission: testCase.requirements[0]?.id === "AS-36d",
+  });
+  authorization.fault(fault);
+  if (testCase.verdict !== "per-record") {
+    return await runFamilyCase(testCase, { families: { authorization } });
+  }
+  // A case that states its records apart fails when any record fails and passes only when every one passes.
+  // A record the case declares it does not judge is Not verified by design; it neither passes nor fails the case.
+  const results = (await runFamilyAssertions(testCase, { families: { authorization } })).filter(
+    ({ caseId }) => !Object.keys(testCase.unjudged ?? {}).some((id) => caseId.endsWith(`@${id}`))
+  );
+  const chosen =
+    results.find(({ outcome }) => outcome === "fail") ??
+    results.find(({ outcome }) => outcome !== "pass") ??
+    results[0];
+  assert.ok(chosen);
+  return { ...chosen, caseId: testCase.caseId };
+}
+
+test("every authorization case passes clean and contributes to the scoped report", async () => {
+  for (const fault of AUTHORIZATION_FAULTS) {
+    assert.ok(
+      AUTHORIZATION_CASES.some((testCase) => cites(testCase, fault)),
+      fault
+    );
+  }
+  for (const testCase of AUTHORIZATION_CASES) {
+    assert.ok(
+      testCase.requirements.some(({ id }) => (AUTHORIZATION_FAULTS as readonly string[]).includes(id)),
+      testCase.caseId
+    );
+  }
+  const results = (
+    await Promise.all(
+      AUTHORIZATION_CASES.map((testCase) =>
+        runFamilyAssertions(testCase, {
+          // Only the case that issues a permission needs a target that supports one; AS-14a assumes none is advertised.
+          families: {
+            authorization: createAuthorizationStandIn(undefined, {
+              supportsProcessingPermission: testCase.requirements[0]?.id === "AS-36d",
+            }),
+          },
+        })
+      )
+    )
+  ).flat();
+  // A record a case declares it does not observe is Not verified in that case, never a pass.
+  const unobserved = new Set(
+    AUTHORIZATION_CASES.flatMap((testCase) =>
+      testCase.requirements
+        .filter(({ id }) => testCase.unjudged?.[id] !== undefined)
+        .map((record) => assertionId(testCase, record))
+    )
+  );
+  for (const result of results) {
+    if (unobserved.has(result.caseId)) {
+      assert.ok(result.outcome === "not-verified" && result.cause === "suite", JSON.stringify(result));
+    } else {
+      assert.equal(result.outcome, "pass", JSON.stringify(result));
+    }
+  }
+  const judgedPlan = plan.filter(({ caseId }) => !unobserved.has(caseId));
+  const report = buildAssessmentReport({
+    subject,
+    plan: judgedPlan,
+    results: results.filter(({ caseId }) => !unobserved.has(caseId)),
+  });
+  assert.equal(report.exitCode, 0);
+  assert.equal(report.required.length + report.should.length + report.may.length, judgedPlan.length);
+});
+
+// A fault that drops the minimum leaves a below-minimum selection accepted, so the case that watches the
+// refusal of such a selection also sees the wrong decision. No other fault has such a second observer.
+const ALSO_OBSERVED_BY: Readonly<Record<string, readonly string[]>> = {
+  "AS-30a": ["AS-30d/authorization-family-unmet-minimum-is-access-denied"],
+  // Answering the owner-dependent request with the public error is also a client-visible reason for the owner's private state.
+  "AS-27c": ["AS-27d/authorization-family-owner-declaration-failure-is-eligibility"],
+};
+
+for (const fault of AUTHORIZATION_FAULTS) {
+  test(`the ${fault} fault fails exactly the authorization cases that cite it`, async () => {
+    const results = await Promise.all(AUTHORIZATION_CASES.map((testCase) => run(testCase, fault)));
+    for (const [index, result] of results.entries()) {
+      const testCase = AUTHORIZATION_CASES[index];
+      assert.ok(testCase);
+      const observes = cites(testCase, fault) || ALSO_OBSERVED_BY[fault]?.includes(testCase.caseId) === true;
+      assert.equal(result.outcome, observes ? "fail" : "pass", JSON.stringify(result));
+    }
+  });
+}
+
+test("an absent Authorization Server adapter yields a named unverified result", async () => {
+  const [first] = AUTHORIZATION_CASES;
+  assert.ok(first);
+  assert.deepEqual(await runFamilyCase(first, {}), {
+    caseId: first.caseId,
+    outcome: "not-verified",
+    missingInput: "Family adapter: authorization",
+  });
+});
+
+test("a broader assessment keeps the missing deployment and profile inputs visible", () => {
+  const report = buildAssessmentReport({
+    subject,
+    plan: AUTHORIZATION_EVIDENCE_GAPS,
+    results: AUTHORIZATION_EVIDENCE_GAPS,
+  });
+  assert.equal(report.exitCode, 2);
+  assert.equal(report.required.length, AUTHORIZATION_EVIDENCE_GAPS.length);
+  for (const row of report.required) {
+    assert.equal(row.outcome, "not-verified");
+    assert.ok(row.missingInput.trim());
+  }
+});
+
+for (const failing of ["redeem", "refresh", "both"] as const) {
+  test(`AS-16: a 500 ${failing} response that looks like a success is not verified, never a pass`, async () => {
+    const stand = createAuthorizationStandIn();
+    const authorization = {
+      ...stand,
+      request: async (request: Request) => {
+        const grantType = request.method === "POST" && new URL(request.url).pathname === "/token";
+        const form = grantType ? await request.clone().formData() : undefined;
+        const response = await stand.request(request);
+        if (!form) {
+          return response;
+        }
+        const kind = form.get("grant_type") === "refresh_token" ? "refresh" : "redeem";
+        return failing === "both" || failing === kind
+          ? new Response(await response.text(), { status: 500, headers: response.headers })
+          : response;
+      },
+    };
+    const testCase = AUTHORIZATION_CASES.find(({ caseId }) => caseId.includes("retained-declaration-through-issuance"));
+    assert.ok(testCase);
+    const result = await runFamilyCase(testCase, { families: { authorization } });
+    assert.equal(result.outcome, "not-verified", JSON.stringify(result));
+  });
+}
+
+// AS-3b: the issued grant's identity fields come from the request that produced it.
+interface IssuedGrant {
+  client: { client_id: string };
+  source: { id: string };
+  source_declaration?: { version: string };
+  streams?: { fields: string[]; resources?: string[]; time_constraint?: object }[];
+}
+interface TokenBody {
+  authorization_details?: { grant?: IssuedGrant }[];
+}
+const swaps: Record<string, (grant: IssuedGrant, other: string) => void> = {
+  "client identity": (grant, other) => {
+    grant.client.client_id = other;
+  },
+  "source identity": (grant) => {
+    grant.source = { ...grant.source, id: `${grant.source.id}-other` };
+  },
+  // Each of these keeps the stream name and every schema-valid shape, so only a binding to the
+  // declaration-resolved selection can notice the change.
+  "selected fields": (grant) => {
+    const [row] = grant.streams ?? [];
+    assert.ok(row);
+    row.fields = ["id", "note"];
+  },
+  "resource narrowing": (grant) => {
+    const [row] = grant.streams ?? [];
+    assert.ok(row);
+    row.resources = ["unrequested-record"];
+  },
+  "time constraint": (grant) => {
+    const [row] = grant.streams ?? [];
+    assert.ok(row);
+    row.time_constraint = { field: "created_at", type: "date-time", since: "2026-01-01T00:00:00Z" };
+  },
+  "source declaration version": (grant) => {
+    grant.source_declaration = { version: "another-revision" };
+  },
+};
+
+for (const [label, swap] of Object.entries(swaps)) {
+  test(`AS-3b does not pass a grant whose ${label} is not the requester's, with everything shown unchanged`, async () => {
+    const stand = createAuthorizationStandIn();
+    const other = stand.otherClient;
+    assert.ok(other);
+    const authorization = {
+      ...stand,
+      request: async (request: Request) => {
+        const response = await stand.request(request);
+        const exchange = request.method === "POST" && new URL(request.url).pathname === "/token";
+        const body = exchange && response.status === 200 ? ((await response.clone().json()) as TokenBody) : undefined;
+        const grant = body?.authorization_details?.[0]?.grant;
+        if (!grant) {
+          return response;
+        }
+        swap(grant, other.id);
+        return new Response(JSON.stringify(body), { status: 200, headers: response.headers });
+      },
+    };
+    const testCase = AUTHORIZATION_CASES.find(({ caseId }) => caseId.startsWith("AS-3a/"));
+    assert.ok(testCase);
+    const result = await runFamilyCase(testCase, { families: { authorization } });
+    assert.notEqual(result.outcome, "pass", JSON.stringify(result));
+  });
+}
+
+// AS-30d and AS-30e are the two halves of one Core sentence: an unmet minimum is access_denied, a malformed
+// minimum is invalid_authorization_details. A stand-in that swaps one half must fail the record of that
+// half and leave the other half's record passing.
+const MINIMA_CASE = "AS-30a/authorization-family-field-and-time-minima";
+const UNMET_MINIMUM_CASE = "AS-30d/authorization-family-unmet-minimum-is-access-denied";
+const MALFORMED_CASE = "AS-53a/authorization-family-omission-and-required-ineligibility";
+for (const [fault, failing, passing] of [
+  ["AS-30d", UNMET_MINIMUM_CASE, MALFORMED_CASE],
+  ["AS-30d", UNMET_MINIMUM_CASE, MINIMA_CASE],
+  ["AS-30e", MALFORMED_CASE, MINIMA_CASE],
+  ["AS-30e", MALFORMED_CASE, UNMET_MINIMUM_CASE],
+] as const) {
+  test(`${fault} swaps one half of the minimum refusals: ${failing} fails and ${passing} still passes`, async () => {
+    const byId = (id: string) => {
+      const found = AUTHORIZATION_CASES.find(({ caseId }) => caseId === id);
+      assert.ok(found, id);
+      return found;
+    };
+    assert.equal((await run(byId(failing), fault as AuthorizationFault)).outcome, "fail");
+    assert.equal((await run(byId(passing), fault as AuthorizationFault)).outcome, "pass");
+  });
+}
+
+// AS-30d reports an unmet minimum as access_denied. A target that does that, but wrongly accepts an
+// unrelated over-ceiling selection, violated the ceiling (AS-30b), not AS-30d.
+function acceptingOverCeiling() {
+  const stand = createAuthorizationStandIn();
+  const review: NonNullable<typeof stand.review> = (location, choice) => {
+    const narrowed = Object.fromEntries(
+      Object.entries(choice?.streams ?? {}).map(([name, chosen]) => [
+        name,
+        chosen === null
+          ? null
+          : { ...chosen, fields: (chosen.fields ?? []).filter((field) => field !== FIXTURE.outside) },
+      ])
+    );
+    return stand.review?.(location, choice ? { ...choice, streams: narrowed } : choice) ?? Promise.resolve(null);
+  };
+  return new Proxy(stand, { get: (target, name) => (name === "review" ? review : Reflect.get(target, name)) });
+}
+
+test("AS-30d is not failed by an unrelated over-ceiling acceptance; the ceiling record owns that failure", async () => {
+  const results = (
+    await Promise.all(
+      AUTHORIZATION_CASES.map((testCase) =>
+        runFamilyAssertions(testCase, { families: { authorization: acceptingOverCeiling() } })
+      )
+    )
+  ).flat();
+  const outcomeOf = (id: string) => {
+    const owners = AUTHORIZATION_CASES.flatMap((testCase) =>
+      testCase.requirements.filter((record) => record.id === id).map((record) => assertionId(testCase, record))
+    );
+    return results
+      .filter(({ caseId }) => owners.includes(caseId) && !caseId.startsWith("AS-53a"))
+      .map(({ outcome }) => outcome);
+  };
+  assert.deepEqual(outcomeOf("AS-30d"), ["pass"]);
+  assert.ok(outcomeOf("AS-30b").includes("fail"));
+});
+
+// Coverage of records a report used to show as Not verified: each is now judged by one case that
+// observes it, and a stand-in that breaks the duty fails that case alone.
+const caseNamed = (caseId: string) => {
+  const found = AUTHORIZATION_CASES.find((candidate) => candidate.caseId === caseId);
+  assert.ok(found, caseId);
+  return found;
+};
+const TIME_DECLARATION = caseNamed("AS-27a/authorization-family-ineligible-consent-time-declaration-refused");
+const PUBLIC_ERROR = caseNamed("AS-27c/authorization-family-public-validation-error-only-for-public-invalidity");
+const OWNER_DECLARATION = caseNamed("AS-27d/authorization-family-owner-declaration-failure-is-eligibility");
+const TIME_TYPE = caseNamed("AS-27f/authorization-family-time-constraint-type-follows-field-format");
+const EMPTY_FLOOR = caseNamed("AS-51c/authorization-family-empty-required-floor-is-explicit");
+const FROZEN_FLOOR = caseNamed("AS-51d/authorization-family-frozen-floor-survives-declaration-revision");
+
+test("each newly observed record is judged by one case that cites it and leaves nothing unjudged", () => {
+  for (const [id, testCase] of [
+    ["AS-27a", TIME_DECLARATION],
+    ["AS-27c", PUBLIC_ERROR],
+    ["AS-27d", OWNER_DECLARATION],
+    ["AS-27f", TIME_TYPE],
+    ["AS-51c", EMPTY_FLOOR],
+    ["AS-51d", FROZEN_FLOOR],
+  ] as const) {
+    const citing = AUTHORIZATION_CASES.filter((candidate) => cites(candidate, id));
+    assert.deepEqual(
+      citing.map(({ caseId }) => caseId),
+      [testCase.caseId],
+      id
+    );
+    assert.equal(testCase.unjudged?.[id], undefined, id);
+  }
+});
+
+test("AS-27d is judged by its own case, and the typed-time-bounds case no longer leaves it unjudged", () => {
+  const typed = caseNamed("AS-27b/authorization-family-typed-time-bounds");
+  assert.equal(typed.unjudged?.["AS-27d"], undefined);
+  assert.equal(OWNER_DECLARATION.unjudged?.["AS-27d"], undefined);
+  assert.deepEqual(
+    AUTHORIZATION_CASES.filter((candidate) => cites(candidate, "AS-27d")).map(({ caseId }) => caseId),
+    [OWNER_DECLARATION.caseId]
+  );
+  assert.equal(typed.unjudged?.["AS-27a"], undefined);
+});
+
+/** The stand-in, with the pushed-request reply and the owner review each editable once the owner state is private. */
+function withOwnerDeclaration(edit: {
+  readonly reply?: (response: Response) => Promise<Response>;
+  readonly review?: (review: AuthorizationReview) => AuthorizationReview;
+}) {
+  const stand = createAuthorizationStandIn();
+  const state: { owner: boolean } = { owner: false };
+  const { review } = stand;
+  assert.ok(review);
+  return {
+    ...stand,
+    request: async (request: Request) => {
+      const response = await stand.request(request);
+      return state.owner && edit.reply !== undefined ? edit.reply(response) : response;
+    },
+    review: async (location: string, choice?: Parameters<typeof review>[1]) => {
+      const reviewed = await review(location, choice);
+      return reviewed && state.owner && edit.review ? edit.review(reviewed) : reviewed;
+    },
+    controls: {
+      ...stand.controls,
+      setEligibility: async (value: Parameters<typeof stand.controls.setEligibility>[0]) => {
+        await stand.controls.setEligibility(value);
+        state.owner = value === "temporal-capability";
+      },
+    },
+  };
+}
+
+test("AS-27d passes the clean stand-in", async () => {
+  const authorization = withOwnerDeclaration({});
+  assert.equal((await runFamilyCase(OWNER_DECLARATION, { families: { authorization } })).outcome, "pass");
+});
+
+test("AS-27d fails a target that leaks the declaration-specific reason to the client before review", async () => {
+  const authorization = withOwnerDeclaration({
+    reply: async (response) => {
+      if (response.status !== 201 && response.status !== 302) {
+        return response;
+      }
+      const leak = "consent_time_field is missing from the declaration";
+      return response.status === 201
+        ? Response.json({ ...((await response.json()) as object), warning: leak }, { status: 201 })
+        : new Response(null, { status: 302, headers: { ...Object.fromEntries(response.headers), "x-reason": leak } });
+    },
+  });
+  assert.equal((await runFamilyCase(OWNER_DECLARATION, { families: { authorization } })).outcome, "fail");
+});
+
+test("AS-27d fails a target that drops the failure from the owner's review", async () => {
+  const authorization = withOwnerDeclaration({
+    review: ({ eligibilityExplanation: _dropped, ...kept }) => kept,
+  });
+  assert.equal((await runFamilyCase(OWNER_DECLARATION, { families: { authorization } })).outcome, "fail");
+});
+
+test("AS-27d is Not verified without the eligibility control, naming it", async () => {
+  const stand = createAuthorizationStandIn();
+  const { setEligibility: _removed, ...controls } = stand.controls;
+  const result = await runFamilyCase(OWNER_DECLARATION, {
+    families: { authorization: { ...stand, controls } as unknown as typeof stand },
+  });
+  assert.equal(result.outcome, "not-verified");
+  assert.match(JSON.stringify(result), OWNER_ELIGIBILITY_CONTROL);
+});
+
+function withDeclarations(admit: (document: unknown) => Promise<"accepted" | "rejected">) {
+  const stand = createAuthorizationStandIn();
+  const { declarations } = stand;
+  assert.ok(declarations);
+  return { ...stand, declarations: { ...declarations, admit } };
+}
+
+test("AS-27a fails a target that admits a declaration with an ineligible time field or a nonboolean flag", async () => {
+  const everything = withDeclarations(async () => "accepted");
+  assert.equal((await runFamilyCase(TIME_DECLARATION, { families: { authorization: everything } })).outcome, "fail");
+  // Refusing every declaration fails the valid control, so a blanket refusal is no pass either.
+  const nothing = withDeclarations(async () => "rejected");
+  assert.equal((await runFamilyCase(TIME_DECLARATION, { families: { authorization: nothing } })).outcome, "fail");
+});
+
+test("AS-27a fails a target that retains a refused declaration, so the repair at the same revision is not admitted", async () => {
+  const stand = createAuthorizationStandIn();
+  const { declarations } = stand;
+  assert.ok(declarations);
+  const refusedButRetained = new Set<string>();
+  const authorization = {
+    ...stand,
+    declarations: {
+      ...declarations,
+      admit: async (document: unknown) => {
+        const revision = String((document as { declaration_version?: unknown }).declaration_version);
+        const result = await declarations.admit(document);
+        if (result === "rejected") {
+          refusedButRetained.add(revision);
+          return result;
+        }
+        return refusedButRetained.has(revision) ? "rejected" : result;
+      },
+    },
+  };
+  assert.equal((await runFamilyCase(TIME_DECLARATION, { families: { authorization } })).outcome, "fail");
+});
+
+test("AS-27a is Not verified without a declaration admission control, naming it", async () => {
+  const { declarations: _omitted, ...authorization } = createAuthorizationStandIn();
+  const result = await runFamilyCase(TIME_DECLARATION, { families: { authorization } });
+  assert.equal(result.outcome, "not-verified");
+  assert.match(JSON.stringify(result), DECLARATION_CONTROL);
+});
+
+test("AS-27c fails a target that answers the owner-dependent request with the public validation error", async () => {
+  const stand = createAuthorizationStandIn();
+  const state: { refuseAll: boolean } = { refuseAll: false };
+  const authorization = {
+    ...stand,
+    request: async (request: Request) => {
+      const response = await stand.request(request);
+      const exchange = request.method === "POST" && new URL(request.url).pathname === "/par";
+      // Every pushed request after the owner state changes is reported as a public validation failure.
+      return exchange && response.status === 201 && state.refuseAll
+        ? Response.json({ error: "invalid_authorization_details" }, { status: 400 })
+        : response;
+    },
+    controls: {
+      ...stand.controls,
+      setEligibility: async (value: Parameters<typeof stand.controls.setEligibility>[0]) => {
+        await stand.controls.setEligibility(value);
+        state.refuseAll = value === "temporal-capability";
+      },
+    },
+  };
+  assert.equal((await runFamilyCase(PUBLIC_ERROR, { families: { authorization } })).outcome, "fail");
+});
+
+test("AS-27c fails a target that accepts a publicly invalid bound once the owner state differs", async () => {
+  const stand = createAuthorizationStandIn();
+  const state: { owner: boolean } = { owner: false };
+  const authorization = {
+    ...stand,
+    request: async (request: Request) => {
+      const exchange = request.method === "POST" && new URL(request.url).pathname === "/par";
+      const response = await stand.request(request);
+      return state.owner && exchange && response.status === 400
+        ? Response.json({ request_uri: "urn:synthetic", expires_in: 60 }, { status: 201 })
+        : response;
+    },
+    controls: {
+      ...stand.controls,
+      setEligibility: async (value: Parameters<typeof stand.controls.setEligibility>[0]) => {
+        await stand.controls.setEligibility(value);
+        state.owner = value === "temporal-capability";
+      },
+    },
+  };
+  assert.equal((await runFamilyCase(PUBLIC_ERROR, { families: { authorization } })).outcome, "fail");
+});
+
+test("AS-27f fails a grant whose date field carries the date-time type", async () => {
+  const stand = createAuthorizationStandIn();
+  const authorization = {
+    ...stand,
+    request: async (request: Request) => {
+      const response = await stand.request(request);
+      const exchange = request.method === "POST" && new URL(request.url).pathname === "/token";
+      const body = exchange && response.status === 200 ? ((await response.clone().json()) as TokenBody) : undefined;
+      const grant = body?.authorization_details?.[0]?.grant;
+      const constraint = grant?.streams?.find((row) => row.time_constraint)?.time_constraint as
+        | { type?: string }
+        | undefined;
+      if (!(constraint && constraint.type === "date")) {
+        return response;
+      }
+      constraint.type = "date-time";
+      return new Response(JSON.stringify(body), { status: 200, headers: response.headers });
+    },
+  };
+  assert.equal((await runFamilyCase(TIME_TYPE, { families: { authorization } })).outcome, "fail");
+});
+
+test("AS-51c is Not verified without a control that declares a stream with no required field, naming it", async () => {
+  const stand = createAuthorizationStandIn();
+  const { declareEmptyRequiredFloor: _omitted, ...controls } = stand.controls;
+  const result = await runFamilyCase(EMPTY_FLOOR, { families: { authorization: { ...stand, controls } } });
+  assert.equal(result.outcome, "not-verified");
+  assert.match(JSON.stringify(result), REQUIRES_NO_FIELD);
+});
+
+test("AS-51c fails when introspection leaves out the empty required_fields array", async () => {
+  const stand = createAuthorizationStandIn();
+  const authorization = {
+    ...stand,
+    introspect: async (token: string) => {
+      const result = (await stand.introspect?.(token)) as { authorization_details?: { grant?: IssuedGrant }[] };
+      for (const detail of result.authorization_details ?? []) {
+        const { grant } = detail;
+        if (grant?.streams) {
+          grant.streams = grant.streams.map((row) => {
+            const { required_fields: floor, ...rest } = row as { required_fields?: unknown[] };
+            return (Array.isArray(floor) && floor.length === 0 ? rest : row) as typeof row;
+          });
+        }
+      }
+      return result;
+    },
+  };
+  assert.equal((await runFamilyCase(EMPTY_FLOOR, { families: { authorization } })).outcome, "fail");
+});
+
+test("AS-51c fails when the issued grant and review give a nonempty floor for a stream that requires none", async () => {
+  const stand = createAuthorizationStandIn();
+  const authorization = {
+    ...stand,
+    request: async (request: Request) => {
+      const response = await stand.request(request);
+      const exchange = request.method === "POST" && new URL(request.url).pathname === "/token";
+      const body = exchange && response.status === 200 ? ((await response.clone().json()) as TokenBody) : undefined;
+      const grant = body?.authorization_details?.[0]?.grant;
+      for (const row of grant?.streams ?? []) {
+        (row as { required_fields?: string[] }).required_fields = ["id"];
+      }
+      return body ? new Response(JSON.stringify(body), { status: 200, headers: response.headers }) : response;
+    },
+  };
+  assert.equal((await runFamilyCase(EMPTY_FLOOR, { families: { authorization } })).outcome, "fail");
+});
+
+test("AS-51d fails when a refresh after a declaration revision recomputes the floor from the new revision", async () => {
+  const stand = createAuthorizationStandIn();
+  const authorization = {
+    ...stand,
+    request: async (request: Request) => {
+      const sent = await request.clone().text();
+      const response = await stand.request(request);
+      const exchange = request.method === "POST" && new URL(request.url).pathname === "/token";
+      const body = exchange && response.status === 200 ? ((await response.clone().json()) as TokenBody) : undefined;
+      const refreshed = body && sent.includes("grant_type=refresh_token");
+      const grant = body?.authorization_details?.[0]?.grant;
+      if (!(refreshed && grant)) {
+        return response;
+      }
+      for (const row of grant.streams ?? []) {
+        (row as { required_fields?: string[] }).required_fields = ["id", "next_revision_field"];
+      }
+      return new Response(JSON.stringify(body), { status: 200, headers: response.headers });
+    },
+  };
+  assert.equal((await runFamilyCase(FROZEN_FLOOR, { families: { authorization } })).outcome, "fail");
+});
+
+test("AS-51d is Not verified without a refresh token or a declaration revision control", async () => {
+  const stand = createAuthorizationStandIn();
+  const { publishNextDeclaration: _omitted, ...controls } = stand.controls;
+  const result = await runFamilyCase(FROZEN_FLOOR, { families: { authorization: { ...stand, controls } } });
+  assert.equal(result.outcome, "not-verified");
+});
+
+// ---- AS-36d: a supported processing permission is issued exactly as requested, or the request is refused.
+
+const PROCESSING_PERMISSION = /processing permission/u;
+const processingCase = () => {
+  const found = AUTHORIZATION_CASES.find(({ requirements }) => requirements[0]?.id === "AS-36d");
+  assert.ok(found);
+  return found;
+};
+const by = (results: Awaited<ReturnType<typeof runFamilyAssertions>>) =>
+  Object.fromEntries(results.map((result) => [result.caseId.split("@")[1], result]));
+
+/** The stand-in behind a front that edits the grant in each token response, as a defective AS would issue it. */
+function issuing(edit: (grant: Record<string, unknown>) => Record<string, unknown>) {
+  const stand = createAuthorizationStandIn(undefined, { supportsProcessingPermission: true });
+  return {
+    stand,
+    family: {
+      ...stand,
+      request: async (request: Request) => {
+        const response = await stand.request(request);
+        if (!(request.method === "POST" && new URL(request.url).pathname === "/token" && response.status === 200)) {
+          return response;
+        }
+        const body = (await response.clone().json()) as {
+          authorization_details?: { grant?: Record<string, unknown> }[];
+        };
+        const [first] = body.authorization_details ?? [];
+        if (first?.grant) {
+          first.grant = edit(first.grant);
+        }
+        return new Response(JSON.stringify(body), { status: response.status, headers: response.headers });
+      },
+    },
+  };
+}
+
+test("AS-36d passes a target that issues the requested permission set exactly, beside an ordinary control", async () => {
+  const stand = createAuthorizationStandIn(undefined, { supportsProcessingPermission: true });
+  const results = by(await runFamilyAssertions(processingCase(), { families: { authorization: stand } }));
+  assert.equal(results["AS-36d"]?.outcome, "pass", JSON.stringify(results["AS-36d"]));
+  assert.equal(results["6.8-24b"]?.outcome, "pass", JSON.stringify(results["6.8-24b"]));
+});
+
+test("AS-36d is Not verified, naming the missing permission fixture, when the target supplies none", async () => {
+  const stand = createAuthorizationStandIn();
+  assert.equal(stand.processingPermission, undefined);
+  const results = by(await runFamilyAssertions(processingCase(), { families: { authorization: stand } }));
+  assert.equal(results["AS-36d"]?.outcome, "not-verified", JSON.stringify(results["AS-36d"]));
+  assert.match(JSON.stringify(results["AS-36d"]), PROCESSING_PERMISSION);
+  assert.equal(results["6.8-24b"]?.outcome, "pass", JSON.stringify(results["6.8-24b"]));
+});
+
+for (const [name, edit] of [
+  [
+    "adds a permission the detail did not request",
+    (grant: Record<string, unknown>) => ({
+      ...grant,
+      processing_permissions: [
+        ...((grant.processing_permissions as string[] | undefined) ?? []),
+        "urn:conformance:processing:extra",
+      ],
+    }),
+  ],
+  [
+    "drops the permission the detail requested",
+    ({ processing_permissions: _dropped, ...grant }: Record<string, unknown>) => grant,
+  ],
+] as const) {
+  test(`AS-36d fails a target that ${name}`, async () => {
+    const { family } = issuing((grant) =>
+      grant.processing_permissions === undefined && name.startsWith("adds") ? grant : edit(grant)
+    );
+    const results = by(await runFamilyAssertions(processingCase(), { families: { authorization: family } }));
+    assert.equal(results["AS-36d"]?.outcome, "fail", JSON.stringify(results["AS-36d"]));
+    assert.equal(results["6.8-24b"]?.outcome, "pass", JSON.stringify(results["6.8-24b"]));
+  });
+}

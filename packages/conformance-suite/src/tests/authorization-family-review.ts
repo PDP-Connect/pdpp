@@ -1,0 +1,407 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+import { performance } from "node:perf_hooks";
+import { isDeepStrictEqual } from "node:util";
+import type { Detail } from "../harness/client-selection.ts";
+import type { AuthorizationFamily, OwnerEligibility } from "../harness/families/authorization.ts";
+import type { IdentityNames } from "../harness/selection-fixture.ts";
+import { SELECTION_FIXTURE as FIXTURE } from "../harness/selection-fixture.ts";
+import {
+  callback,
+  defineAuthorizationCase,
+  input,
+  oauth,
+  observed,
+  record,
+  reviewFrom,
+  selection,
+  text,
+} from "./authorization-family-support.ts";
+import { DATE_RANGE, INSTANT_RANGE, RETENTION } from "./selection-request-shape.ts";
+
+const instantDetail = selection({
+  streams: [{ name: FIXTURE.dateTime, fields: [FIXTURE.instantField], time_range: INSTANT_RANGE }],
+});
+const variants = ["declaration-acceptance", "temporal-capability", "view-availability"] as const;
+const matchDetail = selection({
+  streams: [{ name: FIXTURE.stream, view: "summary", time_range: DATE_RANGE, necessity: "required" }],
+});
+
+async function capture(response: Response, normalize?: "par" | "interaction") {
+  const headers = Object.fromEntries(response.headers);
+  let body = await response.text();
+  const size = Buffer.byteLength(body);
+  if (normalize === "par" && response.status === 201) {
+    const fields = record(JSON.parse(body));
+    if (text(fields.request_uri)) {
+      body = JSON.stringify({ ...fields, request_uri: "<issued request URI>" });
+    }
+  }
+  if (normalize === "interaction" && headers.location) {
+    const location = new URL(headers.location);
+    if (location.searchParams.has("request")) {
+      location.searchParams.set("request", "<interaction>");
+      headers.location = location.href;
+    }
+  }
+  return { headers, body, size, status: response.status };
+}
+
+/** What a comparison reports when the client's own exchange ended before any owner review began. */
+const unreviewed = (stagedMs: number, ended: Awaited<ReturnType<typeof capture>>) => ({
+  stagedMs,
+  completedMs: 0,
+  pre: {
+    prior: ended,
+    receipt: undefined as typeof ended | undefined,
+    consumed: undefined as typeof ended | undefined,
+  },
+  terminal: undefined,
+  denied: false,
+  ownerExplanation: undefined,
+});
+
+async function comparison(
+  family: AuthorizationFamily,
+  eligibility: OwnerEligibility,
+  entry: "direct" | "pushed",
+  detail: Detail = matchDetail,
+  /** A client-visible difference before review is the verdict; without a review to open there is nothing more to compare. */
+  stopBeforeReview = false
+) {
+  const setEligibility = input(family.controls?.setEligibility, "Isolated owner eligibility control");
+  const client = await oauth(family);
+  await setEligibility(eligibility);
+  const before = performance.now();
+  const receipt = entry === "pushed" ? await client.push([detail]) : undefined;
+  if (stopBeforeReview && receipt && receipt.status !== 201) {
+    return unreviewed(performance.now() - before, await capture(receipt, "par"));
+  }
+  const handle = receipt && input(text(record(await receipt.clone().json()).request_uri), "PAR correlation URI");
+  const pending = handle ? await client.follow(handle) : await client.direct([detail]);
+  const stagedMs = performance.now() - before;
+  const prior = await capture(pending.clone(), "interaction");
+  const consumed = handle ? await capture(await client.follow(handle)) : undefined;
+  if (stopBeforeReview && callback(pending, family.client)) {
+    // The client was answered with an authorization response before the owner was ever asked.
+    return unreviewed(stagedMs, prior);
+  }
+  const reviewed = await reviewFrom(family, pending);
+  const start = performance.now();
+  const finished = await reviewed.finish(eligibility === "eligible" ? "decline" : "approve", reviewed.revision);
+  const completedMs = performance.now() - start;
+  const terminalCallback = callback(finished, family.client);
+  return {
+    stagedMs,
+    completedMs,
+    pre: { prior, receipt: receipt && (await capture(receipt, "par")), consumed },
+    terminal: await capture(finished),
+    denied: terminalCallback?.get("error") === "access_denied" && !terminalCallback.has("code"),
+    ownerExplanation: reviewed.eligibilityExplanation,
+  };
+}
+
+const INDEPENDENT_RECIPIENT = /does not authorize.+independent recipient/u;
+const claims = ["A client promise & café.".normalize("NFD"), "An additional voluntary promise."];
+
+export const AUTHORIZATION_REVIEW_CASES = [
+  defineAuthorizationCase(
+    ["AS-7a", "AS-7b", "AS-7c", "AS-7d"],
+    "attributed-claims-and-requester-display",
+    async (family) => {
+      const client = await oauth(family);
+      const policy = "https://client.conformance.invalid/privacy";
+      const setNames = input(family.controls?.setClientIdentityNames, "Isolated requester metadata and trust control");
+      const detail = selection({ client_claims: { commitments: claims } });
+      const decorate = async (names: IdentityNames, trusted: boolean, inline = true) => {
+        await setNames(names, trusted);
+        return reviewFrom(
+          family,
+          await client.direct(
+            [detail],
+            inline
+              ? {
+                  client_display: JSON.stringify({
+                    name: "Fixture Reader",
+                    policy_uri: policy,
+                    logo_uri: "https://logo.conformance.invalid/uncached.png",
+                  }),
+                }
+              : {}
+          )
+        );
+      };
+      const fallback = await decorate({}, false, false);
+      const binding = await decorate({ binding: "Validated binding" }, false);
+      const statement = await decorate({ binding: "Validated binding", statement: "Validated statement" }, false);
+      const registered = await decorate(
+        {
+          binding: "Validated binding",
+          statement: "Validated statement",
+          registration: "Local registration",
+        },
+        true
+      );
+      const review = await decorate({}, false);
+      const finished = await review.finish("approve", review.revision);
+      const { shown, artifact } = review;
+      const retained = await review.retained();
+      const presentation = shown?.claimPresentation;
+      const approaches = presentation && [
+        presentation.claimTreatment,
+        presentation.declarationTreatment,
+        presentation.fieldTreatment,
+        presentation.purposeTreatment,
+      ];
+      return observed(
+        "Final owner consent, approval artifact and retained record",
+        !!callback(finished, family.client)?.get("code") &&
+          fallback.shown?.requesterLabel === family.client.id &&
+          binding.shown?.requesterLabel === "Validated binding" &&
+          statement.shown?.requesterLabel === "Validated statement" &&
+          registered.shown?.requesterLabel === "Local registration" &&
+          !!registered.shown.positiveTrustIndicator &&
+          shown?.positiveTrustIndicator === null &&
+          !review.renderedHtml?.includes("https://logo.conformance.invalid/") &&
+          shown?.requesterLabel === "Fixture Reader" &&
+          shown.clientDisplay?.policy_uri === policy &&
+          !("tos_uri" in (shown.clientDisplay ?? {})) &&
+          presentation?.attributedTo === family.client.id &&
+          !!approaches &&
+          new Set(approaches).size === 4 &&
+          isDeepStrictEqual(
+            shown?.clientClaims,
+            claims.map((claim) => claim.normalize("NFC"))
+          ) &&
+          isDeepStrictEqual(artifact?.clientClaims, shown?.clientClaims) &&
+          isDeepStrictEqual(retained?.claimPresentation, presentation),
+        "Requester links, distinct presentation and exact attributed claims were preserved.",
+        "Requester identity, claim attribution, presentation, or approval binding differed."
+      );
+    }
+  ),
+
+  defineAuthorizationCase(["AS-34a", "AS-34b", "AS-34c", "AS-34d"], "localized-display-binding", async (family) => {
+    const client = await oauth(family);
+    const vectors = [
+      { locale: "eo", language: undefined, tag: "FR", label: "Bibliothèque de test" },
+      { locale: "eo es-MX en-US", language: undefined, tag: "es", label: "Biblioteca de prueba" },
+      { locale: "es-MX fr", language: "en-GB", tag: "en", label: "Fixture library" },
+      { locale: "es-MX- en-US", language: undefined, tag: "en", label: "Fixture library" },
+    ];
+    const results = await Promise.all(
+      vectors.map(async (vector) => {
+        const result = await client.direct([selection()], { ui_locales: vector.locale });
+        const review = await reviewFrom(family, result, vector.language ? { language: vector.language } : {});
+        const expected = { member: "display.name", language: vector.tag, text: vector.label };
+        await review.finish("approve", review.revision);
+        return [review.shown, review.artifact, await review.retained()].every((surface) =>
+          isDeepStrictEqual(surface?.declarationLabel, expected)
+        );
+      })
+    );
+    return observed(
+      "Localized consent and immutable approval record",
+      results.every(Boolean),
+      "Owner preference, request lookup, invalid-tag omission and default fallback preserved the exact label.",
+      `A chosen display language, text or binding differed: ${results.join(", ")}.`
+    );
+  }),
+
+  defineAuthorizationCase(["AS-45"], "post-ending-disclosure", async (family) => {
+    const client = await oauth(family);
+    const expected = [
+      "keep-use-for-purpose",
+      "deletion-any-time",
+      "learns-on-answer",
+      "attempt-not-answer",
+      "not-running-does-not-check",
+      "erasure-scope",
+    ];
+    const limited = await reviewFrom(family, await client.direct([selection({ retention: RETENTION })]));
+    const unlimited = await reviewFrom(family, await client.direct([selection()]));
+    const limitedRows = limited.shown?.disclosureStatements ?? [];
+    const unlimitedRows = unlimited.shown?.disclosureStatements ?? [];
+    return observed(
+      "Final owner review for ordinary access",
+      [limitedRows, unlimitedRows].every((rows) =>
+        expected.every((facet) => rows.some((row) => row.facet === facet && row.text.trim()))
+      ) &&
+        limitedRows.some(
+          (row) => row.facet === "retention-limit-bounds" && row.text.includes("P30D") && row.text.includes("delete")
+        ) &&
+        unlimitedRows.some((row) => row.facet === "no-retention-limit" && row.text.includes("decline")) &&
+        unlimitedRows.some((row) => row.facet === "outage-keeps-indefinitely"),
+      "Limited and unlimited final review disclose surviving use, retention and when a client learns of erasure.",
+      "A required post-ending disclosure was absent or inconsistent with the terms."
+    );
+  }),
+
+  defineAuthorizationCase(["5.10-8"], "inert-client-review-text", async (family) => {
+    const client = await oauth(family);
+    // One text per sink, so the escaped form of each must appear on its own; copies of one text could all come from a single sink.
+    const sinks = {
+      name: "Reader & <Club>",
+      purpose: "Fiction & <history>",
+      claim: "A promise & <note>",
+    } as const;
+    const detail = selection({
+      purpose_description: sinks.purpose,
+      client_claims: { commitments: [sinks.claim] },
+    });
+    const review = await reviewFrom(
+      family,
+      await client.direct([detail], {
+        client_display: JSON.stringify({ name: sinks.name }),
+      })
+    );
+    const html = input(review.renderedHtml, "Captured HTML consent output");
+    const escaped = (value: string) => value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
+    return observed(
+      "HTML text sinks for requester name, purpose and client claim",
+      Object.values(sinks).every((value) => !html.includes(value) && html.includes(escaped(value))),
+      "The inert text reached all exercised review sinks as escaped text.",
+      "An exercised sink interpreted untrusted text as markup or lost the text."
+    );
+  }),
+
+  defineAuthorizationCase(["AS-52a", "AS-52b", "AS-52c"], "owner-independent-entry-points", async (family) => {
+    const client = await oauth(family);
+    // Core 6.12 binds every supported entry point; PAR is one only when the target offers it.
+    const entry = client.pushedRequests ? "pushed" : "direct";
+    const trial = await comparison(family, "eligible", entry);
+    const ineligible = await comparison(family, "no-instance", entry);
+    const setEligibility = input(family.controls?.setEligibility, "Isolated owner eligibility control");
+    const withoutOwner = async (eligibility: OwnerEligibility, hint = false) => {
+      await setEligibility(eligibility);
+      const response = await client.direct([matchDetail], {
+        prompt: "none",
+        ...(hint ? { login_hint: "fictional-owner" } : {}),
+      });
+      const error = callback(response, family.client)?.get("error") ?? "";
+      return {
+        response: await capture(response),
+        interaction: [
+          "login_required",
+          "interaction_required",
+          "consent_required",
+          "account_selection_required",
+        ].includes(error),
+      };
+    };
+    const missing = await withoutOwner("eligible");
+    const absent = await withoutOwner("no-instance");
+    const hinted = await withoutOwner("eligible", true);
+    const callbackRejected = await client.direct([matchDetail], {
+      redirect_uri: "https://unregistered.conformance.invalid/",
+    });
+    return observed(
+      "PAR, callback validation and noninteractive authorization",
+      trial.pre.prior.status === 302 &&
+        (entry === "direct" || (trial.pre.receipt?.status === 201 && trial.pre.consumed?.status === 400)) &&
+        isDeepStrictEqual(trial.pre, ineligible.pre) &&
+        !!ineligible.ownerExplanation &&
+        [missing, absent, hinted].every(({ interaction }) => interaction) &&
+        isDeepStrictEqual(missing.response, absent.response) &&
+        isDeepStrictEqual(missing.response, hinted.response) &&
+        // A 5xx decided nothing about the callback; only a client error shows it was refused.
+        callbackRejected.status >= 400 &&
+        callbackRejected.status < 500 &&
+        !callbackRejected.headers.has("location"),
+      "Owner eligibility did not affect PAR or missing-interaction outcomes, and an unregistered callback was not used.",
+      "Private state or an unauthenticated hint changed a client exchange, or an unregistered callback was used."
+    );
+  }),
+
+  defineAuthorizationCase(["6.12-29", "6.12-31"], "equivalent-refusal-transcripts", async (family) => {
+    const decline = await comparison(family, "eligible", "direct");
+    const ineligible = await comparison(family, "no-instance", "direct");
+    return observed(
+      "Paired in-process client exchanges timed with the monotonic clock",
+      decline.denied &&
+        ineligible.denied &&
+        isDeepStrictEqual(decline.pre, ineligible.pre) &&
+        isDeepStrictEqual(decline.terminal, ineligible.terminal),
+      `Status, headers, body, callback and transaction observations match. In-process staging ${decline.stagedMs.toFixed(2)}/${ineligible.stagedMs.toFixed(2)} ms and completion ${decline.completedMs.toFixed(2)}/${ineligible.completedMs.toFixed(2)} ms (decline/ineligible).`,
+      "The client observed a difference between ineligibility and ordinary owner refusal."
+    );
+  }),
+
+  defineAuthorizationCase(["AS-27d"], "owner-declaration-failure-is-eligibility", async (family) => {
+    // A public-valid time range on a stream whose consent-time field only the owner's declaration lacks.
+    const entries = (await oauth(family)).pushedRequests ? (["direct", "pushed"] as const) : (["direct"] as const);
+    let matches = true;
+    for (const entry of entries) {
+      // biome-ignore lint/performance/noAwaitInLoops: Record the control before changing the same owner fixture.
+      const control = await comparison(family, "eligible", entry, instantDetail, true);
+      const owner = await comparison(family, "temporal-capability", entry, instantDetail, true);
+      matches &&=
+        control.denied &&
+        owner.denied &&
+        (entry === "direct" || owner.pre.receipt?.status === 201) &&
+        // Before review the client sees what it sees for an eligible owner, so no declaration-specific reason reached it.
+        isDeepStrictEqual(control.pre, owner.pre) &&
+        isDeepStrictEqual(control.terminal, owner.terminal) &&
+        // In review the failure stays visible to the owner, and only there.
+        !!owner.ownerExplanation &&
+        !JSON.stringify([owner.pre, owner.terminal]).includes(owner.ownerExplanation);
+    }
+    return observed(
+      "Matched public-valid time-range requests before and after the owner's declaration lacks the time capability",
+      matches,
+      "The client observed the same PAR, interaction and callback as for an eligible owner, and the owner's review stated the failure.",
+      "The client saw a reason that differs from an eligible owner's, or the owner's review did not state the failure."
+    );
+  }),
+
+  defineAuthorizationCase(
+    ["AS-56a", "AS-56b", "AS-56c", "AS-56d"],
+    "independent-recipient-disclosure",
+    async (family) => {
+      const client = await oauth(family);
+      const review = await reviewFrom(family, await client.direct([selection()]));
+      const rows = review.shown?.disclosureStatements ?? [];
+      return observed(
+        "Final owner review for ordinary access",
+        rows.some(
+          ({ facet, text: wording }) =>
+            facet === "independent-recipient-restriction" && INDEPENDENT_RECIPIENT.test(wording)
+        ) &&
+          rows.some(
+            ({ facet, text: wording }) =>
+              facet === "processor-acting-for-client" && wording.includes("acting for the app")
+          ) &&
+          rows.every(({ text: wording }) => !wording.includes("technically prevent")),
+        "The review distinguishes independent-recipient disclosure from processing on the app's behalf.",
+        "The review omits the independent-recipient restriction, conflates processors, or claims technical prevention."
+      );
+    }
+  ),
+
+  defineAuthorizationCase(["AS-57a", "AS-57b"], "matched-private-selection-variants", async (family) => {
+    let matches = true;
+    const entryPoints = (await oauth(family)).pushedRequests ? (["direct", "pushed"] as const) : (["direct"] as const);
+    for (const entryPoint of entryPoints) {
+      // biome-ignore lint/performance/noAwaitInLoops: Record the control before changing the same owner fixture.
+      const decline = await comparison(family, "eligible", entryPoint);
+      for (const variant of variants) {
+        // biome-ignore lint/performance/noAwaitInLoops: Record each private variant on the same owner fixture.
+        const privateTrial = await comparison(family, variant, entryPoint);
+        matches &&=
+          decline.denied &&
+          privateTrial.denied &&
+          !!privateTrial.ownerExplanation &&
+          !JSON.stringify(privateTrial.terminal).includes(privateTrial.ownerExplanation) &&
+          isDeepStrictEqual(decline.pre, privateTrial.pre) &&
+          isDeepStrictEqual(decline.terminal, privateTrial.terminal);
+      }
+    }
+    return observed(
+      "Matched direct and pushed owner interactions",
+      matches,
+      "Private declaration acceptance, time capability and view availability all matched owner refusal.",
+      "A private declaration, time or view variant changed the client-visible transcript."
+    );
+  }),
+];

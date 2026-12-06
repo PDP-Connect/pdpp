@@ -23,25 +23,56 @@
 // from the test's expectations).
 
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
+import { createHash, createHmac, randomBytes } from "node:crypto";
 import type { Server } from "node:http";
 import { createServer } from "node:http";
-import { describe, it } from "node:test";
-import type { BlobFixture, GrantRequest, IssuedGrant, StagedApproval, TargetAdapter } from "../src/harness/adapter.ts";
+import { describe, it, mock } from "node:test";
+import type {
+  BlobFixture,
+  FieldReadEvent,
+  FieldRefusalFixture,
+  GrantRequest,
+  IssuedGrant,
+  ResourceReferenceFixture,
+  SeededStream,
+  SignedBlobDeadline,
+  SignedBlobExpiryFixture,
+  SparseProjectionFixture,
+  StagedApproval,
+  TargetAdapter,
+} from "../src/harness/adapter.ts";
+import type {
+  EnvelopeConsentFixture,
+  EvidenceDisclosureFixture,
+  FixtureRecordWrite,
+  FixtureSemantics,
+  RecordOperatorFixture,
+} from "../src/harness/record-operator-fixture.ts";
 import type { ConformanceCase } from "../src/harness/runner.ts";
 import { makeContext, runCase } from "../src/harness/runner.ts";
 import { DEFAULT_FIXTURES, ReferenceTargetAdapter } from "../src/targets/reference-adapter.ts";
+import { ReferenceAsAdapter } from "../src/targets/reference-as-adapter.ts";
 import type { Defect } from "../src/targets/reference-server.ts";
 import { AUTHORIZATION_SERVER_CASES } from "../src/tests/authorization-server.ts";
 import { CLIENT_IDENTITY_CASES } from "../src/tests/client-identity.ts";
 import { CONSENT_ARTIFACT_CASES } from "../src/tests/consent-artifact.ts";
+import { CROSS_STREAM_LOOKUP } from "../src/tests/cross-stream-lookup.ts";
 import { DECLARATION_TRUST_CASES } from "../src/tests/declaration-trust.ts";
 import { DECLARATION_VALIDITY_CASES } from "../src/tests/declaration-validity.ts";
+import { FIELD_REFUSAL_CASES } from "../src/tests/field-refusal.ts";
 import { GRANT_LIFECYCLE_CASES, REVOCATION_TIMING } from "../src/tests/grant-lifecycle.ts";
 import { MULTI_INSTANCE_CASES } from "../src/tests/multi-instance.ts";
-import { QUERY_SURFACE_CASES } from "../src/tests/query-surface.ts";
+import { QUERY_SURFACE_CASES, SYNC_VISIBILITY_CASES } from "../src/tests/query-surface.ts";
+import { RECORD_CONTEXT_CASES } from "../src/tests/record-context.ts";
+import { RECORD_DISCLOSURE_CASES } from "../src/tests/record-disclosure.ts";
+import { RECORD_OPERATOR_CASES } from "../src/tests/record-operator.ts";
+import { RECORD_SYNC_CASES } from "../src/tests/record-sync.ts";
+import { RECORD_WIRE_CASES } from "../src/tests/record-wire.ts";
+import { RESOURCE_METADATA_CASES } from "../src/tests/resource-metadata.ts";
 import { RESOURCE_SERVER_CASES } from "../src/tests/resource-server.ts";
 import { SELECTION_VALIDATION_CASES } from "../src/tests/selection-validation.ts";
+import { SIGNED_BLOB_EXPIRY_CASES } from "../src/tests/signed-blob-expiry.ts";
+import { VIEW_URI_RESOURCE_SERVER_CASES } from "../src/tests/view-uri-opacity.ts";
 import { VIEW_CASES } from "../src/tests/views.ts";
 import { TARGET_DISCRIMINATION_MATRIX } from "./fixtures/proof-registry.ts";
 
@@ -49,15 +80,36 @@ import { TARGET_DISCRIMINATION_MATRIX } from "./fixtures/proof-registry.ts";
 const BYTES_DO_NOT_MATCH = /do not match/u;
 const OUT_OF_GRANT_BLOB_HOOK = /outOfGrantBlobId/u;
 const MULTI_INSTANCE_HOOK = /issueMultiInstanceGrant/u;
+const ONLY_204_SUCCESS = /locks the success response to 204/u;
+const OWNER_NAMESPACE_DISPOSITION = /multiInstanceOwnerNamespaceDisposable/u;
+const TERMINAL_DELTA_OMITTED_RECORD = /terminal delta omitted the expected record/u;
+const EXACT_COMMITTED_VALUE = /exact committed value/u;
+
+class MultiInstanceWithoutSortField extends ReferenceTargetAdapter {
+  override issueMultiInstanceGrant() {
+    return super.issueMultiInstanceGrant(false);
+  }
+}
 
 const CASES: readonly ConformanceCase[] = [
+  CROSS_STREAM_LOOKUP,
   ...RESOURCE_SERVER_CASES,
+  ...FIELD_REFUSAL_CASES,
+  ...SIGNED_BLOB_EXPIRY_CASES,
+  ...RECORD_SYNC_CASES,
+  ...RECORD_OPERATOR_CASES,
+  ...RECORD_DISCLOSURE_CASES,
   ...AUTHORIZATION_SERVER_CASES,
   ...GRANT_LIFECYCLE_CASES,
   ...QUERY_SURFACE_CASES,
+  ...SYNC_VISIBILITY_CASES,
+  ...RECORD_CONTEXT_CASES,
+  ...RECORD_WIRE_CASES,
+  ...RESOURCE_METADATA_CASES,
   ...MULTI_INSTANCE_CASES,
   ...SELECTION_VALIDATION_CASES,
   ...VIEW_CASES,
+  ...VIEW_URI_RESOURCE_SERVER_CASES,
   ...CLIENT_IDENTITY_CASES,
   ...CONSENT_ARTIFACT_CASES,
   ...DECLARATION_TRUST_CASES,
@@ -70,8 +122,29 @@ function caseById(caseId: string): ConformanceCase {
   return found;
 }
 
-async function runAgainst(caseId: string, defects: readonly Defect[]): Promise<{ outcome: string; detail?: string }> {
-  const adapter = new ReferenceTargetAdapter(undefined, new Set(defects));
+it("RS-1 fan-in uses default descending key order when the temporal sort field is not granted", async () => {
+  for (const [defects, expected] of [
+    [new Set<Defect>(), "pass"],
+    [new Set<Defect>(["sort-by-ungranted-cursor-field"]), "fail"],
+  ] as const) {
+    const adapter = new MultiInstanceWithoutSortField(undefined, defects);
+    // biome-ignore lint/performance/noAwaitInLoops: fixtures start and close independently in both legs.
+    const { streams } = await adapter.setup();
+    try {
+      const result = await runCase(caseById("RS-33/list-sort-order-across-instances"), makeContext(adapter, streams));
+      assert.equal(result.outcome, expected, result.detail ?? "");
+    } finally {
+      await adapter.teardown();
+    }
+  }
+});
+
+async function runAgainst(
+  caseId: string,
+  defects: readonly Defect[],
+  fixtures: typeof DEFAULT_FIXTURES = DEFAULT_FIXTURES
+): Promise<{ outcome: string; detail?: string }> {
+  const adapter = new ReferenceTargetAdapter(fixtures, new Set(defects));
   const { streams } = await adapter.setup();
   // The revocation case waits out the 60-second propagation ceiling before it
   // fails; shorten it so the violating run does not cost a minute.
@@ -114,6 +187,54 @@ describe("negative oracles discriminate conforming from violating targets", () =
   }
 });
 
+describe("RS-9 refusals require working list controls", () => {
+  const ownerCase = "RS-9/owner-view-and-fields-are-mutually-exclusive";
+  const clientCase = "RS-9/client-token-filter-rejected-whether-or-not-declared";
+
+  for (const error of [
+    { code: "unknown_field", type: "invalid_request_error" },
+    { code: "invalid_request", type: "permission_error" },
+  ]) {
+    it(`rejects 400 with the wrong owner selector error (${error.code}, ${error.type})`, async (t) => {
+      const { fetch } = globalThis;
+      t.mock.method(globalThis, "fetch", (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+        const params = new URL(String(input)).searchParams;
+        return params.has("fields") && params.has("view")
+          ? Promise.resolve(Response.json({ error }, { status: 400, headers: { "PDPP-Version": "0.1" } }))
+          : fetch(input, init);
+      });
+      const result = await runAgainst(ownerCase, []);
+      assert.equal(result.outcome, "fail", result.detail ?? "(no detail)");
+    });
+  }
+
+  it("leaves owner exclusivity unverified when the view alone is refused", async () => {
+    const result = await runAgainst(ownerCase, ["omit-owner-views"]);
+    assert.equal(result.outcome, "not-verified", result.detail ?? "(no detail)");
+  });
+
+  it("leaves client filter rejection unverified when the same grant cannot list records", async () => {
+    const result = await runAgainst(clientCase, ["refuse-bare-granted-read"]);
+    assert.equal(result.outcome, "not-verified", result.detail ?? "(no detail)");
+  });
+
+  it("leaves both cases unverified when the adapter omits their declaration facts", async () => {
+    const adapter = new ReferenceTargetAdapter();
+    const { streams } = await adapter.setup();
+    try {
+      const withoutViews = Object.create(adapter, { declaredViews: { value: undefined } }) as TargetAdapter;
+      const owner = await runCase(caseById(ownerCase), makeContext(withoutViews, streams));
+      assert.equal(owner.outcome, "not-verified", owner.detail ?? "(no detail)");
+
+      const withoutMetadata = streams.map(({ expectedOwnerMetadata: _metadata, ...stream }) => stream);
+      const client = await runCase(caseById(clientCase), makeContext(adapter, withoutMetadata));
+      assert.equal(client.outcome, "not-verified", client.detail ?? "(no detail)");
+    } finally {
+      await adapter.teardown();
+    }
+  });
+});
+
 describe("positive controls hold", () => {
   // Without these, "fails against the defect" could be satisfied by a case that
   // fails against everything, which is equally useless.
@@ -131,30 +252,174 @@ describe("positive controls hold", () => {
   }
 });
 
-it("AS-8/revoked-grant-refused accepts a resource server that lags revocation inside the 60-second ceiling", async () => {
-  const lagged = await runAgainst("AS-8/revoked-grant-refused", ["lag-revocation-within-ceiling"]);
+it("ordinary continuation reports the unobserved owner subject when its independent fixture is absent", async () => {
+  const adapter = new ReferenceTargetAdapter();
+  Object.defineProperty(adapter, "foreignSubjectRecordIds", { configurable: true, value: () => Promise.resolve(null) });
+  const { streams } = await adapter.setup();
+  try {
+    for (const caseId of [
+      "RS-21/owner-page-cursor-binds-subject-stream-fields-view-and-order",
+      "RS-21/owner-sync-checkpoint-binds-subject-stream-fields-view-and-order",
+    ]) {
+      // biome-ignore lint/performance/noAwaitInLoops: each case reads the same synthetic namespace in isolation.
+      const result = await runCase(caseById(caseId), makeContext(adapter, streams));
+      const detail = result.detail ?? "(no detail)";
+      assert.equal(result.outcome, "not-verified", detail);
+      assert.ok(detail.includes("observed the owner fields selection"), detail);
+      assert.ok(
+        detail.includes("another owner subject (no foreignSubjectOwnerToken, or no foreignSubjectRecordIds"),
+        detail
+      );
+    }
+  } finally {
+    await adapter.teardown();
+  }
+});
+
+it("RS-19/revoked-grant-refused accepts a resource server that lags revocation inside the 60-second ceiling", async () => {
+  const lagged = await runAgainst("RS-19/revoked-grant-refused", ["lag-revocation-within-ceiling"]);
   assert.equal(lagged.outcome, "pass", lagged.detail ?? "(no detail)");
 });
 
 it("AS-6/unregistered-purpose-not-rejected skips, not fails, a refusal under local purpose policy", async () => {
   const result = await runAgainst("AS-6/unregistered-purpose-not-rejected", ["reject-purpose-by-local-policy"]);
-  assert.equal(result.outcome, "skip", result.detail ?? "(no detail)");
+  assert.equal(result.outcome, "not-verified", result.detail ?? "(no detail)");
 });
 
 describe("projection oracles judge the resolved allowlist, not the request", () => {
   // A narrowed request resolved to one extra field, as a schema-required field
   // forces (Core Section 7 "Note on `fields`"). That is conformant, and a hidden
   // write to the extra field legitimately appears in the delta.
+  const [conversation, ...otherStreams] = DEFAULT_FIXTURES;
+  assert.ok(conversation);
+  const [lastField] = conversation.fields.slice(-1);
+  assert.ok(lastField);
+  const fixtures = [
+    {
+      ...conversation,
+      // The last field is added to the grant. Keep a separate writable text field outside it.
+      fields: [...conversation.fields.slice(0, -1), "notes", lastField],
+      fieldTypes: { ...conversation.fieldTypes, notes: "string" },
+      records: conversation.records.map((record) => ({ ...record, notes: "original notes" })),
+    },
+    ...otherStreams,
+  ];
   for (const caseId of [
     "RS-7/sync-eligibility-computed-on-the-authorized-projection",
     "RS-2/field-projection-not-exceeded",
   ]) {
     it(`${caseId} passes an AS that resolves the request wider than it named`, async () => {
-      const result = await runAgainst(caseId, ["resolve-extra-field-into-narrowed-grant"]);
+      const result = await runAgainst(caseId, ["resolve-extra-field-into-narrowed-grant"], fixtures);
       assert.equal(result.outcome, "pass", result.detail ?? "(no detail)");
     });
   }
 });
+
+it("RS-7 changes ordinary fields and preserves consent time and the cursor", async (t) => {
+  const [base, ...otherStreams] = DEFAULT_FIXTURES;
+  assert.ok(base);
+  const fixture = {
+    ...base,
+    fields: ["id", "title", "notes", "source_created_at", "source_updated_at"],
+    fieldTypes: {
+      id: "string",
+      title: "string",
+      notes: "string",
+      source_created_at: "string",
+      source_updated_at: "string",
+    },
+    cursorField: "source_updated_at",
+    records: base.records.map((record) => ({
+      ...record,
+      notes: "original notes",
+      source_updated_at: "2026-03-30T00:00:00Z",
+    })),
+  };
+  const writes: string[] = [];
+  const adapter = new ReferenceTargetAdapter([fixture, ...otherStreams]);
+  const writeRecordField = adapter.writeRecordField.bind(adapter);
+  t.mock.method(adapter, "writeRecordField", (stream: string, recordId: string, field: string, value: unknown) => {
+    writes.push(field);
+    return field === "title" || field === "notes"
+      ? writeRecordField(stream, recordId, field, value)
+      : Promise.resolve(false);
+  });
+  const { streams } = await adapter.setup();
+  try {
+    const result = await runCase(
+      caseById("RS-7/sync-eligibility-computed-on-the-authorized-projection"),
+      makeContext(adapter, streams)
+    );
+    assert.equal(result.outcome, "pass", result.detail ?? "Expected both projection controls to complete");
+    assert.deepEqual(writes, ["notes", "title"]);
+  } finally {
+    await adapter.teardown();
+  }
+});
+
+for (const problem of [
+  "ungranted field",
+  "stale value",
+  "dropped update",
+  "ungranted field on a second row",
+  "ungranted field without the expected row",
+] as const) {
+  it(`RS-7 rejects a resumed positive control with a ${problem}`, async (t) => {
+    const send = globalThis.fetch;
+    let mutated = false;
+    t.mock.method(globalThis, "fetch", async (...args: Parameters<typeof fetch>) => {
+      const response = await send(...args);
+      const url = new URL(String(args[0]));
+      if (!(url.pathname.endsWith("/records") && url.searchParams.has("changes_since")) || response.status !== 200) {
+        return response;
+      }
+      const payload = (await response.clone().json()) as {
+        data: { data?: Record<string, unknown> }[];
+      };
+      const row = payload.data.find((candidate) =>
+        Object.values(candidate.data ?? {}).some((value) => String(value).startsWith("pdpp-conformance-visible-"))
+      );
+      if (!row?.data) {
+        return response;
+      }
+      mutated = true;
+      switch (problem) {
+        case "ungranted field":
+          row.data.outside_grant_fixture = "synthetic hidden value";
+          break;
+        case "stale value": {
+          const changedField = Object.keys(row.data).find((key) =>
+            String(row.data?.[key]).startsWith("pdpp-conformance-visible-")
+          );
+          assert.ok(changedField);
+          row.data[changedField] = "synthetic stale value";
+          break;
+        }
+        case "dropped update":
+          payload.data = payload.data.filter((candidate) => candidate !== row);
+          break;
+        default: {
+          const extra = {
+            ...row,
+            id: "second-fixture-row",
+            data: { ...row.data, outside_grant_fixture: "synthetic hidden value" },
+          };
+          payload.data = problem === "ungranted field on a second row" ? [...payload.data, extra] : [extra];
+        }
+      }
+      return Response.json(payload, { status: 200, headers: response.headers });
+    });
+    const observed = await runAgainst("RS-7/sync-eligibility-computed-on-the-authorized-projection", []);
+    assert.ok(mutated, "must exercise a non-empty resumed change with the actual committed marker");
+    assert.equal(observed.outcome, "fail", observed.detail ?? "");
+    if (problem === "dropped update") {
+      assert.match(observed.detail ?? "", TERMINAL_DELTA_OMITTED_RECORD);
+    }
+    if (problem === "stale value") {
+      assert.match(observed.detail ?? "", EXACT_COMMITTED_VALUE);
+    }
+  });
+}
 
 describe("RS-12 attributes a foreign 200 only to a record the seeded subject alone owns", () => {
   // Both subjects hold a stream of the same name with the same records (the
@@ -194,12 +459,12 @@ describe("RS-12 attributes a foreign 200 only to a record the seeded subject alo
 
   it("skips, not fails, when the foreign store's content is unknown", async () => {
     const result = await runRs12(new UnknownForeignStore(undefined, new Set<Defect>(["ignore-subject-scope"])));
-    assert.equal(result.outcome, "skip", result.detail ?? "(no detail)");
+    assert.equal(result.outcome, "not-verified", result.detail ?? "(no detail)");
   });
 
   it("skips, not fails, when the hook exists but returns null (unknown)", async () => {
     const result = await runRs12(new NullForeignStore(undefined, new Set<Defect>(["ignore-subject-scope"])));
-    assert.equal(result.outcome, "skip", result.detail ?? "(no detail)");
+    assert.equal(result.outcome, "not-verified", result.detail ?? "(no detail)");
   });
 });
 
@@ -249,249 +514,101 @@ it("RS-14 accepts equivalent metadata with a reordered required array", async ()
   }
 });
 
-/**
- * Wraps a real adapter to declare singleUseGrants and optionally add a
- * `reissueAgainstConsumedGrant` hook, without losing the wrapped adapter's
- * prototype methods (a `{...adapter}` object spread drops them).
- */
-class SingleUseCapableAdapter implements Omit<TargetAdapter, "reissueAgainstConsumedGrant"> {
-  readonly capabilities: TargetAdapter["capabilities"];
-  readonly reissueAgainstConsumedGrant?: NonNullable<TargetAdapter["reissueAgainstConsumedGrant"]>;
-  private readonly inner: TargetAdapter;
+const SYNTHETIC_TOKEN_PATTERN = /token_[0-9]+/u;
 
-  constructor(
-    inner: TargetAdapter,
-    reissueAgainstConsumedGrant?: NonNullable<TargetAdapter["reissueAgainstConsumedGrant"]>
-  ) {
-    this.inner = inner;
-    this.capabilities = { ...inner.capabilities, singleUseGrants: true };
-    if (reissueAgainstConsumedGrant) {
-      this.reissueAgainstConsumedGrant = reissueAgainstConsumedGrant;
-    }
-  }
-
-  get baseUrl(): string {
-    return this.inner.baseUrl;
-  }
-  get targetId(): string {
-    return this.inner.targetId;
-  }
-  get targetVersion(): string {
-    return this.inner.targetVersion;
-  }
-  get roles(): TargetAdapter["roles"] {
-    return this.inner.roles;
-  }
-  setup(): ReturnType<TargetAdapter["setup"]> {
-    return this.inner.setup();
-  }
-  teardown(): Promise<void> {
-    return this.inner.teardown();
-  }
-  ownerToken(): ReturnType<TargetAdapter["ownerToken"]> {
-    return this.inner.ownerToken();
-  }
-  // The wrapped reference adapter refuses accessMode "single_use" outright
-  // (it declares no such support). Stripping the field lets it issue a real
-  // grant so these tests can exercise the case's reuse logic in isolation,
-  // independent of whether the reference target itself supports single_use.
-  issueGrant: TargetAdapter["issueGrant"] = (request) => {
-    const { accessMode: _accessMode, ...rest } = request;
-    return this.inner.issueGrant(rest);
-  };
-  revokeGrant(grantId: string): Promise<void> {
-    return this.inner.revokeGrant(grantId);
+class SingleUseReferenceAdapter extends ReferenceTargetAdapter {
+  constructor(defects: ReadonlySet<Defect> = new Set()) {
+    super(undefined, defects, { singleUseGrants: true });
   }
 }
 
-const REISSUE_HOOK_NAME_PATTERN = /reissueAgainstConsumedGrant/u;
-
-describe("AS-10 cannot be satisfied by an unrelated new grant", () => {
-  // AS-10 used to issue a second single_use grant and pass if its id differed
-  // from the first, which cannot distinguish a target that atomically
-  // consumes a grant from one that just mints a fresh grant every time. These
-  // cases prove the corrected oracle: no evidence still means skip, and a
-  // hook that reissues against a DIFFERENT grant instead of honestly
-  // refusing the SAME consumed one must not pass.
-
-  it("reports skip when the adapter has no reissueAgainstConsumedGrant hook", async () => {
-    const inner = new ReferenceTargetAdapter(undefined, new Set());
-    const adapter = new SingleUseCapableAdapter(inner);
-    const { streams } = await adapter.setup();
-    try {
-      const result = await runCase(
-        caseById("AS-10/single-use-grant-consumed"),
-        makeContext(adapter as TargetAdapter, streams)
-      );
-      assert.equal(result.outcome, "skip", `expected skip, got ${result.outcome}: ${result.detail ?? ""}`);
-      assert.ok(result.detail, "skip must carry a detail");
-      assert.match(result.detail, REISSUE_HOOK_NAME_PATTERN);
-    } finally {
-      await adapter.teardown();
-    }
-  });
-
-  it("fails when the hook issues an unrelated new grant instead of refusing the consumed one", async () => {
-    const inner = new ReferenceTargetAdapter(undefined, new Set());
-    const adapter = new SingleUseCapableAdapter(inner, (_grantId: string) =>
-      // Models the pre-fix defect: instead of proving the SAME grant id is
-      // refused, this hook mints an unrelated new grant and returns it — the
-      // shape a target that never atomically consumes anything can satisfy
-      // trivially.
-      inner.issueGrant({
-        streams: DEFAULT_FIXTURES[0]
-          ? [{ name: DEFAULT_FIXTURES[0].name, fields: [...DEFAULT_FIXTURES[0].fields] }]
-          : [],
-      })
-    );
-    const { streams } = await adapter.setup();
-    try {
-      const result = await runCase(
-        caseById("AS-10/single-use-grant-consumed"),
-        makeContext(adapter as TargetAdapter, streams)
-      );
-      assert.equal(result.outcome, "fail", `expected fail, got ${result.outcome}: ${result.detail ?? ""}`);
-    } finally {
-      await adapter.teardown();
-    }
-  });
-
-  it("passes when the hook proves the SAME consumed grant id is refused", async () => {
-    const inner = new ReferenceTargetAdapter(undefined, new Set());
-    const adapter = new SingleUseCapableAdapter(inner, (_grantId: string) => Promise.resolve(null));
-    const { streams } = await adapter.setup();
-    try {
-      const result = await runCase(
-        caseById("AS-10/single-use-grant-consumed"),
-        makeContext(adapter as TargetAdapter, streams)
-      );
-      assert.equal(result.outcome, "pass", `expected pass, got ${result.outcome}: ${result.detail ?? ""}`);
-    } finally {
-      await adapter.teardown();
-    }
-  });
-});
-
-/**
- * Gives the reference adapter a `stageApproval`, built on its own `issueGrant`,
- * so AS-14 can drive it: the reference adapter has no separable review step of
- * its own (`issueGrant` resolves consent out of band in one call), but the
- * consent gate this proves lives in the reference SERVER, not in this shim —
- * the shim only exposes the same decision through the two-step shape AS-14
- * needs to submit `explicitAiTrainingConsent` independently of approval.
- */
-class AiTrainingStageableAdapter implements Omit<TargetAdapter, "stageApproval"> {
-  readonly capabilities: TargetAdapter["capabilities"];
-  private readonly inner: TargetAdapter;
-
-  constructor(inner: TargetAdapter) {
-    this.inner = inner;
-    this.capabilities = inner.capabilities;
-  }
-
-  get baseUrl(): string {
-    return this.inner.baseUrl;
-  }
-  get targetId(): string {
-    return this.inner.targetId;
-  }
-  get targetVersion(): string {
-    return this.inner.targetVersion;
-  }
-  get roles(): TargetAdapter["roles"] {
-    return this.inner.roles;
-  }
-  setup(): ReturnType<TargetAdapter["setup"]> {
-    return this.inner.setup();
-  }
-  teardown(): Promise<void> {
-    return this.inner.teardown();
-  }
-  ownerToken(): ReturnType<TargetAdapter["ownerToken"]> {
-    return this.inner.ownerToken();
-  }
-  issueGrant: TargetAdapter["issueGrant"] = (request) => this.inner.issueGrant(request);
-  revokeGrant(grantId: string): Promise<void> {
-    return this.inner.revokeGrant(grantId);
-  }
-
-  stageApproval = (wanted: GrantRequest): Promise<StagedApproval | null> => {
-    let lastError: { status: number; errorCode?: string } | null = null;
-    const approve = async (_revision?: string, explicitAiTrainingConsent?: boolean): Promise<IssuedGrant | null> => {
-      const issued = await this.inner.issueGrant({
-        ...wanted,
-        ...(explicitAiTrainingConsent === undefined ? {} : { explicitAiTrainingConsent }),
-      });
-      lastError = issued ? null : { status: 400, errorCode: "ai_training_consent_required" };
-      return issued;
-    };
-    return Promise.resolve({ handle: "ai-training-stage", approve, lastApproveError: () => lastError });
-  };
-}
-
-describe("AS-14 cannot be satisfied by silently issuing the ai_training grant", () => {
-  it("passes against a clean reference target that gates ai_training on explicit consent", async () => {
-    const inner = new ReferenceTargetAdapter(undefined, new Set());
-    const adapter = new AiTrainingStageableAdapter(inner);
-    const { streams } = await adapter.setup();
-    try {
-      const result = await runCase(
-        caseById("AS-14/explicit-consent-required-for-ai-training"),
-        makeContext(adapter as TargetAdapter, streams)
-      );
-      assert.equal(result.outcome, "pass", `expected pass, got ${result.outcome}: ${result.detail ?? ""}`);
-    } finally {
-      await adapter.teardown();
-    }
-  });
-
-  it("fails against a target that silently issues the ai_training grant without explicit consent", async () => {
-    const inner = new ReferenceTargetAdapter(undefined, new Set(["bypass-ai-training-consent"]));
-    const adapter = new AiTrainingStageableAdapter(inner);
-    const { streams } = await adapter.setup();
-    try {
-      const result = await runCase(
-        caseById("AS-14/explicit-consent-required-for-ai-training"),
-        makeContext(adapter as TargetAdapter, streams)
-      );
-      assert.equal(result.outcome, "fail", `expected fail, got ${result.outcome}: ${result.detail ?? ""}`);
-      assert.ok(result.detail && result.detail.length > 0, "failure must carry a detail");
-    } finally {
-      await adapter.teardown();
-    }
-  });
-});
-
-it("AS-14 does not pass without structured denial evidence", async () => {
-  const adapter = new AiTrainingStageableAdapter(new ReferenceTargetAdapter());
-  const original = adapter.stageApproval.bind(adapter);
-  adapter.stageApproval = async (request) => {
-    const staged = await original(request);
-    return staged ? { ...staged, lastApproveError: () => null } : null;
-  };
+async function runSingleUseCase(adapter: TargetAdapter) {
   const { streams } = await adapter.setup();
   try {
-    const result = await runCase(
-      caseById("AS-14/explicit-consent-required-for-ai-training"),
-      makeContext(adapter, streams)
-    );
-    assert.equal(result.outcome, "skip");
+    return await runCase(caseById("AS-10/single-use-grant-consumed"), makeContext(adapter, streams));
   } finally {
     await adapter.teardown();
   }
+}
+
+describe("AS-10 observes the issuance decision for the same consumed grant", () => {
+  it("skips when the adapter has no direct issuance hook", async () => {
+    const adapter = new SingleUseReferenceAdapter();
+    Object.defineProperty(adapter, "reissueAgainstConsumedGrant", { value: undefined });
+    const result = await runSingleUseCase(adapter);
+    assert.equal(result.outcome, "not-verified", result.detail ?? "");
+  });
+
+  it("marks pinned reference consent replay inconclusive without calling the endpoint", async () => {
+    const adapter = new ReferenceAsAdapter({
+      asUrl: "http://127.0.0.1:1",
+      rsUrl: "http://127.0.0.1:1",
+      capabilities: new SingleUseReferenceAdapter().capabilities,
+      dcrInitialAccessToken: "unused",
+      roles: ["authorization-server"],
+      source: { kind: "connector", id: "https://fixture.invalid/connector" },
+      streams: [],
+      subjectId: "synthetic-owner",
+      targetId: "pinned-reference-adapter-guard",
+      targetVersion: "synthetic",
+    });
+    assert.equal((await adapter.reissueAgainstConsumedGrant()).kind, "inconclusive");
+  });
+
+  it("passes on a refusal from the synthetic target's actual issuance path", async () => {
+    const result = await runSingleUseCase(new SingleUseReferenceAdapter());
+    assert.equal(result.outcome, "pass", result.detail ?? "");
+    assert.equal(JSON.parse(result.evidence?.[0]?.response.body ?? "{}").result, "grant_consumed");
+  });
+
+  it("fails when the same issuance path issues another token", async () => {
+    const adapter = new SingleUseReferenceAdapter(new Set(["reissue-consumed-single-use-grant"]));
+    const result = await runSingleUseCase(adapter);
+    assert.equal(result.outcome, "fail", result.detail ?? "");
+    assert.equal(JSON.parse(result.evidence?.[0]?.response.body ?? "{}").result, "access_token_issued");
+    assert.doesNotMatch(JSON.stringify(result), SYNTHETIC_TOKEN_PATTERN);
+  });
+
+  it("skips an unclassified successful response and retains sanitized evidence", async () => {
+    const adapter = new SingleUseReferenceAdapter();
+    adapter.reissueAgainstConsumedGrant = () =>
+      Promise.resolve({
+        kind: "inconclusive",
+        detail: "Observed success without a recognizable issuance result.",
+        evidence: {
+          request: { method: "POST", url: "synthetic issuance", headers: {} },
+          response: { status: 200, headers: {}, body: "{}" },
+        },
+      });
+    const result = await runSingleUseCase(adapter);
+    assert.equal(result.outcome, "not-verified", result.detail ?? "");
+    assert.equal(result.evidence?.[0]?.response.status, 200);
+  });
+
+  it("skips a refusal attributed to another grant", async () => {
+    const adapter = new SingleUseReferenceAdapter();
+    const issue = adapter.reissueAgainstConsumedGrant.bind(adapter);
+    adapter.reissueAgainstConsumedGrant = async (grantId) => {
+      const result = await issue(grantId);
+      assert.equal(result.kind, "refused");
+      return { ...result, grantId: "unrelated" };
+    };
+    const result = await runSingleUseCase(adapter);
+    assert.equal(result.outcome, "not-verified", result.detail ?? "");
+  });
 });
 
-it("AS-14 does not require a policy to allow AI-training grants", async () => {
-  const inner = new ReferenceTargetAdapter();
-  inner.issueGrant = () => Promise.resolve(null);
-  const adapter = new AiTrainingStageableAdapter(inner);
+it("AS-14 skips when the selection response is unobserved", async () => {
+  const adapter = new ReferenceTargetAdapter();
+  const submit = adapter.submitSelection.bind(adapter);
+  adapter.submitSelection = async (detail) => (detail.processingPermissions ? (null as never) : submit(detail));
   const { streams } = await adapter.setup();
   try {
     const result = await runCase(
-      caseById("AS-14/explicit-consent-required-for-ai-training"),
+      caseById("AS-14/reserved-ai-training-permission-refused"),
       makeContext(adapter, streams)
     );
-    assert.equal(result.outcome, "skip");
+    assert.equal(result.outcome, "not-verified");
   } finally {
     await adapter.teardown();
   }
@@ -635,7 +752,7 @@ describe("AS-19 replay oracle discriminates genuine token-endpoint code replay",
         caseById("AS-19/authorization-code-redemption-is-not-replayable"),
         makeContext(adapter as TargetAdapter, streams)
       );
-      assert.equal(result.outcome, "skip");
+      assert.equal(result.outcome, "not-verified");
     } finally {
       await adapter.teardown();
     }
@@ -650,7 +767,7 @@ describe("AS-19 replay oracle discriminates genuine token-endpoint code replay",
         caseById("AS-19/authorization-code-redemption-is-not-replayable"),
         makeContext(adapter as TargetAdapter, streams)
       );
-      assert.equal(result.outcome, "skip");
+      assert.equal(result.outcome, "not-verified");
     } finally {
       await adapter.teardown();
     }
@@ -679,6 +796,7 @@ describe("RS-1/get-blob-bytes discriminates byte fidelity", () => {
   const UPLOAD_BYTES = Buffer.from("pdpp-conformance-blob-fixture-payload");
   const WRONG_BYTES = Buffer.from("this is not the blob you are looking for");
   const BLOB_ID = "blob_test_fixture";
+  const BLOB_INSTANCE_ID = "inst_blob_fixture";
   const MIME_TYPE = "application/octet-stream";
 
   const OUT_OF_GRANT_BLOB_ID = "blob_test_fixture_out_of_grant";
@@ -703,6 +821,9 @@ describe("RS-1/get-blob-bytes discriminates byte fidelity", () => {
     | "records-mixed-valid-and-numeric-mime"
     | "records-numeric-mime"
     | "records-null-mime"
+    | "blob-instance-required"
+    | "blob-instance-missing-from-ref"
+    | "blob-instance-optional"
     | "records-blob-ref-without-mime";
 
   /** Set when a manual-redirect run's client follows the 302 instead of stopping at it. */
@@ -715,6 +836,9 @@ describe("RS-1/get-blob-bytes discriminates byte fidelity", () => {
         res.writeHead(200, { "content-type": MIME_TYPE }).end(UPLOAD_BYTES);
         return;
       }
+      if (req.headers["pdpp-version"] === "0.1") {
+        res.setHeader("PDPP-Version", "0.1");
+      }
       const hasBearer = BEARER_TOKEN_PATTERN.test(req.headers.authorization ?? "");
       const servePositiveBytes = () =>
         res
@@ -725,12 +849,13 @@ describe("RS-1/get-blob-bytes discriminates byte fidelity", () => {
           })
           .end(UPLOAD_BYTES);
 
-      if (mode.startsWith("records-") && (req.url ?? "").startsWith("/v1/streams/")) {
+      if ((req.url ?? "").startsWith("/v1/streams/")) {
         // Clause 4.8-1 binds the `blob_ref` a served record carries.
         const ref = (mime?: unknown) => ({
           blob_ref: {
             blob_id: BLOB_ID,
             size_bytes: UPLOAD_BYTES.length,
+            fetch_url: `/v1/blobs/${BLOB_ID}${mode === "blob-instance-missing-from-ref" ? "" : `?instance_id=${BLOB_INSTANCE_ID}`}`,
             ...(mime === undefined ? {} : { mime_type: mime }),
           },
         });
@@ -748,7 +873,7 @@ describe("RS-1/get-blob-bytes discriminates byte fidelity", () => {
           JSON.stringify({
             object: "list",
             has_more: false,
-            data: rows.map((row, i) => ({ key: `r${i}`, data: { id: `r${i}`, ...row } })),
+            data: rows.map((row, i) => ({ id: `r${i}`, instance_id: BLOB_INSTANCE_ID, data: { id: `r${i}`, ...row } })),
           })
         );
         return;
@@ -759,7 +884,7 @@ describe("RS-1/get-blob-bytes discriminates byte fidelity", () => {
         return;
       }
 
-      if (req.url === `/v1/blobs/${OUT_OF_GRANT_BLOB_ID}`) {
+      if (req.url === `/v1/blobs/${OUT_OF_GRANT_BLOB_ID}?instance_id=${BLOB_INSTANCE_ID}`) {
         // "enforces" refuses regardless of caller; "leaks" (the defect under
         // test) serves the out-of-grant blob to the SAME valid grant token
         // used for the in-grant fixture — Section 8 bullet 4's boundary is
@@ -769,11 +894,15 @@ describe("RS-1/get-blob-bytes discriminates byte fidelity", () => {
           servePositiveBytes();
           return;
         }
-        res.writeHead(403).end();
+        res.writeHead(404, { "content-type": "application/json" }).end(
+          JSON.stringify({
+            error: { type: "not_found_error", code: "blob_not_found", message: "Unknown blob." },
+          })
+        );
         return;
       }
 
-      if (req.url === `/v1/blobs/${BLOB_ID}`) {
+      if (req.url === `/v1/blobs/${BLOB_ID}?instance_id=${BLOB_INSTANCE_ID}`) {
         if (mode === "redirect-valid") {
           res.writeHead(302, { location: "/signed-url-target", "cache-control": "no-store" }).end();
           return;
@@ -814,6 +943,16 @@ describe("RS-1/get-blob-bytes discriminates byte fidelity", () => {
         }
         res.writeHead(200, headers);
         res.end(body);
+        return;
+      }
+      if (req.url === `/v1/blobs/${BLOB_ID}`) {
+        if (mode === "blob-instance-optional") {
+          servePositiveBytes();
+          return;
+        }
+        res
+          .writeHead(400, { "content-type": "application/json" })
+          .end(JSON.stringify({ error: { code: "invalid_request" } }));
         return;
       }
       res.writeHead(404).end();
@@ -883,6 +1022,16 @@ describe("RS-1/get-blob-bytes discriminates byte fidelity", () => {
     assert.equal(result.outcome, "pass");
   });
 
+  it("requires the blob instance both in the served reference and on the fetch endpoint", async () => {
+    const caseId = "RS-23/blob-fetch-url-selects-and-requires-instance";
+    const good = await runBlobCase("blob-instance-required", false, caseId);
+    const missingFromReference = await runBlobCase("blob-instance-missing-from-ref", false, caseId);
+    const optionalEndpointParam = await runBlobCase("blob-instance-optional", false, caseId);
+    assert.equal(good.outcome, "pass", good.detail ?? "");
+    assert.equal(missingFromReference.outcome, "fail", missingFromReference.detail ?? "");
+    assert.equal(optionalEndpointParam.outcome, "fail", optionalEndpointParam.detail ?? "");
+  });
+
   it("fails when the server returns different bytes than were stored", async () => {
     const result = await runBlobCase("wrong-bytes");
     assert.equal(result.outcome, "fail");
@@ -913,7 +1062,7 @@ describe("RS-1/get-blob-bytes discriminates byte fidelity", () => {
 
   it("skips a valid 302 to a signed URL without following it", async () => {
     const result = await runBlobCase("redirect-valid");
-    assert.equal(result.outcome, "skip");
+    assert.equal(result.outcome, "not-verified");
     assert.equal(redirectTargetHit, false);
   });
 
@@ -947,12 +1096,12 @@ describe("RS-1/get-blob-bytes discriminates byte fidelity", () => {
 
     it("skips, not passes, a blob_ref that carries no mime_type at all", async () => {
       const result = await runBlobCase("records-blob-ref-without-mime", false, CASE_ID);
-      assert.equal(result.outcome, "skip", result.detail ?? "(no detail)");
+      assert.equal(result.outcome, "not-verified", result.detail ?? "(no detail)");
     });
 
     it("skips, not passes, when no served record carries a blob_ref", async () => {
       const result = await runBlobCase("records-no-blob-ref", false, CASE_ID);
-      assert.equal(result.outcome, "skip", result.detail ?? "(no detail)");
+      assert.equal(result.outcome, "not-verified", result.detail ?? "(no detail)");
     });
   });
 
@@ -973,7 +1122,7 @@ describe("RS-1/get-blob-bytes discriminates byte fidelity", () => {
 
     it("is unsupported, not passed, for a direct 200", async () => {
       const result = await runBlobCase("correct", false, CASE_ID);
-      assert.equal(result.outcome, "unsupported", result.detail ?? "(no detail)");
+      assert.equal(result.outcome, "not-verified", result.detail ?? "(no detail)");
     });
   });
 
@@ -1005,7 +1154,7 @@ describe("RS-1/get-blob-bytes discriminates byte fidelity", () => {
       const adapter = new BlobFixtureAdapter(inner, baseUrl, fixture);
       try {
         const result = await runCase(caseById(CASE_ID), makeContext(adapter, streams));
-        assert.equal(result.outcome, "skip");
+        assert.equal(result.outcome, "not-verified");
         assert.match(result.detail ?? "", OUT_OF_GRANT_BLOB_HOOK);
       } finally {
         await new Promise<void>((resolve) => server.close(() => resolve()));
@@ -1063,7 +1212,7 @@ describe("RS-1/get-blob-bytes discriminates byte fidelity", () => {
 describe("multi-instance list-records cases skip, naming the hook, on a target without it", () => {
   for (const caseId of [
     "RS-1/list-page-size-bounded-by-limit-across-instances",
-    "RS-1/list-sort-order-across-instances",
+    "RS-33/list-sort-order-across-instances",
     "RS-1/list-has-more-carries-next-cursor-across-instances",
     "RS-7/changes-since-accepted-on-multi-instance-grant",
   ]) {
@@ -1075,10 +1224,362 @@ describe("multi-instance list-records cases skip, naming the hook, on a target w
         // method would otherwise be inherited.
         const withoutHook = Object.create(inner, { issueMultiInstanceGrant: { value: undefined } }) as TargetAdapter;
         const result = await runCase(caseById(caseId), makeContext(withoutHook, streams));
-        assert.equal(result.outcome, "skip", result.detail ?? "(no detail)");
+        assert.equal(result.outcome, "not-verified", result.detail ?? "(no detail)");
         assert.match(result.detail ?? "", MULTI_INSTANCE_HOOK);
       } finally {
         await inner.teardown();
+      }
+    });
+  }
+});
+
+/**
+ * Run one case on a fresh adapter and report its verdict with every DELETE the
+ * harness sent, so "the case never deleted anything" is observed, not assumed.
+ * `reseed` rewrites the adapter's declared streams before the case runs.
+ */
+async function runCountingDeletes(
+  adapter: ReferenceTargetAdapter,
+  caseId: string,
+  reseed: (streams: readonly SeededStream[]) => readonly SeededStream[] = (streams) => streams,
+  deleteStatus?: 405 | 501
+) {
+  const { streams } = await adapter.setup();
+  const realFetch = globalThis.fetch;
+  const deletes: string[] = [];
+  const spy = mock.method(globalThis, "fetch", (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+    if (init?.method === "DELETE") {
+      deletes.push(String(input));
+      if (deleteStatus !== undefined) {
+        return Promise.resolve(new Response(null, { status: deleteStatus, headers: { "PDPP-Version": "0.1" } }));
+      }
+    }
+    return realFetch(input, init);
+  });
+  try {
+    const result = await runCase(caseById(caseId), makeContext(adapter, reseed(streams)));
+    return { result, deletes };
+  } finally {
+    spy.mock.restore();
+    await adapter.teardown();
+  }
+}
+
+describe("the single-instance owner read needs independent scope and a working explicit read", () => {
+  const caseId = "RS-23/owner-single-instance-read-allows-omitted-selector";
+
+  it("skips when the fixture does not establish single-instance scope", async () => {
+    const adapter = new ReferenceTargetAdapter();
+    Object.defineProperty(adapter, "singleInstanceOwnerReadFixture", { value: undefined });
+    const { streams } = await adapter.setup();
+    try {
+      const result = await runCase(caseById(caseId), makeContext(adapter, streams));
+      assert.equal(result.outcome, "not-verified", result.detail ?? "");
+      assert.ok(result.detail?.includes("singleInstanceOwnerReadFixture"));
+    } finally {
+      await adapter.teardown();
+    }
+  });
+
+  it("skips when the owner scope fixture cannot read its configuration", async () => {
+    const adapter = new ReferenceTargetAdapter();
+    mock.method(adapter, "singleInstanceOwnerReadFixture", () => {
+      throw new Error("Connection inventory unavailable");
+    });
+    const result = await runCase(caseById(caseId), makeContext(adapter, []));
+    assert.equal(result.outcome, "not-verified", result.detail ?? "");
+    assert.equal(
+      result.detail,
+      "Precondition not arranged: singleInstanceOwnerReadFixture failed while arranging the case."
+    );
+  });
+
+  it("skips without reading with the selector omitted when the explicit control misses", async () => {
+    const adapter = new ReferenceTargetAdapter();
+    const { streams } = await adapter.setup();
+    try {
+      const fixture = await adapter.singleInstanceOwnerReadFixture();
+      assert.ok(fixture);
+      mock.method(adapter, "singleInstanceOwnerReadFixture", () =>
+        Promise.resolve({ ...fixture, id: "pdpp-conformance-absent" })
+      );
+      const result = await runCase(caseById(caseId), makeContext(adapter, streams));
+      assert.equal(result.outcome, "not-verified", result.detail ?? "");
+      assert.deepEqual(
+        result.evidence?.map(({ request, response }) => [request.method, response.status]),
+        [["GET", 404]]
+      );
+    } finally {
+      await adapter.teardown();
+    }
+  });
+});
+
+describe("the single-instance client read needs independent scope and a working explicit read", () => {
+  const caseId = "RS-23/client-single-instance-read-allows-omitted-selector";
+
+  it("skips without a fixture", async (t) => {
+    const adapter = new ReferenceTargetAdapter();
+    t.mock.method(adapter, "singleInstanceClientReadFixture", () => Promise.resolve(null));
+    const result = await runCase(caseById(caseId), makeContext(adapter, []));
+    assert.equal(result.outcome, "not-verified", result.detail ?? "");
+    assert.ok(result.detail?.includes("singleInstanceClientReadFixture"));
+  });
+
+  it("sends no detail GET when the frozen grant cannot establish the seeded record's scope", async (t) => {
+    const adapter = new ReferenceTargetAdapter();
+    const { streams } = await adapter.setup();
+    try {
+      const fixture = await adapter.singleInstanceClientReadFixture();
+      assert.ok(fixture);
+      const { grant, instanceId, stream } = fixture;
+      const member = { name: stream, instance_ids: [instanceId] };
+      const variants = [
+        undefined,
+        { grant_id: grant.grantId, streams: [{ ...member, instance_ids: [instanceId, "other-handle"] }] },
+        { grant_id: grant.grantId, streams: [{ ...member, instance_ids: ["other-handle"] }] },
+        { grant_id: grant.grantId, streams: [member, member] },
+        { grant_id: "other-grant", streams: [member] },
+      ];
+      let rawGrant: unknown;
+      t.mock.method(adapter, "singleInstanceClientReadFixture", () =>
+        Promise.resolve({ ...fixture, grant: { ...grant, rawGrant } })
+      );
+      const fetchSpy = t.mock.method(globalThis, "fetch");
+      for (const variant of variants) {
+        rawGrant = variant;
+        // biome-ignore lint/performance/noAwaitInLoops: each leg uses the current grant readback.
+        const result = await runCase(caseById(caseId), makeContext(adapter, streams));
+        assert.equal(result.outcome, "not-verified", result.detail ?? "");
+      }
+      assert.equal(fetchSpy.mock.callCount(), 0);
+    } finally {
+      await adapter.teardown();
+    }
+  });
+
+  it("skips after one GET when the explicit selector cannot return the seeded record", async (t) => {
+    const adapter = new ReferenceTargetAdapter();
+    const { streams } = await adapter.setup();
+    try {
+      const fixture = await adapter.singleInstanceClientReadFixture();
+      assert.ok(fixture);
+      t.mock.method(adapter, "singleInstanceClientReadFixture", () => Promise.resolve(fixture));
+      const fetchSpy = t.mock.method(globalThis, "fetch", () =>
+        Promise.resolve(Response.json({}, { status: 503, headers: { "PDPP-Version": "0.1" } }))
+      );
+      const result = await runCase(caseById(caseId), makeContext(adapter, streams));
+      assert.equal(result.outcome, "not-verified", result.detail ?? "");
+      assert.equal(fetchSpy.mock.callCount(), 1);
+      const [exchange] = result.evidence ?? [];
+      assert.ok(exchange);
+      assert.equal(exchange.request.method, "GET");
+      assert.equal(new URL(exchange.request.url).searchParams.get("instance_id"), fixture.instanceId);
+    } finally {
+      await adapter.teardown();
+    }
+  });
+});
+
+describe("single-instance read payload", () => {
+  const id = "seeded-key";
+  const instanceId = "seeded-instance";
+  const stream = "notes";
+  const token = "fixture-token";
+  const seededData = { id, label: "Independently seeded note for this record" };
+  const wrongData = { id: "other-key", label: "Other record" };
+  interface Scenario {
+    readonly explicitData?: typeof seededData;
+    readonly fields?: readonly string[];
+    readonly name: string;
+    readonly omittedData?: typeof seededData;
+    readonly outcome: "pass" | "fail" | "not-verified";
+    readonly selectors: readonly (string | null)[];
+    readonly withoutSeed?: true;
+  }
+  const scenarios: readonly Scenario[] = [
+    { name: "both reads match the seed", outcome: "pass", selectors: [instanceId, null] },
+    {
+      name: "the omitted read has the right envelope and the wrong payload",
+      omittedData: wrongData,
+      outcome: "fail",
+      selectors: [instanceId, null],
+    },
+    {
+      name: "only data.id differs on the omitted read",
+      omittedData: { ...seededData, id: "other-key" },
+      outcome: "fail",
+      selectors: [instanceId, null],
+    },
+    {
+      name: "only the seeded label differs on the omitted read",
+      omittedData: { ...seededData, label: "Other record" },
+      outcome: "fail",
+      selectors: [instanceId, null],
+    },
+    {
+      name: "the explicit read also has the wrong payload",
+      explicitData: wrongData,
+      omittedData: wrongData,
+      outcome: "not-verified",
+      selectors: [instanceId],
+    },
+    { name: "the independent seed is absent", withoutSeed: true, outcome: "not-verified", selectors: [] },
+  ];
+
+  for (const role of ["client", "owner"] as const) {
+    const cases: readonly Scenario[] =
+      role === "client"
+        ? [
+            ...scenarios,
+            {
+              name: "the frozen grant excludes the seeded label",
+              fields: ["id"],
+              outcome: "not-verified",
+              selectors: [],
+            },
+          ]
+        : scenarios;
+    for (const scenario of cases) {
+      it(`${role} reports ${scenario.outcome} when ${scenario.name}`, async (t) => {
+        const adapter = new ReferenceTargetAdapter();
+        const fixture = { id, instanceId, stream, ...(scenario.withoutSeed ? {} : { expectedData: seededData }) };
+        const grant = {
+          accessToken: token,
+          grantId: "fixture-grant",
+          rawGrant: {
+            grant_id: "fixture-grant",
+            streams: [{ name: stream, instance_ids: [instanceId], fields: scenario.fields ?? ["id", "label"] }],
+          },
+        };
+        t.mock.method(adapter, "singleInstanceClientReadFixture", () => Promise.resolve({ ...fixture, grant }));
+        t.mock.method(adapter, "singleInstanceOwnerReadFixture", () => Promise.resolve({ ...fixture, token }));
+        const fetchSpy = t.mock.method(globalThis, "fetch", (input: Parameters<typeof fetch>[0]) => {
+          const explicit = new URL(String(input)).searchParams.has("instance_id");
+          const data = (explicit ? scenario.explicitData : scenario.omittedData) ?? seededData;
+          return Promise.resolve(
+            Response.json(
+              { object: "record", id, instance_id: instanceId, stream, data },
+              { headers: { "PDPP-Version": "0.1" } }
+            )
+          );
+        });
+        const test = caseById(`RS-23/${role}-single-instance-read-allows-omitted-selector`);
+        const result = await runCase(test, makeContext(adapter, []));
+        assert.equal(result.outcome, scenario.outcome, result.detail ?? "");
+        assert.equal(fetchSpy.mock.callCount(), scenario.selectors.length);
+        assert.deepEqual(
+          (result.evidence ?? []).map(({ request }) => [
+            request.method,
+            new URL(request.url).searchParams.get("instance_id"),
+          ]),
+          scenario.selectors.map((selector) => ["GET", selector])
+        );
+      });
+    }
+  }
+});
+
+describe("the owner fan-in delete case sends no DELETE unless the adapter vouches for the whole namespace", () => {
+  const OWNER_CASE = "RS-23/owner-single-record-read-and-delete-need-explicit-instance-for-fan-in";
+
+  /** The synthetic target with its disposable-namespace declaration withheld. */
+  function undeclared(defects: readonly Defect[] = []): ReferenceTargetAdapter {
+    const adapter = new ReferenceTargetAdapter(undefined, new Set(defects));
+    Object.defineProperty(adapter, "multiInstanceOwnerNamespaceDisposable", { value: false });
+    return adapter;
+  }
+
+  it("skips with zero DELETE calls when the adapter does not declare the namespace disposable", async () => {
+    const { result, deletes } = await runCountingDeletes(undeclared(), OWNER_CASE);
+    assert.equal(result.outcome, "not-verified", result.detail ?? "(no detail)");
+    assert.match(result.detail ?? "", OWNER_NAMESPACE_DISPOSITION);
+    assert.deepEqual(deletes, []);
+  });
+
+  for (const defect of [
+    "allow-owner-fan-in-delete-without-instance",
+    "owner-delete-ignores-selected-instance",
+  ] as const) {
+    it(`still sends zero DELETE calls to a target with defect "${defect}" when undeclared`, async () => {
+      const { result, deletes } = await runCountingDeletes(undeclared([defect]), OWNER_CASE);
+      assert.equal(result.outcome, "not-verified", result.detail ?? "(no detail)");
+      assert.deepEqual(deletes, []);
+    });
+  }
+
+  it("still fails an undeclared target whose owner read ignores the missing selector, without any DELETE", async () => {
+    const { result, deletes } = await runCountingDeletes(
+      undeclared(["allow-owner-fan-in-detail-without-instance"]),
+      OWNER_CASE
+    );
+    assert.equal(result.outcome, "fail", result.detail ?? "(no detail)");
+    assert.deepEqual(deletes, []);
+  });
+
+  it("passes a clean declared target and sends DELETE only after the declaration", async () => {
+    const { result, deletes } = await runCountingDeletes(new ReferenceTargetAdapter(), OWNER_CASE);
+    assert.equal(result.outcome, "pass", result.detail ?? "(no detail)");
+    assert.equal(deletes.length, 3);
+  });
+});
+
+describe("tombstone and window cases delete only declared disposable records, bound to their instance, and need 204", () => {
+  const DELETING_CASES = [
+    "RS-7/deletion-surfaces-as-a-tombstone",
+    "RS-7/tombstone-envelope-survives-sparse-fields",
+    "RS-20/time-window-tombstones-only-for-visible-records",
+  ] as const;
+  const withoutDeclaration = (streams: readonly SeededStream[]) =>
+    streams.map(({ disposableOwnerRecords: _declared, ...rest }) => rest);
+  const withOtherInstance = (streams: readonly SeededStream[]) =>
+    streams.map((stream) => ({
+      ...stream,
+      disposableOwnerRecords: (stream.disposableOwnerRecords ?? []).map((record) => ({
+        ...record,
+        instanceId: `${record.instanceId}-not-observed`,
+      })),
+    }));
+
+  for (const caseId of DELETING_CASES) {
+    for (const status of [405, 501] as const) {
+      it(`${caseId} skips when DELETE returns ${status} before any tombstone can be observed`, async () => {
+        const { result, deletes } = await runCountingDeletes(new ReferenceTargetAdapter(), caseId, undefined, status);
+        assert.equal(deletes.length, 1);
+        assert.equal(result.outcome, "not-verified", result.detail ?? "(no detail)");
+      });
+    }
+
+    it(`${caseId} sends zero DELETE calls and skips when no disposableOwnerRecords are declared`, async () => {
+      const { result, deletes } = await runCountingDeletes(new ReferenceTargetAdapter(), caseId, withoutDeclaration);
+      assert.equal(result.outcome, "not-verified", result.detail ?? "(no detail)");
+      assert.deepEqual(deletes, []);
+    });
+
+    it(`${caseId} sends zero DELETE calls when a declared id does not match the observed instance`, async () => {
+      const { result, deletes } = await runCountingDeletes(new ReferenceTargetAdapter(), caseId, withOtherInstance);
+      assert.equal(result.outcome, "not-verified", result.detail ?? "(no detail)");
+      assert.deepEqual(deletes, []);
+    });
+
+    it(`${caseId} fails, rather than passes or skips, when a delete answers 200 instead of 204`, async () => {
+      const { result, deletes } = await runCountingDeletes(
+        new ReferenceTargetAdapter(undefined, new Set<Defect>(["owner-delete-returns-200"])),
+        caseId
+      );
+      assert.equal(result.outcome, "fail", result.detail ?? "(no detail)");
+      assert.match(result.detail ?? "", ONLY_204_SUCCESS);
+      assert.ok(deletes.length > 0);
+    });
+  }
+
+  for (const caseId of DELETING_CASES) {
+    it(`${caseId} names the observed instance in every DELETE it sends`, async () => {
+      const { result, deletes } = await runCountingDeletes(new ReferenceTargetAdapter(), caseId);
+      assert.equal(result.outcome, "pass", result.detail ?? "(no detail)");
+      assert.ok(deletes.length > 0);
+      for (const url of deletes) {
+        assert.ok(new URL(url).searchParams.get("instance_id"), url);
       }
     });
   }
@@ -1130,4 +1631,1817 @@ it("AS-15/final-approval-artifact-carries-resolved-terms compares the artifact w
   } finally {
     await adapter.teardown();
   }
+});
+
+describe("AS-15 claim binding in the reference consent review response", () => {
+  // Reduced replay of the single-review wire contract in DataConnect
+  // 59a3fb480e7f3e2d68d46b1e4ee2cb23d505d113 (auth.ts and routes/as-consent.ts).
+  // Fixture digests were prepared separately from the check. The response never
+  // copies values from the live request, even where the fixture should agree.
+  const clientId = "registered-client";
+  const requestUri = "urn:fixture:pending-consent";
+  const commitments = [
+    "Data used only for this study and deleted at its conclusion.",
+    "No third-party sharing of any record retrieved under this grant.",
+  ];
+  const review = {
+    version: "reference.approval-review.v1",
+    client: { registration_mode: "dynamic", client_id: clientId },
+    client_claims: { commitments },
+    resolved_streams: [{ name: "items" }],
+    subject: { id: "fixture-owner" },
+  };
+  const response = {
+    approval_review: review,
+    approval_review_revision: "reference.approval-review.v1:sha256:MRYIXj2tY1QOyWHijTr3QchtB3SrQCfTn_sTl6-sGJk",
+    batch: false,
+    request_uri: requestUri,
+  };
+
+  const { client_claims: _claims, ...reviewWithoutClaims } = review;
+  // Core 6.3-2 and 7.2-10 require evidence of final presentation before a
+  // contradiction here can establish a clause failure. This replay only sees
+  // the staged JSON, so a mismatch and an absent binding both leave a gap.
+  for (const replay of [
+    { name: "accepts the exact attributed commitments", body: response, detail: null },
+    {
+      name: "leaves binding unverified when the matching review has null claims",
+      body: {
+        ...response,
+        approval_review: { ...review, client_claims: null },
+        approval_review_revision: "reference.approval-review.v1:sha256:6wSnMunowgsBnGzlokr63Ik5q3IjqCVTyvcC_tNPccY",
+      },
+      detail: "no client claims",
+    },
+    {
+      name: "leaves binding unverified when the matching review omits claims",
+      body: {
+        ...response,
+        approval_review: reviewWithoutClaims,
+        approval_review_revision: "reference.approval-review.v1:sha256:Z3bP12xIGE17VxwpZTqFLWHGAerbdqrlT3I_I4j-kVk",
+      },
+      detail: "no client claims",
+    },
+    {
+      name: "leaves binding unverified for another pending request",
+      body: { ...response, request_uri: "urn:fixture:other-consent" },
+      detail: "pending request",
+    },
+    {
+      name: "leaves binding unverified when the revision does not digest the returned commitments",
+      body: {
+        ...response,
+        approval_review_revision: "reference.approval-review.v1:sha256:2rH37lUSXHCRZmzj9NBGXG0plThIX-YB31AeBWcLnKc",
+      },
+      detail: "does not digest",
+    },
+    {
+      name: "leaves binding unverified with an extra commitment and a matching digest",
+      body: {
+        ...response,
+        approval_review: { ...review, client_claims: { commitments: [...commitments, "An unsubmitted commitment."] } },
+        approval_review_revision: "reference.approval-review.v1:sha256:dMxtPnXlRqFmpvUYx3Jp-Ak6SmG992lTMV70kfyoYww",
+      },
+      detail: "exact submitted client commitments",
+    },
+    {
+      name: "leaves binding unverified with a different artifact client and a matching digest",
+      body: {
+        ...response,
+        approval_review: { ...review, client: { ...review.client, client_id: "unrelated-client" } },
+        approval_review_revision: "reference.approval-review.v1:sha256:Hf9xEWWV78OfQFWeesp6WPsC0OI60Bje0RiLjyKq3nA",
+      },
+      detail: "different client",
+    },
+  ]) {
+    it(replay.name, async (t) => {
+      const fetch = t.mock.method(globalThis, "fetch", (input: URL | string, init?: RequestInit) => {
+        const url = new URL(input);
+        switch (url.pathname) {
+          case "/oauth/register":
+            return Promise.resolve(Response.json({ client_id: clientId }, { status: 201 }));
+          case "/oauth/authorize": {
+            assert.equal(url.searchParams.get("client_id"), clientId);
+            const [detail] = JSON.parse(url.searchParams.get("authorization_details") ?? "[]");
+            assert.deepEqual(detail?.client_claims, { commitments });
+            return Promise.resolve(
+              Response.redirect(`http://fixture.invalid/consent?request_uri=${encodeURIComponent(requestUri)}`)
+            );
+          }
+          case "/consent/review":
+            assert.equal(init?.method, "POST");
+            assert.deepEqual(JSON.parse(String(init?.body)), { request_uri: requestUri, subject_id: "fixture-owner" });
+            return Promise.resolve(Response.json(replay.body));
+          default:
+            assert.fail(`Unexpected request to ${url.pathname}`);
+        }
+      });
+      const adapter = new ReferenceAsAdapter({
+        asUrl: "http://fixture.invalid",
+        rsUrl: "http://fixture.invalid",
+        capabilities: new ReferenceTargetAdapter().capabilities,
+        dcrInitialAccessToken: "fixture-dcr-token",
+        roles: ["authorization-server"],
+        source: { kind: "connector", id: "https://fixture.invalid/connector" },
+        streams: [{ name: "items", fields: ["id"], primaryKey: ["id"], semantics: "mutable_state", recordCount: 1 }],
+        subjectId: "fixture-owner",
+        targetId: "fixture",
+        targetVersion: "fixture",
+      });
+      const { streams } = await adapter.setup();
+      const result = await runCase(
+        caseById("AS-15/rendered-client-claims-bound-with-attribution"),
+        makeContext(adapter, streams)
+      );
+      assert.equal(fetch.mock.callCount(), 3);
+      assert.equal(result.outcome, replay.detail ? "not-verified" : "pass", result.detail ?? "(no detail)");
+      if (replay.detail) {
+        assert.ok(result.detail?.includes(replay.detail), result.detail ?? "(no detail)");
+      }
+    });
+  }
+});
+
+describe("AS-15 claim binding in the synthetic review format", () => {
+  for (const { name, defect, untagged, outcome } of [
+    { name: "accepts the fixture's exact bindings", outcome: "pass" },
+    { name: "fails if the fixture edits the claims", defect: "mutate-bound-client-claims", outcome: "fail" },
+    { name: "fails if the fixture drops attribution", defect: "drop-client-claim-attribution", outcome: "fail" },
+    { name: "skips an untagged artifact that echoes the staged revision", untagged: true, outcome: "not-verified" },
+  ] satisfies readonly { name: string; defect?: Defect; untagged?: boolean; outcome: string }[]) {
+    it(name, async (t) => {
+      const adapter = new ReferenceTargetAdapter(undefined, new Set<Defect>(defect ? [defect] : []));
+      if (untagged) {
+        const stageApproval = adapter.stageApproval.bind(adapter);
+        t.mock.method(adapter, "stageApproval", async (request: GrantRequest) => {
+          const staged = await stageApproval(request);
+          assert.ok(staged);
+          const { approvalArtifactFormat: _format, ...unidentified } = staged;
+          return unidentified;
+        });
+      }
+      // The fixture stages directly in memory. No server setup is needed.
+      const streams = [
+        { name: "items", fields: ["id"], primaryKey: ["id"], semantics: "mutable_state", recordCount: 1 },
+      ] as const;
+      const result = await runCase(
+        caseById("AS-15/rendered-client-claims-bound-with-attribution"),
+        makeContext(adapter, streams)
+      );
+      assert.equal(result.outcome, outcome, result.detail ?? "(no detail)");
+      if (untagged) {
+        assert.ok(result.detail?.includes("format"), result.detail ?? "(no detail)");
+      }
+    });
+  }
+});
+
+/**
+ * Drive the regular case through disposable HTTP responses. The synthetic
+ * wire routes support one small operation per case and expose no backend state.
+ */
+async function runWireFixture(
+  caseId: string,
+  responseFor: (
+    url: URL,
+    token: string | undefined,
+    reply: (status: number, body: unknown, headers?: Record<string, string>) => void
+  ) => unknown,
+  hooks: Pick<
+    TargetAdapter,
+    | "envelopeConsentFixture"
+    | "evidenceDisclosureFixture"
+    | "expectedAuthorizationServers"
+    | "recordOperatorFixture"
+    | "projectionMeaningFixture"
+    | "fieldRefusalFixture"
+    | "resourceReferenceFixture"
+    | "signedBlobExpiryFixture"
+    | "sparseProjectionFixture"
+  > = {}
+) {
+  const inner = new ReferenceTargetAdapter();
+  const { streams } = await inner.setup();
+  const server = createServer((incoming, response) => {
+    const url = new URL(incoming.url ?? "/", "http://fixture.invalid");
+    if (incoming.headers["pdpp-version"] === "0.1") {
+      response.setHeader("PDPP-Version", "0.1");
+    }
+    const reply = (status: number, payload: unknown, headers?: Record<string, string>) => {
+      response.writeHead(status, { "content-type": "application/json", ...headers }).end(JSON.stringify(payload));
+    };
+    const body = responseFor(url, incoming.headers.authorization, reply);
+    if (!response.headersSent) {
+      reply(body === undefined ? 404 : 200, body);
+    }
+  });
+  try {
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const address = server.address();
+    assert.ok(address && typeof address !== "string");
+    const adapter = Object.create(inner, {
+      baseUrl: { value: `http://127.0.0.1:${address.port}` },
+      envelopeConsentFixture: { value: hooks.envelopeConsentFixture, configurable: true },
+      evidenceDisclosureFixture: { value: hooks.evidenceDisclosureFixture, configurable: true },
+      recordOperatorFixture: { value: hooks.recordOperatorFixture, configurable: true },
+      projectionMeaningFixture: { value: hooks.projectionMeaningFixture, configurable: true },
+      expectedAuthorizationServers: { value: hooks.expectedAuthorizationServers },
+      fieldRefusalFixture: { value: hooks.fieldRefusalFixture, configurable: true },
+      signedBlobExpiryFixture: { value: hooks.signedBlobExpiryFixture, configurable: true },
+      ...(hooks.signedBlobExpiryFixture && { capabilities: { value: { ...inner.capabilities, blobs: true } } }),
+      resourceReferenceFixture: { value: hooks.resourceReferenceFixture, configurable: true },
+      sparseProjectionFixture: { value: hooks.sparseProjectionFixture, configurable: true },
+    }) as TargetAdapter;
+    return await runCase(caseById(caseId), makeContext(adapter, streams));
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    await inner.teardown();
+  }
+}
+
+describe("Core record evidence, references and freshness wire controls", () => {
+  const stream = "conversations";
+  const instance = "test-instance";
+  const row = { object: "record", id: "conv_1", instance_id: instance, stream, data: { id: "conv_1", title: "Trip" } };
+
+  it("rejects each structural evidence defect while accepting a linked claim and skipping omission", async () => {
+    const claim = {
+      id: "anchor",
+      type: "https://fixture.invalid/evidence",
+      attester: { role: "source", id: "dummy source" },
+      covers: ["/title"],
+      proof: { digest: "synthetic-shape-only" },
+    };
+    const linked = { ...claim, id: "follow-on", refs: ["anchor", "https://fixture.invalid/evidence-id"] };
+    for (const [items, expected] of [
+      [[claim, linked], "pass"],
+      [[{ ...claim, id: "https://fixture.invalid/absolute-id" }], "fail"],
+      [[{ ...claim, verified: true }], "fail"],
+      [[{ ...claim, covers: ["/withheld"] }], "fail"],
+      [[linked], "fail"],
+      [undefined, "not-verified"],
+    ] as const) {
+      const record = { ...row, evidence: items };
+      // biome-ignore lint/performance/noAwaitInLoops: each independent fixture server closes before switching its observed response.
+      const result = await runWireFixture("RS-28/served-evidence-stays-inside-record-envelope", (url) =>
+        url.pathname.endsWith("/records") ? { object: "list", data: [record] } : record
+      );
+      assert.equal(result.outcome, expected, result.detail ?? "");
+    }
+  });
+
+  it("requires a resolved link for an authorized target and exact in-place redaction for a restricted grant", async () => {
+    const grant = (token: string): IssuedGrant => ({ accessToken: token, grantId: token, streams: [] });
+    const target = {
+      sourceId: "https://fixture.invalid/sources/a",
+      stream: "target",
+      recordId: ["item", "01"],
+      instanceId: instance,
+    };
+    const fixture: NonNullable<Awaited<ReturnType<NonNullable<TargetAdapter["resourceReferenceFixture"]>>>> = {
+      referring: { stream, id: row.id, field: "link" },
+      target,
+      allowed: { grant: grant("allow"), referringInstanceId: instance },
+      restricted: [{ grant: grant("restricted"), referringInstanceId: "restricted-instance", constraint: "time" }],
+    };
+    const base = { source_id: target.sourceId, stream: target.stream };
+    const resolved = { ...base, record_id: target.recordId, instance_id: instance };
+    for (const [hidden, expected] of [
+      [{ ...base, redacted: true }, "pass"],
+      [{ ...base, redacted: true, record_id: target.recordId }, "fail"],
+      [undefined, "fail"],
+    ] as const) {
+      // biome-ignore lint/performance/noAwaitInLoops: close the synthetic HTTP route before starting the next case.
+      const result = await runWireFixture(
+        "RS-23/client-resource-ref-resolves-or-redacts-in-place",
+        (url, token) => {
+          if (url.pathname.startsWith("/v1/streams/target/")) {
+            return { id: JSON.stringify(target.recordId), instance_id: instance };
+          }
+          return {
+            ...row,
+            instance_id: url.searchParams.get("instance_id"),
+            data: { ...row.data, link: token === "Bearer allow" ? resolved : hidden },
+          };
+        },
+        { resourceReferenceFixture: () => Promise.resolve(fixture) }
+      );
+      assert.equal(result.outcome, expected, result.detail ?? "");
+    }
+  });
+
+  it("distinguishes an unavailable frozen-required value and a stored null over both read paths", async () => {
+    const record = { id: row.id, instanceId: instance, data: { id: row.id, title: null, note: "not requested" } };
+    const grant = { accessToken: "fixture-token", grantId: "fixture-grant", streams: [] };
+    const sparseProjectionFixture = () =>
+      Promise.resolve({
+        stream,
+        record,
+        grant,
+        requestedField: "title",
+        omittedField: "note",
+        requiredFields: ["id", "new_label"],
+      });
+    for (const [data, expected] of [
+      [{ id: row.id, title: null }, "pass"],
+      [{ id: row.id, title: null, new_label: null }, "fail"],
+      [{ id: row.id }, "fail"],
+    ] as const) {
+      const returned = { ...row, data };
+      // biome-ignore lint/performance/noAwaitInLoops: close the fixture before changing its independent response mode.
+      const result = await runWireFixture(
+        "RS-30/missing-frozen-field-remains-absent-and-stored-null-remains-null",
+        (url) => (url.pathname.endsWith("/records") ? { object: "list", data: [returned] } : returned),
+        { sparseProjectionFixture }
+      );
+      assert.equal(result.outcome, expected, result.detail ?? "");
+    }
+  });
+
+  it("requires exactly the independently configured enumerable issuers", async () => {
+    const resource = "https://fixture.invalid/resource";
+    const caseId = "RS-16/metadata-issuer-list-matches-deployment-topology";
+    const issuer = "http://localhost:10000";
+    const otherIssuer = "https://fixture.invalid/issuer";
+    const topology = { expectedAuthorizationServers: [issuer, otherIssuer] };
+    for (const [metadata, expected] of [
+      [{ resource, authorization_servers: [otherIssuer, issuer] }, "pass"],
+      [{ resource, authorization_servers: ["http://127.0.0.1:10000", otherIssuer] }, "fail"],
+      [{ resource, authorization_servers: [issuer] }, "fail"],
+      [{ resource }, "fail"],
+    ] as const) {
+      // biome-ignore lint/performance/noAwaitInLoops: Each response uses a separate loopback fixture.
+      const result = await runWireFixture(caseId, () => metadata, topology);
+      assert.equal(result.outcome, expected, result.detail ?? "");
+    }
+  });
+
+  it("omits issuer metadata when the issuer inventory cannot be enumerated", async () => {
+    const resource = "https://fixture.invalid/resource";
+    const caseId = "RS-16/metadata-issuer-list-matches-deployment-topology";
+    const topology = { expectedAuthorizationServers: null };
+    const omitted = await runWireFixture(caseId, () => ({ resource }), topology);
+    const partial = await runWireFixture(
+      caseId,
+      () => ({
+        resource,
+        authorization_servers: ["https://fixture.invalid/one-of-many"],
+      }),
+      topology
+    );
+    assert.equal(omitted.outcome, "pass", omitted.detail ?? "");
+    assert.equal(partial.outcome, "fail", partial.detail ?? "");
+  });
+
+  it("judges interval closure only for aligned client freshness timestamps", async () => {
+    const hour = 3_600_000;
+    const currentInterval = Math.floor(Date.now() / hour) * hour;
+    const previous = new Date(currentInterval - hour).toISOString();
+    const sample = { instance_id: instance, last_success_at: previous };
+    for (const [granularity, entry, expected] of [
+      [3600, sample, "pass"],
+      [undefined, sample, "not-verified"],
+      [3600, { ...sample, last_success_at: null }, "not-verified"],
+      [3600, { ...sample, last_success_at: new Date(currentInterval - hour + 30_000).toISOString() }, "not-verified"],
+      [3600, { ...sample, last_success_at: new Date(currentInterval + hour).toISOString() }, "fail"],
+    ] as const) {
+      const freshness = [entry];
+      // biome-ignore lint/performance/noAwaitInLoops: close the synthetic HTTP route before changing the observed metadata.
+      const result = await runWireFixture("RS-25/client-freshness-uses-closed-intervals", (url) => {
+        if (url.pathname.startsWith("/.well-known/")) {
+          return { pdpp_freshness_granularity_seconds: granularity };
+        }
+        if (url.pathname.endsWith("/records")) {
+          return { object: "list", data: [row], freshness };
+        }
+        return url.pathname.endsWith("/streams")
+          ? { object: "list", data: [{ name: stream, freshness }] }
+          : { object: "stream_metadata", name: stream, freshness };
+      });
+      assert.equal(result.outcome, expected, result.detail ?? "");
+    }
+  });
+});
+
+describe("staged field refusal and sync visibility", () => {
+  const stream = "proof_items";
+  const instance = "proof-instance";
+  const recordId = "proof-row";
+  const grant: IssuedGrant = { accessToken: "test-client", grantId: "fixture-grant", streams: [] };
+  const fixtureRow = (data: Record<string, unknown>) => ({
+    object: "record",
+    stream,
+    instance_id: instance,
+    id: recordId,
+    data,
+  });
+  const terminalPage = (token: string, data: readonly unknown[]) => ({
+    object: "list",
+    has_more: false,
+    next_changes_since: token,
+    data,
+  });
+
+  type FieldFault =
+    | "none"
+    | "serves-mixed"
+    | "names-granted"
+    | "depends-on-schema"
+    | "reads-schema"
+    | "reads-record"
+    | "compares-first"
+    | "no-trace"
+    | "data-in-error"
+    | "records-sibling"
+    | "key-order"
+    | "id-length-drift"
+    | "serves-mixed-bad-readback"
+    | "records-outside-data"
+    | "details-in-error"
+    | "result-member"
+    | "volatile-headers-and-key-order"
+    | "denial-header-depends-on-schema"
+    | "no-trace-names-granted"
+    | "bad-readback-names-granted"
+    | "blind-control-reads-schema";
+  async function fieldCase(caseId: string, fault: FieldFault) {
+    const allowed = "pdpp_fixture_allowed";
+    const denied = ["pdpp_fixture_first", "pdpp_fixture_second"] as const;
+    const stagedSchema = new Set([allowed]);
+    const trace = new Map<string, FieldReadEvent[]>();
+    let requestNumber = 0;
+    const fixture: FieldRefusalFixture = {
+      stream,
+      recordId,
+      grant,
+      grantedField: allowed,
+      deniedFields: denied,
+      frozenFields: [allowed],
+      stageSchema: (present) => {
+        if (present && fault === "serves-mixed-bad-readback") {
+          return Promise.resolve([]);
+        }
+        if (present) {
+          stagedSchema.add(denied[0]);
+        } else {
+          stagedSchema.delete(denied[0]);
+        }
+        return Promise.resolve(fault === "bad-readback-names-granted" && present ? [allowed] : [...stagedSchema]);
+      },
+      ...(fault !== "no-trace" &&
+        fault !== "no-trace-names-granted" && { readTrace: (id: string) => Promise.resolve(trace.get(id) ?? null) }),
+    };
+    return await runWireFixture(
+      caseId,
+      (url, bearer, reply) => {
+        assert.equal(bearer, "Bearer test-client");
+        requestNumber += 1;
+        const requestId = `proof-${requestNumber}${fault === "id-length-drift" && stagedSchema.has(denied[0]) ? "-longer" : ""}`;
+        const steps: FieldReadEvent[] = ["syntax", "active-grant", "stream-authorized"];
+        trace.set(requestId, steps);
+        const fields = url.searchParams.get("fields")?.split(",") ?? [];
+        const isDeniedRead = fields.length > 1;
+        if (isDeniedRead && (fault === "reads-schema" || fault === "blind-control-reads-schema")) {
+          steps.push("source-schema");
+        }
+        if (fault === "compares-first") {
+          steps.unshift("field-comparison");
+        } else {
+          steps.push("field-comparison");
+        }
+        if (!isDeniedRead || fault === "serves-mixed" || fault === "serves-mixed-bad-readback") {
+          if (fault !== "blind-control-reads-schema") {
+            steps.push("record-data");
+          }
+          reply(200, { object: "list", data: [fixtureRow({ [allowed]: "visible" })] }, { "request-id": requestId });
+          return;
+        }
+        if (fault === "reads-record") {
+          steps.push("record-data");
+        }
+        const names =
+          fault === "names-granted" || fault === "no-trace-names-granted" || fault === "bad-readback-names-granted"
+            ? [...denied, allowed]
+            : denied;
+        const message = `Fields are outside the grant: ${names.join(", ")}.`;
+        const suffix = fault === "depends-on-schema" && stagedSchema.has(denied[0]) ? " The declaration knows it." : "";
+        const error: Record<string, unknown> = {
+          code: "field_not_granted",
+          param: "fields",
+          message: message + suffix,
+          request_id: requestId,
+        };
+        const keyOrder = fault === "key-order" || fault === "volatile-headers-and-key-order";
+        const ordered =
+          keyOrder && stagedSchema.has(denied[0]) ? Object.fromEntries(Object.entries(error).reverse()) : error;
+        if (fault === "data-in-error") {
+          error.data = [fixtureRow({ [allowed]: "visible" })];
+        }
+        const leaked = { id: recordId, [denied[0]]: "denied value", [allowed]: "visible" };
+        const extras: Partial<Record<FieldFault, Record<string, unknown>>> = {
+          "records-sibling": { records: [fixtureRow({ [allowed]: "visible" })] },
+          "records-outside-data": { records: [leaked] },
+          "result-member": { result: { object: "list", payload: [leaked] } },
+        };
+        if (fault === "details-in-error") {
+          error.details = { [denied[0]]: "denied value" };
+        }
+        const payload = {
+          error: ordered,
+          ...(fault === "data-in-error" ? {} : extras[fault]),
+        };
+        const volatile =
+          fault === "volatile-headers-and-key-order"
+            ? { "x-request-id": requestId, traceparent: `00-${requestId}-01`, "cf-ray": `ray-${requestNumber}` }
+            : {};
+        const schemaHeader =
+          fault === "denial-header-depends-on-schema" && stagedSchema.has(denied[0])
+            ? { "cache-control": "no-store" }
+            : {};
+        reply(403, payload, {
+          "request-id": requestId,
+          ...volatile,
+          ...schemaHeader,
+          "content-length": String(Buffer.byteLength(JSON.stringify(payload))),
+        });
+      },
+      { fieldRefusalFixture: () => Promise.resolve(fixture) }
+    );
+  }
+
+  it("refuses mixed fields and detects schema-sensitive wire responses and independently traced lookups", async () => {
+    const mixed = "RS-31/mixed-fieldset-refuses-the-whole-read";
+    const equivalent = "RS-32/staged-current-schema-does-not-affect-denial";
+    const traced = "RS-32/field-denial-precedes-source-schema-and-record-reads";
+    for (const [caseId, fault, expected] of [
+      [mixed, "none", "pass"],
+      [mixed, "serves-mixed", "fail"],
+      [mixed, "names-granted", "fail"],
+      [mixed, "data-in-error", "fail"],
+      [mixed, "records-sibling", "fail"],
+      [mixed, "records-outside-data", "fail"],
+      [mixed, "details-in-error", "fail"],
+      [mixed, "result-member", "fail"],
+      [equivalent, "none", "pass"],
+      [equivalent, "depends-on-schema", "fail"],
+      [equivalent, "key-order", "pass"],
+      [equivalent, "volatile-headers-and-key-order", "pass"],
+      [equivalent, "id-length-drift", "pass"],
+      [equivalent, "denial-header-depends-on-schema", "fail"],
+      [equivalent, "data-in-error", "fail"],
+      [equivalent, "records-outside-data", "fail"],
+      [equivalent, "serves-mixed-bad-readback", "fail"],
+      [equivalent, "bad-readback-names-granted", "fail"],
+      [traced, "result-member", "fail"],
+      [traced, "no-trace-names-granted", "fail"],
+      [traced, "blind-control-reads-schema", "fail"],
+      [traced, "none", "pass"],
+      [traced, "reads-schema", "fail"],
+      [traced, "reads-record", "fail"],
+      [traced, "compares-first", "fail"],
+      [traced, "no-trace", "not-verified"],
+    ] as const) {
+      // biome-ignore lint/performance/noAwaitInLoops: each planned fault owns an isolated loopback fixture.
+      const result = await fieldCase(caseId, fault);
+      assert.equal(result.outcome, expected, `${fault}: ${result.detail ?? ""}`);
+    }
+  });
+
+  it("uses the frozen grant to decide sparse sync eligibility and preserves the sparse payload", async () => {
+    for (const mode of ["clean", "hidden-emitted", "sparse-controls-eligibility", "projection-widened"] as const) {
+      const stored = { id: recordId, title: "shown", note: "granted", secret: "outside fixture grant" };
+      const data = { id: stored.id, title: stored.title };
+      const scopedGrant = {
+        ...grant,
+        rawGrant: { grant_id: grant.grantId, streams: [{ name: stream, fields: ["id", "title", "note"] }] },
+      };
+      const fixture: SparseProjectionFixture = {
+        stream,
+        grant: scopedGrant,
+        record: { id: recordId, instanceId: instance, data: { ...stored } },
+        requestedField: "title",
+        requiredFields: ["id"],
+        omittedField: "note",
+        sync: {
+          hiddenField: "secret",
+          write: (field) => {
+            const name = field === "secret" ? field : "note";
+            const before = stored[name];
+            const after = `${before} updated`;
+            stored[name] = after;
+            return Promise.resolve({ before, after });
+          },
+        },
+      };
+      // biome-ignore lint/performance/noAwaitInLoops: each defect operates on its own seeded record.
+      const result = await runWireFixture(
+        "RS-30/sparse-sync-eligibility-uses-frozen-granted-fields",
+        (url) => {
+          assert.equal(url.searchParams.get("fields"), "title");
+          const cursor = url.searchParams.get("changes_since");
+          if (cursor === "beginning") {
+            return terminalPage("baseline", [fixtureRow(data)]);
+          }
+          if (cursor === "baseline") {
+            assert.notEqual(stored.secret, fixture.record.data.secret);
+            return terminalPage("after-hidden", mode === "hidden-emitted" ? [fixtureRow(data)] : []);
+          }
+          assert.notEqual(stored.note, fixture.record.data.note);
+          const changed = mode === "projection-widened" ? { ...data, note: stored.note } : data;
+          return terminalPage("after-omitted", mode === "sparse-controls-eligibility" ? [] : [fixtureRow(changed)]);
+        },
+        { sparseProjectionFixture: () => Promise.resolve(fixture) }
+      );
+      assert.equal(result.outcome, mode === "clean" ? "pass" : "fail", `${mode}: ${result.detail ?? ""}`);
+    }
+  });
+
+  it("keeps an unavailable frozen-required value absent and a stored null null in opening and resumed sparse sync", async () => {
+    type SyncFault = "clean" | "fabricated-open" | "dropped-null-open" | "fabricated-resume" | "dropped-null-resume";
+    for (const withWrite of [false, true]) {
+      for (const mode of [
+        "clean",
+        "fabricated-open",
+        "dropped-null-open",
+        ...(withWrite ? (["fabricated-resume", "dropped-null-resume"] as const) : []),
+      ] as readonly SyncFault[]) {
+        const stored = { id: recordId, title: null, note: "granted", secret: "outside fixture grant" };
+        const scopedGrant = {
+          ...grant,
+          rawGrant: { grant_id: grant.grantId, streams: [{ name: stream, fields: ["id", "title", "note"] }] },
+        };
+        const fixture: SparseProjectionFixture = {
+          stream,
+          grant: scopedGrant,
+          record: { id: recordId, instanceId: instance, data: { ...stored } },
+          requestedField: "title",
+          requiredFields: ["id", "new_label"],
+          omittedField: "note",
+          ...(withWrite && {
+            sync: {
+              hiddenField: "secret",
+              write: (field: string) => {
+                const name = field === "secret" ? field : "note";
+                const before = stored[name];
+                stored[name] = `${before} updated`;
+                return Promise.resolve({ before, after: stored[name] });
+              },
+            },
+          }),
+        };
+        const served = (fault: SyncFault) => {
+          if (fault === "fabricated-open" || fault === "fabricated-resume") {
+            return { id: recordId, title: null, new_label: null };
+          }
+          return fault === "dropped-null-open" || fault === "dropped-null-resume"
+            ? { id: recordId }
+            : { id: recordId, title: null };
+        };
+        // biome-ignore lint/performance/noAwaitInLoops: each defect operates on its own seeded record.
+        const result = await runWireFixture(
+          "RS-30/sparse-sync-keeps-missing-frozen-field-absent-and-stored-null-remains-null",
+          (url) => {
+            assert.equal(url.searchParams.get("fields"), "title");
+            const cursor = url.searchParams.get("changes_since");
+            return cursor === "beginning"
+              ? terminalPage("baseline", [fixtureRow(served(mode.endsWith("-open") ? mode : "clean"))])
+              : terminalPage("resumed", [fixtureRow(served(mode.endsWith("-resume") ? mode : "clean"))]);
+          },
+          { sparseProjectionFixture: () => Promise.resolve(fixture) }
+        );
+        // Without a write control the resumed row is never observed, so a clean opening row alone is not a pass.
+        let expected = "fail";
+        if (mode === "clean") {
+          expected = withWrite ? "pass" : "not-verified";
+        }
+        assert.equal(result.outcome, expected, `${withWrite ? "resumed" : "opening"} ${mode}: ${result.detail ?? ""}`);
+      }
+    }
+  });
+
+  it("fails a sparse sync row that carries a granted field the sparse request did not ask for", async () => {
+    for (const withWrite of [false, true]) {
+      for (const extra of [{ note: "granted" }, { unknown_extra: 1 }]) {
+        const stored = { id: recordId, title: null, note: "granted", secret: "outside fixture grant" };
+        const scopedGrant = {
+          ...grant,
+          rawGrant: { grant_id: grant.grantId, streams: [{ name: stream, fields: ["id", "title", "note"] }] },
+        };
+        const fixture: SparseProjectionFixture = {
+          stream,
+          grant: scopedGrant,
+          record: { id: recordId, instanceId: instance, data: { ...stored } },
+          requestedField: "title",
+          requiredFields: ["id", "new_label"],
+          omittedField: "note",
+          ...(withWrite && {
+            sync: {
+              hiddenField: "secret",
+              write: (field: string) => {
+                const name = field === "secret" ? field : "note";
+                const before = stored[name];
+                stored[name] = `${before} updated`;
+                return Promise.resolve({ before, after: stored[name] });
+              },
+            },
+          }),
+        };
+        {
+          // biome-ignore lint/performance/noAwaitInLoops: each variant operates on its own seeded record.
+          const result = await runWireFixture(
+            "RS-30/sparse-sync-keeps-missing-frozen-field-absent-and-stored-null-remains-null",
+            (url) => {
+              const cursor = url.searchParams.get("changes_since");
+              const leaky = withWrite && cursor !== "beginning";
+              const row = leaky || !withWrite ? { id: recordId, title: null, ...extra } : { id: recordId, title: null };
+              return terminalPage(cursor === "beginning" ? "baseline" : "resumed", [fixtureRow(row)]);
+            },
+            { sparseProjectionFixture: () => Promise.resolve(fixture) }
+          );
+          assert.equal(
+            result.outcome,
+            "fail",
+            `${withWrite ? "resumed" : "opening"} ${JSON.stringify(extra)}: ${result.detail ?? ""}`
+          );
+        }
+      }
+    }
+  });
+
+  it("redacts a deleted target on a later page and remembers the redaction across a same-value restore", async () => {
+    for (const mode of [
+      "clean",
+      "redelivers-unchanged",
+      "stale-reference",
+      "ignored-target-only-change",
+      "forgot-redaction",
+      "history-clean",
+      "silent-history-loss",
+    ] as const) {
+      const target = {
+        sourceId: "https://fixture.invalid/source",
+        stream: "targets",
+        instanceId: instance,
+        recordId: "target-a",
+      };
+      const source = { source_id: target.sourceId, stream: target.stream };
+      const resolved = { ...source, record_id: target.recordId, instance_id: target.instanceId };
+      const redacted = { ...source, redacted: true };
+      const initial = fixtureRow({ id: recordId, ref: resolved });
+      const hidden = fixtureRow({ id: recordId, ref: redacted });
+      const first = { ...fixtureRow({ id: "first" }), id: "first" };
+      let exists = true;
+      let redactedOnLaterPage = false;
+      let dependencyHistoryIsGone = false;
+      const checksHistory = mode === "history-clean" || mode === "silent-history-loss";
+      const fixture: ResourceReferenceFixture = {
+        referring: { stream, id: recordId, field: "ref" },
+        target,
+        restricted: [],
+        allowed: { grant, referringInstanceId: instance },
+        sync: {
+          deleteTarget: () => {
+            exists = false;
+            return Promise.resolve(true);
+          },
+          removeDependencyHistory: (checkpoint) => {
+            assert.equal(checkpoint, "paginated-baseline");
+            dependencyHistoryIsGone = true;
+            return Promise.resolve(true);
+          },
+          restoreTarget: () => {
+            exists = true;
+            return Promise.resolve(true);
+          },
+        },
+      };
+      // biome-ignore lint/performance/noAwaitInLoops: each defect operates on a fresh disposable stream.
+      const result = await runWireFixture(
+        checksHistory
+          ? "RS-23/missing-reference-history-expires-the-original-checkpoint"
+          : "RS-23/redacted-reference-redelivered-after-target-deletion",
+        (url, _token, reply) => {
+          if (url.pathname.endsWith("/target-a")) {
+            return exists ? { id: target.recordId, instance_id: instance } : undefined;
+          }
+          if (url.searchParams.get("cursor") === "second") {
+            assert.equal(exists, false);
+            redactedOnLaterPage = mode !== "stale-reference";
+            return terminalPage("paginated-baseline", [redactedOnLaterPage ? hidden : initial]);
+          }
+          switch (url.searchParams.get("changes_since")) {
+            case "beginning":
+              return url.searchParams.get("limit") === "1"
+                ? { object: "list", has_more: true, next_cursor: "second", data: [first] }
+                : terminalPage("control-baseline", [first, initial]);
+            case "control-baseline":
+              if (exists) {
+                return terminalPage("unchanged", mode === "redelivers-unchanged" ? [initial] : []);
+              }
+              return terminalPage("after-delete", mode === "ignored-target-only-change" ? [] : [hidden]);
+            case "after-restore":
+              return terminalPage("fresh-control", []);
+            default:
+              if (dependencyHistoryIsGone) {
+                return mode === "silent-history-loss"
+                  ? terminalPage("silently-reset", [])
+                  : reply(410, { error: { code: "cursor_expired" } });
+              }
+              assert.equal(exists, true);
+              return terminalPage("after-restore", redactedOnLaterPage && mode !== "forgot-redaction" ? [initial] : []);
+          }
+        },
+        { resourceReferenceFixture: () => Promise.resolve(fixture) }
+      );
+      assert.equal(
+        result.outcome,
+        mode === "clean" || mode === "history-clean" ? "pass" : "fail",
+        `${mode}: ${result.detail ?? ""}`
+      );
+    }
+  });
+});
+
+describe("signed fixture URL lifetime", () => {
+  const bounds: Record<
+    SignedBlobDeadline,
+    {
+      readonly limit: number;
+      readonly observed: {
+        readonly cacheExpiresAt?: number;
+        readonly tokenExpiresAt?: number;
+        readonly grantExpiresAt?: number;
+      };
+    }
+  > = {
+    cache: { limit: 50_000, observed: { cacheExpiresAt: 50_000, tokenExpiresAt: 90_000 } },
+    introspection: { limit: 61_000, observed: { tokenExpiresAt: 90_000 } },
+    token: { limit: 30_000, observed: { cacheExpiresAt: 50_000, tokenExpiresAt: 30_000 } },
+    grant: { limit: 35_000, observed: { cacheExpiresAt: 50_000, tokenExpiresAt: 45_000, grantExpiresAt: 35_000 } },
+  };
+  type Mode =
+    | "correct"
+    | "early-denial"
+    | "ambiguous-deadline"
+    | "late"
+    | "late-control-down"
+    | "outside-fixture"
+    | "unsigned"
+    | "rate-limited"
+    | "temporarily-unavailable";
+  const STORAGE_PATH = "/signed-fixture";
+
+  async function runExpiryCase(kind: SignedBlobDeadline, mode: Mode) {
+    const bytes = Buffer.from("fixture attachment");
+    const key = randomBytes(32);
+    let now = 20_000;
+    let storageRequests = 0;
+    const sign = (until: number, nonce: string) => createHmac("sha256", key).update(`${nonce}:${until}`).digest("hex");
+    const authority = createServer((incoming, response) => {
+      storageRequests += 1;
+      const url = new URL(incoming.url ?? "", "http://127.0.0.1");
+      const expires = Number(url.searchParams.get("expires"));
+      const nonce = url.searchParams.get("nonce");
+      const signature = url.searchParams.get("signature");
+      assert.equal(incoming.headers.authorization, undefined);
+      assert.equal(incoming.headers["pdpp-version"], undefined);
+      const valid =
+        url.pathname === STORAGE_PATH &&
+        nonce &&
+        Number.isSafeInteger(expires) &&
+        signature === sign(expires, nonce) &&
+        now < expires;
+      if (
+        mode === "ambiguous-deadline" &&
+        nonce === "original" &&
+        now >= expires &&
+        signature === sign(expires, nonce)
+      ) {
+        response.writeHead(200).end("storage intermediary response, not fixture bytes");
+        return;
+      }
+      response.writeHead(valid ? 200 : 403).end(valid ? bytes : undefined);
+    });
+    try {
+      await new Promise<void>((resolve) => authority.listen(0, "127.0.0.1", resolve));
+      const address = authority.address();
+      assert.ok(address && typeof address !== "string");
+      const origin = `http://127.0.0.1:${address.port}`;
+      const mint = (until: number, nonce: string, signed = true) => {
+        const query = new URLSearchParams({ expires: String(until), nonce });
+        if (signed) {
+          query.set("signature", sign(until, nonce));
+        }
+        return `${origin}${STORAGE_PATH}?${query}`;
+      };
+      const bound = bounds[kind];
+      const blobFixture: SignedBlobExpiryFixture = {
+        grant: { accessToken: "fixture-attachment-client", grantId: "proof-grant", streams: [] },
+        blobId: "fixture-attachment",
+        instanceId: "fixture-instance",
+        authorityOrigin: origin,
+        authorityPath: STORAGE_PATH,
+        sha256: createHash("sha256").update(bytes).digest("hex"),
+        timing: () => Promise.resolve({ now, introspectionSentAt: 1000, ...bound.observed }),
+        advanceClock: (time) => {
+          now = time;
+          return Promise.resolve(true);
+        },
+        controlUrl: () =>
+          mode === "late-control-down"
+            ? Promise.reject(new Error("control minting is unavailable"))
+            : Promise.resolve(mint(now + 1000, "independent-control")),
+      };
+      const result = await runWireFixture(
+        `RS-18/loopback-signed-url-expires-by-${kind}-deadline`,
+        (url, bearer, reply) => {
+          assert.equal(bearer, "Bearer fixture-attachment-client");
+          assert.equal(url.searchParams.get("instance_id"), "fixture-instance");
+          if (mode === "rate-limited") {
+            return reply(429, { error: { code: "rate_limit_exceeded" } });
+          }
+          if (mode === "temporarily-unavailable") {
+            return reply(503, { error: { code: "temporarily_unavailable" } });
+          }
+          const lateExpiry = kind === "introspection" ? now + 60_000 : bound.limit + 1000;
+          let expiry = mode === "late" || mode === "late-control-down" ? lateExpiry : bound.limit;
+          if (mode === "early-denial") {
+            expiry = now - 1;
+          }
+          const location =
+            mode === "outside-fixture"
+              ? `${origin}/different-fixture-path?mode=inert`
+              : mint(expiry, "original", mode !== "unsigned");
+          reply(302, undefined, { location, "cache-control": "no-store" });
+        },
+        { signedBlobExpiryFixture: () => Promise.resolve(blobFixture) }
+      );
+      if (mode === "outside-fixture") {
+        assert.equal(storageRequests, 0);
+      }
+      return result;
+    } finally {
+      await new Promise<void>((resolve) => authority.close(() => resolve()));
+    }
+  }
+
+  it("observes every binding deadline through a real signed loopback storage response", async () => {
+    for (const kind of ["cache", "introspection", "token", "grant"] as const) {
+      // biome-ignore lint/performance/noAwaitInLoops: isolate each controlled clock and signing authority.
+      const good = await runExpiryCase(kind, "correct");
+      assert.equal(good.outcome, "pass", good.detail ?? "");
+      assert.deepEqual(
+        good.evidence?.map((item) => item.response.status),
+        [302, 200, 403, 200]
+      );
+      assert.ok(
+        good.evidence?.every((item) => !(item.request.url.includes("signature") || "location" in item.response.headers))
+      );
+      const late = await runExpiryCase(kind, "late");
+      assert.equal(late.outcome, "fail", late.detail ?? "");
+    }
+    const down = await runExpiryCase("cache", "late-control-down");
+    assert.equal(down.outcome, "fail", down.detail ?? "");
+    const outside = await runExpiryCase("cache", "outside-fixture");
+    assert.equal(outside.outcome, "not-verified", outside.detail ?? "");
+    const unsigned = await runExpiryCase("cache", "unsigned");
+    // Unknown pre-deadline access cannot demonstrate that the maximum lifetime was exceeded (Core 2376–2378).
+    assert.equal(unsigned.outcome, "not-verified", unsigned.detail ?? "");
+  });
+
+  it("does not report early storage refusal as excessive signature lifetime", async () => {
+    const result = await runExpiryCase("cache", "early-denial");
+    assert.equal(result.outcome, "not-verified", result.detail ?? "");
+  });
+
+  it("does not mistake unrelated deadline bytes for the fixture blob when a staging control is healthy", async () => {
+    const result = await runExpiryCase("cache", "ambiguous-deadline");
+    assert.equal(result.outcome, "not-verified", result.detail ?? "");
+  });
+
+  it("leaves a signed blob request answered 429 not verified", async () => {
+    const result = await runExpiryCase("cache", "rate-limited");
+    assert.equal(result.outcome, "not-verified", result.detail ?? "");
+  });
+
+  it("leaves a signed blob request answered 503 not verified", async () => {
+    const result = await runExpiryCase("cache", "temporarily-unavailable");
+    assert.equal(result.outcome, "not-verified", result.detail ?? "");
+  });
+});
+
+it("separate stream grants distinguish stream denial, an empty view, a missing target and a redacted reference", async (t) => {
+  const referringStream = "assignments";
+  const targetStream = "notes";
+  const instance = "fixture-instance";
+  const targetData = { id: "note-1", updated: "2026-04-03T19:00:00-05:00" };
+  const sourceId = "urn:fixture:source";
+  const terms = (name: string, fields: string[]) => ({
+    name,
+    fields,
+    required_fields: ["id"],
+    instance_ids: [instance],
+  });
+  const grant = (token: string, streams: ReturnType<typeof terms>[]): IssuedGrant => ({
+    accessToken: token,
+    grantId: token,
+    streams,
+    rawGrant: {
+      grant_id: token,
+      client: { client_id: "fixture-client" },
+      subject: { id: "fixture-subject" },
+      source: { id: sourceId },
+      streams,
+    },
+  });
+  const targetTerms = terms(targetStream, Object.keys(targetData));
+  const sourceTerms = terms(referringStream, ["id", "link"]);
+  const windowed = {
+    ...targetTerms,
+    time_constraint: { field: "updated", type: "date-time", until: "2026-04-04T00:00:00Z" },
+  };
+  const included = { ...windowed, time_constraint: { ...windowed.time_constraint, until: "2026-04-04T00:00:01Z" } };
+  const fixture = {
+    target: { sourceId, stream: targetStream, recordId: targetData.id, instanceId: instance },
+    referring: { stream: referringStream, id: "assignment-1", field: "link" },
+    allowed: { grant: grant("both", [sourceTerms, targetTerms]), referringInstanceId: instance },
+    restricted: [
+      { grant: grant("referring", [sourceTerms]), referringInstanceId: instance, constraint: "stream" },
+      { grant: grant("bounded", [sourceTerms, windowed]), referringInstanceId: instance, constraint: "time" },
+    ],
+    independentLookup: { targetOnly: grant("target", [included]), expectedData: targetData },
+  } satisfies NonNullable<Awaited<ReturnType<NonNullable<TargetAdapter["resourceReferenceFixture"]>>>>;
+  const caseId = "RS-2/lookup-under-independent-stream-grants";
+  for (const defect of [
+    undefined,
+    "unavailable-target-control",
+    "unavailable-denial-leg",
+    "unavailable-and-observed-contradiction",
+    "pool-target",
+    "pool-referrer",
+    "resolve-with-other-grant",
+    "raw-target",
+    "refuse-all-bounded",
+    "always-empty-list",
+    "lexical-time",
+    "excluded-in-list",
+    "excluded-in-detail",
+    "denied-instead-of-empty",
+    "list-leak-to-referring",
+    "list-leak-to-target",
+    "list-leak-under-referring-only",
+    "list-leak-under-target-only",
+  ]) {
+    // biome-ignore lint/performance/noAwaitInLoops: close each disposable server before installing the next fault.
+    await t.test(defect ?? "all decoded and correct", async () => {
+      const result = await runWireFixture(
+        caseId,
+        (url, token, reply) => {
+          const isTarget = url.pathname.startsWith(`/v1/streams/${targetStream}/`);
+          const isList = url.pathname.endsWith("/records");
+          if (defect === "unavailable-target-control" && isTarget && isList && token === "Bearer target") {
+            return reply(503, { error: { code: "temporarily_unavailable", type: "api_error" } });
+          }
+          if (
+            (defect === "unavailable-denial-leg" || defect === "unavailable-and-observed-contradiction") &&
+            isTarget &&
+            isList &&
+            token === "Bearer referring"
+          ) {
+            return reply(503, { error: { code: "temporarily_unavailable", type: "api_error" } });
+          }
+          if (
+            defect === "unavailable-and-observed-contradiction" &&
+            !isTarget &&
+            !isList &&
+            token === "Bearer target"
+          ) {
+            return { id: fixture.referring.id, instance_id: instance, data: { link: {} } };
+          }
+          // A list read of the other stream leaks although the detail lookup is refused correctly.
+          if (defect === "list-leak-under-referring-only" && isTarget && isList && token === "Bearer referring") {
+            return {
+              object: "list",
+              data: [{ id: targetData.id, instance_id: instance, data: targetData }],
+              has_more: false,
+            };
+          }
+          if (defect === "list-leak-under-target-only" && !isTarget && isList && token === "Bearer target") {
+            return {
+              object: "list",
+              data: [{ id: fixture.referring.id, instance_id: instance, data: { link: {} } }],
+              has_more: false,
+            };
+          }
+          const row = {
+            id: targetData.id,
+            instance_id: instance,
+            data: defect === "raw-target" ? { ...targetData, private: true } : targetData,
+          };
+          // Detail lookups stay correctly refused; only the list of the other stream leaks.
+          if (
+            defect === "list-leak-to-referring" &&
+            isTarget &&
+            token === "Bearer referring" &&
+            url.pathname.endsWith("/records")
+          ) {
+            return { object: "list", data: [row], has_more: false };
+          }
+          if (
+            defect === "list-leak-to-target" &&
+            !isTarget &&
+            token === "Bearer target" &&
+            url.pathname.endsWith("/records")
+          ) {
+            const link = { source_id: sourceId, stream: targetStream, redacted: true };
+            return {
+              object: "list",
+              data: [{ id: fixture.referring.id, instance_id: instance, data: { link } }],
+              has_more: false,
+            };
+          }
+          if (isTarget && token === "Bearer target" && defect === "refuse-all-bounded") {
+            return reply(404, { error: { code: "not_found", type: "not_found_error" } });
+          }
+          if (isTarget && token === "Bearer bounded") {
+            const visible =
+              defect === "lexical-time"
+                ? targetData.updated < windowed.time_constraint.until
+                : Date.parse(targetData.updated) < Date.parse(windowed.time_constraint.until);
+            if (url.pathname.endsWith("/records")) {
+              if (defect === "denied-instead-of-empty") {
+                return reply(403, { error: { type: "permission_error", code: "grant_stream_not_allowed" } });
+              }
+              return { object: "list", data: visible || defect === "excluded-in-list" ? [row] : [], has_more: false };
+            }
+            return visible || defect === "excluded-in-detail"
+              ? row
+              : reply(404, { error: { code: "not_found", type: "not_found_error" } });
+          }
+          if (isTarget && (token === "Bearer target" || defect === "pool-target")) {
+            if (url.pathname.endsWith("/records")) {
+              return { object: "list", data: defect === "always-empty-list" ? [] : [row], has_more: false };
+            }
+            return row;
+          }
+          if (!isTarget && (token === "Bearer referring" || defect === "pool-referrer")) {
+            const link = { source_id: sourceId, stream: targetStream, redacted: true };
+            return {
+              id: fixture.referring.id,
+              instance_id: instance,
+              data: { link: defect === "resolve-with-other-grant" ? { ...link, record_id: targetData.id } : link },
+            };
+          }
+          return reply(403, { error: { type: "permission_error", code: "grant_stream_not_allowed" } });
+        },
+        { resourceReferenceFixture: async () => fixture }
+      );
+      const unavailable = defect === "unavailable-target-control" || defect === "unavailable-denial-leg";
+      const complete = defect ? "fail" : "pass";
+      const expected = unavailable ? "not-verified" : complete;
+      assert.equal(result.outcome, expected, `${defect}: ${result.detail ?? result.outcome}`);
+      if (defect === "unavailable-and-observed-contradiction") {
+        assert.ok(result.detail?.includes("denial 2"), result.detail ?? "");
+      }
+    });
+  }
+});
+
+describe("ordinary disposable Section 4 operator cases", () => {
+  type Defect =
+    | "clean"
+    | "occupied"
+    | "restamp-retry"
+    | "extra-history"
+    | "ignore-conflict"
+    | "accept-bad-key"
+    | "require-label-on-delete"
+    | "wrong-delta-order"
+    | "emit-transient"
+    | "silently-reset-history"
+    | "merge-update";
+  const stream = "operator_items";
+  const instance = "operator-instance";
+  const ownerToken = "owner-operator-fixture";
+
+  async function writeCase(caseId: string, semantics: FixtureSemantics, defect: Defect) {
+    const stored = new Map<string, FixtureRecordWrite>();
+    if (defect === "occupied") {
+      stored.set("prior", { key: "prior", stream, emitted_at: "2026-01-01T00:00:00Z", data: { id: "prior" } });
+    }
+    const removed = new Set<string>();
+    const checkpoints = new Map<string, Map<string, FixtureRecordWrite>>();
+    let serial = 0;
+    let versions = 0;
+    let events = 0;
+    const fixture: RecordOperatorFixture = {
+      stream,
+      instanceId: instance,
+      ownerToken,
+      history: () => Promise.resolve({ versions, events }),
+      removeHistory: (checkpoint) => Promise.resolve(checkpoints.delete(checkpoint)),
+      write: (record) => {
+        const { key, data, op } = record;
+        if (typeof key !== "string" || !key || key !== data.id) {
+          return Promise.resolve(defect === "accept-bad-key" ? "accepted" : "rejected");
+        }
+        const previous = stored.get(key);
+        if (op === "delete") {
+          if (defect === "require-label-on-delete") {
+            return Promise.resolve("rejected");
+          }
+          stored.delete(key);
+          removed.add(key);
+          events += 1;
+          return Promise.resolve("accepted");
+        }
+        if (previous && semantics === "append_only") {
+          if (previous.data.label !== data.label && defect !== "ignore-conflict") {
+            return Promise.resolve("conflict");
+          }
+          if (defect === "restamp-retry") {
+            stored.set(key, { ...previous, emitted_at: record.emitted_at });
+          }
+          if (defect === "extra-history") {
+            versions += 1;
+            events += 1;
+          }
+          return Promise.resolve("duplicate");
+        }
+        const saved =
+          defect === "merge-update" && previous ? { ...record, data: { ...previous.data, ...data } } : record;
+        stored.set(key, saved);
+        versions += 1;
+        events += 1;
+        return Promise.resolve("accepted");
+      },
+    };
+    const row = (record: FixtureRecordWrite) => ({
+      object: "record",
+      id: record.key,
+      stream,
+      instance_id: instance,
+      data: record.data,
+      emitted_at: record.emitted_at,
+    });
+    const tombstone = (id: string) => ({
+      object: "record",
+      id,
+      stream,
+      instance_id: instance,
+      deleted: true,
+      removal: "deleted",
+    });
+    const outcome = await runWireFixture(
+      caseId,
+      (url, bearer, reply) => {
+        assert.equal(bearer, `Bearer ${ownerToken}`);
+        if (!url.pathname.endsWith("/records")) {
+          const id = decodeURIComponent(url.pathname.split("/").at(-1) ?? "");
+          const record = stored.get(id);
+          return record ? row(record) : undefined;
+        }
+        const from = url.searchParams.get("changes_since") ?? "";
+        const earlier = from === "beginning" ? new Map<string, FixtureRecordWrite>() : checkpoints.get(from);
+        if (!earlier && defect !== "silently-reset-history") {
+          reply(410, { error: { code: "cursor_expired" } });
+          return;
+        }
+        const data = [
+          ...[...stored].filter(([id, record]) => earlier?.get(id) !== record).map(([, record]) => row(record)),
+          ...[...removed].filter((id) => earlier?.has(id) || defect === "emit-transient").map(tombstone),
+        ].sort((left, right) => String(right.id).localeCompare(String(left.id)));
+        if (defect === "wrong-delta-order") {
+          data.reverse();
+        }
+        serial += 1;
+        const next = `operator-horizon-${serial}`;
+        checkpoints.set(next, new Map(stored));
+        return { object: "list", has_more: false, data, next_changes_since: next };
+      },
+      { recordOperatorFixture: (requested) => Promise.resolve(requested === semantics ? fixture : null) }
+    );
+    if (defect === "occupied") {
+      assert.equal(events, 0);
+    }
+    return outcome;
+  }
+
+  it("discriminates ordinary producer mutations and sync horizon failures", async () => {
+    const retry = "4.2-1/append-only-retry-preserves-record-and-history";
+    const conflict = "4.2-2/conflicting-append-only-write-reports-producer-conflict";
+    const invalidKey = "4.6-6/invalid-producer-key-cannot-enter-storage";
+    const replacement = "RS-30/mutable-update-omits-removed-optional-field-and-keeps-key";
+    const appendDelta = "RS-20/append_only-delta-compares-horizons-in-key-order";
+    const mutableDelta = "RS-20/mutable_state-delta-compares-horizons-in-key-order";
+    const history = "4.4-7/unavailable-history-refuses-the-original-checkpoint";
+    for (const [caseId, semantics, defect] of [
+      [retry, "append_only", "clean"],
+      [retry, "append_only", "restamp-retry"],
+      [retry, "append_only", "extra-history"],
+      [conflict, "append_only", "clean"],
+      [conflict, "append_only", "ignore-conflict"],
+      [invalidKey, "mutable_state", "clean"],
+      [invalidKey, "mutable_state", "accept-bad-key"],
+      [replacement, "mutable_state", "clean"],
+      [replacement, "mutable_state", "merge-update"],
+      [appendDelta, "append_only", "clean"],
+      [appendDelta, "append_only", "emit-transient"],
+      [mutableDelta, "mutable_state", "clean"],
+      [mutableDelta, "mutable_state", "wrong-delta-order"],
+      [mutableDelta, "mutable_state", "require-label-on-delete"],
+      [history, "mutable_state", "clean"],
+      [history, "mutable_state", "silently-reset-history"],
+    ] as const) {
+      // biome-ignore lint/performance/noAwaitInLoops: each variant owns its producer state and loopback reads.
+      const result = await writeCase(caseId, semantics, defect);
+      assert.equal(result.outcome, defect === "clean" ? "pass" : "fail", `${defect}: ${result.detail ?? ""}`);
+    }
+    const occupied = await writeCase(replacement, "mutable_state", "occupied");
+    assert.equal(occupied.outcome, "not-verified", occupied.detail ?? "");
+  });
+
+  for (const [variant, expected] of [
+    ["clean", "pass"],
+    ["paired-handles", "pass"],
+    ["time-field-ungranted", "not-verified"],
+    ["stale-opening-sync", "not-verified"],
+    ["missing-opening-detail-time", "not-verified"],
+    ["unbound-client-handle", "not-verified"],
+    ["deletions-only", "fail"],
+    ["always-outside-tombstone", "fail"],
+    ["wrong-instance", "fail"],
+    ["duplicate-tombstone", "fail"],
+    ["owner-removal-reason", "fail"],
+    ["uncommitted-edit", "not-verified"],
+    ["owner-tombstone", "not-verified"],
+    ["client-still-served", "fail"],
+    ["stale-client-detail", "not-verified"],
+    ["incomplete-delta", "not-verified"],
+    ["premature-checkpoint", "fail"],
+    ["expired-checkpoint", "not-verified"],
+    ["malformed-expiry", "fail"],
+    ["rejected-checkpoint", "fail"],
+    ["bare-checkpoint-refusal", "not-verified"],
+    ["no-grant-capture", "not-verified"],
+    ["missing-grant-id", "not-verified"],
+    ["wrong-grant-id", "not-verified"],
+  ] as const) {
+    it(`checks a witnessed mutable window exit (${variant})`, async () => {
+      const caseId = "RS-7/consent-time-update-outside-window-emits-tombstone";
+      const clientToken = "client-window-fixture";
+      const clientInstanceId = variant === "paired-handles" ? "client-instance" : instance;
+      const from = "2026-01-01T00:00:00Z";
+      const envelope = (id: string, handle = clientInstanceId) => ({
+        object: "record",
+        id,
+        stream,
+        instance_id: handle,
+      });
+      const tombstone = (id: string) => ({ ...envelope(id), deleted: true });
+      const clientRow = (record: FixtureRecordWrite) => {
+        const { metadata: _metadata, ...data } = record.data;
+        return { ...envelope(String(record.key)), data };
+      };
+      const stored = new Map<string, FixtureRecordWrite>();
+      const detailStatuses: number[] = [];
+      let resumed = false;
+      const fixture: RecordOperatorFixture = {
+        stream,
+        instanceId: instance,
+        ownerToken,
+        issueTimeBoundGrant: (request) => {
+          assert.equal(request.accessMode, "continuous");
+          assert.deepEqual(request.timeConstraint, { field: "event_at", from });
+          return Promise.resolve({
+            accessToken: clientToken,
+            clientInstanceId: variant === "unbound-client-handle" ? "unbound-instance" : clientInstanceId,
+            grantId: "window-grant",
+            streams: request.streams,
+            ...(variant !== "no-grant-capture" && {
+              rawGrant: {
+                ...(variant !== "missing-grant-id" && {
+                  grant_id: variant === "wrong-grant-id" ? "different-grant" : "window-grant",
+                }),
+                streams: [
+                  {
+                    name: stream,
+                    instance_ids: [clientInstanceId],
+                    fields: variant === "time-field-ungranted" ? ["id", "label"] : ["id", "label", "event_at"],
+                    time_constraint: { field: "event_at", type: "date-time", since: from },
+                  },
+                ],
+              },
+            }),
+          });
+        },
+        write: (record) => {
+          assert.equal(record.stream, stream);
+          assert.equal(record.op, undefined);
+          assert.equal(record.key, record.data.id);
+          const id = String(record.key);
+          if (variant !== "uncommitted-edit" || !stored.has(id)) {
+            stored.set(id, record);
+          }
+          return Promise.resolve("accepted");
+        },
+      };
+      const result = await runWireFixture(
+        caseId,
+        (url, bearer, reply) => {
+          const id = decodeURIComponent(url.pathname.split("/").at(-1) ?? "");
+          const record = stored.get(id);
+          if (bearer === `Bearer ${ownerToken}`) {
+            assert.equal(url.searchParams.get("instance_id"), instance);
+            return (
+              record && {
+                ...envelope(id, instance),
+                emitted_at: record.emitted_at,
+                data: record.data,
+                ...(variant === "owner-tombstone" &&
+                  record.data.event_at === "2025-12-30T00:00:00Z" && {
+                    deleted: true,
+                    removal: "deleted",
+                    deleted_at: record.emitted_at,
+                  }),
+              }
+            );
+          }
+          if (bearer !== `Bearer ${clientToken}`) {
+            return;
+          }
+          if (url.pathname.endsWith("/records/leaving")) {
+            assert.equal(url.searchParams.get("instance_id"), clientInstanceId);
+            assert.ok(record);
+            if (String(record.data.event_at) >= from) {
+              detailStatuses.push(200);
+              return variant === "missing-opening-detail-time" ? { ...envelope(id), data: { id } } : clientRow(record);
+            }
+            if (variant === "client-still-served" || variant === "stale-client-detail") {
+              const event_at = variant === "client-still-served" ? "2025-12-29T19:00:00-05:00" : "2026-01-02T00:00:00Z";
+              return clientRow({ ...record, data: { ...record.data, event_at } });
+            }
+            detailStatuses.push(404);
+            return reply(404, { error: { code: "not_found", type: "not_found_error" } });
+          }
+          assert.ok(url.pathname.endsWith(`/streams/${stream}/records`));
+          const checkpoint = url.searchParams.get("changes_since");
+          const visible = [...stored].filter(([, row]) => String(row.data.event_at) >= from);
+          if (checkpoint === "beginning") {
+            return {
+              has_more: false,
+              data: visible.map(([, row]) =>
+                clientRow(variant === "stale-opening-sync" ? { ...row, data: { ...row.data, event_at: from } } : row)
+              ),
+              next_changes_since: "opening",
+            };
+          }
+          assert.equal(checkpoint, "opening");
+          assert.deepEqual(visible, []);
+          assert.equal(stored.size, 2);
+          resumed = true;
+          if (variant === "expired-checkpoint" || variant === "malformed-expiry") {
+            const code = variant === "expired-checkpoint" ? "cursor_expired" : "not_found";
+            return reply(410, { error: { code, type: "gone_error" } });
+          }
+          if (variant === "bare-checkpoint-refusal") {
+            return reply(400, {});
+          }
+          if (variant === "rejected-checkpoint") {
+            return reply(400, { error: { code: "invalid_cursor", type: "invalid_request_error" } });
+          }
+          if (variant === "incomplete-delta" || variant === "premature-checkpoint") {
+            return {
+              has_more: true,
+              next_cursor: "more",
+              data: [],
+              ...(variant === "premature-checkpoint" && { next_changes_since: "unearned" }),
+            };
+          }
+          const left = tombstone("leaving");
+          const data: Partial<Record<string, unknown[]>> = {
+            "deletions-only": [],
+            "always-outside-tombstone": [left, tombstone("outside")],
+            "wrong-instance": [{ ...left, instance_id: "other-instance" }],
+            "duplicate-tombstone": [left, left],
+            "owner-removal-reason": [{ ...left, removal: "left_query" }],
+          };
+          return { has_more: false, data: data[variant] ?? [left], next_changes_since: "later" };
+        },
+        { recordOperatorFixture: (semantics) => Promise.resolve(semantics === "mutable_state" ? fixture : null) }
+      );
+      assert.equal(result.outcome, expected, result.detail ?? "");
+      if (["no-grant-capture", "missing-grant-id", "wrong-grant-id", "unbound-client-handle"].includes(variant)) {
+        assert.equal(stored.size, 0);
+      }
+      if (variant === "clean" || variant === "paired-handles") {
+        assert.deepEqual(detailStatuses, [200, 404]);
+      }
+      if (["owner-tombstone", "client-still-served", "stale-client-detail", "uncommitted-edit"].includes(variant)) {
+        assert.equal(resumed, false);
+      }
+      const expectedStatus: Partial<Record<string, number>> = {
+        "rejected-checkpoint": 400,
+        "bare-checkpoint-refusal": 400,
+        "expired-checkpoint": 410,
+        "malformed-expiry": 410,
+        "incomplete-delta": 200,
+        "premature-checkpoint": 200,
+      };
+      if (expectedStatus[variant]) {
+        assert.equal(resumed, true);
+        const resumedEvidence = result.evidence?.at(-1);
+        assert.ok(resumedEvidence);
+        const opening = result.evidence?.find(
+          ({ request }) => new URL(request.url).searchParams.get("changes_since") === "beginning"
+        );
+        assert.ok(opening);
+        const sameContext = (url: string) => {
+          const parsed = new URL(url);
+          parsed.searchParams.delete("changes_since");
+          return parsed.href;
+        };
+        assert.equal(sameContext(opening.request.url), sameContext(resumedEvidence.request.url));
+        assert.equal(new URL(resumedEvidence.request.url).searchParams.get("changes_since"), "opening");
+        assert.equal(resumedEvidence.response.status, expectedStatus[variant]);
+      }
+    });
+  }
+
+  it("distinguishes the owner warning and the optional and required outcomes", async () => {
+    const disclosureCase = "4.3-5/owner-review-explains-envelope-identity-outside-fields";
+    const choiceCase = "4.3-6/declined-envelope-omits-optional-stream-or-blocks-required-stream";
+    for (const [caseId, fault] of [
+      [disclosureCase, "none"],
+      [disclosureCase, "no-warning"],
+      [choiceCase, "none"],
+      [choiceCase, "issue-optional"],
+      [choiceCase, "issue-required"],
+    ] as const) {
+      const fixture: EnvelopeConsentFixture = {
+        controlStream: "control",
+        restrictedStream: "restricted",
+        openReview: (necessity) =>
+          Promise.resolve({
+            disclosure: { identifiesRecord: true, explainsIdentifierRemainsWhenFieldWithheld: fault !== "no-warning" },
+            decide: (accepted) => {
+              if (accepted || fault === `issue-${necessity}`) {
+                return Promise.resolve({ outcome: "issued", grantedStreams: ["control", "restricted"] });
+              }
+              return necessity === "optional"
+                ? Promise.resolve({ outcome: "issued", grantedStreams: ["control"] })
+                : Promise.resolve({ outcome: "denied", issuedToken: false });
+            },
+          }),
+      };
+      // biome-ignore lint/performance/noAwaitInLoops: fresh owner consent transactions per variant.
+      const result = await runWireFixture(caseId, () => undefined, {
+        envelopeConsentFixture: () => Promise.resolve(fixture),
+      });
+      assert.equal(result.outcome, fault === "none" ? "pass" : "fail", result.detail ?? "");
+    }
+  });
+
+  it("refuses the projection instead of stripping or disclosing the unit necessary to understand an amount", async () => {
+    const one = { accessToken: "client-whole-amount", instanceId: instance };
+    const two = { accessToken: "client-restricted-amount", instanceId: instance };
+    const fixture = { stream, recordId: "row", whole: one, restricted: two };
+    const row = (data: Record<string, unknown>) => ({
+      object: "list",
+      has_more: false,
+      data: [{ object: "record", id: "row", instance_id: instance, data }],
+    });
+    for (const fault of ["none", "stripped", "widened"] as const) {
+      // biome-ignore lint/performance/noAwaitInLoops: each synthetic outcome has its own loopback fixture.
+      const result = await runWireFixture(
+        "RS-26/refuses-projection-whose-meaning-needs-withheld-unit",
+        (url, bearer, reply) => {
+          if (bearer === "Bearer client-whole-amount") {
+            return row({ id: "row", amount: 12, unit: "synthetic-unit" });
+          }
+          if (url.searchParams.get("fields") === "id") {
+            return row({ id: "row" });
+          }
+          if (fault === "stripped") {
+            return row({ id: "row", amount: 12 });
+          }
+          if (fault === "widened") {
+            return row({ id: "row", amount: 12, unit: "synthetic-unit" });
+          }
+          return reply(403, { error: { code: "disclosure_unavailable" } });
+        },
+        { projectionMeaningFixture: () => Promise.resolve(fixture) }
+      );
+      assert.equal(result.outcome, fault === "none" ? "pass" : "fail", result.detail ?? "");
+    }
+  });
+
+  it("checks owner reference access with independent target-read controls", async () => {
+    const owner = {
+      allowed: { accessToken: "owner-target-allowed", referringInstanceId: instance },
+      restricted: { accessToken: "owner-target-restricted", referringInstanceId: instance },
+      targetInstanceId: instance,
+    };
+    const target = {
+      sourceId: "https://fixture.invalid/source",
+      stream: "target_items",
+      recordId: "target",
+      instanceId: instance,
+    };
+    const fixture: ResourceReferenceFixture = {
+      target,
+      referring: { stream, id: "referring", field: "ref" },
+      allowed: {
+        grant: { accessToken: "unused-client-token", grantId: "unused", streams: [] },
+        referringInstanceId: instance,
+      },
+      restricted: [],
+      ownerLookup: owner,
+    };
+    const base = { source_id: target.sourceId, stream: target.stream };
+    const resolved = { ...base, record_id: target.recordId, instance_id: instance };
+    for (const fault of ["none", "over-redacted", "over-resolved"] as const) {
+      // biome-ignore lint/performance/noAwaitInLoops: each owner scope series has an independent read fixture.
+      const result = await runWireFixture(
+        "RS-23/owner-scope-controls-target-resolution-without-client-grant",
+        (url, bearer) => {
+          const allowed = bearer === "Bearer owner-target-allowed";
+          if (url.pathname.endsWith("/target")) {
+            return allowed ? { id: "target", instance_id: instance } : undefined;
+          }
+          const ref =
+            (allowed && fault !== "over-redacted") || fault === "over-resolved"
+              ? resolved
+              : { ...base, redacted: true };
+          return { object: "record", id: "referring", instance_id: instance, stream, data: { ref } };
+        },
+        { resourceReferenceFixture: () => Promise.resolve(fixture) }
+      );
+      assert.equal(result.outcome, fault === "none" ? "pass" : "fail", result.detail ?? "");
+    }
+  });
+
+  it("detects a withheld attester identifier and hidden-dependent evidence type or item count", async () => {
+    for (const fault of ["none", "attester", "type", "proof", "item-count"] as const) {
+      let hiddenChanged = false;
+      let label = "visible";
+      const marker = "synthetic-withheld-subject-canary";
+      const fixture: EvidenceDisclosureFixture = {
+        accessToken: "client-evidence-fixture",
+        stream,
+        instanceId: instance,
+        recordId: "row",
+        withheldMarkers: [marker],
+        change: (dimension) => {
+          if (dimension === "hidden") {
+            hiddenChanged = true;
+          } else {
+            label = "updated visible";
+          }
+          return Promise.resolve(true);
+        },
+      };
+      // biome-ignore lint/performance/noAwaitInLoops: each series has independent clocks and synthetic claims.
+      const result = await runWireFixture(
+        "RS-28/evidence-disclosure-is-stable-across-hidden-only-change",
+        () => {
+          const claim = {
+            type:
+              hiddenChanged && fault === "type"
+                ? "https://fixture.invalid/other-type"
+                : "https://fixture.invalid/synthetic-type",
+            attester: { role: "resource_server", id: fault === "attester" ? marker : "fixture" },
+            covers: ["/label"],
+            proof: { opaque: hiddenChanged && fault === "proof" ? "hidden-data-dependent" : label },
+          };
+          const evidence = hiddenChanged && fault === "item-count" ? [] : [claim];
+          return { object: "record", stream, id: "row", instance_id: instance, data: { label }, evidence };
+        },
+        { evidenceDisclosureFixture: () => Promise.resolve(fixture) }
+      );
+      assert.equal(result.outcome, fault === "none" ? "pass" : "fail", result.detail ?? "");
+    }
+  });
+});
+
+describe("8.13-6: a detail read naming an instance the grant does not list is refused", () => {
+  const caseId = "RS-23/client-detail-refuses-instance-outside-grant";
+
+  it("passes against the reference target", async () => {
+    const result = await runAgainst(caseId, []);
+    assert.equal(result.outcome, "pass", result.detail ?? "");
+  });
+
+  it("fails when the target serves the record under any instance the caller names", async () => {
+    const result = await runAgainst(caseId, ["serve-record-for-any-selected-instance"]);
+    assert.equal(result.outcome, "fail", result.detail ?? "");
+    assert.ok(result.detail?.includes("instead of 404 not_found"), result.detail ?? "");
+  });
+
+  for (const fault of ["wrong identity", "wrong seeded value"] as const) {
+    it(`skips when the covered selector returns 200 with the ${fault}`, async (t) => {
+      const adapter = new ReferenceTargetAdapter();
+      const id = "seeded-key";
+      const instanceId = "seeded-instance";
+      const stream = "notes";
+      const expectedData = { id, label: "Independently seeded note" };
+      const grant = {
+        accessToken: "fixture-token",
+        grantId: "fixture-grant",
+        rawGrant: {
+          grant_id: "fixture-grant",
+          streams: [{ name: stream, instance_ids: [instanceId], fields: ["id", "label"] }],
+        },
+      };
+      t.mock.method(adapter, "singleInstanceClientReadFixture", () =>
+        Promise.resolve({ id, instanceId, stream, expectedData, grant })
+      );
+      const fetchSpy = t.mock.method(globalThis, "fetch", (input: Parameters<typeof fetch>[0]) => {
+        const covered = new URL(String(input)).searchParams.get("instance_id") === instanceId;
+        const headers = { "PDPP-Version": "0.1" };
+        if (!covered) {
+          return Promise.resolve(Response.json({ error: { code: "not_found" } }, { status: 404, headers }));
+        }
+        return Promise.resolve(
+          Response.json(
+            {
+              object: "record",
+              id: fault === "wrong identity" ? "other-key" : id,
+              instance_id: instanceId,
+              stream,
+              data: fault === "wrong seeded value" ? { ...expectedData, label: "Other note" } : expectedData,
+            },
+            { headers }
+          )
+        );
+      });
+      const result = await runCase(caseById(caseId), makeContext(adapter, []));
+      assert.equal(result.outcome, "not-verified", result.detail ?? "");
+      assert.equal(fetchSpy.mock.callCount(), 1);
+    });
+  }
+});
+
+describe("8.10-12: a client record list's freshness entries carry no staleness verdict", () => {
+  const caseId = "RS-25/record-list-freshness-entries-carry-no-staleness-verdict";
+
+  // The reference target attaches no freshness, so the verdict branch is judged
+  // on a stubbed record list that carries the entries under test.
+  async function runWithListFreshness(
+    t: { mock: { method: typeof mock.method } },
+    freshness: (instanceId: string) => unknown[]
+  ) {
+    const adapter = new ReferenceTargetAdapter();
+    const { streams } = await adapter.setup();
+    try {
+      const fixture = await adapter.singleInstanceClientReadFixture();
+      assert.ok(fixture);
+      t.mock.method(adapter, "singleInstanceClientReadFixture", () => Promise.resolve(fixture));
+      t.mock.method(globalThis, "fetch", () =>
+        Promise.resolve(
+          Response.json(
+            { object: "list", data: [], has_more: false, freshness: freshness(fixture.instanceId) },
+            { status: 200, headers: { "PDPP-Version": "0.1" } }
+          )
+        )
+      );
+      return await runCase(caseById(caseId), makeContext(adapter, streams));
+    } finally {
+      await adapter.teardown();
+    }
+  }
+
+  it("passes when every entry carries only Core's members", async (t) => {
+    const result = await runWithListFreshness(t, (instanceId) => [
+      { instance_id: instanceId, last_success_at: "2026-04-06T15:00:00Z" },
+    ]);
+    assert.equal(result.outcome, "pass", result.detail ?? "");
+  });
+
+  it("fails when an entry carries a staleness verdict member", async (t) => {
+    const result = await runWithListFreshness(t, (instanceId) => [
+      { instance_id: instanceId, last_success_at: "2026-04-06T15:00:00Z", stale: true },
+    ]);
+    assert.equal(result.outcome, "fail", result.detail ?? "");
+    assert.ok(result.detail?.includes("stale"), result.detail ?? "");
+  });
+
+  it("skips without observing a verdict when the list attaches no freshness", async (t) => {
+    const adapter = new ReferenceTargetAdapter();
+    const { streams } = await adapter.setup();
+    try {
+      t.mock.method(globalThis, "fetch", () =>
+        Promise.resolve(
+          Response.json(
+            { object: "list", data: [], has_more: false },
+            { status: 200, headers: { "PDPP-Version": "0.1" } }
+          )
+        )
+      );
+      const result = await runCase(caseById(caseId), makeContext(adapter, streams));
+      assert.equal(result.outcome, "not-verified", result.detail ?? "");
+    } finally {
+      await adapter.teardown();
+    }
+  });
 });

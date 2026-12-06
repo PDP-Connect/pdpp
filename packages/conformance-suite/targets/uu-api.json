@@ -1,0 +1,16 @@
+{
+  "_comment": [
+    "UU API (vana-com/uu-api) assessed in the PDPP client role against the suite's own controlled peer.",
+    "This is a run descriptor, not an HTTP target config. The CLI loads the adapter as a module:",
+    "`--target src/targets/uu-api-target.ts` (env UU_BASE_URL, UU_COMMIT, UU_ENC_KEY, PG*).",
+    "scripts/uu-api-target.sh boots the product and runs that CLI command in one sandbox.",
+    "Plan and per-control coverage: docs/targets/uu-api.md. Read targets/uu-api.report.notes.md with the report."
+  ],
+  "kind": "uu-api-client",
+  "targetId": "vana-uu-api",
+  "targetVersion": "c421ab74354f40440320d55b89600fffb7873679",
+  "product": "https://github.com/vana-com/uu-api",
+  "nodeVersion": "24.22.1",
+  "roles": ["client"],
+  "command": "UU_API_REF=<uu-api checkout at targetVersion, deps installed> scripts/uu-api-target.sh run --out <dir>"
+}

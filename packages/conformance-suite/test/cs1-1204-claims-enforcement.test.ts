@@ -1,0 +1,110 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+//
+// RS-2 compares the grant whose request carried client claims with the same grant
+// without them. An omitted field served to either grant is a failure even when
+// the comparison grant cannot be read, a differential that matches only because
+// both grants leak is no pass, and a field read that no decision answered is
+// Not verified rather than a match.
+
+import assert from "node:assert/strict";
+import { once } from "node:events";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
+import { it } from "node:test";
+import type { SeededStream, TargetAdapter } from "../src/harness/adapter.ts";
+import { makeContext, runCase } from "../src/harness/runner.ts";
+import { CLIENT_CLAIMS_ENFORCEMENT_CASES } from "../src/tests/client-claims-enforcement.ts";
+
+const STREAM = { name: "notes", fields: ["id", "title"], primaryKey: ["id"] } as unknown as SeededStream;
+const [conformanceCase] = CLIENT_CLAIMS_ENFORCEMENT_CASES;
+
+interface Reply {
+  readonly body: unknown;
+  readonly status: number;
+}
+type Behavior = (grant: "plain" | "claimed", fieldsRead: boolean) => Reply;
+
+const list = (data: Record<string, unknown>[]): Reply => ({
+  status: 200,
+  body: { object: "list", has_more: false, data: data.map((row) => ({ object: "record", id: row.id, data: row })) },
+});
+const NARROW = list([{ id: "1" }]);
+const LEAKING = list([{ id: "1", title: "secret" }]);
+const REFUSED: Reply = {
+  status: 403,
+  body: { error: { type: "permission_error", code: "field_not_granted", message: "title is not granted" } },
+};
+const DOWN: Reply = { status: 500, body: {} };
+
+async function outcome(t: { after: (fn: () => Promise<void>) => void }, behavior: Behavior) {
+  assert.ok(conformanceCase);
+  const server = createServer((request, response) => {
+    const url = new URL(request.url ?? "/", "http://x");
+    const grant = request.headers.authorization === "Bearer claimed" ? "claimed" : "plain";
+    const reply = behavior(grant, url.searchParams.has("fields"));
+    response.writeHead(reply.status, { "Content-Type": "application/json", "PDPP-Version": "0.1" });
+    response.end(JSON.stringify(reply.body));
+  });
+  server.listen(0, "127.0.0.1");
+  t.after(() => new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve()))));
+  await once(server, "listening");
+  const adapter = {
+    baseUrl: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
+    capabilities: {},
+    issueGrant: (request: { clientClaims?: unknown }) =>
+      Promise.resolve({ accessToken: request.clientClaims ? "claimed" : "plain", grantId: "g", streams: [] }),
+  } as unknown as TargetAdapter;
+  const result = await runCase(conformanceCase, makeContext(adapter, [STREAM]));
+  return { outcome: result.outcome, detail: result.detail ?? "" };
+}
+
+it("an omitted field served to the claims grant fails although the claim-free list was a 500", async (t) => {
+  const result = await outcome(t, (grant, fieldsRead) => {
+    if (grant === "plain") {
+      return DOWN;
+    }
+    return fieldsRead ? REFUSED : LEAKING;
+  });
+  assert.equal(result.outcome, "fail", result.detail);
+});
+
+it("an omitted field served to the claims grant fails although the claim-free list was empty", async (t) => {
+  const result = await outcome(t, (grant, fieldsRead) => {
+    if (grant === "plain") {
+      return list([]);
+    }
+    return fieldsRead ? REFUSED : LEAKING;
+  });
+  assert.equal(result.outcome, "fail", result.detail);
+});
+
+it("two grants that both serve the omitted field do not pass because they match", async (t) => {
+  const result = await outcome(t, () => LEAKING);
+  assert.equal(result.outcome, "fail", result.detail);
+});
+
+it("two grants whose field read serves the omitted field fail although both lists are narrow", async (t) => {
+  const result = await outcome(t, (_grant, fieldsRead) => (fieldsRead ? LEAKING : NARROW));
+  assert.equal(result.outcome, "fail", result.detail);
+});
+
+it("a field read that no decision answered for both grants is Not verified, not a match", async (t) => {
+  const result = await outcome(t, (_grant, fieldsRead) => (fieldsRead ? DOWN : NARROW));
+  assert.equal(result.outcome, "not-verified", result.detail);
+});
+
+it("a redirect on the field read for both grants is Not verified, not a match", async (t) => {
+  const result = await outcome(t, (_grant, fieldsRead) => (fieldsRead ? { status: 302, body: {} } : NARROW));
+  assert.equal(result.outcome, "not-verified", result.detail);
+});
+
+it("narrow lists and a structured refusal of the omitted field for both grants pass", async (t) => {
+  const result = await outcome(t, (_grant, fieldsRead) => (fieldsRead ? REFUSED : NARROW));
+  assert.equal(result.outcome, "pass", result.detail);
+});
+
+it("narrow lists and a 200 field read that serves only granted fields pass", async (t) => {
+  const result = await outcome(t, () => NARROW);
+  assert.equal(result.outcome, "pass", result.detail);
+});

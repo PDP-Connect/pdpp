@@ -1,0 +1,1441 @@
+#!/usr/bin/env bash
+# Copyright The PDP-Connect Contributors
+# SPDX-License-Identifier: Apache-2.0
+#
+# Bring up the Vana Personal Server's composed PDPP AS + RS as a conformance
+# target, seed it, and tear it back down.
+#
+# Why this exists: the first runs against this target were a local untracked
+# boot file plus a page of `POST ...` comments in a README. That is a recipe,
+# not a procedure — nobody else could execute it, and the seeding step in
+# particular (which instance handle, how many records, into which streams)
+# silently decides whether five requirements are TESTED or merely SKIPPED.
+# Everything that affected the published result is in this file.
+#
+# THE TARGET IS A COMPOSITION, and it is the integration owner's composition,
+# not this suite's. That distinction is the whole point of how this is pinned.
+#
+# A PDPP deployment needs both halves, and for a while no single published ref
+# had them: `feat/pdpp-record-storage-rs` carries the Resource Server and its
+# query-surface fixes but DELETES the AS (no routes/pdpp-auth.ts, no
+# pdpp/bootstrap.ts), so the authorize -> review -> approve -> PKCE journey the
+# suite's adapter drives cannot run against it and a verdict there would be
+# skips rather than findings. The suite briefly hand-merged the two to get a
+# runnable target. That was a stopgap and is no longer what this does.
+#
+# The integration owner now publishes the composed tree, and PDPP_VANA_REF
+# points at it. A conformance suite must not decide what the implementation
+# under test consists of -- if it hand-assembles its own target it can report a
+# result for a tree nobody ships. When they publish a new commit, override the
+# ref rather than editing this file:
+#   PDPP_VANA_REF=<their new sha> scripts/vana-target.sh up
+#
+# Setting PDPP_VANA_RS_REF additionally merges a second ref into PDPP_VANA_REF,
+# for the narrow case of testing a fix before its owner has composed it. That is
+# a debugging affordance, not the supported path: a result obtained that way is
+# a result about a tree that exists only on the runner's disk, and the report
+# must say so.
+#
+# Threat model (every check below is measured against this, so a new edge case
+# is either inside it and fixed, or outside it and said so):
+#   - One local operator runs this script. The operator owns the state directory
+#     and the shell. It does not defend against a hostile local user.
+#   - It must never report on a build other than the one it names, never lose
+#     track of a server it started, never expose the dev token beyond the
+#     operator, and never write outside its state directory.
+#   - The server under test is untrusted DATA: nothing it returns is executed or
+#     written to target.env unescaped (every value goes through printf %q).
+#   - The suite finds this run through target.env: the target config reads its
+#     base URL from the PDPP_VANA_BASE_URL exported there, so PDPP_VANA_PORT may
+#     be anything. A hand-run suite that skips `eval "$(vana-target.sh env)"`
+#     has no base URL and fails loudly, rather than guessing a port.
+#
+# Lifecycle safety, two rules, both learned the hard way:
+#
+# 1. `stop` kills ONLY the PID recorded in the state directory. It never
+#    pattern-matches process names — a broad `pkill -f tsx` twice took out the
+#    caller's own shell during development of the sibling reference target.
+#
+# 2. This script NEVER writes to the checkout it is pointed at. PDPP_VANA_PS is
+#    read as a source of git objects and nothing else. The tree that is built
+#    and booted is a private detached worktree under the state directory,
+#    removed on `stop`. Before this rule existed, `compose` ran
+#    `git checkout -B pdpp-conformance-composed <ref>` inside PDPP_VANA_PS; on
+#    2026-09-18 that reset a live development branch three times and dropped a
+#    pushed commit. `compose` now verifies the caller's HEAD and branch are
+#    unchanged when it finishes, and test/vana-target-script.test.ts fails if
+#    the script regains the ability to move a branch in a directory it does not
+#    own.
+#
+# Usage:
+#   vana-target.sh up      # compose, install, build, boot, seed, wait for ready
+#   vana-target.sh env     # print the export line the suite needs (eval this)
+#   vana-target.sh seed    # re-seed records only
+#   vana-target.sh status  # is the owned process alive and answering?
+#   vana-target.sh stop    # terminate the owned PID and clean up temp state
+#
+# Environment:
+#   PDPP_VANA_PS         personal-server-ts checkout to run from (required)
+#   PDPP_VANA_REF        the composed ref to test   (default below)
+#   PDPP_VANA_RS_REF     optional extra ref to merge in (unsupported, see above)
+#   PDPP_VANA_PORT       port to listen on          (default 8420)
+#   PDPP_VANA_STATE_DIR  pid/db/log directory       (default $XDG_RUNTIME_DIR or ~/.cache, pdpp-vana-target-<port>)
+
+set -euo pipefail
+
+# The integration owner's composed tree in vana-com/personal-server-ts:
+# origin/main + feat/pdpp-as-grants + feat/pdpp-record-storage-rs + integration
+# work, carrying both PDPP halves and all three conformance fixes.
+# 69816450a3fbfc9effbf037ce16dae239bc018e9 (feat/pdpp-as-grants tip) adds
+# optional pdpp.clients[].grantLifetimeSeconds operator policy, which
+# expiring_widget below exercises for AS-8's expired-grant oracle. It carries
+# def4ff7's explicit_ai_training_consent enforcement (AS-14) as an ancestor.
+# 24802bbd0bff5d47524fa6b42697385f64dda529 (feat/pdpp-as-grants tip, descendant
+# of 6981645) fixes the query validator to reject an owner-token filter[...] on
+# an unsupported/malformed shape instead of silently serving unfiltered data --
+# the fix RS-10/owner-filter-unknown-field-rejected checks for.
+# face9fc rejects unsupported bracketed query shapes and owner expansion.
+# The target declares no expandable relations; owner expansion therefore
+# returns invalid_expand. RS-10 exercises these rejection paths over HTTP.
+# e3a7142e8c009b2b22371828860ab9047f6d88ee (descendant of face9fc) adds
+# `POST /pdpp/declarations`, an operator-authenticated acceptance surface for a
+# CANDIDATE declaration. Before it, the only way to offer one was to edit
+# `declarationPaths` and restart, which put a case's control and its negative in
+# two different server lifetimes -- measuring what survives a reboot rather than
+# what the AS refuses. The nine AS-16 declaration cases need that surface; see
+# submitDeclaration in src/targets/vana-ps-adapter.ts.
+# c807fb27e2395bbb5e57ffd703cbf729da019b49 (feat/pdpp-as-grants tip, descendant
+# of e3a7142) keys the declaration registry by `(source_id, version)` instead of
+# by source alone, so a second document with different parsed content under an
+# accepted key is refused `declaration_equivocation` with the retained bytes
+# unchanged. That is the behaviour
+# AS-16/declaration-equivocation-refused-and-prior-content-retained asserts, and
+# the only MUST case still failing at the previous default ref.
+# aea27f5117471247d3aa22327e26c8cded748d53 (feat/pdpp-as-grants tip, descendant
+# of c807fb2) adds `POST /v1/blobs/ingest`, an owner-authenticated write path for
+# blob bytes. The store could already hold them and GET /v1/blobs/:blob_id could
+# already serve them, but nothing could put them in over HTTP, so the deployment
+# implemented the whole Section 8 blob surface with no blob to fetch. RS-1's
+# three blob cases need a persisted blob and a record referencing it; see
+# blobFixture in src/targets/vana-ps-adapter.ts and seed_blobs below.
+# 5da38d04ccde2b468d17c1a0594a2eb2bc7b0c81 (feat/pdpp-as-grants tip, descendant
+# of aea27f5) also serves the AS
+# metadata document at the RFC 8414 Section 3 location
+# (/.well-known/oauth-authorization-server/pdpp/v1 -- well-known first, issuer
+# path appended). It had been published only at the path-first, OIDC-style URL,
+# which no RFC 8414 client looks at, so AS-3's three cases and AS-7's
+# registration-mode case could not locate it and reported skip.
+# 9b19e89c348bc152927034217d26c89c975f10c2 (feat/pdpp-as-grants tip, descendant
+# of 5da38d0) carries two batches this suite has been waiting on. d8687ad adds
+# the v0.2 read-side projection: records disclose the owner's approved shape
+# rather than re-adding the declaration's required_fields, which is the clause
+# RS-2/v0.2-schema-required-field-not-re-added exists for. 9b19e89 then closes
+# the independent review's three remaining authorization defects on that work
+# -- a wildcard time_range silently dropped on time-incapable streams, a
+# selection_preset that could not reach the owner's instance-choice step, and
+# malformed selection JSON answering 500 instead of 400.
+VANA_REF="${PDPP_VANA_REF:-9b19e89c348bc152927034217d26c89c975f10c2}"
+# Empty on the supported path. See the header before setting it.
+EXTRA_REF="${PDPP_VANA_RS_REF:-}"
+
+SUITE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+PORT="${PDPP_VANA_PORT:-8420}"
+# One stable per-user default, shared by every subcommand: `up` records the PID
+# here and a later `stop`, `env`, `seed` or `status` is a separate process that
+# must find the same record. A fresh mktemp per call made each of them look at
+# an empty directory, so `stop` exited 0 while the server kept running. The port
+# is part of the name, so concurrent runs on different ports keep separate
+# SQLite files. Ownership of the directory is still the `.pdpp-state-owner`
+# marker, written by `up` (see claim_state_dir), and `stop` still verifies the
+# recorded process identity before signalling anything.
+if [ -n "${PDPP_VANA_STATE_DIR:-}" ]; then
+  STATE_DIR="$PDPP_VANA_STATE_DIR"
+else
+  STATE_DIR="${XDG_RUNTIME_DIR:-${HOME:?HOME or XDG_RUNTIME_DIR must be set}/.cache}/pdpp-vana-target-$PORT"
+fi
+# Absolute from here on. The server is started from inside the tree under the
+# state directory, so a relative path would name one place to the launcher and
+# another to the server. -s keeps symlinks unresolved: a symlinked state dir is
+# refused below, not silently followed.
+STATE_DIR="$(realpath -m -s -- "$STATE_DIR")"
+if [ -n "${PDPP_VANA_PS:-}" ]; then
+  PDPP_VANA_PS="$(realpath -m -s -- "$PDPP_VANA_PS")"
+  export PDPP_VANA_PS
+fi
+# Claim a state directory this script is about to write into, so `stop` may
+# remove it. A directory is ours only if this script created it (it carries the
+# marker with its own device:inode) or it did not exist or was empty. Anything
+# else -- a symlink, or a directory that already holds files and no marker -- is
+# refused: `up` writes the pid, log, token and tree there, and would otherwise
+# overwrite same-named files the caller put in it.
+claim_state_dir() {
+  [ ! -L "$STATE_DIR" ] || die "state directory $STATE_DIR is a symlink; refusing to write through it."
+  if [ -e "$STATE_DIR" ] && [ ! -d "$STATE_DIR" ]; then
+    die "state directory $STATE_DIR is not a directory."
+  fi
+  if [ -d "$STATE_DIR" ] && [ -f "$STATE_DIR/.pdpp-state-owner" ]; then
+    owns_dir "$STATE_DIR" "$STATE_DIR/.pdpp-state-owner" ||
+      die "state directory $STATE_DIR has an owner marker that is not its own; refusing to use it."
+    return 0
+  fi
+  if [ -e "$STATE_DIR" ] && [ -n "$(ls -A -- "$STATE_DIR")" ]; then
+    die "state directory $STATE_DIR is not empty and this script does not own it. Choose an empty PDPP_VANA_STATE_DIR."
+  fi
+  (umask 077 && mkdir -p -- "$(dirname -- "$STATE_DIR")" "$STATE_DIR")
+  stat -c '%d:%i' -- "$STATE_DIR" | write_private "$STATE_DIR/.pdpp-state-owner" ||
+    die "could not record ownership of $STATE_DIR."
+}
+
+# One run at a time per state directory. `up` and `stop` each read the recorded
+# server, decide, then change the directory and the process: two of them
+# interleaved can orphan a server or write target.env naming one build while the
+# other seeds a different one. So both hold an exclusive flock on the directory
+# itself (fd 9) for their whole run; the second waits, then meets the first's
+# result and takes the ordinary reuse-or-refuse path. The lock dies with the
+# process, so a crash never leaves it held. PDPP_VANA_LOCK_WAIT_SECONDS bounds
+# the wait (default an hour, longer than a cold build). The detached server is
+# started with fd 9 closed (spawn_detached), or it would keep the lock forever.
+# $1 = nocreate: lock only a directory that already exists (stop never creates).
+lock_state_dir() {
+  local wait="${PDPP_VANA_LOCK_WAIT_SECONDS:-3600}" attempt
+  command -v flock >/dev/null 2>&1 || die "flock is required to serialize runs on $STATE_DIR."
+  [ ! -L "$STATE_DIR" ] || die "state directory $STATE_DIR is a symlink; refusing to write through it."
+  for attempt in 1 2 3 4 5; do
+    if [ ! -e "$STATE_DIR" ] && [ "${1:-}" != nocreate ]; then
+      (umask 077 && mkdir -p -- "$STATE_DIR") || die "could not create $STATE_DIR."
+    fi
+    exec 9<"$STATE_DIR" || { [ "${1:-}" = nocreate ] && return 1; die "cannot open $STATE_DIR to lock it."; }
+    if ! flock -n 9; then
+      log "another run holds the lock on $STATE_DIR; waiting up to ${wait}s"
+      flock -w "$wait" 9 || die "timed out after ${wait}s waiting for another run on $STATE_DIR (lock held)."
+    fi
+    # A run that held the lock may have removed and recreated the directory
+    # while we waited; the lock is only good if it is on the directory now there.
+    if [ "$(stat -L -c '%d:%i' -- /proc/self/fd/9)" = "$(stat -c '%d:%i' -- "$STATE_DIR" 2>/dev/null)" ]; then
+      return 0
+    fi
+    exec 9<&-
+    if [ ! -e "$STATE_DIR" ] && [ "${1:-}" = nocreate ]; then
+      return 1
+    fi
+  done
+  die "could not lock $STATE_DIR: it kept being replaced."
+}
+
+# Start a server that outlives this script: its own session, no tty, the lock
+# descriptor closed. Run it from the directory the server needs.
+spawn_detached() {
+  local log="$1"
+  shift
+  setsid nohup "$@" > "$log" 2>&1 < /dev/null 9>&- &
+}
+
+# Every file this script writes into the state directory. A symlink planted at
+# any of them would carry a write (the dev token, the log, a pid) outside it.
+STATE_FILES=(server.pid server.identity server.identity.tmp server.launch .pdpp-tree-owner
+  .pdpp-state-owner server.log target.env declarations)
+refuse_state_symlinks() {
+  local name
+  for name in "${STATE_FILES[@]}"; do
+    [ ! -L "$STATE_DIR/$name" ] || die "$STATE_DIR/$name is a symlink; refusing to write through it."
+  done
+}
+
+# Write stdin to $1 as a new owner-only file in the same directory, then rename
+# it into place: the destination is replaced, never followed, so a pre-existing
+# file keeps neither its mode nor its link. A symlink at the destination is refused.
+write_private() {
+  local dest="$1" tmp
+  if [ -L "$dest" ]; then
+    log "ERROR: $dest is a symlink; refusing to write through it."
+    return 1
+  fi
+  tmp="$(umask 077 && mktemp -- "$(dirname -- "$dest")/.write.XXXXXX")" || return 1
+  if cat > "$tmp" && mv -f -- "$tmp" "$dest"; then
+    return 0
+  fi
+  rm -f -- "$tmp"
+  return 1
+}
+
+PID_FILE="$STATE_DIR/server.pid"
+PID_IDENTITY="$STATE_DIR/server.identity"
+LAUNCH_FILE="$STATE_DIR/server.launch"
+TREE_IDENTITY="$STATE_DIR/.pdpp-tree-owner"
+LOG_FILE="$STATE_DIR/server.log"
+ENV_FILE="$STATE_DIR/target.env"
+BOOT_FILE_NAME="pdpp-conformance-boot.mts"
+
+# The tree this script builds and boots: a private detached worktree of
+# $PDPP_VANA_PS at $VANA_REF, created by `compose` and removed by `stop`.
+# Everything that writes — npm install, the native rebuild, the generated boot
+# file — writes HERE, never into the caller's checkout. See cmd_compose.
+RUN_DIR="$STATE_DIR/tree"
+# Full sha of the tree under test, set by cmd_compose and recorded in the report.
+RUN_HEAD=""
+
+SOURCE_ID="https://registry.pdpp.dev/connectors/spotify"
+CLIENT_ID="music_recommendations"
+REDIRECT_URI="https://app.example.com/callback"
+BASE_URL="http://127.0.0.1:$PORT"
+
+# A SECOND, dedicated client registered with an operator-configured
+# grantLifetimeSeconds, for AS-8's expired-grant oracle. Kept separate from
+# CLIENT_ID above so the ordinary client's grants never expire mid-run — only
+# grants issued to expiring_widget carry the short AS-imposed lifetime. This
+# value must match packages/conformance-suite/targets/vana-personal-server.json's
+# expiryFixture.grantLifetimeSeconds.
+EXPIRY_CLIENT_ID="expiring_widget"
+# A year: long enough that no case in a run sees a grant expire, while still
+# giving the AS a configured lifetime to state in the approval artifact (7.2-2).
+MAIN_GRANT_LIFETIME_SECONDS=31536000
+EXPIRY_GRANT_LIFETIME_SECONDS=3
+
+# Both streams are declared and seeded on purpose. The stream-membership
+# oracles (RS-2 enforcement, RS-6 error classification) work by holding one
+# stream OUT of the grant, so a single-stream deployment can only report `skip`
+# on them. TOP_ARTISTS_COUNT is >1 for the same reason: a stream too short to
+# produce a page cursor cannot exercise the cursor/changes_since token-space
+# separation case. These numbers are load-bearing on coverage, not decoration.
+GRANTED_STREAM="top_artists"
+UNGRANTED_STREAM="saved_tracks"
+TOP_ARTISTS_COUNT=5
+SAVED_TRACKS_COUNT=3
+
+# A THIRD stream, declared and seeded for two clauses the first two cannot reach
+# between them. Both of its distinguishing properties are absences or shapes the
+# spec assigns meaning to, so neither can be simulated:
+#
+#   - it declares NO consent_time_field. Core Section 5 makes that absence the
+#     normative signal that a stream does not support time-range filtering, so
+#     AS-2 (clauses 5.2-4, 6.8-2) and AS-11's v0.2 window case need a stream that
+#     genuinely omits it. Naming a bogus field instead would test a different
+#     rule -- a field the schema does not declare is a 5.2-3 validity error, not
+#     a time-range-incapable stream.
+#   - its primary_key names TWO columns, which is what RS-1's canonical-encoding
+#     clause acts on. A single-column key is encoded as a bare string, so the
+#     JSON-array form the clause governs never appears in a run without this.
+#
+# It carries no cursor_field for the same reason it carries no consent_time_field:
+# the point is a stream that declines the optional temporal machinery, and adding
+# a cursor would make it a partial case of the other two rather than its own
+# thing. The RS sync oracles keep reading top_artists.
+NO_TIME_STREAM="playlists"
+PLAYLISTS_COUNT=3
+
+# A FOURTH stream carrying a blob_ref field, plus the two blobs RS-1's byte-fetch
+# cases need.
+#
+# Section 8 names GET /v1/blobs/:blob_id as one of the six read endpoints, but
+# reaching it needs a persisted blob AND a record referencing it through a
+# granted `blob_ref` field -- the suite can seed neither for itself, so all three
+# RS-1 blob cases reported `skip`. Two blobs, not one: the negative case ("a
+# blob_id alone does not grant access") is unobservable against a single blob,
+# because a 404 on a made-up id proves nothing about a server that 404s
+# everything. The second blob is real, persisted, and deliberately referenced by
+# NO record in the granted stream.
+BLOB_STREAM="media"
+BLOB_MIME="image/jpeg"
+
+# The connector the AS-16 declaration cases submit candidate declarations for,
+# and a fixed operator credential for the route that accepts them.
+#
+# Both exist because of how this server decides what it will accept. Its
+# connector gate is derived from the scopes it actually holds
+# (deriveSupportedConnectors, packages/server/src/pdpp/deployment.ts), so a
+# declaration naming a source this deployment serves no data for is refused
+# `untrusted_source` -- correctly, since a grant over data that cannot exist
+# here is at best useless. The cases offer declarations for
+# https://registry.pdpp.dev/connectors/conformance, so without a scope row under
+# that connector every case's POSITIVE CONTROL is refused and all nine report
+# skip. Seeding the scope row is what makes the deployment able to answer the
+# question, and it is a deployment fact rather than a suite fiction: this server
+# really does hold that scope.
+#
+# The row is a scope only -- no records are ingested under it, and no stream of
+# it is declared. The seeded streams the RS oracles read are unchanged.
+DECLARATION_CONNECTOR="conformance"
+# Operator/control-plane credential (PS_ACCESS_TOKEN). The declaration route is
+# mounted only when one is configured and gated on it, because a client able to
+# submit its own declaration could declare itself authority over any source.
+# Fixed rather than minted so the suite can be handed it: it is a throwaway
+# local server's credential and authorizes nothing beyond this process.
+OPERATOR_TOKEN="pdpp-conformance-operator-0000000000000000"
+
+READY_TIMEOUT_SECONDS=180
+
+log() { printf '[vana-target] %s\n' "$*" >&2; }
+
+die() {
+  log "ERROR: $*"
+  exit 1
+}
+
+# $PORT is written into the generated boot file as a bare number and into the
+# default state directory name, so anything but a plain decimal port is refused
+# here, before any of it is generated.
+[[ "$PORT" =~ ^[1-9][0-9]{0,4}$ ]] && [ "$PORT" -le 65535 ] ||
+  die "PDPP_VANA_PORT must be a decimal port number from 1 to 65535, got: $PORT"
+
+# The server log holds the dev token. Create it owner-only before the server
+# writes it, so a group- or world-readable caller-supplied state directory does
+# not expose it.
+prepare_server_log() {
+  if [ -L "$LOG_FILE" ]; then
+    log "ERROR: $LOG_FILE is a symlink; refusing to write through it."
+    return 1
+  fi
+  (umask 077 && : > "$LOG_FILE") && chmod 600 -- "$LOG_FILE"
+}
+
+require_checkout() {
+  [ -n "${PDPP_VANA_PS:-}" ] ||
+    die "PDPP_VANA_PS must point at a personal-server-ts checkout."
+  [ -d "$PDPP_VANA_PS/packages/server" ] ||
+    die "$PDPP_VANA_PS has no packages/server directory."
+}
+
+# Check out the ref under test INTO A DIRECTORY THIS SCRIPT OWNS.
+#
+# This script used to run `git checkout -B pdpp-conformance-composed $VANA_REF`
+# directly inside $PDPP_VANA_PS. That is a destructive write to a directory the
+# caller owns: it moves whatever branch the caller had checked out onto a ref
+# this script chose. On 2026-09-18 it reset a live development branch three
+# times and dropped a pushed commit from the local branch. A conformance runner
+# has no business rewriting the history of the thing it is measuring.
+#
+# So: $PDPP_VANA_PS is now read ONLY as a source of git objects, never written.
+# The tree that gets built and booted is $RUN_DIR, a private worktree under the
+# state directory, removed on teardown. The caller's HEAD, branch, index and
+# working tree are untouched, and `compose` verifies that afterwards.
+cmd_compose() {
+  require_checkout
+  local -a git=(git -C "$PDPP_VANA_PS")
+
+  # Everything below reads from the caller's object database. Record the exact
+  # state we must not disturb, so the post-condition check has something real to
+  # compare against rather than trusting that we wrote nothing.
+  local before_head before_branch
+  before_head=$("${git[@]}" rev-parse HEAD) || die "cannot read HEAD in $PDPP_VANA_PS"
+  before_branch=$("${git[@]}" symbolic-ref --quiet HEAD || echo "DETACHED")
+
+  # Resolve each requested ref to a commit ONCE. Checkout, merge and the launch
+  # manifest all use these exact SHAs: a branch that moves while the build runs
+  # must not turn the manifest into a record of a commit that was never built.
+  RESOLVED_REF_SHA=$("${git[@]}" rev-parse --verify --quiet "$VANA_REF^{commit}") ||
+    die "ref $VANA_REF not found in $PDPP_VANA_PS. Fetch it first:
+  git -C $PDPP_VANA_PS fetch origin waspflow/pdpp-integrated-journey-0917"
+  RESOLVED_RS_SHA=""
+  if [ -n "$EXTRA_REF" ]; then
+    RESOLVED_RS_SHA=$("${git[@]}" rev-parse --verify --quiet "$EXTRA_REF^{commit}") ||
+      die "extra ref $EXTRA_REF not found in $PDPP_VANA_PS."
+  fi
+
+  # Uncommitted work in the caller's tree is no longer an obstacle — we do not
+  # touch that tree — but it IS a correctness warning: those edits are not in
+  # any commit, so they are not in the worktree we build from, and a caller
+  # expecting to test them would otherwise get a silently different result.
+  if [ -n "$("${git[@]}" status --porcelain --untracked-files=no)" ]; then
+    log "NOTE: $PDPP_VANA_PS has uncommitted changes. They are NOT under test:"
+    log "NOTE: this run builds $VANA_REF from a private worktree. Commit them"
+    log "NOTE: and point PDPP_VANA_REF at the commit to include them."
+  fi
+
+  # Clear any worktree left by an earlier run THROUGH GIT, not with rm -rf: a
+  # bare rm deletes the files and leaves the registration in the caller's
+  # .git/worktrees, and the next `worktree add` then fails on a path git still
+  # believes is in use. `compose` must be re-runnable against the same state dir.
+  [ ! -L "$TREE_IDENTITY" ] || die "$TREE_IDENTITY is a symlink; refusing to write through it."
+  remove_run_worktree || die "cannot replace an unowned or unremovable conformance worktree"
+  mkdir -p "$(dirname "$RUN_DIR")"
+
+  # --detach, never -B: a detached worktree creates no branch and moves none.
+  # The composed branch NAME is deliberately gone from the supported path; the
+  # ref under test is identified by its sha, which is what the report records.
+  log "checking out $VANA_REF into a private worktree"
+  "${git[@]}" worktree add --detach "$RUN_DIR" "$RESOLVED_REF_SHA" >/dev/null 2>&1 ||
+    die "could not create a worktree for $VANA_REF under $RUN_DIR"
+  stat -c '%d:%i' -- "$RUN_DIR" | write_private "$TREE_IDENTITY" ||
+    die "could not record ownership of the worktree $RUN_DIR."
+
+  local -a run_git=(git -C "$RUN_DIR")
+
+  if [ -n "$EXTRA_REF" ]; then
+    log "WARNING: merging $EXTRA_REF on top of $VANA_REF."
+    log "WARNING: the result is a tree that exists only on this machine."
+    log "WARNING: any report from this run must say so."
+    # Merged inside OUR worktree, onto a detached HEAD. The merge commit lands
+    # on no branch and disappears with the worktree.
+    "${run_git[@]}" -c user.email=conformance@pdpp.invalid -c user.name=conformance \
+      merge --no-edit "$RESOLVED_RS_SHA" >/dev/null 2>&1 ||
+      die "merging $EXTRA_REF into $VANA_REF conflicts. Resolve it by hand and
+re-run with PDPP_VANA_REF pointed at your merge commit, so the ref under test
+names exactly what was tested."
+  fi
+
+  RUN_HEAD=$("${run_git[@]}" rev-parse HEAD)
+  local head
+  head=$("${run_git[@]}" rev-parse --short HEAD)
+  log "  tree under test: $head (worktree $RUN_DIR)"
+
+  # Fail closed if the AS is absent. A ref carrying only the RS passes every
+  # check above and then produces a report full of skips that reads like a thin
+  # result rather than the wrong target.
+  [ -f "$RUN_DIR/packages/server/src/routes/pdpp-auth.ts" ] ||
+    die "$head has no packages/server/src/routes/pdpp-auth.ts, so it serves no
+authorization server and the consent journey cannot run. A resource-server-only
+ref (e.g. feat/pdpp-record-storage-rs) is not a conformance target on its own --
+use the integration owner's composed ref."
+
+  # The post-condition, checked rather than asserted in a comment: the caller's
+  # checkout is exactly where it was. If a future edit reintroduces a write to
+  # $PDPP_VANA_PS, this fails loudly here instead of silently eating a commit.
+  local after_head after_branch
+  after_head=$("${git[@]}" rev-parse HEAD)
+  after_branch=$("${git[@]}" symbolic-ref --quiet HEAD || echo "DETACHED")
+  if [ "$before_head" != "$after_head" ] || [ "$before_branch" != "$after_branch" ]; then
+    die "BUG: this script moved the caller's checkout $PDPP_VANA_PS
+  from $before_branch @ $before_head
+  to   $after_branch @ $after_head
+That is exactly what it must never do. Restore with:
+  git -C $PDPP_VANA_PS checkout $before_branch && git -C $PDPP_VANA_PS reset --hard $before_head"
+  fi
+}
+
+cmd_build() {
+  require_checkout
+  # `--allow-git=root` is required because a dependency is a pinned git
+  # reference. npm's default `allow-git=none` is a local POLICY setting, not a
+  # network restriction — the registry is reachable either way. Scoped to root
+  # so a transitive git dependency added later still has to be reviewed.
+  # `--ignore-scripts` first because workspace `prepare` scripts build one
+  # another before the links they need exist; native modules are built after.
+  log "installing dependencies"
+  (cd "$RUN_DIR" && npm install --allow-git=root --no-audit --no-fund --ignore-scripts) ||
+    die "dependency install failed; see the npm output above."
+
+  # npm 12's install-script policy blocks preinstall/install/postinstall for
+  # any dependency not covered by an `allowScripts` policy -- and blocks it as
+  # a WARNING, not an error: `npm rebuild` still exits 0 with the native build
+  # silently skipped. `--allow-scripts` can't fix this (project-scoped CLI use
+  # is a hard npm error); the escape hatch is `--dangerously-allow-all-scripts`,
+  # scoped here to only the three named packages this command rebuilds.
+  # Verified below rather than trusted, since the exit code cannot tell us.
+  log "building native modules"
+  (cd "$RUN_DIR" && npm rebuild better-sqlite3 secp256k1 esbuild --dangerously-allow-all-scripts) ||
+    die "native module build failed."
+
+  (cd "$RUN_DIR" && node -e "require('better-sqlite3')(':memory:')") ||
+    die "better-sqlite3 native binding did not build; npm rebuild exits 0 even
+when its install scripts are blocked, so this checks the binding loads."
+
+  log "building @opendatalabs/personal-server-ts-core"
+  (cd "$RUN_DIR/packages/core" && npm run build) ||
+    die "core build failed."
+}
+
+# The boot entrypoint is generated rather than committed to the server repo, so
+# this script owns every input that shapes the run.
+write_boot_file() {
+  # The resources family's source: five streams the resource cases read, declared from the
+  # suite's own cast (src/targets/vana-ps-resources.ts) so the declaration and the cases cannot
+  # drift. Its scope rows are derived from the same file inside the boot file.
+  [ ! -L "$STATE_DIR/declarations" ] || die "$STATE_DIR/declarations is a symlink; refusing to write through it."
+  mkdir -p "$STATE_DIR/declarations"
+  (cd "$SUITE_DIR" && node --import tsx -e '
+    import("./src/targets/vana-ps-resources.ts").then((m) =>
+      process.stdout.write(JSON.stringify(m.vanaResourcesDeclaration())));
+  ') | write_private "$STATE_DIR/declarations/conformance-notes.json" ||
+    die "could not write the resources declaration"
+
+  # The state directory is caller-supplied, so it enters the TypeScript source as
+  # a JSON string literal, never interpolated bare.
+  local STATE_JSON
+  STATE_JSON="$(node -p 'JSON.stringify(process.argv[1])' -- "$STATE_DIR")" ||
+    die "could not encode the state directory"
+
+  cat > "$RUN_DIR/$BOOT_FILE_NAME" <<BOOT
+// Generated by packages/conformance-suite/scripts/vana-target.sh. Do not edit.
+//
+// Boots the composed PDPP AS + RS over plain HTTP. Configuration mirrors
+// packages/server/src/pdpp-live-http-journey.test.ts, the integration lane's
+// own verified recipe: a declaration file, a pre-registered client whose
+// redirect_uri matches exactly, a data_files scope row per stream, and the
+// owner signature. Nothing about the server is modified.
+import { mkdir, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import type { AddressInfo } from "node:net";
+
+const STATE = $STATE_JSON;
+const PORT = $PORT;
+
+// A fixed dev-only signature for a throwaway local server. It authorizes
+// nothing beyond this process and its temp state directory.
+process.env.VANA_MASTER_KEY_SIGNATURE =
+  "0xedbb7743cce459345238442dcfb291f234a321d253485eaa58251aa0f28ea8f1410ab988bae2657b689cd24417b41e315efc22ba333024f4a6269c424ded8d361b";
+
+// The operator credential the declaration-submission route is gated on. Read
+// from the environment by bootstrap.ts, which mounts POST /pdpp/declarations
+// only when one is present -- a submission surface with no credential fails
+// open, so the server declines to offer it at all.
+process.env.PS_ACCESS_TOKEN = "$OPERATOR_TOKEN";
+
+const SOURCE_ID = "$SOURCE_ID";
+const CLIENT_ID = "$CLIENT_ID";
+const REDIRECT = "$REDIRECT_URI";
+const EXPIRY_CLIENT_ID = "$EXPIRY_CLIENT_ID";
+const EXPIRY_GRANT_LIFETIME_SECONDS = $EXPIRY_GRANT_LIFETIME_SECONDS;
+const MAIN_GRANT_LIFETIME_SECONDS = $MAIN_GRANT_LIFETIME_SECONDS;
+// One scope row per declared stream: declaration trust is derived from what the
+// server actually serves, so a declaration is refused without a matching row.
+// The third row is the AS-16 declaration cases' connector. This server derives
+// its connector gate from the scopes it holds, so without a row here every
+// candidate declaration those cases submit is refused as an untrusted source --
+// including their positive controls, which turns nine cases into skips. No
+// records are ingested under it and no stream of it is declared: the seeded
+// streams the RS oracles read are exactly the two above.
+//
+// The family declaration-admission cases offer a candidate for the source
+// \`urn:conformance:source:admission\`. This server serves only connectors it
+// holds a scope for, so a missing row refuses every candidate -- the positive
+// control included -- and the case would measure the operator's trust list
+// rather than the AS's validation. A urn's connector name is its whole path
+// ("conformance:source:admission"); the row below is the operator choosing to
+// serve it, the same standing the third connector above has.
+const SCOPES = [
+  "conformance:source:admission.declarations",
+  "spotify.$GRANTED_STREAM",
+  "spotify.$UNGRANTED_STREAM",
+  "spotify.$NO_TIME_STREAM",
+  "spotify.$BLOB_STREAM",
+  "$DECLARATION_CONNECTOR.declarations",
+];
+
+// The resources family's declaration, written beside the Spotify one: one scope row per stream.
+const resourcesDeclarationPath = join(STATE, "declarations", "conformance-notes.json");
+{
+  const { readFileSync } = await import("node:fs");
+  const resources = JSON.parse(readFileSync(resourcesDeclarationPath, "utf-8"));
+  const connector = resources.source.id.split("/").filter(Boolean).pop();
+  for (const stream of resources.streams) {
+    SCOPES.push(\`\${connector}.\${stream.name}\`);
+  }
+}
+
+const { ServerConfigSchema } = await import(
+  "@opendatalabs/personal-server-ts-core/schemas"
+);
+const { createServer } = await import("./packages/server/src/bootstrap.js");
+const { listenHttpServer } = await import("./packages/server/src/listen.js");
+const { initializeDatabase } = await import(
+  "./packages/server/src/storage/index-schema.js"
+);
+
+await mkdir(join(STATE, "declarations"), { recursive: true });
+await mkdir(join(STATE, "data"), { recursive: true });
+
+const declarationPath = join(STATE, "declarations", "spotify.json");
+await writeFile(
+  declarationPath,
+  JSON.stringify({
+    protocol_version: "0.1.0",
+    source: { kind: "connector", id: SOURCE_ID },
+    declaration_version: "2026-08-11",
+    publisher: { id: "https://vana.org" },
+    display: { name: "Spotify" },
+    streams: [
+      {
+        name: "$GRANTED_STREAM",
+        description: "Seeded Spotify top artists for conformance tests.",
+        display: { label: "Top artists" },
+        semantics: "mutable_state",
+        schema: {
+          \$schema: "https://json-schema.org/draft/2020-12/schema",
+          type: "object",
+          properties: {
+            id: { type: "string" },
+            name: { type: "string" },
+            genres: { type: "array", items: { type: "string" } },
+            source_updated_at: { type: "string", format: "date-time" },
+          },
+          required: ["id"],
+          additionalProperties: false,
+        },
+        primary_key: ["id"],
+        cursor_field: "source_updated_at",
+        consent_time_field: "source_updated_at",
+        selection: { fields: true, resources: false },
+      },
+      {
+        name: "$UNGRANTED_STREAM",
+        description: "Seeded Spotify saved tracks for conformance tests.",
+        display: { label: "Saved tracks" },
+        semantics: "mutable_state",
+        schema: {
+          \$schema: "https://json-schema.org/draft/2020-12/schema",
+          type: "object",
+          properties: {
+            id: { type: "string" },
+            title: { type: "string" },
+            artist: { type: "string" },
+            source_updated_at: { type: "string", format: "date-time" },
+          },
+          // \`title\` is schema-required and sits OUTSIDE the primary key.
+          //
+          // RS-2/v0.2-schema-required-field-not-re-added needs exactly that
+          // shape and nothing in this fixture had it: every stream's
+          // \`required\` array was its primary key, and no narrowing may
+          // withhold a key, so the case reported \`skip\` and a server that
+          // re-adds schema-required members to keep its own records
+          // validating was indistinguishable from a correct one. With
+          // \`title\` required, the case keeps (id, artist,
+          // source_updated_at) and withholds a member the schema demands.
+          //
+          // It is true of the seeded data rather than bolted onto it: every
+          // record ingest_stream writes under the "tracks" shape already
+          // carries a title, and a saved track without one is not a record
+          // this connector could produce.
+          //
+          // saved_tracks and NOT top_artists, though top_artists is where a
+          // required \`name\` would read more naturally. Declaring it there
+          // makes RS-2/field-projection-not-exceeded and
+          // RS-15/client-metadata-projection-closed report FALSE findings
+          // against a conformant server, and the reason is worth recording
+          // because the obvious fix is to move it back:
+          //
+          //   Both cases pick the first stream with two or more fields --
+          //   top_artists -- narrow a v0.1 grant to the primary key alone,
+          //   and judge the read against the fields the AS RESOLVED, since
+          //   Core Section 5 lets a conforming AS widen a narrow request with
+          //   the schema-required members. This AS does exactly that: asked
+          //   for \`fields: ["id"]\` it issues a grant whose token response
+          //   carries \`fields: ["id","name"]\`, and its RS then serves both.
+          //   Consistent and conformant. But the resolved set reaches the
+          //   cases through \`IssuedGrant.streams\`, which the Vana adapter
+          //   fills from the /approve body -- and this deployment's /approve
+          //   answers {redirect_uri, grant_id} with no grant in it, so the
+          //   adapter falls back to the REQUESTED fields. The cases then
+          //   compare a response carrying \`name\` against a frozen set of
+          //   \`["id"]\` and report overbroad access.
+          //
+          // Until the adapter reads the resolved projection from the token
+          // response's authorization_details (it already does for the v0.2
+          // read-path cases), a schema-required member outside the key on
+          // top_artists produces two fabricated failures. saved_tracks is
+          // read by no v0.1 projection oracle -- it exists to be held OUT of
+          // grants -- so the v0.2 case gets its narrowing and nothing else
+          // changes.
+          required: ["id", "title"],
+          additionalProperties: false,
+        },
+        primary_key: ["id"],
+        cursor_field: "source_updated_at",
+        consent_time_field: "source_updated_at",
+        selection: { fields: true, resources: false },
+      },
+      {
+        // Declares NO consent_time_field and NO cursor_field, and keys on two
+        // columns. See NO_TIME_STREAM above: both properties are what the
+        // clauses act on, and neither is expressible on the two streams above
+        // without changing what they are for.
+        name: "$NO_TIME_STREAM",
+        description: "Seeded Spotify playlists for conformance tests.",
+        display: { label: "Playlists" },
+        semantics: "mutable_state",
+        schema: {
+          \$schema: "https://json-schema.org/draft/2020-12/schema",
+          type: "object",
+          properties: {
+            owner_id: { type: "string" },
+            playlist_id: { type: "string" },
+            title: { type: "string" },
+          },
+          required: ["owner_id", "playlist_id"],
+          additionalProperties: false,
+        },
+        primary_key: ["owner_id", "playlist_id"],
+        selection: { fields: true, resources: false },
+      },
+      {
+        // Carries a blob_ref field so a grant over this stream can authorize a
+        // byte fetch. See BLOB_STREAM above.
+        name: "$BLOB_STREAM",
+        description: "Seeded media records referencing blobs, for conformance tests.",
+        display: { label: "Media" },
+        semantics: "mutable_state",
+        schema: {
+          \$schema: "https://json-schema.org/draft/2020-12/schema",
+          type: "object",
+          properties: {
+            id: { type: "string" },
+            caption: { type: "string" },
+            blob_ref: {
+              type: "object",
+              properties: {
+                blob_id: { type: "string" },
+                mime_type: { type: "string", const: "$BLOB_MIME" },
+              },
+              required: ["blob_id", "mime_type"],
+              additionalProperties: false,
+            },
+            source_updated_at: { type: "string", format: "date-time" },
+          },
+          required: ["id"],
+          additionalProperties: false,
+        },
+        primary_key: ["id"],
+        cursor_field: "source_updated_at",
+        consent_time_field: "source_updated_at",
+        selection: { fields: true, resources: false },
+      },
+    ],
+    extensions: {},
+  }),
+  "utf-8"
+);
+
+const db = initializeDatabase(join(STATE, "index.db"));
+const insertScope = db.prepare(
+  \`INSERT OR IGNORE INTO data_files (file_id, path, scope, collected_at, size_bytes)
+   VALUES (?, ?, ?, ?, ?)\`
+);
+SCOPES.forEach((scope, i) => {
+  insertScope.run(
+    \`file-\${i + 1}\`,
+    \`\${scope.split(".").join("/")}/2026-01-01T00:00:00Z.json\`,
+    scope,
+    "2026-01-01T00:00:00Z",
+    128
+  );
+});
+db.close();
+
+const config = ServerConfigSchema.parse({
+  tunnel: { enabled: false },
+  // The origin this server publishes in its own metadata document. Without it
+  // the schema default (http://localhost:8080) stands, and every endpoint URL
+  // in /pdpp/v1/.well-known/oauth-authorization-server points at a port
+  // nothing is listening on -- including introspection_endpoint, which is how
+  // the AS-3 and AS-9 cases are supposed to reach the resolved grant. That is a
+  // gap in how the target is configured, not a server defect: the server
+  // resolves its origin from config exactly as asked.
+  server: { origin: \`http://127.0.0.1:\${PORT}\` },
+  pdpp: {
+    enabled: true,
+    declarationPaths: [declarationPath, resourcesDeclarationPath],
+    // expiring_widget is registered alongside CLIENT_ID and given an
+    // operator-configured grantLifetimeSeconds. CLIENT_ID has none, so its
+    // grants are unaffected -- AS-8's expiry oracle exercises the SAME real
+    // config-boundary policy PS's own bootstrap tests cover, not a suite-side
+    // fabrication.
+    clients: [
+      // CLIENT_ID carries a LONG grantLifetimeSeconds, not none.
+      //
+      // Clause 7.2-2 requires the approval artifact to state grant expiry, and
+      // this server computes one only for a client whose config gives it a
+      // lifetime (grantExpiryFor, packages/server/src/pdpp/bootstrap.ts). With
+      // no lifetime the artifact honestly has no expiry to state, and the
+      // conformance run reported that absence as a server defect when it was a
+      // gap in how the target was configured.
+      //
+      // A year, so nothing else in a run is affected: every case expecting an
+      // ordinary grant to still work partway through still gets one. The SHORT
+      // lifetime that AS-8's expiry oracle needs stays on its own dedicated
+      // client below, for the reason recorded there.
+      { clientId: CLIENT_ID, redirectUris: [REDIRECT], grantLifetimeSeconds: MAIN_GRANT_LIFETIME_SECONDS },
+      {
+        clientId: EXPIRY_CLIENT_ID,
+        redirectUris: [REDIRECT],
+        grantLifetimeSeconds: EXPIRY_GRANT_LIFETIME_SECONDS,
+      },
+    ],
+  },
+});
+
+const ctx = await createServer(config, {
+  serverDir: STATE,
+  dataDir: join(STATE, "data"),
+});
+
+let bound: AddressInfo | undefined;
+await listenHttpServer({
+  fetch: ctx.app.fetch,
+  port: PORT,
+  hostname: "127.0.0.1",
+  onListening: (info: AddressInfo) => {
+    bound = info;
+  },
+});
+
+// The owner credential is minted fresh at every boot, so it is printed for the
+// launcher to capture rather than persisted anywhere in the repository.
+console.log(
+  JSON.stringify({
+    ready: true,
+    baseUrl: \`http://127.0.0.1:\${bound?.port ?? PORT}\`,
+    devToken: ctx.devToken,
+    clientId: CLIENT_ID,
+    redirectUri: REDIRECT,
+    sourceId: SOURCE_ID,
+  })
+);
+BOOT
+}
+
+# Poll for the readiness line the boot file prints, rather than sleeping a fixed
+# interval: boot time varies with cold caches and machine load, so a fixed sleep
+# is either wasteful or flaky and reports nothing useful when it fails.
+wait_until_ready() {
+  local deadline=$((SECONDS + READY_TIMEOUT_SECONDS))
+  while [ "$SECONDS" -lt "$deadline" ]; do
+    if recorded_process_alive && grep -q '"ready":true' "$LOG_FILE" 2>/dev/null &&
+      curl -fsS -o /dev/null --connect-timeout 2 --max-time 3 \
+        "$BASE_URL/.well-known/oauth-protected-resource" 2>/dev/null; then
+      log "ready after ~${SECONDS}s on :$PORT"
+      return 0
+    fi
+    if [ -f "$PID_FILE" ] && ! kill -0 "$(cat "$PID_FILE")" 2>/dev/null; then
+      log "server process exited during startup; last log lines:"
+      tail -20 "$LOG_FILE" >&2 || true
+      return 1
+    fi
+    sleep 2
+  done
+  log "not ready within ${READY_TIMEOUT_SECONDS}s; last log lines:"
+  tail -20 "$LOG_FILE" >&2 || true
+  return 1
+}
+
+# True only if the recorded PID is the very process this script started: same
+# boot and same start tick, the identity `stop` also checks. kill -0 alone says
+# only that SOME process holds the number, and PIDs are reused.
+recorded_process_alive() {
+  local pid live recorded
+  [ -f "$PID_FILE" ] && [ -f "$PID_IDENTITY" ] && [ ! -L "$PID_IDENTITY" ] || return 1
+  pid="$(cat -- "$PID_FILE")"
+  [[ "$pid" =~ ^[0-9]+$ ]] || return 1
+  # Both sides must be a real "<boot id> <start tick>". An empty recorded
+  # identity compared with a failed, silent lookup is "equal" and must not pass.
+  live="$(process_identity "$pid" 2>/dev/null)" || return 1
+  recorded="$(cat -- "$PID_IDENTITY")"
+  [[ "$live" =~ ^[^[:space:]]+\ [0-9]+$ ]] || return 1
+  [ "$live" = "$recorded" ]
+}
+
+# What the caller asked this run to test: the requested refs as typed AND the
+# commits they resolve to now. A branch name that has moved is a different
+# build, so the name alone is not an identity.
+launch_request() {
+  # After compose, the SHAs it resolved and built; before it, the refs resolved now.
+  local ref_sha="${RESOLVED_REF_SHA:-}" rs_sha="${RESOLVED_RS_SHA:-}"
+  if [ -z "$ref_sha" ]; then
+    ref_sha="$(git -C "$PDPP_VANA_PS" rev-parse --verify --quiet "$VANA_REF^{commit}")" || return 1
+    if [ -n "$EXTRA_REF" ]; then
+      rs_sha="$(git -C "$PDPP_VANA_PS" rev-parse --verify --quiet "$EXTRA_REF^{commit}")" || return 1
+    fi
+  fi
+  printf 'ref=%s\nref_sha=%s\nrs_ref=%s\nrs_sha=%s\nport=%s\n' "$VANA_REF" "$ref_sha" "$EXTRA_REF" "$rs_sha" "$PORT"
+}
+
+# Record the build a fresh launch is about to boot, atomically (temp file in the
+# same directory, then rename), so a crash never leaves a half-written record.
+write_launch_manifest() {
+  local request tmp
+  # A record with no built head cannot later prove which tree it describes.
+  [ -n "$RUN_HEAD" ] || return 1
+  request="$(launch_request)" || return 1
+  tmp="$(mktemp -- "$STATE_DIR/.server.launch.XXXXXX")" || return 1
+  printf '%s\nhead=%s\n' "$request" "$RUN_HEAD" > "$tmp" && mv -f -- "$tmp" "$LAUNCH_FILE"
+}
+
+# True only if the recorded launch is for exactly the refs and commits now
+# requested. No record, an unreadable request or any difference is a mismatch.
+launch_manifest_matches() {
+  local request recorded recorded_head
+  [ -f "$LAUNCH_FILE" ] && [ ! -L "$LAUNCH_FILE" ] || return 1
+  request="$(launch_request)" || return 1
+  [ -n "$request" ] || return 1
+  recorded="$(grep -v '^head=' -- "$LAUNCH_FILE")" || return 1
+  [ "$recorded" = "$request" ] || return 1
+  # The tree on disk must still be the commit that was recorded as built.
+  recorded_head="$(sed -n 's/^head=//p' -- "$LAUNCH_FILE")"
+  [ -n "$recorded_head" ] || return 1
+  [ "$(git -C "$RUN_DIR" rev-parse HEAD 2>/dev/null)" = "$recorded_head" ] || return 1
+}
+
+# target.env is meant for `eval`, so every value goes through printf %q: a token
+# or path containing a space, quote or `$(...)` must come back out unchanged and
+# never be executed.
+write_target_env() {
+  local dev_token="$1" target_version="$2"
+  {
+    printf 'export PDPP_VANA_OWNER_TOKEN=%q\n' "$dev_token"
+    printf 'export PDPP_VANA_TARGET_VERSION=%q\n' "$target_version"
+    # The operator credential, exported rather than committed for the same
+    # reason as the owner token: a target config carries the NAME of the
+    # variable, never the value.
+    printf 'export PDPP_VANA_OPERATOR_TOKEN=%q\n' "$OPERATOR_TOKEN"
+    # Where this run listens, so the suite follows PDPP_VANA_PORT.
+    printf 'export PDPP_VANA_BASE_URL=%q\n' "$BASE_URL"
+    printf 'export PDPP_VANA_DECLARATION_PATH=%q\n' "$STATE_DIR/declarations/spotify.json"
+  } | write_private "$ENV_FILE"
+}
+
+# The version string the report carries: the base ref as typed, the short sha
+# of the tree that was built, and -- when PDPP_VANA_RS_REF merged a second ref
+# in -- that ref, the commit it resolved to, and a plain statement that the tree
+# is a local merge that exists only on the runner's disk.
+compose_target_version() {
+  local version
+  version="personal-server-ts@$VANA_REF $(git -C "$RUN_DIR" rev-parse --short HEAD)"
+  if [ -n "$EXTRA_REF" ]; then
+    version="$version +merged $EXTRA_REF@$RESOLVED_RS_SHA (local merge)"
+  fi
+  printf '%s' "$version"
+}
+
+# Start the server and record its PID and identity. The child exists before its
+# record does, so any failure between the two must end THAT child: with no
+# record, no later `stop` or `status` could ever find it. The child is our own
+# just-spawned background job (a zombie holds its PID until reaped), so killing
+# it by number is not a reused-PID risk. $1.. = the command to run in $RUN_DIR.
+launch_server() {
+  (
+    cd "$RUN_DIR"
+    spawn_detached "$LOG_FILE" "$@"
+    local pid=$! identity=""
+    if identity="$(process_identity "$pid" 2>/dev/null)" && [ -n "$identity" ] &&
+      printf '%s\n' "$pid" | write_private "$PID_FILE" &&
+      printf '%s\n' "$identity" | write_private "$PID_IDENTITY"; then
+      exit 0
+    fi
+    kill -KILL "$pid" 2>/dev/null || true
+    rm -f -- "$PID_FILE" "$PID_IDENTITY"
+    exit 1
+  )
+}
+
+# End the server this run recorded, after it failed to become ready. It ends the
+# process only when the recorded identity confirms it is still the process this
+# run started. When the identity is missing or does not match, the PID may now
+# belong to something else, so nothing is signalled and the records stay for
+# `stop` and the operator to inspect.
+teardown_recorded_server() {
+  local pid
+  [ -f "$PID_FILE" ] && [ ! -L "$PID_FILE" ] || return 0
+  pid="$(cat -- "$PID_FILE")"
+  if [[ "$pid" =~ ^[0-9]+$ ]]; then
+    if [ -f "$PID_IDENTITY" ] && [ ! -L "$PID_IDENTITY" ] &&
+      stop_owned_process "$pid" "$(cat -- "$PID_IDENTITY")"; then
+      rm -f -- "$PID_FILE" "$PID_IDENTITY"
+      return 0
+    fi
+    log "could not confirm that PID $pid is still the server this run started; leaving it and its records ($PID_FILE) untouched."
+    return 1
+  fi
+  rm -f -- "$PID_FILE" "$PID_IDENTITY"
+}
+
+cmd_up() {
+  require_checkout
+  lock_state_dir
+  claim_state_dir
+  refuse_state_symlinks
+
+  if recorded_process_alive; then
+    launch_manifest_matches || die "PID $(cat "$PID_FILE") is a live server in $STATE_DIR that does not match the requested build (a different build or ref, or no launch record). Run \`$0 stop\` first, or choose another PDPP_VANA_STATE_DIR."
+    log "already running as PID $(cat "$PID_FILE"); reusing it."
+    wait_until_ready && cmd_seed_unlocked
+    return
+  fi
+
+  rm -f -- "$LAUNCH_FILE"
+  cmd_compose
+  cmd_build
+  write_boot_file
+  write_launch_manifest || die "could not record the launch manifest."
+
+  log "starting server (state $STATE_DIR)"
+  prepare_server_log || die "could not create the server log."
+  launch_server node --import tsx "$BOOT_FILE_NAME" || die "could not record the server identity."
+  log "owned PID $(cat "$PID_FILE"), log $LOG_FILE"
+
+  if ! wait_until_ready; then
+    teardown_recorded_server || true
+    die "server did not become ready."
+  fi
+
+  # The per-boot owner token goes to a file in the disposable state directory,
+  # never to the committed target config.
+  local dev_token
+  dev_token=$(grep -o '{"ready":true.*}' "$LOG_FILE" | tail -1 |
+    python3 -c 'import json,sys;print(json.load(sys.stdin)["devToken"])') ||
+    die "could not read the dev token from $LOG_FILE"
+  # The version recorded in the report is the HEAD of the tree we BUILT, read
+  # from our own worktree. It used to be read from $PDPP_VANA_PS, which was only
+  # ever correct because the script had just rewritten that checkout to match --
+  # i.e. the report's provenance depended on the destructive behaviour removed
+  # above. Now the two are independent and this names the tree actually booted.
+  local target_version
+  target_version="$(compose_target_version)"
+
+  write_target_env "$dev_token" "$target_version"
+
+  cmd_seed_unlocked
+  log "run:  eval \"\$($0 env)\" && node --import tsx src/cli.ts --target targets/vana-personal-server.json --assessment-json <out>.json --assessment-markdown <out>.md"
+}
+
+# The `compose` verb as an operator runs it. Unlike `up`, which calls cmd_compose
+# under its own lock, this entry point must take the same guards: it replaces
+# the worktree a running server executes from, and writes a tree and identity
+# into the state directory.
+cmd_compose_verb() {
+  require_checkout
+  lock_state_dir
+  claim_state_dir
+  refuse_state_symlinks
+  if recorded_process_alive; then
+    die "PID $(cat "$PID_FILE") is a live server in $STATE_DIR; refusing to replace its tree. Run \`$0 stop\` first, or choose another PDPP_VANA_STATE_DIR."
+  fi
+  cmd_compose
+}
+
+cmd_env() {
+  [ -f "$ENV_FILE" ] || die "no target.env in $STATE_DIR; run \`$0 up\` first."
+  cat "$ENV_FILE"
+}
+
+# Seed every declared stream over the owner-authenticated ingest route.
+#
+# The `instance` handle is not invented: it is read from a real grant review,
+# which is the only surface that publishes it. Hardcoding a derived-looking
+# string would work until the server changed how it derives them, then fail as a
+# confusing ingest rejection.
+cmd_seed_unlocked() {
+  [ ! -L "$ENV_FILE" ] || die "$ENV_FILE is a symlink; refusing to use it."
+  [ -f "$ENV_FILE" ] || die "no target.env in $STATE_DIR; run \`$0 up\` first."
+  # shellcheck disable=SC1090
+  . "$ENV_FILE"
+  # The owner token in target.env belongs to the server `up` started, wherever
+  # that was. A custom state dir lets this process's PDPP_VANA_PORT drift from
+  # the recorded run, and the token must follow the recorded URL, never a port
+  # that merely matches today's default.
+  [ -n "${PDPP_VANA_BASE_URL:-}" ] || die "target.env records no PDPP_VANA_BASE_URL; run \`$0 up\` again."
+  BASE_URL="$PDPP_VANA_BASE_URL"
+
+  local owner_token
+  owner_token=$(curl -fsS --connect-timeout 5 --max-time 30 -X POST "$BASE_URL/pdpp/v1/owner/token" \
+    -H "authorization: Bearer $PDPP_VANA_OWNER_TOKEN" |
+    python3 -c 'import json,sys;print(json.load(sys.stdin)["access_token"])') ||
+    die "could not mint an owner token"
+
+  log "reading the instance handle from a grant review"
+  local challenge session_id instance
+  challenge=$(python3 -c '
+import hashlib, base64
+v = "pdpp-conformance-verifier-0000000000000000000000000000"
+print(base64.urlsafe_b64encode(hashlib.sha256(v.encode()).digest()).rstrip(b"=").decode())')
+
+  session_id=$(curl -fsS --connect-timeout 5 --max-time 30 -X POST "$BASE_URL/pdpp/v1/authorize" \
+    -H "authorization: Bearer $owner_token" -H 'content-type: application/json' \
+    -d "$(python3 - "$CLIENT_ID" "$REDIRECT_URI" "$challenge" "$SOURCE_ID" "$GRANTED_STREAM" <<'PY'
+import json, sys
+client_id, redirect, challenge, source_id, stream = sys.argv[1:6]
+print(json.dumps({
+    "client_id": client_id,
+    "redirect_uri": redirect,
+    "code_challenge": challenge,
+    "code_challenge_method": "S256",
+    "client_display": {"name": "pdpp-conformance-suite"},
+    "authorization_details": [{
+        "type": "https://pdpp.dev/data-access",
+        "source": {"id": source_id},
+        "purpose_code": "https://pdpp.dev/purpose/personalization",
+        "access_mode": "continuous",
+        "streams": [{"name": stream,
+                     "fields": ["id", "name", "genres", "source_updated_at"]}],
+    }],
+}))
+PY
+    )" | python3 -c 'import json,sys;print(json.load(sys.stdin)["session_id"])') ||
+    die "authorize failed"
+
+  instance=$(curl -fsS --connect-timeout 5 --max-time 30 "$BASE_URL/pdpp/v1/authorize/$session_id/review" \
+    -H "authorization: Bearer $owner_token" |
+    python3 -c '
+import json, sys
+review = json.load(sys.stdin)["review"]
+print(review["data"]["streams"][0]["instance_ids"][0])') ||
+    die "review failed; cannot determine the instance handle"
+  log "  instance $instance"
+
+  ingest_stream "$owner_token" "$instance" "$GRANTED_STREAM" "$TOP_ARTISTS_COUNT" artists
+  ingest_stream "$owner_token" "$instance" "$UNGRANTED_STREAM" "$SAVED_TRACKS_COUNT" tracks
+  ingest_stream "$owner_token" "$instance" "$NO_TIME_STREAM" "$PLAYLISTS_COUNT" playlists
+  log "seeded $GRANTED_STREAM=$TOP_ARTISTS_COUNT $UNGRANTED_STREAM=$SAVED_TRACKS_COUNT $NO_TIME_STREAM=$PLAYLISTS_COUNT"
+
+  seed_blobs "$owner_token" "$instance"
+}
+
+# A standalone seed mutates target.env and the server's data, so it shares the
+# run lock and proves that this state directory still belongs to this launch.
+# `up` already holds the lock and calls cmd_seed_unlocked directly.
+cmd_seed() {
+  require_checkout
+  lock_state_dir
+  claim_state_dir
+  refuse_state_symlinks
+  owns_dir "$STATE_DIR" "$STATE_DIR/.pdpp-state-owner" ||
+    die "state directory $STATE_DIR is not owned by this conformance run."
+  recorded_process_alive && launch_manifest_matches ||
+    die "no matching owned server is running in $STATE_DIR; run \`$0 up\` first."
+  cmd_seed_unlocked
+}
+
+# Upload two blobs and reference the FIRST from one media record.
+#
+# The second blob is uploaded and then deliberately left unreferenced: that is
+# the fixture RS-1's "a blob_id alone does not grant access" case needs, and it
+# has to be a blob that really exists, because a refusal on an id that exists is
+# evidence of enforcement while a refusal on a made-up id is not.
+#
+# Ids are minted by the server at upload time, so they cannot be committed. They
+# are appended to target.env alongside the owner token, for the same reason.
+seed_blobs() {
+  local owner_token="$1" instance="$2"
+  local in_grant out_of_grant digest ts="2026-04-01T00:00:00Z"
+
+  in_grant=$(upload_blob "$owner_token" "conformance-blob-in-grant") ||
+    die "could not upload the in-grant blob"
+  out_of_grant=$(upload_blob "$owner_token" "conformance-blob-out-of-grant") ||
+    die "could not upload the out-of-grant blob"
+
+  # The digest the suite checks the fetched bytes against, computed here from
+  # the bytes we uploaded rather than read back from the server: an oracle that
+  # asked the server what it stored and then checked the answer against itself
+  # would prove nothing.
+  digest=$(printf '%s' "conformance-blob-in-grant" | sha256sum | cut -d' ' -f1)
+  local size
+  size=$(printf '%s' "conformance-blob-in-grant" | wc -c | tr -d ' ')
+
+  local body accepted
+  body=$(python3 - "$instance" "$in_grant" "$BLOB_MIME" "$ts" <<'PY'
+import json, sys
+instance, blob_id, mime, ts = sys.argv[1:5]
+print(json.dumps([{
+    "instance": instance,
+    "key": "med_1",
+    "emitted_at": ts,
+    "data": {"id": "med_1", "caption": "Seeded media record",
+             "blob_ref": {"blob_id": blob_id, "mime_type": mime},
+             "source_updated_at": ts},
+}]))
+PY
+  )
+  accepted=$(curl -fsS --connect-timeout 5 --max-time 60 -X POST "$BASE_URL/v1/streams/$BLOB_STREAM/records/ingest" \
+    -H "authorization: Bearer $owner_token" -H 'content-type: application/json' \
+    -d "$body" | python3 -c 'import json,sys;print(json.load(sys.stdin)["accepted"])') ||
+    die "ingest into $BLOB_STREAM failed"
+  [ "$accepted" = "1" ] || die "ingest into $BLOB_STREAM accepted $accepted of 1 records"
+
+  {
+    printf 'export PDPP_VANA_BLOB_ID=%q\n' "$in_grant"
+    printf 'export PDPP_VANA_OUT_OF_GRANT_BLOB_ID=%q\n' "$out_of_grant"
+    printf 'export PDPP_VANA_BLOB_SHA256=%q\n' "$digest"
+    printf 'export PDPP_VANA_BLOB_SIZE=%q\n' "$size"
+  } | {
+    cat -- "$ENV_FILE"
+    cat
+  } | write_private "$ENV_FILE" || die "could not update $ENV_FILE with blob fixture values"
+
+  log "seeded $BLOB_STREAM=1 blob=$in_grant out-of-grant blob=$out_of_grant"
+}
+
+upload_blob() {
+  local owner_token="$1" content="$2"
+  printf '%s' "$content" |
+    curl -fsS --connect-timeout 5 --max-time 60 -X POST "$BASE_URL/v1/blobs/ingest" \
+      -H "authorization: Bearer $owner_token" \
+      -H "content-type: $BLOB_MIME" \
+      --data-binary @- |
+    python3 -c 'import json,sys;print(json.load(sys.stdin)["blob_id"])'
+}
+
+ingest_stream() {
+  local owner_token="$1" instance="$2" stream="$3" count="$4" shape="$5"
+  local body accepted
+  body=$(python3 - "$instance" "$count" "$shape" <<'PY'
+import json, sys
+instance, count, shape = sys.argv[1], int(sys.argv[2]), sys.argv[3]
+records = []
+month = {"artists": "01", "tracks": "02", "playlists": "03"}[shape]
+for i in range(1, count + 1):
+    ts = f"2026-{month}-{i:02d}T00:00:00Z"
+    if shape == "artists":
+        data = {"id": f"art_{i}", "name": f"Artist {i}",
+                "genres": ["indie", "rock"], "source_updated_at": ts}
+        key = f"art_{i}"
+    elif shape == "tracks":
+        data = {"id": f"trk_{i}", "title": f"Track {i}",
+                "artist": f"Artist {i}", "source_updated_at": ts}
+        key = f"trk_{i}"
+    else:
+        # A COMPOUND key, sent as the component ARRAY rather than a
+        # pre-encoded string. RS-1's clause is about how the server encodes a
+        # multi-column key into a record id; seeding an already-encoded string
+        # would hand the server the answer and the case would then be checking
+        # that it echoed the seeder.
+        data = {"owner_id": "owner_1", "playlist_id": f"pl_{i}",
+                "title": f"Playlist {i}"}
+        key = ["owner_1", f"pl_{i}"]
+    records.append({"instance": instance, "key": key, "emitted_at": ts, "data": data})
+print(json.dumps(records))
+PY
+  )
+  accepted=$(curl -fsS --connect-timeout 5 --max-time 60 -X POST "$BASE_URL/v1/streams/$stream/records/ingest" \
+    -H "authorization: Bearer $owner_token" -H 'content-type: application/json' \
+    -d "$body" | python3 -c 'import json,sys;print(json.load(sys.stdin)["accepted"])') ||
+    die "ingest into $stream failed"
+  [ "$accepted" = "$count" ] ||
+    die "ingest into $stream accepted $accepted of $count records"
+}
+
+cmd_status() {
+  if [ ! -f "$PID_FILE" ]; then
+    log "no owned process recorded in $STATE_DIR"
+    return 1
+  fi
+  local pid
+  pid=$(cat "$PID_FILE")
+  if recorded_process_alive; then
+    if curl -fsS -o /dev/null --connect-timeout 2 --max-time 3 \
+      "$BASE_URL/.well-known/oauth-protected-resource" 2>/dev/null; then
+      log "PID $pid alive and answering on :$PORT"
+      return 0
+    fi
+    log "PID $pid alive but not answering on :$PORT"
+    return 1
+  fi
+  log "recorded PID $pid is not running (gone or reused by another process)"
+  return 1
+}
+
+# Drop the private worktree, including its registration in the caller's
+# .git/worktrees. A plain `rm -rf` of the state dir would delete the files and
+# leave the caller's repository carrying a stale worktree entry — still not a
+# branch move, but still litter this script put in someone else's checkout.
+# `--force` because the tree is dirty by construction (node_modules, the built
+# core package, the generated boot file); that force applies to OUR worktree.
+owns_dir() {
+  local identity
+  [ -d "$1" ] && [ ! -L "$1" ] && [ -f "$2" ] && [ ! -L "$2" ] || return 1
+  identity="$(stat -c '%d:%i' -- "$1")" || return 1
+  [ "$identity" = "$(cat -- "$2")" ]
+}
+
+remove_run_worktree() {
+  [ -e "$RUN_DIR" ] || { [ ! -L "$RUN_DIR" ]; return; }
+  [ -n "${PDPP_VANA_PS:-}" ] && owns_dir "$RUN_DIR" "$TREE_IDENTITY" || return 1
+  git -C "$PDPP_VANA_PS" worktree remove --force "$RUN_DIR" >/dev/null 2>&1 || return 1
+  rm -f -- "$TREE_IDENTITY"
+}
+
+# A PID alone is reusable, including across boots. Capture the kernel's start
+# tick and boot ID; stop opens a pidfd first and sends signals through it.
+process_identity() {
+  python3 - "$1" <<'PY'
+import pathlib, sys
+pid = int(sys.argv[1])
+stat = pathlib.Path(f"/proc/{pid}/stat").read_text()
+boot = pathlib.Path("/proc/sys/kernel/random/boot_id").read_text().strip()
+print(boot, stat.rsplit(")", 1)[1].split()[19])
+PY
+}
+
+stop_owned_process() {
+  python3 - "$1" "$2" <<'PY'
+import os, pathlib, select, signal, sys
+pid = int(sys.argv[1])
+if pid <= 1 or not hasattr(os, "pidfd_open") or not hasattr(signal, "pidfd_send_signal"):
+    sys.exit(1)
+try:
+    fd = os.pidfd_open(pid)
+except ProcessLookupError:
+    sys.exit(0)
+try:
+    try:
+        stats = pathlib.Path(f"/proc/{pid}/stat").read_text()
+        boot = pathlib.Path("/proc/sys/kernel/random/boot_id").read_text().strip()
+    except FileNotFoundError:
+        sys.exit(0)
+    if sys.argv[2] != f"{boot} {stats.rsplit(')', 1)[1].split()[19]}":
+        sys.exit(1)
+    poller = select.poll()
+    poller.register(fd, select.POLLIN)
+    for signo, wait_ms in ((signal.SIGTERM, 10000), (signal.SIGKILL, 1000)):
+        try:
+            signal.pidfd_send_signal(fd, signo)
+        except ProcessLookupError:
+            sys.exit(0)
+        if poller.poll(wait_ms):
+            sys.exit(0)
+    sys.exit(1)
+finally:
+    os.close(fd)
+PY
+}
+
+cmd_stop() {
+  if [ -d "$STATE_DIR" ] && [ ! -L "$STATE_DIR" ]; then
+    lock_state_dir nocreate || { log "state directory vanished while waiting; nothing to stop"; return 0; }
+  fi
+  if ! owns_dir "$STATE_DIR" "$STATE_DIR/.pdpp-state-owner" &&
+     ! owns_dir "$RUN_DIR" "$TREE_IDENTITY"; then
+    log "no owned conformance run recorded; leaving state and processes untouched"
+    return 0
+  fi
+  if [ -f "$PID_FILE" ]; then
+    local pid
+    pid="$(cat -- "$PID_FILE")"
+    if ! [[ "$pid" =~ ^[0-9]+$ ]] ||
+       [ ! -f "$PID_IDENTITY" ] || [ -L "$PID_IDENTITY" ] ||
+       ! stop_owned_process "$pid" "$(cat -- "$PID_IDENTITY")"; then
+      log "cannot confirm the owned process stopped; leaving its files intact"
+      return 1
+    fi
+  fi
+  remove_run_worktree || { log "cannot remove the registered conformance worktree; leaving state intact"; return 1; }
+  # server.log holds the per-boot dev token, so it goes even when the rest of a
+  # caller-supplied directory is left in place.
+  rm -f -- "$PID_FILE" "$PID_IDENTITY" "$PID_IDENTITY.tmp" "$LAUNCH_FILE" "$ENV_FILE" "$LOG_FILE"
+  if owns_dir "$STATE_DIR" "$STATE_DIR/.pdpp-state-owner"; then
+    rm -rf -- "$STATE_DIR"
+  fi
+}
+
+# Sourced (by the tests) rather than executed: define the functions, run nothing.
+if [ "${BASH_SOURCE[0]}" != "$0" ]; then
+  return 0
+fi
+
+case "${1:-}" in
+  up) cmd_up ;;
+  env) cmd_env ;;
+  seed) cmd_seed ;;
+  status) cmd_status ;;
+  stop) cmd_stop ;;
+  # `compose` is the checkout step alone, with no install, build or boot. It is
+  # separable so the non-destructiveness rule can be tested directly: the guard
+  # in test/vana-target-script.test.ts runs THIS verb against a throwaway
+  # repository and asserts the branch and HEAD did not move. Testing it through
+  # `up` would mean an npm install and a server boot per assertion, which is
+  # slow enough that the guard would not be run.
+  compose)
+    cmd_compose_verb
+    printf '%s\n' "$RUN_HEAD"
+    ;;
+  *)
+    printf 'usage: %s {up|env|seed|status|stop|compose}\n' "$0" >&2
+    exit 2
+    ;;
+esac

@@ -1,28 +1,30 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 //
-// List-records cases for a grant that lists SEVERAL instance handles for one
-// stream (Core Section 7, StreamGrant `instance_ids`: "Multiple handles
-// authorize fan-in only when explicitly listed").
+// Record query cases for single-instance and fan-in contexts.
 //
 // Section 8 serves those instances as ONE collection, so everything it says
-// about a list read -- `limit` is records per page, records are sorted by
-// `(cursor_field, primary_key)`, `next_cursor` continues the walk,
+// about a list read -- `limit` is records per page, records use the frozen grant sort, `next_cursor` continues the walk,
 // `changes_since` works on a `mutable_state` stream -- has to hold across the
 // instances, not per instance. A single-instance grant cannot show any of it
 // failing, and a reference implementation shipped each of the four defects
 // below while passing every single-instance case. The `issueMultiInstanceGrant`
-// adapter hook supplies the fixture; a target without it reports `skip` naming
+// adapter hook supplies the fixture; a target without it reports Not verified naming
 // the hook.
 
+import { isDeepStrictEqual } from "node:util";
 import type { MultiInstanceFixture, TargetAdapter } from "../harness/adapter.ts";
-import { request } from "../harness/http.ts";
+import { hasFrozenSingleInstance, returnedGrantStreams } from "../harness/grant-readback.ts";
+import type { PdppResponse } from "../harness/http.ts";
+import { errorBody, requestCore } from "../harness/http.ts";
+import { compareCodePoints, compareRecordSortValues } from "../harness/record-order.ts";
 import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
-import { fail, pass, skip } from "../harness/runner.ts";
+import { fail, pass, arrange as prerequisite, unverified } from "../harness/runner.ts";
 import type { Evidence } from "../report/result.ts";
+import { object } from "./record-wire.ts";
 
 interface ListBody {
-  data?: { id?: string }[];
+  data?: { id?: string; instance_id?: string }[];
   has_more?: boolean;
   next_changes_since?: string;
   next_cursor?: string;
@@ -34,18 +36,21 @@ const MAX_PAGES = 100;
 const NO_HOOK_SKIP =
   "The adapter has no issueMultiInstanceGrant hook, so no grant listing two instance handles for one stream can be arranged. The target is not judged on fan-in behaviour it was never asked to show.";
 
+const OWNER_DELETE_NOT_DISPOSABLE_SKIP =
+  "The adapter does not declare multiInstanceOwnerNamespaceDisposable, so the whole owner namespace is not known to be disposable and isolated. No DELETE was sent; the owner delete variant of this clause was not observed.";
+
 type Run = Parameters<ConformanceCase["run"]>[0];
 
 async function arrange(adapter: TargetAdapter): Promise<MultiInstanceFixture | CaseVerdict> {
   if (!adapter.issueMultiInstanceGrant) {
-    return skip(NO_HOOK_SKIP);
+    return unverified(NO_HOOK_SKIP);
   }
   const fixture = await adapter.issueMultiInstanceGrant();
   if (!fixture) {
-    return skip("The target could not issue a grant listing two instance handles for one stream.");
+    return unverified("The target could not issue a grant listing two instance handles for one stream.");
   }
   if (fixture.instanceIds.length < 2 || fixture.records.length <= 100) {
-    return skip(
+    return unverified(
       "The adapter's multi-instance fixture lists fewer than two instances or no more than 100 records, which cannot show a limit, order or cursor defect."
     );
   }
@@ -55,10 +60,13 @@ async function arrange(adapter: TargetAdapter): Promise<MultiInstanceFixture | C
 interface Walk {
   readonly evidence: Evidence[];
   readonly pages: { readonly ids: readonly string[]; readonly hasMore: boolean; readonly nextCursor?: string }[];
-  /** Set when a page reported has_more without a usable next_cursor, or a page failed. */
+  /**
+   * Set when the walk did not reach a page with has_more false: a page failed, reported has_more without a
+   * usable next_cursor, handed back a cursor the walk had already used, or the page cap ran out.
+   */
   readonly stoppedAt?: {
     readonly page: number;
-    readonly reason: "no-next-cursor" | "status";
+    readonly reason: "no-next-cursor" | "cursor-repeated" | "page-cap" | "status";
     readonly status?: number;
   };
   readonly terminal?: ListBody;
@@ -67,26 +75,24 @@ interface Walk {
 /**
  * Walk every page of one read, following `next_cursor`, until `has_more` is not true.
  *
- * `firstPageOnly` holds parameters that open a session (`changes_since`). Core
- * Section 8: pass `changes_since` on the first request, then follow
- * `next_cursor` for later pages within that session -- so they are sent once.
+ * Reuse the original query context on each page, adding only next_cursor.
  */
 async function walk(
   run: Run,
-  fixture: MultiInstanceFixture,
-  query: Record<string, string>,
-  firstPageOnly: Record<string, string> = {}
+  fixture: Pick<MultiInstanceFixture, "grant" | "stream">,
+  query: Record<string, string>
 ): Promise<Walk> {
   const { adapter, path } = run;
   const recordsPath = path(`/streams/${encodeURIComponent(fixture.stream)}/records`);
   const evidence: Evidence[] = [];
   const pages: Walk["pages"][number][] = [];
+  const used = new Set<string>();
   let cursor: string | undefined;
   for (let page = 0; page < MAX_PAGES; page += 1) {
     // biome-ignore lint/performance/noAwaitInLoops: pagination is inherently sequential.
-    const response = await request(adapter.baseUrl, recordsPath, {
+    const response = await requestCore(adapter.baseUrl, recordsPath, {
       token: fixture.grant.accessToken,
-      query: { ...query, ...(cursor === undefined ? firstPageOnly : { cursor }) },
+      query: { ...query, ...(cursor === undefined ? {} : { cursor }) },
     });
     evidence.push(response.evidence);
     if (response.status !== 200) {
@@ -95,7 +101,7 @@ async function walk(
     const body = (response.json ?? {}) as ListBody;
     const hasMore = body.has_more === true;
     pages.push({
-      ids: (body.data ?? []).map((record) => record.id ?? ""),
+      ids: (body.data ?? []).map((record) => recordIdentity(record.instance_id, record.id)),
       hasMore,
       ...(body.next_cursor === undefined ? {} : { nextCursor: body.next_cursor }),
     });
@@ -105,30 +111,452 @@ async function walk(
     if (typeof body.next_cursor !== "string" || body.next_cursor.length === 0) {
       return { evidence, pages, stoppedAt: { page, reason: "no-next-cursor" } };
     }
+    if (used.has(body.next_cursor)) {
+      return { evidence, pages, stoppedAt: { page, reason: "cursor-repeated" } };
+    }
+    used.add(body.next_cursor);
     cursor = body.next_cursor;
   }
-  return { evidence, pages, stoppedAt: { page: MAX_PAGES, reason: "no-next-cursor" } };
+  return { evidence, pages, stoppedAt: { page: MAX_PAGES, reason: "page-cap" } };
 }
 
 const NO_NEXT_CURSOR_SKIP =
   "A page reported has_more without a next_cursor, so the walk cannot continue; RS-1/list-has-more-carries-next-cursor-across-instances owns that failure.";
 
-/** Expected order per Section 8: cursor ascending, primary key ascending, absent cursors last. */
-function expectedAscending(fixture: MultiInstanceFixture): string[] {
+/** A walk that never reaches its last page fails: a client following it would loop or give up. */
+function nonTerminating(result: Walk): CaseVerdict | undefined {
+  const stop = result.stoppedAt;
+  if (stop?.reason === "cursor-repeated") {
+    return fail(
+      `Page ${stop.page + 1} reported has_more: true and returned a next_cursor the walk had already followed, so the cursor did not advance and a client following it never reaches the end.`,
+      result.evidence
+    );
+  }
+  if (stop?.reason === "page-cap") {
+    return fail(
+      `The walk was still reporting has_more: true after ${MAX_PAGES} pages, so it did not terminate for a fixture that fits in a handful of pages.`,
+      result.evidence
+    );
+  }
+  return undefined;
+}
+
+/** How the identities a walk returned compare with the fixture's records. */
+function coverage(seen: readonly string[], fixture: MultiInstanceFixture) {
+  const expected = new Set(fixture.records.map((record) => recordIdentity(record.instanceId, record.id)));
+  return {
+    size: expected.size,
+    duplicates: seen.filter((id, index) => seen.indexOf(id) !== index),
+    missing: [...expected].filter((id) => !seen.includes(id)),
+    complete: seen.length === expected.size && !seen.some((id) => !expected.has(id)),
+  };
+}
+
+function recordIdentity(instanceId: string | undefined, id: string | undefined): string {
+  return JSON.stringify([instanceId, id]);
+}
+
+function expectedOrder(fixture: MultiInstanceFixture): string[] {
   return [...fixture.records]
     .sort((a, b) => {
-      if (a.cursor === null || b.cursor === null) {
-        if (a.cursor === b.cursor) {
-          return a.id.localeCompare(b.id);
-        }
-        return a.cursor === null ? 1 : -1;
+      const keys = compareCodePoints(a.instanceId, b.instanceId) || compareCodePoints(a.id, b.id);
+      if (fixture.sortField === null) {
+        return -keys;
       }
-      return a.cursor.localeCompare(b.cursor) || a.id.localeCompare(b.id);
+      return compareRecordSortValues(a.cursor, b.cursor, 1, "date-time") || keys;
     })
-    .map((record) => record.id);
+    .map((record) => recordIdentity(record.instanceId, record.id));
+}
+
+function readsSeededRecord(
+  read: PdppResponse,
+  { id, instanceId, stream }: { id: string; instanceId: string; stream: string },
+  expectedFields: readonly [string, unknown][]
+): boolean {
+  const record = object(read.json);
+  const data = object(record?.data);
+  return (
+    read.status === 200 &&
+    record?.object === "record" &&
+    record.id === id &&
+    record.instance_id === instanceId &&
+    record.stream === stream &&
+    data !== undefined &&
+    expectedFields.every(([field, value]) => Object.hasOwn(data, field) && isDeepStrictEqual(data[field], value))
+  );
+}
+
+function grantedSeededFields(
+  grant: Parameters<typeof hasFrozenSingleInstance>[0],
+  stream: string,
+  expectedData: Readonly<Record<string, unknown>> | undefined
+): [string, unknown][] | undefined {
+  const expectedFields = Object.entries(expectedData ?? {});
+  const frozenFields = returnedGrantStreams(grant.rawGrant, grant.grantId)?.find(({ name }) => name === stream)?.fields;
+  if (
+    expectedFields.some(([field, value]) => field !== "id" && value !== undefined) &&
+    expectedFields.every(([field]) => frozenFields?.includes(field))
+  ) {
+    return expectedFields;
+  }
+  return undefined;
 }
 
 export const MULTI_INSTANCE_CASES: readonly ConformanceCase[] = [
+  {
+    caseId: "RS-23/owner-single-instance-read-allows-omitted-selector",
+    requirementId: "RS-23",
+    assertion: "In a proven single-instance owner context, a known record is readable with or without instance_id.",
+    async run({ adapter, path }) {
+      const query = adapter.ownerReadParams ?? {};
+      if ("instance_id" in query) {
+        return unverified("The adapter's owner read parameters already select an instance.");
+      }
+      const fixture = await adapter.singleInstanceOwnerReadFixture?.();
+      if (!fixture) {
+        return unverified(
+          "Requires a singleInstanceOwnerReadFixture with a known record in exactly one in-scope instance."
+        );
+      }
+      const { stream, id, instanceId, token } = fixture;
+      const expectedFields = Object.entries(fixture.expectedData ?? {});
+      if (!expectedFields.some(([field, value]) => field !== "id" && value !== undefined)) {
+        return unverified("The owner fixture does not provide a distinctive independently seeded data value.");
+      }
+      const endpoint = path(`/streams/${encodeURIComponent(stream)}/records/${encodeURIComponent(id)}`);
+      const explicit = await requestCore(adapter.baseUrl, endpoint, {
+        token,
+        query: { ...query, instance_id: instanceId },
+      });
+      if (!readsSeededRecord(explicit, fixture, expectedFields)) {
+        return {
+          outcome: "not-verified",
+          detail: "The explicit selector did not return the owner fixture record with its seeded data.",
+          evidence: [explicit.evidence],
+        };
+      }
+      const omitted = await requestCore(adapter.baseUrl, endpoint, { token, query });
+      const evidence = [explicit.evidence, omitted.evidence];
+      return readsSeededRecord(omitted, fixture, expectedFields)
+        ? pass(evidence)
+        : fail(
+            "Omitting instance_id in a single-instance owner context did not return the seeded record and data.",
+            evidence
+          );
+    },
+  },
+  {
+    caseId: "RS-23/client-detail-refuses-instance-outside-grant",
+    requirementId: "RS-23",
+    assertion:
+      "Under a grant covering exactly one instance, a detail read that names an instance the grant does not list returns 404 not_found.",
+    async run({ adapter, path }) {
+      const fixture = await adapter.singleInstanceClientReadFixture?.();
+      if (!fixture) {
+        return unverified("Requires a singleInstanceClientReadFixture with a seeded record and its client grant.");
+      }
+      const { grant, stream, id, instanceId } = fixture;
+      if (!(grant.accessToken && stream && id)) {
+        return unverified("The client detail fixture does not provide a credential, stream, and seeded record key.");
+      }
+      if (!hasFrozenSingleInstance(grant, stream, instanceId)) {
+        return unverified("The frozen client grant does not establish exactly one handle matching the seeded record.");
+      }
+      const expectedFields = grantedSeededFields(grant, stream, fixture.expectedData);
+      if (!expectedFields) {
+        return unverified(
+          "The client fixture does not provide distinctive independently seeded data authorized by the frozen grant."
+        );
+      }
+      const endpoint = path(`/streams/${encodeURIComponent(stream)}/records/${encodeURIComponent(id)}`);
+      const token = grant.accessToken;
+      const control = await requestCore(adapter.baseUrl, endpoint, { token, query: { instance_id: instanceId } });
+      if (!readsSeededRecord(control, fixture, expectedFields)) {
+        return unverified(
+          "The explicit covered selector did not return the client fixture record with its seeded data.",
+          [control.evidence]
+        );
+      }
+      // The grant lists exactly `instanceId`, so this handle is never granted.
+      const uncovered = `${instanceId}-outside-grant`;
+      const probe = await requestCore(adapter.baseUrl, endpoint, { token, query: { instance_id: uncovered } });
+      const evidence = [control.evidence, probe.evidence];
+      if (probe.status !== 404 || errorBody(probe)?.code !== "not_found") {
+        return fail(
+          `A detail read naming instance ${uncovered}, which the grant does not list, returned ${probe.status} instead of 404 not_found.`,
+          evidence
+        );
+      }
+      return pass(evidence);
+    },
+  },
+  {
+    caseId: "RS-25/record-list-freshness-entries-carry-no-staleness-verdict",
+    requirementId: "RS-25",
+    assertion:
+      "A client record list attaches freshness entries whose members are only the ones Core defines, so no staleness verdict is reported on the wire.",
+    async run({ adapter, path }) {
+      const fixture = await adapter.singleInstanceClientReadFixture?.();
+      if (!fixture) {
+        return unverified("Requires a singleInstanceClientReadFixture with a client grant for one stream.");
+      }
+      const { grant, stream, instanceId } = fixture;
+      if (!(grant.accessToken && stream)) {
+        return unverified("The client fixture does not provide a credential and stream.");
+      }
+      const list = await requestCore(adapter.baseUrl, path(`/streams/${encodeURIComponent(stream)}/records`), {
+        token: grant.accessToken,
+      });
+      const evidence = [list.evidence];
+      if (list.status !== 200) {
+        return unverified(
+          "The client record list did not return 200, so its freshness entries cannot be inspected.",
+          evidence
+        );
+      }
+      const freshness = (list.json as { freshness?: unknown } | undefined)?.freshness;
+      if (freshness === undefined) {
+        return unverified(
+          "The record list attaches no freshness. Core makes freshness optional, so there is no entry to inspect.",
+          evidence
+        );
+      }
+      if (!Array.isArray(freshness)) {
+        return fail("The record list's freshness member is not an array of entries.", evidence);
+      }
+      // Core's entry table defines exactly these members (spec-core.md, Freshness metadata).
+      const defined = new Set(["instance_id", "last_success_at", "last_failure_at"]);
+      const verdicts = freshness.flatMap((entry) =>
+        entry !== null && typeof entry === "object"
+          ? Object.keys(entry).filter((key) => !defined.has(key))
+          : ["<non-object entry>"]
+      );
+      if (verdicts.length > 0) {
+        return fail(
+          `A freshness entry on the client record list carries member(s) Core does not define: ${[...new Set(verdicts)].join(", ")}. Core defines no staleness verdict on the wire.`,
+          evidence
+        );
+      }
+      return freshness.length > 0 &&
+        freshness.some((entry) => (entry as { instance_id?: unknown }).instance_id === instanceId)
+        ? pass(evidence)
+        : unverified(
+            "The freshness array does not list the granted instance, so its entries cannot be judged.",
+            evidence
+          );
+    },
+  },
+  {
+    caseId: "RS-23/client-single-instance-read-allows-omitted-selector",
+    requirementId: "RS-23",
+    assertion:
+      "Under a grant covering exactly one instance, a client can read a known record with or without instance_id.",
+    async run({ adapter, path }) {
+      const fixture = await adapter.singleInstanceClientReadFixture?.();
+      if (!fixture) {
+        return unverified("Requires a singleInstanceClientReadFixture with a seeded record and its client grant.");
+      }
+      const { grant, stream, id, instanceId } = fixture;
+      if (!(grant.accessToken && stream && id)) {
+        return unverified("The client detail fixture does not provide a credential, stream, and seeded record key.");
+      }
+      if (!hasFrozenSingleInstance(grant, stream, instanceId)) {
+        return unverified("The frozen client grant does not establish exactly one handle matching the seeded record.");
+      }
+      const expectedFields = grantedSeededFields(grant, stream, fixture.expectedData);
+      if (!expectedFields) {
+        return unverified(
+          "The client fixture does not provide distinctive independently seeded data authorized by the frozen grant."
+        );
+      }
+
+      const endpoint = path(`/streams/${encodeURIComponent(stream)}/records/${encodeURIComponent(id)}`);
+      const token = grant.accessToken;
+      const explicit = await prerequisite("explicit client detail read", () =>
+        requestCore(adapter.baseUrl, endpoint, { token, query: { instance_id: instanceId } })
+      );
+      if (!readsSeededRecord(explicit, fixture, expectedFields)) {
+        return {
+          outcome: "not-verified",
+          detail: "The explicit selector did not return the client fixture record with its seeded data.",
+          evidence: [explicit.evidence],
+        };
+      }
+      const omitted = await requestCore(adapter.baseUrl, endpoint, { token });
+      const evidence = [explicit.evidence, omitted.evidence];
+      return readsSeededRecord(omitted, fixture, expectedFields)
+        ? pass(evidence)
+        : fail(
+            "Omitting instance_id under the single-instance client grant did not return the seeded record and data.",
+            evidence
+          );
+    },
+  },
+  {
+    caseId: "RS-23/single-record-needs-explicit-instance-for-fan-in",
+    requirementId: "RS-23",
+    assertion:
+      "Under a grant covering several instances, single-record reads require instance_id even for a unique or absent key.",
+    async run({ adapter, path }) {
+      const fixture = await adapter.issueMultiInstanceGrant?.();
+      if (!fixture || new Set(fixture.instanceIds).size < 2) {
+        return unverified("Requires a grant with at least two instance handles for one disposable stream.");
+      }
+      const unique = fixture.records.find(
+        (candidate) => fixture.records.filter((entry) => entry.id === candidate.id).length === 1
+      );
+      const other = fixture.instanceIds.find((id) => id !== unique?.instanceId);
+      if (!(unique && other)) {
+        return unverified("Requires a fixture key present on exactly one of the granted instances.");
+      }
+      const token = fixture.grant.accessToken;
+      const endpoint = path(`/streams/${encodeURIComponent(fixture.stream)}/records`);
+      const known = `${endpoint}/${encodeURIComponent(unique.id)}`;
+      const control = await requestCore(adapter.baseUrl, known, { token, query: { instance_id: unique.instanceId } });
+      const different = await requestCore(adapter.baseUrl, known, { token, query: { instance_id: other } });
+      const evidence = [control.evidence, different.evidence];
+      const record = control.json as { id?: unknown; instance_id?: unknown } | undefined;
+      if (control.status !== 200 || record?.id !== unique.id || record.instance_id !== unique.instanceId) {
+        return fail("The explicitly selected instance and key did not return their known fixture record.", evidence);
+      }
+      if (different.status !== 404 || errorBody(different)?.code !== "not_found") {
+        return fail(
+          "Choosing another granted instance returned a record outside that instance or the wrong error.",
+          evidence
+        );
+      }
+      const seededKeys = new Set(fixture.records.map((entry) => entry.id));
+      let absentId = "pdpp-conformance-absent";
+      while (seededKeys.has(absentId)) {
+        absentId += "-absent";
+      }
+      const missingKnown = await requestCore(adapter.baseUrl, known, { token });
+      const missingAbsent = await requestCore(adapter.baseUrl, `${endpoint}/${encodeURIComponent(absentId)}`, {
+        token,
+      });
+      evidence.push(missingKnown.evidence, missingAbsent.evidence);
+      return [missingKnown, missingAbsent].every(
+        (read) => read.status === 400 && errorBody(read)?.code === "invalid_request"
+      )
+        ? pass(evidence)
+        : fail(
+            "A fan-in detail read without instance_id must return 400 invalid_request before distinguishing a present key from an absent key.",
+            evidence
+          );
+    },
+  },
+  {
+    caseId: "RS-23/owner-single-record-read-and-delete-need-explicit-instance-for-fan-in",
+    requirementId: "RS-23",
+    assertion:
+      "Under an owner scope covering several instances, single-record reads and deletes need instance_id for a present or absent key and leave the record in place.",
+    async run({ adapter, path }) {
+      const fixture = await adapter.issueMultiInstanceGrant?.();
+      const owner = await adapter.ownerToken();
+      if (
+        !(fixture && owner) ||
+        new Set(fixture.instanceIds).size < 2 ||
+        "instance_id" in (adapter.ownerReadParams ?? {})
+      ) {
+        return unverified(
+          "Requires an owner token whose scope is not narrowed to one instance and a disposable stream holding records in at least two instances."
+        );
+      }
+      const unique = fixture.records.find(
+        (candidate) => fixture.records.filter((entry) => entry.id === candidate.id).length === 1
+      );
+      const second = fixture.records.find((entry) => entry.instanceId !== unique?.instanceId);
+      const wrong = fixture.instanceIds.find((id) => id !== unique?.instanceId);
+      if (!(unique && second && wrong)) {
+        return unverified("Requires a fixture key present in exactly one of two instances covered by the owner scope.");
+      }
+      const endpoint = path(`/streams/${encodeURIComponent(fixture.stream)}/records`);
+      const route = (id: string) => `${endpoint}/${encodeURIComponent(id)}`;
+      const query = (instance?: string) => ({
+        ...adapter.ownerReadParams,
+        ...(instance === undefined ? {} : { instance_id: instance }),
+      });
+      const send = (method: "GET" | "DELETE", id: string, instance?: string) =>
+        requestCore(adapter.baseUrl, route(id), { token: owner, method, query: query(instance) });
+      const controls = [
+        await send("GET", unique.id, unique.instanceId),
+        await send("GET", second.id, second.instanceId),
+      ];
+      const evidence = controls.map((read) => read.evidence);
+      const readsRecord = (read: (typeof controls)[number], record: typeof unique) => {
+        const body = read.json as { id?: unknown; instance_id?: unknown } | undefined;
+        return read.status === 200 && body?.id === record.id && body.instance_id === record.instanceId;
+      };
+      if (
+        !(
+          readsRecord(controls[0] as (typeof controls)[number], unique) &&
+          readsRecord(controls[1] as (typeof controls)[number], second)
+        )
+      ) {
+        return unverified(
+          "The owner scope did not read the fixture records from two instances when each was selected."
+        );
+      }
+      const seededKeys = new Set(fixture.records.map((entry) => entry.id));
+      let absentId = "pdpp-conformance-absent";
+      while (seededKeys.has(absentId)) {
+        absentId += "-absent";
+      }
+      const refused = (read: (typeof controls)[number], status: number, code: string) =>
+        read.status === status && errorBody(read)?.code === code;
+      const misplaced = await send("GET", unique.id, wrong);
+      evidence.push(misplaced.evidence);
+      if (!refused(misplaced, 404, "not_found")) {
+        return fail("An owner read selecting another covered instance returned a record or the wrong error.", evidence);
+      }
+      const bareReads = [await send("GET", unique.id), await send("GET", absentId)];
+      evidence.push(...bareReads.map((read) => read.evidence));
+      if (!bareReads.every((read) => refused(read, 400, "invalid_request"))) {
+        return fail(
+          "An owner fan-in detail read without instance_id must return 400 invalid_request before distinguishing a present key from an absent key.",
+          evidence
+        );
+      }
+      // Every DELETE below can remove records the inventory does not list (a
+      // malformed or selector-less request may resolve anywhere in the owner
+      // scope), so none is sent unless the adapter itself vouches that the whole
+      // namespace is disposable and isolated. The read variants above still judge
+      // a target that is not so vouched for.
+      if (adapter.multiInstanceOwnerNamespaceDisposable !== true) {
+        return unverified(OWNER_DELETE_NOT_DISPOSABLE_SKIP);
+      }
+      const bareDelete = await send("DELETE", unique.id);
+      evidence.push(bareDelete.evidence);
+      if ([405, 501].includes(bareDelete.status)) {
+        return unverified(
+          `DELETE returned ${bareDelete.status} without instance_id, leaving selector handling unobserved.`
+        );
+      }
+      if (!refused(bareDelete, 400, "invalid_request")) {
+        return fail(
+          "An owner fan-in delete without instance_id must return 400 invalid_request and leave the record in place.",
+          evidence
+        );
+      }
+      const bareAbsentDelete = await send("DELETE", absentId);
+      const wrongDelete = await send("DELETE", unique.id, wrong);
+      const after = await send("GET", unique.id, unique.instanceId);
+      evidence.push(bareAbsentDelete.evidence, wrongDelete.evidence, after.evidence);
+      if (!refused(bareAbsentDelete, 400, "invalid_request")) {
+        return fail(
+          "An owner fan-in delete of an absent key without instance_id must return 400 invalid_request before the lookup.",
+          evidence
+        );
+      }
+      if (!(refused(wrongDelete, 404, "not_found") && readsRecord(after, unique))) {
+        return fail(
+          "An owner delete selecting another covered instance removed the record or returned the wrong error.",
+          evidence
+        );
+      }
+      return pass(evidence);
+    },
+  },
   // Core Section 8 `limit`: "Records per page. Default 25, max 100." The
   // defect applies the limit to each instance and concatenates, so limit=100
   // over two instances returns up to 200 rows and a client sizing buffers from
@@ -158,16 +586,24 @@ export const MULTI_INSTANCE_CASES: readonly ConformanceCase[] = [
         if (result.stoppedAt?.reason === "status") {
           return fail(`A page of the limit=${limit} walk returned ${result.stoppedAt.status}.`, evidence);
         }
-        if (result.stoppedAt) {
-          return skip(NO_NEXT_CURSOR_SKIP);
+        const stuck = nonTerminating({ ...result, evidence });
+        if (stuck) {
+          return stuck;
         }
         const seen = result.pages.flatMap((page) => page.ids);
-        const expected = new Set(fixture.records.map((record) => record.id));
-        const duplicates = seen.filter((id, index) => seen.indexOf(id) !== index);
-        const missing = [...expected].filter((id) => !seen.includes(id));
-        if (duplicates.length > 0 || missing.length > 0 || seen.length !== expected.size) {
+        const found = coverage(seen, fixture);
+        if (found.duplicates.length > 0) {
           return fail(
-            `Walking every page at limit=${limit} returned ${seen.length} rows for ${expected.size} records (${duplicates.length} repeated, ${missing.length} missing). Each record must appear exactly once.`,
+            `Walking the pages read at limit=${limit} returned ${seen.length} rows with ${found.duplicates.length} repeated. Each record must appear exactly once.`,
+            evidence
+          );
+        }
+        if (result.stoppedAt) {
+          return unverified(NO_NEXT_CURSOR_SKIP);
+        }
+        if (found.missing.length > 0 || !found.complete) {
+          return fail(
+            `Walking every page at limit=${limit} returned ${seen.length} rows for ${found.size} records (${found.duplicates.length} repeated, ${found.missing.length} missing). Each record must appear exactly once.`,
             evidence
           );
         }
@@ -176,41 +612,95 @@ export const MULTI_INSTANCE_CASES: readonly ConformanceCase[] = [
     },
   },
 
-  // Core Section 8 stable sort: "Records are sorted by `(cursor_field,
-  // primary_key)` for cursor safety. Null or absent `cursor_field` values sort
-  // after present values." One collection, so the order is across instances:
-  // the defect emits instance A's sorted run then instance B's.
-  //
-  // `order=asc` is requested explicitly. What `order=desc` does to the
-  // primary-key tiebreak and to absent values is not stated, so it is not
-  // asserted.
   {
-    caseId: "RS-1/list-sort-order-across-instances",
-    requirementId: "RS-1",
+    caseId: "RS-33/list-sort-order-across-instances",
+    requirementId: "RS-33",
     assertion:
-      "With a grant listing two instances, records come back in (cursor_field, primary_key) order across the instances, absent cursor values last.",
+      "The merged list uses the frozen temporal sort when present and descending instance/key order by default when omitted.",
     async run(run) {
       const fixture = await arrange(run.adapter);
       if ("outcome" in fixture) {
         return fixture;
       }
-      const result = await walk(run, fixture, { limit: "100", order: "asc" });
+      if (
+        fixture.sortField === undefined ||
+        (fixture.sortField !== null && fixture.sortField !== fixture.cursorField)
+      ) {
+        return unverified(
+          "The fixture did not establish whether the granted sort field matches the seeded temporal field."
+        );
+      }
+      const query = fixture.sortField === null ? { limit: "100" } : { limit: "100", order: "asc" };
+      const result = await walk(run, fixture, query);
       if (result.stoppedAt?.reason === "status") {
         return fail(`A page of the walk returned ${result.stoppedAt.status}.`, result.evidence);
       }
-      if (result.stoppedAt) {
-        return skip(NO_NEXT_CURSOR_SKIP);
+      const stuck = nonTerminating(result);
+      if (stuck) {
+        return stuck;
       }
       const seen = result.pages.flatMap((page) => page.ids);
-      const expected = expectedAscending(fixture);
-      const firstWrong = expected.findIndex((id, index) => seen[index] !== id);
+      const expected = expectedOrder(fixture);
+      // A walk that stopped early is judged on the rows it did return, so an order defect it showed still fails.
+      const firstWrong = (result.stoppedAt ? seen : expected).findIndex(
+        (_id, index) => seen[index] !== expected[index]
+      );
+      if (firstWrong < 0 && result.stoppedAt) {
+        return unverified(NO_NEXT_CURSOR_SKIP);
+      }
       if (firstWrong >= 0 || seen.length !== expected.length) {
         return fail(
-          `Rows are not in (${fixture.cursorField}, primary key) order across instances: row ${firstWrong + 1} is "${seen[firstWrong]}", expected "${expected[firstWrong]}" (${seen.length} rows seen, ${expected.length} expected).`,
+          `Rows are not in the grant's stable sort order across instances: row ${firstWrong + 1} is "${seen[firstWrong]}", expected "${expected[firstWrong]}" (${seen.length} rows seen, ${expected.length} expected).`,
           result.evidence
         );
       }
       return pass(result.evidence);
+    },
+  },
+
+  {
+    caseId: "RS-33/list-orders-exact-instants",
+    requirementId: "RS-33",
+    assertion: "An ascending client list orders exact RFC 3339 instants and breaks ties by instance and canonical key.",
+    async run(run) {
+      // Seed out of order. The first expected row is 100 microseconds before
+      // the other three, which all denote the same instant.
+      const fixture = await run.adapter.exactInstantListFixture?.([
+        { instance: 1, id: "a", event_at: "2026-01-01T23:00:00.0002-01:00" },
+        { instance: 0, id: "\u{10000}", event_at: "2026-01-02T00:00:00.00020Z" },
+        { instance: 0, id: "\uE000", event_at: "2026-01-02T01:00:00.0002+01:00" },
+        { instance: 1, id: "z", event_at: "2026-01-02T00:00:00.0001Z" },
+      ]);
+      if (fixture?.sortField !== "event_at") {
+        return unverified("Requires exactInstantListFixture with the event_at sort field frozen in the grant.");
+      }
+      const [first, second] = fixture.instanceIds;
+      if (!(first && second) || compareCodePoints(first, second) >= 0) {
+        return unverified("Requires two fixture handles in Unicode code-point order.");
+      }
+      const result = await walk(run, fixture, { limit: "4", order: "asc" });
+      if (result.stoppedAt?.reason === "status") {
+        return fail(`A page of the walk returned ${result.stoppedAt.status}.`, result.evidence);
+      }
+      const stuck = nonTerminating(result);
+      if (stuck) {
+        return stuck;
+      }
+      const expected = [
+        recordIdentity(second, "z"),
+        recordIdentity(first, "\uE000"),
+        recordIdentity(first, "\u{10000}"),
+        recordIdentity(second, "a"),
+      ];
+      const seen = result.pages.flatMap((page) => page.ids);
+      const wrong = (result.stoppedAt ? seen : expected).some((_id, index) => seen[index] !== expected[index]);
+      if (wrong || (!result.stoppedAt && seen.length !== expected.length)) {
+        return fail(
+          "The list did not order exact instants with instance and canonical-key tie breakers.",
+          result.evidence
+        );
+      }
+      return result.stoppedAt ? unverified(NO_NEXT_CURSOR_SKIP) : pass(result.evidence);
     },
   },
 
@@ -234,16 +724,21 @@ export const MULTI_INSTANCE_CASES: readonly ConformanceCase[] = [
       if (result.stoppedAt?.reason === "status") {
         return fail(`A page of the walk returned ${result.stoppedAt.status}.`, result.evidence);
       }
+      const stuck = nonTerminating(result);
+      if (stuck) {
+        return stuck;
+      }
       if (result.stoppedAt) {
         return fail(
           `Page ${result.stoppedAt.page + 1} reported has_more: true with no next_cursor, so a client cannot continue past it although ${fixture.records.length} records span the grant's instances.`,
           result.evidence
         );
       }
-      const total = result.pages.reduce((sum, page) => sum + page.ids.length, 0);
-      if (total !== fixture.records.length) {
+      const seen = result.pages.flatMap((page) => page.ids);
+      const found = coverage(seen, fixture);
+      if (!found.complete || found.duplicates.length > 0) {
         return fail(
-          `Following next_cursor to the end returned ${total} rows for ${fixture.records.length} records.`,
+          `Following next_cursor to the end returned ${seen.length} rows for ${fixture.records.length} records (${found.duplicates.length} repeated, ${found.missing.length} missing). Each record must appear exactly once.`,
           result.evidence
         );
       }
@@ -258,7 +753,6 @@ export const MULTI_INSTANCE_CASES: readonly ConformanceCase[] = [
   {
     caseId: "RS-7/changes-since-accepted-on-multi-instance-grant",
     requirementId: "RS-7",
-    appliesWhen: (adapter) => adapter.capabilities.incrementalSync,
     assertion:
       "changes_since on a mutable_state grant listing two instances is accepted, and the terminal page carries next_changes_since.",
     async run(run) {
@@ -266,25 +760,32 @@ export const MULTI_INSTANCE_CASES: readonly ConformanceCase[] = [
       if ("outcome" in fixture) {
         return fixture;
       }
-      const result = await walk(
-        run,
-        fixture,
-        { limit: "100" },
-        { changes_since: run.adapter.changesSinceBootstrap ?? "" }
-      );
+      const result = await walk(run, fixture, { limit: "100", changes_since: "beginning" });
       if (result.stoppedAt?.reason === "status") {
         return fail(
-          `changes_since on a grant listing ${fixture.instanceIds.length} instances of a mutable_state stream returned ${result.stoppedAt.status}. Section 9 RS item 7 obliges changes_since for mutable_state streams, with no exemption for multi-instance grants.`,
+          `changes_since on a grant listing ${fixture.instanceIds.length} instances of a mutable_state stream returned ${result.stoppedAt.status}. Section 9 RS item 7 obliges changes_since for every stream, with no exemption for multi-instance grants.`,
           result.evidence
         );
       }
+      const stuck = nonTerminating(result);
+      if (stuck) {
+        return stuck;
+      }
       if (result.stoppedAt) {
-        return skip(NO_NEXT_CURSOR_SKIP);
+        return unverified(NO_NEXT_CURSOR_SKIP);
       }
       const token = result.terminal?.next_changes_since;
       if (typeof token !== "string" || token.length === 0) {
         return fail(
           "The terminal page of a changes_since read on a multi-instance grant carried no next_changes_since.",
+          result.evidence
+        );
+      }
+      const seen = result.pages.flatMap((page) => page.ids);
+      const found = coverage(seen, fixture);
+      if (!found.complete || found.duplicates.length > 0) {
+        return fail(
+          `The changes_since walk on a multi-instance grant returned ${seen.length} rows for ${fixture.records.length} fixture records (${found.duplicates.length} repeated, ${found.missing.length} missing), so it did not disclose each record once.`,
           result.evidence
         );
       }

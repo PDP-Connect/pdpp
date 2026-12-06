@@ -245,7 +245,7 @@ describe("AS-9 co-located introspection fallback (coLocatedIntrospect)", () => {
     const { streams } = await adapter.setup();
     try {
       const result = await runCase(AS9_CASE, makeContext(adapter, streams));
-      assert.equal(result.outcome, "skip");
+      assert.equal(result.outcome, "not-verified");
     } finally {
       await adapter.teardown();
     }

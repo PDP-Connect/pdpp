@@ -1,0 +1,188 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+import type { PrivateSelectionVariant } from "../adapter.ts";
+import type { ClientFixtureOwnerChoice, FixtureStreamGrant } from "../client-selection.ts";
+import type { ConformanceFamily, FamilyControls, StandInFamily } from "../family.ts";
+import type { GrantorBinding } from "../representative-approval.ts";
+import type {
+  DeclarationFetchScenario,
+  DeclarationFetchTrace,
+  DeclarationLabel,
+  IdentifierElection,
+  IdentityNames,
+  SelectionReviewTerms,
+} from "../selection-fixture.ts";
+
+export type OwnerEligibility = "eligible" | "no-instance" | "optional-ineligible" | PrivateSelectionVariant;
+
+export interface AuthorizationOwnerChoice {
+  readonly expiresAt?: string;
+  readonly language?: string;
+  readonly representativeSessions?: readonly string[];
+  readonly streams?: Readonly<Record<string, ClientFixtureOwnerChoice | null>>;
+}
+
+export interface AuthorizationReviewTerms extends SelectionReviewTerms {
+  readonly accessMode: "single_use" | "continuous";
+  readonly clientClaims?: readonly string[];
+  readonly earlierDeclarationLabels: readonly DeclarationLabel[];
+  readonly grantors?: readonly GrantorBinding[];
+  readonly streams: readonly FixtureStreamGrant[];
+}
+
+export interface AuthorizationReview {
+  readonly artifact: AuthorizationReviewTerms | null;
+  readonly earlierSteps?: readonly { readonly label: DeclarationLabel; readonly affectedChoice: boolean }[];
+  /** Only for the authenticated reviewer. */
+  readonly eligibilityExplanation?: string;
+  readonly finish: (decision: "approve" | "decline", revision: string) => Promise<Response>;
+  readonly renderedHtml?: string;
+  readonly representative?: {
+    readonly events: readonly {
+      readonly phase: "authenticated" | "verified" | "subject-review" | "approval";
+      readonly session: string;
+    }[];
+    readonly surface: string;
+    readonly approve: (session: string, revision: string) => Promise<boolean>;
+  };
+  readonly retained: () => Promise<AuthorizationReviewTerms | null>;
+  readonly revision: string;
+  readonly shown: AuthorizationReviewTerms | null;
+}
+
+export interface AuthorizationControls extends FamilyControls {
+  /**
+   * Make the source's declaration carry one stream whose schema requires no field, and name it with one
+   * field a client can select. A target without this control leaves the empty-floor records (AS-51c) Not verified.
+   */
+  readonly declareEmptyRequiredFloor?: () => Promise<{ readonly stream: string; readonly field: string }>;
+  /** Independently supplied identifier selected by the owner for this client, when observable. */
+  readonly identifierForElection?: (clientId: string) => Promise<string | null>;
+  /** Replace the synthetic persisted state and report whether its reader accepted it. */
+  readonly loadAuthorizationState: (state: unknown) => Promise<boolean>;
+  /** Changes synthetic eligibility without publishing public capabilities. */
+  readonly publishNextDeclaration: () => Promise<{ readonly version: string; readonly addedField: string }>;
+  readonly setClientIdentityNames: (names: IdentityNames, trusted: boolean) => Promise<void>;
+  readonly setDeclarationLabel: (text: string) => Promise<void>;
+  readonly setEligibility: (eligibility: OwnerEligibility) => Promise<void>;
+  readonly setIdentifierElection: (clientId: string, election: IdentifierElection) => Promise<boolean>;
+  readonly setSecondInstance: () => Promise<void>;
+}
+
+export interface AuthorizationPrivacyFinding {
+  readonly entryPoint: string;
+  readonly observationLimits: string;
+  readonly status: "exercised" | "unverified";
+  readonly timingMethod: string;
+  readonly variants: readonly PrivateSelectionVariant[];
+}
+
+export interface AuthorizationFamily extends ConformanceFamily<"authorization", AuthorizationControls> {
+  readonly client: {
+    readonly id: string;
+    readonly redirectUri: string;
+  };
+  readonly declarations?: {
+    readonly admit: (document: unknown, protectedResource?: string) => Promise<"accepted" | "rejected" | "violation">;
+    readonly read: (source: string, revision: string) => Promise<unknown>;
+    readonly fetch: (scenario: DeclarationFetchScenario) => Promise<DeclarationFetchTrace | null>;
+  };
+  /**
+   * What the target claims about the deployment under assessment, and where the claim comes
+   * from. Core Section 10 recommends PAR for production deployments only, so the PAR case needs
+   * it: no claim leaves that recommendation Not verified; a claimed test deployment makes it Not
+   * applicable on that claim.
+   */
+  readonly deployment?: { readonly purpose: "production" | "test"; readonly source: string };
+  /** Independent inventory of supported client entry points in this assessed scope. */
+  readonly entryPoints?: readonly string[];
+  /** Clients hosted on the synthetic HTTPS origin. No preregistration is performed. */
+  readonly hostedClients?: Readonly<Record<"valid" | "invalid" | "policyDenied", AuthorizationFamily["client"]>>;
+  /** Authenticated RS observation or its co-located equivalent. */
+  readonly introspect?: (token: string) => Promise<unknown>;
+  readonly metadataUrl: string;
+  readonly narrowing?: (grantId: string) => Promise<{
+    readonly keep: string;
+    readonly delete: string;
+    readonly preselected: "keep" | "delete" | null;
+    readonly finish: (disposition: "keep" | "delete") => Promise<void>;
+  } | null>;
+  readonly otherClient?: AuthorizationFamily["client"];
+  readonly privacyReport?: () => Promise<readonly AuthorizationPrivacyFinding[]>;
+  /**
+   * A processing permission this AS advertises as supported and whose request its owner review can approve.
+   * Without it a case cannot ask for a permission the AS accepts, so what the AS issues for one is Not verified.
+   */
+  readonly processingPermission?: string;
+  readonly representativeSessions?: { readonly authorized: readonly string[]; readonly unauthorized: string };
+  /** Ordinary OAuth exchanges. The adapter may connect to a deployment or dispatch in process. */
+  readonly request: (request: Request) => Promise<Response>;
+  /** Start the authenticated owner interaction through the adapter's isolated fixture. */
+  readonly review?: (location: string, choice?: AuthorizationOwnerChoice) => Promise<AuthorizationReview | null>;
+}
+
+export const AUTHORIZATION_FAULTS = [
+  "AS-1",
+  "AS-2a",
+  "AS-5a",
+  "AS-6a",
+  "AS-14a",
+  "AS-27a",
+  "AS-27b",
+  "AS-27c",
+  "AS-27d",
+  "AS-27f",
+  "AS-33",
+  "6.6-6",
+  "6.11-4",
+  "6.11-5",
+  "AS-7a",
+  "AS-34a",
+  "AS-45",
+  "AS-49",
+  "AS-52a",
+  "6.12-29",
+  "AS-56a",
+  "AS-57a",
+  "AS-3a",
+  "AS-4",
+  "AS-11a",
+  "AS-13a",
+  "AS-15a",
+  "AS-16a",
+  "AS-24a",
+  "AS-28a",
+  "AS-29a",
+  "AS-30a",
+  "AS-30d",
+  "AS-30e",
+  "AS-31a",
+  "AS-46a",
+  "AS-51a",
+  "AS-51c",
+  "AS-51d",
+  "AS-53a",
+  "7.2-13",
+  "AS-12",
+  "AS-21a",
+  "AS-22a",
+  "AS-23a",
+  "AS-36d",
+  "AS-48a",
+  "AS-50a",
+  "5.R936-2",
+  "5.10-4",
+  "5.10-8",
+  "7.4-4",
+  "7.4-5",
+  "S10-grant-integrity-2",
+  "7.24-3",
+  "6.8-24b",
+] as const;
+
+export type AuthorizationFault = (typeof AUTHORIZATION_FAULTS)[number];
+export type AuthorizationStandIn = StandInFamily<AuthorizationFamily, AuthorizationControls, AuthorizationFault>;
+
+export const AUTHORIZATION_MEMORY_LIMIT =
+  "In-process OAuth, synthetic owners and declarations, and in-memory state. No deployment, network timing, or crash-durability evidence.";

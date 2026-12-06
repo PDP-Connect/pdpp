@@ -1,0 +1,347 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { generateKeyPairSync, sign } from "node:crypto";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import { admissionExitCode } from "../src/cli/admissions.ts";
+import { assessAdmissions } from "../src/report/admissions.ts";
+import type { AttestedStatement } from "../src/report/attestation.ts";
+import {
+  ed25519Verifier,
+  reviewPayload,
+  statementPayload,
+  statementSha256,
+  subjectSha256,
+} from "../src/report/attestation.ts";
+import { assessPlan, buildAssessmentPlan } from "../src/report/plan.ts";
+import { SPEC_SOURCE } from "../src/requirements/catalog.ts";
+import { CORE_RECORDS } from "../src/requirements/records/index.ts";
+
+const SIGNED_RECORD = CORE_RECORDS.find(
+  (r) => r.role === "client" && r.level === "must" && r.evidenceMethod === "signed-statement"
+);
+const EXEC_RECORD = CORE_RECORDS.find(
+  (r) => r.role === "client" && r.level === "must" && r.evidenceMethod === "exchange"
+);
+assert.ok(SIGNED_RECORD && EXEC_RECORD);
+const required = { caseId: "executed", requirement: EXEC_RECORD };
+const reported = (withStatement: boolean, withExecution: boolean) => {
+  const records = withStatement ? [required.requirement, SIGNED_RECORD] : [required.requirement];
+  const plan = buildAssessmentPlan({ roles: ["client"], cases: [required], records });
+  const report = assessPlan({
+    subject: { id: "app", version: "1", limits: [] },
+    plan,
+    results: withExecution
+      ? [{ caseId: "executed", outcome: "pass", evidence: [{ source: "fixture", observation: "exact pass" }] }]
+      : [],
+    suite: { name: "fixture suite", version: "1", dirty: false, revision: "a".repeat(40) },
+  });
+  return { report, plan };
+};
+const intake = {
+  roles: ["client"] as const,
+  specificationVersion: SPEC_SOURCE.revision,
+  completeForm: true,
+  accountabilityConfirmed: true,
+  reportSubjectId: "app",
+  reportSubjectVersion: "1",
+  dco: true,
+  reproductionVerified: true,
+  suiteRevision: "a".repeat(40),
+  corporateIdentityAttached: true,
+  accessorLegalAttestationAttached: true,
+};
+
+test("complete evidence admits; an omitted required executable cites Appendix A 6a and its requirement", () => {
+  const good = reported(false, true);
+  const yes = assessAdmissions(good.report, intake, { plan: good.plan });
+  assert.equal(yes.roles[0]?.registered.eligible, true);
+  assert.equal(yes.roles[0]?.verified.eligible, true);
+  const bad = reported(false, false);
+  const no = assessAdmissions(bad.report, intake, { plan: bad.plan });
+  assert.equal(no.roles[0]?.registered.eligible, false);
+  assert.ok(
+    no.roles[0]?.registered.blockers.some(
+      (item) => item.item === "6a" && item.requirementIds.includes(required.requirement.id)
+    )
+  );
+});
+
+test("only freshly screened, independently reviewed residual evidence can close Registered", () => {
+  const packet = reported(true, true);
+  const signer = generateKeyPairSync("ed25519"),
+    reviewer = generateKeyPairSync("ed25519");
+  const pins = { party: { id: "app" }, artifactSha256: ["b".repeat(64)], configSha256: "c".repeat(64) };
+  const submitted = { ...intake, reportSubjectSha256: subjectSha256(pins) };
+  assert.ok(SIGNED_RECORD);
+  const fields = {
+    signer: "app",
+    reviewer: "committee",
+    kind: "reviewed" as const,
+    statement: "Exact residual duty.",
+    requirementIds: [SIGNED_RECORD.id],
+    subjectSha256: subjectSha256(pins),
+    issuedAt: "2026-11-01T00:00:00Z",
+    expiresAt: "2026-12-20T00:00:00Z",
+  };
+  const statement: AttestedStatement = {
+    ...fields,
+    signature: sign(null, Buffer.from(statementPayload(fields)), signer.privateKey).toString("base64"),
+    reviewSignature: sign(null, Buffer.from(reviewPayload(fields)), reviewer.privateKey).toString("base64"),
+  };
+  const options = {
+    plan: packet.plan,
+    statements: [statement],
+    context: {
+      now: new Date("2026-12-01T00:00:00Z"),
+      revokedStatementSha256: new Set<string>(),
+      subject: pins,
+      verifier: ed25519Verifier(
+        { app: signer.publicKey.export({ type: "spki", format: "pem" }).toString() },
+        { committee: reviewer.publicKey.export({ type: "spki", format: "pem" }).toString() }
+      ),
+    },
+  };
+  assert.equal(assessAdmissions(packet.report, submitted, options).roles[0]?.registered.eligible, false);
+  assert.equal(
+    assessAdmissions(packet.report, submitted, { ...options, allowReviewedResidualForRegistered: true }).roles[0]
+      ?.registered.eligible,
+    true
+  );
+  assert.equal(
+    assessAdmissions(packet.report, submitted, { ...options, allowReviewedResidualForRegistered: false }).roles[0]
+      ?.registered.eligible,
+    false
+  );
+  const revoked = {
+    ...options,
+    context: { ...options.context, revokedStatementSha256: new Set([statementSha256(fields)]) },
+  };
+  assert.equal(assessAdmissions(packet.report, submitted, revoked).roles[0]?.registered.eligible, false);
+  assert.equal(assessAdmissions(packet.report, intake, options).roles[0]?.registered.eligible, false);
+  for (const invalid of [
+    { ...fields, subjectSha256: "d".repeat(64) },
+    { ...fields, reviewer: fields.signer },
+  ]) {
+    const independent = invalid.reviewer !== invalid.signer;
+    const resealed: AttestedStatement = {
+      ...invalid,
+      signature: sign(null, Buffer.from(statementPayload(invalid)), signer.privateKey).toString("base64"),
+      reviewSignature: sign(
+        null,
+        Buffer.from(reviewPayload(invalid)),
+        independent ? reviewer.privateKey : signer.privateKey
+      ).toString("base64"),
+    };
+    const rejected = assessAdmissions(packet.report, submitted, {
+      ...options,
+      allowReviewedResidualForRegistered: true,
+      statements: [resealed],
+    });
+    assert.equal(rejected.roles[0]?.registered.eligible, false);
+    assert.ok(rejected.roles[0]?.registered.blockers.some(({ item }) => item === "6a"));
+  }
+  const wrongScope = { ...fields, requirementIds: [required.requirement.id] };
+  const wrongScopePacket: AttestedStatement = {
+    ...wrongScope,
+    signature: sign(null, Buffer.from(statementPayload(wrongScope)), signer.privateKey).toString("base64"),
+    reviewSignature: sign(null, Buffer.from(reviewPayload(wrongScope)), reviewer.privateKey).toString("base64"),
+  };
+  assert.equal(
+    assessAdmissions(packet.report, submitted, { ...options, statements: [wrongScopePacket] }).roles[0]?.registered
+      .eligible,
+    false
+  );
+  assert.equal(
+    assessAdmissions(packet.report, submitted, { ...options, statements: [{ ...statement, signature: "" }] }).roles[0]
+      ?.registered.eligible,
+    false
+  );
+});
+
+test("unexpected required rows and an intake subject mismatch cannot admit a clean report", () => {
+  const good = reported(false, true);
+  const extra = {
+    ...good.report,
+    required: [
+      ...good.report.required,
+      {
+        caseId: "not-in-plan",
+        requirement: required.requirement,
+        outcome: "fail" as const,
+        detail: "decoded fixture failure",
+        evidence: [{ source: "fixture", observation: "refused" }] as const,
+      },
+    ],
+  };
+  const a = assessAdmissions(extra, intake, { plan: good.plan }).roles[0]?.registered;
+  assert.equal(a?.eligible, false);
+  assert.ok(
+    a.blockers.some(({ item, requirementIds }) => item === "6a" && requirementIds.includes(required.requirement.id))
+  );
+  const b = assessAdmissions(good.report, { ...intake, reportSubjectVersion: "other" }, { plan: good.plan }).roles[0]
+    ?.registered;
+  assert.equal(b?.eligible, false);
+  assert.ok(b.blockers.some(({ item }) => item === "3"));
+});
+
+test("malformed evidence and unrecognized roles return cited blockers instead of an eligible role", () => {
+  const good = reported(false, true);
+  const wrongShape = { ...good.report, spec: undefined } as unknown as typeof good.report;
+  const malformed = assessAdmissions(wrongShape, intake, { plan: good.plan });
+  assert.deepEqual(malformed.roles, []);
+  assert.equal(malformed.inputBlockers.at(0)?.item, "6a");
+  const badRoles = { ...intake, roles: ["client", "client"] as const };
+  assert.equal(assessAdmissions(good.report, badRoles).inputBlockers.at(0)?.item, "1");
+});
+
+test("unplanned and duplicate records cannot be treated as complete evidence", () => {
+  const { plan, report } = reported(false, true);
+  const [row] = report.records;
+  assert.ok(row);
+  for (const records of [
+    [...report.records, { ...row, record: { ...row.record, id: "outside-fixture-plan" }, outcome: "fail" as const }],
+    [...report.records, row],
+  ]) {
+    const result = assessAdmissions({ ...report, records }, intake, { plan }).roles[0]?.registered;
+    assert.equal(result?.eligible, false);
+    assert.ok(result.blockers.some(({ item }) => item === "6a"));
+  }
+});
+
+test("nested malformed evidence gives a reproducibility blocker", () => {
+  const { plan, report } = reported(false, true);
+  const [line] = report.required;
+  assert.ok(line);
+  const inputs: unknown[] = [
+    { ...report, required: [{ ...line, evidence: [null] }] },
+    { ...report, required: [{ ...line, outcome: "not-applicable", condition: null }] },
+    { ...report, suite: { ...report.suite, version: 27 } },
+  ];
+  for (const input of inputs) {
+    const result = assessAdmissions(input as typeof report, intake, { plan });
+    assert.deepEqual(result.roles, []);
+    assert.equal(result.inputBlockers.at(0)?.item, "6a");
+  }
+});
+
+test("required rows are rejected if put under MAY", () => {
+  const { plan, report } = reported(false, true);
+  const reportInWrongBucket = { ...report, required: [], may: report.required };
+  const result = assessAdmissions(reportInWrongBucket, intake, { plan }).roles[0]?.registered;
+  assert.equal(result?.eligible, false);
+  assert.ok(result.blockers.some(({ item }) => item === "6a"));
+});
+
+test("every necessary planned observation must be unique, decided, and correctly conditioned", () => {
+  const { plan, report } = reported(false, true);
+  const [row] = report.required;
+  assert.ok(row);
+  const variants: (typeof report.required)[] = [
+    [row, row],
+    [
+      {
+        ...row,
+        outcome: "fail",
+        detail: "fixture did not meet the required result",
+        evidence: [{ source: "fixture", observation: "Wrong result" }],
+      },
+    ],
+    [{ ...row, outcome: "not-verified", missingInput: "missing fixture control" }],
+    [
+      {
+        ...row,
+        outcome: "not-applicable",
+        condition: { coreLine: 1, condition: "a different condition" },
+        evidence: [{ source: "fixture", observation: "observed unrelated fact" }],
+      },
+    ],
+  ];
+  for (const requiredRows of variants) {
+    const decision = assessAdmissions({ ...report, required: requiredRows }, intake, { plan });
+    assert.equal(admissionExitCode(decision, "registered"), 2);
+    assert.equal(admissionExitCode(decision, "verified"), 2);
+  }
+});
+
+test("Verified-only prerequisites leave a passing Registered result alone", () => {
+  const { plan, report } = reported(false, true);
+  const yes = assessAdmissions(report, intake, { plan });
+  assert.equal(admissionExitCode(yes, "registered"), 0);
+  assert.equal(admissionExitCode(yes, "verified"), 0);
+  for (const [change, item] of [
+    [{ corporateIdentityAttached: false }, "9"],
+    [{ accessorLegalAttestationAttached: false }, "10"],
+  ] as const) {
+    const outcome = assessAdmissions(report, { ...intake, ...change }, { plan });
+    assert.equal(admissionExitCode(outcome, "registered"), 0);
+    assert.equal(admissionExitCode(outcome, "verified"), 2);
+    assert.ok(outcome.roles[0]?.verified.blockers.some((blocker) => blocker.item === item));
+  }
+});
+
+test("Source and Operator prerequisites cite their exact role and Appendix A item", () => {
+  const { plan, report } = reported(false, true);
+  const source = assessAdmissions(report, { ...intake, roles: ["source-declaration"], sourceUpdate: true }, { plan });
+  const [sourceRole] = source.roles;
+  assert.equal(sourceRole?.registered.eligible, false);
+  assert.deepEqual(
+    sourceRole.registered.blockers.map(({ item }) => item),
+    ["6a", "7", "8", "8a"]
+  );
+  assert.ok(sourceRole.verified.blockers.some(({ item, reason }) => item === "9" && reason.includes("data holder")));
+  const operator = assessAdmissions(report, { ...intake, roles: ["resource-server"] }, { plan });
+  const [operatorRole] = operator.roles;
+  assert.equal(operatorRole?.registered.eligible, false);
+  assert.deepEqual(
+    operatorRole.registered.blockers.map(({ item }) => item),
+    ["6a", "11"]
+  );
+  assert.ok(
+    operatorRole.registered.blockers.some(({ item, reason }) => item === "6a" && reason.includes("resource-server"))
+  );
+});
+
+test("the admissions CLI emits a cited blocker and returns 2 on bad JSON in either file", () => {
+  const dir = mkdtempSync(join(tmpdir(), "pdpp-admissions-json-fixture-"));
+  try {
+    const reportPath = join(dir, "report.json");
+    const intakePath = join(dir, "intake.json");
+    const { report } = reported(false, true);
+    const moduleUrl = new URL("../src/cli/admissions.ts", import.meta.url);
+    for (const defective of ["report", "intake"]) {
+      writeFileSync(reportPath, defective === "report" ? "[" : JSON.stringify(report));
+      writeFileSync(intakePath, defective === "intake" ? "[" : JSON.stringify(intake));
+      for (const level of ["registered", "verified"]) {
+        const args = ["--report", reportPath, "--intake", intakePath, "--level", level];
+        assert.throws(
+          () =>
+            execFileSync(
+              process.execPath,
+              [
+                "--import",
+                "tsx",
+                "--input-type=module",
+                "-e",
+                `import {runAdmissions} from ${JSON.stringify(moduleUrl.href)}; process.exitCode=runAdmissions(${JSON.stringify(args)});`,
+              ],
+              { encoding: "utf8", stdio: "pipe" }
+            ),
+          (error: unknown) => {
+            assert.ok(error instanceof Error && "status" in error && "stdout" in error);
+            assert.equal(error.status, 2);
+            assert.equal(typeof error.stdout, "string");
+            assert.equal(JSON.parse(String(error.stdout)).inputBlockers[0].item, "6a");
+            return true;
+          }
+        );
+      }
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

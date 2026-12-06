@@ -30,7 +30,7 @@
 # actual data-connect version.
 #
 # Usage:
-#   reference-target.sh run [--out DIR]
+#   reference-target.sh run [--out DIR] [--case ID] [--match-report FILE]
 #                               # ONE command: install if needed (network), then
 #                               # boot -> seed -> suite -> stop inside one
 #                               # `test-sandbox --net none` invocation; writes
@@ -59,6 +59,8 @@
 #   PDPP_REF_STATE_DIR   state root for per-run dirs (default ~/.tmp/pdpp-ref-target)
 
 set -euo pipefail
+# Target diagnostics and server logs can include credentials or record contents.
+umask 077
 
 STATE_ROOT="${PDPP_REF_STATE_DIR:-$HOME/.tmp/pdpp-ref-target}"
 # The data-connect commit this target is known to work with. Keep in step with
@@ -80,6 +82,7 @@ SUITE_START=""
 GUARD=()
 LOG_FILE=""
 DB_FILE=""
+REGISTERED_GITHUB_MANIFEST=""
 
 # Credentials the suite's target config must match. Fixed here rather than
 # generated so a run is repeatable: the reference AS otherwise invents
@@ -146,7 +149,7 @@ check_pin() {
 actual_target_version() {
   local head label
   head=$(checkout_head)
-  label="data-connect@${head:0:10} reference-implementation"
+  label="data-connect@$head reference-implementation"
   case "$head" in
     "$PDPP_DC_PIN"*) ;;
     *) label="$label (UNPINNED override; pin is ${PDPP_DC_PIN:0:10})" ;;
@@ -162,6 +165,7 @@ actual_target_version() {
 # count. A package directory that is absent (older checkouts) requires nothing.
 VENDORED_BUILDS=(
   "packages/connector-protocol|packages/connector-protocol/dist/index.js"
+  "packages/collector-runtime|packages/collector-runtime/dist/index.js"
   "reference-implementation/vendor/read-core|reference-implementation/vendor/read-core/dist/index.js"
   "reference-implementation/vendor/cli|reference-implementation/vendor/cli/dist/src/index.js"
   "reference-implementation/vendor/mcp-server|reference-implementation/vendor/mcp-server/dist/src/server.js"
@@ -178,14 +182,35 @@ build_outputs_present() {
   done
 }
 
-# Everything the run needs is on disk AND was built from the checkout's current
-# HEAD. Presence of build output alone says nothing about which commit it is.
-# A dirty checkout is never considered built: its build cannot be attributed.
+# Bind all vendored dist files (including dynamically imported chunks), not
+# just the entrypoints or the saved revision. Use checkout-relative paths.
+build_cache_identity() (
+  cd "$PDPP_DC_REF" || return 1
+  local entry dir irregular digest head
+  local -a trees=()
+  head=$(checkout_head) || return 1
+  for entry in "${VENDORED_BUILDS[@]}"; do
+    dir="${entry%%|*}"
+    [ -d "$dir" ] || continue
+    [ ! -L "$dir" ] && [ ! -L "$dir/dist" ] && [ -d "$dir/dist" ] || return 1
+    irregular=$(find "$dir/dist" ! -type d ! -type f -print -quit) || return 1
+    [ -z "$irregular" ] || return 1
+    trees+=("$dir/dist")
+  done
+  digest=$(
+    if [ "${#trees[@]}" -gt 0 ]; then
+      find "${trees[@]}" -type f -print0 || return 1
+    fi | LC_ALL=C sort -z | xargs -0 -r sha256sum -z -- | sha256sum
+  ) || return 1
+  printf '%s %s\n' "$head" "${digest%% *}"
+)
+
+# A dirty checkout is never reusable, and a revision-only stamp is stale.
 is_installed() {
-  [ -d "$PDPP_DC_REF/node_modules" ] &&
-    build_outputs_present &&
-    ! checkout_dirty &&
-    [ "$(cat "$PDPP_DC_REF/$BUILT_SHA_FILE_REL" 2>/dev/null || true)" = "$(checkout_head)" ]
+  local identity
+  [ -d "$PDPP_DC_REF/node_modules" ] && build_outputs_present && ! checkout_dirty || return 1
+  identity=$(build_cache_identity) || return 1
+  [ "$(cat "$PDPP_DC_REF/$BUILT_SHA_FILE_REL" 2>/dev/null || true)" = "$identity" ]
 }
 
 # Succeeds when nothing listens on 127.0.0.1:$1.
@@ -290,7 +315,7 @@ install_locked() {
   # ordering problem, not a real dependency problem. Resolve the tree first with
   # scripts off, then build the vendored packages once everything is linked.
   log "installing dependencies (npm workspaces, lockfile-pinned)"
-  (cd "$PDPP_DC_REF" && npm install --allow-git=root --no-audit --no-fund --ignore-scripts) ||
+  (cd "$PDPP_DC_REF" && npm ci --allow-git=root --no-audit --no-fund --ignore-scripts) ||
     die "dependency install failed; see the npm output above."
 
   build_vendored_and_stamp
@@ -306,7 +331,8 @@ install_locked() {
 # There is no tolerated failure: a build that "emits usable JavaScript but exits
 # non-zero" cannot be told from one that left stale files behind.
 build_vendored_and_stamp() {
-  local entry dir buildlog
+  local entry dir buildlog initial_head identity stamp_tmp
+  initial_head=$(checkout_head)
   rm -f "$PDPP_DC_REF/$BUILT_SHA_FILE_REL"
   log "cleaning vendored build outputs"
   for entry in "${VENDORED_BUILDS[@]}"; do
@@ -336,8 +362,15 @@ build_vendored_and_stamp() {
 
   build_outputs_present ||
     die "a vendored build exited zero but left a required output missing or empty; the reference server cannot boot (it statically imports vendor/mcp-server at server/index.ts:16)."
+  [ "$(checkout_head)" = "$initial_head" ] || die "checkout HEAD changed during the build; refusing to stamp it."
   if ! checkout_dirty; then
-    checkout_head > "$PDPP_DC_REF/$BUILT_SHA_FILE_REL"
+    identity=$(build_cache_identity) || die "could not fingerprint the vendored build; refusing to stamp it."
+    stamp_tmp=$(mktemp "$PDPP_DC_REF/$BUILT_SHA_FILE_REL.XXXXXX")
+    if ! printf '%s\n' "$identity" > "$stamp_tmp" ||
+        ! mv -f -- "$stamp_tmp" "$PDPP_DC_REF/$BUILT_SHA_FILE_REL"; then
+      rm -f -- "$stamp_tmp"
+      die "could not publish the build stamp."
+    fi
   fi
 }
 
@@ -386,8 +419,11 @@ BOOT
     # Draft connections (a second instance of one connector) are refused unless
     # an operator credential-encryption key is configured. Nothing is encrypted
     # in these runs; the key is random and lives only in this process.
-    PDPP_CREDENTIAL_ENCRYPTION_KEY="$(head -c 32 /dev/urandom | base64)" \
-      exec "${guard[@]}" node --import tsx "$boot_file" > "$LOG_FILE" 2>&1 < /dev/null
+    # Keep ambient deployment flags, URLs, and credentials out of this
+    # reproducible local backend profile.
+    exec "${guard[@]}" env -i PATH="$PATH" HOME="$RUN_DIR" PDPP_DATA_DIR="$RUN_DIR/data" \
+      PDPP_CREDENTIAL_ENCRYPTION_KEY="$(head -c 32 /dev/urandom | base64)" \
+      node --import tsx "$boot_file" > "$LOG_FILE" 2>&1 < /dev/null
   ) &
   SERVER_PID=$!
   SERVER_START=$(proc_start_time "$SERVER_PID" || true)
@@ -468,10 +504,13 @@ for name in ("conformance_attachments", "conformance_private_attachments"):
     manifest["streams"].append(stream)
 json.dump(manifest, open(sys.argv[2], "w"))
 PY
-  curl -sS -o "$RUN_DIR/manifest-registration.out" -w '%{http_code}' -X POST "http://127.0.0.1:$AS_PORT/connectors" \
+  if curl -sS -o "$RUN_DIR/manifest-registration.out" -w '%{http_code}' -X POST "http://127.0.0.1:$AS_PORT/connectors" \
     -H 'Content-Type: application/json' \
-    --data-binary "@$manifest" | grep -q '^2' ||
+    --data-binary "@$manifest" | grep -q '^2'; then
+    REGISTERED_GITHUB_MANIFEST="$manifest"
+  else
     log "connector registration returned non-2xx: $(head -c 600 "$RUN_DIR/manifest-registration.out")"
+  fi
 
   # A second connector whose declaration lets the owner open several draft
   # connections, so one connector can have more than one instance. The
@@ -502,6 +541,10 @@ manifest.pop("profiles", None)
 manifest["connector_id"] = "conformance-fanin"
 manifest["connector_key"] = "conformance-fanin"
 manifest["manifest_uri"] = "https://registry.pdpp.dev/connectors/conformance-fanin"
+# Recent seeds carry an explicit Source id. A clone retaining GitHub's id
+# gives the AS two fulfillment bindings and prevents every GitHub grant.
+if "source" in manifest:
+    manifest["source"]["id"] = manifest["manifest_uri"]
 manifest["display_name"] = "Conformance fan-in"
 manifest["setup"] = {
     "credential_capture": {
@@ -593,18 +636,100 @@ stop_all() {
   stop_owned "$server" "$server_start"
 }
 
-# Per-run target config: the committed template with this run's URLs and the
-# actual data-connect version. The template is never edited.
+# Per-run target config and reproducible review manifests. Only a clean,
+# installed checkout at the configured pin can contribute review identity.
 write_target_config() {
-  python3 - "$PACKAGE_DIR/targets/reference-implementation.json" "$RUN_DIR/target.json" \
-    "$AS_PORT" "$RS_PORT" "$(actual_target_version)" <<'PY'
-import json, sys
-template, out, as_port, rs_port, version = sys.argv[1:6]
-config = json.load(open(template))
+  local commit tree="" wildcard_manifest=""
+  commit=$(checkout_head)
+  case "$commit" in
+    "$PDPP_DC_PIN"*)
+      if is_installed; then
+        tree=$(git -C "$PDPP_DC_REF" rev-parse "$commit^{tree}")
+      fi
+      ;;
+  esac
+  # At this exact DataConnect revision, GitHub's legacy registration projects
+  # each stream schema into the retained declaration unchanged. With the
+  # launcher's fresh store, review without source_narrowing keeps the field
+  # ceiling and approval by revision applies no further owner edits.
+  if [ -n "$tree" ] && [ "$commit" = 833207b332a36f3a81cee103a1f4b625a267c3ef ]; then
+    wildcard_manifest="$REGISTERED_GITHUB_MANIFEST"
+  fi
+  python3 - "$PACKAGE_DIR" "$PDPP_DC_REF" "$OUT_DIR" "$RUN_DIR" \
+    "$AS_PORT" "$RS_PORT" "$(actual_target_version)" "$commit" "$tree" "$wildcard_manifest" <<'PY'
+import hashlib
+import json
+from pathlib import Path
+import sys
+
+package, checkout, out, run = map(Path, sys.argv[1:5])
+as_port, rs_port, version, commit, tree, wildcard_manifest = sys.argv[5:]
+config = json.loads((package / "targets/reference-implementation.json").read_bytes())
+config.pop("reviewIdentity", None)
+config.pop("expectedAuthorizationServers", None)
+
+# Both audited startServer implementations pass one issuer to the RS. With
+# ambient public URLs disabled and no explicit issuer, startup constructs the
+# issuer from the bound AS port and the hostname localhost.
+if tree and commit in (
+    "59a3fb480e7f3e2d68d46b1e4ee2cb23d505d113",
+    "833207b332a36f3a81cee103a1f4b625a267c3ef",
+):
+    config["expectedAuthorizationServers"] = [f"http://localhost:{as_port}"]
+
+if wildcard_manifest:
+    manifest = json.loads(Path(wildcard_manifest).read_bytes())
+    permitted_fields = {
+        stream["name"]: sorted(set(stream["schema"]["properties"]) | set(stream["schema"].get("required", [])))
+        for stream in manifest["streams"]
+    }
+    for stream in config["streams"]:
+        if stream["name"] in permitted_fields:
+            stream["expectedUnnarrowedWildcardFields"] = permitted_fields[stream["name"]]
+
+def sha256(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+def write_manifest(name, manifest):
+    path = out / name
+    path.write_text(json.dumps(manifest, sort_keys=True, separators=(",", ":")) + "\n", encoding="utf-8")
+    return sha256(path)
+
+lockfile = checkout / "package-lock.json"
+seed = checkout / "reference-implementation/fixtures/seed-manifests/github.json"
+if tree and lockfile.is_file() and seed.is_file():
+    deployment = write_manifest("deployment-manifest.json", {
+        "schema": "pdpp-reference-deployment-v1",
+        "gitCommit": commit,
+        "gitTree": tree,
+        "packageLockSha256": sha256(lockfile),
+        "profile": "loopback-reference-as-rs-fresh-file-sqlite",
+    })
+    # Hash the public launcher and adapter sources, and an allowlisted view
+    # of the template without credential fields, endpoints or runtime state.
+    fixture = write_manifest("adapter-fixture-manifest.json", {
+        "schema": "pdpp-reference-adapter-fixture-v1",
+        "sourceSha256": {
+            name: sha256(package / name) for name in (
+                "scripts/reference-target.sh",
+                "src/harness/adapter.ts",
+                "src/targets/reference-as-adapter.ts",
+            )
+        },
+        "seedDeclarationSha256": sha256(seed),
+        "template": {
+            key: config[key] for key in (
+                "kind", "roles", "capabilities", "streams", "source", "subjectId",
+                "foreignSubjectId", "foreignSubjectRecordIds", "ownerReadParams",
+            ) if key in config
+        },
+    })
+    config["reviewIdentity"] = {"deploymentSha256": deployment, "adapterFixtureSha256": fixture}
+
 config["asUrl"] = f"http://127.0.0.1:{as_port}"
 config["rsUrl"] = f"http://127.0.0.1:{rs_port}"
 config["targetVersion"] = version
-json.dump(config, open(out, "w"), indent=2)
+(run / "target.json").write_text(json.dumps(config, indent=2) + "\n", encoding="utf-8")
 PY
 }
 
@@ -612,6 +737,22 @@ PY
 # always stop the owned process, and return the suite's exit code.
 cmd_run_inner() {
   local out="$1" rc=0
+  shift
+  local -a suite_options=() assessment_options=()
+  local one_case=0
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --case|--match-report)
+        [ $# -ge 2 ] && [ -n "$2" ] || die "$1 needs a value"
+        [ "$1" != "--case" ] || one_case=1
+        suite_options+=("$1" "$2"); shift 2 ;;
+      *) die "unknown internal run option: $1" ;;
+    esac
+  done
+  # The four-outcome assessment covers the whole suite; a one-case run has none.
+  if [ "$one_case" = 0 ]; then
+    assessment_options=(--assessment-json "$out/assessment.json" --assessment-markdown "$out/assessment.md")
+  fi
   OUT_DIR="$out"
   mkdir -p "$STATE_ROOT"
   RUN_DIR="$(mktemp -d "$STATE_ROOT/run.XXXXXX")"
@@ -631,16 +772,21 @@ cmd_run_inner() {
   port_is_free "$AS_PORT" || die "AS port $AS_PORT is already in use"
   port_is_free "$RS_PORT" || die "RS port $RS_PORT is already in use"
 
-  write_target_config
-  cp "$RUN_DIR/target.json" "$out/target.json"
+  # Recheck in the launch process as well; the outer install lock has ended.
+  # A dirty run is deliberately rebuilt without a reusable cache stamp.
+  if [ -f "$PDPP_DC_REF/$BUILT_SHA_FILE_REL" ] || ! checkout_dirty; then
+    is_installed || die "reference build cache changed before launch; run: $0 install"
+  fi
   boot_server
   cmd_seed
+  write_target_config
+  cp "$RUN_DIR/target.json" "$out/target.json"
   log "running the suite against :$AS_PORT/:$RS_PORT ($(actual_target_version))"
   # Backgrounded and waited on so a TERM/INT reaches the trap promptly instead
   # of after the suite finishes; one exec'd process, so SUITE_PID is the suite.
   (
     cd "$PACKAGE_DIR"
-    exec "${GUARD[@]}" node --import tsx src/cli.ts --target "$RUN_DIR/target.json" \
+    exec "${GUARD[@]}" node --import tsx src/cli.ts --target "$RUN_DIR/target.json" "${suite_options[@]}" "${assessment_options[@]}" \
       --json "$out/report.json" --markdown "$out/report.md" --requirements-json "$out/requirements.json" > "$out/suite.stdout" 2> "$out/suite.stderr"
   ) &
   SUITE_PID=$!
@@ -655,41 +801,76 @@ cmd_run_inner() {
 # The files one run writes into its output directory. A run clears exactly these
 # (never the rest of the directory) so a previous run's report cannot be mistaken
 # for this run's, even when this run fails before writing its own.
-OUT_FILES=(target.json report.json report.md requirements.json suite.stdout suite.stderr server.log sandbox-receipt.json)
+OUT_FILES=(assessment.json assessment.md results.json target.json report.json report.md requirements.json suite.stdout suite.stderr server.log sandbox-receipt.json deployment-manifest.json adapter-fixture-manifest.json)
 
 # Claim an output directory for this run: hold an exclusive lock for the life of
 # the process (a second run on the same directory is refused, not interleaved),
 # then remove only the files a run owns.
+reject_match_report_overlap() {
+  local out="$1" report="$2" f
+  [ -n "$report" ] || return 0
+  case "$report" in
+    "$out"/*) die "--match-report must be outside and distinct from the run output" ;;
+  esac
+  # Test inode identity too: an outside symlink or hard link can name a managed path.
+  for f in "${OUT_FILES[@]}" .run.lock; do
+    if [ "$report" -ef "$out/$f" ]; then
+      die "--match-report must be outside and distinct from the run output"
+    fi
+  done
+}
+
 claim_out_dir() {
-  local out="$1" f
+  local out="$1" report="${2:-}" f
   command -v flock >/dev/null 2>&1 || die "missing prerequisite: flock; install flock before running the reference target."
-  exec 7>"$out/.run.lock"
+  reject_match_report_overlap "$out" "$report"
+  exec 7>>"$out/.run.lock"
   flock -n 7 || die "output directory $out is in use by another run; choose a different --out or wait."
+  reject_match_report_overlap "$out" "$report"
   for f in "${OUT_FILES[@]}"; do
-    rm -f "$out/$f"
+    rm -f -- "$out/$f"
   done
 }
 
 cmd_run() {
   # Unless --out / PDPP_CONF_OUT names a directory, every run gets its own, so
   # two ordinary invocations from one directory cannot overwrite each other.
-  local out="${PDPP_CONF_OUT:-}" explicit=0
+  local out="${PDPP_CONF_OUT:-}" explicit=0 case_id="" match_report=""
+  local -a selectors=()
   [ -z "$out" ] || explicit=1
   while [ $# -gt 0 ]; do
     case "$1" in
       --out) [ $# -ge 2 ] || die "--out needs a directory"; out="$2"; explicit=1; shift 2 ;;
+      --case)
+        [ $# -ge 2 ] && [ -n "$2" ] && [ -z "$case_id" ] || die "--case needs one nonempty case ID"
+        case_id="$2"; shift 2 ;;
+      --match-report)
+        [ $# -ge 2 ] && [ -n "$2" ] && [ -z "$match_report" ] || die "--match-report needs one existing report file"
+        IFS= read -r -d '' match_report < <(realpath -e -z -- "$2") ||
+          die "--match-report needs an existing report file"
+        [ -f "$match_report" ] || die "--match-report needs an existing report file"
+        shift 2 ;;
       *) die "unknown run option: $1" ;;
     esac
   done
+  if [ -n "$match_report" ]; then
+    local original_as="${PDPP_REF_AS_PORT:-}" original_rs="${PDPP_REF_RS_PORT:-}"
+    if ! [[ "$original_as" =~ ^[1-9][0-9]{0,4}$ && "$original_rs" =~ ^[1-9][0-9]{0,4}$ ]] ||
+       (( original_as > 65535 || original_rs > 65535 || original_as == original_rs )); then
+      die "Replay needs the original PDPP_REF_AS_PORT and PDPP_REF_RS_PORT settings as distinct loopback ports."
+    fi
+  fi
   require_checkout
   check_pin
   if [ "$explicit" = 0 ]; then
     mkdir -p ./conformance-ri-out
     out="$(mktemp -d ./conformance-ri-out/run.XXXXXX)"
   fi
-  mkdir -p "$out"
-  out="$(cd "$out" && pwd)"
-  claim_out_dir "$out"
+  mkdir -p -- "$out"
+  out="$(cd -- "$out" && pwd -P)"
+  claim_out_dir "$out" "$match_report"
+  if [ -n "$case_id" ]; then selectors+=(--case "$case_id"); fi
+  if [ -n "$match_report" ]; then selectors+=(--match-report "$match_report"); fi
   log "output directory: $out"
 
   # Installing needs the network, so it happens before the sandbox is entered.
@@ -700,10 +881,10 @@ cmd_run() {
   if command -v test-sandbox >/dev/null 2>&1; then
     log "running boot -> suite -> stop inside one test-sandbox --net none invocation"
     test-sandbox --net none --receipt "$out/sandbox-receipt.json" -- \
-      bash "$SCRIPT_PATH" _run-inner "$out" || rc=$?
+      bash "$SCRIPT_PATH" _run-inner "$out" "${selectors[@]}" || rc=$?
   else
     log "NOTE: test-sandbox is not on PATH; running the same sequence WITHOUT network isolation or cgroup limits"
-    bash "$SCRIPT_PATH" _run-inner "$out" || rc=$?
+    bash "$SCRIPT_PATH" _run-inner "$out" "${selectors[@]}" || rc=$?
   fi
   log "reports: $out/report.json $out/report.md (exit $rc: 0 complete pass, 1 failures, 2 incomplete coverage)"
   return "$rc"
@@ -716,7 +897,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ]; then
     _run-inner) shift; cmd_run_inner "$@" ;;
     install) cmd_install ;;
     *)
-      printf 'usage: %s {run [--out DIR]|install}\n' "$0" >&2
+      printf 'usage: %s {run [--out DIR] [--case ID] [--match-report FILE]|install}\n' "$0" >&2
       exit 2
       ;;
   esac

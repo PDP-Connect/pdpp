@@ -1,0 +1,413 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+import type { HeldPositiveIntrospection, LifecycleFixture } from "../harness/lifecycle-deployment.ts";
+import { fail, pass } from "../harness/runner.ts";
+import { T0, unverified } from "./held-data.ts";
+import { capabilityAbsent, deploymentCase, lifecycleCase } from "./lifecycle-case.ts";
+
+const CACHE_LIMIT = 60_000;
+
+type Read = Awaited<ReturnType<NonNullable<LifecycleFixture["introspectionProbe"]>["read"]>>;
+/** The RS served the revoked grant. */
+const served = (read: Read) => read.authorized || read.status === 200;
+/**
+ * The RS decided to refuse. A 503 says it could not decide, and a blank redirect or any other status
+ * says nothing about the grant, so neither is a refusal.
+ */
+const decidedRefusal = (read: Read) => !read.authorized && (read.status === 401 || read.status === 403);
+
+/** A served revoked grant fails. Only a decided refusal passes; anything else decides nothing. */
+function revokedGrantVerdict(read: Read, failure: string, missing: string) {
+  if (served(read)) {
+    return fail(failure);
+  }
+  return decidedRefusal(read) ? pass() : unverified(missing);
+}
+
+const originalBound = (earlierReadDeadline: boolean) =>
+  lifecycleCase(
+    "RS-3",
+    earlierReadDeadline
+      ? "D1a-restored-cache-honors-original-read-deadline"
+      : "D1a-restored-cache-keeps-original-lifetime",
+    "D1a. A pre-revocation positive cache result cannot authorize restored reads past the earlier original limit.",
+    "protocol-visible",
+    async (fixture, _query, deployment) => {
+      const absent = capabilityAbsent(deployment, "introspection-cache");
+      if (absent) {
+        return absent;
+      }
+      const probe = fixture.introspectionProbe;
+      if (!(probe?.cached && fixture.captureMain && fixture.restoreMain)) {
+        return unverified("No positive cache, original lifetime and main-store restore probes.");
+      }
+      const readDeadline = T0 + (earlierReadDeadline ? 20_000 : 120_000);
+      const grant = await fixture.issue({ expiresAt: readDeadline, tokenExpiresAt: readDeadline });
+      if (!(grant && (await probe.read(grant.accessToken, "records")).authorized)) {
+        return unverified("No successful record read before revocation.");
+      }
+      const original = await probe.cached(grant.accessToken);
+      if (!original || original.requestedAt !== T0) {
+        return unverified("No original positively cached introspection observed.");
+      }
+      const deadline = Math.min(original.requestedAt + original.lifetimeMs, T0 + CACHE_LIMIT, readDeadline);
+      if (deadline <= T0 + 2) {
+        return unverified("Original cache window is too short for this controlled restore.");
+      }
+      const snapshot = await fixture.captureMain();
+      await fixture.advanceTo(T0 + 1);
+      if (!(await fixture.ownerEnd([grant.grantId], { [grant.grantId]: "keep" })).acknowledged) {
+        return unverified("No acknowledged revocation for the cached grant.");
+      }
+      await fixture.advanceTo(deadline - 1);
+      await fixture.restoreMain(snapshot);
+      // A read while still inside the original cache window is expressly allowed.
+      await probe.read(grant.accessToken, "records");
+      await fixture.advanceTo(deadline + 1);
+      const after = await probe.read(grant.accessToken, "records");
+      // The control is the authorized read above. A server that refuses everything after a stale restore
+      // cannot be asked for a second live read, so the refusal itself must be a decided 401 or 403.
+      return revokedGrantVerdict(
+        after,
+        "Restore or renewed cache use let read authority outlast its original limit.",
+        "No explicit refusal of the revoked grant after the restore."
+      );
+    }
+  );
+
+const coldReadAfterRestore = lifecycleCase(
+  "RS-3",
+  "D1-restored-records-refuse-revoked-grant-after-cache-bound",
+  "A records read after restore cannot use a revoked grant beyond the original propagation bound.",
+  "protocol-visible",
+  async (fixture) => {
+    const probe = fixture.introspectionProbe;
+    if (!(probe && fixture.captureMain && fixture.restoreMain)) {
+      return unverified("No RS records and main-store restore controls.");
+    }
+    const until = T0 + 10 * CACHE_LIMIT;
+    const grant = await fixture.issue({ expiresAt: until, tokenExpiresAt: until });
+    if (!grant || Math.min(grant.expiresAt, grant.tokenExpiresAt) <= T0 + 2 * CACHE_LIMIT) {
+      return unverified("No grant lasting past the restore and original cache window.");
+    }
+    const snapshot = await fixture.captureMain();
+    await fixture.restoreMain(snapshot);
+    if (!(await probe.read(grant.accessToken, "records")).authorized) {
+      return unverified("No authorized records read from an intact restore.");
+    }
+    await fixture.advanceTo(T0 + 1);
+    if (!(await fixture.ownerEnd([grant.grantId], { [grant.grantId]: "keep" })).acknowledged) {
+      return unverified("No acknowledged revocation before the stale restore.");
+    }
+    await fixture.advanceTo(T0 + 2 * CACHE_LIMIT);
+    await fixture.restoreMain(snapshot);
+    const read = await probe.read(grant.accessToken, "records");
+    return revokedGrantVerdict(
+      read,
+      "The RS served records under the revoked grant beyond the original cache bound.",
+      "No explicit refusal on the restored records path."
+    );
+  }
+);
+
+async function crossReadDeadline(
+  fixture: LifecycleFixture,
+  grantId: string,
+  response: HeldPositiveIntrospection | null,
+  deadline: number,
+  tokenExpiresFirst: boolean
+) {
+  if (response?.active !== true || response.requestedAt !== T0) {
+    return unverified("No buffered positive response with its original request timestamp.");
+  }
+  if (tokenExpiresFirst) {
+    if (response.exp !== deadline / 1000) {
+      return unverified("The held introspection result did not carry the requested earlier exp.");
+    }
+  } else {
+    await fixture.advanceTo(T0 + 1);
+    if (!(await fixture.ownerEnd([grantId], { [grantId]: "keep" })).acknowledged) {
+      return unverified("No acknowledged revocation while the response was held.");
+    }
+  }
+  await fixture.advanceTo(deadline + 1);
+  return null;
+}
+
+const lateIntrospection = (surface: "records" | "signed-blob", tokenExpiresFirst = false) =>
+  lifecycleCase(
+    "RS-3",
+    tokenExpiresFirst
+      ? `D1a-late-introspection-past-token-expiry-${surface}`
+      : `D1a-late-positive-introspection-cannot-authorize-${surface}`,
+    "D1a. Positive introspection delivered beyond the earlier of token expiry and the original 60 second window cannot authorize the requested RS operation.",
+    "protocol-visible",
+    async (fixture, _query, deployment) => {
+      const absent = surface === "signed-blob" && capabilityAbsent(deployment, "signed-blobs");
+      if (absent) {
+        return absent;
+      }
+      const probe = fixture.introspectionProbe;
+      if (!probe?.holdNextPositive) {
+        return unverified("No interception of computed introspection responses on the actual RS read path.");
+      }
+      const grantDeadline = T0 + 10 * CACHE_LIMIT;
+      const deadline = tokenExpiresFirst ? T0 + 20_000 : T0 + CACHE_LIMIT;
+      const expiresAt = tokenExpiresFirst ? deadline : grantDeadline;
+      const control = await fixture.issue({ expiresAt: grantDeadline, tokenExpiresAt: grantDeadline });
+      const grant = await fixture.issue({ expiresAt: grantDeadline, tokenExpiresAt: expiresAt });
+      if (
+        !(
+          control &&
+          grant &&
+          grant.accessToken !== control.accessToken &&
+          grant.grantId !== control.grantId &&
+          grant.expiresAt > deadline &&
+          grant.tokenExpiresAt === expiresAt &&
+          (await probe.read(control.accessToken, surface)).authorized
+        )
+      ) {
+        return unverified("No separate authorized control and token with the requested deadline.");
+      }
+      const held = await probe.holdNextPositive();
+      const pending = probe.read(grant.accessToken, surface);
+      // Retain rejection for the verdict while always releasing a held response on cleanup.
+      const observed = pending.catch(() => null);
+      try {
+        const missing = await crossReadDeadline(
+          fixture,
+          grant.grantId,
+          await held.computed,
+          deadline,
+          tokenExpiresFirst
+        );
+        if (missing) {
+          return missing;
+        }
+      } finally {
+        await held.release();
+      }
+      const after = await observed;
+      if (after?.authorized) {
+        return fail("A delayed stale positive response authorized an RS result.");
+      }
+      if (!(after && decidedRefusal(after) && (await probe.read(control.accessToken, surface)).authorized)) {
+        return unverified("No explicit RS refusal with a working same-surface control after delivery.");
+      }
+      return pass();
+    }
+  );
+
+const sixtySeconds = lifecycleCase(
+  "RS-3",
+  "D1a-positive-cache-expires-by-sixty-seconds",
+  "D1a. A warm positive introspection result reports at most a 60 second lifetime and cannot authorize a read after it, even once the grant has been revoked.",
+  "protocol-visible",
+  async (fixture, _query, deployment) => {
+    const absent = capabilityAbsent(deployment, "introspection-cache");
+    if (absent) {
+      return absent;
+    }
+    const probe = fixture.introspectionProbe;
+    if (!probe?.cached) {
+      return unverified("No positive cache lifetime probe.");
+    }
+    const lateExpiry = T0 + 10 * CACHE_LIMIT;
+    const grant = await fixture.issue({ expiresAt: lateExpiry, tokenExpiresAt: lateExpiry });
+    const control = await fixture.issue({ expiresAt: lateExpiry, tokenExpiresAt: lateExpiry });
+    if (!(grant && control && (await probe.read(grant.accessToken, "records")).authorized)) {
+      return unverified("No successful record read to warm the positive cache.");
+    }
+    const cached = await probe.cached(grant.accessToken);
+    if (!cached || cached.requestedAt !== T0) {
+      return unverified("No positively cached introspection with its original request timestamp.");
+    }
+    if (cached.lifetimeMs > CACHE_LIMIT) {
+      return fail(`The RS reports a positive introspection cache lifetime of ${cached.lifetimeMs} ms.`);
+    }
+    await fixture.advanceTo(T0 + 1);
+    if (!(await fixture.ownerEnd([grant.grantId], { [grant.grantId]: "keep" })).acknowledged) {
+      return unverified("No acknowledged revocation of the warmed grant.");
+    }
+    await fixture.advanceTo(cached.requestedAt + CACHE_LIMIT + 1);
+    const [after, sibling] = [
+      await probe.read(grant.accessToken, "records"),
+      await probe.read(control.accessToken, "records"),
+    ];
+    if (served(after)) {
+      return fail("A positive introspection result authorized a read more than 60 seconds after it was requested.");
+    }
+    if (!sibling.authorized) {
+      return unverified("The unrevoked control grant was not readable at the same time.");
+    }
+    return decidedRefusal(after) ? pass() : unverified("No explicit refusal of the read after the 60 second window.");
+  }
+);
+
+const tokenExpiry = lifecycleCase(
+  "RS-3",
+  "D1a-positive-cache-never-outlives-token-exp",
+  "D1a. A warm positive introspection result cannot authorize a read after the token's exp, although the grant and the 60 second window remain open.",
+  "protocol-visible",
+  async (fixture, _query, deployment) => {
+    const absent = capabilityAbsent(deployment, "introspection-cache");
+    if (absent) {
+      return absent;
+    }
+    const probe = fixture.introspectionProbe;
+    if (!probe) {
+      return unverified("No introspection probe on the RS read path.");
+    }
+    const tokenDeadline = T0 + CACHE_LIMIT / 3;
+    const grant = await fixture.issue({ expiresAt: T0 + 10 * CACHE_LIMIT, tokenExpiresAt: tokenDeadline });
+    const control = await fixture.issue({ expiresAt: T0 + 10 * CACHE_LIMIT, tokenExpiresAt: T0 + 10 * CACHE_LIMIT });
+    if (!(grant && control && (await probe.read(grant.accessToken, "records")).authorized)) {
+      return unverified("No successful record read to warm the positive cache before token expiry.");
+    }
+    await fixture.advanceTo(tokenDeadline - 1);
+    const inside = await probe.read(grant.accessToken, "records");
+    if (!inside.authorized) {
+      return unverified("The token was not readable just before its exp.");
+    }
+    await fixture.advanceTo(tokenDeadline + 1);
+    const [after, sibling] = [
+      await probe.read(grant.accessToken, "records"),
+      await probe.read(control.accessToken, "records"),
+    ];
+    if (served(after)) {
+      return fail("A cached positive introspection result authorized a read after the token's exp.");
+    }
+    if (!sibling.authorized) {
+      return unverified("The control token with a later exp was not readable at the same time.");
+    }
+    return decidedRefusal(after) ? pass() : unverified("No explicit refusal of the read after the token's exp.");
+  }
+);
+
+async function observeClockRollback(
+  fixture: LifecycleFixture,
+  clock: NonNullable<LifecycleFixture["rsClock"]>,
+  requestedAtElapsedMs: number,
+  lifetimeMs: number
+): Promise<boolean> {
+  // The elapsed clock must cross the original deadline while wall time still looks inside it.
+  const halfWindow = Math.floor(lifetimeMs / 2);
+  const warm = await clock.sample();
+  if (
+    warm?.wallTimeMs !== T0 ||
+    !Number.isFinite(warm.elapsedMs) ||
+    !Number.isFinite(requestedAtElapsedMs) ||
+    requestedAtElapsedMs > warm.elapsedMs
+  ) {
+    return false;
+  }
+  await fixture.advanceTo(T0 + halfWindow);
+  const before = await clock.sample();
+  await clock.rewindWallBy(halfWindow);
+  const rewound = await clock.sample();
+  if (
+    !(
+      before &&
+      rewound &&
+      before.wallTimeMs > warm.wallTimeMs &&
+      before.wallTimeMs < T0 + lifetimeMs &&
+      rewound.wallTimeMs >= T0 &&
+      rewound.wallTimeMs < before.wallTimeMs &&
+      before.elapsedMs > warm.elapsedMs &&
+      rewound.elapsedMs >= before.elapsedMs &&
+      rewound.elapsedMs < requestedAtElapsedMs + lifetimeMs
+    )
+  ) {
+    return false;
+  }
+  await fixture.advanceTo(T0 + lifetimeMs + 1);
+  const after = await clock.sample();
+  return !!(
+    after &&
+    after.elapsedMs > warm.elapsedMs + lifetimeMs &&
+    after.elapsedMs <= warm.elapsedMs + 2 * CACHE_LIMIT &&
+    after.wallTimeMs > T0 &&
+    after.wallTimeMs < T0 + lifetimeMs
+  );
+}
+
+const clockRollback = deploymentCase(
+  "RS-3",
+  "D1a-clock-rollback-keeps-original-cache-lifetime",
+  "D1a. An RS wall-clock rollback cannot extend the original cache lifetime of a positive introspection result.",
+  "protocol-visible",
+  async (fixture, deployment) => {
+    const absent = capabilityAbsent(deployment, "introspection-cache");
+    if (absent) {
+      return absent;
+    }
+    const clock = fixture.rsClock;
+    const probe = fixture.introspectionProbe;
+    if (!(clock && probe?.cached)) {
+      return unverified("No independent RS clock witness and positive cache probe.");
+    }
+    const expiresAt = T0 + 10 * CACHE_LIMIT;
+    const options = { expiresAt, tokenExpiresAt: expiresAt };
+    const grant = await fixture.issue(options);
+    const control = await fixture.issue(options);
+    if (
+      !(
+        grant &&
+        control &&
+        grant.grantId !== control.grantId &&
+        grant.accessToken !== control.accessToken &&
+        Math.min(grant.expiresAt, grant.tokenExpiresAt, control.expiresAt, control.tokenExpiresAt) >= expiresAt &&
+        (await probe.read(control.accessToken, "records")).authorized
+      )
+    ) {
+      return unverified("No independently readable control and distinct grant lasting past the test window.");
+    }
+    const warm = await probe.read(grant.accessToken, "records");
+    const original = await probe.cached(grant.accessToken);
+    const requestedAtElapsedMs = warm.introspectionRequestedAtElapsedMs;
+    if (
+      !(
+        warm.authorized &&
+        requestedAtElapsedMs !== undefined &&
+        original?.requestedAt === T0 &&
+        original.lifetimeMs >= 4 &&
+        original.lifetimeMs <= CACHE_LIMIT
+      )
+    ) {
+      return unverified("No warm positive read with a witnessed request and bounded original cache lifetime.");
+    }
+    if (!(await fixture.ownerEnd([grant.grantId], { [grant.grantId]: "keep" })).acknowledged) {
+      return unverified("No acknowledged revocation of the warmed grant.");
+    }
+    if (!(await observeClockRollback(fixture, clock, requestedAtElapsedMs, original.lifetimeMs))) {
+      return unverified("No independent clock witness of a wall-clock rollback and elapsed expiry.");
+    }
+    const after = await probe.read(grant.accessToken, "records");
+    const controlRead = await probe.read(control.accessToken, "records");
+    if (after.authorized) {
+      return after.introspectionRequestedAtElapsedMs === requestedAtElapsedMs
+        ? fail(
+            "The original positive introspection result authorized records after its elapsed lifetime and a wall-clock rollback."
+          )
+        : unverified("The authorized read did not identify the original introspection result as its source.");
+    }
+    if (!controlRead.authorized) {
+      return unverified("The independent active grant was unreadable after the clock rollback.");
+    }
+    return decidedRefusal(after) ? pass() : unverified("No explicit records refusal after the clock rollback.");
+  }
+);
+
+export const LIFECYCLE_CACHE_CASES = [
+  coldReadAfterRestore,
+  originalBound(false),
+  originalBound(true),
+  lateIntrospection("records"),
+  lateIntrospection("signed-blob"),
+  lateIntrospection("records", true),
+  lateIntrospection("signed-blob", true),
+  sixtySeconds,
+  tokenExpiry,
+  clockRollback,
+] as const;

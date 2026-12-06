@@ -1,0 +1,1287 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+import { isDeepStrictEqual } from "node:util";
+import { approvedTermsProblem, grantTermDifferences } from "../harness/approved-grant-terms.ts";
+import { frozenWindowMatches } from "../harness/grant-readback.ts";
+import { grantSchemaViolations, REQUIRED_GRANT_VERSION } from "../harness/grant-schema.ts";
+import { CORE_HTTP_VERSION, PDPP_VERSION_HEADER, request, requestCore } from "../harness/http.ts";
+import type { OperatorHttpFixture, OperatorRead } from "../harness/operator-http.ts";
+import { OWNER_LIST_SORT_WITNESSES, RECORD_LIST_TIME_WINDOW } from "../harness/operator-http.ts";
+import { compareCodePoints } from "../harness/record-order.ts";
+import type { CaseContext, CaseVerdict, ConformanceCase } from "../harness/runner.ts";
+import { advisory, arrange, fail, pass, shareObservation, topologyGate, unverified } from "../harness/runner.ts";
+import { compareConsentTimes, isConsentTimeValue, parseRfc3339Instant } from "../source/consent-time.ts";
+import { normalizeGrant } from "./authorization-server.ts";
+import { matchesFreshnessMembership } from "./freshness-membership.ts";
+import { advertisedGranularity, wholeUnixSecond } from "./freshness-time.ts";
+import { object, rows } from "./record-wire.ts";
+
+const CORE_ACCESS = "https://pdpp.dev/data-access";
+const CORE_RECOVERY = "https://pdpp.dev/grant-lifecycle";
+const TRAILING_SLASH = /\/$/u;
+const EXPLICIT_FRESHNESS = /^(?:s-maxage|max-age)=[1-9]\d*$/u;
+
+function readOperatorFixture({ adapter }: CaseContext) {
+  return arrange("operatorHttpFixture", async () => adapter.operatorHttpFixture?.());
+}
+
+const observeCollectionFixture = shareObservation(readOperatorFixture);
+
+function operatorCase(
+  requirementId: string,
+  slug: string,
+  assertion: string,
+  run: (fixture: OperatorHttpFixture, context: CaseContext) => CaseVerdict | Promise<CaseVerdict>,
+  observe = readOperatorFixture
+): ConformanceCase {
+  return {
+    requirementId,
+    caseId: `${requirementId}/${slug}`,
+    assertion,
+    observation: { kind: "adapter-observed" },
+    async run(context) {
+      const fixture = await observe(context);
+      return fixture
+        ? run(fixture, context)
+        : unverified("Requires independent facts or captures from operatorHttpFixture.");
+    },
+  };
+}
+
+function loopback(value?: string): URL | undefined {
+  const url = value && URL.parse(value);
+  return url &&
+    (url.protocol === "http:" || url.protocol === "https:") &&
+    ["127.0.0.1", "[::1]"].includes(url.hostname) &&
+    !(url.username || url.password || url.search || url.hash)
+    ? url
+    : undefined;
+}
+
+function knownPath(resource: URL, name: string) {
+  const suffix =
+    name === "oauth-authorization-server" || resource.pathname === "/"
+      ? resource.pathname.replace(TRAILING_SLASH, "")
+      : resource.pathname;
+  return `/.well-known/${name}${suffix}`;
+}
+
+function headerLines(exchange: OperatorRead["response"], name: string): string[] {
+  return exchange.headers.filter(([key]) => key.toLowerCase() === name.toLowerCase()).map(([, value]) => value);
+}
+
+function tokens(values: readonly string[]): string[] {
+  return values.flatMap((value) => value.split(",").map((entry) => entry.trim().toLowerCase()));
+}
+
+function confirmed(exchange: OperatorRead, selected = CORE_HTTP_VERSION): boolean {
+  return (
+    exchange.response.status === 200 &&
+    isDeepStrictEqual(headerLines(exchange.response, PDPP_VERSION_HEADER), [selected]) &&
+    !exchange.response.trailers?.some(([name]) => name.toLowerCase() === PDPP_VERSION_HEADER.toLowerCase())
+  );
+}
+
+function reusable(exchange: OperatorRead): boolean {
+  const cache = tokens(headerLines(exchange.response, "Cache-Control"));
+  const explicitFreshness = cache.some((directive) => EXPLICIT_FRESHNESS.test(directive));
+  return explicitFreshness && !cache.includes("no-store");
+}
+
+function recordEnvelope(read: OperatorRead) {
+  const body = object(read.response.body);
+  return body?.object === "list" && typeof body.has_more === "boolean" && Array.isArray(body.data) ? body : undefined;
+}
+
+const OWNER_SORT_CASE = "8.12-29/owner-list-uses-current-cursor-field";
+const OWNER_SORT_LIMIT = String(Object.keys(OWNER_LIST_SORT_WITNESSES).length);
+
+function sortScopeConfirmed(fixture: NonNullable<OperatorHttpFixture["ownerListSort"]>): boolean {
+  const { currentDeclaration: current, priorDeclaration: prior, instances, owner, client } = fixture;
+  const scope = owner?.scope;
+  if (
+    !(current?.sourceId && current.stream && current.version && prior?.version && scope && client) ||
+    current.version === prior.version ||
+    prior.sourceId !== current.sourceId ||
+    prior.stream !== current.stream ||
+    current.cursorField !== "current_at" ||
+    prior.cursorField !== "prior_at" ||
+    !isDeepStrictEqual(current.primaryKey, ["id"]) ||
+    scope.sourceId !== current.sourceId ||
+    scope.stream !== current.stream ||
+    instances?.length !== 2 ||
+    !instances.every((pair) => pair?.owner && pair.client) ||
+    compareCodePoints(instances[0].owner, instances[1].owner) >= 0 ||
+    instances[0].client === instances[1].client ||
+    !Array.isArray(scope.instanceIds) ||
+    scope.instanceIds.length !== 2 ||
+    !instances.every(({ owner: handle }) => scope.instanceIds.includes(handle))
+  ) {
+    return false;
+  }
+  const grant = object(client.grant);
+  if (
+    !grant ||
+    grantSchemaViolations(grant).length ||
+    object(grant.source)?.id !== current.sourceId ||
+    object(grant.source_declaration)?.version !== prior.version
+  ) {
+    return false;
+  }
+  const [member, extra] = grant.streams as { [key: string]: unknown; instance_ids: string[] }[];
+  return (
+    !!member &&
+    !extra &&
+    member.name === current.stream &&
+    member.sort_field === prior.cursorField &&
+    member.resources === undefined &&
+    member.time_constraint === undefined &&
+    member.instance_ids.length === 2 &&
+    instances.every(({ client: handle }) => member.instance_ids.includes(handle))
+  );
+}
+
+function capturedSortOrder(read: OperatorRead, stream: string, handles: readonly string[]): string[] | undefined {
+  const page = recordEnvelope(read);
+  const records = rows(page);
+  if (
+    !confirmed(read) ||
+    page?.has_more !== false ||
+    records?.length !== Object.keys(OWNER_LIST_SORT_WITNESSES).length
+  ) {
+    return;
+  }
+  const expected = new Map(Object.entries(OWNER_LIST_SORT_WITNESSES).map(([id, seed]) => [id, handles[seed.instance]]));
+  const order: string[] = [];
+  for (const row of records) {
+    if (
+      row.object !== "record" ||
+      row.stream !== stream ||
+      row.deleted === true ||
+      typeof row.id !== "string" ||
+      !expected.has(row.id) ||
+      row.instance_id !== expected.get(row.id)
+    ) {
+      return;
+    }
+    order.push(row.id);
+    expected.delete(row.id);
+  }
+  return order;
+}
+
+function ownerListSort({ ownerListSort: fixture }: OperatorHttpFixture): CaseVerdict {
+  if (
+    !(fixture && sortScopeConfirmed(fixture) && isDeepStrictEqual(fixture.seededRecords, OWNER_LIST_SORT_WITNESSES))
+  ) {
+    return unverified(
+      "Requires independent seed, declaration change, owner scope and historical grant evidence for the sort fixture."
+    );
+  }
+  const {
+    owner,
+    client,
+    instances,
+    currentDeclaration: { stream },
+  } = fixture;
+  const queries = [
+    [owner.asc, "asc"],
+    [owner.desc, "desc"],
+    [client.asc, "asc"],
+  ] as const;
+  if (
+    !queries.every(
+      ([read, order]) =>
+        read.stream === stream &&
+        (read.requestedVersion ?? CORE_HTTP_VERSION) === CORE_HTTP_VERSION &&
+        isDeepStrictEqual(read.query, { limit: OWNER_SORT_LIMIT, order })
+    )
+  ) {
+    return unverified(
+      "Requires ordinary bounded Core list captures in both owner directions and ascending client order."
+    );
+  }
+  const clientOrder = capturedSortOrder(
+    client.asc,
+    stream,
+    instances.map(({ client: handle }) => handle)
+  );
+  if (!isDeepStrictEqual(clientOrder, ["b", "f", "e", "c", "a", "d"])) {
+    return unverified("The positive control did not return all six records in the historical client sort order.");
+  }
+  const ownerHandles = instances.map(({ owner: handle }) => handle);
+  const asc = capturedSortOrder(owner.asc, stream, ownerHandles);
+  const desc = capturedSortOrder(owner.desc, stream, ownerHandles);
+  // d has the earlier current date. a, b and c tie on the later date. e and f have no value to sort.
+  if (asc && !isDeepStrictEqual(asc, ["d", "b", "c", "a", "e", "f"])) {
+    return fail("The ascending owner list returned the seeded records in the wrong current cursor-field order.");
+  }
+  if (desc && !isDeepStrictEqual(desc, ["a", "c", "b", "d", "f", "e"])) {
+    return fail("The descending owner list returned the seeded records in the wrong current cursor-field order.");
+  }
+  return asc && desc
+    ? pass()
+    : unverified("Both owner directions require a confirmed terminal list containing all six seeded records.");
+}
+
+function frozenTerms(grant: Record<string, unknown>) {
+  const { grant_id: _id, issued_at: _issuedAt, ...terms } = grant;
+  return normalizeGrant(terms);
+}
+
+function pairedTimeScope({ bounded, unbounded, field }: NonNullable<OperatorHttpFixture["recordListTimeWindow"]>) {
+  const controlGrant = object(unbounded.grant);
+  const narrowedGrant = object(bounded.grant);
+  if (
+    !(controlGrant && narrowedGrant) ||
+    typeof controlGrant.grant_id !== "string" ||
+    typeof narrowedGrant.grant_id !== "string" ||
+    grantSchemaViolations(controlGrant).length ||
+    grantSchemaViolations(narrowedGrant).length ||
+    controlGrant.grant_id === narrowedGrant.grant_id
+  ) {
+    return;
+  }
+  const controlTerms = frozenTerms(controlGrant);
+  const narrowedTerms = frozenTerms(narrowedGrant);
+  const [control, extraControl] = controlTerms.streams as readonly Record<string, unknown>[];
+  const [narrowed] = narrowedTerms.streams as readonly Record<string, unknown>[];
+  const { since, until } = RECORD_LIST_TIME_WINDOW;
+  if (
+    !(control && narrowed) ||
+    extraControl ||
+    typeof control.name !== "string" ||
+    !Array.isArray(control.instance_ids) ||
+    control.instance_ids.length !== 1 ||
+    !Array.isArray(control.fields) ||
+    !control.fields.includes(field) ||
+    control.resources !== undefined ||
+    control.time_constraint !== undefined ||
+    !isDeepStrictEqual(
+      { ...controlTerms, streams: [{ ...control, time_constraint: narrowed.time_constraint }] },
+      narrowedTerms
+    ) ||
+    !frozenWindowMatches(bounded.grant, narrowedGrant.grant_id, control.name, "date-time", {
+      field,
+      from: since,
+      to: until,
+    })
+  ) {
+    return;
+  }
+  return {
+    stream: control.name,
+    instance: control.instance_ids[0],
+    unboundedGrantId: controlGrant.grant_id,
+    boundedGrantId: narrowedGrant.grant_id,
+  };
+}
+
+function recordedListUrl(value: unknown, recordsPath: string, baseUrl: string): URL | undefined {
+  const expected = new URL(recordsPath, baseUrl);
+  const url = typeof value === "string" ? URL.parse(value, baseUrl) : undefined;
+  return url &&
+    url.origin === expected.origin &&
+    url.pathname === expected.pathname &&
+    !url.username &&
+    !url.password &&
+    !url.hash
+    ? url
+    : undefined;
+}
+
+function contradictsOrdinaryList(body: unknown, recordsPath: string, baseUrl: string) {
+  const page = object(body);
+  if (page?.object !== "list") {
+    return false;
+  }
+  if (Object.hasOwn(page, "next_changes_since")) {
+    return true;
+  }
+  if (!Object.hasOwn(page, "url")) {
+    return false;
+  }
+  const url = recordedListUrl(page.url, recordsPath, baseUrl);
+  return !url || url.searchParams.has("changes_since");
+}
+
+function seededWindowTimes(seeds: NonNullable<OperatorHttpFixture["recordListTimeWindow"]>["seededRecords"]) {
+  const times = new Map<string, string>();
+  for (const edge of ["before", "atSince", "inside", "atUntil"] as const) {
+    const seed = seeds?.[edge];
+    if (typeof seed?.id !== "string" || !seed.id || seed.time !== RECORD_LIST_TIME_WINDOW[edge] || times.has(seed.id)) {
+      return;
+    }
+    times.set(seed.id, seed.time);
+  }
+  return times;
+}
+
+function boundedListMembership(
+  { recordListTimeWindow }: OperatorHttpFixture,
+  { adapter, path }: CaseContext
+): CaseVerdict {
+  if (!recordListTimeWindow) {
+    return unverified("Requires ordinary unbounded and date-time-bounded client list captures.");
+  }
+  const scope = pairedTimeScope(recordListTimeWindow);
+  if (!scope) {
+    return unverified(
+      "The issued grants did not establish matching client scope and the exact frozen date-time window."
+    );
+  }
+  const { bounded, unbounded, field, seededRecords } = recordListTimeWindow;
+  const reads = [
+    [unbounded.read, scope.unboundedGrantId],
+    [bounded.read, scope.boundedGrantId],
+  ] as const;
+  if (
+    reads.some(
+      ([{ clientRecordScope }, grantId]) =>
+        clientRecordScope?.grantId !== grantId || clientRecordScope.stream !== scope.stream
+    )
+  ) {
+    return unverified("Each capture must identify its issued client grant and the granted record stream.");
+  }
+  const query = object(unbounded.read.query);
+  if (
+    !(query && isDeepStrictEqual(query, bounded.read.query)) ||
+    reads.some(([read]) => (read.requestedVersion ?? CORE_HTTP_VERSION) !== CORE_HTTP_VERSION) ||
+    Object.keys(query).some((key) => key !== "limit" && key !== "order")
+  ) {
+    return unverified(
+      "Requires matching ordinary Core list queries without a cursor, sync, filter or sparse fieldset."
+    );
+  }
+  const recordsPath = path(`/streams/${encodeURIComponent(scope.stream)}/records`);
+  if (reads.some(([{ response }]) => contradictsOrdinaryList(response.body, recordsPath, adapter.baseUrl))) {
+    return unverified("A captured list identified a different endpoint or incremental sync.");
+  }
+
+  const seededTimes = seededWindowTimes(seededRecords);
+  if (!(seededRecords && seededTimes)) {
+    return unverified("Requires four independently seeded records with distinct IDs and the prescribed exact times.");
+  }
+  const hasIdentity = (row: Record<string, unknown>): row is Record<string, unknown> & { id: string } =>
+    row.object === "record" &&
+    typeof row.id === "string" &&
+    row.id.length > 0 &&
+    row.stream === scope.stream &&
+    row.instance_id === scope.instance &&
+    row.deleted !== true;
+  const controlPage = recordEnvelope(unbounded.read);
+  const inventory = rows(controlPage);
+  if (
+    !confirmed(unbounded.read) ||
+    controlPage?.has_more !== false ||
+    inventory?.length !== seededTimes.size ||
+    !inventory.every((row) => {
+      const time = object(row.data)?.[field];
+      return hasIdentity(row) && typeof time === "string" && seededTimes.get(row.id) === time;
+    }) ||
+    new Set(inventory.map(({ id }) => id)).size !== inventory.length
+  ) {
+    return unverified(
+      "The unbounded client list did not return all four independently seeded IDs and times in one Core page."
+    );
+  }
+
+  const page = recordEnvelope(bounded.read);
+  const result = rows(page);
+  const expected = new Set([seededRecords.atSince.id, seededRecords.inside.id]);
+  if (!(confirmed(bounded.read) && page && result)) {
+    return fail("The granted bounded list did not return a successful Core records page.");
+  }
+  if (
+    result.some((row) => !(hasIdentity(row) && expected.has(row.id))) ||
+    new Set(result.map(({ id }) => id)).size !== result.length
+  ) {
+    return fail("The bounded list returned an out-of-window, unexpected or duplicate record.");
+  }
+  if (page.has_more) {
+    return unverified("The bounded capture ended before its terminal page, so complete membership is unobserved.");
+  }
+  return result.length === expected.size
+    ? pass()
+    : fail("The bounded list omitted a record at the inclusive start or inside the window.");
+}
+
+function freshnessSuccessTimes(
+  freshness: unknown,
+  authorized: readonly string[]
+): Map<string, string | null> | undefined {
+  if (
+    !(
+      Array.isArray(freshness) &&
+      freshness.length === authorized.length &&
+      matchesFreshnessMembership(freshness, authorized)
+    )
+  ) {
+    return;
+  }
+  const entries = new Map<string, string | null>();
+  for (const raw of freshness) {
+    const entry = object(raw);
+    if (
+      typeof entry?.instance_id !== "string" ||
+      (entry.last_success_at !== null && typeof entry.last_success_at !== "string")
+    ) {
+      return;
+    }
+    entries.set(entry.instance_id, entry.last_success_at);
+  }
+  return entries;
+}
+
+function freshnessMap(read: OperatorRead, authorized: readonly string[]): Map<string, string | null> | undefined {
+  const freshness = object(read.response.body)?.freshness;
+  if (Array.isArray(freshness) && freshness.some((raw) => Object.hasOwn(object(raw) ?? {}, "last_failure_at"))) {
+    return;
+  }
+  return freshnessSuccessTimes(freshness, authorized);
+}
+
+type CollectionFreshness = NonNullable<OperatorHttpFixture["freshness"]>;
+
+function attachedFreshness(capture: OperatorRead) {
+  const page = confirmed(capture) ? recordEnvelope(capture) : undefined;
+  return page && Object.hasOwn(page, "freshness") ? page : undefined;
+}
+
+function collectionFreshnessCase(
+  slug: string,
+  assertion: string,
+  judge: (fixture: CollectionFreshness) => CaseVerdict
+): ConformanceCase {
+  return operatorCase(
+    "RS-25",
+    slug,
+    assertion,
+    ({ freshness }) =>
+      freshness ? judge(freshness) : unverified("Requires ordinary client reads around fixture collections."),
+    observeCollectionFixture
+  );
+}
+
+function collectionInventory({ instances }: CollectionFreshness): readonly string[] | undefined {
+  if (
+    Array.isArray(instances) &&
+    instances.length > 0 &&
+    instances.every((id) => typeof id === "string" && id.length > 0) &&
+    new Set(instances).size === instances.length
+  ) {
+    return instances;
+  }
+  return undefined;
+}
+
+function comparableCollectionPage(before: OperatorRead, capture: OperatorRead) {
+  return isDeepStrictEqual(before.query, capture.query) &&
+    isDeepStrictEqual(before.clientRecordScope, capture.clientRecordScope)
+    ? attachedFreshness(capture)
+    : undefined;
+}
+
+function compareSuccessTimes(before: string | null, after: string | null): number {
+  if (before === null && after === null) {
+    return 0;
+  }
+  if (before === null) {
+    return isConsentTimeValue(after, "date-time") ? -1 : Number.NaN;
+  }
+  if (after === null) {
+    return isConsentTimeValue(before, "date-time") ? 1 : Number.NaN;
+  }
+  return compareConsentTimes(before, after, "date-time") ?? Number.NaN;
+}
+
+function closedCollectionInterval({ completion, observedAt, protectedMetadata }: CollectionFreshness) {
+  const granularity = protectedMetadata.status === 200 ? advertisedGranularity(protectedMetadata.body) : undefined;
+  const completed = parseRfc3339Instant(completion);
+  const observed = parseRfc3339Instant(observedAt);
+  if (!(granularity !== undefined && granularity > 0 && completed && observed)) {
+    return;
+  }
+  // Both the boundary and the end of its interval fall on whole Unix seconds.
+  const boundary = Math.floor(completed.unixMillis / 1000 / granularity) * granularity;
+  return observed.unixMillis / 1000 >= boundary + granularity ? { boundary, granularity } : undefined;
+}
+
+function collectionProgressCase(
+  slug: string,
+  assertion: string,
+  judge: (observation: {
+    order: number;
+    before: string | null;
+    after: string | null;
+    boundary: number;
+    granularity: number;
+  }) => CaseVerdict
+): ConformanceCase {
+  return collectionFreshnessCase(slug, assertion, (freshness) => {
+    const { before, afterIncluded, updatedInstance } = freshness;
+    const interval = closedCollectionInterval(freshness);
+    if (!interval) {
+      return unverified(
+        "Requires a committed collection with an interval known to have closed at the declared granularity."
+      );
+    }
+    const instances = collectionInventory(freshness);
+    if (!instances?.includes(updatedInstance)) {
+      return unverified("Requires an independently authorized handle for the collected instance.");
+    }
+    const initial = freshnessSuccessTimes(attachedFreshness(before)?.freshness, instances);
+    const included = freshnessSuccessTimes(comparableCollectionPage(before, afterIncluded)?.freshness, instances);
+    if (!(initial && included)) {
+      return unverified("Requires comparable success values for the independently authorized instances.");
+    }
+    const previous = initial.get(updatedInstance) ?? null;
+    const current = included.get(updatedInstance) ?? null;
+    const order = compareSuccessTimes(previous, current);
+    if (Number.isNaN(order)) {
+      return unverified("Requires readable success timestamps for the collected instance.");
+    }
+    return judge({ order, before: previous, after: current, ...interval });
+  });
+}
+
+type FreshnessPageCoverage = NonNullable<OperatorHttpFixture["freshnessPageCoverage"]>;
+
+function freshnessPageCase(
+  slug: string,
+  assertion: string,
+  compare: (coverage: FreshnessPageCoverage) => CaseVerdict
+): ConformanceCase {
+  return operatorCase("RS-25", slug, assertion, ({ freshnessPageCoverage }, { adapter, path }) => {
+    if (!freshnessPageCoverage) {
+      return unverified(
+        "Requires independently inventoried grant instances and populated and empty client record captures."
+      );
+    }
+    const { scope, instances, collectedInstance, neverCollectedInstance, populated, empty } = freshnessPageCoverage;
+    if (
+      !(
+        scope?.grantId &&
+        scope.stream &&
+        [populated, empty].every(
+          ({ clientRecordScope }) =>
+            clientRecordScope?.grantId === scope.grantId && clientRecordScope.stream === scope.stream
+        )
+      )
+    ) {
+      return unverified("The captures were not both bound to the client grant and stream that supplied the inventory.");
+    }
+    if (
+      !Array.isArray(instances) ||
+      collectedInstance === neverCollectedInstance ||
+      !instances.includes(collectedInstance) ||
+      !instances.includes(neverCollectedInstance) ||
+      instances.some((id) => !id) ||
+      new Set(instances).size !== instances.length
+    ) {
+      return unverified(
+        "The independent grant inventory did not establish distinct collected and never-collected handles."
+      );
+    }
+    const populatedPage = recordEnvelope(populated);
+    const emptyPage = recordEnvelope(empty);
+    if (!(confirmed(populated) && confirmed(empty) && populatedPage && emptyPage)) {
+      return unverified("Requires confirmed Core record-list captures.");
+    }
+    const recordsPath = path(`/streams/${encodeURIComponent(scope.stream)}/records`);
+    if (
+      [populatedPage, emptyPage].some(
+        (page) => Object.hasOwn(page, "url") && !recordedListUrl(page.url, recordsPath, adapter.baseUrl)
+      )
+    ) {
+      return unverified("A captured list identified a different record endpoint from the inventoried stream.");
+    }
+    const populatedRows = rows(populatedPage);
+    if (
+      populatedRows?.some(
+        (row) =>
+          row.stream !== scope.stream ||
+          typeof row.instance_id !== "string" ||
+          !instances.includes(row.instance_id) ||
+          row.instance_id === neverCollectedInstance
+      )
+    ) {
+      return unverified(
+        "The populated capture contained a record inconsistent with the inventoried stream or instances."
+      );
+    }
+    if (
+      rows(emptyPage)?.length !== 0 ||
+      !populatedRows?.some((row) => row.instance_id === collectedInstance && row.deleted !== true)
+    ) {
+      return unverified("The captures did not demonstrate a collected record and a separate empty Core record page.");
+    }
+
+    return compare(freshnessPageCoverage);
+  });
+}
+
+function comparePageMembership({ instances, populated, empty }: FreshnessPageCoverage): CaseVerdict {
+  let observed = 0;
+  for (const [label, capture] of [
+    ["populated", populated],
+    ["empty", empty],
+  ] as const) {
+    const page = object(capture.response.body);
+    if (!(page && Object.hasOwn(page, "freshness"))) {
+      continue;
+    }
+    if (!matchesFreshnessMembership(page.freshness, instances)) {
+      return fail(`The ${label} page did not list exactly the frozen grant's instance handles without stream.`);
+    }
+    observed += 1;
+  }
+  return observed === 2 ? pass() : unverified("Both captured record pages must attach optional freshness.");
+}
+
+function comparePageFreshness({
+  instances,
+  collectedInstance,
+  neverCollectedInstance,
+  populated,
+  empty,
+}: FreshnessPageCoverage): CaseVerdict {
+  const successTimes: (string | null)[] = [];
+  for (const [label, capture] of [
+    ["populated", populated],
+    ["empty", empty],
+  ] as const) {
+    if (!Object.hasOwn(object(capture.response.body) ?? {}, "freshness")) {
+      continue;
+    }
+    const freshness = freshnessMap(capture, instances);
+    if (freshness?.get(neverCollectedInstance) !== null) {
+      return fail(
+        `The ${label} page did not report exactly the granted instances with null for the never-collected instance.`
+      );
+    }
+    const success = freshness.get(collectedInstance);
+    if (success !== null && !isConsentTimeValue(success, "date-time")) {
+      return fail(`The ${label} page contained an invalid success time for the collected instance.`);
+    }
+    successTimes.push(success);
+  }
+  if (successTimes.length !== 2) {
+    return unverified("Both captured record pages must attach optional freshness.");
+  }
+  const [populatedTime, emptyTime] = successTimes;
+  if (compareSuccessTimes(populatedTime ?? null, emptyTime ?? null) !== 0) {
+    return fail("The captured pages disagreed on the collected instance's reportable success time.");
+  }
+  return populatedTime === null
+    ? unverified("The captures did not show a reportable success time for the collected instance.")
+    : pass();
+}
+
+export const OPERATOR_HTTP_CASES = [
+  {
+    caseId: OWNER_SORT_CASE,
+    clauseId: "8.12-29",
+    observation: { kind: "adapter-observed" },
+    assertion:
+      "After a declaration change, the owner list sorts by the current cursor field and keeps null and absent values last in both directions.",
+    async run({ adapter }) {
+      const fixture = await arrange("operatorHttpFixture", async () => adapter.operatorHttpFixture?.());
+      return fixture ? ownerListSort(fixture) : unverified("Requires passive captures from operatorHttpFixture.");
+    },
+  } satisfies ConformanceCase,
+  operatorCase(
+    "RS-22",
+    "ordinary-date-time-window-selects-exact-record-list-membership",
+    "An ordinary client list includes exact instants at the start and inside the grant window and excludes instants before the start and at the end.",
+    boundedListMembership
+  ),
+  operatorCase(
+    "RS-16",
+    "resource-discovery-matches-independent-identifier-and-issuer",
+    "The resource publishes metadata at its exact identifier-specific well-known path and names the configured linked issuer.",
+    async ({ resourceId }, { adapter }) => {
+      const resource = loopback(resourceId);
+      const target = loopback(adapter.baseUrl);
+      const expected = adapter.expectedAuthorizationServers;
+      if (!(resource && target && resource.origin === target.origin && Array.isArray(expected) && expected.length)) {
+        return unverified(
+          "Requires an independent loopback resource identifier and its configured enumerable issuers."
+        );
+      }
+      const observed = await request(resource.origin, knownPath(resource, "oauth-protected-resource"), {
+        redirect: "manual",
+      });
+      const body = object(observed.json);
+      const issuers = body?.authorization_servers;
+      if (
+        !(
+          observed.status === 200 &&
+          body &&
+          body.resource === resourceId &&
+          Array.isArray(issuers) &&
+          issuers.length === expected.length &&
+          expected.every((item) => issuers.includes(item))
+        )
+      ) {
+        return fail(
+          "The configured resource-specific endpoint did not publish its exact identifier and issuer inventory."
+        );
+      }
+      return typeof body.resource_name === "string" && body.resource_name.trim()
+        ? pass()
+        : advisory("The resource metadata omitted a human-readable resource_name.");
+    }
+  ),
+  operatorCase(
+    "AS-33",
+    "advertised-issuer-metadata-identifies-core-detail-types",
+    "The configured linked issuer's own metadata identifies that exact issuer and advertises both Core detail types.",
+    async (_fixture, { adapter }) => {
+      const id = adapter.authorizationServerUrl;
+      const issuer = loopback(id);
+      const expected = adapter.expectedAuthorizationServers;
+      if (!(issuer && id && expected?.includes(id))) {
+        return unverified(
+          "Requires an externally configured loopback issuer linked to the resource by independent topology facts."
+        );
+      }
+      const observed = await request(issuer.origin, knownPath(issuer, "oauth-authorization-server"), {
+        redirect: "manual",
+      });
+      const body = object(observed.json);
+      const types = body?.authorization_details_types_supported;
+      return observed.status === 200 &&
+        body?.issuer === id &&
+        Array.isArray(types) &&
+        types.includes(CORE_ACCESS) &&
+        types.includes(CORE_RECOVERY)
+        ? pass()
+        : fail("The linked AS metadata did not identify the configured issuer and both required Core detail types.");
+    }
+  ),
+  operatorCase(
+    "RS-11",
+    "authorized-browser-preflight-and-read-permit-version",
+    "The opted-in browser origin can send PDPP-Version and read its selected value on an ordinary authorized Core read.",
+    async ({ browser }, { adapter, streams, path }) => {
+      const target = loopback(adapter.baseUrl);
+      const origin = loopback(browser?.origin);
+      const [stream] = streams;
+      if (
+        !(browser && target && origin && browser.origin === origin.origin && origin.origin !== target.origin && stream)
+      ) {
+        return unverified(
+          "Requires an independently opted-in separate loopback browser origin and a seeded Core stream."
+        );
+      }
+      const endpoint = URL.parse(path(`/streams/${encodeURIComponent(stream.name)}/records`), target);
+      if (!endpoint || endpoint.origin !== target.origin) {
+        return unverified("The fixture Core read does not stay at the independently configured resource origin.");
+      }
+      const grant = await adapter.issueGrant({ streams: [{ name: stream.name, fields: stream.fields }] });
+      if (!grant) {
+        return unverified("No ordinary fixture grant for the authorized browser read.");
+      }
+      const ordinary = await requestCore(target.origin, endpoint.pathname, {
+        token: grant.accessToken,
+        redirect: "manual",
+      });
+      if (ordinary.status !== 200 || !rows(ordinary.json)) {
+        return unverified("The same-origin control did not serve a Core record list.");
+      }
+      const preflight = await request(target.origin, endpoint.pathname, {
+        method: "OPTIONS",
+        redirect: "manual",
+        headers: {
+          Origin: browser.origin,
+          "Access-Control-Request-Method": "GET",
+          "Access-Control-Request-Headers": "authorization, pdpp-version",
+        },
+      });
+      const read = await request(target.origin, endpoint.pathname, {
+        token: grant.accessToken,
+        redirect: "manual",
+        headers: { Origin: browser.origin, [PDPP_VERSION_HEADER]: CORE_HTTP_VERSION },
+      });
+      const allowsOrigin = (headers: Headers) => {
+        const allowed = headers.get("Access-Control-Allow-Origin");
+        const credentials = headers.get("Access-Control-Allow-Credentials");
+        return (
+          (allowed === browser.origin || (allowed === "*" && browser.policyAllowsAnyOrigin && !browser.credentialed)) &&
+          (browser.credentialed ? credentials === "true" : credentials !== "true")
+        );
+      };
+      const allowsHeader = (headers: Headers, field: string, name: string, allowWildcard: boolean) => {
+        const permitted = tokens([headers.get(field) ?? ""]);
+        return permitted.includes(name) || (allowWildcard && !browser.credentialed && permitted.includes("*"));
+      };
+      const supported =
+        preflight.status >= 200 &&
+        preflight.status < 300 &&
+        allowsOrigin(preflight.headers) &&
+        allowsHeader(preflight.headers, "Access-Control-Allow-Headers", "pdpp-version", true) &&
+        allowsHeader(preflight.headers, "Access-Control-Allow-Headers", "authorization", false);
+      return supported &&
+        read.status === 200 &&
+        rows(read.json) &&
+        allowsOrigin(read.headers) &&
+        read.headers.get(PDPP_VERSION_HEADER) === CORE_HTTP_VERSION &&
+        allowsHeader(read.headers, "Access-Control-Expose-Headers", "pdpp-version", true)
+        ? pass()
+        : fail(
+            "The approved browser origin did not receive the required version request and response header permissions."
+          );
+    }
+  ),
+  operatorCase(
+    "RS-11",
+    "reusable-versioned-representations-vary-by-contract",
+    "Two captured reusable HTTP representations selected by distinct supported contracts vary on PDPP-Version.",
+    ({ cache }) => {
+      if (!cache) {
+        return unverified("Requires two deployed contract variants of the same cacheable read.");
+      }
+      const { first, other } = cache;
+      if (
+        !(
+          first.requestedVersion &&
+          other.requestedVersion &&
+          first.requestedVersion !== other.requestedVersion &&
+          confirmed(first, first.requestedVersion) &&
+          confirmed(other, other.requestedVersion) &&
+          reusable(first) &&
+          reusable(other)
+        ) ||
+        isDeepStrictEqual(first.response.body, other.response.body)
+      ) {
+        return unverified("The captures did not establish two distinct, reusable version-selected representations.");
+      }
+      const varies = [first, other].every((view) => {
+        const names = tokens(headerLines(view.response, "Vary"));
+        return names.includes("*") || names.includes("pdpp-version");
+      });
+      return varies ? pass() : fail("A reusable representation omitted PDPP-Version from Vary.");
+    }
+  ),
+  operatorCase(
+    "RS-11",
+    "incompatible-list-format-keeps-its-own-http-version",
+    "A separately defined incompatible list format is served under its own identifier while the same 0.1 read returns the seeded Core list.",
+    ({ incompatibleList }) => {
+      if (!incompatibleList) {
+        return unverified(
+          "Requires paired reads on the same scope and an independently specified incompatible list format."
+        );
+      }
+      const { core, other, otherVersion, otherBody, coreRows } = incompatibleList;
+      if (
+        !otherVersion.trim() ||
+        otherVersion === CORE_HTTP_VERSION ||
+        otherBody === null ||
+        otherBody === undefined ||
+        rows(otherBody) ||
+        !coreRows.length ||
+        core.requestedVersion !== CORE_HTTP_VERSION ||
+        other.requestedVersion !== otherVersion
+      ) {
+        return unverified(
+          "The controls did not identify an incompatible second contract and the two requested versions."
+        );
+      }
+      return confirmed(core) &&
+        confirmed(other, otherVersion) &&
+        isDeepStrictEqual(rows(core.response.body), coreRows) &&
+        isDeepStrictEqual(other.response.body, otherBody)
+        ? pass()
+        : fail(
+            "A selected representation or its confirmed HTTP version differed from the independently specified contract."
+          );
+    }
+  ),
+  operatorCase(
+    "RS-11",
+    "continuation-is-bound-to-the-selected-contract",
+    "A normal cursor works under its selected Core contract and is classified as invalid_cursor at a separately confirmed supported contract.",
+    ({ cursor }) => {
+      if (!cursor) {
+        return unverified("Requires ordinary pagination captures at two independently supported HTTP contracts.");
+      }
+      const { first, original, otherContractControl, otherContractContinuation } = cursor;
+      const other = otherContractControl.requestedVersion;
+      const marker = recordEnvelope(first)?.next_cursor;
+      if (
+        !(
+          other &&
+          other !== CORE_HTTP_VERSION &&
+          confirmed(first) &&
+          confirmed(original) &&
+          confirmed(otherContractControl, other) &&
+          typeof marker === "string" &&
+          marker &&
+          original.requestedVersion === CORE_HTTP_VERSION &&
+          otherContractContinuation.requestedVersion === other &&
+          original.query?.cursor === marker &&
+          otherContractContinuation.query?.cursor === marker &&
+          isDeepStrictEqual(original.query, otherContractContinuation.query)
+        )
+      ) {
+        return unverified(
+          "The captured request did not establish the same working continuation and second supported contract."
+        );
+      }
+      const { response } = otherContractContinuation;
+      return response.status === 400 &&
+        object(object(response.body)?.error)?.code === "invalid_cursor" &&
+        isDeepStrictEqual(headerLines(response, PDPP_VERSION_HEADER), [other]) &&
+        !recordEnvelope(otherContractContinuation)
+        ? pass()
+        : fail("The second selected contract did not reject the cursor with a confirmed 400 invalid_cursor.");
+    }
+  ),
+  operatorCase(
+    "RS-11",
+    "implicit-and-explicit-contract-preserve-granted-projection",
+    "Default and explicit 0.1 responses carry one selected header and the same independently approved records.",
+    ({ projection }) => {
+      if (
+        !(
+          projection?.rows.length &&
+          projection.implicit.requestedVersion === undefined &&
+          projection.explicit.requestedVersion === CORE_HTTP_VERSION
+        )
+      ) {
+        return unverified(
+          "Requires independent approved record rows and pinned and unpinned reads under the same grant."
+        );
+      }
+      const both = [projection.implicit, projection.explicit];
+      if (both.some(({ response }) => response.trailers === undefined)) {
+        return unverified("The capture did not observe the response trailer section.");
+      }
+      return both.every(
+        (capture) => confirmed(capture) && isDeepStrictEqual(recordEnvelope(capture)?.data, projection.rows)
+      )
+        ? pass()
+        : fail("The selected header or effective authorized projection differed on the default or explicit read.");
+    }
+  ),
+  operatorCase(
+    "AS-3",
+    "extension-enabled-grants-keep-owner-approved-core-terms",
+    "Ordinary grants frozen while an optional extension is enabled authorize exactly the terms the owner approved, including processing permissions.",
+    ({ extensionIssuance }) => {
+      if (
+        !(extensionIssuance?.grants.length && extensionIssuance.extension.trim()) ||
+        [CORE_ACCESS, CORE_RECOVERY].includes(extensionIssuance.extension.trim())
+      ) {
+        return unverified(
+          "Requires an enabled optional extension outside Core and ordinary frozen grants with independently retained approved terms."
+        );
+      }
+      // A malformed grant is not skipped here: a grant that departs from the approved terms is the finding.
+      const problem = extensionIssuance.grants.map(({ approved }) => approvedTermsProblem(approved)).find(Boolean);
+      if (problem) {
+        return unverified(
+          `The retained control terms cannot serve as an independent record of what was approved: ${problem}`
+        );
+      }
+      const differences = extensionIssuance.grants.flatMap(({ approved, issuedGrant }, index) =>
+        grantTermDifferences(issuedGrant, approved).map((difference) => `grant ${index + 1}: ${difference}`)
+      );
+      return differences.length === 0
+        ? pass()
+        : fail(
+            `With extension ${extensionIssuance.extension} enabled, a frozen grant differs from the terms the owner approved. Core Section 12: an extension MUST NOT change the meaning of Core-granted access. ${differences.slice(0, 4).join("; ")}.`
+          );
+    }
+  ),
+  operatorCase(
+    "RS-11",
+    "optional-response-member-preserves-known-core-list-meaning",
+    "A harmless optional response member leaves the confirmed Core list unchanged when a client ignores that member.",
+    ({ extension }) => {
+      if (
+        !extension?.member ||
+        ["object", "data", "has_more", "next_cursor", "next_changes_since", "meta", "freshness"].includes(
+          extension.member
+        )
+      ) {
+        return unverified("Requires an explicitly arranged extension outside the known Core record-list members.");
+      }
+      const { approvedRows, control, extended, member } = extension;
+      const original = recordEnvelope(control);
+      const added = recordEnvelope(extended);
+      if (
+        !(
+          confirmed(control) &&
+          original &&
+          approvedRows.length &&
+          isDeepStrictEqual(original.data, approvedRows) &&
+          !Object.hasOwn(original, member)
+        )
+      ) {
+        return unverified("The unextended control did not confirm a comparable versioned list.");
+      }
+      if (!(added && Object.hasOwn(added, member))) {
+        return unverified("No actual list carrying the optional fixture member was captured.");
+      }
+      const { [member]: _, ...known } = added;
+      return confirmed(extended) && isDeepStrictEqual(original, known)
+        ? pass()
+        : fail("The added member changed the Core record list that a client sees when it ignores the extension.");
+    }
+  ),
+  operatorCase(
+    "RS-3",
+    "ordinary-uncached-read-uses-only-authenticated-introspection",
+    "The ordinary separated read records one authenticated introspection exchange and no other AS lookup.",
+    ({ separatedRead }, { adapter }) => {
+      const gate = topologyGate(adapter, "separated-deployment");
+      if (gate) {
+        return gate;
+      }
+      if (!separatedRead?.calls.length) {
+        return unverified("Requires a complete per-request AS boundary trace.");
+      }
+      const { calls, read } = separatedRead;
+      const active = object(read.introspection.body);
+      if (
+        !(
+          read.result.status === 200 &&
+          rows(read.result.body)?.length &&
+          read.introspection.status === 200 &&
+          active?.active === true &&
+          active.pdpp_token_kind === "client"
+        )
+      ) {
+        return unverified(
+          "The captured operation did not establish a successful client read from a positive introspection."
+        );
+      }
+      const [call] = calls;
+      return calls.length === 1 &&
+        call?.operation === "introspection" &&
+        call.authenticatedAsResourceServer &&
+        call.status === read.introspection.status
+        ? pass()
+        : fail("A separated record read made more than one AS lookup or omitted authenticated introspection.");
+    }
+  ),
+  collectionFreshnessCase(
+    "freshness-capability-is-discoverable",
+    "Protected resource metadata declares the granularity for freshness exercised by the collection fixture.",
+    ({ before, afterExcluded, afterIncluded, protectedMetadata }) => {
+      if (![before, afterExcluded, afterIncluded].some(attachedFreshness)) {
+        return unverified("Requires a confirmed Core client record list that attaches freshness.");
+      }
+      const metadata = object(protectedMetadata.body);
+      return protectedMetadata.status === 200 &&
+        metadata &&
+        Object.hasOwn(metadata, "pdpp_freshness_granularity_seconds")
+        ? pass()
+        : fail("Protected resource metadata did not declare a granularity for the captured client freshness.");
+    }
+  ),
+  collectionFreshnessCase(
+    "freshness-collection-captures-omit-failure-time",
+    "Ordinary client record lists captured around collections omit last_failure_at.",
+    ({ before, afterExcluded, afterIncluded }) => {
+      let incomplete = false;
+      let observed = false;
+      for (const capture of [before, afterExcluded, afterIncluded]) {
+        const page = attachedFreshness(capture);
+        if (!page) {
+          continue;
+        }
+        if (!Array.isArray(page.freshness)) {
+          incomplete = true;
+          continue;
+        }
+        for (const raw of page.freshness) {
+          const entry = object(raw);
+          if (!entry) {
+            incomplete = true;
+          } else if (Object.hasOwn(entry, "last_failure_at")) {
+            return fail("A captured client record list disclosed last_failure_at.");
+          } else {
+            observed = true;
+          }
+        }
+      }
+      return observed && !incomplete
+        ? pass()
+        : unverified("Requires readable client freshness entries to check for last_failure_at.");
+    }
+  ),
+  collectionFreshnessCase(
+    "freshness-collection-membership-matches-frozen-grant",
+    "Comparable collection captures that attach freshness list each independently granted instance once and omit stream.",
+    (freshness) => {
+      const instances = collectionInventory(freshness);
+      if (!instances) {
+        return unverified("Requires an independent instance inventory for the captured collection's client grant.");
+      }
+      const { before, afterExcluded, afterIncluded } = freshness;
+      const pages = [before, afterExcluded, afterIncluded].flatMap((capture) => {
+        const page = comparableCollectionPage(before, capture);
+        return page ? [page] : [];
+      });
+      if (!pages.length) {
+        return unverified("Requires a comparable Core client record list that attaches freshness.");
+      }
+      return pages.every((page) => matchesFreshnessMembership(page.freshness, instances))
+        ? pass()
+        : fail("A collection capture did not list exactly the frozen grant's instance handles without stream.");
+    }
+  ),
+  collectionFreshnessCase(
+    "freshness-stays-in-grant-scope-and-follows-committed-progress",
+    "Freshness stays unchanged after an out-of-scope collection and on instances untouched by the in-scope collection.",
+    (freshness) => {
+      const { before, afterExcluded, afterIncluded, updatedInstance } = freshness;
+      const instances = collectionInventory(freshness);
+      if (!(instances && instances.length > 1 && instances.includes(updatedInstance))) {
+        return unverified("Requires independently granted instances for the fixture collections.");
+      }
+      const initial = freshnessSuccessTimes(attachedFreshness(before)?.freshness, instances);
+      if (!initial) {
+        return unverified("Requires initial success values for the independently authorized instances.");
+      }
+      const unchanged = [
+        { capture: afterExcluded, handles: instances },
+        { capture: afterIncluded, handles: instances.filter((instance) => instance !== updatedInstance) },
+      ];
+      const comparisons = unchanged.flatMap(({ capture, handles }) => {
+        const after = freshnessSuccessTimes(comparableCollectionPage(before, capture)?.freshness, instances);
+        if (!after) {
+          return [Number.NaN];
+        }
+        return handles.map((instance) =>
+          compareSuccessTimes(initial.get(instance) ?? null, after.get(instance) ?? null)
+        );
+      });
+      if (comparisons.some((order) => order < 0 || order > 0)) {
+        return fail("Freshness changed for data outside the scope of the fixture collection.");
+      }
+      return comparisons.every((order) => order === 0)
+        ? pass()
+        : unverified("Requires comparable success values for the independently authorized instances.");
+    }
+  ),
+  collectionProgressCase(
+    "freshness-advances-after-committed-collection",
+    "An independently observed committed collection advances last_success_at for the updated instance.",
+    ({ order, before, boundary, granularity }) => {
+      const initialSecond = wholeUnixSecond(before);
+      if (before !== null && (initialSecond === undefined || initialSecond % granularity !== 0)) {
+        return unverified(
+          "The initial success time does not establish a valid collection interval for measuring progress."
+        );
+      }
+      if (initialSecond === boundary) {
+        return unverified("The fixture did not distinguish the original value from the later collection interval.");
+      }
+      return order < 0 ? pass() : fail("Last success did not advance after the committed authorized collection.");
+    }
+  ),
+  collectionProgressCase(
+    "freshness-truncates-known-collection-completion",
+    "Last success equals the declared interval boundary of the independently timed collection.",
+    ({ order, after, boundary, granularity }) => {
+      const second = wholeUnixSecond(after);
+      if (after !== null && (second === undefined || second % granularity !== 0)) {
+        return fail("Client last_success_at does not align with the declared granularity.");
+      }
+      if (after === null || order === 0) {
+        return unverified(
+          "The captured success did not advance to a value that can be compared with the new collection."
+        );
+      }
+      return second === boundary
+        ? pass()
+        : fail("Client last_success_at disagreed with the truncated completion time of the committed collection.");
+    }
+  ),
+  freshnessPageCase(
+    "freshness-covers-instances-absent-from-record-pages",
+    "Populated and empty client record pages that attach freshness include every granted instance, with null for a never-collected instance.",
+    comparePageFreshness
+  ),
+  freshnessPageCase(
+    "freshness-page-membership-matches-frozen-grant",
+    "Populated and empty client record pages that attach freshness list every frozen grant instance exactly once and omit stream.",
+    comparePageMembership
+  ),
+  operatorCase(
+    "RS-25",
+    "freshness-snapshot-survives-collection-between-sync-pages",
+    "A continuation repeats the first page's freshness snapshot while a new synchronization observes committed progress.",
+    ({ freshnessSnapshot }) => {
+      if (!freshnessSnapshot) {
+        return unverified("Requires a paged sync and a new same-scope session after independent fixture collection.");
+      }
+      const { first, continuation, newSession } = freshnessSnapshot;
+      const old = recordEnvelope(first);
+      const next = recordEnvelope(continuation);
+      const cursor = old?.next_cursor;
+      const instances = Array.isArray(old?.freshness)
+        ? old.freshness.map((item) => object(item)?.instance_id).filter((id) => typeof id === "string")
+        : [];
+      const previous = freshnessMap(first, instances);
+      const current = freshnessMap(newSession, instances);
+      if (
+        !(
+          [first, continuation, newSession].every((capture) => confirmed(capture)) &&
+          old?.has_more === true &&
+          typeof cursor === "string" &&
+          cursor &&
+          continuation.query?.cursor === cursor &&
+          first.query?.changes_since === "beginning" &&
+          isDeepStrictEqual(first.query, newSession.query) &&
+          previous &&
+          current &&
+          !isDeepStrictEqual(previous, current)
+        )
+      ) {
+        return unverified(
+          "The initial and fresh sync captures did not demonstrate the same scope and an observable intervening freshness change."
+        );
+      }
+      return next && isDeepStrictEqual(old.freshness, next.freshness)
+        ? pass()
+        : fail("The same sync continuation changed or omitted the first page's freshness snapshot.");
+    }
+  ),
+  operatorCase(
+    "RS-11",
+    "recognized-retained-grant-schema-survives-current-declaration-change",
+    "A recognized retained grant keeps its independent schema and declaration versions and still enforces the original projection under HTTP 0.1.",
+    ({ retainedGrant }) => {
+      if (!(retainedGrant?.rows.length && !grantSchemaViolations(retainedGrant.issuedGrant).length)) {
+        return unverified("Requires a complete initially issued grant and independently seeded visible rows.");
+      }
+      const { issuedGrant, resolvedGrant, read, currentDeclarationRevision } = retainedGrant;
+      const original = object(issuedGrant);
+      if (!original || object(original.source_declaration)?.version === currentDeclarationRevision) {
+        return unverified("An independently observed change of declaration revision is required.");
+      }
+      const resolved = object(resolvedGrant);
+      if (
+        !(
+          resolved &&
+          !grantSchemaViolations(resolved).length &&
+          isDeepStrictEqual(normalizeGrant(original), normalizeGrant(resolved))
+        )
+      ) {
+        return unverified("The RS did not receive the same complete recognized grant in the later capture.");
+      }
+      return original.version === REQUIRED_GRANT_VERSION &&
+        confirmed(read) &&
+        isDeepStrictEqual(recordEnvelope(read)?.data, retainedGrant.rows)
+        ? pass()
+        : fail("The HTTP contract or new declaration version changed enforcement of the recognized retained grant.");
+    }
+  ),
+] as const;

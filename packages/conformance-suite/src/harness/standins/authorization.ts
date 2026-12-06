@@ -1,0 +1,987 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+// biome-ignore-all lint/suspicious/useAwait: The family contract is async and this stand-in runs in process.
+
+import { createHash, createHmac, randomBytes, randomUUID } from "node:crypto";
+import { clientCredentials } from "../client-authentication.ts";
+import { createFixtureGrants } from "../client-grants.ts";
+import { FIXTURE_AS_PATHS, parseAuthorizationDetails } from "../client-oauth.ts";
+import type { ClientFixtureSource, Detail, FixtureGrant } from "../client-selection.ts";
+import { approveDetail, DATA_ACCESS, LIFECYCLE_RECOVERY, object, validDataAccessDetail } from "../client-selection.ts";
+import type {
+  AuthorizationFault,
+  AuthorizationReviewTerms,
+  AuthorizationStandIn,
+  OwnerEligibility,
+} from "../families/authorization.ts";
+import { AUTHORIZATION_MEMORY_LIMIT } from "../families/authorization.ts";
+import type { IdentifierElection, IdentityNames } from "../selection-fixture.ts";
+import { SELECTION_FIXTURE as FIXTURE, DECLARATION_SELECTION_FIXTURE as SEEDS } from "../selection-fixture.ts";
+import { createDeclarationRegistry } from "./authorization-declarations.ts";
+import { prepareRepresentatives, REPRESENTATIVE_SESSIONS } from "./authorization-representatives.ts";
+import { renderReview } from "./authorization-review.ts";
+
+const ORIGIN = "https://as.conformance.invalid";
+const PKCE_CHALLENGE = /^[A-Za-z0-9_-]{43}$/u;
+const PAR_LIFETIME = 60;
+const POSITIVE_DAYS = /^P0*[1-9]\d*D$/u;
+const DECLARED_PURPOSE = "https://pdpp.dev/purpose/personalization";
+/** The one processing permission this stand-in supports: advertised, and issued exactly as requested. */
+const SUPPORTED_PERMISSION = "urn:conformance:processing:supported";
+const LEGACY_TRAINING_PURPOSE = "https://pdpp.dev/purpose/ai_training";
+const CHOSEN_IDENTIFIER = "did:example:fixture-owner-choice";
+const RECOVERY = LIFECYCLE_RECOVERY;
+const P = FIXTURE_AS_PATHS;
+
+const source: ClientFixtureSource = {
+  id: FIXTURE.source,
+  version: FIXTURE.revision,
+  kind: "connector",
+  streams: [
+    {
+      name: FIXTURE.stream,
+      requiredFields: [FIXTURE.floor],
+      fields: [FIXTURE.floor, FIXTURE.minimum, FIXTURE.removable, FIXTURE.outside, FIXTURE.timeField],
+      instanceIds: ["instance-a"],
+      consentTime: { field: FIXTURE.timeField, type: "date" },
+      cursorField: FIXTURE.timeField,
+      views: { summary: [FIXTURE.minimum] },
+    },
+    {
+      name: FIXTURE.optional,
+      requiredFields: [FIXTURE.floor],
+      fields: [FIXTURE.floor, FIXTURE.minimum],
+      instanceIds: ["instance-a"],
+    },
+    {
+      name: FIXTURE.dateTime,
+      requiredFields: [FIXTURE.floor],
+      fields: [FIXTURE.floor, FIXTURE.instantField],
+      instanceIds: ["instance-a"],
+      consentTime: { field: FIXTURE.instantField, type: "date-time" },
+      cursorField: FIXTURE.instantField,
+    },
+    ...[SEEDS.dates, SEEDS.instants].map(({ stream, cursor, consent, format }) => ({
+      name: stream,
+      requiredFields: [FIXTURE.floor],
+      fields: [FIXTURE.floor, cursor, consent],
+      instanceIds: ["instance-a"],
+      consentTime: { field: consent, type: format },
+      cursorField: cursor,
+      views: { chronological: [cursor] },
+    })),
+    {
+      name: SEEDS.compound.stream,
+      requiredFields: SEEDS.compound.key,
+      fields: SEEDS.compound.key,
+      instanceIds: ["instance-a"],
+      primaryKey: SEEDS.compound.key,
+    },
+    {
+      name: SEEDS.period.stream,
+      requiredFields: [FIXTURE.floor],
+      fields: [FIXTURE.floor, SEEDS.period.field],
+      instanceIds: ["instance-a"],
+      consentTime: { field: SEEDS.period.field, type: "date" },
+    },
+  ],
+  presets: { basic: [{ name: FIXTURE.stream, view: "summary" }] },
+};
+
+/** A stream whose schema requires no field, added only when a case asks for it (AS-51c). */
+const EMPTY_FLOOR_STREAM = { name: "fixture_unrequired_notes", fields: ["title", "note"] };
+
+/** Public validation uses an owner-independent declaration and treats handles as opaque strings. */
+function meetsPublicCapabilities(detail: Detail, declaration: ClientFixtureSource, permitUndeclared: boolean): boolean {
+  const request =
+    typeof detail.selection_preset === "string" ? declaration.presets?.[detail.selection_preset] : detail.streams;
+  if (!Array.isArray(request)) {
+    return permitUndeclared;
+  }
+  return request.every((value) => {
+    const stream = object(value);
+    if (!stream) {
+      return false;
+    }
+    if (permitUndeclared && stream.name !== "*" && !declaration.streams.some(({ name }) => name === stream.name)) {
+      return true;
+    }
+    const { selection_preset: _preset, ...base } = detail;
+    const handles = Array.isArray(stream.instance_ids) ? stream.instance_ids : ["public-shape-control"];
+    const publicShape = {
+      ...declaration,
+      streams: declaration.streams.map((member) => ({ ...member, instanceIds: handles })),
+    };
+    return approveDetail({ ...base, streams: [{ ...stream, necessity: "required" }] }, [publicShape], {}) !== undefined;
+  });
+}
+
+function detailRequestsMinimum(detail: Detail | undefined): boolean {
+  return Array.isArray(detail?.streams) && detail.streams.some((stream) => object(stream)?.minimum !== undefined);
+}
+
+/** Deliberately broken variants of the issued stream terms, used only in synthetic calibration. */
+function withStreamFault<
+  Stream extends { readonly required_fields: readonly string[]; readonly time_constraint?: { readonly type: string } },
+>(stream: Stream, fault: AuthorizationFault | undefined): Stream {
+  if (fault === "AS-27f" && stream.time_constraint?.type === "date-time") {
+    return { ...stream, time_constraint: { ...stream.time_constraint, type: "date" } };
+  }
+  if (fault === "AS-51c" && stream.required_fields.length === 0) {
+    const { required_fields: _empty, ...withoutFloor } = stream;
+    return withoutFloor as unknown as Stream;
+  }
+  return stream;
+}
+
+/** The request bounds the date-time stream, whose time capability a private eligibility state can remove. */
+function requestsInstantRange(detail: Detail): boolean {
+  return (
+    Array.isArray(detail.streams) &&
+    detail.streams.some(
+      (stream) => object(stream)?.name === FIXTURE.dateTime && object(stream)?.time_range !== undefined
+    )
+  );
+}
+
+function requestsMinimum(params: URLSearchParams): boolean {
+  return detailRequestsMinimum(object(parseAuthorizationDetails(params.get("authorization_details") ?? "")?.[0]));
+}
+
+/** Deliberately broken variant of one public check, used only in synthetic calibration. */
+function omitPublicCheck(detail: Detail, fault: AuthorizationFault | undefined): Detail {
+  const { streams, ...members } = detail;
+  if (fault === "AS-5a" && streams !== undefined && detail.selection_preset !== undefined) {
+    const { selection_preset: _preset, ...remaining } = detail;
+    return remaining;
+  }
+  const duration = object(detail.retention)?.max_duration;
+  if (
+    (fault === "AS-31a" && duration === "P1M") ||
+    (fault === "7.24-3" && duration !== undefined && !(typeof duration === "string" && POSITIVE_DAYS.test(duration)))
+  ) {
+    const { retention: _retention, ...ordinary } = detail;
+    return ordinary;
+  }
+  const asked = detail.processing_permissions;
+  const isSupportedRequest = Array.isArray(asked) && asked.length > 0 && asked.every((p) => p === SUPPORTED_PERMISSION);
+  // The AS-14a fault ignores a malformed or unsupported permission; a supported one is the AS-36d case's subject.
+  if (fault === "AS-14a" && !isSupportedRequest) {
+    const { processing_permissions: _permissions, ...ordinary } = detail;
+    return ordinary;
+  }
+  if (fault === "6.6-6") {
+    return {
+      ...Object.fromEntries(
+        Object.entries(members).filter(([key]) =>
+          [
+            "type",
+            "source",
+            "purpose_code",
+            "purpose_description",
+            "access_mode",
+            "processing_permissions",
+            "retention",
+            "selection_preset",
+            "client_claims",
+          ].includes(key)
+        )
+      ),
+      ...(streams === undefined ? {} : { streams }),
+    };
+  }
+  if ((fault === "6.11-4" || fault === "6.11-5" || fault === "AS-27b") && Array.isArray(streams)) {
+    return {
+      ...members,
+      streams: streams.map((row) => {
+        const stream = object(row);
+        if (fault === "6.11-4" && stream && Array.isArray(stream.fields) && stream.fields.includes("*")) {
+          return { ...stream, fields: ["*"] };
+        }
+        if (fault === "6.11-5" && stream && "resources" in stream && Array.isArray(stream.instance_ids)) {
+          return { ...stream, instance_ids: stream.instance_ids.slice(0, 1) };
+        }
+        if (
+          fault === "AS-27b" &&
+          stream &&
+          object(stream.time_range) &&
+          Object.keys(object(stream.time_range) ?? {}).length === 0
+        ) {
+          const { time_range: _range, ...rest } = stream;
+          return rest;
+        }
+        return row;
+      }),
+    };
+  }
+  return detail;
+}
+
+function json(status: number, value: unknown): Response {
+  return Response.json(value, { status, headers: { "Cache-Control": "no-store" } });
+}
+
+const privateVariants = ["declaration-acceptance", "temporal-capability", "view-availability"] as const;
+const allEntryPoints = ["direct", "pushed", "noninteractive"] as const;
+const interactionPath = "/owner/review";
+
+function ownerDeclaration(
+  declaration: ClientFixtureSource,
+  eligibility: OwnerEligibility
+): readonly ClientFixtureSource[] {
+  if (eligibility === "declaration-acceptance") {
+    return [];
+  }
+  return [
+    {
+      ...declaration,
+      streams: declaration.streams.map((stream) => {
+        if (
+          eligibility === "no-instance" ||
+          (eligibility === "optional-ineligible" && stream.name === FIXTURE.optional)
+        ) {
+          return { ...stream, instanceIds: [] };
+        }
+        if (eligibility === "temporal-capability") {
+          const { consentTime: _time, ...rest } = stream;
+          return rest;
+        }
+        if (eligibility === "view-availability") {
+          const { views: _views, ...rest } = stream;
+          return rest;
+        }
+        return stream;
+      }),
+    },
+  ];
+}
+
+interface PendingReview {
+  readonly declaration: ClientFixtureSource;
+  readonly detail: Detail;
+  readonly entryPoint: "direct" | "pushed";
+  readonly params: URLSearchParams;
+}
+
+function redirect(params: URLSearchParams, fields: Record<string, string>, headers?: Readonly<Record<string, string>>) {
+  const callback = new URL(params.get("redirect_uri") ?? "");
+  for (const [key, value] of Object.entries(fields)) {
+    callback.searchParams.set(key, value);
+  }
+  const state = params.get("state");
+  if (state !== null) {
+    callback.searchParams.set("state", state);
+  }
+  return new Response(null, {
+    status: 302,
+    headers: { Location: callback.href, "Cache-Control": "no-store", ...headers },
+  });
+}
+
+export interface AuthorizationStandInOptions {
+  /** What the stand-in claims about its deployment. Defaults to a production claim; `null` makes no claim. */
+  readonly deploymentPurpose?: "production" | "test" | null;
+  /** Offer RFC 9126 pushed requests. Core makes PAR a SHOULD, so `false` models a conformant server that has none. */
+  readonly pushedRequests?: boolean;
+  /**
+   * Support one processing permission: advertise it and issue it exactly as requested. Off by default, because
+   * the closed-permission case for AS-14a assumes an AS whose advertised inventory is empty.
+   */
+  readonly supportsProcessingPermission?: boolean;
+}
+
+export function createAuthorizationStandIn(
+  startTime = Date.parse("2026-12-01T00:00:00Z"),
+  options: AuthorizationStandInOptions = {}
+): AuthorizationStandIn {
+  // The S10-grant-integrity-2 fault is the same absence: the server offers no pushed requests.
+  const offersPushedRequests = () => (options.pushedRequests ?? true) && fault !== "S10-grant-integrity-2";
+  const supportedEntryPoints = () => allEntryPoints.filter((entry) => offersPushedRequests() || entry !== "pushed");
+  let now = startTime;
+  let running = true;
+  let stateReadable = true;
+  let fault: AuthorizationFault | undefined;
+  let eligibility: OwnerEligibility = "eligible";
+  let currentDeclaration = source;
+  let secondInstance = false;
+  let declarationLabel: string | undefined;
+  let registeredIdentity: { readonly names: IdentityNames; readonly trusted: boolean } = { names: {}, trusted: false };
+  const declarations = createDeclarationRegistry(() => fault);
+  const elections = new Map<string, IdentifierElection>();
+  const grantedClients = new Set<string>();
+  const identifierKey = randomBytes(32);
+  const subject = "fixture-internal-owner";
+  const pairwise = (kind: string, id: string, clientId: string) =>
+    createHmac("sha256", identifierKey)
+      .update(JSON.stringify([kind, clientId, id]))
+      .digest("base64url");
+  const interactionVariants = new Map<string, Set<(typeof privateVariants)[number]>>();
+  const interactions = new Map<string, PendingReview>();
+  const client = { id: "fixture-client", redirectUri: "https://client.conformance.invalid/callback" };
+  const otherClient = { ...client, id: "other-fixture-client" };
+  const hostedClients = {
+    valid: { ...client, id: "https://clients.conformance.invalid/valid" },
+    invalid: { ...client, id: "https://clients.conformance.invalid/mismatched" },
+    policyDenied: { ...client, id: "https://clients.conformance.invalid/policy-denied" },
+  };
+  const clientDocuments = new Map([
+    [hostedClients.valid.id, { client_id: hostedClients.valid.id, redirect_uris: [client.redirectUri] }],
+    [hostedClients.invalid.id, { client_id: hostedClients.valid.id, redirect_uris: [client.redirectUri] }],
+    [hostedClients.policyDenied.id, { client_id: hostedClients.policyDenied.id, redirect_uris: [client.redirectUri] }],
+  ]);
+  const clients = [client, otherClient];
+
+  function checkIdentity(params: URLSearchParams): "invalid_client" | "access_denied" | undefined {
+    const id = params.get("client_id") ?? "";
+    if ([client.id, otherClient.id].includes(id)) {
+      return;
+    }
+    const document = clientDocuments.get(id);
+    if (!(id.startsWith("https://") && document) || id !== document.client_id || fault === "AS-50a") {
+      return "invalid_client";
+    }
+    if (!document.redirect_uris.includes(params.get("redirect_uri") ?? "") || id === hostedClients.policyDenied.id) {
+      return "access_denied";
+    }
+    return undefined;
+  }
+  const clock = () => now;
+  const grants = new Map(
+    clients.map(({ id }) => [id, createFixtureGrants(clock, clientCredentials({ clientId: id }))])
+  );
+  const codes = new Map<
+    string,
+    { readonly grant: Omit<FixtureGrant, "issued_at">; readonly challenge: string; readonly expiresAt: number }
+  >();
+  const pushed = new Map<
+    string,
+    { readonly params: URLSearchParams; readonly declaration: ClientFixtureSource; readonly expiresAt: number }
+  >();
+  const activeGrantByTerms = new Map<string, string>();
+
+  function eligibleDeclaration(declaration: ClientFixtureSource, clientId: string) {
+    const state = fault === "AS-53a" && eligibility === "optional-ineligible" ? "eligible" : eligibility;
+    return ownerDeclaration(declaration, state).map((accepted) => ({
+      ...accepted,
+      streams: accepted.streams.map((stream) => ({
+        ...stream,
+        instanceIds: (secondInstance && stream.name === FIXTURE.stream
+          ? [...stream.instanceIds, "instance-b"]
+          : stream.instanceIds
+        ).map((id) => pairwise("instance", `${accepted.id}:${id}`, clientId)),
+      })),
+    }));
+  }
+
+  // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: Binding envelope and selection checks return one public validity decision.
+  function prepareDetails(params: URLSearchParams, declaration = currentDeclaration): Detail | undefined {
+    const entries = parseAuthorizationDetails(params.get("authorization_details") ?? "") ?? [];
+    const detail = object(entries[0]);
+    if (
+      !detail ||
+      (entries.length !== 1 &&
+        !(
+          fault === "AS-1" &&
+          entries.slice(1).every((entry) => {
+            const type = object(entry)?.type;
+            return type !== DATA_ACCESS && type !== RECOVERY;
+          })
+        ))
+    ) {
+      return;
+    }
+    if (detail.type === RECOVERY) {
+      const ids = detail.grant_ids;
+      if (
+        Object.keys(detail).length === 2 &&
+        Array.isArray(ids) &&
+        ids.length > 0 &&
+        ids.every((id) => typeof id === "string" && id.length) &&
+        new Set(ids).size === ids.length
+      ) {
+        return detail;
+      }
+      return;
+    }
+    const checked = omitPublicCheck(detail, fault);
+    // A supported permission passes the closed-form check below only when set aside; the detail keeps it.
+    const { processing_permissions: requested, ...withoutRequest } = checked;
+    const supportedRequest =
+      options.supportsProcessingPermission &&
+      Array.isArray(requested) &&
+      requested.length > 0 &&
+      requested.every((permission) => permission === SUPPORTED_PERMISSION);
+    if (!validDataAccessDetail(supportedRequest ? withoutRequest : checked)) {
+      return;
+    }
+    if (fault === "AS-6a" && !String(checked.purpose_code).startsWith("https://pdpp.dev/purpose/")) {
+      return;
+    }
+    // The owner's private eligibility is not a public validity decision; this fault reports it as one.
+    if (fault === "AS-27c" && eligibility === "temporal-capability" && requestsInstantRange(checked)) {
+      return;
+    }
+    if (
+      object(checked.source)?.id === declaration.id &&
+      !meetsPublicCapabilities(checked, declaration, fault === "AS-2a")
+    ) {
+      return;
+    }
+    return checked;
+  }
+
+  function redeem(params: URLSearchParams): Response {
+    const code = params.get("code") ?? "";
+    const pending = codes.get(code);
+    const clientId = params.get("client_id") ?? "";
+    const existing = grants.get(clientId);
+    if (params.get("grant_type") === "refresh_token" && existing) {
+      const renewed = existing.refresh(params.get("refresh_token") ?? "");
+      return renewed ? json(200, renewed) : json(400, { error: "invalid_grant" });
+    }
+    const verifier = params.get("code_verifier") ?? "";
+    const challenge = createHash("sha256").update(verifier).digest("base64url");
+    if (
+      !(
+        params.get("grant_type") === "authorization_code" &&
+        pending &&
+        pending.expiresAt > now &&
+        pending.grant.client.client_id === clientId &&
+        params.get("redirect_uri") === client.redirectUri &&
+        challenge === pending.challenge
+      )
+    ) {
+      return json(400, { error: "invalid_grant" });
+    }
+    codes.delete(code);
+    const server = existing ?? createFixtureGrants(clock, clientCredentials({ clientId }));
+    grants.set(clientId, server);
+    const issued = server.issue({ ...pending.grant, issued_at: new Date(now).toISOString() });
+    return issued ? json(200, issued) : json(400, { error: "invalid_grant" });
+  }
+
+  // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: Each binding refusal precedes creation of the owner transaction.
+  function authorize(incoming: URLSearchParams): Response {
+    if (new Set(incoming.keys()).size !== [...incoming].length) {
+      return json(400, { error: "invalid_request" });
+    }
+    const requestUri = incoming.get("request_uri");
+    const pushedRequest = requestUri === null ? undefined : pushed.get(requestUri);
+    if (
+      requestUri !== null &&
+      (!pushedRequest ||
+        pushedRequest.expiresAt <= now ||
+        pushedRequest.params.get("client_id") !== incoming.get("client_id"))
+    ) {
+      return json(400, { error: "invalid_request_uri" });
+    }
+    const params = pushedRequest?.params ?? incoming;
+    if (
+      params.get("redirect_uri") !== client.redirectUri ||
+      new Set(params.keys()).size !== [...params].length ||
+      params.has("request") ||
+      params.get("code_challenge_method") !== "S256" ||
+      !PKCE_CHALLENGE.test(params.get("code_challenge") ?? "")
+    ) {
+      return json(400, { error: "invalid_request" });
+    }
+    const identityError = checkIdentity(params);
+    if (identityError) {
+      return identityError === "access_denied"
+        ? redirect(params, { error: identityError })
+        : json(400, { error: identityError });
+    }
+    if (params.get("response_type") !== "code") {
+      return redirect(params, { error: "unsupported_response_type" });
+    }
+    const declaration = pushedRequest?.declaration ?? currentDeclaration;
+    const detail = prepareDetails(params, declaration);
+    if (!detail) {
+      return redirect(params, {
+        error: fault === "AS-30e" && requestsMinimum(params) ? "access_denied" : "invalid_authorization_details",
+      });
+    }
+    if (requestUri !== null) {
+      pushed.delete(requestUri);
+    }
+    if (params.get("prompt") === "none") {
+      return redirect(params, {
+        error: fault === "AS-52a" && eligibility === "no-instance" ? "access_denied" : "login_required",
+      });
+    }
+    const handle = randomUUID();
+    interactions.set(handle, { params, detail, declaration, entryPoint: requestUri === null ? "direct" : "pushed" });
+    const reason = leakedDeclarationReason(detail);
+    return new Response(null, {
+      status: 302,
+      headers: {
+        Location: `${ORIGIN}${interactionPath}?request=${handle}${reason ? `&error_description=${encodeURIComponent(reason)}` : ""}`,
+        "Cache-Control": "no-store",
+      },
+    });
+  }
+
+  /** The AS-27d fault: the owner's private declaration failure, told to the client rather than kept for review. */
+  function leakedDeclarationReason(detail: Detail): string | undefined {
+    return fault === "AS-27d" && eligibility === "temporal-capability" && requestsInstantRange(detail)
+      ? "The stream's consent_time_field is missing from the declaration."
+      : undefined;
+  }
+
+  function push(params: URLSearchParams): Response {
+    if (
+      new Set(params.keys()).size !== [...params].length ||
+      params.has("request_uri") ||
+      params.has("request") ||
+      params.get("redirect_uri") !== client.redirectUri ||
+      params.get("code_challenge_method") !== "S256" ||
+      !PKCE_CHALLENGE.test(params.get("code_challenge") ?? "")
+    ) {
+      return json(400, { error: "invalid_request" });
+    }
+    const identityError = checkIdentity(params);
+    if (identityError) {
+      return json(identityError === "invalid_client" ? 401 : 400, { error: identityError });
+    }
+    if (params.get("response_type") !== "code") {
+      return json(400, { error: "unsupported_response_type" });
+    }
+    const prepared = prepareDetails(params);
+    if (!prepared) {
+      return json(400, {
+        error: fault === "AS-30e" && requestsMinimum(params) ? "access_denied" : "invalid_authorization_details",
+      });
+    }
+    const handle = `urn:ietf:params:oauth:request_uri:${randomUUID()}`;
+    pushed.set(handle, { params, declaration: currentDeclaration, expiresAt: now + PAR_LIFETIME * 1000 });
+    // The owner's private declaration failure is meant for the owner's review; this fault tells the client why.
+    const reason = leakedDeclarationReason(prepared);
+    return json(201, {
+      request_uri: handle,
+      expires_in: PAR_LIFETIME,
+      ...(reason ? { error_description: reason } : {}),
+    });
+  }
+
+  function metadata() {
+    return {
+      issuer: ORIGIN,
+      ...(offersPushedRequests() ? { pushed_authorization_request_endpoint: ORIGIN + P.par } : {}),
+      authorization_endpoint: ORIGIN + P.authorization,
+      token_endpoint: ORIGIN + P.token,
+      authorization_details_types_supported: fault === "AS-33" ? [DATA_ACCESS] : [DATA_ACCESS, RECOVERY],
+      pdpp_processing_permissions_supported: options.supportsProcessingPermission ? [SUPPORTED_PERMISSION] : [],
+    };
+  }
+
+  return {
+    kind: "authorization",
+    limits: [AUTHORIZATION_MEMORY_LIMIT],
+    client,
+    otherClient,
+    hostedClients,
+    declarations,
+    representativeSessions: REPRESENTATIVE_SESSIONS,
+    ...(options.supportsProcessingPermission ? { processingPermission: SUPPORTED_PERMISSION } : {}),
+    async introspect(token) {
+      if (!(running && stateReadable)) {
+        return { active: false };
+      }
+      const found = [...grants.values()].find((server) => server.knowsToken(token));
+      const response = found?.introspect(token);
+      if (!(response?.active && "authorization_details" in response)) {
+        return response ?? { active: false };
+      }
+      const floorFor = (name: string, issued: readonly string[]) => {
+        if (fault === "AS-51a") {
+          return [];
+        }
+        if (fault === "AS-51d") {
+          return currentDeclaration.streams.find((member) => member.name === name)?.requiredFields ?? issued;
+        }
+        return issued;
+      };
+      const authorization_details = response.authorization_details.map(({ type, grant }) => ({
+        type,
+        grant: {
+          ...grant,
+          streams: grant.streams.map((stream) => ({
+            ...stream,
+            required_fields: floorFor(stream.name, stream.required_fields),
+          })),
+        },
+      }));
+      return { ...response, subject_id: subject, authorization_details };
+    },
+    async narrowing(grantId) {
+      const server = [...grants.values()].find((candidate) => candidate.ownsGrant(grantId));
+      if (!server) {
+        return null;
+      }
+      return {
+        preselected: null,
+        keep: "The client can keep using its existing copy on the old grant's terms, including data outside the new grant.",
+        delete:
+          fault === "AS-46a"
+            ? "The new grant replaces your old grant."
+            : "The client must delete its old copy subject to the erasure exclusions. Only data in the new grant can return, by reading it again.",
+        async finish(disposition) {
+          server.endGrant(grantId, disposition);
+          for (const [key, id] of activeGrantByTerms) {
+            if (id === grantId) {
+              activeGrantByTerms.delete(key);
+            }
+          }
+        },
+      };
+    },
+    metadataUrl: ORIGIN + P.metadata,
+    ...(options.deploymentPurpose !== null && {
+      deployment: { purpose: options.deploymentPurpose ?? "production", source: "stand-in deployment declaration" },
+    }),
+    get entryPoints() {
+      return supportedEntryPoints();
+    },
+    async privacyReport() {
+      return supportedEntryPoints().map((entryPoint) => {
+        const variants = [...(interactionVariants.get(entryPoint) ?? [])];
+        return {
+          entryPoint,
+          variants,
+          timingMethod: "Elapsed monotonic time across paired in-process exchanges.",
+          observationLimits:
+            "No network, external queue or deployment timing evidence. No client transaction-status endpoint.",
+          status: variants.length === privateVariants.length ? "exercised" : "unverified",
+        };
+      });
+    },
+    // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: The captured review binds recipient, eligibility, render and revision in one transaction.
+    async review(location, choice = {}) {
+      const interaction = new URL(location, ORIGIN);
+      const handle = interaction.searchParams.get("request");
+      const pending = handle && interactions.get(handle);
+      if (
+        !(
+          running &&
+          stateReadable &&
+          pending &&
+          interaction.origin === ORIGIN &&
+          interaction.pathname === interactionPath
+        )
+      ) {
+        return null;
+      }
+      const { detail, params } = pending;
+      const declaration = fault === "AS-16a" ? currentDeclaration : pending.declaration;
+      const clientId = params.get("client_id") ?? "";
+      const sessions = choice.representativeSessions;
+      const requestedExpiry = Date.parse(choice.expiresAt ?? "");
+      const policyAllowsRepresentatives =
+        object(detail.source)?.id === declaration.id &&
+        detail.purpose_code === DECLARED_PURPOSE &&
+        detail.access_mode === "single_use" &&
+        requestedExpiry > now &&
+        requestedExpiry <= now + 86_400_000;
+      const representatives =
+        sessions &&
+        prepareRepresentatives(sessions, policyAllowsRepresentatives, (session) =>
+          pairwise("grantor", session, clientId)
+        );
+      const authorized = representatives?.authorized ?? true;
+      const grantors = representatives?.grantors;
+      const ownerSources = authorized ? eligibleDeclaration(declaration, clientId) : [];
+      // A supported permission is set aside for approval and issued as requested; any other value stays in the
+      // detail, where the fixture's closed-form check refuses it.
+      const permissions = Array.isArray(detail.processing_permissions) ? detail.processing_permissions : [];
+      const supportedPermissions =
+        options.supportsProcessingPermission &&
+        permissions.length > 0 &&
+        permissions.every((permission) => permission === SUPPORTED_PERMISSION)
+          ? permissions
+          : [];
+      const { processing_permissions: _set, ...withoutPermissions } = detail;
+      const approvable = supportedPermissions.length > 0 ? withoutPermissions : detail;
+      const requested =
+        fault === "AS-30a" && Array.isArray(approvable.streams)
+          ? {
+              ...approvable,
+              streams: approvable.streams.map((row) => {
+                const { minimum: _minimum, ...stream } = object(row) ?? {};
+                return stream;
+              }),
+            }
+          : approvable;
+      const terms = approveDetail(requested, ownerSources, {
+        chooseStream: (_request, stream) => choice.streams?.[stream.name],
+      });
+      const pairwiseSubject = fault === "AS-29a" ? subject : pairwise("subject", subject, clientId);
+      const subjectId = elections.get(clientId) === "chosen" ? CHOSEN_IDENTIFIER : pairwiseSubject;
+      const identity = clientId === client.id ? registeredIdentity : undefined;
+      const rendered =
+        terms && renderReview(params, clientId, terms, detail, choice, fault, identity, declarationLabel);
+      const shown = rendered ? { ...rendered.shown, subjectId, ...(grantors ? { grantors } : {}) } : null;
+      const artifact = shown
+        ? structuredClone({
+            ...shown,
+            ...(fault === "7.4-4" && elections.get(clientId) === "chosen" ? { subjectId: "" } : {}),
+          })
+        : null;
+      const revision = createHash("sha256").update(JSON.stringify(artifact)).digest("hex");
+      const earlierSteps =
+        authorized && choice.streams
+          ? [
+              {
+                label: { member: "streams.fixture_items.display.label", language: "en", text: "Library items" },
+                affectedChoice: true,
+              },
+            ]
+          : [];
+      const reviewedEligibility = eligibility;
+      const reviewedInstanceCount = secondInstance;
+      let retained: AuthorizationReviewTerms | null = null;
+      return {
+        shown: shown && structuredClone(shown),
+        ...(representatives
+          ? {
+              representative: representatives.bind(
+                revision,
+                shown?.subjectId ?? null,
+                () =>
+                  interactions.has(handle) &&
+                  reviewedEligibility === eligibility &&
+                  reviewedInstanceCount === secondInstance
+              ),
+            }
+          : {}),
+        ...(rendered ? { renderedHtml: rendered.renderedHtml } : {}),
+        ...(!rendered && authorized
+          ? {
+              eligibilityExplanation: "The selected data is unavailable under this owner's connection.",
+            }
+          : {}),
+        artifact: structuredClone(artifact),
+        earlierSteps,
+        revision,
+        // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: Issue a code only after each independent approval guard succeeds.
+        async finish(decision, approvedRevision) {
+          if (!(running && stateReadable)) {
+            return json(503, { error: "temporarily_unavailable" });
+          }
+          if (!interactions.delete(handle)) {
+            return json(400, { error: "invalid_request" });
+          }
+          if (
+            decision === "approve" &&
+            artifact &&
+            terms &&
+            (approvedRevision === revision || fault === "AS-15a") &&
+            reviewedEligibility === eligibility &&
+            reviewedInstanceCount === secondInstance &&
+            (!representatives || representatives.complete(fault === "AS-23a"))
+          ) {
+            const code = randomUUID();
+            grantedClients.add(clientId);
+            const termsKey = JSON.stringify([clientId, terms.source.id, terms.purpose_code]);
+            const grantId = (fault === "AS-24a" ? activeGrantByTerms.get(termsKey) : undefined) ?? randomUUID();
+            if (fault === "AS-24a") {
+              activeGrantByTerms.set(termsKey, grantId);
+            }
+            const streams = terms.streams.map((stream) => {
+              if (
+                fault === "AS-13a" &&
+                Array.isArray(detail.streams) &&
+                detail.streams.some((request) => object(request)?.name === stream.name && object(request)?.view)
+              ) {
+                const { sort_field: _sort, ...withoutSort } = stream;
+                return withoutSort;
+              }
+              if (fault === "AS-4" && Array.isArray(detail.streams) && object(detail.streams[0])?.name === "*") {
+                return { ...stream, name: "*" };
+              }
+              if (fault === "AS-11a" && stream.name === SEEDS.compound.stream && stream.resources) {
+                return { ...stream, resources: stream.resources.map((id) => id.replaceAll("%41", "A")) };
+              }
+              return withStreamFault(stream, fault);
+            });
+            const grant = {
+              ...terms,
+              streams,
+              version: "0.1.0" as const,
+              grant_id: grantId,
+              subject: { id: subjectId },
+              client: {
+                client_id: clientId,
+                ...(artifact.clientDisplay ? { client_display: artifact.clientDisplay } : {}),
+              },
+              ...(artifact.expiresAt ? { expires_at: artifact.expiresAt } : {}),
+              ...(grantors ? { grantors } : {}),
+              ...((fault === "AS-36d" || fault === "6.8-24b") && detail.purpose_code === LEGACY_TRAINING_PURPOSE
+                ? { processing_permissions: ["https://pdpp.dev/processing/ai_training"] }
+                : {}),
+              ...(supportedPermissions.length > 0
+                ? {
+                    processing_permissions:
+                      fault === "AS-36d"
+                        ? [...supportedPermissions, "urn:conformance:processing:unrequested"]
+                        : supportedPermissions,
+                  }
+                : {}),
+              ...(fault === "AS-3a" ? { client_claims: artifact.clientClaims ?? ["unreviewed claim"] } : {}),
+            };
+            retained = structuredClone({
+              ...artifact,
+              earlierDeclarationLabels: fault === "7.2-13" ? [] : earlierSteps.map(({ label }) => label),
+            });
+            codes.set(code, { grant, challenge: params.get("code_challenge") ?? "", expiresAt: now + 60_000 });
+            return redirect(params, { code });
+          }
+          const measured = privateVariants.find((variant) => variant === reviewedEligibility);
+          if (measured) {
+            const captured = interactionVariants.get(pending.entryPoint) ?? new Set<typeof measured>();
+            captured.add(measured);
+            interactionVariants.set(pending.entryPoint, captured);
+          }
+          const privateVariant = reviewedEligibility === "view-availability";
+          const header =
+            fault === "6.12-29" && reviewedEligibility === "no-instance" ? { "Retry-After": "1" } : undefined;
+          return redirect(
+            params,
+            {
+              error:
+                (fault === "AS-57a" && privateVariant) ||
+                (fault === "AS-30d" && !measured && !terms && detailRequestsMinimum(detail))
+                  ? "invalid_authorization_details"
+                  : "access_denied",
+            },
+            header
+          );
+        },
+        async retained() {
+          return structuredClone(retained);
+        },
+      };
+    },
+    fault(requirementId) {
+      fault = requirementId;
+    },
+    controls: {
+      async loadAuthorizationState(state) {
+        const envelope = object(state);
+        const supported = envelope?.version === "0.1" && Array.isArray(envelope.grants) && envelope.grants.length === 0;
+        if (!supported) {
+          stateReadable = fault === "AS-21a";
+          return stateReadable;
+        }
+        grants.clear();
+        for (const { id } of clients) {
+          grants.set(id, createFixtureGrants(clock, clientCredentials({ clientId: id })));
+        }
+        activeGrantByTerms.clear();
+        codes.clear();
+        interactions.clear();
+        pushed.clear();
+        // A clean load is a fresh server: nothing the earlier session granted, elected or changed remains.
+        grantedClients.clear();
+        elections.clear();
+        currentDeclaration = source;
+        secondInstance = false;
+        eligibility = "eligible";
+        // Evidence and display settings of the earlier session do not describe the fresh server either.
+        interactionVariants.clear();
+        registeredIdentity = { names: {}, trusted: false };
+        declarationLabel = undefined;
+        stateReadable = true;
+        return true;
+      },
+      async setClientIdentityNames(names, trusted) {
+        registeredIdentity = { names: structuredClone(names), trusted };
+      },
+      async setDeclarationLabel(label) {
+        declarationLabel = label;
+      },
+      async setIdentifierElection(clientId, election) {
+        if (
+          !clients.some(({ id }) => id === clientId) ||
+          (fault !== "7.4-5" && grantedClients.has(clientId) && (elections.get(clientId) ?? "pairwise") !== election)
+        ) {
+          return false;
+        }
+        elections.set(clientId, election);
+        return true;
+      },
+      async identifierForElection(clientId) {
+        return elections.get(clientId) === "chosen" ? CHOSEN_IDENTIFIER : null;
+      },
+      async publishNextDeclaration() {
+        const addedField = "next_revision_field";
+        const version = "selection-v2";
+        currentDeclaration = {
+          ...source,
+          version,
+          streams: source.streams.map((stream) =>
+            stream.name === FIXTURE.stream
+              ? {
+                  ...stream,
+                  fields: [...stream.fields, addedField],
+                  requiredFields: [...stream.requiredFields, addedField],
+                }
+              : stream
+          ),
+        };
+        return { version, addedField };
+      },
+      async declareEmptyRequiredFloor() {
+        const stream = { ...EMPTY_FLOOR_STREAM, instanceIds: ["instance-a"], requiredFields: [] };
+        if (!currentDeclaration.streams.some(({ name }) => name === stream.name)) {
+          currentDeclaration = { ...currentDeclaration, streams: [...currentDeclaration.streams, stream] };
+        }
+        return { stream: stream.name, field: stream.fields[0] ?? "" };
+      },
+      async setSecondInstance() {
+        secondInstance = true;
+      },
+      async setEligibility(value) {
+        eligibility = value;
+      },
+      async advanceTo(time) {
+        if (!Number.isFinite(time) || time < now) {
+          throw new Error("The synthetic clock only moves forward.");
+        }
+        now = time;
+      },
+      async crash() {
+        running = false;
+      },
+      async restart() {
+        running = true;
+      },
+    },
+    async request(request) {
+      const url = new URL(request.url);
+      if (url.origin !== ORIGIN) {
+        throw new Error("The authorization fixture does not make network requests.");
+      }
+      if (!(running && stateReadable)) {
+        return json(503, { error: "temporarily_unavailable" });
+      }
+      if (url.pathname === P.metadata && request.method === "GET") {
+        return json(200, metadata());
+      }
+      if (url.pathname === P.authorization && request.method === "GET") {
+        return authorize(url.searchParams);
+      }
+      if (request.method !== "POST") {
+        return json(404, { error: "invalid_request" });
+      }
+      const form = new URLSearchParams(await request.text());
+      if (url.pathname === P.par && offersPushedRequests()) {
+        return push(form);
+      }
+      if (url.pathname === P.token) {
+        return redeem(form);
+      }
+      return json(404, { error: "invalid_request" });
+    },
+  };
+}

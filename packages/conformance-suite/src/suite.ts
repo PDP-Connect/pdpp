@@ -4,23 +4,81 @@
 // The suite: the set of cases, and the run that turns a target into a report.
 
 import type { TargetAdapter } from "./harness/adapter.ts";
-import type { ConformanceCase } from "./harness/runner.ts";
-import { makeContext, runCases } from "./harness/runner.ts";
-import type { ConformanceReport } from "./report/result.ts";
-import { buildReport } from "./report/result.ts";
+import type { FamilyAdapters } from "./harness/family.ts";
+import type { ConformanceCase, FamilyCase } from "./harness/runner.ts";
+import { assertionId, makeContext, runCases, runFamilyAssertions, unverified } from "./harness/runner.ts";
+import { assessPlan, buildAssessmentPlan } from "./report/plan.ts";
+import type { AssertionResult, AssessmentReport, ConformanceReport } from "./report/result.ts";
+import { assertCaseScope, buildReport, validateTargetRoles } from "./report/result.ts";
+import type { ReviewEvidenceInput } from "./report/review-evidence.ts";
+import { readTargetReviewIdentity } from "./report/review-evidence.ts";
+import { digest } from "./report/shareable.ts";
+import { byCode } from "./report/subject.ts";
 import { DEFAULT_SPEC_VERSION } from "./requirements/matrix.ts";
+import { readSuiteRevision } from "./suite-revision.ts";
+import { AUTHORIZATION_REVIEW_PRIVACY_CASES } from "./tests/authorization-review-privacy.ts";
 import { AUTHORIZATION_SERVER_CASES } from "./tests/authorization-server.ts";
 import { CLIENT_CASES } from "./tests/client.ts";
+import { CLIENT_CLAIMS_ENFORCEMENT_CASES } from "./tests/client-claims-enforcement.ts";
 import { CLIENT_IDENTITY_CASES } from "./tests/client-identity.ts";
 import { CONSENT_ARTIFACT_CASES } from "./tests/consent-artifact.ts";
+import { CONSENT_IDENTITY_CASES } from "./tests/consent-identity-evidence.ts";
+import { CONSENT_LANGUAGE_CASES } from "./tests/consent-language-evidence.ts";
+import { CONTINUOUS_TOKEN_RECOMMENDATION_CASES } from "./tests/continuous-token-recommendations.ts";
+import { CROSS_STREAM_LOOKUP } from "./tests/cross-stream-lookup.ts";
+import { DECLARATION_ADMISSION_CASES } from "./tests/declaration-admission.ts";
 import { DECLARATION_TRUST_CASES } from "./tests/declaration-trust.ts";
 import { DECLARATION_VALIDITY_CASES } from "./tests/declaration-validity.ts";
+import { EVIDENCE_BINDING_CASES } from "./tests/evidence-binding.ts";
+import { registeredFamilyCaseList } from "./tests/family-registry.ts";
+import { FIELD_REFUSAL_CASES } from "./tests/field-refusal.ts";
+import { GRANT_DELIVERY_CASES } from "./tests/grant-delivery.ts";
 import { GRANT_INTEGRITY_CASES } from "./tests/grant-integrity.ts";
 import { GRANT_LIFECYCLE_CASES } from "./tests/grant-lifecycle.ts";
+import { HELD_DATA_CASES } from "./tests/held-data.ts";
+import { HELD_DATA_CLOCK_CASES } from "./tests/held-data-clock.ts";
+import { HELD_DATA_INSTRUCTION_RECORD_CASES } from "./tests/held-data-instruction-records.ts";
+import { HELD_DATA_RECONCILIATION_CASES } from "./tests/held-data-reconciliation.ts";
+import { HELD_DATA_RECORD_CASES } from "./tests/held-data-records.ts";
+import { INDEPENDENT_RECIPIENT_CASES } from "./tests/independent-recipient.ts";
+import { LEGACY_TRAINING_REFUSAL } from "./tests/legacy-training-refusal.ts";
+import { LIFECYCLE_CACHE_CASES } from "./tests/lifecycle-cache.ts";
+import { LIFECYCLE_DURABILITY_CASES } from "./tests/lifecycle-durability.ts";
+import { LIFECYCLE_ELECTION_CASES } from "./tests/lifecycle-election.ts";
+import { LIFECYCLE_ERASURE_EVIDENCE_CASES } from "./tests/lifecycle-erasure-evidence.ts";
+import { LIFECYCLE_ISSUANCE_CASES } from "./tests/lifecycle-issuance.ts";
+import { LIFECYCLE_ORDERING_CASES } from "./tests/lifecycle-ordering.ts";
+import { LIFECYCLE_RECORDED_EVENT_CASES } from "./tests/lifecycle-recorded-events.ts";
+import { LIFECYCLE_RECOVERY_EVIDENCE_CASES } from "./tests/lifecycle-recovery.ts";
+import { LIFECYCLE_RETENTION_REPORT_CASES } from "./tests/lifecycle-retention-reports.ts";
+import { LIFECYCLE_REVOCATION_CASES } from "./tests/lifecycle-revocation.ts";
+import { LIFECYCLE_WIRE_OBSERVATION_CASES } from "./tests/lifecycle-wire-observation.ts";
 import { MULTI_INSTANCE_CASES } from "./tests/multi-instance.ts";
-import { QUERY_SURFACE_CASES } from "./tests/query-surface.ts";
+import { OPERATOR_HTTP_CASES } from "./tests/operator-http.ts";
+import { PASSIVE_OPERATOR_EVIDENCE_CASES } from "./tests/passive-operator-evidence.ts";
+import { PROCESSING_PROFILE_CASES } from "./tests/processing-profiles.ts";
+import { PROCESSING_REFUSAL } from "./tests/processing-refusal.ts";
+import { PROVENANCE_POLICY_CASES } from "./tests/provenance-policy.ts";
+import { PROVIDER_ACTION_CASES } from "./tests/provider-action.ts";
+import { QUERY_SURFACE_CASES, SYNC_VISIBILITY_CASES } from "./tests/query-surface.ts";
+import { RECORD_CONTEXT_CASES } from "./tests/record-context.ts";
+import { RECORD_CONTINUATION_CASES } from "./tests/record-continuation.ts";
+import { RECORD_DISCLOSURE_CASES } from "./tests/record-disclosure.ts";
+import { RECORD_OPERATOR_CASES } from "./tests/record-operator.ts";
+import { RECORD_SYNC_CASES } from "./tests/record-sync.ts";
+import { RECORD_WIRE_CASES } from "./tests/record-wire.ts";
+import { REPRESENTATIVE_APPROVAL_CASES } from "./tests/representative-approval.ts";
+import { RESOURCE_METADATA_CASES } from "./tests/resource-metadata.ts";
 import { RESOURCE_SERVER_CASES } from "./tests/resource-server.ts";
+import { RETENTION_FORMAT_CASES } from "./tests/retention-format.ts";
+import { SELECTION_REQUEST_SHAPE_CASES } from "./tests/selection-request-shape.ts";
+import { SELECTION_RESOLUTION_CASES } from "./tests/selection-resolution.ts";
 import { SELECTION_VALIDATION_CASES } from "./tests/selection-validation.ts";
+import { SEPARATED_INTROSPECTION_CASES } from "./tests/separated-introspection.ts";
+import { SIGNED_BLOB_EXPIRY_CASES } from "./tests/signed-blob-expiry.ts";
+import { TOKEN_LIFECYCLE_CASES } from "./tests/token-lifecycle.ts";
+import { UNRECOGNIZED_SEMANTICS_CASES } from "./tests/unrecognized-semantics.ts";
+import { VIEW_URI_RESOURCE_SERVER_CASES } from "./tests/view-uri-opacity.ts";
 import { VIEW_CASES } from "./tests/views.ts";
 
 /**
@@ -28,23 +86,74 @@ import { VIEW_CASES } from "./tests/views.ts";
  * covered by successive suite versions as coverage grows, and a published result
  * is only comparable to another taken with the same suite version.
  */
-export const SUITE = { name: "pdpp-conformance-suite", version: "0.1.0" } as const;
+export const SUITE = { name: "pdpp-conformance-suite", version: "0.2.0" } as const;
 
 /** Every case the suite knows, in a stable order. */
 export const ALL_CASES: readonly ConformanceCase[] = [
   ...RESOURCE_SERVER_CASES,
+  ...PROVIDER_ACTION_CASES,
+  ...PROCESSING_PROFILE_CASES,
+  PROCESSING_REFUSAL,
+  LEGACY_TRAINING_REFUSAL,
+  CROSS_STREAM_LOOKUP,
+  ...RECORD_WIRE_CASES,
+  ...RECORD_DISCLOSURE_CASES,
+  ...EVIDENCE_BINDING_CASES,
+  ...RECORD_OPERATOR_CASES,
+  ...UNRECOGNIZED_SEMANTICS_CASES,
+  ...PROVENANCE_POLICY_CASES,
+  ...RECORD_CONTINUATION_CASES,
+  ...RECORD_SYNC_CASES,
+  ...RECORD_CONTEXT_CASES,
+  ...FIELD_REFUSAL_CASES,
+  ...SIGNED_BLOB_EXPIRY_CASES,
+  ...RESOURCE_METADATA_CASES,
+  ...OPERATOR_HTTP_CASES,
   ...AUTHORIZATION_SERVER_CASES,
+  ...AUTHORIZATION_REVIEW_PRIVACY_CASES,
   ...GRANT_LIFECYCLE_CASES,
+  ...LIFECYCLE_DURABILITY_CASES,
+  ...LIFECYCLE_CACHE_CASES,
+  ...LIFECYCLE_ISSUANCE_CASES,
+  ...TOKEN_LIFECYCLE_CASES,
+  ...LIFECYCLE_REVOCATION_CASES,
+  ...LIFECYCLE_RETENTION_REPORT_CASES,
+  ...LIFECYCLE_ELECTION_CASES,
+  ...LIFECYCLE_ERASURE_EVIDENCE_CASES,
+  ...LIFECYCLE_ORDERING_CASES,
+  ...LIFECYCLE_RECOVERY_EVIDENCE_CASES,
+  ...LIFECYCLE_RECORDED_EVENT_CASES,
+  ...LIFECYCLE_WIRE_OBSERVATION_CASES,
+  ...CONTINUOUS_TOKEN_RECOMMENDATION_CASES,
   ...GRANT_INTEGRITY_CASES,
+  ...GRANT_DELIVERY_CASES,
+  ...RETENTION_FORMAT_CASES,
   ...SELECTION_VALIDATION_CASES,
+  ...SEPARATED_INTROSPECTION_CASES,
+  ...SELECTION_REQUEST_SHAPE_CASES,
+  ...SELECTION_RESOLUTION_CASES,
+  ...REPRESENTATIVE_APPROVAL_CASES,
+  ...CONSENT_IDENTITY_CASES,
+  ...CONSENT_LANGUAGE_CASES,
+  ...PASSIVE_OPERATOR_EVIDENCE_CASES,
   ...VIEW_CASES,
+  ...VIEW_URI_RESOURCE_SERVER_CASES,
   ...CLIENT_IDENTITY_CASES,
   ...CONSENT_ARTIFACT_CASES,
   ...DECLARATION_TRUST_CASES,
   ...DECLARATION_VALIDITY_CASES,
+  ...DECLARATION_ADMISSION_CASES,
   ...QUERY_SURFACE_CASES,
   ...MULTI_INSTANCE_CASES,
+  ...SYNC_VISIBILITY_CASES,
   ...CLIENT_CASES,
+  ...CLIENT_CLAIMS_ENFORCEMENT_CASES,
+  ...HELD_DATA_CASES,
+  ...HELD_DATA_CLOCK_CASES,
+  ...HELD_DATA_INSTRUCTION_RECORD_CASES,
+  ...HELD_DATA_RECORD_CASES,
+  ...HELD_DATA_RECONCILIATION_CASES,
+  ...INDEPENDENT_RECIPIENT_CASES,
 ];
 
 /**
@@ -55,47 +164,216 @@ export const ALL_CASES: readonly ConformanceCase[] = [
  * losing its last case shows up as coverage loss rather than silently vanishing.
  */
 export function coveredRequirementIds(cases: readonly ConformanceCase[] = ALL_CASES): readonly string[] {
-  return [...new Set(cases.map((c) => c.requirementId))].sort((a, b) => a.localeCompare(b));
+  return [...new Set(cases.flatMap((c) => c.requirementId ?? []))].sort((a, b) => a.localeCompare(b));
+}
+
+/** Pins are equal regardless of artifact digest order. */
+function pinKey(pins: { readonly artifactSha256: readonly string[] } | undefined): string {
+  return JSON.stringify(pins && { ...pins, artifactSha256: [...pins.artifactSha256].sort(byCode) });
+}
+
+/** Whether a fresh target names the report's subject, release and validated role scope. */
+function servesReportedTarget(target: TargetAdapter, scope: ConformanceReport["target"]): boolean {
+  const roles = validateTargetRoles(target.roles).toSorted(byCode);
+  const named = validateTargetRoles(scope.roles).toSorted(byCode);
+  return (
+    roles.length === named.length &&
+    roles.every((role, index) => role === named[index]) &&
+    pinKey(target.subject) === pinKey(scope.subject) &&
+    pinKey(target.production) === pinKey(scope.production)
+  );
+}
+
+type ClientTargetFactory = () => TargetAdapter | Promise<TargetAdapter>;
+
+/** A fresh fixture grant, cache and process for each accessor case. Held-data deployments
+ * own their own per-scenario setup and retain the outer deployment context. */
+function isolateAccessorCases(
+  cases: readonly ConformanceCase[],
+  base: TargetAdapter,
+  scope: ConformanceReport["target"],
+  factory?: ClientTargetFactory
+) {
+  const used = new WeakSet<TargetAdapter>([base]);
+  const fixtures = new WeakSet<object>();
+  const outer = base.clientUnderTest;
+  if (outer) {
+    fixtures.add(outer.fixture);
+  }
+  return cases.map((entry): ConformanceCase => {
+    if (!CLIENT_CASES.some((c) => c.caseId === entry.caseId)) {
+      return entry;
+    }
+    return {
+      ...entry,
+      async run() {
+        if (!factory) {
+          return unverified(
+            "Requires a client target factory providing a fresh fixture, grant and application session per case."
+          );
+        }
+        const target = await factory();
+        if (used.has(target)) {
+          return unverified("The client factory reused a target instance.");
+        }
+        used.add(target);
+        try {
+          const { streams } = await target.setup();
+          const client = target.clientUnderTest;
+          const identity = target.reviewIdentity;
+          if (
+            !client ||
+            fixtures.has(client.fixture) ||
+            !target.roles.includes("client") ||
+            !servesReportedTarget(target, scope) ||
+            target.targetId !== scope.id ||
+            target.targetVersion !== scope.version ||
+            identity?.deploymentSha256 !== scope.reviewIdentity?.deploymentSha256 ||
+            identity?.adapterFixtureSha256 !== scope.reviewIdentity?.adapterFixtureSha256
+          ) {
+            return unverified("The factory did not provide an independent accessor fixture for this target revision.");
+          }
+          fixtures.add(client.fixture);
+          return await entry.run({ ...makeContext(target, streams), client });
+        } finally {
+          await target.teardown();
+        }
+      },
+    };
+  });
+}
+
+/** Whether a family case judges any assertion the plan holds. */
+export function runsUnderPlan(
+  testCase: Pick<FamilyCase<keyof FamilyAdapters>, "caseId" | "requirements">,
+  planned: ReadonlySet<string>
+): boolean {
+  return testCase.requirements.some((record) => planned.has(assertionId(testCase, record)));
 }
 
 /**
- * Run the suite against one target.
+ * Assess every Core duty of the claimed roles from the target's family adapters. A family the
+ * target does not supply leaves its records Not verified, naming the adapter that is missing.
+ * The subject is published as digests; `nameSubject` keeps the raw limit text for a publisher who names it.
+ */
+export async function assessFamilies(
+  adapter: Pick<TargetAdapter, "families" | "targetId" | "targetVersion">,
+  roles: ConformanceReport["target"]["roles"],
+  options: { readonly nameSubject?: boolean } = {}
+): Promise<AssessmentReport> {
+  // A supplied declaration puts the source-declaration records in scope, assessed against it.
+  const artifacts = adapter.families?.sourceArtifacts ? (["source-declaration"] as const) : [];
+  const plan = buildAssessmentPlan({ roles: [...roles, ...artifacts], artifacts });
+  const planned = new Set(plan.cases.map(({ caseId }) => caseId));
+  // One case at a time: a target holds one set of retained state (grants, declarations) the cases share.
+  const groups: (readonly AssertionResult[])[] = [];
+  for (const testCase of registeredFamilyCaseList()) {
+    if (runsUnderPlan(testCase, planned)) {
+      // biome-ignore lint/performance/noAwaitInLoops: cases must not interleave against one target
+      groups.push(await runFamilyAssertions(testCase, adapter));
+    }
+  }
+  const results: AssertionResult[] = groups.flat().filter(({ caseId }) => planned.has(caseId));
+  const limits = Object.values(adapter.families ?? {}).flatMap((family) => family?.limits ?? []);
+  return assessPlan({
+    suite: { ...SUITE, ...readSuiteRevision() },
+    // Published the way the legacy report publishes its target: as digests, never the raw identity.
+    // An adapter-authored limit can name the deployment, so it is a digest too unless the publisher opts in.
+    subject: {
+      id: digest(adapter.targetId),
+      version: digest(adapter.targetVersion),
+      limits: [...new Set(options.nameSubject ? limits : limits.map(digest))],
+    },
+    plan,
+    results,
+  });
+}
+
+/**
+ * Run only the target's claimed roles. SOURCE_DATE_EPOCH fixes run timestamps;
+ * observed HTTP exchanges, elapsed durations and deployment state may still vary.
  *
- * `SOURCE_DATE_EPOCH`, when set, fixes the run timestamps so a report is
- * byte-reproducible for anyone re-running a published submission. The report
- * records whether that held, because a reproducible claim that was not actually
- * reproducible is worse than no claim.
+ * The returned report can contain sensitive metadata and HTTP captures.
+ * Use shareableReport before publishing.
  */
 export async function runSuite(
   adapter: TargetAdapter,
-  cases: readonly ConformanceCase[] = ALL_CASES
+  cases: readonly ConformanceCase[] = ALL_CASES,
+  options: SuiteOptions = {}
 ): Promise<ConformanceReport> {
-  const sourceDateEpoch = process.env.SOURCE_DATE_EPOCH;
-  const reproducible = Boolean(sourceDateEpoch);
-  const fixedTime = sourceDateEpoch ? new Date(Number(sourceDateEpoch) * 1000).toISOString() : undefined;
+  return (await runAssessedSuite(adapter, cases, options, false)).report;
+}
 
+export interface SuiteOptions {
+  readonly createClientTarget?: ClientTargetFactory;
+  readonly reviewEvidence?: ReviewEvidenceInput;
+  readonly selectedCaseId?: string;
+  readonly verifyTarget?: (target: ConformanceReport["target"]) => void;
+}
+
+/**
+ * One run, one setup and one teardown, two reports: the legacy case report and the
+ * four-outcome assessment of the same target. The assessment comes only when asked for.
+ */
+export async function runAssessedSuite(
+  adapter: TargetAdapter,
+  cases: readonly ConformanceCase[],
+  options: SuiteOptions,
+  withAssessment: boolean
+): Promise<{ readonly assessment?: AssessmentReport; readonly report: ConformanceReport }> {
+  const roles = [...validateTargetRoles(adapter.roles)];
+  const scopedCases = cases.filter((testCase) => roles.includes(assertCaseScope(testCase)));
+  const sourceDateEpoch = process.env.SOURCE_DATE_EPOCH;
+  const fixedTime = sourceDateEpoch ? new Date(Number(sourceDateEpoch) * 1000).toISOString() : undefined;
   const startedAt = fixedTime ?? new Date().toISOString();
-  const { streams } = await adapter.setup();
+
+  let failed = false;
   try {
-    const results = await runCases(cases, makeContext(adapter, streams));
-    return buildReport({
-      suite: SUITE,
+    const { streams } = await adapter.setup();
+    const reviewIdentity = readTargetReviewIdentity(adapter.reviewIdentity);
+    const target = {
+      id: adapter.targetId,
+      version: adapter.targetVersion,
+      baseUrl: adapter.baseUrl,
+      roles,
+      ...(reviewIdentity && { reviewIdentity }),
+      ...(adapter.subject && { subject: adapter.subject }),
+      ...(adapter.production && { production: adapter.production }),
+    };
+    options.verifyTarget?.(target);
+    const context = makeContext(adapter, streams);
+    const client = roles.includes("client") ? adapter.clientUnderTest : undefined;
+    const planned = roles.includes("client")
+      ? isolateAccessorCases(scopedCases, adapter, target, options.createClientTarget)
+      : scopedCases;
+    const results = await runCases(planned, client ? { ...context, client } : context);
+    const report = buildReport({
+      suite: { ...SUITE, ...readSuiteRevision() },
       specVersion: DEFAULT_SPEC_VERSION,
-      target: {
-        id: adapter.targetId,
-        version: adapter.targetVersion,
-        baseUrl: adapter.baseUrl,
-        roles: adapter.roles,
-      },
-      ...(adapter.reviewEvidence ? { reviewEvidence: adapter.reviewEvidence } : {}),
+      target,
+      ...(options.reviewEvidence ? { reviewEvidence: options.reviewEvidence } : {}),
+      ...(adapter.processingSupport ? { processingSupport: adapter.processingSupport } : {}),
+      registeredCases: ALL_CASES,
       run: {
         startedAt,
+        ...(options.selectedCaseId ? { selectedCaseId: options.selectedCaseId } : {}),
         finishedAt: fixedTime ?? new Date().toISOString(),
-        reproducible,
+        timestampsFixed: fixedTime !== undefined,
       },
       cases: results,
     });
+    return { report, ...(withAssessment && { assessment: await assessFamilies(adapter, roles) }) };
+  } catch (error) {
+    failed = true;
+    throw error;
   } finally {
-    await adapter.teardown();
+    if (failed) {
+      // Keep the original diagnostic if the adapter cannot clean up.
+      await Promise.resolve()
+        .then(() => adapter.teardown())
+        .catch(() => undefined);
+    } else {
+      await adapter.teardown();
+    }
   }
 }

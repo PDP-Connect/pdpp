@@ -1,0 +1,437 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+import { frozenInstanceIds } from "../harness/grant-readback.ts";
+import { errorBody, isNonDecision, request, requestCore } from "../harness/http.ts";
+import type { CaseContext, CaseVerdict, ConformanceCase } from "../harness/runner.ts";
+import { fail, pass, shareObservation, unverified } from "../harness/runner.ts";
+import type { Evidence } from "../report/result.ts";
+import { matchesFreshnessMembership } from "./freshness-membership.ts";
+import { advertisedGranularity, wholeUnixSecond } from "./freshness-time.ts";
+import { object, rows } from "./record-wire.ts";
+
+const VERSION_HEADER = "PDPP-Version";
+const CORE_VERSION = "0.1";
+const TRAILING_SLASH = /\/$/u;
+
+/**
+ * The HEAD leg of RS-11. Core 2486 puts the version header on error responses too, so an error status that
+ * carries it breaks no rule, but it is no observation of a HEAD that selected the contract for a read that
+ * succeeds (Core 2384 reports a HEAD failure through its status). Only a successful HEAD is credited.
+ */
+function headConfirmation(head: Awaited<ReturnType<typeof request>>, evidence: Evidence[]): CaseVerdict {
+  if (head.headers.get(VERSION_HEADER) !== CORE_VERSION || head.text !== "") {
+    return fail("The bodyless HEAD response did not confirm selected contract 0.1.", evidence);
+  }
+  return head.status >= 200 && head.status < 300
+    ? pass(evidence)
+    : unverified(
+        `The HEAD read of a granted stream answered ${head.status}, so no successful HEAD response was observed to confirm contract 0.1.`,
+        evidence
+      );
+}
+
+async function captureClientFreshness({ adapter, path }: CaseContext, stream: string, token: string) {
+  const streamPath = path(`/streams/${encodeURIComponent(stream)}`);
+  const listing = await requestCore(adapter.baseUrl, path("/streams"), { token });
+  const listingAt = Date.now();
+  const metadata = await requestCore(adapter.baseUrl, streamPath, { token });
+  const metadataAt = Date.now();
+  const records = await requestCore(adapter.baseUrl, `${streamPath}/records`, { token });
+  const receivedAt = Date.now();
+  const evidence = [listing.evidence, metadata.evidence, records.evidence];
+  const streamItem = listing.status === 200 ? rows(listing.json)?.find((row) => row.name === stream) : undefined;
+  const streamMetadata = metadata.status === 200 ? object(metadata.json) : undefined;
+  const recordPage = records.status === 200 ? object(records.json) : undefined;
+  // A surface that did not decode is a gap in coverage, not a reason to discard what the others showed.
+  const samples = [
+    { body: streamItem, receivedAt: listingAt },
+    { body: streamMetadata, receivedAt: metadataAt },
+    { body: recordPage, receivedAt },
+  ].flatMap(({ body, receivedAt: at }) => (body && Object.hasOwn(body, "freshness") ? [{ body, receivedAt: at }] : []));
+  const complete = !!(streamItem && streamMetadata && recordPage);
+  return { samples, complete, evidence };
+}
+
+async function captureClientFreshnessWithMetadata(context: CaseContext) {
+  const { adapter, streams, wellKnownPath } = context;
+  const [stream] = streams;
+  if (!stream) {
+    return {
+      kind: "unavailable" as const,
+      verdict: unverified("Requires a seeded stream whose authorized collections can produce freshness."),
+    };
+  }
+  const grant = await adapter.issueGrant({ streams: [{ name: stream.name, fields: stream.fields }] });
+  if (!grant) {
+    return {
+      kind: "unavailable" as const,
+      verdict: unverified("Could not issue the fixture grant to read client freshness."),
+    };
+  }
+  const { samples, complete, evidence } = await captureClientFreshness(context, stream.name, grant.accessToken);
+  if (!samples.length) {
+    return {
+      kind: "unavailable" as const,
+      verdict: unverified(
+        complete
+          ? "The stream listing, metadata and record page attached no freshness."
+          : "Requires successful reads of the sampled Core freshness surfaces.",
+        evidence
+      ),
+    };
+  }
+  const samplesWithEntries = samples.flatMap(({ body, receivedAt }) =>
+    Array.isArray(body.freshness)
+      ? body.freshness.map((item: unknown) => ({ entry: object(item), receivedAt }))
+      : [{ entry: undefined, receivedAt }]
+  );
+  // Metadata is a prerequisite to grading interval values. A failure-time
+  // verdict can still use the captured client responses.
+  const readMetadata = async () => {
+    const response = await request(adapter.baseUrl, wellKnownPath());
+    const metadata = response.status === 200 ? object(response.json) : undefined;
+    return { metadata, evidence: [...evidence, response.evidence] };
+  };
+  let metadataRead: ReturnType<typeof readMetadata> | undefined;
+  return {
+    kind: "observed" as const,
+    samplesWithEntries,
+    complete,
+    evidence,
+    metadata: () => {
+      metadataRead ??= readMetadata();
+      return metadataRead;
+    },
+  };
+}
+
+type FreshnessObservation = Awaited<ReturnType<typeof captureClientFreshnessWithMetadata>>;
+const observeClientFreshness = shareObservation(captureClientFreshnessWithMetadata);
+
+function freshnessCase(
+  slug: string,
+  assertion: string,
+  judge: (capture: Extract<FreshnessObservation, { kind: "observed" }>) => CaseVerdict | Promise<CaseVerdict>
+): ConformanceCase {
+  return {
+    caseId: `RS-25/${slug}`,
+    requirementId: "RS-25",
+    assertion,
+    async run(context) {
+      const capture = await observeClientFreshness(context);
+      if (capture.kind === "unavailable") {
+        return capture.verdict;
+      }
+      const verdict = await judge(capture);
+      // A pass needs every sampled surface; an observed defect on any of them stands without the rest.
+      return verdict.outcome === "pass" && !capture.complete
+        ? unverified("Requires successful reads of every sampled Core freshness surface.", capture.evidence)
+        : verdict;
+    },
+  };
+}
+
+function freshnessIntervalCase(slug: string, assertion: string, check: "alignment" | "closure"): ConformanceCase {
+  return freshnessCase(slug, assertion, async ({ samplesWithEntries, metadata }) => {
+    const { metadata: body, evidence } = await metadata();
+    const granularity = advertisedGranularity(body);
+    if (granularity === undefined || granularity <= 0) {
+      return unverified("Requires a declared positive integer freshness granularity to assess timestamps.", evidence);
+    }
+    const timestamps = samplesWithEntries.flatMap(({ entry, receivedAt }) => {
+      if (entry?.last_success_at === null) {
+        return [];
+      }
+      const value = wholeUnixSecond(entry?.last_success_at) ?? Number.NaN;
+      return [{ value, receivedAt, aligned: value % granularity === 0, readable: !!entry }];
+    });
+    if (check === "alignment" && timestamps.some(({ readable, aligned }) => readable && !aligned)) {
+      return fail("Client last_success_at did not identify a boundary at the declared granularity.", evidence);
+    }
+    if (
+      check === "closure" &&
+      timestamps.some(({ aligned, value, receivedAt }) => aligned && value + granularity > receivedAt / 1000)
+    ) {
+      return fail("Client last_success_at disclosed a freshness interval before the interval ended.", evidence);
+    }
+    return timestamps.length > 0 && timestamps.every(({ aligned }) => aligned)
+      ? pass(evidence)
+      : unverified("Requires an observable success interval to assess client freshness timestamps.", evidence);
+  });
+}
+
+export const RESOURCE_METADATA_CASES: readonly ConformanceCase[] = [
+  {
+    caseId: "RS-14/compound-key-schema-requires-each-string-component",
+    requirementId: "RS-14",
+    assertion: "The owner's stream schema lists each compound primary-key field in required with type exactly string.",
+    async run({ adapter, streams, path }) {
+      const stream = streams.find((entry) => entry.primaryKey.length > 1);
+      const owner = await adapter.ownerToken();
+      if (!(stream && owner)) {
+        return unverified("Requires the full owner schema for a populated stream with a compound primary key.");
+      }
+      const response = await requestCore(adapter.baseUrl, path(`/streams/${encodeURIComponent(stream.name)}`), {
+        token: owner,
+        query: adapter.ownerReadParams ?? {},
+      });
+      const evidence = [response.evidence];
+      const schema = object(object(response.json)?.schema);
+      const properties = object(schema?.properties);
+      if (isNonDecision(response.status)) {
+        return unverified(`HTTP ${response.status} did not decide this resource-server check.`, [response.evidence]);
+      }
+      if (response.status !== 200 || !properties) {
+        return fail("The stream metadata did not return the owner's current schema.", evidence);
+      }
+      const required = Array.isArray(schema?.required) ? new Set(schema.required) : new Set();
+      const badKey = stream.primaryKey.find((key) => object(properties[key])?.type !== "string" || !required.has(key));
+      return badKey === undefined
+        ? pass(evidence)
+        : fail(
+            `Primary-key field ${badKey} must appear in schema.required and have schema type exactly string.`,
+            evidence
+          );
+    },
+  },
+  {
+    caseId: "RS-16/metadata-issuer-list-matches-deployment-topology",
+    requirementId: "RS-16",
+    assertion:
+      "Protected resource metadata publishes its complete configured issuer inventory or omits authorization_servers for a non-enumerable topology.",
+    async run({ adapter, wellKnownPath }) {
+      const expected = adapter.expectedAuthorizationServers;
+      if (expected === undefined) {
+        return unverified(
+          "Requires an independently configured issuer inventory or evidence that the deployment cannot enumerate issuers."
+        );
+      }
+      const response = await request(adapter.baseUrl, wellKnownPath());
+      const evidence = [response.evidence];
+      const metadata = object(response.json);
+      if (isNonDecision(response.status)) {
+        return unverified(`HTTP ${response.status} did not decide this resource-server check.`, [response.evidence]);
+      }
+      if (response.status !== 200 || !metadata) {
+        return fail("The published protected resource metadata could not be read as an object.", evidence);
+      }
+      if (expected === null) {
+        return Object.hasOwn(metadata, "authorization_servers")
+          ? fail("A resource with non-enumerable issuers published an authorization_servers member.", evidence)
+          : pass(evidence);
+      }
+      const actual = metadata.authorization_servers;
+      return Array.isArray(actual) &&
+        actual.length === expected.length &&
+        expected.every((issuer) => actual.includes(issuer))
+        ? pass(evidence)
+        : fail(
+            "The published authorization_servers did not contain exactly the configured issuer identifiers.",
+            evidence
+          );
+    },
+  },
+  {
+    caseId: "8.5-5/advertised-default-resolves-at-query-base",
+    clauseId: "8.5-5",
+    assertion:
+      "Protected resource metadata advertises the literal 0.1 HTTP contract, which is the default and can be selected at the advertised query base.",
+    async run({ adapter, streams, wellKnownPath }) {
+      const [stream] = streams;
+      if (!stream) {
+        return unverified("Requires a seeded stream and a grant for the advertised base.");
+      }
+      const grant = await adapter.issueGrant({ streams: [{ name: stream.name, fields: stream.fields }] });
+      if (!grant) {
+        return unverified("Could not issue the fixture grant to verify the advertised query base.");
+      }
+      const metadata = await request(adapter.baseUrl, wellKnownPath());
+      const body = object(metadata.json);
+      const evidence = [metadata.evidence];
+      const advertised = body?.pdpp_core_query_base;
+      const base =
+        typeof advertised === "string" && advertised.startsWith("/") && URL.parse(advertised, adapter.baseUrl);
+      if (isNonDecision(metadata.status)) {
+        return unverified(`HTTP ${metadata.status} did not decide this resource-server check.`, [metadata.evidence]);
+      }
+      if (
+        metadata.status !== 200 ||
+        !base ||
+        base.origin !== new URL(adapter.baseUrl).origin ||
+        base.search ||
+        base.hash
+      ) {
+        return fail("Metadata did not publish a usable Core query base path at the resource origin.", evidence);
+      }
+      if (body?.pdpp_provider_connect_version !== CORE_VERSION) {
+        return fail("The protected resource metadata default contract must be the JSON string 0.1.", evidence);
+      }
+      const endpoint = `${base.pathname.replace(TRAILING_SLASH, "")}/streams`;
+      const token = grant.accessToken;
+      const implicit = await request(adapter.baseUrl, endpoint, { token });
+      const explicit = await request(adapter.baseUrl, endpoint, { token, headers: { [VERSION_HEADER]: CORE_VERSION } });
+      evidence.push(implicit.evidence, explicit.evidence);
+      return [implicit, explicit].every(
+        (read) =>
+          read.status === 200 &&
+          read.headers.get(VERSION_HEADER) === CORE_VERSION &&
+          rows(read.json)?.some((row) => row.name === stream.name)
+      )
+        ? pass(evidence)
+        : fail(
+            "The advertised query base failed to list the granted stream with the default and explicitly selected 0.1 contract.",
+            evidence
+          );
+    },
+  },
+  {
+    caseId: "RS-11/exact-version-and-response-confirmation-variants",
+    requirementId: "RS-11",
+    assertion:
+      "Whitespace around 0.1 is allowed, invalid field syntax selects no version, and selected errors and HEAD responses confirm 0.1.",
+    // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: the version variants and their positive control form one ordered wire oracle.
+    async run({ adapter, streams, path }) {
+      const [stream] = streams;
+      if (!stream) {
+        return unverified("Requires a seeded stream and an active client grant.");
+      }
+      const grant = await adapter.issueGrant({ streams: [{ name: stream.name, fields: stream.fields }] });
+      if (!grant) {
+        return unverified("Could not issue an active client grant for version negotiation.");
+      }
+      const token = grant.accessToken;
+      const endpoint = path(`/streams/${encodeURIComponent(stream.name)}/records`);
+      const padded = await request(adapter.baseUrl, endpoint, { token, headers: { [VERSION_HEADER]: " \t0.1\t " } });
+      const evidence = [padded.evidence];
+      if (isNonDecision(padded.status)) {
+        return unverified(`HTTP ${padded.status} did not decide this resource-server check.`, [padded.evidence]);
+      }
+      if (padded.status !== 200 || padded.headers.get(VERSION_HEADER) !== CORE_VERSION || !rows(padded.json)) {
+        return fail("A 0.1 request with surrounding whitespace did not select 0.1 and return records.", evidence);
+      }
+      for (const value of ["", "0.1, 0.1", "00.1", "v0.1", "2026-04-06"]) {
+        // biome-ignore lint/performance/noAwaitInLoops: keep the first failing version exchange identifiable.
+        const probe = await request(adapter.baseUrl, endpoint, { token, headers: { [VERSION_HEADER]: value } });
+        evidence.push(probe.evidence);
+        const valid = value !== "" && !value.includes(",");
+        if (valid && probe.status === 200 && probe.headers.get(VERSION_HEADER) === value) {
+          continue;
+        }
+        const error = errorBody(probe);
+        const expected = valid ? "unsupported_version" : "invalid_request";
+        if (isNonDecision(probe.status)) {
+          return unverified(`HTTP ${probe.status} did not decide this resource-server check.`, [probe.evidence]);
+        }
+        if (
+          probe.status !== 400 ||
+          error?.code !== expected ||
+          error.param !== VERSION_HEADER ||
+          probe.headers.has(VERSION_HEADER) ||
+          Object.hasOwn(object(probe.json) ?? {}, "data")
+        ) {
+          return fail(
+            `Version value ${JSON.stringify(value)} did not give 400 ${expected} naming PDPP-Version without selecting a contract or returning data.`,
+            evidence
+          );
+        }
+      }
+      const headers = { [VERSION_HEADER]: CORE_VERSION };
+      const rejected = await request(adapter.baseUrl, endpoint, {
+        token,
+        headers,
+        query: { pdpp_conformance_unknown_param: "1" },
+      });
+      const head = await request(adapter.baseUrl, endpoint, { token, headers, method: "HEAD" });
+      evidence.push(rejected.evidence, head.evidence);
+      if (isNonDecision(rejected.status)) {
+        return unverified(`HTTP ${rejected.status} did not decide this resource-server check.`, [rejected.evidence]);
+      }
+      if (rejected.status !== 400 || rejected.headers.get(VERSION_HEADER) !== CORE_VERSION) {
+        return fail("The unknown-parameter error under selected contract 0.1 failed to confirm 0.1.", evidence);
+      }
+      return headConfirmation(head, evidence);
+    },
+  },
+  freshnessCase(
+    "client-freshness-granularity-is-advertised",
+    "Protected resource metadata declares a granularity when a sampled client response attaches freshness.",
+    async (capture) => {
+      const { metadata, evidence } = await capture.metadata();
+      return metadata && Object.hasOwn(metadata, "pdpp_freshness_granularity_seconds")
+        ? pass(evidence)
+        : fail(
+            "Client freshness was present without a granularity declaration in protected resource metadata.",
+            evidence
+          );
+    }
+  ),
+  freshnessCase(
+    "client-freshness-omits-failure-time",
+    "Sampled client freshness entries omit last_failure_at.",
+    ({ samplesWithEntries, evidence }) => {
+      if (samplesWithEntries.some(({ entry }) => entry && Object.hasOwn(entry, "last_failure_at"))) {
+        return fail("Client freshness disclosed last_failure_at.", evidence);
+      }
+      return samplesWithEntries.every(({ entry }) => entry)
+        ? pass(evidence)
+        : unverified("Requires readable client freshness entries to check for last_failure_at.", evidence);
+    }
+  ),
+  freshnessCase(
+    "client-freshness-granularity-is-at-least-an-hour",
+    "The advertised client freshness granularity is an integer of at least 3600 seconds.",
+    async (capture) => {
+      const { metadata, evidence } = await capture.metadata();
+      if (!(metadata && Object.hasOwn(metadata, "pdpp_freshness_granularity_seconds"))) {
+        return unverified("Requires a declared client freshness granularity.", evidence);
+      }
+      // The minimum is Core's own: judged on the declared integer, whatever magnitude a window could hold.
+      const declared = metadata.pdpp_freshness_granularity_seconds;
+      return typeof declared === "number" && Number.isInteger(declared) && declared >= 3600
+        ? pass(evidence)
+        : fail("Client freshness granularity must be an integer of at least 3600 seconds.", evidence);
+    }
+  ),
+  freshnessIntervalCase(
+    "client-freshness-aligns-with-declared-granularity",
+    "Each sampled client freshness timestamp identifies a boundary at the declared granularity.",
+    "alignment"
+  ),
+  freshnessIntervalCase(
+    "client-freshness-uses-closed-intervals",
+    "An aligned client freshness timestamp is visible only after its interval ends.",
+    "closure"
+  ),
+  {
+    caseId: "RS-25/client-freshness-matches-frozen-instance-membership",
+    requirementId: "RS-25",
+    observation: { kind: "adapter-observed" },
+    assertion: "Client freshness lists each instance from the frozen grant exactly once and omits the stream member.",
+    async run(context) {
+      const { adapter, streams } = context;
+      const [stream] = streams;
+      if (!stream) {
+        return unverified("Requires a seeded stream and a frozen client grant.");
+      }
+      const grant = await adapter.issueGrant({ streams: [{ name: stream.name, fields: stream.fields }] });
+      const instances = grant && frozenInstanceIds(grant, stream.name);
+      if (!(grant && instances)) {
+        return unverified("Requires instance handles from the issued grant for the sampled stream.");
+      }
+      const { samples, complete, evidence } = await captureClientFreshness(context, stream.name, grant.accessToken);
+      if (samples.some(({ body }) => !matchesFreshnessMembership(body.freshness, instances))) {
+        return fail(
+          "A client freshness array did not list exactly the frozen grant's instance handles without stream.",
+          evidence
+        );
+      }
+      if (!complete) {
+        return unverified("Requires successful reads of the sampled Core freshness surfaces.", evidence);
+      }
+      return samples.length
+        ? pass(evidence)
+        : unverified("The stream listing, metadata and record page attached no freshness.", evidence);
+    },
+  },
+];

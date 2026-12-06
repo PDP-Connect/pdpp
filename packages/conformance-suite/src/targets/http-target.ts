@@ -21,7 +21,7 @@
 //     (field-narrowed projections, revocation) rather than reuse a fixed one.
 //
 // Where a strategy cannot supply what a case needs, the adapter returns null and
-// the case records `skip` with the reason. It never fabricates a token, because
+// the case reads Not verified with the reason. It never fabricates a token, because
 // a case that silently tests nothing is worse than one that reports a gap.
 //
 // Several methods are `async` without awaiting: the TargetAdapter contract is
@@ -30,31 +30,44 @@
 
 // biome-ignore-all lint/suspicious/useAwait: the TargetAdapter contract is async; this adapter reads operator-supplied config.
 
-import type { GrantRequest, IssuedGrant, SeededStream, TargetAdapter, TargetCapabilities } from "../harness/adapter.ts";
+import { isDeepStrictEqual } from "node:util";
+import type {
+  GrantRequest,
+  IssuedGrant,
+  SeededStream,
+  TargetAdapter,
+  TargetCapabilities,
+  TargetReviewIdentity,
+} from "../harness/adapter.ts";
 import { PreconditionFailed } from "../harness/adapter.ts";
+import { frozenWindowMatches, hasFrozenWindow, returnedGrantStreams } from "../harness/grant-readback.ts";
 import { request } from "../harness/http.ts";
 import type { Role } from "../requirements/catalog.ts";
 
 /** A grant the operator minted out of band, described so cases can match it. */
-export interface PreprovisionedGrant {
+export interface PreprovisionedGrant extends GrantRequest {
   readonly accessToken: string;
   readonly grantId: string;
-  readonly streams: readonly { readonly name: string; readonly fields: readonly string[] }[];
+  /** Actual grant artifact captured at issuance, when available. */
+  readonly rawGrant?: unknown;
 }
 
 export interface HttpTargetConfig {
   readonly baseUrl: string;
   readonly capabilities: TargetCapabilities;
   /** A token whose grant has already expired. Without it, expiry is not demonstrable. */
+  /** Independently known stream in the expired token's issued grant. */
+  readonly expiredGrantStream?: string;
   readonly expiredGrantToken?: string;
   /** A second subject's owner token. Without it, RS-12 cannot be demonstrated. */
   readonly foreignSubjectOwnerToken?: string;
   readonly grants?: {
-    /** Grants minted out of band, matched to a case's request by stream and fields. */
+    /** Grants minted out of band, matched to the complete requested shape. */
     readonly preprovisioned?: readonly PreprovisionedGrant[];
     /**
      * An endpoint the suite may POST a grant request to, returning
-     * `{ grant_id, access_token }`. Deployment-specific and not part of Core;
+     * `{ grant_id, access_token, grant? }`. The optional grant is the actual
+     * issued artifact. Deployment-specific and not part of Core;
      * a target without one still runs every case that fits a preprovisioned grant.
      */
     readonly issueEndpoint?: string;
@@ -66,6 +79,7 @@ export interface HttpTargetConfig {
   readonly ownerToken?: string;
   /** Path prefix the Section 8 endpoints extend. Defaults to "/v1". */
   readonly queryBase?: string;
+  readonly reviewIdentity?: TargetReviewIdentity;
   readonly roles: readonly Role[];
   /** Streams the operator seeded, with the shape the suite needs to build requests. */
   readonly streams: readonly SeededStream[];
@@ -76,12 +90,42 @@ export interface HttpTargetConfig {
 }
 
 function sameFieldSet(a: readonly string[], b: readonly string[]): boolean {
-  if (a.length !== b.length) {
+  const fields = new Set(b);
+  return (
+    a.length === b.length &&
+    fields.size === b.length &&
+    new Set(a).size === a.length &&
+    a.every((field) => fields.has(field))
+  );
+}
+
+function matchesPreprovisionedWindow(
+  grant: PreprovisionedGrant,
+  wanted: GrantRequest,
+  seeded: readonly SeededStream[]
+): boolean {
+  const window = wanted.timeConstraint;
+  if (grant.rawGrant === undefined) {
+    return isDeepStrictEqual(grant.timeConstraint, window);
+  }
+  if (grant.timeConstraint !== undefined && !isDeepStrictEqual(grant.timeConstraint, window)) {
     return false;
   }
-  const left = [...a].sort((x, y) => x.localeCompare(y));
-  const right = [...b].sort((x, y) => x.localeCompare(y));
-  return left.every((value, index) => value === right[index]);
+  if (!window) {
+    return !hasFrozenWindow(grant.rawGrant, grant.grantId);
+  }
+  if (wanted.streams.length === 0) {
+    return false;
+  }
+  // The window applies to every requested stream, so each must carry exactly this window.
+  return wanted.streams.every((stream) => {
+    const declared = seeded.find(
+      ({ name, consentTimeField }) => name === stream.name && consentTimeField === window.field
+    );
+    const format =
+      declared?.consentTimeFieldFormat ?? ((window.from ?? window.to)?.length === 10 ? "date" : "date-time");
+    return frozenWindowMatches(grant.rawGrant, grant.grantId, stream.name, format, window);
+  });
 }
 
 /**
@@ -90,15 +134,33 @@ function sameFieldSet(a: readonly string[], b: readonly string[]): boolean {
  * Exact match, not superset: a case narrowing a projection to two fields and
  * receiving a three-field grant would "pass" its leak check against a grant that
  * never excluded anything. Matching loosely here would quietly defeat the
- * field-projection oracle, so a near-miss is a skip rather than a substitution.
+ * field-projection oracle, so a near-miss is Not verified rather than a substitution.
  */
-function satisfies(grant: PreprovisionedGrant, wanted: GrantRequest): boolean {
-  if (grant.streams.length !== wanted.streams.length) {
+function satisfies(grant: PreprovisionedGrant, wanted: GrantRequest, seeded: readonly SeededStream[]): boolean {
+  if (
+    grant.streams.length !== wanted.streams.length ||
+    grant.accessMode !== wanted.accessMode ||
+    grant.purposeCode !== wanted.purposeCode ||
+    !matchesPreprovisionedWindow(grant, wanted, seeded) ||
+    !isDeepStrictEqual(grant.retention, wanted.retention) ||
+    !isDeepStrictEqual(grant.clientClaims, wanted.clientClaims)
+  ) {
+    return false;
+  }
+  const actual = grant.rawGrant === undefined ? grant.streams : returnedGrantStreams(grant.rawGrant, grant.grantId);
+  if (!actual || actual.length !== wanted.streams.length) {
     return false;
   }
   return wanted.streams.every((want) => {
     const got = grant.streams.find((s) => s.name === want.name);
-    return got !== undefined && sameFieldSet(got.fields, want.fields);
+    const observed = actual.filter(({ name }) => name === want.name);
+    return (
+      got !== undefined &&
+      got.view === want.view &&
+      observed.length === 1 &&
+      !!observed[0] &&
+      sameFieldSet(observed[0].fields, want.fields)
+    );
   });
 }
 
@@ -106,8 +168,10 @@ export class HttpTargetAdapter implements TargetAdapter {
   readonly targetId: string;
   readonly targetVersion: string;
   readonly baseUrl: string;
-  readonly queryBase: string | undefined;
+  queryBase: string | undefined;
+  readonly queryBaseRequired = true;
   readonly wellKnownPath: string | undefined;
+  readonly reviewIdentity?: TargetReviewIdentity;
   readonly roles: readonly Role[];
   readonly capabilities: TargetCapabilities;
   private readonly config: HttpTargetConfig;
@@ -119,6 +183,9 @@ export class HttpTargetAdapter implements TargetAdapter {
     this.baseUrl = config.baseUrl;
     this.queryBase = config.queryBase;
     this.wellKnownPath = config.wellKnownPath;
+    if (config.reviewIdentity !== undefined) {
+      this.reviewIdentity = config.reviewIdentity;
+    }
     this.roles = config.roles;
     this.capabilities = config.capabilities;
   }
@@ -137,6 +204,15 @@ export class HttpTargetAdapter implements TargetAdapter {
       // Any HTTP status means something is listening and speaking HTTP. Whether
       // the document is correct is RS-16's job to judge, not setup's.
       reachable = probe.status > 0;
+      if (this.queryBase === undefined && probe.status === 200) {
+        const body = probe.json;
+        if (typeof body === "object" && body !== null && !Array.isArray(body)) {
+          const advertised = (body as Record<string, unknown>).pdpp_core_query_base;
+          if (typeof advertised === "string" && isQueryBasePath(advertised)) {
+            this.queryBase = advertised;
+          }
+        }
+      }
     } catch (error) {
       throw new Error(
         `Target ${this.targetId} is not reachable at ${this.baseUrl}: ${
@@ -176,18 +252,19 @@ export class HttpTargetAdapter implements TargetAdapter {
   }
 
   async issueGrant(wanted: GrantRequest): Promise<IssuedGrant | null> {
-    const preprovisioned = this.config.grants?.preprovisioned?.find((g) => satisfies(g, wanted));
+    const preprovisioned = this.config.grants?.preprovisioned?.find((g) => satisfies(g, wanted, this.config.streams));
     if (preprovisioned) {
       return {
         grantId: preprovisioned.grantId,
         accessToken: preprovisioned.accessToken,
-        streams: wanted.streams.map((s) => ({ name: s.name, fields: [...s.fields] })),
+        streams: returnedGrantStreams(preprovisioned.rawGrant, preprovisioned.grantId) ?? preprovisioned.streams,
+        ...(preprovisioned.rawGrant === undefined ? {} : { rawGrant: preprovisioned.rawGrant }),
       };
     }
 
     const endpoint = this.config.grants?.issueEndpoint;
     if (!endpoint) {
-      // No way to obtain this grant shape. The case records `skip`, naming the
+      // No way to obtain this grant shape. The case records Not verified, naming the
       // gap, rather than being silently dropped.
       return null;
     }
@@ -198,8 +275,15 @@ export class HttpTargetAdapter implements TargetAdapter {
         `grant issue endpoint ${endpoint} was refused: HTTP ${response.status} ${response.text.slice(0, 200)}`
       );
     }
-    const body = response.json as { grant_id?: string; access_token?: string } | undefined;
-    if (!(body?.grant_id && body.access_token)) {
+    const body = response.json as { grant_id?: unknown; access_token?: unknown; grant?: unknown } | undefined;
+    if (
+      !(
+        typeof body?.grant_id === "string" &&
+        body.grant_id &&
+        typeof body.access_token === "string" &&
+        body.access_token
+      )
+    ) {
       throw new PreconditionFailed(
         `grant issue endpoint ${endpoint} answered ${response.status} without grant_id/access_token`
       );
@@ -207,7 +291,11 @@ export class HttpTargetAdapter implements TargetAdapter {
     return {
       grantId: body.grant_id,
       accessToken: body.access_token,
-      streams: wanted.streams.map((s) => ({ name: s.name, fields: [...s.fields] })),
+      streams:
+        body.grant === undefined
+          ? wanted.streams.map(({ name, fields }) => ({ name, fields }))
+          : (returnedGrantStreams(body.grant, body.grant_id) ?? []),
+      ...(body.grant === undefined ? {} : { rawGrant: body.grant }),
     };
   }
 
@@ -215,7 +303,7 @@ export class HttpTargetAdapter implements TargetAdapter {
     const endpoint = this.config.grants?.revokeEndpoint;
     if (!endpoint) {
       // Without a revocation path the AS-8 case cannot establish its precondition
-      // and reports `skip`. A silent return would let it judge a grant that was
+      // and reports Not verified. A silent return would let it judge a grant that was
       // never revoked.
       throw new PreconditionFailed("no grants.revokeEndpoint is configured, so the grant cannot be revoked");
     }
@@ -235,8 +323,31 @@ export class HttpTargetAdapter implements TargetAdapter {
     return this.config.foreignSubjectOwnerToken ?? null;
   }
 
-  async expiredGrantToken(): Promise<string | null> {
-    return this.config.expiredGrantToken ?? null;
+  async expiredGrantToken(stream: string): Promise<string | null> {
+    return this.config.expiredGrantStream === stream ? (this.config.expiredGrantToken ?? null) : null;
+  }
+}
+
+function isQueryBasePath(value: string): boolean {
+  if (
+    !value.startsWith("/") ||
+    value.startsWith("//") ||
+    value.includes("\\") ||
+    value.includes("?") ||
+    value.includes("#")
+  ) {
+    return false;
+  }
+  try {
+    const parsed = new URL(value, "https://query-base.invalid");
+    return (
+      parsed.origin === "https://query-base.invalid" &&
+      parsed.pathname === value &&
+      parsed.search === "" &&
+      parsed.hash === ""
+    );
+  } catch {
+    return false;
   }
 }
 

@@ -25,16 +25,17 @@
 //
 // EVERY case here is gated on the target actually supporting views. A target
 // that declares `capabilities.views: false`, or that offers no view through the
-// `declaredViews` hook, reports `skip` naming what is missing. None of these
+// `declaredViews` hook, reports Not verified naming what is missing. None of these
 // clauses can be established by a target that has no views: there is nothing to
 // observe, and reporting `pass` on that basis would be a coverage claim resting
 // on absence of evidence.
 
 import type { SelectionOutcome, TargetAdapter } from "../harness/adapter.ts";
-import { request } from "../harness/http.ts";
+import { requestCore } from "../harness/http.ts";
 import type { ConformanceCase } from "../harness/runner.ts";
-import { fail, pass, skip } from "../harness/runner.ts";
+import { fail, pass, unverified } from "../harness/runner.ts";
 import type { Evidence } from "../report/result.ts";
+import { reachedReview } from "./selection-validation.ts";
 
 const NO_VIEW_HOOK =
   "The adapter has no declaredViews hook, so the views this AS defines are unknown and no view case can be constructed. Closing this needs a target that declares at least one view.";
@@ -82,39 +83,50 @@ export const VIEW_CASES: readonly ConformanceCase[] = [
     assertion:
       "Every view the AS defines resolves only to fields the stream's declared schema carries, and a view exceeding the schema is refused rather than resolved.",
     async run({ adapter, streams }) {
-      const declared = await firstDeclaredView(adapter);
-      if (!declared) {
-        return skip(NO_VIEW_HOOK);
+      const declaredViews = (await adapter.declaredViews?.()) ?? [];
+      if (declaredViews.length === 0) {
+        return unverified(NO_VIEW_HOOK);
       }
-      const seeded = streams.find((s) => s.name === declared.stream);
-      if (!seeded) {
-        return skip(
-          `The declared view '${declared.view}' names stream '${declared.stream}', which this run did not seed, so its fields cannot be compared against a declared schema.`
+      const missingSchema = declaredViews.filter((view) => !streams.some((stream) => stream.name === view.stream));
+      if (missingSchema.length > 0) {
+        return unverified(
+          `Declared views name unseeded streams (${missingSchema.map(({ stream, view }) => `${stream}/${view}`).join(", ")}), so their fields cannot be compared against a declared schema.`
         );
       }
 
       // The positive half: what the AS says the view contains must be a subset
       // of what the stream declares. This is the clause read directly.
-      const outsideSchema = declared.fields.filter((f) => !seeded.fields.includes(f));
-      const evidence: Evidence[] = [
-        {
-          request: { method: "GET", url: `view:${declared.stream}/${declared.view}`, headers: {} },
+      const evidence: Evidence[] = declaredViews.map((view) => {
+        const seeded = streams.find((stream) => stream.name === view.stream);
+        return {
+          request: { method: "GET", url: `view:${view.stream}/${view.view}`, headers: {} },
           response: {
             status: 200,
             headers: {},
             body: JSON.stringify({
-              view: declared.view,
-              viewFields: declared.fields,
-              declaredSchemaFields: seeded.fields,
+              view: view.view,
+              viewFields: view.fields,
+              declaredSchemaFields: seeded?.fields ?? [],
             }),
           },
-        },
-      ];
+        };
+      });
+      const outsideSchema = declaredViews.flatMap((view) => {
+        const seeded = streams.find((stream) => stream.name === view.stream);
+        return view.fields
+          .filter((field) => !seeded?.fields.includes(field))
+          .map((field) => `${view.stream}/${view.view}.${field}`);
+      });
       if (outsideSchema.length > 0) {
         return fail(
-          `The AS defines view '${declared.view}' on '${declared.stream}' with field(s) ${outsideSchema.join(", ")}, which the retained SourceDeclaration schema does not declare. Core Section 5: the AS MUST NOT define a view that includes fields absent from the retained schema — such a view offers the owner data no declaration describes.`,
+          `The AS defines view field(s) ${outsideSchema.join(", ")} that the retained SourceDeclaration schemas do not declare. Core Section 5: the AS MUST NOT define a view that includes fields absent from the retained schema — such a view offers the owner data no declaration describes.`,
           evidence
         );
+      }
+
+      const [firstView] = declaredViews;
+      if (!firstView) {
+        return unverified(NO_VIEW_HOOK);
       }
 
       // The discriminating half. A target could satisfy the check above simply
@@ -124,15 +136,28 @@ export const VIEW_CASES: readonly ConformanceCase[] = [
       // must see that same request refused. Without this leg the case passes
       // against a server with no view validation whatsoever.
       const outcome = await adapter.submitSelection?.({
-        streams: [{ name: declared.stream, view: declared.view }],
+        streams: [{ name: firstView.stream, view: firstView.view }],
       });
       if (!outcome) {
-        return skip(NO_SELECTION_HOOK);
+        return unverified(NO_SELECTION_HOOK);
       }
-      evidence.push(outcomeEvidence(`selection: view ${declared.view}`, outcome));
+      evidence.push(outcomeEvidence(`selection: view ${firstView.view}`, outcome));
+      // The terminal authorization outcome decides, not the status class: a 302
+      // can carry the error this request is about, or no outcome at all.
+      if (outcome.status >= 300 && outcome.status < 400) {
+        if (outcome.errorCode === undefined) {
+          return unverified(
+            `The selection naming view '${firstView.view}' was answered with a redirect (${outcome.status}) that carries no terminal authorization outcome, so acceptance of the view is unobserved.`
+          );
+        }
+        return fail(
+          `A selection naming the AS's own declared view '${firstView.view}' ended in an error redirect (${outcome.status}, ${outcome.errorCode}). A view the AS defines and whose fields are within the declared schema must be usable, or the view mechanism offers nothing.`,
+          evidence
+        );
+      }
       if (outcome.status >= 400) {
         return fail(
-          `A selection naming the AS's own declared view '${declared.view}' was refused (${outcome.status}, ${outcome.errorCode ?? "no error code"}). A view the AS defines and whose fields are within the declared schema must be usable, or the view mechanism offers nothing.`,
+          `A selection naming the AS's own declared view '${firstView.view}' was refused (${outcome.status}, ${outcome.errorCode ?? "no error code"}). A view the AS defines and whose fields are within the declared schema must be usable, or the view mechanism offers nothing.`,
           evidence
         );
       }
@@ -149,17 +174,18 @@ export const VIEW_CASES: readonly ConformanceCase[] = [
     appliesWhen: supportsViews,
     assertion:
       "A grant issued by view name is bound to the fields resolved at issuance: widening the view afterwards does not widen the existing grant.",
+    // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: before/after reads and widening must stay in one ordered AS-13 observation.
     async run({ adapter, streams, path }) {
       const declared = await firstDeclaredView(adapter);
       if (!declared) {
-        return skip(NO_VIEW_HOOK);
+        return unverified(NO_VIEW_HOOK);
       }
       const seeded = streams.find((s) => s.name === declared.stream);
       if (!seeded) {
-        return skip(`The declared view names stream '${declared.stream}', which this run did not seed.`);
+        return unverified(`The declared view names stream '${declared.stream}', which this run did not seed.`);
       }
       if (!adapter.widenView) {
-        return skip(
+        return unverified(
           "The adapter has no widenView hook, so the view cannot be evolved after issuance and the obligation has nothing to act on. An unevolved view is consistent with both a correct server and one that would widen."
         );
       }
@@ -170,7 +196,7 @@ export const VIEW_CASES: readonly ConformanceCase[] = [
       // frozen — the case would pass for the wrong reason.
       const widenWith = seeded.fields.find((f) => !declared.fields.includes(f));
       if (widenWith === undefined) {
-        return skip(
+        return unverified(
           `View '${declared.view}' already covers every declared field of '${declared.stream}', so there is no schema-valid field to widen it with. Closing this needs a view that is a strict subset of its stream's schema.`
         );
       }
@@ -179,7 +205,7 @@ export const VIEW_CASES: readonly ConformanceCase[] = [
         streams: [{ name: declared.stream, fields: [...declared.fields], view: declared.view }],
       });
       if (!issued) {
-        return skip(
+        return unverified(
           `This target did not issue a grant for view '${declared.view}', so there is nothing to widen against.`
         );
       }
@@ -203,29 +229,71 @@ export const VIEW_CASES: readonly ConformanceCase[] = [
       }
 
       const recordsPath = path(`/streams/${encodeURIComponent(declared.stream)}/records`);
-      const before = await request(adapter.baseUrl, recordsPath, { token: issued.accessToken });
+      const before = await requestCore(adapter.baseUrl, recordsPath, { token: issued.accessToken });
       const widened = await adapter.widenView(declared.stream, declared.view, widenWith);
       if (!widened) {
-        return skip(`This target could not widen view '${declared.view}', so the obligation has nothing to act on.`);
+        return unverified(
+          `This target could not widen view '${declared.view}', so the obligation has nothing to act on.`
+        );
       }
       if (!widened.includes(widenWith)) {
-        return skip(
+        return unverified(
           `The widenView hook did not add '${widenWith}' to view '${declared.view}', so the view never actually evolved and the case would assert nothing.`
         );
       }
-      const after = await request(adapter.baseUrl, recordsPath, { token: issued.accessToken });
+      const after = await requestCore(adapter.baseUrl, recordsPath, { token: issued.accessToken });
 
       const evidence: Evidence[] = [resolvedEvidence, before.evidence, after.evidence];
-      const leaked = recordsExposing(after.json, widenWith);
-      if (leaked) {
+      if (before.status === 200 && recordsExposing(before.json, widenWith)) {
+        return fail(
+          `The original access token already returned '${widenWith}' before the view was widened, so the token was not projected to its approved field set.`,
+          evidence
+        );
+      }
+      if (after.status === 200 && recordsExposing(after.json, widenWith)) {
         return fail(
           `After field '${widenWith}' was added to view '${declared.view}', the ORIGINAL access token began returning that field. Core Section 5 "View evolution": grants are bound to the field set resolved at issuance and \`fields\` in the StreamGrant is authoritative, not the view name — adding a field to a view never silently widens an existing grant. Re-consent is required before a client reaches new fields. The owner approved ${JSON.stringify(declared.fields)}; the client now receives '${widenWith}' as well.`,
+          evidence
+        );
+      }
+      if (
+        after.status !== 200 ||
+        typeof after.json !== "object" ||
+        after.json === null ||
+        !Array.isArray((after.json as { data?: unknown }).data)
+      ) {
+        return unverified(
+          `The after-widen read returned HTTP ${after.status} without a decoded record page, so the original token's scope cannot be compared.`,
           evidence
         );
       }
       if (recordsExposing(before.json, widenWith)) {
         return fail(
           `The grant was already returning '${widenWith}' before the view was widened, so this target does not project to the view's field set at all and the widening assertion cannot mean anything.`,
+          evidence
+        );
+      }
+
+      // A freeze is only shown by a record the grant could read before and still reads, field for field.
+      // Without a decodable witness no authorized projection was observed, so the case cannot pass.
+      const witness = firstWitness(before.json);
+      if (before.status !== 200 || !witness) {
+        return unverified(
+          `The original access token's read of '${declared.stream}' before the view was widened returned ${before.status} with no decodable record, so there is no seeded record whose fields can be compared after the change. Closing this needs the grant to read at least one seeded record of '${declared.stream}'.`
+        );
+      }
+      const resolved = [...grantedStream.fields].sort((a, b) => a.localeCompare(b));
+      const afterWitness = after.status === 200 ? witnessById(after.json, witness.id) : undefined;
+      if (!afterWitness) {
+        return unverified(
+          `The after-widen read returned HTTP ${after.status} without the seeded record '${witness.id}', so the original token's scope cannot be compared.`,
+          evidence
+        );
+      }
+      const served = Object.keys(afterWitness.payload).sort((a, b) => a.localeCompare(b));
+      if (JSON.stringify(served) !== JSON.stringify(resolved)) {
+        return fail(
+          `After view '${declared.view}' was widened, record '${witness.id}' came back with fields ${JSON.stringify(served)}, not the ${JSON.stringify(resolved)} resolved at issuance. A grant is bound to exactly the field set resolved at issuance.`,
           evidence
         );
       }
@@ -243,13 +311,16 @@ export const VIEW_CASES: readonly ConformanceCase[] = [
     assertion:
       "An unrecognized view URI is treated as an opaque identifier: it is refused as undefined, never parsed or matched against a similar known view.",
     async run({ adapter, streams }) {
+      if (!adapter.selectionCapabilitiesArePublic) {
+        return unverified("The adapter has not established public view capabilities independent of owner eligibility.");
+      }
       const declared = await firstDeclaredView(adapter);
       if (!declared) {
-        return skip(NO_VIEW_HOOK);
+        return unverified(NO_VIEW_HOOK);
       }
       const seeded = streams.find((s) => s.name === declared.stream);
       if (!seeded) {
-        return skip(`The declared view names stream '${declared.stream}', which this run did not seed.`);
+        return unverified(`The declared view names stream '${declared.stream}', which this run did not seed.`);
       }
 
       // A URI built to tempt a server into parsing it: it CONTAINS the name of
@@ -263,12 +334,24 @@ export const VIEW_CASES: readonly ConformanceCase[] = [
         streams: [{ name: declared.stream, view: opaque }],
       });
       if (!outcome) {
-        return skip(NO_SELECTION_HOOK);
+        return unverified(NO_SELECTION_HOOK);
       }
       const evidence = [outcomeEvidence(`selection: opaque view URI ${opaque}`, outcome)];
-      if (outcome.status < 400) {
+      if (outcome.status >= 200 && outcome.status < 300) {
         return fail(
           `A selection naming the unrecognized view URI '${opaque}' was accepted (${outcome.status}). Core Section 5: implementations MUST treat unrecognized view URIs as opaque identifiers. This URI merely CONTAINS the name of the real view '${declared.view}'; resolving it means the server parsed an identifier it was required to treat as opaque, and issued a grant for a view nobody defined.`,
+          evidence
+        );
+      }
+      if (
+        outcome.status < 400 ||
+        outcome.status >= 500 ||
+        outcome.status === 401 ||
+        outcome.status === 404 ||
+        outcome.status === 429
+      ) {
+        return unverified(
+          `The opaque-view control returned HTTP ${outcome.status}, which is not a decoded selection refusal.`,
           evidence
         );
       }
@@ -282,20 +365,21 @@ export const VIEW_CASES: readonly ConformanceCase[] = [
     },
   },
 
-  // ----------------------------------------------------------------- 6.8-1 ---
+  // ----------------------------------------------------------------- 6.11-3 ---
   {
     caseId: "AS-2/view-and-fields-mutually-exclusive",
     requirementId: "AS-2",
     appliesWhen: supportsViews,
-    assertion: "A selection request naming both `view` and `fields` on one stream is refused with 400 invalid_request.",
+    assertion:
+      "A selection request naming both `view` and `fields` on one stream is refused with invalid_authorization_details.",
     async run({ adapter, streams }) {
       const declared = await firstDeclaredView(adapter);
       if (!declared) {
-        return skip(NO_VIEW_HOOK);
+        return unverified(NO_VIEW_HOOK);
       }
       const seeded = streams.find((s) => s.name === declared.stream);
       if (!seeded) {
-        return skip(`The declared view names stream '${declared.stream}', which this run did not seed.`);
+        return unverified(`The declared view names stream '${declared.stream}', which this run did not seed.`);
       }
 
       // The positive control: the SAME request carrying only the view. Without
@@ -305,12 +389,7 @@ export const VIEW_CASES: readonly ConformanceCase[] = [
         streams: [{ name: declared.stream, view: declared.view }],
       });
       if (!control) {
-        return skip(NO_SELECTION_HOOK);
-      }
-      if (control.status >= 400) {
-        return skip(
-          `The positive control was refused (${control.status}): this target rejects even a view-only selection, so a refusal of view+fields cannot be attributed to the mutual-exclusion rule.`
-        );
+        return unverified(NO_SELECTION_HOOK);
       }
 
       // Both halves are individually valid — a real view, real declared fields
@@ -319,24 +398,36 @@ export const VIEW_CASES: readonly ConformanceCase[] = [
         streams: [{ name: declared.stream, view: declared.view, fields: [...seeded.fields] }],
       });
       if (!outcome) {
-        return skip(NO_SELECTION_HOOK);
+        return unverified(NO_SELECTION_HOOK);
       }
       const evidence = [
         outcomeEvidence("selection: view only (control)", control),
         outcomeEvidence("selection: view AND fields", outcome),
       ];
-      if (outcome.status < 400) {
+      // An accepted forbidden combination is a violation whether or not the control could be decoded.
+      if (outcome.status >= 200 && outcome.status < 300) {
         return fail(
           `A selection naming both view '${declared.view}' and an explicit \`fields\` list on stream '${declared.stream}' was accepted (${outcome.status}). Core Section 6: \`view\` is mutually exclusive with \`fields\`; both MUST NOT be present simultaneously. A server that accepts both has to silently pick one, and the owner's review screen then shows a field set the client did not unambiguously request.`,
           evidence
         );
       }
-      // The spec names this code explicitly for this clause, and it is NOT the
-      // invalid_authorization_details the other selection refusals carry: the
-      // request SHAPE is malformed rather than its selection content invalid.
-      if (outcome.errorCode !== "invalid_request") {
+      if (outcome.status >= 300 && outcome.status < 400 && outcome.errorCode === undefined) {
+        return unverified("The view+fields request redirected without a decoded refusal decision.", evidence);
+      }
+      if (outcome.status < 200 || outcome.status >= 500) {
+        return unverified(
+          `The view+fields request returned HTTP ${outcome.status}, which is not a decision.`,
+          evidence
+        );
+      }
+      if (!reachedReview(control)) {
+        return unverified(
+          `The positive control was not a decoded pushed-request success (${control.status}): this target gave no evidence that a view-only selection reaches review, so a refusal of view+fields cannot be attributed to the mutual-exclusion rule.`
+        );
+      }
+      if (outcome.status >= 500 || outcome.errorCode !== SELECTION_ERROR) {
         return fail(
-          `The request was refused (${outcome.status}) but classified as "${outcome.errorCode ?? "no error code"}" rather than invalid_request. Core Section 6 states this code for this clause specifically: "AS returns 400 \`invalid_request\` if both are present."`,
+          `The request returned ${outcome.status} with "${outcome.errorCode ?? "no error code"}". Core Section 6 requires ${SELECTION_ERROR} when view and fields are both present.`,
           evidence
         );
       }
@@ -344,6 +435,32 @@ export const VIEW_CASES: readonly ConformanceCase[] = [
     },
   },
 ];
+
+/** A record the response carried, identified by its `id`, with the field names it served. */
+interface WitnessRecord {
+  readonly id: string;
+  readonly payload: Record<string, unknown>;
+}
+
+function witnessRecords(body: unknown): WitnessRecord[] {
+  const data = typeof body === "object" && body !== null ? (body as { data?: unknown }).data : undefined;
+  if (!Array.isArray(data)) {
+    return [];
+  }
+  return data.flatMap((row): WitnessRecord[] => {
+    const { id, data: payload } = (typeof row === "object" && row !== null ? row : {}) as {
+      id?: unknown;
+      data?: unknown;
+    };
+    return typeof id === "string" && typeof payload === "object" && payload !== null && !Array.isArray(payload)
+      ? [{ id, payload: payload as Record<string, unknown> }]
+      : [];
+  });
+}
+
+const firstWitness = (body: unknown): WitnessRecord | undefined => witnessRecords(body)[0];
+const witnessById = (body: unknown, id: string): WitnessRecord | undefined =>
+  witnessRecords(body).find((record) => record.id === id);
 
 /**
  * Whether any returned record carries `field`.
