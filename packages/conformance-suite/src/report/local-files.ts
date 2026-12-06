@@ -36,10 +36,8 @@ function inputPath(path: string): string {
   }
 }
 
-function comparisonPath(path: string): string {
-  // Windows and the default macOS filesystem are case-insensitive.
-  return process.platform === "win32" || process.platform === "darwin" ? path.toLocaleLowerCase("en-US") : path;
-}
+// Preserve the platform defaults; inject case sensitivity for portable validation.
+const PLATFORM_CASE_SENSITIVE = process.platform !== "win32" && process.platform !== "darwin";
 
 export function writePrivateReport(path: string, contents: string): void {
   const destination = reportFilePath(path);
@@ -53,7 +51,12 @@ export function writePrivateReport(path: string, contents: string): void {
   }
 }
 
-export function checkDestinations(paths: readonly string[], inputs: readonly string[]): void {
+export function checkDestinations(
+  paths: readonly string[],
+  inputs: readonly string[],
+  { caseSensitive = PLATFORM_CASE_SENSITIVE }: { readonly caseSensitive?: boolean } = {}
+): void {
+  const comparisonPath = (path: string) => (caseSensitive ? path : path.toLocaleLowerCase("en-US"));
   const destinations = new Set(paths.map((path) => comparisonPath(reportFilePath(path))));
   const aliasesInput = inputs.some(
     (path) =>
