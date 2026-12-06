@@ -1031,7 +1031,8 @@ test("a confidential client can convey a disposition with a retired refresh cred
       grant_id: first,
       report: "completed",
       instruction_id: erasure.instruction_id,
-      reported_at: AT,
+      // Completion follows the actual accepted deletion, after the clock advanced.
+      reported_at: new Date(now).toISOString(),
     })
   );
   assert.equal(report.status, 200);
