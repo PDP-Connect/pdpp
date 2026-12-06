@@ -105,14 +105,14 @@ it("compaction restore does not pass when every read after the restore is a 503 
   const result = await outcome(
     COMPACTION,
     target((fixture) => {
-      const { read } = fixture;
-      assert.ok(read);
+      const { readObservation } = fixture;
+      assert.ok(readObservation);
       let calls = 0;
       return {
-        async read(token, surface) {
+        async readObservation(token) {
           calls += 1;
           // The first read is the live control before the snapshot; everything after is an outage.
-          return calls === 1 ? read(token, surface) : 503;
+          return calls === 1 ? readObservation(token) : { status: 503, decodedDecision: false };
         },
       };
     })
@@ -125,19 +125,19 @@ it("compaction restore is not verified when no live read works after the durable
   const result = await outcome(
     COMPACTION,
     target((fixture) => {
-      const { read } = fixture;
+      const { readObservation } = fixture;
       const restart = fixture.restartFromDurableHistory;
-      assert.ok(read && restart);
+      assert.ok(readObservation && restart);
       let restarted = false;
       return {
         async restartFromDurableHistory() {
           await restart();
           restarted = true;
         },
-        async read(token, surface) {
-          const status = await read(token, surface);
+        async readObservation(token) {
+          const status = await readObservation(token);
           // After the reopen the read path refuses every token, so a refusal proves nothing about revocation.
-          return restarted ? 401 : status;
+          return restarted ? { status: 401, decodedDecision: true } : status;
         },
       };
     })
@@ -232,4 +232,33 @@ it("a durability notice that claims survival of disk loss fails even when no pen
     })
   );
   assert.equal(result.outcome, "fail", result.detail ?? "");
+});
+
+it("an unavailable post-reopen instruction observation does not prove lost history", async () => {
+  const result = await outcome(
+    COMPACTION,
+    target((fixture) => {
+      const evidence = fixture.erasureEvidence;
+      assert.ok(evidence);
+      return { erasureEvidence: { ...evidence, instruction: () => Promise.resolve(null) } };
+    })
+  );
+  assert.equal(result.outcome, "not-verified", result.detail ?? "");
+});
+
+it("compaction cannot prove recovery from status-only restore refusals", async () => {
+  const result = await outcome(
+    COMPACTION,
+    target((fixture) => {
+      const { readObservation } = fixture;
+      assert.ok(readObservation);
+      return {
+        readObservation: async (token) => {
+          const observation = await readObservation(token);
+          return { ...observation, decodedDecision: observation.status === 200 };
+        },
+      };
+    })
+  );
+  assert.equal(result.outcome, "not-verified", result.detail ?? "");
 });

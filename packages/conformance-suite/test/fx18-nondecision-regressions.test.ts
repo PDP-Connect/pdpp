@@ -73,15 +73,15 @@ it("does not treat a redirect after compaction restore as a readable grant", asy
   const scenario = find(LIFECYCLE_ERASURE_EVIDENCE_CASES, "resolved-compaction-preserves-rollback-enforcement");
   let restored = false;
   const target = lifecycleTarget((fixture) => {
-    const { restoreMain, read } = fixture;
-    assert.ok(restoreMain && read);
+    const { restoreMain, readObservation } = fixture;
+    assert.ok(restoreMain && readObservation);
     return {
       async restoreMain(snapshot) {
         await restoreMain(snapshot);
         restored = true;
       },
-      read(token, surface) {
-        return restored ? Promise.resolve(302) : read(token, surface);
+      readObservation(token) {
+        return restored ? Promise.resolve({ status: 302, decodedDecision: false }) : readObservation(token);
       },
     };
   });
