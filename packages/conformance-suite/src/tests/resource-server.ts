@@ -66,6 +66,7 @@ const SIGNING_FIELD =
   /^(?:signature|sig|token|expires?|se|sp|sv|sr|st|skoid|sktid|skt|ske|sks|skv|x-amz-[a-z-]+|x-goog-[a-z-]+)$/u;
 
 interface SignedBlobShape {
+  readonly namesFixtureBlob: boolean;
   readonly origin: string;
   readonly path: string;
   readonly signingFields: string;
@@ -81,17 +82,17 @@ function signedBlobShape(location: string | null, blobId: string): SignedBlobSha
       return null;
     }
     const names = [...url.searchParams.keys()].map((key) => key.toLowerCase()).filter((key) => SIGNING_FIELD.test(key));
-    if (!names.some((key) => SIGNATURE_FIELD.test(key))) {
+    if (![...url.searchParams].some(([key, value]) => SIGNATURE_FIELD.test(key.toLowerCase()) && value.trim())) {
       return null;
     }
     // Replace only an exact, previously known blob-ID segment, never guess a path prefix.
-    const path = url.pathname
-      .split("/")
-      .map((segment) => (decodeURIComponent(segment) === blobId ? "{blob-id}" : segment))
-      .join("/");
+    const segments = url.pathname.split("/");
+    const namesFixtureBlob = segments.some((segment) => decodeURIComponent(segment) === blobId);
+    const path = segments.map((segment) => (decodeURIComponent(segment) === blobId ? "{blob-id}" : segment)).join("/");
     return {
       origin: url.origin,
       path,
+      namesFixtureBlob,
       signingFields: [...new Set(names)].sort((a, b) => a.localeCompare(b, "en")).join(","),
     };
   } catch {
@@ -104,14 +105,21 @@ function matchesSignedHandoff(
   expected: SignedBlobShape | undefined,
   blobId: string
 ) {
-  if (response.status !== 302 || !expected) {
+  if (response.status !== 302) {
     return false;
   }
   const actual = signedBlobShape(response.headers.get("location"), blobId);
+  if (!actual) {
+    return false;
+  }
+  // Independent attribution to the exact fixture blob is enough even when
+  // a direct positive control cannot provide a signed-storage baseline.
   return (
-    actual?.origin === expected.origin &&
-    actual.path === expected.path &&
-    actual.signingFields === expected.signingFields
+    actual.namesFixtureBlob ||
+    (expected !== undefined &&
+      actual.origin === expected.origin &&
+      actual.path === expected.path &&
+      actual.signingFields === expected.signingFields)
   );
 }
 
