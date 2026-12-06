@@ -53,10 +53,12 @@ function credentialEvidenceName(key: string): boolean {
   return isCredentialEvidenceName(key) && (!PRIVATE_COMPONENT.test(key) || PRIVATE_KEY_NAME.test(key));
 }
 
-function redactUrl(url: URL): string {
+const REDIRECT_SIGNATURE = /^(?:sig|signature|(?:x-amz|x-goog)-signature)$/iu;
+
+function redactUrl(url: URL, redirect = false): string {
   const safe = new URL(url);
-  for (const key of safe.searchParams.keys()) {
-    if (credentialEvidenceName(key)) {
+  for (const key of new Set(safe.searchParams.keys())) {
+    if (credentialEvidenceName(key) || (redirect && REDIRECT_SIGNATURE.test(key))) {
       safe.searchParams.set(key, REDACTED);
     }
   }
@@ -69,11 +71,18 @@ function redactUrl(url: URL): string {
   return safe.toString();
 }
 
-function redact(headers: Headers | Record<string, string>): Record<string, string> {
+function redact(headers: Headers | Record<string, string>, responseUrl?: URL): Record<string, string> {
   const out: Record<string, string> = {};
   const entries = headers instanceof Headers ? [...headers.entries()] : Object.entries(headers);
   for (const [key, value] of entries) {
-    out[key.toLowerCase()] = credentialEvidenceName(key) || key.toLowerCase() === "set-cookie" ? REDACTED : value;
+    const name = key.toLowerCase();
+    if (name === "location" && responseUrl) {
+      const target = URL.parse(value, responseUrl);
+      out[name] =
+        target && (target.protocol === "http:" || target.protocol === "https:") ? redactUrl(target, true) : REDACTED;
+    } else {
+      out[name] = credentialEvidenceName(key) || name === "set-cookie" ? REDACTED : value;
+    }
   }
   return out;
 }
@@ -240,7 +249,7 @@ async function readExchange(baseUrl: string, path: string, options: RequestOptio
     });
     partial = {
       request: { method, url: redactUrl(url), headers: redact(headers) },
-      response: { status: response.status, headers: redact(response.headers), body: "<incomplete>" },
+      response: { status: response.status, headers: redact(response.headers, url), body: "<incomplete>" },
     };
     return { url, headers, method, response, body: await readBody(response) };
   } catch (cause) {
@@ -278,7 +287,7 @@ export async function request(baseUrl: string, path: string, options: RequestOpt
       request: { method, url: redactUrl(url), headers: redact(headers) },
       response: {
         status: response.status,
-        headers: redact(response.headers),
+        headers: redact(response.headers, url),
         body: (() => {
           const safe = redactBody(text);
           return safe.length > EVIDENCE_BODY_LIMIT ? `${safe.slice(0, EVIDENCE_BODY_LIMIT)}…[truncated]` : safe;
@@ -318,7 +327,7 @@ export async function requestBytes(
       request: { method, url: redactUrl(url), headers: redact(headers) },
       response: {
         status: response.status,
-        headers: redact(response.headers),
+        headers: redact(response.headers, url),
         body: `<${body.length} bytes>`,
       },
     },

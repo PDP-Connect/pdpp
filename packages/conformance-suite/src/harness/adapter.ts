@@ -100,9 +100,50 @@ const STEP_BODY_EXCERPT = 200;
 /** `Bearer <value>`, and `<name>[": =]<value>` for any name that mentions a token, secret, password or key. */
 const BEARER_VALUE = /\bBearer\s+[^\s"',;]+/giu;
 const AUTHORIZATION_VALUE = /\bAuthorization\s*:\s*(?:Basic\s+[A-Za-z0-9+/=]+|Bearer\s+[^\s"',;]+|[^\s"',;]+)/giu;
-// Match the key from its boundary once, then classify the name separately.
-const NAMED_VALUE =
-  /(?<lead>^|[^\w-])(?<name>[\w-]+)(?<separator>"?\s*[:=]\s*)(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^\s"',;&}]+)/giu;
+// Match names and separators only. An ordinary key must not swallow a
+// nested credential assignment in its value or in an embedded callback URL.
+const NAMED_KEY = /(?<![\w-])(?<name>[\w-]+)"?\s*[:=]\s*/gu;
+const VALUE_END = /[\s"',;&}]/u;
+
+function namedValueEnd(text: string, start: number): number {
+  const quote = text[start];
+  let end = start;
+  if (quote === '"' || quote === "'") {
+    end += 1;
+    while (end < text.length) {
+      const char = text[end];
+      end += 1;
+      if (char === quote) {
+        break;
+      }
+      if (char === "\\" && end < text.length) {
+        end += 1;
+      }
+    }
+  } else {
+    while (end < text.length && !VALUE_END.test(text.charAt(end))) {
+      end += 1;
+    }
+  }
+  return end;
+}
+
+function redactNamedValues(text: string): string {
+  const pieces: string[] = [];
+  let begin = 0;
+  for (const match of text.matchAll(NAMED_KEY)) {
+    if (match.index < begin || !CREDENTIAL_KEY.test(match.groups?.name ?? "")) {
+      continue;
+    }
+    const start = match.index + match[0].length;
+    const end = namedValueEnd(text, start);
+    if (end > start) {
+      pieces.push(text.slice(begin, start), '"[redacted]"');
+      begin = end;
+    }
+  }
+  return pieces.length === 0 ? text : pieces.join("") + text.slice(begin);
+}
 const JWT_VALUE = /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/gu;
 const CREDENTIAL_KEY =
   /(?:token|secret|password|passwd|api[_-]?key|authorization|credential|assertion|dpop|private[_-]?key|session|cookie|code|bearer)/iu;
@@ -110,13 +151,9 @@ const CREDENTIAL_KEY =
 /** Keeps a target's refusal readable and removes anything shaped like a credential it may have echoed. */
 export function redactCredentials(text: string): string {
   const redactText = (value: string) =>
-    value
-      .replace(AUTHORIZATION_VALUE, "Authorization: [redacted]")
-      .replace(BEARER_VALUE, "Bearer [redacted]")
-      .replace(NAMED_VALUE, (raw: string, lead: string, name: string, separator: string) =>
-        CREDENTIAL_KEY.test(name) ? `${lead}${name}${separator}"[redacted]"` : raw
-      )
-      .replace(JWT_VALUE, "[redacted]");
+    redactNamedValues(
+      value.replace(AUTHORIZATION_VALUE, "Authorization: [redacted]").replace(BEARER_VALUE, "Bearer [redacted]")
+    ).replace(JWT_VALUE, "[redacted]");
   try {
     const parsed: unknown = JSON.parse(text);
     const visit = (value: unknown, parentKey = ""): unknown => {
