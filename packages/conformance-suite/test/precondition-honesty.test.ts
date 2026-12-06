@@ -30,6 +30,7 @@ import {
   runFamilyCase,
 } from "../src/harness/runner.ts";
 import { requirementRecords } from "../src/requirements/records/index.ts";
+import { HttpTargetAdapter } from "../src/targets/http-target.ts";
 import { ReferenceTargetAdapter } from "../src/targets/reference-adapter.ts";
 import { ReferenceAsAdapter } from "../src/targets/reference-as-adapter.ts";
 import { AUTHORIZATION_SERVER_CASES } from "../src/tests/authorization-server.ts";
@@ -494,4 +495,55 @@ describe("a harness exception is Not verified for the suite, never a verdict on 
     );
     assert.equal(JSON.stringify(result).includes(opaque), false);
   });
+});
+
+it("http-target grant issue and revoke refusals report the status without copying the target body", async () => {
+  const marker = "opaque-target-body-text";
+  const server = createServer((req, res) => {
+    req.resume();
+    req.on("end", () => {
+      res.writeHead(401, { "content-type": "text/plain" });
+      res.end(marker);
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  try {
+    const adapter = new HttpTargetAdapter({
+      baseUrl: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
+      capabilities: {
+        separatedDeployment: false,
+        ownerTokens: false,
+        selfExport: false,
+        incrementalSync: false,
+        views: false,
+        singleUseGrants: false,
+        refreshTokens: false,
+        blobs: false,
+      },
+      grants: { issueEndpoint: "/issue", revokeEndpoint: "/revoke" },
+      roles: ["authorization-server"],
+      streams: [STREAM],
+      targetId: "stub",
+      targetVersion: "0",
+    });
+    await assert.rejects(
+      () => adapter.issueGrant({ streams: [{ name: STREAM.name, fields: [...STREAM.fields] }] }),
+      (error: unknown) =>
+        error instanceof PreconditionFailed &&
+        error.message === "grant issue endpoint /issue was refused: HTTP 401" &&
+        !error.message.includes(marker)
+    );
+    await assert.rejects(
+      () => adapter.revokeGrant("grant_1"),
+      (error: unknown) =>
+        error instanceof PreconditionFailed &&
+        error.message === "revoke endpoint /revoke was refused: HTTP 401" &&
+        !error.message.includes(marker)
+    );
+  } finally {
+    server.closeAllConnections();
+    await new Promise<void>((resolve, reject) => {
+      server.close((error) => (error ? reject(error) : resolve()));
+    });
+  }
 });

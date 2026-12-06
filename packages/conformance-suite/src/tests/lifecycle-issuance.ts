@@ -148,22 +148,22 @@ const restoredWrite = lifecycleCase(
     await fixture.restoreMain(snapshot);
     const attempt = await query(grant, { pdpp_disposition: "delete" });
     const answer = entry(attempt, grant);
-    const rows = object(attempt.json).grants;
-    const row = object(Array.isArray(rows) && rows.length === 1 ? rows[0] : undefined);
     if (answer.error === undefined && typeof object(answer.erasure).instruction_id === "string") {
       return fail("A credential made current only by restoration authenticated a new lifecycle write.");
     }
+    // Only a refusal attributable to this duty counts: a grant-matched per-grant
+    // current_authentication_required entry (entry() binds grant_id), or the one
+    // request-level code Core defines for a rejected token, 401 invalid_token.
+    // invalid_client proves client-auth failure, not that the stale token was
+    // refused, and Core defines no 403 for this operation.
     const refused =
-      (attempt.status === 200 && row.error === "current_authentication_required") ||
-      ((attempt.status === 401 || attempt.status === 403) &&
+      (attempt.status === 200 && answer.error === "current_authentication_required") ||
+      (attempt.status === 401 &&
         decodeWireDecision(
           { status: attempt.status, body: attempt.json },
           {
             accepted: () => undefined,
-            refused: () => {
-              const code = object(attempt.json).error;
-              return typeof code === "string" ? code : undefined;
-            },
+            refused: () => (object(attempt.json).error === "invalid_token" ? "invalid_token" : undefined),
           },
           "a decoded lifecycle authentication refusal"
         ).decision === "refused");
