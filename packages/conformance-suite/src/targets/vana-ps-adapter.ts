@@ -35,7 +35,7 @@ import type {
   TargetCapabilities,
 } from "../harness/adapter.ts";
 import type { PdppResponse } from "../harness/http.ts";
-import { request } from "../harness/http.ts";
+import { isNonDecision, request } from "../harness/http.ts";
 import type { ReviewEvidence } from "../report/review-evidence.ts";
 import type { Role } from "../requirements/catalog.ts";
 
@@ -1190,6 +1190,9 @@ export class VanaPsAdapter implements TargetAdapter {
       return null;
     }
     if (!response.ok) {
+      if (isNonDecision(response.status) || response.status >= 500) {
+        return null;
+      }
       let errorCode: string | undefined;
       try {
         const body: unknown = await response.json();

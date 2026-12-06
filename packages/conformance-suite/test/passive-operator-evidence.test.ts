@@ -1254,21 +1254,26 @@ function ownerDeleteTranscript(status: number) {
   };
 }
 
-it("credits an archived owner DELETE 204 and fails RS-1 on confirmed 405 or 501 without sending a request", async (t) => {
+it("credits an archived owner DELETE 204 and fails RS-1 on decoded 405 without sending a request", async (t) => {
   const fetchSpy = t.mock.method(globalThis, "fetch", () => {
     throw new Error("A passive case must not replay a capture");
   });
   const scenarios = [
     [204, "pass"],
     [405, "fail"],
-    [501, "fail"],
+    [501, "not-verified"],
     [401, "fail"],
     [403, "fail"],
     [404, "fail"],
   ] as const;
   await Promise.all(
     scenarios.map(async ([status, expected]) => {
-      const results = await outcomes({ ownerDelete: ownerDeleteTranscript(status) });
+      const trace = ownerDeleteTranscript(status);
+      const response =
+        expected === "fail"
+          ? { ...trace.response, code: "invalid_request", type: "invalid_request_error" }
+          : trace.response;
+      const results = await outcomes({ ownerDelete: { ...trace, response } });
       const result = results[OWNER_DELETE_CASE];
       assert.ok(result);
       assert.equal(result.outcome, expected, `HTTP ${status}`);
@@ -1280,11 +1285,28 @@ it("credits an archived owner DELETE 204 and fails RS-1 on confirmed 405 or 501 
   assert.equal(fetchSpy.mock.callCount(), 0);
 });
 
+it("a bare owner DELETE 405 with a Core header is still not a decoded refusal", async () => {
+  const results = await outcomes({ ownerDelete: ownerDeleteTranscript(405) });
+  assert.equal(outcomeOf(results, OWNER_DELETE_CASE), "not-verified");
+});
+
+it("a structured owner-view 408 still leaves the continuation verdict unobserved", () => {
+  const trace: Loose = ownerViewSync();
+  trace.replay.response = { status: 408, code: "request_timeout", type: "api_error", version: "0.1", recordCount: 0 };
+  const result = evaluateOwnerViewSync(trace, new URL("https://rs.example/query/streams"));
+  assert.equal(result.findings.find(({ facet }) => facet === "old-checkpoint-rejection")?.state, "unobserved");
+});
+
 it("requires the selected Core version before judging an owner DELETE status", async () => {
   const trace = ownerDeleteTranscript(405);
   const results = await outcomes({ ownerDelete: { ...trace, response: { status: 405 } } });
   assert.equal(outcomeOf(results, OWNER_DELETE_CASE), "not-verified");
-  const bound = await outcomes({ ownerDelete: { ...trace, response: { status: 405, version: "0.1" } } });
+  const bound = await outcomes({
+    ownerDelete: {
+      ...trace,
+      response: { status: 405, version: "0.1", code: "invalid_request", type: "invalid_request_error" },
+    },
+  });
   assert.equal(outcomeOf(bound, OWNER_DELETE_CASE), "fail");
 });
 

@@ -131,6 +131,9 @@ function bareRefusal(node: Node): boolean {
   if (isParenthesizedExpression(node)) {
     return bareRefusal(node.expression);
   }
+  if (isBinaryExpression(node) && node.operatorToken.kind === SyntaxKind.BarBarToken) {
+    return bareRefusal(node.left) && bareRefusal(node.right);
+  }
   if (!isBinaryExpression(node) || node.operatorToken.kind !== SyntaxKind.EqualsEqualsEqualsToken) {
     return false;
   }
@@ -329,6 +332,7 @@ test("new direct verdict bypasses and status-only controls cannot enter the sour
       return seen.outcome();
     };
     const refusal = () => reply.status === 401 ? pass() : unverified("no response");
+    const bareAny = () => reply.status === 401 || reply.status === 403 ? pass() : unverified("no response");
     const keepsDecision = () => reply.status === 401 && decoded(reply) ? pass() : unverified("no response");
     const withRead = () => {
       const seen = new Observation("fixture");
@@ -365,6 +369,7 @@ test("new direct verdict bypasses and status-only controls cannot enter the sour
     assert.deepEqual(
       results.filter((hit) => hit.startsWith("probe:")).sort((a, b) => a.localeCompare(b, "en")),
       [
+        "probe:bareAny:bare-refusal-verdict:1",
         "probe:expiry:ambiguous-lifetime-failure:1",
         "probe:refusal:bare-refusal-verdict:1",
         "probe:sample:status-only-response:1",

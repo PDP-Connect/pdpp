@@ -31,7 +31,12 @@ export interface OwnerDeleteTranscript {
     readonly query: { readonly instance_id: string };
     readonly version: string;
   };
-  readonly response: { readonly status: number; readonly version?: string };
+  readonly response: {
+    readonly status: number;
+    readonly version?: string;
+    readonly code?: string;
+    readonly type?: string;
+  };
 }
 
 const OWNER_DELETE_CONTRACT = {
@@ -57,7 +62,14 @@ const OWNER_DELETE_CONTRACT = {
       version: { literal: CORE_HTTP_VERSION },
     },
   },
-  response: { fields: { status: "integer", version: { optional: "label" } } },
+  response: {
+    fields: {
+      status: "integer",
+      version: { optional: "label" },
+      code: { optional: "label" },
+      type: { optional: "label" },
+    },
+  },
 } as const satisfies ObjectContract;
 
 const TRAILING_SLASH = /\/$/u;
@@ -103,28 +115,15 @@ export function evaluateOwnerDelete(transcript: OwnerDeleteTranscript, streamsUr
       problems,
     };
   }
-  if (status === 405 || status === 501) {
+  if ([401, 403, 404, 405].includes(status) && response.code?.trim() && response.type?.trim()) {
     return {
-      findings: [
-        violated(ENDPOINT, `An authorized owner DELETE returned HTTP ${status}. RS-1 requires this endpoint.`),
-      ],
-      problems,
-    };
-  }
-  if (status === 401 || status === 403 || status === 404) {
-    return {
-      findings: [
-        violated(
-          ENDPOINT,
-          `An authorized owner DELETE for a known-live record returned HTTP ${status}. RS-1 requires this endpoint.`
-        ),
-      ],
+      findings: [violated(ENDPOINT, `The decoded target refused an authorized owner DELETE with HTTP ${status}.`)],
       problems,
     };
   }
   const finding =
     status === 204
       ? verified(ENDPOINT, "An authorized owner DELETE returned HTTP 204.")
-      : unobserved(ENDPOINT, "The recorded status does not settle endpoint availability.");
+      : unobserved(ENDPOINT, "No decoded owner DELETE acknowledgement or refusal establishes availability.");
   return { findings: [finding], problems };
 }
