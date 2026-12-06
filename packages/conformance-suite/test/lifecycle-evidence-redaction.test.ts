@@ -206,3 +206,38 @@ test("keeps digests, identifiers and token metadata that merely contain a creden
     null
   );
 });
+
+test("redacts embedded callback and nested assignments, with a bounded long-input scan", () => {
+  const marker = "INERT_SECRET_SENTINEL";
+  for (const input of [
+    `https://callback.invalid/cb?code=${marker}&state=1`,
+    `message=access_token=${marker}`,
+    `detail: access_token=${marker}`,
+    `{"message":"detail: access_token=${marker}"}`,
+  ]) {
+    assert.equal(redactCredentials(input).includes(marker), false);
+  }
+  const start = performance.now();
+  const long = `${"message=nota ".repeat(55_000)}?code=${marker}`;
+  assert.equal(redactCredentials(long).includes(marker), false);
+  assert.ok(performance.now() - start < 1000, "credential-name scan became superlinear");
+});
+
+test("only captured redirect evidence loses its synthetic signing value", async () => {
+  const original = globalThis.fetch;
+  const location =
+    "https://storage.invalid/fixture?sig=inert-signature&sig=duplicate-sig&X-Amz-Signature=second-inert&expires=0";
+  globalThis.fetch = (async () => new Response(null, { status: 302, headers: { location } })) as typeof fetch;
+  try {
+    const result = await request("https://example.invalid", "/");
+    assert.equal(result.headers.get("location"), location);
+    const captured = result.evidence.response.headers.location;
+    assert.ok(captured);
+    assert.equal(captured.includes("inert-signature"), false);
+    assert.equal(captured.includes("duplicate-sig"), false);
+    assert.equal(captured.includes("second-inert"), false);
+    assert.equal(captured.includes("expires=0"), true);
+  } finally {
+    globalThis.fetch = original;
+  }
+});
