@@ -61,6 +61,7 @@ type Defect =
   | "package-refresh-structured-refusal"
   | "refresh-rate-limited"
   | "package-refresh-rate-limited"
+  | "package-refresh-timeout"
   | "extra-lifecycle-detail"
   | "recovery-null-forbidden-member"
   | "retention-accepts-months"
@@ -294,6 +295,9 @@ function packageAdapter(defect?: Defect): LifecycleDeployment {
           if (defect === "package-refresh-structured-refusal") {
             return Promise.resolve({ status: 400, tokenResponseBody: { error: "invalid_grant" } });
           }
+          if (defect === "package-refresh-timeout") {
+            return Promise.resolve({ status: 408, tokenResponseBody: { error: "INERT_PEER_TEXT" } });
+          }
           if (defect === "package-refresh-rate-limited") {
             return Promise.resolve({ status: 429, tokenResponseBody: { error: "slow_down" } });
           }
@@ -465,6 +469,9 @@ it("does not treat a rate-limited package refresh as a refusal decision", async 
   assert.ok(testCase);
   const result = await runCase(testCase, makeContext(configuredTarget("package-refresh-rate-limited"), []));
   assert.equal(result.outcome, "not-verified", JSON.stringify(result));
+  const timed = await runCase(testCase, makeContext(configuredTarget("package-refresh-timeout"), []));
+  assert.equal(timed.outcome, "not-verified", JSON.stringify(timed));
+  assert.equal(JSON.stringify(timed).includes("INERT_PEER_TEXT"), false);
 });
 
 it("does not call a generic 404 introspection response a token refusal", async () => {

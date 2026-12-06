@@ -1285,6 +1285,14 @@ it("credits an archived owner DELETE 204 and fails RS-1 on decoded 405 without s
   assert.equal(fetchSpy.mock.callCount(), 0);
 });
 
+it("a structured not implemented owner DELETE is a decoded operation refusal", async () => {
+  const trace = ownerDeleteTranscript(501);
+  const results = await outcomes({
+    ownerDelete: { ...trace, response: { ...trace.response, code: "not_implemented", type: "api_error" } },
+  });
+  assert.equal(outcomeOf(results, OWNER_DELETE_CASE), "fail");
+});
+
 it("a bare owner DELETE 405 with a Core header is still not a decoded refusal", async () => {
   const results = await outcomes({ ownerDelete: ownerDeleteTranscript(405) });
   assert.equal(outcomeOf(results, OWNER_DELETE_CASE), "not-verified");

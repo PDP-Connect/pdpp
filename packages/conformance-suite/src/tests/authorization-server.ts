@@ -453,9 +453,17 @@ export const AUTHORIZATION_SERVER_CASES: readonly ConformanceCase[] = [
       const attempted = staged.approveWithTokenResponse
         ? await staged.approveWithTokenResponse(neverIssued)
         : { grant: await staged.approve(neverIssued) };
-      if (attempted.grant) {
+      const tokenBody = attempted.tokenResponseBody as
+        | { access_token?: unknown; authorization_details?: unknown }
+        | undefined
+        | null;
+      if (
+        attempted.grant ||
+        (typeof tokenBody?.access_token === "string" && tokenBody.access_token.length > 0) ||
+        (Array.isArray(tokenBody?.authorization_details) && tokenBody.authorization_details.length > 0)
+      ) {
         return fail(
-          "An approval carrying a revision the server never issued produced a grant, contrary to Core Section 7.2."
+          "An approval carrying a revision the server never issued produced a grant or token response, contrary to Core Section 7.2."
         );
       }
 
@@ -472,7 +480,7 @@ export const AUTHORIZATION_SERVER_CASES: readonly ConformanceCase[] = [
         !(
           refusal &&
           (refusal.status === 400 || refusal.status === 409) &&
-          ["invalid_request", "stale_review", "invalid_authorization_details"].includes(refusal.code)
+          (refusal.code === "stale_review" || refusal.revisionField === true)
         )
       ) {
         return unverified("No decoded revision refusal was observed at the approval endpoint.");

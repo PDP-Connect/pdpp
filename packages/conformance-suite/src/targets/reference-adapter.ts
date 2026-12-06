@@ -912,7 +912,7 @@ export class ReferenceTargetAdapter implements TargetAdapter {
         approveRevision !== revision &&
         !this.defects.has("accept-forged-review-revision")
       ) {
-        return { grant: null, approvalRefusal: { status: 400, code: "invalid_request" } };
+        return { grant: null, approvalRefusal: { status: 400, code: "stale_review" } };
       }
       const grant = await this.issueGrant(request);
       return { grant, tokenResponseBody: grant?.tokenResponseBody };

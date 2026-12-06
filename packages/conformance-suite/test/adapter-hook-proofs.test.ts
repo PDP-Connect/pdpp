@@ -707,10 +707,16 @@ describe("AS-20 reads the replay refusal as structured evidence", () => {
   const CASE = "AS-20/refresh-reuse-revokes-the-family";
 
   /** A refreshable adapter whose replay refusal is rewritten by `rewrite`. */
-  async function runWithReplay(rewrite: (real: RefreshRefusal | null) => RefreshRefusal | null) {
+  async function runWithReplay(
+    rewrite: (real: RefreshRefusal | null) => RefreshRefusal | null,
+    firstRefusal?: RefreshRefusal
+  ) {
     class Rewriting extends RefreshableAdapter {
       override async issueRefreshableGrant(request: GrantRequest): Promise<RefreshableGrant | null> {
         const grant = await super.issueRefreshableGrant(request);
+        if (grant && firstRefusal) {
+          return { ...grant, refresh: () => Promise.resolve(firstRefusal) };
+        }
         const wrap = (inner: RefreshableGrant): RefreshableGrant => ({
           ...inner,
           refresh: async (token) => {
@@ -732,6 +738,17 @@ describe("AS-20 reads the replay refusal as structured evidence", () => {
       return await runCase(conformanceCase, makeContext(adapter, streams));
     } finally {
       await adapter.teardown();
+    }
+  }
+
+  for (const status of [408, 429, 500]) {
+    for (const leg of ["first use", "replay"]) {
+      it(`leaves HTTP ${status} non-decisions unverified on ${leg} without echoing the body`, async () => {
+        const response = { refused: true, status, errorCode: "synthetic-private-marker" } as const;
+        const result = await runWithReplay(() => response, leg === "first use" ? response : undefined);
+        assert.equal(result.outcome, "not-verified", result.detail ?? "(no detail)");
+        assert.equal(JSON.stringify(result).includes("synthetic-private-marker"), false);
+      });
     }
   }
 

@@ -133,12 +133,10 @@ async function checkPackageRefresh(
   if (
     refreshed.status >= 400 &&
     refreshed.status < 500 &&
-    refreshed.status !== 429 &&
+    !isNonDecision(refreshed.status) &&
     typeof object(refreshed.tokenResponseBody).error === "string"
   ) {
-    return fail(
-      `The issued package refresh token was refused with ${String(object(refreshed.tokenResponseBody).error)}.`
-    );
+    return fail("The AS returned a decoded refusal for the issued package refresh token.");
   }
   if (!refreshed.accessToken || refreshed.tokenResponseBody === undefined || refreshed.status !== 200) {
     return unverified("No successful observed package refresh result.");
