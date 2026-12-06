@@ -36,7 +36,11 @@ const grant = {
 };
 const details = [{ type: "https://pdpp.dev/data-access", grant }];
 
-async function outcome(resultBody: Record<string, unknown>, reportedToken = "refreshed-token") {
+async function outcome(
+  resultBody: Record<string, unknown>,
+  reportedToken = "refreshed-token",
+  refusal?: { readonly refused: true; readonly status: number; readonly errorCode: string }
+) {
   const refreshed: RefreshableGrant = {
     accessToken: reportedToken,
     refreshToken: "next-refresh",
@@ -51,7 +55,7 @@ async function outcome(resultBody: Record<string, unknown>, reportedToken = "ref
         accessToken: "original-token",
         refreshToken: "first-refresh",
         tokenResponseBody: { access_token: "original-token", authorization_details: details },
-        refresh: () => Promise.resolve(refreshed),
+        refresh: () => Promise.resolve(refusal ?? refreshed),
       }),
     coLocatedIntrospect: () =>
       Promise.resolve({
@@ -84,4 +88,10 @@ it("a refresh result whose access_token is not the token the adapter reports is 
 it("a refresh result that delivers its own token and the original grant passes", async () => {
   const result = await outcome({ access_token: "refreshed-token", authorization_details: details });
   assert.equal(result.outcome, "pass", result.detail);
+});
+
+it("a 408 token exchange reply cannot be reported as a product refusal", async () => {
+  const result = await outcome({}, "refreshed-token", { refused: true, status: 408, errorCode: "synthetic_timeout" });
+  assert.equal(result.outcome, "not-verified", result.detail);
+  assert.ok(!result.detail.includes("synthetic_timeout"));
 });

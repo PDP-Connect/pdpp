@@ -5,6 +5,7 @@ import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import type { ObjectContract } from "./artifact-contract.ts";
 import { contractProblems } from "./artifact-contract.ts";
+import { isNonDecision } from "./http.ts";
 import type { Evaluation, Finding } from "./passive-findings.ts";
 import { settle, unobserved, verified, violated } from "./passive-findings.ts";
 
@@ -321,7 +322,7 @@ function evaluateTrial(evidence: OwnerViewSyncEvidence, targetStreams: URL): Eva
     replayResponse.status < 500 &&
     replayResponse.status !== 401 &&
     replayResponse.status !== 404 &&
-    replayResponse.status !== 429 &&
+    !isNonDecision(replayResponse.status) &&
     replayResponse.code !== undefined &&
     replayResponse.type !== undefined;
   const decodedTerminal = terminalCheckpoint(replay) !== undefined || structuredRefusal;

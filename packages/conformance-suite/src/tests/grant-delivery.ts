@@ -3,6 +3,7 @@
 
 import { isDeepStrictEqual } from "node:util";
 import { grantSchemaViolations } from "../harness/grant-schema.ts";
+import { isNonDecision } from "../harness/http.ts";
 import type { LifecycleFixture, LifecyclePackageFixture } from "../harness/lifecycle-deployment.ts";
 import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
 import { fail, pass } from "../harness/runner.ts";
@@ -68,8 +69,11 @@ const refresh: ConformanceCase = {
       return unverified("No successful, observed refresh token result.");
     }
     if ("refused" in refreshed) {
-      return refreshed.status >= 400 && refreshed.status < 500 && refreshed.status !== 429 && refreshed.errorCode
-        ? fail(`The issued refresh token was refused with ${refreshed.errorCode}.`)
+      return refreshed.status >= 400 &&
+        refreshed.status < 500 &&
+        !isNonDecision(refreshed.status) &&
+        refreshed.errorCode
+        ? fail("The issued refresh token received a decoded OAuth refusal.")
         : unverified("The refresh token produced no decoded refusal decision.");
     }
     if (refreshed.tokenResponseBody === undefined) {
