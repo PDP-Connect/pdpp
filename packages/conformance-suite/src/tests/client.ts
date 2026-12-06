@@ -14,6 +14,7 @@ import { FIXTURE_SELECTION, requestedDetail } from "../harness/client-oauth.ts";
 import type { ConformanceCase } from "../harness/runner.ts";
 import { fail, pass, unverified } from "../harness/runner.ts";
 import { CLIENT_AUTHORIZATION_RESULT_CASES } from "./client-authorization-results.ts";
+import { CLIENT_DISCONNECT_CASES } from "./client-disconnect.ts";
 import { CLIENT_DISCOVERY_CASES } from "./client-discovery.ts";
 import {
   capturedExchangeEvidence,
@@ -824,6 +825,7 @@ const CLIENT_CASE_LIST: readonly ConformanceCase[] = [
   },
   ...CLIENT_RECORD_CASES,
   ...CLIENT_AUTHORIZATION_RESULT_CASES,
+  ...CLIENT_DISCONNECT_CASES,
   ...CLIENT_DISCOVERY_CASES,
   ...CLIENT_READ_DECISION_CASES,
   ...CLIENT_VIEW_CASES,
