@@ -419,9 +419,9 @@ export function createFixtureGrants(
       return existing.some((row) => (compareConsentTimes(at, row.reported_at, "date-time") ?? 1) > 0);
     }
     const receipt = existing.find((row) => row.report === "received");
-    return [erasure.accepted_at, ...(receipt ? [receipt.reported_at] : [])].some(
-      (bound) => (compareConsentTimes(at, bound, "date-time") ?? -1) < 0
-    );
+    // Core permits completion before the AS accepted a conveyed owner choice.
+    // Only a known first receipt orders that completion.
+    return receipt !== undefined && (compareConsentTimes(at, receipt.reported_at, "date-time") ?? -1) < 0;
   }
 
   function lifecycleAnswers(form: URLSearchParams, now: number) {

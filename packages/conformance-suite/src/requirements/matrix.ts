@@ -6821,7 +6821,7 @@ const SECTION_7: readonly ClauseEntry[] = [
     specAnchor: "#grant-lifecycle",
     applicability: "always",
     observable: "black-box-http",
-    caseIds: ["AS-39/D2-expired-token-and-indistinguishable-grant-errors"],
+    caseIds: ["AS-39/D2-expired-token-and-indistinguishable-grant-errors", "AS-39/advertises-valid-lifecycle-endpoint"],
   },
   {
     clauseId: "7.21-3",

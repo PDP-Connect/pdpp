@@ -794,6 +794,23 @@ it("a blank lifecycle discovery member does not run dependent cases (Core 1692)"
   assert.ok(result.detail?.includes("discovery did not provide an endpoint"));
 });
 
+it("decoded OAuth discovery fails blank and padded endpoints; dependent cases remain unverified", async () => {
+  const cases = [
+    [undefined, "pass"],
+    ["blank-lifecycle-discovery", "fail"],
+    ["padded-lifecycle-discovery", "fail"],
+  ] as const;
+  await Promise.all(
+    cases.map(async ([defect, expected]) => {
+      const result = await run(
+        "advertises-valid-lifecycle-endpoint",
+        target(defect, () => ({}))
+      );
+      assert.equal(result.outcome, expected, result.detail ?? "");
+    })
+  );
+});
+
 it("the synthetic deployment decodes served and refused decisions separately from status", async () => {
   await Promise.all(
     ([undefined, "undecoded-read"] as const).map(async (defect) => {

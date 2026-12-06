@@ -1013,10 +1013,12 @@ test("a confidential client can convey a disposition with a retired refresh cred
   assert.equal(before.grants[0]?.read_state, "revoked");
   assert.equal(before.grants[0]?.held_data, "permitted");
 
+  const choiceAt = now;
+  const completedAt = choiceAt + 1000;
   now += 60_000;
   const revoked = await post(
     as.revocation_endpoint,
-    new URLSearchParams({ token: refresh, pdpp_disposition: "delete" })
+    new URLSearchParams({ token: refresh, pdpp_disposition: "delete", reported_at: new Date(choiceAt).toISOString() })
   );
   assert.equal(revoked.status, 200);
   const query = await post(life, new URLSearchParams({ grant_id: first }));
@@ -1031,12 +1033,19 @@ test("a confidential client can convey a disposition with a retired refresh cred
       grant_id: first,
       report: "completed",
       instruction_id: erasure.instruction_id,
-      // Completion follows the actual accepted deletion, after the clock advanced.
-      reported_at: new Date(now).toISOString(),
+      // The owner's authenticated choice is first receipt; the client completed
+      // before the AS recorded the conveyed disposition.
+      reported_at: new Date(completedAt).toISOString(),
     })
   );
   assert.equal(report.status, 200);
-  assert.equal(peer.lifecycleReports()[0]?.report, "completed");
+  assert.ok(
+    peer
+      .lifecycleReports()
+      .some(
+        ({ report: kind, reported_at }) => kind === "completed" && reported_at === new Date(completedAt).toISOString()
+      )
+  );
 });
 
 test("an interrupted in-memory revocation preserves its instruction through restart and recovery", async (t) => {

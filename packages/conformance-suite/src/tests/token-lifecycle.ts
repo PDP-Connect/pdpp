@@ -11,7 +11,7 @@ import type { CaseVerdict } from "../harness/runner.ts";
 import { fail, pass } from "../harness/runner.ts";
 import { DAY, HOUR, T0, unverified } from "./held-data.ts";
 import type { LifecycleClient, WireObject } from "./lifecycle-case.ts";
-import { deploymentCase, entry, lifecycleCase, matches, object, time } from "./lifecycle-case.ts";
+import { deploymentCase, entry, lifecycleCase, lifecycleEndpoint, matches, object, time } from "./lifecycle-case.ts";
 
 const dataAccess = "https://pdpp.dev/data-access";
 
@@ -221,6 +221,23 @@ const discovery = deploymentCase(
     return sameUrl(object(metadata.json).revocation_endpoint, fixture.revocationUrl)
       ? pass()
       : fail("The advertised revocation endpoint did not match the supported RFC 7009 endpoint.");
+  }
+);
+
+const lifecycleDiscovery = deploymentCase(
+  "AS-39",
+  "advertises-valid-lifecycle-endpoint",
+  "Decoded OAuth discovery advertises a usable lifecycle endpoint.",
+  "protocol-visible",
+  async (fixture) => {
+    const response = await request(fixture.metadataUrl, fixture.metadataUrl);
+    const metadata = object(response.json);
+    if (response.status !== 200 || !Array.isArray(metadata.authorization_details_types_supported)) {
+      return unverified("A decoded OAuth metadata document for the lifecycle discovery duty.");
+    }
+    return lifecycleEndpoint(metadata.pdpp_grant_lifecycle_endpoint, fixture.metadataUrl)
+      ? pass()
+      : fail("Decoded OAuth metadata did not advertise a well-formed lifecycle endpoint.");
   }
 );
 
@@ -784,6 +801,7 @@ export const TOKEN_LIFECYCLE_CASES = [
   window,
   eligibility,
   discovery,
+  lifecycleDiscovery,
   dispositions,
   upgrade,
   readerCase("unknown-version"),
