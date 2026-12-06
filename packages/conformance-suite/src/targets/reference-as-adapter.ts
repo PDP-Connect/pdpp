@@ -1192,6 +1192,7 @@ export class ReferenceAsAdapter implements TargetAdapter {
     const accepted = response.status === 201 && positive && errorCode === undefined;
     return {
       accepted,
+      ...(accepted && { decisionSource: "decoded-admission" as const }),
       status: response.status,
       body: text,
       ...(errorCode === undefined ? {} : { errorCode }),
