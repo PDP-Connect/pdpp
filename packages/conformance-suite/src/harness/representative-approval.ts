@@ -74,6 +74,8 @@ export interface RepresentativeApprovalTrace {
 export interface RepresentativeRefusalTrace {
   readonly approvalAccepted: boolean;
   readonly authenticated: boolean;
+  /** Independently recorded completed authority decision. Absent when not observed. */
+  readonly authorityDecision?: "refused" | undefined;
   /** Whether the AS's authority verification succeeded. */
   readonly authorityVerified: boolean;
   /** Synthetic subject-specific markers seeded for this attempt. */

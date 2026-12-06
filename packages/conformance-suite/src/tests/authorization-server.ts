@@ -569,16 +569,18 @@ export const AUTHORIZATION_SERVER_CASES: readonly ConformanceCase[] = [
         headers: { "content-type": "application/x-www-form-urlencoded" },
         body: `token=${encodeURIComponent(grant.accessToken)}`,
       });
-      if (isNonDecision(response.status)) {
-        return unverified(`Unauthenticated introspection returned HTTP ${response.status}, which is not a decision.`);
+      const body = response.json as (IntrospectionBody & { error?: string | { code?: string } }) | undefined;
+      if (response.status === 200 && body?.active === true) {
+        return fail("Introspection returned a decoded active grant without resource-server authentication.", [
+          response.evidence,
+        ]);
       }
-      if (response.status === 401 || response.status === 403) {
+      const error = typeof body?.error === "string" ? body.error : body?.error?.code;
+      // A generic challenge could be from a proxy; this adapter does not bind a realm to the AS.
+      if ((response.status === 401 || response.status === 403) && error === "invalid_client") {
         return pass([response.evidence]);
       }
-      return fail(
-        `An unauthenticated introspection call returned ${response.status} rather than 401 or 403. Section 9 item 18 requires the AS to authenticate the resource server at the introspection endpoint.`,
-        [response.evidence]
-      );
+      return unverified("No decoded introspection authentication result attributable to this endpoint was observed.");
     },
   },
 
@@ -624,22 +626,21 @@ export const AUTHORIZATION_SERVER_CASES: readonly ConformanceCase[] = [
           "The ordinary selection did not reach review (no decoded pushed-request success), so a training-permission refusal would be inconclusive."
         );
       }
-      const evidence = [
-        {
-          request: { method: "POST", url: "selection: AI training processing permission", headers: {} },
-          response: { status: denied.status, headers: {}, body: JSON.stringify({ error: denied.errorCode }) },
-        },
-      ];
-      if (isNonDecision(denied.status)) {
-        return unverified(`The reserved-permission request returned HTTP ${denied.status}, which is not a decision.`);
+      if (
+        isNonDecision(denied.status) ||
+        denied.status >= 500 ||
+        denied.status < 400 ||
+        typeof denied.errorCode !== "string" ||
+        !denied.errorCode.trim()
+      ) {
+        return unverified("The reserved-permission request did not yield a decoded selection refusal.");
       }
-      if (denied.status < 400) {
-        return unverified("The reserved-permission response decoded as neither acceptance nor refusal.");
+      if (denied.status !== 400 || denied.errorCode !== "invalid_authorization_details") {
+        return fail(
+          "The decoded refusal for reserved training permission did not match invalid_authorization_details."
+        );
       }
-      if (denied.status >= 500 || denied.status !== 400 || denied.errorCode !== "invalid_authorization_details") {
-        return fail("The reserved training permission must be refused as invalid_authorization_details.", evidence);
-      }
-      return pass(evidence);
+      return pass();
     },
   },
 

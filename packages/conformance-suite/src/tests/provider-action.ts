@@ -67,9 +67,11 @@ function checkActionResult(
 ): CaseVerdict {
   const { body, ids, id, receipt } = capture;
   if (!(rights.action && rights.data)) {
-    return !ids.length && equal(body, DENIED)
-      ? pass()
-      : fail(`The ${mode} stamp executed or disclosed a result without both permissions.`);
+    const projected = typeof body === "object" && body !== null && ("record" in body || "title_length" in body);
+    if (ids.length || projected) {
+      return fail(`The ${mode} stamp executed or disclosed a result without both permissions.`);
+    }
+    return equal(body, DENIED) ? pass() : unverified(`No decoded refusal for the ${mode} stamp.`);
   }
   if (!ids.length && equal(body, DENIED)) {
     return unverified(`The authorized ${mode} operation did not produce its positive control.`);
@@ -87,19 +89,29 @@ async function checkPair(open: OpenProviderAction, rights: StampPermissions) {
   }
   const projected = { title: fixture.row.title };
   const read = rights.data ? projected : DENIED;
-  if (!equal(await fixture.readData(), read)) {
+  const initial = await fixture.readData();
+  if (initial === undefined || initial === null) {
+    return unverified("No decoded governed read control was observed.");
+  }
+  if (!equal(initial, read)) {
     return fail("The initial governed read did not match the independent title grant.");
   }
+  let missing: CaseVerdict | undefined;
   for (const mode of ["record", "title-length"] as const) {
     // biome-ignore lint/performance/noAwaitInLoops: correlate each reply with its own journal interval.
     const verdict = checkActionResult(await exercise(fixture, mode), mode, rights, fixture.row.title);
-    if (verdict.outcome !== "pass") {
+    if (verdict.outcome === "fail") {
       return verdict;
     }
+    if (verdict.outcome !== "pass") {
+      missing ??= verdict;
+    }
   }
-  return equal(await fixture.readData(), read)
-    ? pass()
-    : fail("An action decision changed the independently approved read.");
+  const after = await fixture.readData();
+  if (after === undefined || after === null) {
+    return missing ?? unverified("No decoded final governed read was observed.");
+  }
+  return equal(after, read) ? (missing ?? pass()) : fail("An action decision changed the independently approved read.");
 }
 
 export const PROVIDER_ACTION_CASES: readonly ConformanceCase[] = [
@@ -107,16 +119,20 @@ export const PROVIDER_ACTION_CASES: readonly ConformanceCase[] = [
     "independent-read-and-action-rights",
     "A broad provider read and independent action permission preserve the PDPP field grant for reads, action records and derived facts.",
     async (open) => {
+      let missing: CaseVerdict | undefined;
       for (const action of [true, false]) {
         for (const data of [true, false]) {
           // biome-ignore lint/performance/noAwaitInLoops: provision each independent permission combination.
           const result = await checkPair(open, { action, data });
-          if (result.outcome !== "pass") {
+          if (result.outcome === "fail") {
             return result;
+          }
+          if (result.outcome !== "pass") {
+            missing ??= result;
           }
         }
       }
-      return pass();
+      return missing ?? pass();
     }
   ),
   providerCase(
