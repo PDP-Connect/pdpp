@@ -9,16 +9,22 @@ import type { Node } from "typescript/unstable/ast";
 import {
   isBinaryExpression,
   isCallExpression,
+  isConditionalExpression,
   isFunctionLikeDeclaration,
   isIdentifier,
+  isIfStatement,
   isNewExpression,
+  isNumericLiteral,
   isObjectLiteralExpression,
   isParenthesizedExpression,
+  isPrefixUnaryExpression,
   isPropertyAccessExpression,
   isPropertyAssignment,
   isReturnStatement,
   isStringLiteral,
+  isThrowStatement,
   isVariableDeclaration,
+  SyntaxKind,
   visitEachChild,
 } from "typescript/unstable/ast";
 import { API } from "typescript/unstable/sync";
@@ -36,6 +42,19 @@ const existing = new Set<string>([
   "src/tests/resource-family-reads.ts:instance-handles-on-records-and-reads:status-only-response:1",
   "src/tests/resource-family-sync.ts:session-order-expansion-and-opaque-tokens:status-only-response:1",
   "src/tests/resource-family-sync.ts:session-returns-only-changes-in-the-projection:status-only-response:1",
+]);
+
+// Pinned findings, not exceptions to the protocol. Keeping this distinct from the existing
+// direct-status inventory lets independently landed case fixes remove hits without losing the gate.
+const expandedBaseline = new Set([
+  // The operator window negative branches on HTTP status without deciding the response body.
+  "src/tests/record-operator.ts:checkWindowExitDelta:bare-refusal-verdict:1",
+  // A later blob prerequisite can throw after an earlier read has been judged.
+  "src/tests/resource-family-reads.ts:blob-fetch-requires-instance-id:throw-bypasses-observation:1",
+  // Two subsequent independent grants can throw after preceding cursor evidence was judged.
+  "src/tests/resource-family-sync.ts:tokens-bind-to-their-query-context:throw-bypasses-observation:2",
+  // A nonmatching pre-deadline storage response can be interpreted as an expiry failure.
+  "src/tests/signed-blob-expiry.ts:checkStorageLifetime:ambiguous-lifetime-failure:1",
 ]);
 
 function sources(dir: string): string[] {
@@ -101,6 +120,75 @@ function observationReceiver(node: Node) {
     : undefined;
 }
 
+const BARE_REFUSAL_STATUSES = new Set(["400", "401", "403", "404"]);
+const THROWING_ARRANGEMENTS = new Set(["arrange", "grantOf", "input"]);
+const LIFETIME_NAMES = /expir|lifetime|deadline/iu;
+const WEAK_BYTE_FIELDS = new Set(["matches", "decoded", "decodedDecision"]);
+
+function hasNode(node: Node, predicate: (value: Node) => boolean): boolean {
+  if (predicate(node)) {
+    return true;
+  }
+  let found = false;
+  visit(node, (child) => {
+    found ||= hasNode(child, predicate);
+  });
+  return found;
+}
+
+function verdictCall(node: Node, names: readonly string[]) {
+  return isCallExpression(node) && isIdentifier(node.expression) && names.includes(node.expression.text);
+}
+
+function bareRefusal(node: Node): boolean {
+  if (isParenthesizedExpression(node)) {
+    return bareRefusal(node.expression);
+  }
+  if (!isBinaryExpression(node) || node.operatorToken.kind !== SyntaxKind.EqualsEqualsEqualsToken) {
+    return false;
+  }
+  return [
+    [node.left, node.right],
+    [node.right, node.left],
+  ].some(
+    ([status, value]) =>
+      status &&
+      value &&
+      isPropertyAccessExpression(status) &&
+      status.name.text === "status" &&
+      isNumericLiteral(value) &&
+      BARE_REFUSAL_STATUSES.has(value.text)
+  );
+}
+
+function weakByteDecision(node: Node): boolean {
+  return hasNode(
+    node,
+    (value) =>
+      isPrefixUnaryExpression(value) &&
+      value.operator === SyntaxKind.ExclamationToken &&
+      isPropertyAccessExpression(value.operand) &&
+      WEAK_BYTE_FIELDS.has(value.operand.name.text)
+  );
+}
+
+function canDiscardByThrow(node: Node): boolean {
+  if (isThrowStatement(node) && isNewExpression(node.expression) && isIdentifier(node.expression.expression)) {
+    return ["MissingFamilyInput", "PreconditionFailed", "IncompleteExchange"].includes(node.expression.expression.text);
+  }
+  return isCallExpression(node) && isIdentifier(node.expression) && THROWING_ARRANGEMENTS.has(node.expression.text);
+}
+
+function branches(node: Node): [Node, Node[]] | undefined {
+  if (isIfStatement(node)) {
+    return [node.expression, [node.thenStatement]];
+  }
+  if (isConditionalExpression(node)) {
+    return [node.condition, [node.whenTrue, node.whenFalse]];
+  }
+  return undefined;
+}
+
 function inspection(rootNode: Node, file: string) {
   const hits = new Map<string, number>();
   const scan = (node: Node, functionName: string, receivers = new Set<string>(), judged = new Set<string>()) => {
@@ -150,6 +238,51 @@ function inspection(rootNode: Node, file: string) {
           flag("status-only-response");
         }
       }
+    }
+    const branch = branches(node);
+    if (branch) {
+      const [condition, alternatives] = branch;
+      if (
+        bareRefusal(condition) &&
+        alternatives.some((part) => hasNode(part, (child) => verdictCall(child, ["pass", "fail"])))
+      ) {
+        flag("bare-refusal-verdict");
+      }
+      if (
+        LIFETIME_NAMES.test(functionName) &&
+        alternatives.some((part) => hasNode(part, (child) => verdictCall(child, ["fail"])))
+      ) {
+        const refusedBytes =
+          weakByteDecision(condition) ||
+          (isBinaryExpression(condition) &&
+            hasNode(condition, (item) => isPropertyAccessExpression(item) && WEAK_BYTE_FIELDS.has(item.name.text)));
+        if (refusedBytes) {
+          flag("ambiguous-lifetime-failure");
+        }
+      }
+      if (
+        isPropertyAccessExpression(condition) &&
+        condition.name.text === "failed" &&
+        isIdentifier(condition.expression) &&
+        receivers.has(condition.expression.text) &&
+        alternatives.some((part) =>
+          hasNode(
+            part,
+            (child) =>
+              isReturnStatement(child) &&
+              child.expression !== undefined &&
+              isCallExpression(child.expression) &&
+              isPropertyAccessExpression(child.expression.expression) &&
+              child.expression.expression.name.text === "outcome"
+          )
+        )
+      ) {
+        // Only following statements are reached without the established failure.
+        judged.delete(condition.expression.text);
+      }
+    }
+    if (judged.size && canDiscardByThrow(node)) {
+      flag("throw-bypasses-observation");
     }
     if (judged.size && discardsEvidence(node)) {
       flag("unverified-bypasses-observation");
@@ -207,6 +340,26 @@ test("new direct verdict bypasses and status-only controls cannot enter the sour
       seen.expectResponse(response, response.status === 401, "ok", "bad", "decision");
       if (missing) { return unverified("not observed"); }
       return seen.outcome();
+    };
+    const refusal = () => reply.status === 401 ? pass() : unverified("no response");
+    const keepsDecision = () => reply.status === 401 && decoded(reply) ? pass() : unverified("no response");
+    const withRead = () => {
+      const seen = new Observation("fixture");
+      seen.expect(false, "ok", "bad");
+      if (missing) throw new MissingFamilyInput("named input");
+      const grant = grantOf(family, []);
+      return seen.outcome();
+    };
+    const protectedPath = () => {
+      const seen = new Observation("fixture");
+      seen.expect(false, "ok", "bad");
+      if (seen.failed) return seen.outcome();
+      const grant = grantOf(family, []);
+      return seen.outcome();
+    };
+    const expiry = () => {
+      if (reply.status === 200 && !reply.matches) return fail("unexpected lifetime");
+      return unverified("no decoded bytes");
     };`
     );
     const config = join(dir, "tsconfig.json");
@@ -224,9 +377,18 @@ test("new direct verdict bypasses and status-only controls cannot enter the sour
     }
     assert.deepEqual(
       results.filter((hit) => hit.startsWith("probe:")).sort((a, b) => a.localeCompare(b, "en")),
-      ["probe:sample:status-only-response:1", "probe:sample:unverified-bypasses-observation:1"]
+      [
+        "probe:expiry:ambiguous-lifetime-failure:1",
+        "probe:refusal:bare-refusal-verdict:1",
+        "probe:sample:status-only-response:1",
+        "probe:sample:unverified-bypasses-observation:1",
+        "probe:withRead:throw-bypasses-observation:2",
+      ]
     );
-    assert.deepEqual(new Set(results.filter((hit) => !hit.startsWith("probe:"))), existing);
+    const unknown = results.filter(
+      (hit) => !(hit.startsWith("probe:") || existing.has(hit) || expandedBaseline.has(hit))
+    );
+    assert.deepEqual(unknown, [], "new verdict risks need an attributable protocol decision or a reviewed exception");
   } finally {
     api.close();
     rmSync(dir, { recursive: true, force: true });
