@@ -111,6 +111,9 @@ export const CASE_JUDGEMENTS: Readonly<Record<string, Readonly<Record<string, st
     "RS-21a": "the case never replays a cursor or token against another grant or query context",
   },
   "8.3-2b/internal-subject-id-absent-from-record-reads-and-refusals": ALL,
+  "AS-8/token-family-immediate-introspection-revocation": ALL,
+  // AS-20/token-family-no-single-use-refresh-token is per-record: its case returns byRecord and declares
+  // that in token-family.ts, so it has no entry here (an entry would force every-record).
   "AS-44i/token-family-ended-grant-bindings-kept-while-erasure-is-owed": ALL,
 };
 

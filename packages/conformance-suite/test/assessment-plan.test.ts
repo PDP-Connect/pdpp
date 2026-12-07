@@ -89,7 +89,7 @@ test("a record with no case is Not verified for a suite gap, and a signed-statem
 });
 
 test("a record with several cases takes the worst outcome of its cases", () => {
-  const [first] = TOKEN_LIFECYCLE_CASES;
+  const [first] = TOKEN_LIFECYCLE_CASES.filter(({ requirements }) => requirements.length === 1);
   assert.ok(first);
   const [firstRecord] = first.requirements;
   assert.ok(firstRecord);
