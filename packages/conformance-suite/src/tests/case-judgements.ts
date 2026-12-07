@@ -171,6 +171,35 @@ export const CASE_JUDGEMENTS: Readonly<Record<string, Readonly<Record<string, st
   "RS-21b/session-order-expansion-and-opaque-tokens": {
     "RS-21a": "the case never replays a cursor or token against another grant or query context",
   },
+  // Query surface: one client-token read per refused parameter. The probes decide the refusal; the order of the
+  // refusal against declaration lookup is not visible on the wire, so each such clause stays Not verified.
+  "RS-10/unknown-parameters-and-shapes-rejected": {
+    "8.L2259a":
+      "the probe shows a client-token expansion request is refused with 400 invalid_request; that refusal comes before declaration lookup is not visible on the wire, since a server that checks the declaration first returns the same reply",
+    "8.L2334c":
+      "the probe shows client-token expansion is refused; the owner-token half (owner reads support expand[]) needs an owner read, which this case does not make, and the refusal-before-lookup order is not visible on the wire",
+    "8.L2222a":
+      "the probe names the view 'basic', which the target may not publish; a 400 for an unknown view does not show that a valid view is refused on a client read, and the names the target publishes need an owner read this case does not make",
+  },
+  "RS-5b/client-request-predicates-rejected": {
+    "8.L2234a":
+      "the probe shows exact and range client filters on declared fields are refused with 400 invalid_request; the refusal before the resource server consults current declaration or serving metadata is not visible on the wire",
+  },
+  "RS-9a/filter-rejected-before-declaration": {
+    "RS-9a-lookup-order":
+      "the probe shows a client filter on an undeclared field is refused with 400 invalid_request; a refusal made after a declaration check returns the same reply, so the order is not visible on the wire",
+  },
+  "RS-15a/client-stream-metadata-is-a-grant-projection": {
+    "RS-15b":
+      "the probe shows the client metadata carries no query, view or relationship capability; the clause that no source-declaration change made after grant issuance reaches the metadata needs a declaration change between issuance and the read, and the family has no control for one",
+    "RS-15c":
+      "the probe shows the client metadata carries no query, view or relationship capability; the clause that no source-declaration change made after grant issuance reaches the metadata needs a declaration change between issuance and the read, and the family has no control for one",
+  },
+  "RS-14/owner-stream-metadata-is-whole": ALL,
+  "RS-1/query-endpoints-and-owner-delete": {
+    "8.L2071a":
+      "the case checks that the client's stream list names exactly the granted streams; the record counts the list carries, and the owner-token list over the subject's store, are not compared",
+  },
   "8.3-2b/internal-subject-id-absent-from-record-reads-and-refusals": ALL,
   "AS-8/token-family-immediate-introspection-revocation": ALL,
   // AS-20/token-family-no-single-use-refresh-token is per-record: its case returns byRecord and declares

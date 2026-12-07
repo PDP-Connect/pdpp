@@ -174,6 +174,23 @@ export const FAULTS: Readonly<Record<ResourceFault, Fault>> = {
     });
   },
 
+  // Owner stream metadata is projected to the granted fields and loses its query, view and relationship capabilities.
+  "RS-14": ({ exchange, owner, reply }) => {
+    if (!(owner && STREAM_METADATA.test(exchange.path)) || reply.status !== 200) {
+      return;
+    }
+    const { query: _query, views: _views, relationships: _relationships, ...rest } = parsed(reply);
+    return withJson(reply, rest);
+  },
+
+  // Client stream metadata is served for a stream the grant leaves out, by widening the grant to every stream.
+  "8.L2107a": async ({ exchange, forward, owner, reply, token, widen }) => {
+    if (owner || token === undefined || !STREAM_METADATA.test(exchange.path) || reply.status !== 403) {
+      return;
+    }
+    return forward({ token: await widen(token, "scope") });
+  },
+
   // The metadata document keeps its resource and loses a required member.
   "RS-16a": ({ exchange, reply }) => {
     if (!exchange.path.startsWith("/.well-known/oauth-protected-resource")) {
