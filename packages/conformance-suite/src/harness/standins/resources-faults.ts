@@ -78,7 +78,6 @@ const withJson = (reply: Reply, body: unknown): Reply => jsonReply(reply.status,
 const RECORDS_LIST = /^\/v1\/streams\/[^/]+\/records$/u;
 const RECORDS_READ = /^\/v1\/streams\/[^/]+\/records(?:\/[^/]+)?$/u;
 const STREAM_METADATA = /^\/v1\/streams\/[^/]+$/u;
-const SINGLE_RECORD_OR_BLOB = /^\/v1\/(?:streams\/[^/]+\/records\/[^/]+|blobs\/[^/]+)$/u;
 const BLOB_PATH = /^\/v1\/blobs\//u;
 const MESSAGE_PREFIX = /^.*:\s*/u;
 const TRAILING_DOT = /\.$/u;
@@ -190,10 +189,20 @@ export const FAULTS: Readonly<Record<ResourceFault, Fault>> = {
       ? forward({ token: await widen(token, "time") })
       : undefined,
 
-  // A missing instance_id on a single read or blob fetch is filled in instead of rejected.
+  // A missing instance_id on a single read is filled in instead of rejected.
   "RS-23a": ({ defaultInstance, exchange, forward, reply }) => {
-    const read = SINGLE_RECORD_OR_BLOB.test(exchange.path);
+    const read = SINGLE_RECORD.test(exchange.path);
     if (!read || reply.status !== 400 || exchange.query.has("instance_id")) {
+      return;
+    }
+    const query = new URLSearchParams(exchange.query);
+    query.set("instance_id", defaultInstance);
+    return forward({ query });
+  },
+
+  // Independently exercise Core 2602's unconditional blob selector requirement.
+  "RS-23e": ({ defaultInstance, exchange, forward, reply }) => {
+    if (!BLOB_PATH.test(exchange.path) || reply.status !== 400 || exchange.query.has("instance_id")) {
       return;
     }
     const query = new URLSearchParams(exchange.query);

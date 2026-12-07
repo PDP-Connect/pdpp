@@ -1,0 +1,72 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { describeResourceExchange } from "../src/harness/families/resources.ts";
+import { runFamilyAssertions } from "../src/harness/runner.ts";
+import { startResourceStandIn } from "../src/harness/standins/resources.ts";
+import { RESOURCE_CASES } from "../src/tests/resource-family.ts";
+import { Observation } from "../src/tests/resource-family-kit.ts";
+
+const SHAPE = /^GET \/\(query-base\)\/streams\/\(stream\)\/records\/\(record\) → HTTP 200/u;
+const PRESENCES =
+  /authorization present: true; redirect location present: true; instance selector present: true; cursor present: true/u;
+const CONTINUATION = /next cursor present: true; next sync token present: true/u;
+const SECRET = /private-marker|example\.invalid|server-header/u;
+const STATUS = /HTTP 200/u;
+
+test("resource transcript projects the received exchange without exporting its values", () => {
+  const secret = "private-marker";
+  const summary = describeResourceExchange({
+    status: 200,
+    json: { next_cursor: secret, next_changes_since: secret },
+    body: new Uint8Array(),
+    headers: new Headers({ location: `https://example.invalid/${secret}` }),
+    text: secret,
+    evidence: {
+      request: {
+        method: "GET",
+        url: `https://example.invalid/${secret}/streams/${secret}/records/${secret}?cursor=${secret}&instance_id=${secret}`,
+        headers: { authorization: secret },
+      },
+      response: { status: 200, body: secret, headers: { "server-header": secret } },
+    },
+  });
+  assert.match(summary, SHAPE);
+  assert.match(summary, PRESENCES);
+  assert.match(summary, CONTINUATION);
+  assert.doesNotMatch(summary, SECRET);
+});
+
+test("an uncaptured resource expectation is not proof", () => {
+  const seen = new Observation("synthetic resource", true);
+  seen.expect(true, "Bystander statement", "failure");
+  assert.deepEqual(seen.outcome(), {
+    outcome: "not-verified",
+    missingInput: "A captured deciding response for synthetic resource",
+  });
+});
+
+test("owner and client tombstone assertions name their own deciding replies", async () => {
+  const peer = await startResourceStandIn();
+  try {
+    const testCase = RESOURCE_CASES.find(({ caseId }) => caseId.startsWith("RS-20d/"));
+    assert.ok(testCase);
+    const assertions = await runFamilyAssertions(testCase, { families: { resources: peer } });
+    assert.equal(assertions.length, 2);
+    for (const assertion of assertions) {
+      assert.equal(assertion.outcome, "pass");
+      const { evidence } = assertion;
+      const exchange = evidence.filter(({ observation }) => observation.startsWith("GET "));
+      assert.equal(exchange.length, 1);
+      assert.match(exchange[0]?.observation ?? "", STATUS);
+      assert.equal(
+        exchange[0]?.source,
+        assertion.caseId.endsWith("@RS-20d") ? "Owner tombstones" : "Client tombstones after an owner removal"
+      );
+    }
+  } finally {
+    await peer.close();
+  }
+});

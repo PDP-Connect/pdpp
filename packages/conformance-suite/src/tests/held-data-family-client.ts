@@ -7,7 +7,10 @@ import { isDeepStrictEqual } from "node:util";
 import type { SyncRecord } from "../harness/client-adapter.ts";
 import type { HeldDataFamily } from "../harness/families/held-data.ts";
 import type { ConformanceCase, FamilyCase } from "../harness/runner.ts";
+import type { AssertionEvidence } from "../report/result.ts";
+import { requestAfter } from "./client-observation.ts";
 import { CLIENT_CASES } from "./client.ts";
+import { CLIENT_DISCONNECT_FAMILY_CASES } from "./client-disconnect.ts";
 import { finishHeldDataScenario } from "./held-data.ts";
 import { legacyFamilyCase, PEER_LOG } from "./held-data-family-legacy.ts";
 import type { HeldDataLabel } from "./held-data-family-records.ts";
@@ -101,32 +104,53 @@ const ordinaryReadReplaces: FamilyCase<"heldData"> = {
           { title: "Third" },
         ];
         const copies: (Record<string, unknown> | undefined)[] = [];
+        const exchanges: AssertionEvidence[] = [];
         let unread = false;
         for (const data of reads) {
           client.fixture.configure({
             kind: "page",
             records: [{ id: "row-a", instance_id: "instance-a", data }],
           });
+          const start = client.fixture.requestLog().length;
           // biome-ignore lint/performance/noAwaitInLoops: each read must complete before the next page is configured.
           const read = await client.ordinaryRead(STREAM);
           if (!read.ok) {
             unread = true;
             break;
           }
+          const pages = requestAfter(client, start).filter(
+            ({ method, path }) => method === "GET" && path.endsWith(`/streams/${STREAM}/records`)
+          );
+          const status = pages[0]?.responseStatus;
+          if (pages.length === 1 && status === 200 && status === read.status) {
+            exchanges.push({
+              source: "Captured peer exchange",
+              observation: `Ordinary read ${copies.length + 1}: GET /(query-base)/streams/(stream)/records returned HTTP ${status}.`,
+            });
+          }
           copies.push(copyData(await client.ordinaryCopy(STREAM), "row-a"));
         }
         // An observed mismatch fails even if a later read could not be answered.
         const replaced = copies.every((copy, index) => isDeepStrictEqual(copy, reads[index]));
-        const observation = `Copy after each ordinary read: ${JSON.stringify(copies)}.`;
+        const observation = replaced
+          ? `The stored copy matched the configured record after ${copies.length} ordinary read(s).`
+          : "At least one stored copy differed from its configured record after an ordinary read.";
+        const readback = { source: PEER_LOG, observation };
         if (replaced && unread) {
           return { outcome: "not-verified", missingInput: "An ordinary record read the fixture answered" };
         }
+        if (replaced && exchanges.length !== copies.length) {
+          return {
+            outcome: "not-verified",
+            missingInput: "One completed, matching peer page exchange for each successful ordinary read",
+          };
+        }
         return replaced
-          ? { outcome: "pass", evidence: [{ source: PEER_LOG, observation }] }
+          ? { outcome: "pass", evidence: [readback, ...exchanges] }
           : {
               outcome: "fail",
               detail: `An ordinary read must replace the copy: an omitted field is removed and a present null is stored. ${observation}`,
-              evidence: [{ source: PEER_LOG, observation }],
+              evidence: [readback, ...exchanges],
             };
       }
     );
@@ -137,5 +161,6 @@ export const HELD_DATA_CLIENT_CASES: readonly FamilyCase<"heldData">[] = [
   ...BINDINGS.map(([id, caseId, client]) =>
     legacyFamilyCase({ client, legacy: legacy(caseId), requirements: heldDataRecords(id) })
   ),
+  ...CLIENT_DISCONNECT_FAMILY_CASES,
   ordinaryReadReplaces,
 ];
