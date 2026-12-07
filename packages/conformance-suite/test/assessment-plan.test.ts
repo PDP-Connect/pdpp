@@ -330,12 +330,12 @@ for (const { role, full, partial } of SERVER_ROWS) {
   });
 }
 
-test("server legacy links and family cases leave 280 authorization-server and 271 resource-server records as suite gaps", () => {
+test("server legacy links and family cases leave 264 authorization-server and 271 resource-server records as suite gaps", () => {
   // Before the bridge: 635 and 424. The bridge took them to 370 and 305; the family cases that
   // decide records directly took them to 325 and 294. Reporting a MAY record with no case as optional took them to 280
-  // and 271.
+  // and 271. The grant-issuance shape group's issued-grant readback decides 16 more authorization-server records (264).
   const gaps = (role: "authorization-server" | "resource-server") =>
     buildAssessmentPlan({ roles: [role] }).entries.filter((entry) => entry.kind === "gap").length;
-  assert.equal(gaps("authorization-server"), 280);
+  assert.equal(gaps("authorization-server"), 264);
   assert.equal(gaps("resource-server"), 271);
 });

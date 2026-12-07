@@ -74,6 +74,42 @@ function perRecordCase(
   return { ...defineAuthorizationCase(ids, slug, run), verdict: "per-record" as const };
 }
 
+/** Whether `value` is an object whose members are exactly `keys`, no more and no fewer. */
+function exactKeys(value: unknown, keys: readonly string[]): boolean {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    !Array.isArray(value) &&
+    Object.keys(value).length === keys.length &&
+    keys.every((key) => Object.hasOwn(value, key))
+  );
+}
+
+const NAMED_PATH = /[.[\]]/u;
+/** Section 7 StreamGrant checks, each applied to every stream of an issued grant. */
+const hasConcreteName = (row: Detail) => {
+  const name = text(row.name);
+  return name !== undefined && !name.includes("*");
+};
+const hasUniqueHandles = (row: Detail) => {
+  const handles = row.instance_ids;
+  return (
+    Array.isArray(handles) &&
+    handles.length > 0 &&
+    handles.every((handle) => text(handle) !== undefined) &&
+    new Set(handles).size === handles.length
+  );
+};
+const hasTopLevelFields = (row: Detail) =>
+  fieldsList(row).every((field) => typeof field === "string" && !NAMED_PATH.test(field));
+const hasNoWildcardField = (row: Detail) => !fieldsList(row).includes("*");
+/** Every stream of the grant passes, and there is at least one stream to pass. */
+const everyStream = (streams: readonly Detail[], check: (row: Detail) => boolean) =>
+  streams.length > 0 && streams.every(check);
+function fieldsList(row: Detail): unknown[] {
+  return Array.isArray(row.fields) ? row.fields : [];
+}
+
 function stream(grant: Detail): Detail {
   return record(Array.isArray(grant.streams) ? grant.streams[0] : undefined);
 }
@@ -233,9 +269,105 @@ const EXACT_REVIEW_RECORDS = [
   "7.2-17",
 ] as const;
 
+/** Section 7 rows the same issued grant decides, each judged with the exchange as evidence by `shapeRow`. */
+function sectionSevenRows(
+  grant: Detail,
+  detail: Detail,
+  shown: Detail,
+  streams: readonly Detail[],
+  shapeRow: (matches: boolean, success: string, failure: string) => AssertionOutcome
+): Record<string, AssertionOutcome> {
+  return {
+    "7-1378-4": shapeRow(
+      exactKeys(grant.subject, ["id"]) && text(record(grant.subject).id) !== undefined,
+      "The issued subject is exactly { id }.",
+      "The issued subject has a member other than id, or no id."
+    ),
+    "7-1379-4": shapeRow(
+      exactKeys(grant.client, ["client_id"]) || exactKeys(grant.client, ["client_id", "client_display"]),
+      "The issued client is { client_id } or { client_id, client_display }.",
+      "The issued client has a member beyond client_id and client_display."
+    ),
+    "7-1379-5": shapeRow(
+      isDeepStrictEqual(record(grant.client).client_display, shown),
+      "The retained client_display is the requester metadata shown in consent.",
+      "The retained client_display differs from the requester metadata shown in consent."
+    ),
+    "7-1379-7": shapeRow(
+      record(record(grant.client).client_display).policy_uri === shown.policy_uri,
+      "The displayed policy_uri is retained as the exact URI shown.",
+      "The retained policy_uri is not the exact URI shown in consent."
+    ),
+    "7-1380-4": shapeRow(
+      exactKeys(grant.source, ["kind", "id"]) &&
+        text(record(grant.source).kind) !== undefined &&
+        isDeepStrictEqual(record(grant.source).id, record(detail.source).id),
+      "The issued source is exactly { kind, id } and names the requested source.",
+      "The issued source has a member beyond kind and id, or names another source."
+    ),
+    "7-1385-5": shapeRow(
+      grant.processing_permissions === undefined,
+      "No processing permission was approved, and the grant omits processing_permissions.",
+      "The grant carries processing_permissions although no permission was approved."
+    ),
+    "7-1386-5": shapeRow(
+      everyStream(streams, hasNoWildcardField),
+      "Every issued stream lists concrete fields, with no wildcard.",
+      "An issued stream carries a wildcard field."
+    ),
+    "7-1390-4": shapeRow(
+      grant.grantors === undefined,
+      "The grant omits grantors, as the subject approved it.",
+      "The grant names grantors although the subject approved it."
+    ),
+    "7-1391-7": shapeRow(
+      !JSON.stringify(grant.extensions ?? {}).includes("https://pdpp.dev/processing/"),
+      "No extension carries a processing permission.",
+      "An extension carries a processing permission."
+    ),
+    "7-1397-5": shapeRow(
+      everyStream(streams, hasConcreteName),
+      "Every issued stream has a concrete name.",
+      "An issued stream name is a wildcard or empty."
+    ),
+    "7-1398-4": shapeRow(
+      everyStream(streams, hasUniqueHandles),
+      "Every issued stream lists unique, non-empty instance handles.",
+      "An issued stream repeats an instance handle or lists an empty one."
+    ),
+    "7-1399-6": shapeRow(
+      everyStream(streams, hasTopLevelFields),
+      "Every issued field is a top-level field name.",
+      "An issued field names a nested path."
+    ),
+  };
+}
+
 export const AUTHORIZATION_GRANT_CASES = [
   perRecordCase(
-    ["AS-3a", "AS-3b", "7.2-2", "6.11-7", "6.11-8", "6.11-13", "7-1399-4", "7-1384-4", "7-1419-3"],
+    [
+      "AS-3a",
+      "AS-3b",
+      "7.2-2",
+      "6.11-7",
+      "6.11-8",
+      "6.11-13",
+      "7-1399-4",
+      "7-1384-4",
+      "7-1419-3",
+      "7-1378-4",
+      "7-1379-4",
+      "7-1379-5",
+      "7-1379-7",
+      "7-1380-4",
+      "7-1385-5",
+      "7-1386-5",
+      "7-1390-4",
+      "7-1391-7",
+      "7-1397-5",
+      "7-1398-4",
+      "7-1399-6",
+    ],
     "complete-grant-and-protected-delivery",
     async (family) => {
       const description = "A distinctive client-authored commitment.";
@@ -312,6 +444,9 @@ export const AUTHORIZATION_GRANT_CASES = [
       // Each Section 7 shape record is decided by the one issued grant, and only by the rows it names. AS-3a and
       // AS-3b keep the whole exchange's outcome, so no record here changes what they were judged to be.
       const issuedGrant = "Issued grant from the authenticated token exchange";
+      const issuedEvidence = await exchangeEvidence(control.response);
+      const shapeRow = (matches: boolean, success: string, failure: string) =>
+        withExchangeEvidence(observed(issuedGrant, matches, success, failure), issuedEvidence);
       return {
         byRecord: {
           "AS-3a": complete,
@@ -363,6 +498,7 @@ export const AUTHORIZATION_GRANT_CASES = [
             "Every row the grant definition requires is present; only optional rows were omitted.",
             "The issued grant omits a row that the grant definition makes required."
           ),
+          ...sectionSevenRows(grant, detail, shown, streams, shapeRow),
         },
       };
     }

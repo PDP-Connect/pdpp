@@ -43,6 +43,11 @@ const resource = { ...plain, resources: ["synthetic-record"] };
 // The same stream as the date-bounded one, but its schema declares no consent_time_field (FIXTURE.optional).
 const timeless = { name: FIXTURE.optional, fields: [FIXTURE.minimum] };
 const processing = "https://pdpp.dev/processing/ai_training";
+const DATE_BOUND = /^\d{4}-\d{2}-\d{2}$/u;
+const INSTANT_BOUND = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?<fraction>\.\d+)?(?<zone>Z|[+-]\d{2}:\d{2})$/u;
+/** Core 7-1402-7: a bound has the type of its time_constraint, in the form that type names. */
+const boundMatches = (bound: unknown, type: unknown) =>
+  typeof bound === "string" && (type === "date" ? DATE_BOUND.test(bound) : INSTANT_BOUND.test(bound));
 const MAY_PURPOSE_POLICY =
   "a MAY (reject a purpose_code under local policy) leaves acceptance and refusal both conformant, so no input makes either outcome a verdict; it stays separate from the MUST NOT of rejecting solely for a purpose outside Appendix A, which the case judges";
 
@@ -292,30 +297,80 @@ export const AUTHORIZATION_CASES: readonly FamilyCase<"authorization">[] = [
       "6.11-14": [7],
     }
   ),
-  defineAuthorizationCase(["AS-27f"], "time-constraint-type-follows-field-format", async (family) => {
-    const dated = { ...plain, time_range: DATE_RANGE };
-    const timestamped = { ...instant, time_range: INSTANT_RANGE };
-    const { grant, response } = await issue(family, selection({ streams: [dated, timestamped] }));
-    const constraintOf = (name: string) =>
-      record(
-        record(Array.isArray(grant.streams) ? grant.streams.find((row) => record(row).name === name) : undefined)
-          .time_constraint
-      );
-    return withExchangeEvidence(
-      observed(
-        "Time-bounded grants over a date field and a date-time field",
-        isDeepStrictEqual(constraintOf(FIXTURE.stream), { field: FIXTURE.timeField, type: "date", ...DATE_RANGE }) &&
-          isDeepStrictEqual(constraintOf(FIXTURE.dateTime), {
-            field: FIXTURE.instantField,
-            type: "date-time",
-            ...INSTANT_RANGE,
-          }),
-        "Each issued time_constraint names its declared field and takes its type from that field's format.",
-        "An issued time_constraint carried a type that differs from the declared format of its field."
-      ),
-      await exchangeEvidence(response)
-    );
-  }),
+  {
+    ...defineAuthorizationCase(
+      ["AS-27f", "7-1402-4", "7-1402-5", "7-1402-6", "7-1402-7"],
+      "time-constraint-type-follows-field-format",
+      async (family) => {
+        const dated = { ...plain, time_range: DATE_RANGE };
+        const timestamped = { ...instant, time_range: INSTANT_RANGE };
+        const { grant, response } = await issue(family, selection({ streams: [dated, timestamped] }));
+        const constraintOf = (name: string) =>
+          record(
+            record(Array.isArray(grant.streams) ? grant.streams.find((row) => record(row).name === name) : undefined)
+              .time_constraint
+          );
+        const onDate = constraintOf(FIXTURE.stream);
+        const onInstant = constraintOf(FIXTURE.dateTime);
+        const evidence = await exchangeEvidence(response);
+        const verdictOf = (matches: boolean, success: string, failure: string) =>
+          withExchangeEvidence(
+            observed("Time-bounded grants over a date field and a date-time field", matches, success, failure),
+            evidence
+          );
+        const constraints = [onDate, onInstant];
+        return {
+          byRecord: {
+            "AS-27f": verdictOf(
+              isDeepStrictEqual(onDate, { field: FIXTURE.timeField, type: "date", ...DATE_RANGE }) &&
+                isDeepStrictEqual(onInstant, { field: FIXTURE.instantField, type: "date-time", ...INSTANT_RANGE }),
+              "Each issued time_constraint names its declared field and takes its type from that field's format.",
+              "An issued time_constraint carried a type that differs from the declared format of its field."
+            ),
+            // Core 7-1402-4: the frozen { field, type, since?, until? } names only those members and its declared field.
+            "7-1402-4": verdictOf(
+              constraints.every((constraint) =>
+                Object.keys(constraint).every((member) => ["field", "type", "since", "until"].includes(member))
+              ) &&
+                onDate.field === FIXTURE.timeField &&
+                onInstant.field === FIXTURE.instantField,
+              "Each issued time_constraint is the frozen { field, type, since, until } of its declared time field.",
+              "An issued time_constraint has a member beyond field, type, since and until, or names another field."
+            ),
+            // Core 7-1402-5: a constraint names its field and type and has at least one bound.
+            "7-1402-5": verdictOf(
+              constraints.every(
+                (constraint) =>
+                  typeof constraint.field === "string" &&
+                  typeof constraint.type === "string" &&
+                  (constraint.since !== undefined || constraint.until !== undefined)
+              ),
+              "Each issued time_constraint names a field and a type, and carries at least one bound.",
+              "An issued time_constraint omits its field or its type, or has no bound."
+            ),
+            // Core 7-1402-6: the type is set from the field's format in the retained declaration.
+            "7-1402-6": verdictOf(
+              onDate.type === "date" && onInstant.type === "date-time",
+              "Each issued time_constraint takes its type from the format of its declared field.",
+              "An issued time_constraint carried a type that differs from the declared format of its field."
+            ),
+            // Core 7-1402-7: each bound has the constraint's type.
+            "7-1402-7": verdictOf(
+              [
+                { constraint: onDate, type: "date" },
+                { constraint: onInstant, type: "date-time" },
+              ].every(({ constraint, type }) =>
+                [constraint.since, constraint.until].every((bound) => bound === undefined || boundMatches(bound, type))
+              ),
+              "Each issued bound has the type of its time_constraint.",
+              "An issued bound does not have the type of its time_constraint."
+            ),
+          },
+        };
+      }
+    ),
+    verdict: "per-record" as const,
+  },
   {
     ...defineAuthorizationCase(["AS-33", "8.4-1", "7.22-1", "6.9-7", "6.9-7-mn"], "detail-metadata", async (family) => {
       const metadata = await discovery(family);
