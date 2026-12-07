@@ -725,6 +725,12 @@ export function createAuthorizationStandIn(
         ? structuredClone({
             ...shown,
             ...(fault === "7.4-4" && elections.get(clientId) === "chosen" ? { subjectId: "" } : {}),
+            // Core 7.2-8, 7.2-9 and 7.2-12: the approval artifact binds the purpose, the client identity and the language tag.
+            ...(fault === "7.2-8" ? { purposeCode: "" } : {}),
+            ...(fault === "7.2-9" ? { clientDisplay: { name: clientId } } : {}),
+            ...(fault === "7.2-12" && shown.declarationLabel
+              ? { declarationLabel: { ...shown.declarationLabel, language: null } }
+              : {}),
           })
         : null;
       const revision = createHash("sha256").update(JSON.stringify(artifact)).digest("hex");
@@ -776,7 +782,8 @@ export function createAuthorizationStandIn(
             artifact &&
             terms &&
             (approvedRevision === revision || fault === "AS-15a") &&
-            reviewedEligibility === eligibility &&
+            // Core 7.2-17: a stale eligibility must refuse approval (the fault approves it).
+            (fault === "7.2-17" || reviewedEligibility === eligibility) &&
             reviewedInstanceCount === secondInstance &&
             (!representatives || representatives.complete(fault === "AS-23a"))
           ) {
@@ -832,6 +839,8 @@ export function createAuthorizationStandIn(
             retained = structuredClone({
               ...artifact,
               earlierDeclarationLabels: fault === "7.2-13" ? [] : earlierSteps.map(({ label }) => label),
+              // Core 6.R1053-2: retained consent evidence keeps the bound client claims (the fault keeps none).
+              ...(fault === "6.R1053-2" && artifact.clientClaims?.length ? { clientClaims: [] } : {}),
             });
             codes.set(code, { grant, challenge: params.get("code_challenge") ?? "", expiresAt: now + 60_000 });
             return redirect(params, { code });

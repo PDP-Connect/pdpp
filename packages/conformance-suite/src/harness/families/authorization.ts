@@ -179,6 +179,20 @@ export const AUTHORIZATION_FAULTS = [
   "S10-grant-integrity-2",
   "7.24-3",
   "6.8-24b",
+  "6.R1030-1",
+  "6.R1030-2",
+  "6.R1069-2",
+  "6.R1053-2",
+  "7.2-9",
+  "6.R1077-1",
+  "6.R1079-1",
+  "6.R1081-1",
+  "7.2-12",
+  "6.16-11",
+  "6.16-21",
+  "7.2-6",
+  "7.2-8",
+  "7.2-17",
 ] as const;
 
 export type AuthorizationFault = (typeof AUTHORIZATION_FAULTS)[number];

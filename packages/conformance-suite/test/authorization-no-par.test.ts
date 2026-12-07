@@ -88,6 +88,17 @@ const ALSO_OBSERVED_BY: Readonly<Record<string, readonly string[]>> = {
   // The fixture's historical AS-46a switch removes the narrowing disposition disclosure
   // in Core 2562; it is witnessed under AS-46c, not the security-revocation duty AS-46a.
   "AS-46a": ["AS-46a/authorization-family-narrowing-by-revoke-and-reissue"],
+  // Review-side and grant-side faults that change terms the grant also carries: the cases that compare the
+  // review with the issued grant, or the artifact with the review, observe the same disagreement.
+  "7.2-6": [
+    "AS-4/authorization-family-expanded-wildcard-and-preset",
+    "AS-16a/authorization-family-retained-declaration-through-issuance",
+  ],
+  "6.16-11": ["AS-31a/authorization-family-request-commitments-and-retention-shape"],
+  "6.16-21": ["AS-3a/authorization-family-complete-grant-and-protected-delivery"],
+  "7.2-8": ["AS-31a/authorization-family-request-commitments-and-retention-shape"],
+  "7.2-9": ["AS-3a/authorization-family-complete-grant-and-protected-delivery"],
+  "7.2-12": ["AS-15a/authorization-family-exact-review-and-stale-approval"],
 };
 
 for (const fault of AUTHORIZATION_FAULTS.filter((id) => id !== PAR_RECOMMENDATION)) {
