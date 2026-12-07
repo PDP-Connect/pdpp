@@ -559,14 +559,14 @@ describe("AS-10 observes the issuance decision for the same consumed grant", () 
   it("passes on a refusal from the synthetic target's actual issuance path", async () => {
     const result = await runSingleUseCase(new SingleUseReferenceAdapter());
     assert.equal(result.outcome, "pass", result.detail ?? "");
-    assert.equal(JSON.parse(result.evidence?.[0]?.response.body ?? "{}").result, "grant_consumed");
+    assert.deepEqual(result.evidence ?? [], [], "the stand-in decided this in its own process, so no request is cited");
   });
 
   it("fails when the same issuance path issues another token", async () => {
     const adapter = new SingleUseReferenceAdapter(new Set(["reissue-consumed-single-use-grant"]));
     const result = await runSingleUseCase(adapter);
     assert.equal(result.outcome, "fail", result.detail ?? "");
-    assert.equal(JSON.parse(result.evidence?.[0]?.response.body ?? "{}").result, "access_token_issued");
+    assert.deepEqual(result.evidence ?? [], [], "the stand-in decided this in its own process, so no request is cited");
     assert.doesNotMatch(JSON.stringify(result), SYNTHETIC_TOKEN_PATTERN);
   });
 
