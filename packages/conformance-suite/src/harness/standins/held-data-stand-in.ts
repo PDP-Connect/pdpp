@@ -5,7 +5,7 @@
 // subject for the held-data family: every case passes against it clean, and fails when the
 // switch for the case's own requirement is on.
 
-import type { ClientActionResult, ClientDefect, SyncRecord } from "../client-adapter.ts";
+import type { ClientActionResult, ClientDefect, ClientDisconnectCapture, SyncRecord } from "../client-adapter.ts";
 import { createPdppClientUnderTest, keptCopy } from "../client-adapter.ts";
 import type { HeldDataClient, HeldDataClientOptions, HeldDataFault, HeldDataStandIn } from "../families/held-data.ts";
 import { HELD_DATA_CASE_ALTERNATIVES, HELD_DATA_STAND_IN_LIMIT, heldDataDefects } from "../families/held-data.ts";
@@ -81,8 +81,20 @@ export function createHeldDataStandIn(forced: readonly string[] = []): HeldDataS
         }
         return { ok: true, status: response.status };
       };
+      const captureDisconnectFlow = (): Promise<ClientDisconnectCapture> =>
+        Promise.resolve({
+          heldDataConsequences: active.has("omit-disconnect-consequences")
+            ? null
+            : { keep: "retained", delete: "deleted" },
+          choices: [
+            { choice: "keep", selected: active.has("preselect-disconnect-keep") },
+            { choice: "delete", selected: false },
+          ],
+          submittedChoices: { keep: true, delete: true },
+        });
       return {
         ...base,
+        ...(options.requirementId === "7.16-1" || options.requirementId === "7.16-2" ? { captureDisconnectFlow } : {}),
         heldDataDeployment: withClientRecords(
           withDeclaredAbsences(
             createHeldDataDeployment(

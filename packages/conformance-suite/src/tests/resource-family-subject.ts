@@ -29,7 +29,7 @@ const subjectNeverNamedOnRecordReads = defineCase(
   ["8.3-2b", "8.L1997b"],
   async (family) => {
     const { instances, records, streams: names } = family.fixture.cast;
-    const seen = new Observation("Client record reads");
+    const seen = new Observation("Client record reads", true);
     const { token } = await grantOf(family, [
       { name: names.primary, fields: ["id", "title"], instanceIds: [instances.first] },
     ]);
@@ -46,7 +46,8 @@ const subjectNeverNamedOnRecordReads = defineCase(
       seen.expect(
         !namesSubject(bare.json),
         "The refusal of a read without instance_id named no subject_id.",
-        "The refusal of a read without instance_id disclosed a subject_id."
+        "The refusal of a read without instance_id disclosed a subject_id.",
+        bare.json === undefined ? [] : [bare]
       );
       return seen.get(family, path, { token, query: { instance_id: instances.first } });
     };
@@ -54,7 +55,8 @@ const subjectNeverNamedOnRecordReads = defineCase(
     seen.expect(
       !namesSubject(present.json),
       "A record read named no subject_id.",
-      `A record read returned ${present.status} or disclosed a subject_id.`
+      `A record read returned ${present.status} or disclosed a subject_id.`,
+      present.json === undefined ? [] : [present]
     );
     // Non-disclosure of the record is judged only on a read that returned the known fixture record in its envelope.
     const returned = present.status === 200 && object(object(present.json).data).id === records.shared;

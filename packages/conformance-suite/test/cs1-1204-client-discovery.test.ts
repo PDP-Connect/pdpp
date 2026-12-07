@@ -11,6 +11,7 @@ import assert from "node:assert/strict";
 import { it } from "node:test";
 import type { ClientRequest, ClientUnderTest } from "../src/harness/client-adapter.ts";
 import { createPdppClientUnderTest } from "../src/harness/client-adapter.ts";
+import { FIXTURE_AS_PATHS } from "../src/harness/client-oauth.ts";
 import type { OpenDiscoveredReader } from "../src/harness/client-record-reader.ts";
 import { makeContext, runCase } from "../src/harness/runner.ts";
 import { ReferenceTargetAdapter } from "../src/targets/reference-adapter.ts";
@@ -49,10 +50,11 @@ function fakeClient(behavior: Behavior): ClientUnderTest {
     fixture,
     authorize: (selection: unknown) => {
       if (behavior.fetches(supported)) {
-        log.push(request("GET", AS_METADATA));
+        log.push({ ...request("GET", AS_METADATA), responseStatus: 200 });
       }
       if (behavior.sends(supported)) {
         log.push(request("GET", "/authorize", { authorization_details: JSON.stringify([selection]) }));
+        log.push({ ...request("POST", FIXTURE_AS_PATHS.token), responseStatus: 200 });
         issued.push({});
         return Promise.resolve({ ok: true, status: 200 });
       }

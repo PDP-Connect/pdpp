@@ -30,8 +30,7 @@ const primaryGrant = (family: ResourcesFamily) =>
 const FULL_INSTANT = /^\d{4}-\d{2}-\d{2}T/u;
 const next = (response: { json?: unknown }) => object(response.json).next_changes_since;
 /** What a page answered, for a failure message: the status and the error code when there is one. */
-const answered = (response: PdppResponse) =>
-  `${response.status}${errorOf(response).code ? ` ${String(errorOf(response).code)}` : ""}`;
+const answered = (response: PdppResponse) => response.status;
 
 /** The members a client tombstone carries, sorted, as one string. */
 const clientTombstoneShape = (row: Record<string, unknown>) =>
@@ -42,7 +41,7 @@ const CLIENT_TOMBSTONE = "deleted,id,instance_id,object,stream";
 
 const delta = defineCase("session-returns-only-changes-in-the-projection", ["RS-7b"], async (family) => {
   const { instances, records, streams: names } = family.fixture.cast;
-  const seen = new Observation("Incremental sync after owner and store changes");
+  const seen = new Observation("Incremental sync after owner and store changes", true);
   const write = input(family.controls?.write, "A control that changes the store's records");
   const { token } = await grantOf(family, [primaryGrant(family)]);
   const first = await seen.get(family, `/streams/${names.primary}/records`, {
@@ -100,7 +99,8 @@ const delta = defineCase("session-returns-only-changes-in-the-projection", ["RS-
   seen.expect(
     ids.includes(`${instances.first}/${records.shared}`),
     "A record whose projection changed was returned.",
-    "A record whose projection changed was not returned."
+    "A record whose projection changed was not returned.",
+    [second]
   );
   seen.expect(
     ids.includes(`${instances.first}/${records.added}`),
@@ -122,7 +122,7 @@ const delta = defineCase("session-returns-only-changes-in-the-projection", ["RS-
 
 const terminalOnly = defineCase("continuation-token-on-the-terminal-page-only", ["RS-8"], async (family) => {
   const { streams: names } = family.fixture.cast;
-  const seen = new Observation("Pages of a changes_since session");
+  const seen = new Observation("Pages of a changes_since session", true);
   const { token } = await grantOf(family, [primaryGrant(family)]);
   let cursor: string | undefined;
   let pages = 0;
@@ -136,7 +136,8 @@ const terminalOnly = defineCase("continuation-token-on-the-terminal-page-only", 
     seen.expect(
       more ? next(page) === undefined : typeof next(page) === "string",
       `Page ${pages + 1} ${more ? "carried no next_changes_since" : "was terminal and carried next_changes_since"}.`,
-      `Page ${pages + 1} ${more ? "was not terminal but carried next_changes_since" : `was terminal but carried no next_changes_since (it answered ${answered(page)})`}.`
+      `Page ${pages + 1} ${more ? "was not terminal but carried next_changes_since" : "was terminal but carried no next_changes_since"}.`,
+      page.status === 200 && typeof object(page.json).has_more === "boolean" ? [page] : []
     );
     const nextCursor = object(page.json).next_cursor;
     if (!more || typeof nextCursor !== "string") {
@@ -154,7 +155,7 @@ const terminalOnly = defineCase("continuation-token-on-the-terminal-page-only", 
 
 const tombstones = defineCase("tombstones-for-removed-records-only", ["RS-20c"], async (family) => {
   const { instances, records, streams: names } = family.fixture.cast;
-  const seen = new Observation("Tombstones in a changes_since session");
+  const seen = new Observation("Tombstones in a changes_since session", true);
   const write = input(family.controls?.write, "A control that changes the store's records");
   const { token } = await grantOf(family, [primaryGrant(family)]);
   const first = await seen.get(family, `/streams/${names.primary}/records`, {
@@ -179,7 +180,8 @@ const tombstones = defineCase("tombstones-for-removed-records-only", ["RS-20c"],
   seen.expect(
     gone.length === 1 && gone[0]?.id === records.deletable,
     "Exactly the deleted record produced a tombstone.",
-    `The session carried ${gone.length} tombstones.`
+    `The session carried ${gone.length} tombstones.`,
+    second.status === 200 && Array.isArray(object(second.json).data) ? [second] : []
   );
   // Every tombstone is judged: a second one that carries an owner-only member must not hide behind a clean first.
   for (const row of gone) {
@@ -187,7 +189,7 @@ const tombstones = defineCase("tombstones-for-removed-records-only", ["RS-20c"],
     seen.expect(
       shape === CLIENT_TOMBSTONE,
       "The client tombstone carried only object, id, instance_id, stream and deleted.",
-      `The client tombstone carried ${shape}.`
+      "The client tombstone carried unexpected members."
     );
   }
   // The owner's own session is a courtesy check: a store without an owner token is judged on the client's tombstones alone.
@@ -208,8 +210,8 @@ const tombstones = defineCase("tombstones-for-removed-records-only", ["RS-20c"],
 const ownerTombstones: FamilyCase<"resources"> = {
   ...defineCase("owner-tombstones-say-why", ["RS-20d", "RS-20c"], async (family) => {
     const { instances, records, streams: names } = family.fixture.cast;
-    const owned = new Observation("Owner tombstones");
-    const clients = new Observation("Client tombstones after an owner removal");
+    const owned = new Observation("Owner tombstones", true);
+    const clients = new Observation("Client tombstones after an owner removal", true);
     const write = input(family.controls?.write, "A control that changes the store's records");
     // The client's tombstone is observed through its own grant and the write control, so a store that
     // names no owner token leaves only the owner's tombstone (RS-20d) unobserved.
@@ -230,7 +232,8 @@ const ownerTombstones: FamilyCase<"resources"> = {
       owned.expect(
         gone?.removal === "deleted",
         "The owner tombstone named the removal as deleted.",
-        `The owner tombstone's removal was ${String(gone?.removal)}.`
+        "The owner tombstone did not name the required removal reason.",
+        second.status === 200 && Array.isArray(object(second.json).data) ? [second] : []
       );
       owned.expect(
         typeof gone?.deleted_at === "string" && typeof gone?.emitted_at === "string",
@@ -250,14 +253,15 @@ const ownerTombstones: FamilyCase<"resources"> = {
       clients.expect(
         served.length > 0,
         "The client session served a tombstone of the removed record.",
-        `The client session served no tombstone for ${records.deletable} after the owner removed it.`
+        "The client session served no tombstone for the removed fixture record.",
+        second.status === 200 && Array.isArray(object(second.json).data) ? [second] : []
       );
       // Every tombstone of the removed record is judged, not the first one served.
       for (const row of served) {
         clients.expect(
           clientTombstoneShape(row) === CLIENT_TOMBSTONE,
           "The client tombstone of the removed record carried only object, id, instance_id, stream and deleted.",
-          `The client tombstone carried ${clientTombstoneShape(row)}, not the client shape (${CLIENT_TOMBSTONE}).`
+          "The client tombstone carried unexpected members."
         );
       }
     } else {
@@ -278,7 +282,7 @@ const ownerTombstones: FamilyCase<"resources"> = {
 // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: Keep independent cursor and sync decisions in one ordered Observation.
 const binding = defineCase("tokens-bind-to-their-query-context", ["RS-21a"], async (family) => {
   const { streams: names } = family.fixture.cast;
-  const seen = new Observation("Reusing continuation tokens");
+  const seen = new Observation("Reusing continuation tokens", true);
   const path = `/streams/${names.primary}/records`;
   const selection = { ...primaryGrant(family), fields: ["id", "title", "created_at"] };
   const { token } = await grantOf(family, [selection]);
@@ -296,7 +300,7 @@ const binding = defineCase("tokens-bind-to-their-query-context", ["RS-21a"], asy
   const compare = (response: PdppResponse, matches: boolean, label: string) =>
     seen.expectDecision(
       isList(response) || isError(response)
-        ? { decision: "decoded", matches }
+        ? { decision: "decoded", matches, reply: response }
         : { decision: "missing", missingInput: `a decoded ${label} reply` },
       `The ${label} matched its protocol requirement.`,
       `The decoded ${label} contradicted its protocol requirement.`
@@ -366,9 +370,9 @@ const binding = defineCase("tokens-bind-to-their-query-context", ["RS-21a"], asy
   return seen.outcome();
 });
 
-const sessionShape = defineCase("session-order-expansion-and-opaque-tokens", ["RS-21b", "RS-21a"], async (family) => {
+const sessionShape = defineCase("session-order-expansion-and-opaque-tokens", ["RS-21b"], async (family) => {
   const { instances, records, streams: names, titles } = family.fixture.cast;
-  const seen = new Observation("A changes_since session");
+  const seen = new Observation("A changes_since session", true);
   const { token } = await grantOf(family, [{ ...primaryGrant(family), fields: ["id", "title", "created_at"] }]);
   const session = await seen.get(family, `/streams/${names.primary}/records`, {
     token,
@@ -430,7 +434,8 @@ const sessionShape = defineCase("session-order-expansion-and-opaque-tokens", ["R
     seen.expect(
       leaks.length === 0,
       `${name} carried no readable position or value.`,
-      `${name} revealed ${leaks.join(", ")}.`
+      `${name} revealed readable position or value.`,
+      name === "next_changes_since" ? [session] : [plain]
     );
   }
   if (absent.length > 0) {

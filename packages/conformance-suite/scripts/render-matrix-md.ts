@@ -62,7 +62,9 @@ function clauseRow(clause: ClauseEntry): string {
   const profileCheck = clause.role.includes("profile-publisher") ? profilePublisherCheckId(clause.clauseId) : undefined;
   const cases =
     [
+      ...(clause.statementSlotIds ?? []).map((id) => `Signed statement slot (not a pass): \`${id}\``),
       ...clause.caseIds.map((id) => `\`${id}\``),
+      ...(clause.publisherCheckIds ?? []).map((id) => `Publisher artifact: \`--check-classification\` → \`${id}\``),
       ...(sourceCheck ? [`Source: \`${sourceCheck}\``] : []),
       ...(profileCheck ? [`Profile publisher: \`${profileCheck}\``] : []),
     ].join("<br>") || "—";
