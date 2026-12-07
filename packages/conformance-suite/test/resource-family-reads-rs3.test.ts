@@ -5,9 +5,8 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { runFamilyCase } from "../src/harness/runner.ts";
 import type { Answer, Exchange } from "./fixtures/edit-proxy.ts";
-import { behind, byId, json, parsed, rowsOf, sinceOf } from "./fixtures/resource-front.ts";
+import { behind, byId, json, parsed, rowsOf, runCollapsedCase, sinceOf } from "./fixtures/resource-front.ts";
 
 const INSTANCE_PARAM = /instance_id=[^"&]+/u;
 const RECORDS = /\/streams\/[^/]+\/records$/u;
@@ -17,7 +16,7 @@ const isList = (exchange: Exchange) => RECORDS.test(exchange.url.pathname);
 const verdict = async (id: string, edit: Parameters<typeof behind>[0]) => {
   let outcome = "";
   await behind(edit, async (family) => {
-    ({ outcome } = await runFamilyCase(byId(id), { families: { resources: family } }));
+    ({ outcome } = await runCollapsedCase(byId(id), { resources: family }));
   });
   return outcome;
 };
@@ -153,7 +152,7 @@ test("RS-23e uses the record's named fixture blob when an instance holds multipl
         blobs: [...family.fixture.blobs, { ...known, id: `${known.id}-also-in-instance` }],
       },
     };
-    const result = await runFamilyCase(byId("RS-23e"), { families: { resources: withAnotherBlob } });
+    const result = await runCollapsedCase(byId("RS-23e"), { resources: withAnotherBlob });
     assert.equal(result.outcome, "pass", JSON.stringify(result));
   });
 });
@@ -196,7 +195,7 @@ test("RS-23e fails when the seeded record is served with another blob from its i
           blobs: [...family.fixture.blobs, { ...known, id: alternateId, bytes: alternateBytes }],
         },
       };
-      const result = await runFamilyCase(byId("RS-23e"), { families: { resources: withAnotherBlob } });
+      const result = await runCollapsedCase(byId("RS-23e"), { resources: withAnotherBlob });
       assert.equal(result.outcome, "fail", JSON.stringify(result));
     }
   );

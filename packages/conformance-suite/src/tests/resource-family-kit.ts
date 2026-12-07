@@ -59,6 +59,13 @@ export class Observation {
     return response;
   }
 
+  /** Use the evidence another observation captured for a response it fetched, when this one judges that response too. */
+  adopt(from: Observation, response: PdppResponse): void {
+    const captured = from.captured.get(response);
+    if (captured !== undefined) {
+      this.captured.set(response, captured);
+    }
+  }
   expect(matches: boolean, success: string, failure: string, replies: readonly object[] = []): void {
     for (const response of replies) {
       const captured = this.captured.get(response);
@@ -154,6 +161,18 @@ export class Observation {
     }
     return { outcome: "pass", evidence };
   }
+}
+
+/**
+ * One outcome for a record that several observations decide: a failure in any of them wins, then a
+ * record not verified in any of them, else the first pass.
+ */
+export function worst(...outcomes: readonly AssertionOutcome[]): AssertionOutcome {
+  return (
+    outcomes.find(({ outcome }) => outcome === "fail") ??
+    outcomes.find(({ outcome }) => outcome === "not-verified") ??
+    (outcomes[0] as AssertionOutcome)
+  );
 }
 
 export function input<T>(value: T | undefined | null | false, name: string): T {

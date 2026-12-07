@@ -19,6 +19,7 @@ import {
   Observation,
   object,
   resourceDecision,
+  worst,
 } from "./resource-family-kit.ts";
 
 /** Equal as multisets: a value listed twice is not the same as two different values. */
@@ -298,7 +299,7 @@ const blobInstance = defineCase("blob-fetch-requires-instance-id", ["RS-23e"], a
   return seen.outcome();
 });
 
-const noNulls = defineCase("withheld-members-are-absent", ["RS-26a"], async (family) => {
+const noNulls = defineCase("withheld-members-are-absent", ["RS-26a", "4.3-3", "4.7-20"], async (family) => {
   const { instances, streams: names } = family.fixture.cast;
   const seen = new Observation("Client projection", true);
   const { token } = await grantOf(family, [
@@ -317,64 +318,91 @@ const noNulls = defineCase("withheld-members-are-absent", ["RS-26a"], async (fam
   return seen.outcome();
 });
 
-const requiredFloor = defineCase("required-fields-survive-narrowing", ["RS-30c"], async (family) => {
-  const { instances, streams: names } = family.fixture.cast;
-  const seen = new Observation("Sparse fieldset under a grant", true);
-  const { token } = await grantOf(family, [
-    { name: names.primary, fields: ["id", "title", "body"], instanceIds: [instances.first] },
-  ]);
-  const list = await seen.get(family, `/streams/${names.primary}/records`, {
-    token,
-    query: { fields: "title", limit: "100" },
-  });
-  seen.expectResponse(
-    list,
-    list.status === 200 &&
-      dataOf(list).length > 0 &&
-      dataOf(list).every(
-        (row) => typeof object(row.data).id === "string" && typeof object(row.data).title === "string"
-      ),
-    "A sparse request kept the grant's required id with the requested title.",
-    "A sparse request returned unexpected members.",
-    "A protocol decision for the list resource-server reply"
-  );
-  return seen.outcome();
-});
+const requiredFloor = defineCase(
+  "required-fields-survive-narrowing",
+  ["RS-30c", "8.L2223b", "4.3-1"],
+  async (family) => {
+    const { instances, streams: names } = family.fixture.cast;
+    const seen = new Observation("Sparse fieldset under a grant", true);
+    const { token } = await grantOf(family, [
+      { name: names.primary, fields: ["id", "title", "body"], instanceIds: [instances.first] },
+    ]);
+    const list = await seen.get(family, `/streams/${names.primary}/records`, {
+      token,
+      query: { fields: "title", limit: "100" },
+    });
+    seen.expectResponse(
+      list,
+      list.status === 200 &&
+        dataOf(list).length > 0 &&
+        dataOf(list).every(
+          (row) => typeof object(row.data).id === "string" && typeof object(row.data).title === "string"
+        ),
+      "A sparse request kept the grant's required id with the requested title.",
+      "A sparse request dropped the grant's required id or the requested title.",
+      "A protocol decision for the list resource-server reply"
+    );
+    return seen.outcome();
+  }
+);
 
-const mixedFields = defineCase("mixed-fields-request-refused-whole", ["RS-31a"], async (family) => {
-  const { instances, streams: names } = family.fixture.cast;
-  const seen = new Observation("Client list with granted and ungranted fields", true);
-  const { token } = await grantOf(family, [
-    { name: names.primary, fields: ["id", "title"], instanceIds: [instances.first] },
-  ]);
-  const response = await seen.get(family, `/streams/${names.primary}/records`, {
-    token,
-    query: { fields: "title,body,created_at" },
-  });
-  const error = errorOf(response);
-  const message = String(error.message ?? "");
-  const fieldTokens = message.match(/[A-Za-z_][A-Za-z0-9_]*/gu) ?? [];
-  const named = [...new Set(fieldTokens.filter((field) => ["title", "body", "created_at"].includes(field)))];
-  seen.expectResponse(
-    response,
-    response.status === 403 &&
-      error.code === "field_not_granted" &&
-      error.param === "fields" &&
-      object(response.json).data === undefined,
-    "The whole read was refused as field_not_granted with no records.",
-    "The mixed request did not yield 403 field_not_granted with no records.",
-    "A protocol decision for the response resource-server reply"
-  );
-  seen.expect(
-    sameSet(named, ["body", "created_at"]),
-    "The error named exactly the ungranted fields.",
-    "The error message did not name exactly body and created_at.",
-    response.json === undefined ? [] : [response]
-  );
-  return seen.outcome();
-});
+// One exchange, three observations: the whole-read refusal decides RS-31a, 8.L2223a and 4.7-16; the
+// error's `param` and its named fields decide 4.7-17a and 4.7-17b, and are judged on their own.
+const mixedFields: FamilyCase<"resources"> = {
+  ...defineCase(
+    "mixed-fields-request-refused-whole",
+    ["RS-31a", "8.L2223a", "4.7-16", "4.7-17a", "4.7-17b"],
+    async (family) => {
+      const { instances, streams: names } = family.fixture.cast;
+      const refusal = new Observation("Client list with granted and ungranted fields", true);
+      const param = new Observation("Error param of the mixed fields refusal", true);
+      const message = new Observation("Error message of the mixed fields refusal", true);
+      const { token } = await grantOf(family, [
+        { name: names.primary, fields: ["id", "title"], instanceIds: [instances.first] },
+      ]);
+      const response = await refusal.get(family, `/streams/${names.primary}/records`, {
+        token,
+        query: { fields: "title,body,created_at" },
+      });
+      param.adopt(refusal, response);
+      message.adopt(refusal, response);
+      const error = errorOf(response);
+      const fieldTokens = String(error.message ?? "").match(/[A-Za-z_][A-Za-z0-9_]*/gu) ?? [];
+      const named = [...new Set(fieldTokens.filter((field) => ["title", "body", "created_at"].includes(field)))];
+      refusal.expectResponse(
+        response,
+        response.status === 403 && error.code === "field_not_granted" && object(response.json).data === undefined,
+        "The whole read was refused as field_not_granted with no records.",
+        "The mixed request did not yield 403 field_not_granted with no records.",
+        "A protocol decision for the response resource-server reply"
+      );
+      param.expect(
+        error.param === "fields",
+        "The error's param was fields.",
+        "The error's param was not fields.",
+        response.json === undefined ? [] : [response]
+      );
+      message.expect(
+        sameSet(named, ["body", "created_at"]),
+        "The error named exactly the ungranted fields.",
+        "The error message did not name exactly body and created_at.",
+        response.json === undefined ? [] : [response]
+      );
+      return {
+        byRecord: {
+          "RS-31a": refusal.outcome(),
+          "8.L2223a": refusal.outcome(),
+          "4.7-16": refusal.outcome(),
+          "4.7-17a": param.outcome(),
+          "4.7-17b": message.outcome(),
+        },
+      };
+    }
+  ),
+  verdict: "per-record",
+};
 
-const sameRefusal = defineCase("existing-and-invented-names-refused-alike", ["RS-32a"], async (family) => {
+const sameRefusal = defineCase("existing-and-invented-names-refused-alike", ["RS-32a", "4.7-18"], async (family) => {
   const { instances, streams: names } = family.fixture.cast;
   const seen = new Observation("Two refusals that differ only in the ungranted name", true);
   const { token } = await grantOf(family, [
@@ -419,53 +447,76 @@ const sameRefusal = defineCase("existing-and-invented-names-refused-alike", ["RS
   return seen.outcome();
 });
 
-const defaultOrder = defineCase("list-order-follows-the-frozen-sort-field", ["RS-33a"], async (family) => {
-  const { instances, streams: names, orders } = family.fixture.cast;
-  const seen = new Observation("List order under two grants", true);
-  const keyed = await grantOf(family, [
-    { name: names.primary, fields: ["id", "title"], instanceIds: [instances.first, instances.second] },
-  ]);
-  const dated = await grantOf(family, [
-    { name: names.primary, fields: ["id", "title", "created_at"], instanceIds: [instances.first, instances.second] },
-  ]);
-  const order = (response: PdppResponse) => idsOf(response).join(" ");
-  const withoutField = await seen.get(family, `/streams/${names.primary}/records`, {
-    token: keyed.token,
-    query: { limit: "100" },
-  });
-  const keyDesc = orders.key.join(" ");
-  seen.expectResponse(
-    withoutField,
-    withoutField.status === 200 && order(withoutField) === keyDesc,
-    "Without the cursor field the list followed descending instance and key.",
-    "The list did not fall back to descending record-key order.",
-    "A protocol decision for the withoutField resource-server reply"
-  );
-  const ascending = await seen.get(family, `/streams/${names.primary}/records`, {
-    token: keyed.token,
-    query: { limit: "100", order: "asc" },
-  });
-  seen.expectResponse(
-    ascending,
-    ascending.status === 200 && order(ascending) === keyDesc.split(" ").reverse().join(" "),
-    "order=asc reversed the key order.",
-    "Ascending order did not follow the expected key order.",
-    "A protocol decision for the ascending resource-server reply"
-  );
-  const withField = await seen.get(family, `/streams/${names.primary}/records`, {
-    token: dated.token,
-    query: { limit: "100" },
-  });
-  const dateDesc = orders.time.join(" ");
-  seen.expectResponse(
-    withField,
-    withField.status === 200 && order(withField) === dateDesc,
-    "With the cursor field granted the list followed the frozen sort field, invalid values last.",
-    "The list did not follow the expected time order when the sort field was granted.",
-    "A protocol decision for the withField resource-server reply"
-  );
-  return seen.outcome();
-});
+// Three observations: the default key order decides RS-33a, 8.L2245d and 8.L2220a (its direction
+// judged with the explicit `order=asc`); the frozen sort field decides 8.L2245b.
+const defaultOrder: FamilyCase<"resources"> = {
+  ...defineCase(
+    "list-order-follows-the-frozen-sort-field",
+    ["RS-33a", "8.L2245d", "8.L2220a", "8.L2245b"],
+    async (family) => {
+      const { instances, streams: names, orders } = family.fixture.cast;
+      const keyed = new Observation("List order without the cursor field", true);
+      const direction = new Observation("List order under order=asc without the cursor field", true);
+      const dated = new Observation("List order with the cursor field granted", true);
+      const byKey = await grantOf(family, [
+        { name: names.primary, fields: ["id", "title"], instanceIds: [instances.first, instances.second] },
+      ]);
+      const byDate = await grantOf(family, [
+        {
+          name: names.primary,
+          fields: ["id", "title", "created_at"],
+          instanceIds: [instances.first, instances.second],
+        },
+      ]);
+      const order = (response: PdppResponse) => idsOf(response).join(" ");
+      const withoutField = await keyed.get(family, `/streams/${names.primary}/records`, {
+        token: byKey.token,
+        query: { limit: "100" },
+      });
+      const keyDesc = orders.key.join(" ");
+      keyed.expectResponse(
+        withoutField,
+        withoutField.status === 200 && order(withoutField) === keyDesc,
+        "Without the cursor field the list followed descending instance and key.",
+        "The list did not fall back to descending record-key order.",
+        "A protocol decision for the withoutField resource-server reply"
+      );
+      const ascending = await direction.get(family, `/streams/${names.primary}/records`, {
+        token: byKey.token,
+        query: { limit: "100", order: "asc" },
+      });
+      direction.expectResponse(
+        ascending,
+        ascending.status === 200 && order(ascending) === keyDesc.split(" ").reverse().join(" "),
+        "order=asc reversed the key order.",
+        "Ascending order did not follow the expected key order.",
+        "A protocol decision for the ascending resource-server reply"
+      );
+      const withField = await dated.get(family, `/streams/${names.primary}/records`, {
+        token: byDate.token,
+        query: { limit: "100" },
+      });
+      const dateDesc = orders.time.join(" ");
+      dated.expectResponse(
+        withField,
+        withField.status === 200 && order(withField) === dateDesc,
+        "With the cursor field granted the list followed the frozen sort field, invalid values last.",
+        "The list did not follow the expected time order when the sort field was granted.",
+        "A protocol decision for the withField resource-server reply"
+      );
+      const defaultDirection = worst(keyed.outcome(), direction.outcome());
+      return {
+        byRecord: {
+          "RS-33a": keyed.outcome(),
+          "8.L2245d": defaultDirection,
+          "8.L2220a": defaultDirection,
+          "8.L2245b": dated.outcome(),
+        },
+      };
+    }
+  ),
+  verdict: "per-record",
+};
 
 export const READ_CASES: readonly FamilyCase<"resources">[] = [
   timeByType,

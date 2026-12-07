@@ -17,6 +17,7 @@ import { requirementRecordProblems } from "../src/requirements/record-check.ts";
 import { requirementRecord } from "../src/requirements/records/index.ts";
 import { RESOURCE_CASES } from "../src/tests/resource-family.ts";
 import { resolveFetchUrl } from "../src/tests/resource-family-kit.ts";
+import { runCollapsedCase } from "./fixtures/resource-front.ts";
 
 const UNOBSERVED = /^Observation of /u;
 
@@ -377,7 +378,7 @@ test("an unstructured session expansion 400 cannot establish refusal", async () 
         : undefined,
   });
   try {
-    const outcome = await runFamilyCase(byId("RS-21b"), { families: { resources: front.family } });
+    const outcome = await runCollapsedCase(byId("RS-21b"), { resources: front.family });
     assert.equal(outcome.outcome, "not-verified", JSON.stringify(outcome));
   } finally {
     await front.close();
@@ -427,7 +428,7 @@ async function withTokens(
 
 test("an opaque continuation token that holds the digits 2026 by chance is not a disclosure", async () => {
   await withTokens("4c2026f1-9ab3-4e0d-8b7a-0d5e6f7a8b9c", async (family) => {
-    const result = await runFamilyCase(byId("RS-21b"), { families: { resources: family } });
+    const result = await runCollapsedCase(byId("RS-21b"), { resources: family });
     assert.equal(result.outcome, "pass", JSON.stringify(result));
   });
 });
@@ -440,7 +441,7 @@ test("a continuation token that carries a stored timestamp still fails RS-21b, r
   ]) {
     // biome-ignore lint/performance/noAwaitInLoops: one front at a time
     await withTokens(token, async (family) => {
-      const result = await runFamilyCase(byId("RS-21b"), { families: { resources: family } });
+      const result = await runCollapsedCase(byId("RS-21b"), { resources: family });
       assert.equal(result.outcome, "fail", `${token}: ${JSON.stringify(result)}`);
     });
   }
