@@ -16,8 +16,10 @@ const advisoryId = "AS-8/inactive-introspection-withholds-token-details";
 function response(json: unknown): PdppResponse {
   return {
     body: new TextEncoder().encode(JSON.stringify(json)),
-    evidence: { request: { method: "POST", url: "https://synthetic.invalid/introspect", headers: {} },
-      response: { status: 200, headers: {}, body: "" } },
+    evidence: {
+      request: { method: "POST", url: "https://synthetic.invalid/introspect", headers: {} },
+      response: { status: 200, headers: {}, body: "" },
+    },
     headers: new Headers(),
     json,
     status: 200,
@@ -35,7 +37,9 @@ async function verdicts(after: PdppResponse | null) {
       issued++;
       return { accessToken: "synthetic-token", grantId: "synthetic-grant" };
     },
-    revokeGrant: async () => { revoked++; },
+    revokeGrant: async () => {
+      revoked++;
+    },
     coLocatedIntrospect: async () => {
       reads++;
       return revoked ? after : response({ active: true });
@@ -44,7 +48,7 @@ async function verdicts(after: PdppResponse | null) {
   const streams = [{ name: "fixture", fields: ["example"] }] as unknown as SeededStream[];
   const cases = AUTHORIZATION_SERVER_CASES.filter(({ caseId }) => caseId === mustId || caseId === advisoryId);
   const results = await runCases(cases, makeContext(adapter, streams));
-  return { results, byId: new Map(results.map(result => [result.caseId, result])), issued, revoked, reads };
+  return { results, byId: new Map(results.map((result) => [result.caseId, result])), issued, revoked, reads };
 }
 
 test("AS-8 passes the Core MUST and separately reports the RFC advisory from the same observation", async () => {
@@ -60,7 +64,10 @@ test("AS-8 passes the Core MUST and separately reports the RFC advisory from the
   assert.ok(clause);
   const assessment = assessClause(clause, byId, new Set(["authorization-server"]));
   assert.equal(assessment.result, "pass");
-  assert.deepEqual(assessment.cases.map(({ caseId }) => caseId), [mustId]);
+  assert.deepEqual(
+    assessment.cases.map(({ caseId }) => caseId),
+    [mustId]
+  );
 });
 
 test("the RFC recommendation can pass but cannot convert failed or missing revocation evidence", async () => {
@@ -70,6 +77,9 @@ test("the RFC recommendation can pass but cannot convert failed or missing revoc
     [null, ["not-verified", "not-verified"]],
   ] as const) {
     const { results } = await verdicts(after);
-    assert.deepEqual(results.map(({ outcome }) => outcome), outcomes);
+    assert.deepEqual(
+      results.map(({ outcome }) => outcome),
+      outcomes
+    );
   }
 });

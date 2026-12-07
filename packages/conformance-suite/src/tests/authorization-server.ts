@@ -398,7 +398,10 @@ export const AUTHORIZATION_SERVER_CASES: readonly ConformanceCase[] = [
         (key) => exchange.body[key] !== undefined
       );
       return disclosed.length > 0
-        ? advisory(`The inactive response included ${disclosed.join(", ")}. RFC 7662 Section 2.2 recommends withholding token details.`, exchange.evidence)
+        ? advisory(
+            `The inactive response included ${disclosed.join(", ")}. RFC 7662 Section 2.2 recommends withholding token details.`,
+            exchange.evidence
+          )
         : pass(exchange.evidence);
     },
   },
