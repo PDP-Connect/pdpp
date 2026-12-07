@@ -32,6 +32,10 @@ const SUPPORTED_PERMISSION = "urn:conformance:processing:supported";
 const LEGACY_TRAINING_PURPOSE = "https://pdpp.dev/purpose/ai_training";
 /** The reserved AI-training processing identifier: never advertised, never granted (Core 6.9). */
 const RESERVED_TRAINING_PERMISSION = "https://pdpp.dev/processing/ai_training";
+/** A release permission this stand-in does not support: the O7 fault advertises it, and the AS refuses a request carrying it. */
+const UNSUPPORTED_RELEASE_PERMISSION = "https://pdpp.dev/processing/unsupported-release";
+/** The languages of this stand-in's user interface, published as ui_locales_supported (Core 6.5). */
+const UI_LOCALES = ["en", "es", "fr"];
 const CHOSEN_IDENTIFIER = "did:example:fixture-owner-choice";
 const RECOVERY = LIFECYCLE_RECOVERY;
 const P = FIXTURE_AS_PATHS;
@@ -653,9 +657,13 @@ export function createAuthorizationStandIn(
       authorization_endpoint: ORIGIN + P.authorization,
       token_endpoint: ORIGIN + P.token,
       authorization_details_types_supported: advertisedDetailTypes(),
+      // Core 7.22: every AS advertises the lifecycle operation. Core 6.5: an AS that supports ui_locales publishes its languages.
+      ...(fault === "7-1692-0" ? {} : { pdpp_grant_lifecycle_endpoint: ORIGIN + P.lifecycle }),
+      ui_locales_supported: fault === "6.5-2" ? [] : UI_LOCALES,
       pdpp_processing_permissions_supported: [
         ...(options.supportsProcessingPermission ? [SUPPORTED_PERMISSION] : []),
         ...(fault === "6.9-7" ? [RESERVED_TRAINING_PERMISSION] : []),
+        ...(fault === "O7-2" ? [UNSUPPORTED_RELEASE_PERMISSION] : []),
       ],
     };
   }

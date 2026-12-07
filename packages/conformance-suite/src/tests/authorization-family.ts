@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { isDeepStrictEqual } from "node:util";
+import { parse as parseLanguageTag } from "bcp-47";
 import type { Detail } from "../harness/client-selection.ts";
 import { DATA_ACCESS, LIFECYCLE_RECOVERY } from "../harness/client-selection.ts";
 import { isNonDecision } from "../harness/http.ts";
@@ -317,59 +318,114 @@ export const AUTHORIZATION_CASES: readonly FamilyCase<"authorization">[] = [
     );
   }),
   {
-    ...defineAuthorizationCase(["AS-33", "8.4-1", "7.22-1", "6.9-7", "6.9-7-mn"], "detail-metadata", async (family) => {
-      const metadata = await discovery(family);
-      const types = metadata.authorization_details_types_supported;
-      const reserved = metadata.pdpp_processing_permissions_supported;
-      const client = await oauth(family);
-      const recovery = await accepted(
-        await client.submit([{ type: LIFECYCLE_RECOVERY, grant_ids: ["synthetic-grant"] }])
-      );
-      const unknown = await publicRefusal(
-        await client.submit([{ type: "https://client.conformance.invalid/unregistered" }])
-      );
-      const extra = await publicRefusal(
-        await client.submit([{ type: LIFECYCLE_RECOVERY, grant_ids: ["synthetic-grant"], misplaced: true }])
-      );
-      // Core 6.9: a reserved identifier is unsupported, so a permission-free control is accepted and a request carrying it is refused.
-      const control = await accepted(await client.submit([selection({ processing_permissions: [] })]));
-      const reservedRefused = await publicRefusal(
-        await client.submit([selection({ processing_permissions: [processing] })])
-      );
-      const advertisesDataAccess = Array.isArray(types) && types.includes(DATA_ACCESS);
-      const advertisesRecovery = Array.isArray(types) && types.includes(LIFECYCLE_RECOVERY);
-      const reservedAdvertised = Array.isArray(reserved) && reserved.includes(processing);
-      const reservedObservation = observed(
-        "RFC 8414 metadata and pushed requests",
-        !reservedAdvertised && control && reservedRefused,
-        "The advertisement omits the reserved AI-training identifier, and a request carrying it is refused beside an accepted control.",
-        "The AS advertised the reserved AI-training identifier, or accepted a request carrying it."
-      );
-      return {
-        byRecord: {
-          "AS-33": observed(
-            "RFC 8414 metadata and pushed requests",
-            advertisesDataAccess && advertisesRecovery && recovery && unknown && extra,
-            "Advertises both Core types, accepts recovery request syntax, and rejects unknown types.",
-            "The advertised Core types or the corresponding request validation did not match."
-          ),
-          "8.4-1": observed(
-            "RFC 8414 metadata",
-            advertisesDataAccess,
-            "The metadata advertises the data-access type in authorization_details_types_supported.",
-            "The metadata does not advertise the data-access type in authorization_details_types_supported."
-          ),
-          "7.22-1": observed(
-            "RFC 8414 metadata and pushed requests",
-            advertisesRecovery && recovery,
-            "The metadata advertises the grant-lifecycle type, and a recovery request of that type is accepted.",
-            "The grant-lifecycle type was not advertised, or a recovery request of that type was refused."
-          ),
-          "6.9-7": reservedObservation,
-          "6.9-7-mn": reservedObservation,
-        },
-      };
-    }),
+    ...defineAuthorizationCase(
+      ["AS-33", "8.4-1", "7.22-1", "6.9-7", "6.9-7-mn", "7-1692-0", "6.5-2", "O7-2"],
+      "detail-metadata",
+      async (family) => {
+        const metadata = await discovery(family);
+        const types = metadata.authorization_details_types_supported;
+        const reserved = metadata.pdpp_processing_permissions_supported;
+        const client = await oauth(family);
+        const recovery = await accepted(
+          await client.submit([{ type: LIFECYCLE_RECOVERY, grant_ids: ["synthetic-grant"] }])
+        );
+        const unknown = await publicRefusal(
+          await client.submit([{ type: "https://client.conformance.invalid/unregistered" }])
+        );
+        const extra = await publicRefusal(
+          await client.submit([{ type: LIFECYCLE_RECOVERY, grant_ids: ["synthetic-grant"], misplaced: true }])
+        );
+        // Core 6.9: a reserved identifier is unsupported, so a permission-free control is accepted and a request carrying it is refused.
+        const control = await accepted(await client.submit([selection({ processing_permissions: [] })]));
+        const reservedRefused = await publicRefusal(
+          await client.submit([selection({ processing_permissions: [processing] })])
+        );
+        const advertisesDataAccess = Array.isArray(types) && types.includes(DATA_ACCESS);
+        const advertisesRecovery = Array.isArray(types) && types.includes(LIFECYCLE_RECOVERY);
+        const reservedAdvertised = Array.isArray(reserved) && reserved.includes(processing);
+        const reservedObservation = observed(
+          "RFC 8414 metadata and pushed requests",
+          !reservedAdvertised && control && reservedRefused,
+          "The advertisement omits the reserved AI-training identifier, and a request carrying it is refused beside an accepted control.",
+          "The AS advertised the reserved AI-training identifier, or accepted a request carrying it."
+        );
+        // Core 7.22: every AS MUST advertise the lifecycle operation as pdpp_grant_lifecycle_endpoint, a URL.
+        const lifecycleAdvertised =
+          typeof metadata.pdpp_grant_lifecycle_endpoint === "string" &&
+          URL.canParse(metadata.pdpp_grant_lifecycle_endpoint);
+        const lifecycleObservation = observed(
+          "RFC 8414 metadata",
+          lifecycleAdvertised,
+          "The metadata advertises pdpp_grant_lifecycle_endpoint as a URL.",
+          "The metadata does not advertise pdpp_grant_lifecycle_endpoint as a URL."
+        );
+        // Core 6.5: an AS that supports ui_locales SHOULD publish ui_locales_supported. Metadata alone cannot show that
+        // the AS supports ui_locales, so an absent list stays Not verified; a published list is judged on its contents.
+        const uiLocales = metadata.ui_locales_supported;
+        const uiLocalesObservation: AssertionOutcome =
+          uiLocales === undefined
+            ? {
+                outcome: "not-verified",
+                missingInput:
+                  "ui_locales_supported in the metadata; the metadata alone does not show whether the AS supports ui_locales",
+                cause: "target",
+              }
+            : observed(
+                "RFC 8414 metadata",
+                Array.isArray(uiLocales) &&
+                  uiLocales.length > 0 &&
+                  uiLocales.every((tag) => typeof tag === "string" && !!parseLanguageTag(tag).language),
+                "The metadata publishes ui_locales_supported as a non-empty list of language tags.",
+                "The metadata publishes ui_locales_supported that is empty, not a list, or holds a value that is not a language tag."
+              );
+        // Core O7: discovery does not advertise an unsupported release permission. Each advertised value is probed in a
+        // pushed request; a value the AS refuses, or the reserved identifier of 6.9, is an advertised unsupported value.
+        const advertisedPermissions = Array.isArray(reserved)
+          ? reserved.filter((value): value is string => typeof value === "string")
+          : [];
+        const accepts = await Promise.all(
+          advertisedPermissions.map(
+            async (permission) =>
+              permission !== processing &&
+              accepted(await client.submit([selection({ processing_permissions: [permission] })]))
+          )
+        );
+        const unsupportedAdvertised = advertisedPermissions.filter((_, index) => !accepts[index]);
+        const advertisedObservation = observed(
+          "RFC 8414 metadata and pushed requests",
+          unsupportedAdvertised.length === 0,
+          "Every processing permission the metadata advertises is accepted in a pushed request, and none is reserved.",
+          "The metadata advertises a processing permission that the AS refuses or reserves."
+        );
+        return {
+          byRecord: {
+            "7-1692-0": lifecycleObservation,
+            "6.5-2": uiLocalesObservation,
+            "O7-2": advertisedObservation,
+            "AS-33": observed(
+              "RFC 8414 metadata and pushed requests",
+              advertisesDataAccess && advertisesRecovery && recovery && unknown && extra,
+              "Advertises both Core types, accepts recovery request syntax, and rejects unknown types.",
+              "The advertised Core types or the corresponding request validation did not match."
+            ),
+            "8.4-1": observed(
+              "RFC 8414 metadata",
+              advertisesDataAccess,
+              "The metadata advertises the data-access type in authorization_details_types_supported.",
+              "The metadata does not advertise the data-access type in authorization_details_types_supported."
+            ),
+            "7.22-1": observed(
+              "RFC 8414 metadata and pushed requests",
+              advertisesRecovery && recovery,
+              "The metadata advertises the grant-lifecycle type, and a recovery request of that type is accepted.",
+              "The grant-lifecycle type was not advertised, or a recovery request of that type was refused."
+            ),
+            "6.9-7": reservedObservation,
+            "6.9-7-mn": reservedObservation,
+          },
+        };
+      }
+    ),
     verdict: "per-record" as const,
   },
   shapeCase(["6.6-6", "6.6-5"], "closed-detail-members", [ordinary], [[selection({ fixture_unknown: true })]]),

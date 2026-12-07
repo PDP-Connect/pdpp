@@ -204,7 +204,8 @@ const DETAIL_METADATA = AUTHORIZATION_CASES.find(({ caseId }) => caseId.startsWi
 const DETAIL_METADATA_FAULTS: readonly (readonly [AuthorizationFault, readonly string[]])[] = [
   ["8.4-1", ["8.4-1", "AS-33"]],
   ["AS-33", ["7.22-1", "AS-33"]],
-  ["6.9-7", ["6.9-7", "6.9-7-mn"]],
+  // The reserved identifier advertised by 6.9-7 is also an advertised unsupported value (O7-2 probes every advertised value).
+  ["6.9-7", ["6.9-7", "6.9-7-mn", "O7-2"]],
 ];
 for (const [fault, failing] of DETAIL_METADATA_FAULTS) {
   test(`the ${fault} fault fails the detail-metadata records ${failing.join(", ")} and no others`, async () => {

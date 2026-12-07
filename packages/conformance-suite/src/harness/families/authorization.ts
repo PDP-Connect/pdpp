@@ -202,6 +202,9 @@ export const AUTHORIZATION_FAULTS = [
   "7.2-6",
   "7.2-8",
   "7.2-17",
+  "7-1692-0",
+  "6.5-2",
+  "O7-2",
 ] as const;
 
 export type AuthorizationFault = (typeof AUTHORIZATION_FAULTS)[number];
