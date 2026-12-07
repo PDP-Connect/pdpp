@@ -212,9 +212,11 @@ export type ResourceFault =
   | "RS-9a"
   | "RS-10"
   | "RS-11a"
+  | "RS-14"
   | "RS-15a"
   | "RS-16a"
   | "RS-22a"
+  | "8.L2107a"
   | "RS-23a"
   | "RS-23e"
   | "RS-26a"
@@ -248,8 +250,10 @@ export const RESOURCE_FAULTS = [
   "RS-9a",
   "RS-10",
   "RS-11a",
+  "RS-14",
   "RS-15a",
   "RS-16a",
+  "8.L2107a",
   "RS-22a",
   "RS-23a",
   "RS-23e",

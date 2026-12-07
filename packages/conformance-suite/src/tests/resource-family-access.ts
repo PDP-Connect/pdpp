@@ -14,6 +14,7 @@ import {
   errorOf,
   grantOf,
   idsOf,
+  input,
   instanceQuery,
   Observation,
   object,
@@ -68,7 +69,7 @@ const keys = (value: unknown) => Object.keys(object(value));
 const sameSet = (a: readonly string[], b: readonly string[]) =>
   a.length === b.length && a.every((value) => b.includes(value));
 
-const endpoints = defineCase("query-endpoints-and-owner-delete", ["RS-1"], async (family) => {
+const endpoints = defineCase("query-endpoints-and-owner-delete", ["RS-1", "8.L2071a"], async (family) => {
   const { instances, records, streams: names } = family.fixture.cast;
   const seen = new Observation("Core query endpoints and owner delete", true);
   const { token } = await grantOf(family, [
@@ -278,31 +279,35 @@ const oneGrant = defineCase("each-disclosure-under-one-grant", ["RS-2b", "RS-2a"
   return seen.outcome();
 });
 
-const predicate = defineCase("client-request-predicates-rejected", ["RS-5b"], async (family) => {
-  const { instances, streams: names } = family.fixture.cast;
-  const seen = new Observation("Client record list with request-time predicates", true);
-  const { token } = await grantOf(family, [
-    { name: names.primary, fields: ["id", "title", "created_at"], instanceIds: [instances.first] },
-  ]);
-  for (const query of [{ "filter[title]": "Alpha" }, { "filter[created_at][gte]": "2026-02-01T00:00:00Z" }]) {
-    // biome-ignore lint/performance/noAwaitInLoops: each iteration records its exchange on the shared Observation, so the evidence order must follow the probe order.
-    const response = await seen.get(family, `/streams/${names.primary}/records`, { token, query });
-    seen.expectDecision(
-      resourceDecision(
-        response,
-        () =>
-          response.status === 400 &&
-          errorOf(response).code === "invalid_request" &&
-          errorOf(response).type === "invalid_request_error",
-        "decoded invalid_request or a decoded list response",
-        decodedListReply(response)
-      ),
-      `${Object.keys(query)[0]} was rejected.`,
-      `${Object.keys(query)[0]} returned ${response.status}; a client request-time predicate must be rejected.`
-    );
+const predicate = defineCase(
+  "client-request-predicates-rejected",
+  ["RS-5b", "8.L1967a", "8.L2234a"],
+  async (family) => {
+    const { instances, streams: names } = family.fixture.cast;
+    const seen = new Observation("Client record list with request-time predicates", true);
+    const { token } = await grantOf(family, [
+      { name: names.primary, fields: ["id", "title", "created_at"], instanceIds: [instances.first] },
+    ]);
+    for (const query of [{ "filter[title]": "Alpha" }, { "filter[created_at][gte]": "2026-02-01T00:00:00Z" }]) {
+      // biome-ignore lint/performance/noAwaitInLoops: each iteration records its exchange on the shared Observation, so the evidence order must follow the probe order.
+      const response = await seen.get(family, `/streams/${names.primary}/records`, { token, query });
+      seen.expectDecision(
+        resourceDecision(
+          response,
+          () =>
+            response.status === 400 &&
+            errorOf(response).code === "invalid_request" &&
+            errorOf(response).type === "invalid_request_error",
+          "decoded invalid_request or a decoded list response",
+          decodedListReply(response)
+        ),
+        `${Object.keys(query)[0]} was rejected.`,
+        `${Object.keys(query)[0]} returned ${response.status}; a client request-time predicate must be rejected.`
+      );
+    }
+    return seen.outcome();
   }
-  return seen.outcome();
-});
+);
 
 const errors = defineCase("structured-errors", ["RS-6"], async (family) => {
   const { instances, records, streams: names } = family.fixture.cast;
@@ -370,7 +375,7 @@ const errors = defineCase("structured-errors", ["RS-6"], async (family) => {
   return seen.outcome();
 });
 
-const noFilters = defineCase("filter-rejected-before-declaration", ["RS-9a"], async (family) => {
+const noFilters = defineCase("filter-rejected-before-declaration", ["RS-9a", "RS-9a-lookup-order"], async (family) => {
   const { instances, streams: names } = family.fixture.cast;
   const seen = new Observation("Client record list with filter parameters", true);
   const { token } = await grantOf(family, [
@@ -392,7 +397,7 @@ const noFilters = defineCase("filter-rejected-before-declaration", ["RS-9a"], as
 
 const unknownParameters = defineCase(
   "unknown-parameters-and-shapes-rejected",
-  ["RS-10", "8.L2230b", "8.L2222a"],
+  ["RS-10", "8.L2230b", "8.L2259a", "8.L2334c", "8.L2222a"],
   async (family) => {
     const { instances, streams: names } = family.fixture.cast;
     const seen = new Observation("Client record list with unsupported parameters", true);
@@ -494,38 +499,90 @@ const versioning = defineCase("version-selection-and-rejection", ["RS-11a"], asy
   return seen.outcome();
 });
 
-const clientMetadata = defineCase("client-stream-metadata-is-a-grant-projection", ["RS-15a"], async (family) => {
+const clientMetadata = defineCase(
+  "client-stream-metadata-is-a-grant-projection",
+  ["RS-15a", "8.L2110b", "8.L2110d", "RS-15b", "RS-15c"],
+  async (family) => {
+    const { instances, streams: names } = family.fixture.cast;
+    const seen = new Observation("Stream metadata read with a client token", true);
+    const sorted = await grantOf(family, [
+      { name: names.primary, fields: ["id", "title", "created_at"], instanceIds: [instances.first] },
+    ]);
+    const unsorted = await grantOf(family, [
+      { name: names.primary, fields: ["id", "title"], instanceIds: [instances.first] },
+    ]);
+    const closed = ["object", "name", "schema", "sort_field", "query", "views", "relationships", "freshness"];
+    for (const [label, grant, fields, sortField] of [
+      ["with the frozen sort field", sorted, ["id", "title", "created_at"], "created_at"],
+      ["without it", unsorted, ["id", "title"], undefined],
+    ] as const) {
+      // biome-ignore lint/performance/noAwaitInLoops: each iteration records its exchange on the shared Observation, so the evidence order must follow the probe order.
+      const response = await seen.get(family, `/streams/${names.primary}`, { token: grant.token });
+      const body = object(response.json);
+      const properties = keys(object(body.schema).properties);
+      const capabilities = keys(body.query).length + rows(body.views).length + rows(body.relationships).length;
+      seen.expectResponse(
+        response,
+        response.status === 200 &&
+          body.object === "stream_metadata" &&
+          sameSet(properties, fields) &&
+          body.sort_field === sortField &&
+          capabilities === 0 &&
+          keys(body).every((member) => closed.includes(member)),
+        `The client projection ${label} listed only granted fields and frozen facts.`,
+        `The client stream metadata ${label} was an unexpected decoded projection (HTTP ${response.status}); it must carry only granted fields and frozen facts.`,
+        "A protocol decision for the response resource-server reply"
+      );
+    }
+    return seen.outcome();
+  }
+);
+
+// The owner reads the whole stream: every declared field, and the query, view and relationship capabilities it holds.
+const ownerMetadata = defineCase("owner-stream-metadata-is-whole", ["RS-14", "8.L2109a"], async (family) => {
+  const { streams: names } = family.fixture.cast;
+  const seen = new Observation("Stream metadata read with the owner token", true);
+  const owner = input(family.ownerToken, "Owner token for the store");
+  const declared = input(
+    family.fixture.streams.find(({ name }) => name === names.primary)?.fields,
+    "The declared fields of the primary stream"
+  );
+  const response = await seen.get(family, `/streams/${names.primary}`, { token: owner });
+  const body = object(response.json);
+  seen.expectResponse(
+    response,
+    response.status === 200 &&
+      body.object === "stream_metadata" &&
+      sameSet(keys(object(body.schema).properties), declared) &&
+      typeof body.query === "object" &&
+      body.query !== null &&
+      Array.isArray(body.views) &&
+      Array.isArray(body.relationships),
+    "Owner stream metadata listed every declared field with its query, view and relationship capabilities.",
+    `Owner stream metadata returned ${response.status} without every declared field, or without its query, view and relationship capabilities.`,
+    "A protocol decision for the owner metadata resource-server reply"
+  );
+  return seen.outcome();
+});
+
+// A client grant reads metadata only for the streams it grants: a stream the grant leaves out is refused.
+const clientMetadataScope = defineCase("client-metadata-only-for-granted-streams", ["8.L2107a"], async (family) => {
   const { instances, streams: names } = family.fixture.cast;
-  const seen = new Observation("Stream metadata read with a client token", true);
-  const sorted = await grantOf(family, [
-    { name: names.primary, fields: ["id", "title", "created_at"], instanceIds: [instances.first] },
-  ]);
-  const unsorted = await grantOf(family, [
+  const seen = new Observation("Stream metadata read for a stream outside the grant", true);
+  const { token } = await grantOf(family, [
     { name: names.primary, fields: ["id", "title"], instanceIds: [instances.first] },
   ]);
-  const closed = ["object", "name", "schema", "sort_field", "query", "views", "relationships", "freshness"];
-  for (const [label, grant, fields, sortField] of [
-    ["with the frozen sort field", sorted, ["id", "title", "created_at"], "created_at"],
-    ["without it", unsorted, ["id", "title"], undefined],
-  ] as const) {
-    // biome-ignore lint/performance/noAwaitInLoops: each iteration records its exchange on the shared Observation, so the evidence order must follow the probe order.
-    const response = await seen.get(family, `/streams/${names.primary}`, { token: grant.token });
-    const body = object(response.json);
-    const properties = keys(object(body.schema).properties);
-    const capabilities = keys(body.query).length + rows(body.views).length + rows(body.relationships).length;
-    seen.expectResponse(
-      response,
-      response.status === 200 &&
-        body.object === "stream_metadata" &&
-        sameSet(properties, fields) &&
-        body.sort_field === sortField &&
-        capabilities === 0 &&
-        keys(body).every((member) => closed.includes(member)),
-      `The client projection ${label} listed only granted fields and frozen facts.`,
-      `The client stream metadata ${label} was an unexpected decoded projection (HTTP ${response.status}); it must carry only granted fields and frozen facts.`,
-      "A protocol decision for the response resource-server reply"
-    );
-  }
+  const response = await seen.get(family, `/streams/${names.unrelated}`, { token });
+  const error = errorOf(response);
+  seen.expectResponse(
+    response,
+    response.status === 403 &&
+      error.code === "grant_stream_not_allowed" &&
+      object(response.json).object !== "stream_metadata",
+    "The metadata of a stream outside the grant was refused as grant_stream_not_allowed.",
+    `The metadata of a stream outside the grant returned ${response.status}; a client may read metadata only for a stream its grant presents.`,
+    "A protocol decision for the metadata resource-server reply"
+  );
   return seen.outcome();
 });
 
@@ -615,6 +672,8 @@ export const ACCESS_CASES: readonly FamilyCase<"resources">[] = [
   unknownParameters,
   versioning,
   clientMetadata,
+  ownerMetadata,
+  clientMetadataScope,
   protectedMetadata,
   metadataMembers,
 ];

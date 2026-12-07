@@ -110,6 +110,8 @@ const ALSO_FAILS: Readonly<Partial<Record<ResourceFault, readonly string[]>>> = 
   "RS-31a": ["RS-32a"],
   // The composite stand-in fault also permits expansion under Core 2600.
   "RS-21a": ["RS-21b"],
+  // The metadata route serves a stream outside the grant, so the refusals RS-6 and RS-11a read from that route fail too.
+  "8.L2107a": ["RS-6", "RS-11a"],
 };
 
 for (const fault of RESOURCE_FAULTS) {
@@ -528,7 +530,7 @@ for (const served of ["wrong bytes\n", ""]) {
     const peer = await startResourceStandIn();
     const front = await through(peer, { reply: (body) => (body === BLOB_TEXT ? served : body) });
     try {
-      const result = await runFamilyCase(byId("RS-1"), { families: { resources: front.family } });
+      const result = await collapsedFamilyCase(byId("RS-1"), { families: { resources: front.family } });
       assert.equal(result.outcome, "fail", JSON.stringify(result));
     } finally {
       await front.close();
@@ -544,7 +546,7 @@ test("RS-1 is not verified when the fixture holds no known bytes to compare, and
       ...peer,
       fixture: { ...peer.fixture, blobs: peer.fixture.blobs.map(({ bytes: _bytes, ...rest }) => rest) },
     };
-    const result = await runFamilyCase(byId("RS-1"), { families: { resources: blind } });
+    const result = await collapsedFamilyCase(byId("RS-1"), { families: { resources: blind } });
     assert.equal(result.outcome, "not-verified", JSON.stringify(result));
     assert.match(JSON.stringify(result), BYTES_WITNESS);
   } finally {
@@ -563,7 +565,7 @@ test("RS-1 keeps a recorded failure when the blob read has no declared bytes to 
       ...front.family,
       fixture: { ...peer.fixture, blobs: peer.fixture.blobs.map(({ bytes: _bytes, ...rest }) => rest) },
     };
-    const result = await runFamilyCase(byId("RS-1"), { families: { resources: blind } });
+    const result = await collapsedFamilyCase(byId("RS-1"), { families: { resources: blind } });
     assert.equal(result.outcome, "fail", JSON.stringify(result));
   } finally {
     await front.close();
@@ -590,7 +592,7 @@ test("RS-1 fetches the blob of the seeded record, not the first row that carries
     },
   });
   try {
-    const result = await runFamilyCase(byId("RS-1"), { families: { resources: front.family } });
+    const result = await collapsedFamilyCase(byId("RS-1"), { families: { resources: front.family } });
     assert.equal(result.outcome, "pass", JSON.stringify(result));
   } finally {
     await front.close();
@@ -627,7 +629,7 @@ test("RS-1 keeps a recorded failure when the adapter has no owner token", async 
   });
   try {
     const { ownerToken: _ownerToken, ...withoutOwner } = front.family;
-    const result = await runFamilyCase(byId("RS-1"), { families: { resources: withoutOwner } });
+    const result = await collapsedFamilyCase(byId("RS-1"), { families: { resources: withoutOwner } });
     assert.equal(result.outcome, "fail", JSON.stringify(result));
   } finally {
     await front.close();
@@ -653,7 +655,7 @@ test("RS-1 is not verified, naming the owner token, when nothing failed and the 
   const peer = await startResourceStandIn();
   try {
     const { ownerToken: _ownerToken, ...withoutOwner } = peer;
-    const result = await runFamilyCase(byId("RS-1"), { families: { resources: withoutOwner } });
+    const result = await collapsedFamilyCase(byId("RS-1"), { families: { resources: withoutOwner } });
     assert.equal(result.outcome, "not-verified", JSON.stringify(result));
     assert.match(JSON.stringify(result), OWNER_WITNESS);
   } finally {
