@@ -17,6 +17,9 @@ import {
 } from "../src/targets/uu-api-adapter.ts";
 import { HELD_DATA_FAMILY_CASES } from "../src/tests/held-data-family.ts";
 
+const LEAK_PATTERN = /lifecycle_unavailable|uu_test_sk_abc/u;
+const REVOCATION_RESPONSE = /completed revocation response/iu;
+
 const STREAM_SYNC = /Stream Sync/u;
 const ACCOUNT = /Vana Account/u;
 const COPY = /copy/u;
@@ -346,10 +349,10 @@ test("CL-2 uses the seeded peer revocation exchange, not the app-facing envelope
         assert.equal(result.outcome, "pass");
         assert.ok(result.evidence.length > 0);
         const evidence = JSON.stringify(result.evidence);
-        assert.doesNotMatch(evidence, /lifecycle_unavailable|uu_test_sk_abc/u);
+        assert.doesNotMatch(evidence, LEAK_PATTERN);
       } else {
         assert.equal(result.outcome, "not-verified");
-        assert.match(result.missingInput, /completed revocation response/iu);
+        assert.match(result.missingInput, REVOCATION_RESPONSE);
       }
     } finally {
       await uu.close();
@@ -403,7 +406,7 @@ test("a 2xx answer counts as a read only when its body decodes to a record list"
   });
   const client = await adapter.families?.heldData?.openClient();
   try {
-    assert.equal((await client?.readPage("fixture_stream"))?.ok, false);
+    assert.equal((await client.readPage("fixture_stream")).ok, false);
   } finally {
     await client?.fixture.close();
     await new Promise<void>((resolve) => plain.close(() => resolve()));
