@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import type { TestContext } from "node:test";
 import { it } from "node:test";
 import type { TargetAdapter } from "../src/harness/adapter.ts";
-import { requestUrlOnWire } from "../src/harness/http.ts";
+import { requestHeaderOnWire, requestUrlOnWire, responseJsonOnWire } from "../src/harness/http.ts";
 import type { FixtureRecordWrite } from "../src/harness/record-operator-fixture.ts";
 import { makeContext, runCase } from "../src/harness/runner.ts";
 import { RECORD_CONTEXT_CASES } from "../src/tests/record-context.ts";
@@ -302,7 +302,9 @@ for (const [family, behavior] of [
     assert.equal(filterQuery.get(FILTER), "filter-match");
     const issued = filterQuery.get(tokenParam);
     assert.ok(issued);
-    const origin = evidence.find((entry) => JSON.parse(entry.response.body ?? "{}")[tokenField] === issued);
+    const origin = evidence.find(
+      (entry) => (responseJsonOnWire(entry) as Record<string, unknown> | undefined)?.[tokenField] === issued
+    );
     assert.ok(origin);
     assert.equal(new URL(requestUrlOnWire(origin) ?? "").searchParams.get(FILTER), null);
     for (const exchange of evidence) {
@@ -310,7 +312,8 @@ for (const [family, behavior] of [
       const params = new URL(requestUrlOnWire(exchange) ?? "").searchParams;
       assert.equal(params.get("connector_id"), SCOPE.connector_id);
       assert.equal(params.get("order"), SCOPE.order);
-      assert.equal(request.headers["pdpp-version"], "0.1");
+      assert.equal(requestHeaderOnWire(exchange, "pdpp-version"), "0.1");
+      assert.equal(request.headers["pdpp-version"], "<redacted>");
       assert.equal(request.headers.authorization, "<redacted>");
     }
     const filteredControlRows = evidence
@@ -319,8 +322,8 @@ for (const [family, behavior] of [
         const params = new URL(requestUrlOnWire(exchange) ?? "").searchParams;
         return params.has(FILTER) && (family === "sync" || params.get("limit") === "1");
       })
-      .flatMap(({ response }) => {
-        const body = JSON.parse(response.body ?? "{}") as { data: { id: string; data: { label: string } }[] };
+      .flatMap((exchange) => {
+        const body = responseJsonOnWire(exchange) as { data: { id: string; data: { label: string } }[] };
         return body.data.map(({ id, data }) => [id, data.label]);
       });
     assert.deepEqual(filteredControlRows, [

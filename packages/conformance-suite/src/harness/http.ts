@@ -12,16 +12,10 @@
 
 import { AsyncLocalStorage } from "node:async_hooks";
 import type { Evidence } from "../report/result.ts";
-import { EVIDENCE_BODY_LIMIT } from "../report/result.ts";
 import { PreconditionFailed } from "./adapter.ts";
-import {
-  CORE_QUERY_ROUTES,
-  FIXTURE_AS_PATHS,
-  isEvidenceRouteSegment,
-  RESOURCE_METADATA_PATH,
-} from "./evidence-routes.ts";
+import { CORE_QUERY_ROUTES, isEvidenceRouteSegment } from "./evidence-routes.ts";
+import { captureBodyShape, captureHeaders } from "./http-evidence-shape.ts";
 import { IncompleteExchange } from "./incomplete-exchange.ts";
-import { isCredentialEvidenceName } from "./lifecycle-wire-trace.ts";
 
 export const CORE_HTTP_VERSION = "0.1";
 /**
@@ -45,21 +39,7 @@ export function expansionValidationUnavailable(status: number): boolean {
   return status === 401 || status === 403 || status === 408 || status === 429 || status >= 500;
 }
 
-/** Headers whose values are replaced before capture. */
 const REDACTED = "<redacted>";
-const HTTP_AUTH_SECRET = /\b(?<scheme>Bearer|Basic)\s+[\w.~+/=-]{8,}/giu;
-const JWT_SECRET = /\beyJ[\w-]+\.[\w-]+\.[\w-]*/gu;
-const FORM_PARAMETER = /(?:^|[?&;])[^?#&;\s=]+=/u;
-const FREE_TEXT_CREDENTIAL =
-  /\b(?:access[_-]?token|refresh[_-]?token|client[_-]?secret|password|api[_-]?key|authorization|credential)\s*[:=]\s*(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^\s,;&}]+)/giu;
-const PRIVATE_COMPONENT = /private/iu;
-const PRIVATE_KEY_NAME = /private[_ -]?key/iu;
-const CREDENTIAL_SEPARATOR = /[:=]/u;
-
-function credentialEvidenceName(key: string): boolean {
-  return isCredentialEvidenceName(key) && (!PRIVATE_COMPONENT.test(key) || PRIVATE_KEY_NAME.test(key));
-}
-
 const TRAILING_SLASH = /\/$/u;
 const MASKED_SEGMENT = encodeURIComponent(REDACTED);
 
@@ -86,34 +66,47 @@ export function withEvidenceRoutes<T>(
   );
 }
 
-function routePath(url: URL, { exact, queryBase }: EvidenceRoutes): string {
-  if (exact?.origin === url.origin && exact.pathname === url.pathname) {
-    return exact.pathname;
-  }
+function routeBaseIndex(url: URL, queryBase: URL | undefined): number {
   const prefix = queryBase?.origin === url.origin ? queryBase.pathname.replace(TRAILING_SLASH, "") : "";
-  const prefixCount =
-    prefix && (url.pathname === prefix || url.pathname.startsWith(`${prefix}/`)) ? prefix.split("/").length : 0;
-  const segments = url.pathname.split("/");
-  // Core stream names, record IDs and blob IDs are data even if they happen to spell a route word.
-  const { streams, records, blobs } = CORE_QUERY_ROUTES;
-  const valueSlots = new Set<number>();
-  const streamIndex = segments.indexOf(streams.slice(1), Math.max(prefixCount, 1));
-  const blobIndex = segments.indexOf(blobs.slice(1), Math.max(prefixCount, 1));
-  if (streamIndex >= 0) {
-    valueSlots.add(streamIndex + 1);
-    if (segments[streamIndex + 2] === records.slice(1)) {
-      valueSlots.add(streamIndex + 3);
-    }
-  } else if (blobIndex >= 0) {
-    valueSlots.add(blobIndex + 1);
+  return prefix && (url.pathname === prefix || url.pathname.startsWith(`${prefix}/`)) ? prefix.split("/").length : 1;
+}
+
+const STREAM_ROUTE = CORE_QUERY_ROUTES.streams.slice(1);
+const RECORD_ROUTE = CORE_QUERY_ROUTES.records.slice(1);
+const STATIC_CHILDREN: Readonly<Record<string, readonly string[]>> = {
+  ".well-known": ["oauth-authorization-server", "oauth-protected-resource"],
+  oauth: ["token"],
+  v1: [STREAM_ROUTE, CORE_QUERY_ROUTES.blobs.slice(1)],
+};
+
+function routeSegments(segments: readonly string[], first: number, allowRecord: boolean): ReadonlySet<number> {
+  const literal = new Set<number>();
+  const root = segments[first];
+  const second = segments[first + 1];
+  if (root && isEvidenceRouteSegment(root)) {
+    literal.add(first);
   }
-  return segments
-    .map((segment, index) =>
-      !segment || index < prefixCount || (!valueSlots.has(index) && isEvidenceRouteSegment(segment))
-        ? segment
-        : MASKED_SEGMENT
-    )
-    .join("/");
+  if (root && second && Object.hasOwn(STATIC_CHILDREN, root) && STATIC_CHILDREN[root]?.includes(second)) {
+    literal.add(first + 1);
+  }
+  const streamSlot = root === "v1" && second === STREAM_ROUTE ? first + 1 : first;
+  if (
+    allowRecord &&
+    segments[streamSlot] === STREAM_ROUTE &&
+    segments[streamSlot + 1] &&
+    segments[streamSlot + 2] === RECORD_ROUTE
+  ) {
+    literal.add(streamSlot + 2);
+  }
+  return literal;
+}
+
+function routePath(url: URL, { exact, queryBase }: EvidenceRoutes): string {
+  const segments = url.pathname.split("/");
+  const matchedExact = exact?.origin === url.origin && exact.pathname === url.pathname;
+  // Case configuration can locate the structural suffix, not promote arbitrary path text.
+  const literal = routeSegments(segments, routeBaseIndex(url, queryBase), !matchedExact);
+  return segments.map((segment, index) => (!segment || literal.has(index) ? segment : MASKED_SEGMENT)).join("/");
 }
 
 function redactUrl(url: URL, routes: EvidenceRoutes = {}): string {
@@ -131,128 +124,6 @@ function redactUrl(url: URL, routes: EvidenceRoutes = {}): string {
     safe.password = "";
   }
   return safe.toString();
-}
-
-function redact(
-  headers: Headers | Record<string, string>,
-  responseUrl?: URL,
-  routes: EvidenceRoutes = {}
-): Record<string, string> {
-  const out: Record<string, string> = {};
-  const entries = headers instanceof Headers ? [...headers.entries()] : Object.entries(headers);
-  for (const [key, value] of entries) {
-    const name = key.toLowerCase();
-    if (name === "location" && responseUrl) {
-      const target = URL.parse(value, responseUrl);
-      out[name] =
-        target && (target.protocol === "http:" || target.protocol === "https:") ? redactUrl(target, routes) : REDACTED;
-    } else {
-      out[name] = credentialEvidenceName(key) || name === "set-cookie" ? REDACTED : scrubEvidenceValue(value, routes);
-    }
-  }
-  return out;
-}
-
-const ABSOLUTE_URL = /\b[a-z][a-z0-9+.-]*:(?:\/\/[^\s"'<>]+|(?:[^\s"'<>]+))/giu;
-
-const SPECIAL_URL_SCHEME = /^(?:data|javascript|file|blob):/iu;
-
-function scrubEvidenceValue(value: string, routes: EvidenceRoutes): string {
-  return value
-    .replace(ABSOLUTE_URL, (candidate) => {
-      // Do not mistake prose labels such as "error:invalid_grant" for URLs.
-      if (!(candidate.includes("://") || SPECIAL_URL_SCHEME.test(candidate))) {
-        return candidate;
-      }
-      const url = URL.parse(candidate);
-      if (!url) {
-        return REDACTED;
-      }
-      const safe = redactUrl(url, routes);
-      return safe === url.toString() ? candidate : safe;
-    })
-    .replace(FREE_TEXT_CREDENTIAL, (match) => `${match.slice(0, match.search(CREDENTIAL_SEPARATOR) + 1)} ${REDACTED}`)
-    .replace(HTTP_AUTH_SECRET, `$<scheme> ${REDACTED}`)
-    .replace(JWT_SECRET, REDACTED);
-}
-
-const METADATA_ENDPOINT_KEYS = new Set([
-  "authorization_endpoint",
-  "introspection_endpoint",
-  "pdpp_core_query_base",
-  "pdpp_grant_lifecycle_endpoint",
-  "pushed_authorization_request_endpoint",
-  "registration_endpoint",
-  "revocation_endpoint",
-  "token_endpoint",
-]);
-
-function redactBody(text: string, requestUrl: URL, routes: EvidenceRoutes): string {
-  const scrubValue = (value: string) => scrubEvidenceValue(value, routes);
-  const metadata = [FIXTURE_AS_PATHS.metadata, RESOURCE_METADATA_PATH].some(
-    (path) => requestUrl.pathname === path || requestUrl.pathname.startsWith(`${path}/`)
-  );
-  try {
-    const parsed: unknown = JSON.parse(text);
-    let changed = false;
-    const visit = (value: unknown, parentKey = "", depth = 0): unknown => {
-      if (Array.isArray(value)) {
-        return value.map((member) => visit(member, parentKey, depth + 1));
-      }
-      if (typeof value === "string") {
-        // Metadata explicitly names routes; only its own top-level endpoint fields can supply them.
-        const endpoint =
-          metadata && depth === 1 && METADATA_ENDPOINT_KEYS.has(parentKey) ? URL.parse(value, requestUrl) : null;
-        const safe = endpoint ? redactUrl(endpoint, { exact: endpoint }) : scrubValue(value);
-        changed ||= safe !== value;
-        return safe;
-      }
-      if (typeof value !== "object" || value === null) {
-        return value;
-      }
-      return Object.fromEntries(
-        Object.entries(value).map(([key, member]) => {
-          const normalizedKey = key.toLowerCase().replaceAll(/[^a-z0-9]/gu, "");
-          const normalizedParent = parentKey.toLowerCase().replaceAll(/[^a-z0-9]/gu, "");
-          const protocolErrorCode = normalizedKey === "code" && normalizedParent === "error";
-          if (credentialEvidenceName(key) && !protocolErrorCode) {
-            changed = true;
-            return [key, REDACTED];
-          }
-          return [key, visit(member, key, depth + 1)];
-        })
-      );
-    };
-    const safe = visit(parsed);
-    if (changed) {
-      return JSON.stringify(safe);
-    }
-  } catch {
-    // Keep non-JSON response bodies readable below.
-  }
-
-  const scrubbedText = scrubValue(text);
-  if (!FORM_PARAMETER.test(text)) {
-    return scrubbedText;
-  }
-  const parameters = new URLSearchParams(text);
-  let changed = false;
-  for (const [key, value] of parameters) {
-    if (credentialEvidenceName(key)) {
-      parameters.set(key, REDACTED);
-      changed = true;
-    } else {
-      const safe = scrubValue(value);
-      if (safe !== value) {
-        parameters.set(key, safe);
-        changed = true;
-      }
-    }
-  }
-  if (changed) {
-    return scrubValue(parameters.toString());
-  }
-  return scrubbedText;
 }
 
 export interface PdppResponse {
@@ -284,6 +155,17 @@ export interface PdppBytesResponse {
 
 const wireUrls = new WeakMap<PdppResponse, string>();
 const observedRequestUrls = new WeakMap<Evidence, string>();
+const observedResponses = new WeakMap<Evidence, unknown>();
+const observedRequestHeaders = new WeakMap<Evidence, Headers>();
+
+/** Internal oracle utility; decoded values are not properties of captured Evidence. */
+export function requestHeaderOnWire(evidence: Evidence, name: string): string | null {
+  return observedRequestHeaders.get(evidence)?.get(name) ?? null;
+}
+
+export function responseJsonOnWire(evidence: Evidence): unknown {
+  return observedResponses.get(evidence);
+}
 
 /** Internal wire assertion utility. The captured Evidence object never contains this URL. */
 export function requestUrlOnWire(evidence: Evidence): string | undefined {
@@ -376,8 +258,8 @@ async function readExchange(baseUrl: string, path: string, options: RequestOptio
       ...(options.body !== undefined && { body: options.body }),
     });
     partial = {
-      request: { method, url: redactUrl(url, routes), headers: redact(headers, undefined, routes) },
-      response: { status: response.status, headers: redact(response.headers, url, routes), body: "<incomplete>" },
+      request: { method, url: redactUrl(url, routes), headers: captureHeaders(headers) },
+      response: { status: response.status, headers: captureHeaders(response.headers), body: "<incomplete>" },
     };
     observedRequestUrls.set(partial, url.href);
     return { url, headers, method, response, routes, body: await readBody(response) };
@@ -413,19 +295,18 @@ export async function request(baseUrl: string, path: string, options: RequestOpt
     text,
     json,
     evidence: {
-      request: { method, url: redactUrl(url, routes), headers: redact(headers, undefined, routes) },
+      request: { method, url: redactUrl(url, routes), headers: captureHeaders(headers) },
       response: {
         status: response.status,
-        headers: redact(response.headers, url, routes),
-        body: (() => {
-          const safe = redactBody(text, url, routes);
-          return safe.length > EVIDENCE_BODY_LIMIT ? `${safe.slice(0, EVIDENCE_BODY_LIMIT)}…[truncated]` : safe;
-        })(),
+        headers: captureHeaders(response.headers),
+        body: captureBodyShape(json, text.length > 0),
       },
     },
   };
   wireUrls.set(result, response.url || url.href);
+  observedResponses.set(result.evidence, json);
   observedRequestUrls.set(result.evidence, url.href);
+  observedRequestHeaders.set(result.evidence, new Headers(headers));
   return result;
 }
 
@@ -456,15 +337,16 @@ export async function requestBytes(
     headers: response.headers,
     body,
     evidence: {
-      request: { method, url: redactUrl(url, routes), headers: redact(headers, undefined, routes) },
+      request: { method, url: redactUrl(url, routes), headers: captureHeaders(headers) },
       response: {
         status: response.status,
-        headers: redact(response.headers, url, routes),
+        headers: captureHeaders(response.headers),
         body: `<${body.length} bytes>`,
       },
     },
   };
   observedRequestUrls.set(result.evidence, url.href);
+  observedRequestHeaders.set(result.evidence, new Headers(headers));
   return result;
 }
 

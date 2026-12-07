@@ -55,7 +55,7 @@ test("an exchange cut off after its headers keeps the status and headers it obse
   await assert.rejects(request(base, "/cut"), (error: unknown) => {
     assert.ok(error instanceof IncompleteExchange);
     assert.equal(error.evidence.response.status, 200);
-    assert.equal(error.evidence.response.headers["x-observed"], "yes");
+    assert.equal(error.evidence.response.headers["x-observed"], "<redacted>");
     return true;
   });
 });
@@ -87,14 +87,13 @@ test("published HTTP evidence redacts credential query values, headers, and body
   assert.equal(evidence.request.headers["x-api-key"], "<redacted>");
   assert.equal(evidence.request.headers.dpop, "<redacted>");
   assert.equal(evidence.response.headers["x-api-key"], "<redacted>");
-  assert.equal(evidence.response.headers["x-private-header"], "ordinary-header");
+  assert.equal(evidence.response.headers["x-private-header"], "<redacted>");
   assert.equal(evidence.response.headers.dpop, "<redacted>");
   assert.deepEqual(JSON.parse(evidence.response.body as string), {
     error: { code: "field_not_granted", type: "permission_error" },
-    code: "<redacted>",
-    private: "ordinary-field",
-    access_token: "<redacted>",
-    nested: { client_secret: "<redacted>", kept: "visible" },
+    code: "<string>",
+    access_token: "<string>",
+    "<fields>": ["<string>", { client_secret: "<string>", "<fields>": ["<string>"] }],
   });
 });
 
@@ -124,5 +123,44 @@ test("arbitrarily named headers cannot publish recognizable credentials or unsaf
   const serialized = JSON.stringify(response.evidence);
   assert.ok(!serialized.includes("synthetic-"));
   assert.ok(!serialized.includes("c3ludGhldGljOnBhc3N3b3Jk"));
-  assert.ok(serialized.includes("example.invalid/%3Credacted%3E"));
+  assert.equal(response.evidence.response.headers["x-download-reference"], "<redacted>");
+  assert.ok(!serialized.includes("example.invalid"));
+});
+
+for (const scenario of ["relative body link", "relative Link header", "short body code"] as const) {
+  test(`shape-only capture drops ${scenario} but keeps the wire observation`, async (t) => {
+    const sentinel = "a7b";
+    const fixtures = {
+      "relative body link": { data: { blob_ref: { fetch_url: `assets/a7b?sig=${sentinel}` } } },
+      "short body code": { error: { code: sentinel }, active: false, expires_in: 13_579 },
+      "relative Link header": { active: true },
+    };
+    const fixture = fixtures[scenario];
+    const headers =
+      scenario === "relative Link header" ? { link: `</reset/${sentinel}?code=${sentinel}>; rel="next"` } : {};
+    t.mock.method(globalThis, "fetch", () => Promise.resolve(Response.json(fixture, { headers })));
+    const response = await request("https://example.invalid", "/check");
+    assert.deepEqual(response.json, fixture);
+    const published = JSON.stringify(response.evidence);
+    assert.ok(!published.includes(sentinel));
+    assert.ok(!published.includes("assets/"));
+    assert.ok(!published.includes("13579"));
+    if (scenario === "relative Link header") {
+      assert.equal(response.headers.get("link"), headers.link);
+      assert.equal(response.evidence.response.headers.link, "<redacted>");
+    }
+  });
+}
+
+test("content type is a public media type; parameters and dynamic JSON keys never enter evidence", async (t) => {
+  t.mock.method(globalThis, "fetch", () =>
+    Promise.resolve(
+      new Response('{"id":"value","fixture-only-key":true}', {
+        headers: { "content-type": "application/json; charset=fixture-private" },
+      })
+    )
+  );
+  const response = await request("https://example.invalid", "/records");
+  assert.equal(response.evidence.response.headers["content-type"], "application/json");
+  assert.deepEqual(JSON.parse(response.evidence.response.body), { id: "<string>", "<fields>": [true] });
 });

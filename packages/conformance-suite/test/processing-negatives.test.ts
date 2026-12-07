@@ -44,7 +44,10 @@ test("captured discovery rejects an unregistered permission independently of reg
       if (expected === "fail") {
         assert.equal(verdict.detail, "Metadata advertised an unregistered processing permission.");
         const body = verdict.evidence?.[0]?.response.body ?? "";
-        assert.ok(body.includes("https://fixture.invalid/%3Credacted%3E/%3Credacted%3E"));
+        assert.deepEqual(
+          JSON.parse(body).pdpp_processing_permissions_supported,
+          Array.isArray(advertised) ? advertised.map((value) => (value === null ? null : "<string>")) : undefined
+        );
         assert.ok(!body.includes(unregistered));
         const result = await runCase(cessation, makeContext(adapter, []));
         assert.equal(result.outcome, "not-verified", result.detail ?? "");
