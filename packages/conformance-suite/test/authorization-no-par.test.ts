@@ -107,6 +107,8 @@ const ALSO_OBSERVED_BY: Readonly<Record<string, readonly string[]>> = {
   "7.2-8": ["AS-31a/authorization-family-request-commitments-and-retention-shape"],
   "7.2-9": ["AS-3a/authorization-family-complete-grant-and-protected-delivery"],
   "7.2-12": ["AS-15a/authorization-family-exact-review-and-stale-approval"],
+  // AS-5c sends a stream with neither fields nor view, the same invalid shape the 6.R1210-1 fault accepts (Core 6.R1210-1).
+  "6.R1210-1": ["AS-5a/authorization-family-one-selection-form"],
 };
 
 for (const fault of AUTHORIZATION_FAULTS.filter((id) => id !== PAR_RECOMMENDATION)) {
