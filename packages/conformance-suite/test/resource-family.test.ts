@@ -17,9 +17,7 @@ import { requirementRecordProblems } from "../src/requirements/record-check.ts";
 import { requirementRecord } from "../src/requirements/records/index.ts";
 import { RESOURCE_CASES } from "../src/tests/resource-family.ts";
 import { resolveFetchUrl } from "../src/tests/resource-family-kit.ts";
-import { runCollapsedCase } from "./fixtures/resource-front.ts";
-
-const UNOBSERVED = /^Observation of /u;
+import { collapsedFamilyCase } from "./family-collapse.ts";
 
 /** The same store under other names: nothing a case may look up by its default spelling. */
 const RENAMED: ResourceNames = {
@@ -42,27 +40,10 @@ async function run(testCase: FamilyCase<"resources">, fault?: ResourceFault, nam
   const peer = await startResourceStandIn(names);
   try {
     peer.fault(fault);
-    return await collapsed(testCase, { resources: peer });
+    return await collapsedFamilyCase(testCase, { families: { resources: peer } });
   } finally {
     await peer.close();
   }
-}
-
-/**
- * A case's outcome as one, run once: a case that states its records apart fails if any record fails and
- * passes only if every record it judges passes. A record the case declares unobserved is not part of it.
- */
-async function collapsed(testCase: FamilyCase<"resources">, families: { readonly resources: ResourcesFamily }) {
-  const results = await runFamilyAssertions(testCase, { families });
-  const judged = results.filter(
-    (result) => !(result.outcome === "not-verified" && UNOBSERVED.test(result.missingInput))
-  );
-  const chosen =
-    judged.find(({ outcome }) => outcome === "fail") ?? judged.find(({ outcome }) => outcome !== "pass") ?? judged[0];
-  if (chosen === undefined) {
-    throw new Error(`${testCase.caseId} produced no outcome for any record`);
-  }
-  return { ...chosen, caseId: testCase.caseId };
 }
 
 test("resource case records match Core and cite the inventory", () => {
@@ -378,7 +359,7 @@ test("an unstructured session expansion 400 cannot establish refusal", async () 
         : undefined,
   });
   try {
-    const outcome = await runCollapsedCase(byId("RS-21b"), { resources: front.family });
+    const outcome = await collapsedFamilyCase(byId("RS-21b"), { families: { resources: front.family } });
     assert.equal(outcome.outcome, "not-verified", JSON.stringify(outcome));
   } finally {
     await front.close();
@@ -428,7 +409,7 @@ async function withTokens(
 
 test("an opaque continuation token that holds the digits 2026 by chance is not a disclosure", async () => {
   await withTokens("4c2026f1-9ab3-4e0d-8b7a-0d5e6f7a8b9c", async (family) => {
-    const result = await runCollapsedCase(byId("RS-21b"), { resources: family });
+    const result = await collapsedFamilyCase(byId("RS-21b"), { families: { resources: family } });
     assert.equal(result.outcome, "pass", JSON.stringify(result));
   });
 });
@@ -441,7 +422,7 @@ test("a continuation token that carries a stored timestamp still fails RS-21b, r
   ]) {
     // biome-ignore lint/performance/noAwaitInLoops: one front at a time
     await withTokens(token, async (family) => {
-      const result = await runCollapsedCase(byId("RS-21b"), { resources: family });
+      const result = await collapsedFamilyCase(byId("RS-21b"), { families: { resources: family } });
       assert.equal(result.outcome, "fail", `${token}: ${JSON.stringify(result)}`);
     });
   }
@@ -464,7 +445,7 @@ test("a relative blob fetch_url is resolved against the response that carried it
       reply: (body) => body.replace(/"fetch_url":"https?:\/\/[^/"]+(?<path>[^"]*)"/gu, '"fetch_url":"$<path>"'),
     });
     try {
-      const result = await runFamilyCase(byId(id), { families: { resources: front.family } });
+      const result = await collapsedFamilyCase(byId(id), { families: { resources: front.family } });
       assert.equal(result.outcome, "pass", `${id}: ${JSON.stringify(result)}`);
     } finally {
       await front.close();
@@ -830,3 +811,53 @@ for (const dimension of ["fields"]) {
     }
   });
 }
+
+// ---- The blob cases judge each record on the observation that decides it, not on one verdict for all of them.
+
+async function perRecordResults(caseId: string, fault?: ResourceFault) {
+  const testCase = RESOURCE_CASES.find((candidate) => candidate.caseId === caseId);
+  assert.ok(testCase, caseId);
+  const peer = await startResourceStandIn();
+  try {
+    peer.fault(fault);
+    const results = await runFamilyAssertions(testCase, { families: { resources: peer } });
+    return new Map(results.map((result) => [result.caseId, result]));
+  } finally {
+    await peer.close();
+  }
+}
+
+const BLOB_INSTANCE = "RS-23e/blob-fetch-requires-instance-id";
+const BLOB_READABLE = "RS-18a/blob-served-only-through-a-readable-reference";
+
+test("both blob cases pass every record they decide on the clean stand-in", async () => {
+  for (const caseId of [BLOB_INSTANCE, BLOB_READABLE]) {
+    for (const [id, result] of await perRecordResults(caseId)) {
+      assert.equal(result.outcome, "pass", `${id}: ${JSON.stringify(result)}`);
+    }
+  }
+});
+
+test("the instance-selector fault fails the records its bare blob refusal decides, and only those", async () => {
+  const results = await perRecordResults(BLOB_INSTANCE, "RS-23e");
+  const failing = [...results].filter(([, result]) => result.outcome === "fail").map(([id]) => id);
+  assert.deepEqual(
+    failing.sort((a, b) => a.localeCompare(b)),
+    [`${BLOB_INSTANCE}@8.15-1`, `${BLOB_INSTANCE}@8.15-2`, `${BLOB_INSTANCE}@RS-23e`]
+  );
+});
+
+test("the readable-reference fault fails each blob record that a served refusal violates", async () => {
+  const results = await perRecordResults(BLOB_READABLE, "RS-18a");
+  const failing = [...results].filter(([, result]) => result.outcome === "fail").map(([id]) => id);
+  assert.deepEqual(
+    failing.sort((a, b) => a.localeCompare(b)),
+    [`${BLOB_READABLE}@8.15-4`, `${BLOB_READABLE}@8.L2364a`, `${BLOB_READABLE}@RS-18a`, `${BLOB_READABLE}@RS-18b`]
+  );
+});
+
+test("a fault in one blob exchange leaves the other blob case's records passing", async () => {
+  for (const [id, result] of await perRecordResults(BLOB_INSTANCE, "RS-18a")) {
+    assert.equal(result.outcome, "pass", `${id}: ${JSON.stringify(result)}`);
+  }
+});

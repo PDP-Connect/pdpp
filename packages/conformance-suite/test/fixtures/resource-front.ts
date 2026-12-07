@@ -7,8 +7,6 @@ import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import type { ResourcesFamily } from "../../src/harness/families/resources.ts";
-import type { FamilyCase } from "../../src/harness/runner.ts";
-import { runFamilyAssertions } from "../../src/harness/runner.ts";
 import type { startResourceStandIn } from "../../src/harness/standins/resources.ts";
 import { startResourceStandIn as startResources } from "../../src/harness/standins/resources.ts";
 import { RESOURCE_CASES } from "../../src/tests/resource-family.ts";
@@ -85,22 +83,3 @@ export const rowsOf = (body: Record<string, unknown>): Record<string, unknown>[]
 export const sinceOf = (exchange: Exchange) => exchange.url.searchParams.get("changes_since");
 export const beginsSync = (exchange: Exchange) => sinceOf(exchange) === "beginning";
 export const bearer = (exchange: Exchange) => exchange.headers.authorization?.replace("Bearer ", "");
-
-/**
- * A case's one result. A per-record case is run for every record it cites, and its result is the
- * worst of them: a failure wins, then a record not verified, else a pass. Same rule as the suite's report.
- */
-export async function runCollapsedCase(
-  testCase: FamilyCase<"resources">,
-  families: { readonly resources: ResourcesFamily }
-) {
-  const results = await runFamilyAssertions(testCase, { families });
-  const chosen =
-    results.find(({ outcome }) => outcome === "fail") ??
-    results.find(({ outcome }) => outcome !== "pass") ??
-    results[0];
-  if (chosen === undefined) {
-    throw new Error(`${testCase.caseId} produced no outcome for any record`);
-  }
-  return { ...chosen, caseId: testCase.caseId };
-}

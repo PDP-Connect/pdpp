@@ -314,3 +314,52 @@ export function defineCase(
 ): FamilyCase<"resources"> {
   return { caseId: `${ids[0]}/${slug}`, family: "resources", requirements: requirementRecords(ids), run };
 }
+
+/**
+ * One outcome for the observations that together decide one record. A failure in any of them fails the record;
+ * a needed input missing from any of them, with no failure, leaves the record Not verified.
+ */
+export function joinOutcomes(parts: readonly AssertionOutcome[]): AssertionOutcome {
+  const failed = parts.filter(
+    (part): part is Extract<AssertionOutcome, { outcome: "fail" }> => part.outcome === "fail"
+  );
+  if (failed.length > 0) {
+    return {
+      outcome: "fail",
+      detail: failed.map(({ detail }) => detail).join(" "),
+      evidence: nonEmptyEvidence(failed.flatMap(({ evidence }) => evidence)),
+    };
+  }
+  const gaps = parts.flatMap((part) => (part.outcome === "not-verified" ? [part.missingInput] : []));
+  if (gaps.length > 0) {
+    return { outcome: "not-verified", missingInput: gaps.join("; ") };
+  }
+  return {
+    outcome: "pass",
+    evidence: nonEmptyEvidence(parts.flatMap((part) => (part.outcome === "pass" ? part.evidence : []))),
+  };
+}
+
+function nonEmptyEvidence(list: readonly AssertionEvidence[]): [AssertionEvidence, ...AssertionEvidence[]] {
+  const [first, ...rest] = list;
+  if (first === undefined) {
+    throw new Error("A decided outcome carries evidence.");
+  }
+  return [first, ...rest];
+}
+
+/**
+ * Runs one leg of a record's observations. A needed input the leg lacks is recorded as unresolved in that
+ * observation only, so the other records it does not decide are not held back by it.
+ */
+export async function observeLeg(seen: Observation, step: () => Promise<void>): Promise<AssertionOutcome> {
+  try {
+    await step();
+  } catch (error) {
+    if (!(error instanceof MissingFamilyInput)) {
+      throw error;
+    }
+    seen.unresolved(error.message);
+  }
+  return seen.outcome();
+}

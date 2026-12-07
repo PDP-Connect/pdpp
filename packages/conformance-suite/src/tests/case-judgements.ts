@@ -107,9 +107,6 @@ export const CASE_JUDGEMENTS: Readonly<Record<string, Readonly<Record<string, st
   "RS-26a/withheld-members-are-absent": ALL,
   "RS-30c/required-fields-survive-narrowing": ALL,
   "RS-32a/existing-and-invented-names-refused-alike": ALL,
-  "RS-23e/blob-fetch-requires-instance-id": {
-    "RS-23a": "the case sees instance_id on a blob fetch_url only, not on every record and tombstone served",
-  },
   "RS-21b/session-order-expansion-and-opaque-tokens": {
     "RS-21a": "the case never replays a cursor or token against another grant or query context",
   },
@@ -120,8 +117,22 @@ export const CASE_JUDGEMENTS: Readonly<Record<string, Readonly<Record<string, st
   "AS-44i/token-family-ended-grant-bindings-kept-while-erasure-is-owed": ALL,
 };
 
+/**
+ * Cases whose run returns one outcome for each record it observes. A record a case does not observe is left out of
+ * its outcomes and stays Not verified, so no unjudged reason is needed for it.
+ */
+const PER_RECORD_CASES: ReadonlySet<string> = new Set([
+  // One blob exchange decides the instance selector (8.15-1, 8.15-2) as separate observations.
+  "RS-23e/blob-fetch-requires-instance-id",
+  // One blob exchange decides the readable-reference rule as separate refusals, not as one verdict.
+  "RS-18a/blob-served-only-through-a-readable-reference",
+]);
+
 /** The case with its judgement declared. A single-record case needs none. */
 export function judged<Kind extends keyof FamilyAdapters>(testCase: FamilyCase<Kind>): FamilyCase<Kind> {
+  if (PER_RECORD_CASES.has(testCase.caseId)) {
+    return { ...testCase, verdict: "per-record" };
+  }
   const entry = CASE_JUDGEMENTS[testCase.caseId];
   if (entry === undefined || testCase.requirements.length < 2) {
     return testCase;

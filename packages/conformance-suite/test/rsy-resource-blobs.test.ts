@@ -11,7 +11,7 @@
 
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { runFamilyCase } from "../src/harness/runner.ts";
+import { collapsedFamilyCase } from "./family-collapse.ts";
 import { startResourceStandIn } from "../src/harness/standins/resources.ts";
 import { RESOURCE_CASES } from "../src/tests/resource-family.ts";
 import type { Answer, Edit, Exchange } from "./fixtures/edit-proxy.ts";
@@ -41,7 +41,7 @@ async function judge(
       queryBase: `${proxy.origin}/v1`,
       resource: proxy.origin,
     } as typeof peer;
-    return await runFamilyCase(byId(id), { families: { resources: family } });
+    return await collapsedFamilyCase(byId(id), { families: { resources: family } });
   } finally {
     await proxy.close();
     await peer.close();

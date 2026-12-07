@@ -16,8 +16,10 @@ import {
   grantOf,
   input,
   instanceQuery,
+  joinOutcomes,
   Observation,
   object,
+  observeLeg,
 } from "./resource-family-kit.ts";
 
 /**
@@ -83,16 +85,21 @@ function observeBlobRefusal(
   );
 }
 
-const blobReadable = defineCase("blob-served-only-through-a-readable-reference", ["RS-18a"], (family) => {
-  const { instances, records, streams: names } = family.fixture.cast;
-  const seen = new Observation("Blob fetches under different grants", true);
-  const write = input(family.controls?.write, "A control that changes the store's records");
-  let witnessMissing = false;
-  return observing(seen, async () => {
+const blobReadable = defineCase(
+  "blob-served-only-through-a-readable-reference",
+  ["RS-18a", "8.15-4", "RS-18b", "8.L2364a"],
+  async (family) => {
+    const { instances, records, streams: names } = family.fixture.cast;
+    const write = input(family.controls?.write, "A control that changes the store's records");
+    const served = new Observation("Blob fetches under different grants", true);
+    const anonymous = new Observation("Blob fetch with no token", true);
+    const projected = new Observation("Blob fetch under a projection without the reference", true);
+    const narrow = new Observation("Blob fetch under a grant that cannot read the referencing record", true);
+    const removed = new Observation("Blob fetch after the referencing record was removed", true);
     const full = await grantOf(family, [
       { name: names.primary, fields: ["id", "blob_ref"], instanceIds: [instances.first] },
     ]);
-    const read = await seen.get(family, `/streams/${names.primary}/records/${records.blobbed}`, {
+    const read = await served.get(family, `/streams/${names.primary}/records/${records.blobbed}`, {
       token: full.token,
       query: instanceQuery(family, instances.first),
     });
@@ -106,77 +113,104 @@ const blobReadable = defineCase("blob-served-only-through-a-readable-reference",
         typeof delivered.data !== "object" ||
         delivered.data === null
       ) {
-        seen.unresolved("A decoded referencing record before judging whether the token may fetch its blob");
-        return;
+        served.unresolved("A decoded referencing record before judging whether the token may fetch its blob");
+      } else {
+        served.expect(false, "", "The delivered fixture record's blob_ref carried no fetch_url.");
       }
-      seen.expect(false, "", "The delivered fixture record's blob_ref carried no fetch_url.");
-      return;
+      const blocked: AssertionOutcome = {
+        outcome: "not-verified",
+        missingInput: "A decoded referencing record with a fetch_url, to test the refusals against",
+      };
+      return { byRecord: { "RS-18a": served.outcome(), "8.15-4": blocked, "RS-18b": blocked, "8.L2364a": blocked } };
     }
-    const served = await seen.raw(family, url, { token: full.token });
+    const fetched = await served.raw(family, url, { token: full.token });
     const blobId = object(object(object(read.json).data).blob_ref).blob_id;
     const known = family.fixture.blobs.find(({ id }) => id === blobId)?.bytes;
-    seen.expectResponse(
-      served,
-      served.status === 200 && (known === undefined || Buffer.from(served.body).equals(Buffer.from(known))),
+    served.expectResponse(
+      fetched,
+      fetched.status === 200 && (known === undefined || Buffer.from(fetched.body).equals(Buffer.from(known))),
       "A token that reads the referencing field fetched the blob.",
-      served.status === 200
-        ? `A token that reads the referencing field was served ${served.body.length} bytes that differ from the ${known?.length ?? 0} bytes the store holds.`
-        : `A token that reads the referencing field got ${served.status}.`,
+      fetched.status === 200
+        ? `A token that reads the referencing field was served ${fetched.body.length} bytes that differ from the ${known?.length ?? 0} bytes the store holds.`
+        : `A token that reads the referencing field got ${fetched.status}.`,
       "A protocol decision for the served resource-server reply"
     );
-    witnessMissing = served.status === 200 && known === undefined;
-    const anonymous = await seen.raw(family, url);
-    observeBlobRefusal(
-      seen,
-      anonymous,
-      served,
-      true,
-      "A fetch with no token was refused.",
-      `A fetch with no token got ${anonymous.status} instead of a refusal.`
-    );
-    const hidden = await grantOf(family, [
-      { name: names.primary, fields: ["id", "title"], instanceIds: [instances.first] },
-    ]);
-    const projected = await seen.raw(family, url, { token: hidden.token });
-    observeBlobRefusal(
-      seen,
-      projected,
-      served,
-      false,
-      "A token whose projection leaves out the reference was refused as blob_not_found.",
-      `A token whose projection leaves out the reference got ${projected.status}.`
-    );
-    const narrow = await grantOf(family, [
-      { name: names.primary, fields: ["id", "blob_ref"], instanceIds: [instances.first], resources: [records.shared] },
-    ]);
-    const unreadable = await seen.raw(family, url, { token: narrow.token });
-    observeBlobRefusal(
-      seen,
-      unreadable,
-      served,
-      false,
-      "A token that cannot read the referencing record was refused as blob_not_found.",
-      `A token that cannot read the referencing record got ${unreadable.status}.`
-    );
-    await write({ kind: "remove", stream: names.primary, instanceId: instances.first, id: records.blobbed });
-    const gone = await seen.raw(family, url, { token: full.token });
-    observeBlobRefusal(
-      seen,
-      gone,
-      served,
-      false,
-      "After the referencing record was removed the blob was refused as blob_not_found.",
-      `After the referencing record was removed the blob got ${gone.status}.`
-    );
-  }).then((outcome) =>
-    witnessMissing && outcome.outcome === "pass"
-      ? {
-          outcome: "not-verified" as const,
-          missingInput: "The known bytes of the fixture blob, to compare the blob fetch with",
-        }
-      : outcome
-  );
-});
+    const witnessMissing = fetched.status === 200 && known === undefined;
+    const anonymousOutcome = await observeLeg(anonymous, async () => {
+      const reply = await anonymous.raw(family, url);
+      observeBlobRefusal(
+        anonymous,
+        reply,
+        fetched,
+        true,
+        "A fetch with no token was refused.",
+        `A fetch with no token got ${reply.status} instead of a refusal.`
+      );
+    });
+    const projectedOutcome = await observeLeg(projected, async () => {
+      const hidden = await grantOf(family, [
+        { name: names.primary, fields: ["id", "title"], instanceIds: [instances.first] },
+      ]);
+      const reply = await projected.raw(family, url, { token: hidden.token });
+      observeBlobRefusal(
+        projected,
+        reply,
+        fetched,
+        false,
+        "A token whose projection leaves out the reference was refused as blob_not_found.",
+        `A token whose projection leaves out the reference got ${reply.status}.`
+      );
+    });
+    const narrowOutcome = await observeLeg(narrow, async () => {
+      const limited = await grantOf(family, [
+        {
+          name: names.primary,
+          fields: ["id", "blob_ref"],
+          instanceIds: [instances.first],
+          resources: [records.shared],
+        },
+      ]);
+      const reply = await narrow.raw(family, url, { token: limited.token });
+      observeBlobRefusal(
+        narrow,
+        reply,
+        fetched,
+        false,
+        "A token that cannot read the referencing record was refused as blob_not_found.",
+        `A token that cannot read the referencing record got ${reply.status}.`
+      );
+    });
+    const removedOutcome = await observeLeg(removed, async () => {
+      await write({ kind: "remove", stream: names.primary, instanceId: instances.first, id: records.blobbed });
+      const reply = await removed.raw(family, url, { token: full.token });
+      observeBlobRefusal(
+        removed,
+        reply,
+        fetched,
+        false,
+        "After the referencing record was removed the blob was refused as blob_not_found.",
+        `After the referencing record was removed the blob got ${reply.status}.`
+      );
+    });
+    const whole = joinOutcomes([served.outcome(), anonymousOutcome, projectedOutcome, narrowOutcome, removedOutcome]);
+    return {
+      byRecord: {
+        "RS-18a":
+          witnessMissing && whole.outcome === "pass"
+            ? {
+                outcome: "not-verified",
+                missingInput: "The known bytes of the fixture blob, to compare the blob fetch with",
+              }
+            : whole,
+        // No token authorizes a record here, so every refusal shows that nothing is served without one.
+        "8.15-4": joinOutcomes([anonymousOutcome, projectedOutcome, narrowOutcome, removedOutcome]),
+        // Only the token-bearing refusals are "otherwise": a missing token is refused as unauthenticated first.
+        "RS-18b": joinOutcomes([projectedOutcome, narrowOutcome, removedOutcome]),
+        "8.L2364a": joinOutcomes([anonymousOutcome, projectedOutcome, narrowOutcome]),
+      },
+    };
+  }
+);
 
 const selfExport = defineCase("owner-reads-records-without-a-grant", ["RS-13"], async (family) => {
   const { instances, records, streams: names } = family.fixture.cast;
