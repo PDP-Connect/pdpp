@@ -54,12 +54,15 @@ function hasCompleteCoverage(report: AssessmentReport, required: readonly Record
   return remaining.size === 0;
 }
 
-function verdictText(implied: 0 | 1 | 2, unverified: number, suiteSide: number): string {
+function verdictText(implied: 0 | 1 | 2, unverified: number, suiteSide: number, notTested: number): string {
   if (implied === 0) {
     return "every required assertion passed or is not applicable with evidence";
   }
   if (implied === 1) {
     return "at least one required assertion failed";
+  }
+  if (unverified === 0 && notTested > 0) {
+    return `assessment incomplete (${notTested} required records are not tested directly; each states its reason)`;
   }
   if (unverified === 0) {
     return "assessment incomplete (required records, assertion evidence or subject identity are missing or inconsistent)";
@@ -118,6 +121,16 @@ function assertionView(assertion: AssessedAssertion) {
 
 const isRequiredLevel = (level: string) => !(level === "should" || level === "should-not" || level === "may");
 
+/** A Core record that states no duty: its reason stands in for a verdict. */
+function notTestedView({ record, reason }: RecordAssessment) {
+  return {
+    requirementId: assessmentText(record.id),
+    coreLine: record.coreLine,
+    coreText: assessmentText(record.text),
+    reason: assessmentText(reason ?? ""),
+  };
+}
+
 /** A planned duty no case judged: it has no assertion to list, so the record names what is missing. */
 function gapView({ record, basis, cause, missingInputs, blockedBy }: RecordAssessment) {
   return {
@@ -144,6 +157,7 @@ export function assessmentView(report: AssessmentReport) {
         fail: count("fail"),
         notApplicable: count("not-applicable"),
         notVerified: count("not-verified"),
+        notTested: count("not-tested"),
         // Only a statement that passed the screen closes a slot. An unscreened report counts none.
         attested: new Set(
           (report.slots ?? [])
@@ -153,6 +167,7 @@ export function assessmentView(report: AssessmentReport) {
       },
       assertions: report.required.filter(({ requirement }) => requirement.role === role).map(assertionView),
       gaps: records.filter(({ basis, outcome }) => basis !== "cases" && outcome === "not-verified").map(gapView),
+      notTested: records.filter(({ outcome }) => outcome === "not-tested").map(notTestedView),
     };
   });
   const unverified = required.filter((entry) => entry.outcome === "not-verified");
@@ -167,7 +182,8 @@ export function assessmentView(report: AssessmentReport) {
     implied = 0;
   }
   const exitCodeDisagrees = implied !== report.exitCode;
-  const headline = verdictText(implied, unverified.length, suiteSide);
+  const notTested = required.filter((entry) => entry.outcome === "not-tested").length;
+  const headline = verdictText(implied, unverified.length, suiteSide, notTested);
   const verdict = exitCodeDisagrees
     ? `${headline}; the report's exit code ${report.exitCode} disagrees with its records (expected ${implied})`
     : headline;
