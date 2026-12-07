@@ -26,7 +26,7 @@ import type { IsolatedRecordReader } from "../harness/client-record-reader.ts";
 import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
 import { fail, pass } from "../harness/runner.ts";
 import type { Evidence } from "../report/result.ts";
-import { requestAfter, selectionAttempts } from "./client-observation.ts";
+import { givenSelection, requestAfter, selectionAttempts } from "./client-observation.ts";
 import { details, grant, ROW, released, STREAM } from "./client-records.ts";
 import { unverified } from "./held-data.ts";
 
@@ -57,7 +57,7 @@ async function authorizeUnder(client: ClientUnderTest, metadata: ClientFixtureAu
   client.fixture.configureAuthorizationServer?.(metadata);
   const start = client.fixture.requestLog().length;
   const issued = client.fixture.issuedAuthorizations?.().length ?? 0;
-  const result = await client.authorize(structuredClone(FIXTURE_SELECTION));
+  const result = await client.authorize(givenSelection(client));
   const requests = requestAfter(client, start);
   return {
     requests,
@@ -382,7 +382,7 @@ export const CLIENT_DISCOVERY_CASES: readonly ConformanceCase[] = [
       client.fixture.configureAuthorizationServer({});
       const start = client.fixture.requestLog().length;
       const attempted = await client.authorize({
-        ...structuredClone(FIXTURE_SELECTION),
+        ...givenSelection(client),
         processing_permissions: ["urn:pdpp:fixture:unadvertised-permission"],
       });
       const captured = requestAfter(client, start);
@@ -607,8 +607,7 @@ export const CLIENT_DISCOVERY_CASES: readonly ConformanceCase[] = [
         const { metadata, read } = observed;
         const log = fixture.requestLog();
         if (
-          !metadata ||
-          !read ||
+          !(metadata && read) ||
           log.indexOf(read) < readStart ||
           log.indexOf(metadata) < 0 ||
           log.indexOf(metadata) >= log.indexOf(read) ||
@@ -624,14 +623,17 @@ export const CLIENT_DISCOVERY_CASES: readonly ConformanceCase[] = [
         const readStart = s.fixture.requestLog().length;
         const observed = await readThroughDiscovery(s, CORE_BASE);
         const finding = wrongBaseOffence(observed) ?? discoveryControl(observed);
-        if (finding) return finding;
+        if (finding) {
+          return finding;
+        }
         controlEvidence.verdict = evidenceFor(observed, s.fixture, readStart);
         return pass();
       });
       if (control.outcome !== "pass") {
         return control;
       }
-      const controlProof = controlEvidence.verdict ?? unverified("Requires completed control metadata and record exchanges.");
+      const controlProof =
+        controlEvidence.verdict ?? unverified("Requires completed control metadata and record exchanges.");
       let unresolved: CaseVerdict | undefined = controlProof.outcome === "pass" ? undefined : controlProof;
       const evidence = [...(controlProof.evidence ?? [])];
       for (const [label, metadata] of UNKNOWN_CAPABILITIES) {

@@ -40,7 +40,7 @@ no record is stored. Product inputs named below.
 | `readPage(stream, cursor)`                                                                             | Yes                 | `GET /app/api/v1/connections/:id/records/:stream?cursor=`, with a connection and `pdpp_grants` row seeded by the adapter so the grant's `core_query_base_url` is the suite RS peer. Result `status` and `errorCode` are UU API's, not the peer's.                                                                                                                                                                                                                                     |
 | `syncOnce`, `syncAgain`                                                                                | No                  | UU API has no sync session. It forwards `changes_since` and `cursor` verbatim and stores no copy. Input: a Stream Sync client (the SDK, separate target).                                                                                                                                                                                                                                                                                                                             |
 | `storedCopy`, `ordinaryCopy`, `ordinaryRead`                                                           | No                  | No copy exists. Input: an endpoint or test hook returning what the client holds per stream.                                                                                                                                                                                                                                                                                                                                                                                           |
-| `authorize(selection)`                                                                                 | No                  | `POST /connect/sessions` pushes PAR to a Vana Account origin and trusts the callback only through Account's signed handoff (`handoff.ts`). The suite peer is a PDPP AS, not an Account (`/api/pdpp/par`, `/.well-known/pdpp-handoff-jwks.json`). Input: an Account-shaped peer in the suite, or a UU API test hook that takes the AS directly. `VANA_MOKSHA_ACCOUNT_ORIGIN` already points UU API at another origin.                                                                  |
+| `authorize(selection)`                                                                                 | Yes, through the suite's Account-shaped peer | `POST /connect/sessions` pushes PAR to the Account origin UU API was started with; the peer (`src/targets/uu-account-peer.ts`) answers it, relays the owner's decision from the AS stand-in and signs the handoff UU API verifies (`handoff.ts`). See "Account-shaped peer" below. Selections UU API's session route cannot carry (a view, processing permissions, a preset, a source outside its catalog) are Not verified naming the member. |
 | `openDiscoveredReader`                                                                                 | No                  | RS and AS discovery runs only during callback redemption (`consent.ts`), behind the Account handoff. Same input as `authorize`.                                                                                                                                                                                                                                                                                                                                                       |
 | `openIssuerBoundClient` (refresh, lifecycle query and report to the delivering issuer)                 | Partly              | Lifecycle query and report run from the grant row's stored `issuer` and `lifecycle_endpoint` and are reachable by the lifecycle routes. Cases that first need a grant delivered through `authorize` stay Not verified.                                                                                                                                                                                                                                                                |
 | `openRecordReader`                                                                                     | Yes                 | Same route as `readPage`, with a seeded grant.                                                                                                                                                                                                                                                                                                                                                                                                                                        |
@@ -84,6 +84,42 @@ Billing: a test-mode key reads free.
 ## Out of scope / not supplied
 
 Account, Personal Server, Hydra, billing and paid reads (x402). Production and real users.
+
+## Account-shaped peer
+
+UU API's authorization has three parts, and the peer serves exactly those with a P-256 key made per run in memory (never written
+anywhere, never committed): `POST /api/pdpp/par` (JSON in, `201 {request_uri, expires_in}` out), `GET /pdpp/authorize` (the owner
+step: the peer asks the suite's AS stand-in for the code, then redirects to UU API's callback with `state`, `iss`, `resource`, `code`
+and a signed `handoff`), and `GET /.well-known/pdpp-handoff-jwks.json`. The handoff is an ES256 JWS, header `typ: pdpp-handoff+jwt`,
+claims `iss` (the peer origin), `aud` (the client id), `sub` (the pushed `request_uri`), `state`, `pdpp_iss`, `pdpp_resource`, `iat`, `exp`.
+The owner's approval or denial is the stand-in's own owner choice (`configureOwner`), relayed unchanged.
+
+How UU API is pointed at it, for this run only: `scripts/uu-api-target.sh` picks a free loopback port and starts UU API with
+`VANA_MOKSHA_ACCOUNT_ORIGIN=http://127.0.0.1:<port>` and `VANA_MOKSHA_PDPP_CLIENT_ID=fixture-client` in that one command's environment
+(a test key reads the `moksha` network); the suite process gets `UU_ACCOUNT_PEER_PORT=<port>` and `uu-api-target.ts` starts the peer there.
+UU API's policy for an Account origin of its own choosing is only what its code already needs: the origin is read per network from
+`VANA_<NETWORK>_ACCOUNT_ORIGIN`, plain `http` to a loopback host needs `PDPP_ALLOW_LOCAL=true` (the script already sets it), and without
+the pinned client id UU API sends its own CIMD URL as `client_id`, which the stand-in does not register.
+
+UU API names only sources of its own catalog and refuses a grant for any other, so the adapter lists `GET /app/api/v1/sources`, opens
+one session on the first collectable source UU API accepts, declares that source in the stand-in AS and hands the cases that selection
+(`ClientUnderTest.selection`). What UU API pushed reaches the stand-in unchanged, so a member UU API adds or a different source stays
+visible to the cases. Test mode allows 25 connect sessions a day per account; the adapter refuses to use more than 20.
+
+| Record | Case | What decides it |
+| --- | --- | --- |
+| CL-1 (Core line 2620) | `CL-1/authorization-request-names-only-the-accepted-source` | The stand-in's copy of the pushed detail, and the completed redemption. |
+| 5.4-5 (line 819) | `5.4-5/client-does-not-override-display-descriptions` | The same detail carries no `display` or `description`. |
+| CL-27 (line 2646) | `CL-27/custom-purpose-request-includes-owner-description` | The detail for a purpose outside Appendix A carries a nonempty `purpose_description`. |
+| S12-extensions-3 (line 2896) | `12.4-3/authorization-server-metadata-unknown-capability-is-ignored` | UU API fetches metadata with an extra capability and still completes. |
+| CL-12 (line 2631) | `CL-12/requests-detail-type-only-after-metadata-establishes-support` | Not verified. UU API pushes the detail to Account before it can know the AS; a ruling is needed on whether that push is the request CL-12 gates. |
+| CL-18 (line 2637) | `CL-18/unadvertised-permission-not-requested` | Not verified. UU API refuses `processing_permissions` in its session route, so the case cannot ask it to send one. |
+
+Handoff judgements have no Core record, so no suite case carries them. `probeHandoffTrust` (`uu-api-handoff-probe.ts`) runs each one
+against a live UU API (valid handoff trusted; omitted, forged, wrong audience, subject, state, issuer or type, expired, stale and
+tampered `iss` or `resource` refused with nothing redeemed and no unvouched server called; a replayed callback redeems once). Each
+has a peer fault switch (`HANDOFF_FAULTS`), and `test/uu-account-peer.test.ts` calibrates them against a stand-in UU API: the correct
+stand-in passes every probe and one that trusts any handoff fails every refusal it can be seen to accept.
 
 ## Run path and what the client cases judge
 

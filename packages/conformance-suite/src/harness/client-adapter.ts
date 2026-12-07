@@ -334,6 +334,12 @@ export interface ClientUnderTest {
   /** Fresh client identity/cache and application output for isolated grant and record reads. */
   readonly openRecordReader?: OpenRecordReader;
   readPage: (stream: string, cursor?: string) => Promise<ClientActionResult>;
+  /**
+   * The data-access selection this client is given to authorize, when it cannot name the suite's synthetic
+   * source because it can request only sources of its own catalog. The fixture's AS must declare that source.
+   * Absent means `FIXTURE_SELECTION`.
+   */
+  readonly selection?: ClientSelection;
   /** Read back the client's actual synchronized copy for this fixture grant and query. */
   storedCopy?: (stream: string) => Promise<readonly SyncRecord[]>;
   /**

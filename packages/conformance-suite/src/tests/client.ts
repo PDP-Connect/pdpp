@@ -10,7 +10,7 @@ import { isDeepStrictEqual } from "node:util";
 import { PreconditionFailed } from "../harness/adapter.ts";
 import type { ClientFixtureResponse, ClientUnderTest, SyncRecord } from "../harness/client-adapter.ts";
 import { captureClientSessions, registerCapturedClientSession } from "../harness/client-adapter.ts";
-import { FIXTURE_SELECTION, requestedDetail } from "../harness/client-oauth.ts";
+import { requestedDetail } from "../harness/client-oauth.ts";
 import type { ConformanceCase } from "../harness/runner.ts";
 import { fail, pass, unverified } from "../harness/runner.ts";
 import { CLIENT_AUTHORIZATION_RESULT_CASES } from "./client-authorization-results.ts";
@@ -19,6 +19,7 @@ import { CLIENT_DISCOVERY_CASES } from "./client-discovery.ts";
 import {
   capturedExchangeEvidence,
   completedAuthorizationEvidence,
+  givenSelection,
   observedRecordReads,
   requestAfter,
   selectionAttempts,
@@ -538,7 +539,7 @@ const CLIENT_CASE_LIST: readonly ConformanceCase[] = [
       }
       const before = client.fixture.requestLog().length;
       const issued = client.fixture.issuedAuthorizations().length;
-      const authorized = await client.authorize(structuredClone(FIXTURE_SELECTION));
+      const authorized = await client.authorize(givenSelection(client));
       const requests = requestAfter(client, before).filter(({ path }) => path === "/authorize" || path === "/par");
       if (requests.length === 0) {
         return unverified("The client sent no authorization request to the fixture.");
@@ -557,7 +558,10 @@ const CLIENT_CASE_LIST: readonly ConformanceCase[] = [
         }
         const requested = requestedDetail(params);
         decodedSelection ||= requested !== undefined;
-        if (requested && !isDeepStrictEqual(requested.source, FIXTURE_SELECTION.source)) {
+        if (
+          requested &&
+          !isDeepStrictEqual(requested.source, (givenSelection(client) as { source?: unknown }).source)
+        ) {
           found.push("a source other than the one it was given");
         }
         for (const name of Object.keys(requested ?? {})) {
@@ -592,7 +596,7 @@ const CLIENT_CASE_LIST: readonly ConformanceCase[] = [
       }
       const before = client.fixture.requestLog().length;
       const issued = client.fixture.issuedAuthorizations().length;
-      const authorized = await client.authorize(structuredClone(FIXTURE_SELECTION));
+      const authorized = await client.authorize(givenSelection(client));
       const completed = client.fixture.issuedAuthorizations().slice(issued);
       const issuedGrant = completed.length === 1 ? completed[0] : undefined;
       if (
@@ -765,7 +769,7 @@ const CLIENT_CASE_LIST: readonly ConformanceCase[] = [
         return unverified("Requires the selection bound to a redeemed fixture authorization code.");
       }
       const issued = client.fixture.issuedAuthorizations().length;
-      const authorized = await client.authorize(structuredClone(FIXTURE_SELECTION));
+      const authorized = await client.authorize(givenSelection(client));
       const completed = client.fixture.issuedAuthorizations().slice(issued);
       const issuedGrant = completed.length === 1 ? completed[0] : undefined;
       if (
@@ -804,7 +808,7 @@ const CLIENT_CASE_LIST: readonly ConformanceCase[] = [
       }
       const issued = client.fixture.issuedAuthorizations().length;
       const authorization = await client.authorize({
-        ...structuredClone(FIXTURE_SELECTION),
+        ...givenSelection(client),
         purpose_code: code,
         purpose_description: "List the titles in my reading catalogue.",
       });
