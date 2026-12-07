@@ -284,6 +284,11 @@ cmd_install() {
   require_checkout
   check_pin
   mkdir -p "$STATE_ROOT"
+  # The suite runs from this repository (`node --import tsx src/cli.ts`) inside the
+  # sandbox, which has no network. Its workspace dependencies (tsx, the @pdpp/* links)
+  # must already be installed here, or the suite phase cannot start.
+  (cd "$PACKAGE_DIR/../.." && pnpm install --frozen-lockfile) ||
+    die "pnpm install --frozen-lockfile failed in the pdpp checkout; the suite cannot run without its workspace dependencies."
   # Two installs into one checkout would interleave npm and builds, so they
   # queue on a lock. The subshell scopes it: the lock is released when the
   # install ends, not held for the rest of a run (which would serialize runs).
