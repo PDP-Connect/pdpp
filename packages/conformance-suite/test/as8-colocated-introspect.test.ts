@@ -36,6 +36,10 @@ const MISSING_INTROSPECTION_FIELDS = /grant_id, subject_id|subject_id, grant_id/
 
 const AS8_CASE = AUTHORIZATION_SERVER_CASES.find((c) => c.caseId === "AS-8/revoked-token-introspects-inactive");
 assert.ok(AS8_CASE, "AS-8/revoked-token-introspects-inactive must exist");
+const AS8_DISCLOSURE_CASE = AUTHORIZATION_SERVER_CASES.find(
+  (c) => c.caseId === "AS-8/inactive-introspection-withholds-token-details"
+);
+assert.ok(AS8_DISCLOSURE_CASE, "AS-8/inactive-introspection-withholds-token-details must exist");
 
 const OWNER_TOKEN = "owner-stub-token";
 
@@ -276,7 +280,10 @@ describe("AS-8 co-located introspection fallback (coLocatedIntrospect)", () => {
     const adapter = new StubbedAdapter("discloses-extra-fields-when-inactive");
     const { streams } = await adapter.setup();
     try {
-      const result = await runCase(AS8_CASE, makeContext(adapter, streams));
+      // The Core MUST (active false) still passes; the disclosure is reported by its own advisory case.
+      const must = await runCase(AS8_CASE, makeContext(adapter, streams));
+      assert.equal(must.outcome, "pass");
+      const result = await runCase(AS8_DISCLOSURE_CASE, makeContext(adapter, streams));
       assert.equal(result.outcome, "advisory");
       assert.match(result.outcome === "advisory" ? (result.detail ?? "") : "", MISSING_INTROSPECTION_FIELDS);
     } finally {

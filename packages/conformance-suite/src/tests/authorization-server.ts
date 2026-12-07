@@ -21,11 +21,12 @@
 
 import { isDeepStrictEqual } from "node:util";
 import type { TargetAdapter } from "../harness/adapter.ts";
+import { FIXTURE_AS_PATHS } from "../harness/evidence-routes.ts";
 import { grantSchemaViolations } from "../harness/grant-schema.ts";
 import type { PdppResponse } from "../harness/http.ts";
 import { isNonDecision, request } from "../harness/http.ts";
 import type { ConformanceCase } from "../harness/runner.ts";
-import { advisory, arrange, fail, pass } from "../harness/runner.ts";
+import { advisory, arrange, fail, pass, shareObservation } from "../harness/runner.ts";
 import { unverified } from "./held-data.ts";
 import { isRegisteredProcessingPermission } from "./processing-profiles.ts";
 import { reachedReview } from "./selection-validation.ts";
@@ -80,7 +81,7 @@ async function discoverIntrospectionEndpoint(asBaseUrl: string): Promise<string 
 async function fetchAsMetadata(asBaseUrl: string): Promise<PdppResponse> {
   const { origin, pathname } = new URL(asBaseUrl);
   const issuerPath = pathname.replace(TRAILING_SLASH, "");
-  const wellKnown = "/.well-known/oauth-authorization-server";
+  const wellKnown = FIXTURE_AS_PATHS.metadata;
 
   // Probed in order, not in parallel: the path-aware form is the RFC 8414
   // answer for an issuer WITH a path, and a deployment may legitimately serve
@@ -163,6 +164,7 @@ async function introspect(
     headers.authorization = `Basic ${basic}`;
   }
   return await request(endpoint, "", {
+    advertisedEvidenceRoute: endpoint,
     method: "POST",
     headers,
     body: `token=${encodeURIComponent(token)}`,
@@ -219,6 +221,60 @@ export function normalizeGrant(grant: Record<string, unknown>): Record<string, u
 }
 
 const INTROSPECTION_BASIC = /^Basic\s+realm="introspection"$/iu;
+
+// Both cases use one grant, one revocation and the same observations per suite run.
+const observeRevokedIntrospection = shareObservation(async ({ adapter, streams }) => {
+  const [stream] = streams;
+  if (!stream) {
+    return unverified("The adapter seeded no streams.");
+  }
+  const grant = await adapter.issueGrant({
+    streams: [{ name: stream.name, fields: [...stream.fields] }],
+  });
+  if (!grant) {
+    return unverified("The target could not issue a grant for a seeded stream.");
+  }
+
+  // Establish that introspection reports this token active first; otherwise a
+  // later active:false proves nothing about revocation. Like AS-9, a
+  // co-located AS with no RFC 8414 metadata may still expose the same
+  // obligation through `coLocatedIntrospect` (Core Section 8's local
+  // equivalent), so try that before giving up on missing evidence.
+  const doIntrospect = (token: string) => introspectByAnyRoute(adapter, token);
+
+  const before = await arrange("introspection (prerequisite)", () => doIntrospect(grant.accessToken));
+  if (!before) {
+    return unverified(
+      "AS-8 applies to this target regardless of topology, but it publishes no RFC 8414 introspection_endpoint the suite can authenticate to (none, or one that refused the suite's credentials with 401/403) and the adapter names no known co-located equivalent, so this suite has no mechanism to observe revocation reflection here. Missing evidence, not an inapplicable requirement."
+    );
+  }
+  if (before.status !== 200 || (before.json as IntrospectionBody | undefined)?.active !== true) {
+    return unverified("Introspection did not report the fresh token as active, so revocation cannot be isolated.");
+  }
+
+  await adapter.revokeGrant(grant.grantId);
+
+  const after = await doIntrospect(grant.accessToken);
+  if (!after) {
+    return unverified(
+      "The adapter could not observe introspection after revocation; the token state remains unverified."
+    );
+  }
+  if (after.status !== 200) {
+    return fail(`Expected 200 from introspection after revocation, got ${after.status}.`, [
+      before.evidence,
+      after.evidence,
+    ]);
+  }
+  const body = after.json as IntrospectionBody | undefined;
+  if (body?.active !== false) {
+    return fail(
+      "Introspection still reports a revoked token as active. Section 9 item 8 requires revocation to be reflected immediately in introspection responses.",
+      [before.evidence, after.evidence]
+    );
+  }
+  return { body, evidence: [before.evidence, after.evidence] };
+});
 
 export const AUTHORIZATION_SERVER_CASES: readonly ConformanceCase[] = [
   // ---------------------------------------------------------------- AS-9 ---
@@ -321,95 +377,34 @@ export const AUTHORIZATION_SERVER_CASES: readonly ConformanceCase[] = [
     },
   },
 
-  // ---------------------------------------------------------------- AS-8 ---
-  // Two normative levels, kept apart on purpose.
-  //
-  // The MUST: Core Section 9 AS item 8 requires revocation to be "reflected
-  // immediately in introspection responses (`active: false`)". That is the whole
-  // of what Core pins here, and failing it is a conformance failure.
-  //
-  // The SHOULD: RFC 7662 Section 2.2 says an authorization server "SHOULD NOT"
-  // include extra information about an inactive token. Core does not restate or
-  // strengthen that clause — no text in spec-core.md raises it to a MUST the way
-  // Section 8 does for `error="invalid_token"`. So a target that returns
-  // `active: false` while still echoing the subject or grant is CONFORMANT and is
-  // reported `advisory`, not `fail`. Calling it a failed MUST would mean telling
-  // an implementer their conforming server is non-conformant, on a clause the
-  // specification never made binding.
-  // AS-8 is `applicability: "always"`: Section 9 item 8's obligation to reflect
-  // revocation immediately applies to every AS. Item 8's own text names
-  // "introspection responses" as the mechanism, but unlike item 18 ("For a
-  // separated AS and RS...") it carries no topology qualifier, and Core Section
-  // 8 lets a co-located AS satisfy the same obligation through a local
-  // equivalent. So a missing introspection endpoint here is missing evidence
-  // (Not verified), not grounds to mark the requirement inapplicable.
+  // The Core MUST and the RFC recommendation contribute separate case outcomes.
   {
     caseId: "AS-8/revoked-token-introspects-inactive",
     requirementId: "AS-8",
-    assertion:
-      "After revocation, introspection reports active false (MUST); extra disclosure on the inactive response is reported as advisory (RFC 7662 SHOULD NOT).",
-    async run({ adapter, streams }) {
-      const [stream] = streams;
-      if (!stream) {
-        return unverified("The adapter seeded no streams.");
+    assertion: "After revocation, introspection immediately reports active false.",
+    async run(context) {
+      const exchange = await observeRevokedIntrospection(context);
+      return "body" in exchange ? pass(exchange.evidence) : exchange;
+    },
+  },
+  {
+    caseId: "AS-8/inactive-introspection-withholds-token-details",
+    requirementId: "AS-8",
+    assertion: "An inactive introspection response withholds token details (RFC 7662 Section 2.2 SHOULD NOT).",
+    async run(context) {
+      const exchange = await observeRevokedIntrospection(context);
+      if (!("body" in exchange)) {
+        return unverified("No inactive introspection response after revocation.");
       }
-      const grant = await adapter.issueGrant({
-        streams: [{ name: stream.name, fields: [...stream.fields] }],
-      });
-      if (!grant) {
-        return unverified("The target could not issue a grant for a seeded stream.");
-      }
-
-      // Establish that introspection reports this token active first; otherwise a
-      // later active:false proves nothing about revocation. Like AS-9, a
-      // co-located AS with no RFC 8414 metadata may still expose the same
-      // obligation through `coLocatedIntrospect` (Core Section 8's local
-      // equivalent), so try that before giving up on missing evidence.
-      const doIntrospect = (token: string) => introspectByAnyRoute(adapter, token);
-
-      const before = await arrange("introspection (prerequisite)", () => doIntrospect(grant.accessToken));
-      if (!before) {
-        return unverified(
-          "AS-8 applies to this target regardless of topology, but it publishes no RFC 8414 introspection_endpoint the suite can authenticate to (none, or one that refused the suite's credentials with 401/403) and the adapter names no known co-located equivalent, so this suite has no mechanism to observe revocation reflection here. Missing evidence, not an inapplicable requirement."
-        );
-      }
-      if (before.status !== 200 || (before.json as IntrospectionBody | undefined)?.active !== true) {
-        return unverified("Introspection did not report the fresh token as active, so revocation cannot be isolated.");
-      }
-
-      await adapter.revokeGrant(grant.grantId);
-
-      const after = await doIntrospect(grant.accessToken);
-      if (!after) {
-        return unverified(
-          "The adapter could not observe introspection after revocation; the token state remains unverified."
-        );
-      }
-      if (after.status !== 200) {
-        return fail(`Expected 200 from introspection after revocation, got ${after.status}.`, [
-          before.evidence,
-          after.evidence,
-        ]);
-      }
-      const body = after.json as IntrospectionBody | undefined;
-      if (body?.active !== false) {
-        return fail(
-          "Introspection still reports a revoked token as active. Section 9 item 8 requires revocation to be reflected immediately in introspection responses.",
-          [before.evidence, after.evidence]
-        );
-      }
-      // The MUST is satisfied at this point: active is false. Anything below is
-      // a recommendation, and is reported at that level.
       const disclosed = (["subject_id", "client_id", "grant_id", "authorization_details"] as const).filter(
-        (key) => body[key] !== undefined
+        (key) => exchange.body[key] !== undefined
       );
-      if (disclosed.length > 0) {
-        return advisory(
-          `Revocation is correctly reflected (active: false), which is what Core Section 9 AS item 8 requires. The inactive introspection response additionally disclosed ${disclosed.join(", ")}. RFC 7662 Section 2.2 says an authorization server SHOULD NOT include that information, and Core does not raise that clause to a MUST, so this is a recommendation rather than a conformance failure. A holder of a revoked token string can still learn whose it was and what it covered.`,
-          [before.evidence, after.evidence]
-        );
-      }
-      return pass([before.evidence, after.evidence]);
+      return disclosed.length > 0
+        ? advisory(
+            `The inactive response included ${disclosed.join(", ")}. RFC 7662 Section 2.2 recommends withholding token details.`,
+            exchange.evidence
+          )
+        : pass(exchange.evidence);
     },
   },
 
@@ -586,6 +581,7 @@ export const AUTHORIZATION_SERVER_CASES: readonly ConformanceCase[] = [
       // Deliberately no credential: RFC 7662 requires the AS to authenticate the
       // caller. An open endpoint turns any leaked token into a lookup oracle.
       const response = await request(endpoint, "", {
+        advertisedEvidenceRoute: endpoint,
         method: "POST",
         headers: { "content-type": "application/x-www-form-urlencoded" },
         body: `token=${encodeURIComponent(grant.accessToken)}`,

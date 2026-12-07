@@ -39,7 +39,7 @@ export function readStatements(value: unknown): AttestedStatement[] {
 
 /**
  * Build the screening context from files the caller supplies. The trust root is
- * `{ "signers": {party: pem}, "reviewers"?: {party: pem} }` and the revocation list is an
+ * `{ "signers": {party: pem}, "reviewers"?: {party: pem}, "principals"?: {party: stableId} }` and the revocation list is an
  * array of statement digests. This function holds no trust-root policy: no key is built in.
  */
 export function buildAttestationContext(input: {
@@ -54,6 +54,7 @@ export function buildAttestationContext(input: {
     throw new PublishInputError("The trust root must name at least one signer.");
   }
   const reviewers = root.reviewers === undefined ? undefined : keyTable(root.reviewers, "The trust root reviewers");
+  const principals = root.principals === undefined ? undefined : keyTable(root.principals, "The trust root principals");
   const revoked = input.revocations === undefined ? [] : input.revocations;
   if (
     !(Array.isArray(revoked) && revoked.every((digest) => typeof digest === "string" && SHA256_DIGEST.test(digest)))
@@ -64,7 +65,7 @@ export function buildAttestationContext(input: {
     now: input.now,
     revokedStatementSha256: new Set(revoked),
     subject: input.subject,
-    verifier: ed25519Verifier(signers, reviewers),
+    verifier: ed25519Verifier(signers, reviewers, principals),
   };
 }
 

@@ -238,6 +238,51 @@ test("empty approval review identities or stream sets are not valid control evid
   }
 });
 
+test("approval refusal captures the pinned reference stale-review envelope but not generic refusals", async () => {
+  for (const [status, message, revision] of [
+    [400, "Pending consent review is stale", true],
+    [400, "Pending consent must be reviewed again before approval", false],
+    [403, "Pending consent review is stale", false],
+  ] as const) {
+    // biome-ignore lint/performance/noAwaitInLoops: Each trial needs its own mock transport.
+    await withFetch(
+      (call) => {
+        if (call.url.endsWith("/oauth/register")) {
+          return Response.json({ client_id: "client" }, { status: 201 });
+        }
+        if (call.url.includes("/oauth/authorize?")) {
+          return parRedirect();
+        }
+        if (call.url.endsWith("/consent/review")) {
+          return Response.json({
+            approval_review: {
+              version: "reference.approval-review.v1",
+              client: { client_id: "client" },
+              subject: { id: "subject" },
+              resolved_streams: [{ name: "items" }],
+            },
+            approval_review_revision: "r1",
+          });
+        }
+        if (call.url.endsWith("/consent/approve")) {
+          return Response.json({ error: { code: "invalid_request", message } }, { status });
+        }
+        return Response.json({});
+      },
+      async () => {
+        const adapter = new ReferenceAsAdapter(config);
+        await adapter.setup();
+        const staged = await adapter.stageApproval(request());
+        assert.ok(staged?.approveWithTokenResponse);
+        assert.deepEqual(await staged.approveWithTokenResponse("never-issued"), {
+          grant: null,
+          approvalRefusal: { status, code: "invalid_request", ...(revision && { revisionField: true }) },
+        });
+      }
+    );
+  }
+});
+
 test("approve 5xx, empty success and code-less redirect are precondition failures", async () => {
   const replies = [
     new Response("", { status: 503 }),
