@@ -343,6 +343,79 @@ for (const [fault, failing, passing] of [
   });
 }
 
+// The minimum exchange (owner declines the optional stream, keeps the required one, then tries selections below its
+// minimum) decides several records. Each seeded fault below fails the record it breaks. AS-30a..c still share one
+// combined observation, so any fault in this exchange also fails those three; that sharing is recorded here, not hidden.
+const MINIMA_EXCHANGE = "AS-30a/authorization-family-field-and-time-minima";
+const COMBINED = ["AS-30a", "AS-30b", "AS-30c"] as const;
+for (const [fault, failing] of [
+  ["6.11-1a", ["6.11-1a", "6.11-1b", ...COMBINED]],
+  ["6.11-1b", ["6.11-1a", "6.11-1b", ...COMBINED]],
+  ["6.11-2", ["6.11-2"]],
+  ["6.11-9", ["6.11-9"]],
+  ["6.14-5", ["6.14-5", ...COMBINED]],
+  ["6.15-4", ["6.15-4", ...COMBINED]],
+  ["6.15-10", ["6.15-10", ...COMBINED]],
+  ["AS-30a", ["6.15-11", ...COMBINED]],
+] as const) {
+  test(`the ${fault} fault fails exactly ${failing.join(", ")} in the minimum exchange`, async () => {
+    const testCase = AUTHORIZATION_CASES.find(({ caseId }) => caseId === MINIMA_EXCHANGE);
+    assert.ok(testCase);
+    const authorization = createAuthorizationStandIn(undefined, {});
+    authorization.fault(fault as AuthorizationFault);
+    const results = await runFamilyAssertions(testCase, { families: { authorization } });
+    const failed = results
+      .filter(({ outcome }) => outcome === "fail")
+      .map(({ caseId }) => caseId.split("@").at(-1))
+      .sort((a, b) => String(a).localeCompare(String(b)));
+    assert.deepEqual(
+      failed,
+      [...failing].sort((a, b) => a.localeCompare(b))
+    );
+  });
+}
+
+test("the minimum exchange passes every record it judges on the conforming stand-in", async () => {
+  const testCase = AUTHORIZATION_CASES.find(({ caseId }) => caseId === MINIMA_EXCHANGE);
+  assert.ok(testCase);
+  const results = await runFamilyAssertions(testCase, { families: { authorization: createAuthorizationStandIn() } });
+  assert.deepEqual(
+    results.map(({ caseId, outcome }) => [caseId.split("@").at(-1), outcome]),
+    [
+      ["AS-30a", "pass"],
+      ["AS-30b", "pass"],
+      ["AS-30c", "pass"],
+      ["6.11-1a", "pass"],
+      ["6.11-1b", "pass"],
+      ["6.11-2", "pass"],
+      ["6.11-9", "pass"],
+      ["6.14-5", "pass"],
+      ["6.15-4", "pass"],
+      ["6.15-10", "pass"],
+      ["6.15-11", "pass"],
+    ]
+  );
+});
+
+// Core 6.15-12 states the AS-30d refusal for the OAuth binding; the same two refusals observe it, so the seeded
+// AS-30d fault fails both records of that case.
+test("the AS-30d fault fails the AS-30d record and its OAuth-binding record 6.15-12 together", async () => {
+  const testCase = AUTHORIZATION_CASES.find(
+    ({ caseId }) => caseId === "AS-30d/authorization-family-unmet-minimum-is-access-denied"
+  );
+  assert.ok(testCase);
+  const authorization = createAuthorizationStandIn(undefined, {});
+  authorization.fault("AS-30d");
+  const results = await runFamilyAssertions(testCase, { families: { authorization } });
+  assert.deepEqual(
+    results.map(({ caseId, outcome }) => [caseId.split("@").at(-1), outcome]),
+    [
+      ["AS-30d", "fail"],
+      ["6.15-12", "fail"],
+    ]
+  );
+});
+
 // AS-30d reports an unmet minimum as access_denied. A target that does that, but wrongly accepts an
 // unrelated over-ceiling selection, violated the ceiling (AS-30b), not AS-30d.
 function acceptingOverCeiling() {

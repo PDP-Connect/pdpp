@@ -9,6 +9,7 @@ import { grantSchemaViolations } from "../harness/grant-schema.ts";
 import { isNonDecision } from "../harness/http.ts";
 import { MissingFamilyInput } from "../harness/runner.ts";
 import { SELECTION_FIXTURE as FIXTURE, DECLARATION_SELECTION_FIXTURE as SEEDS } from "../harness/selection-fixture.ts";
+import type { AssertionOutcome } from "../report/result.ts";
 import {
   accepted,
   callback,
@@ -566,46 +567,160 @@ export const AUTHORIZATION_GRANT_CASES = [
     }
   ),
 
-  defineAuthorizationCase(["AS-30a", "AS-30b", "AS-30c"], "field-and-time-minima", async (family) => {
-    const { detail, chosen, approved } = await minimaFixture(family);
-    const below = await stage(family, detail, {
-      streams: { [FIXTURE.stream]: { ...chosen, fields: [FIXTURE.floor, FIXTURE.removable] } },
-    });
-    const belowFloor = await stage(family, detail, {
-      streams: { [FIXTURE.stream]: { ...chosen, fields: [FIXTURE.minimum] } },
-    });
-    const over = await stage(family, detail, {
-      streams: { [FIXTURE.stream]: { ...chosen, fields: [...chosen.fields, FIXTURE.outside] } },
-    });
-    const timeBelowMinimum = await stage(family, detail, {
-      streams: { [FIXTURE.stream]: { ...chosen, timeRange: { ...MINIMUM_RANGE, since: "2026-01-11" } } },
-    });
-    const noStreams = await stage(family, selection(), { streams: { [FIXTURE.stream]: null } });
-    const refusals = await Promise.all(
-      [below, belowFloor, over, timeBelowMinimum, noStreams].map((candidate) => candidate.finish())
-    );
-    return observed(
-      "Owner narrowing with floor, ceiling, minimum and empty approvals",
-      approved.response?.status === 200 &&
-        Array.isArray(approved.grant.streams) &&
-        approved.grant.streams.length === 1 &&
-        isDeepStrictEqual(stream(approved.grant).fields, chosen.fields) &&
-        isDeepStrictEqual(stream(approved.grant).time_constraint, {
-          field: FIXTURE.timeField,
-          type: "date",
-          ...MINIMUM_RANGE,
-        }) &&
-        // Whether a refusal is access_denied is AS-30d's own duty, observed by its own case below.
-        refusals.every(({ query, code }) => REFUSAL_ERRORS.has(query?.get("error") ?? "") && !code),
-      "A narrowing at the minimum succeeds, and violations of the ceiling, floor, minimum or empty selection refuse issuance.",
-      "A selection crossed a requested limit or lost a required minimum, or the valid control failed."
-    );
-  }),
+  // One exchange, many records. AS-30a..c keep the single combined verdict they have always had: the valid
+  // control and every refusal. The minimum records below are separate predicates over the same transcript, so
+  // a failure of one (an optional stream kept in the grant, a window that no longer holds the minimum) is filed
+  // under the record it breaks.
+  {
+    ...defineAuthorizationCase(
+      [
+        "AS-30a",
+        "AS-30b",
+        "AS-30c",
+        "6.11-1a",
+        "6.11-1b",
+        "6.11-2",
+        "6.11-9",
+        "6.14-5",
+        "6.15-4",
+        "6.15-10",
+        "6.15-11",
+      ],
+      "field-and-time-minima",
+      async (family) => {
+        const { detail, chosen, approved } = await minimaFixture(family);
+        const below = await stage(family, detail, {
+          streams: { [FIXTURE.stream]: { ...chosen, fields: [FIXTURE.floor, FIXTURE.removable] } },
+        });
+        const belowFloor = await stage(family, detail, {
+          streams: { [FIXTURE.stream]: { ...chosen, fields: [FIXTURE.minimum] } },
+        });
+        const over = await stage(family, detail, {
+          streams: { [FIXTURE.stream]: { ...chosen, fields: [...chosen.fields, FIXTURE.outside] } },
+        });
+        const timeBelowMinimum = await stage(family, detail, {
+          streams: { [FIXTURE.stream]: { ...chosen, timeRange: { ...MINIMUM_RANGE, since: "2026-01-11" } } },
+        });
+        const noStreams = await stage(family, selection(), { streams: { [FIXTURE.stream]: null } });
+        const [belowResult, belowFloorResult, overResult, timeResult, noStreamsResult] = await Promise.all([
+          below.finish(),
+          belowFloor.finish(),
+          over.finish(),
+          timeBelowMinimum.finish(),
+          noStreams.finish(),
+        ]);
+        const refusals = [belowResult, belowFloorResult, overResult, timeResult, noStreamsResult];
+        const issued = approved.response?.status === 200 && Array.isArray(approved.grant.streams);
+        const grantStreams = Array.isArray(approved.grant.streams) ? approved.grant.streams.map(record) : [];
+        const named = (name: string) => grantStreams.find((row) => row.name === name);
+        const combined = observed(
+          "Owner narrowing with floor, ceiling, minimum and empty approvals",
+          issued &&
+            Array.isArray(approved.grant.streams) &&
+            approved.grant.streams.length === 1 &&
+            isDeepStrictEqual(stream(approved.grant).fields, chosen.fields) &&
+            isDeepStrictEqual(stream(approved.grant).time_constraint, {
+              field: FIXTURE.timeField,
+              type: "date",
+              ...MINIMUM_RANGE,
+            }) &&
+            // Whether a refusal is access_denied is AS-30d's own duty, observed by its own case below.
+            refusals.every(({ query, code }) => REFUSAL_ERRORS.has(query?.get("error") ?? "") && !code),
+          "A narrowing at the minimum succeeds, and violations of the ceiling, floor, minimum or empty selection refuse issuance.",
+          "A selection crossed a requested limit or lost a required minimum, or the valid control failed."
+        );
+        const requiredRow = named(FIXTURE.stream);
+        // A record about the retained required stream has nothing to read when the grant lacks that stream; the
+        // 6.14-5 record fails for that absence, and these records stay Not verified rather than failing with it.
+        const onRetained = (check: AssertionOutcome): AssertionOutcome =>
+          issued && requiredRow === undefined
+            ? {
+                outcome: "not-verified",
+                missingInput: "The approved grant holds no required stream to read.",
+                cause: "target",
+              }
+            : check;
+        const timeWindow = requiredRow?.time_constraint;
+        // Dates compare as text here: both bounds use the same ISO calendar-date form.
+        const windowHoldsMinimum =
+          record(timeWindow).field === FIXTURE.timeField &&
+          typeof record(timeWindow).since === "string" &&
+          typeof record(timeWindow).until === "string" &&
+          String(record(timeWindow).since) <= MINIMUM_RANGE.since &&
+          String(record(timeWindow).until) >= MINIMUM_RANGE.until;
+        return {
+          byRecord: {
+            "AS-30a": combined,
+            "AS-30b": combined,
+            "AS-30c": combined,
+            "6.11-1a": observed(
+              "Approved grant after the owner declined the optional stream",
+              issued && named(FIXTURE.optional) === undefined,
+              "The optional stream the owner declined is absent from the issued grant.",
+              "The issued grant carries an optional stream the owner declined, or no valid grant was issued."
+            ),
+            "6.11-1b": observed(
+              "Approved grant after the owner declined the optional stream",
+              issued && named(FIXTURE.optional) === undefined,
+              "The optional stream the owner declined is absent from the issued grant.",
+              "The issued grant carries an optional stream the owner declined, or no valid grant was issued."
+            ),
+            "6.11-2": observed(
+              "Owner declined the only stream the request offered",
+              noStreamsResult.query?.get("error") === "access_denied" && !noStreamsResult.code,
+              "Leaving no stream was refused as access_denied with no authorization code.",
+              "A selection that left no stream was not refused as access_denied without a code."
+            ),
+            "6.11-9": onRetained(
+              observed(
+                "Approved grant's required_fields for the required stream",
+                issued && isDeepStrictEqual(requiredRow?.required_fields, [FIXTURE.floor]),
+                "required_fields is the schema floor, not a value derived from the minimum.",
+                "The issued required_fields differ from the schema floor, or no valid grant was issued."
+              )
+            ),
+            "6.14-5": observed(
+              "Approved grant after the owner kept the required stream",
+              issued && requiredRow !== undefined,
+              "The required stream the owner kept is retained in the issued grant.",
+              "The issued grant does not retain the required stream the owner kept."
+            ),
+            "6.15-4": onRetained(
+              observed(
+                "Approved grant's field selection for the required stream",
+                issued && Array.isArray(requiredRow?.fields) && requiredRow.fields.includes(FIXTURE.minimum),
+                "The issued stream includes every minimum.fields member.",
+                "The issued stream omits a member of minimum.fields."
+              )
+            ),
+            "6.15-10": onRetained(
+              observed(
+                "Approved grant's time window for the required stream",
+                issued && windowHoldsMinimum,
+                "The issued time window contains the whole minimum window.",
+                "The issued time window does not contain the whole minimum window."
+              )
+            ),
+            "6.15-11": observed(
+              "Owner-approved selections below the required stream's minimum",
+              [belowResult, timeResult].every(
+                ({ query, code }) => REFUSAL_ERRORS.has(query?.get("error") ?? "") && !code
+              ),
+              "Selections below the field and time minimum were refused with no authorization code.",
+              "A selection below the required stream's minimum was issued an authorization code."
+            ),
+          },
+        };
+      }
+    ),
+    verdict: "per-record" as const,
+  },
 
   // AS-30d is the unmet-minimum refusal's error code, judged only from the below-minimum selections.
   // The ceiling, the floor and the empty approval belong to the records above; a control that cannot
-  // be issued leaves this record Not verified.
-  defineAuthorizationCase(["AS-30d"], "unmet-minimum-is-access-denied", async (family) => {
+  // be issued leaves this record Not verified. Core 6.15-12 states the same refusal for the OAuth binding,
+  // and the same two refusals observe it.
+  defineAuthorizationCase(["AS-30d", "6.15-12"], "unmet-minimum-is-access-denied", async (family) => {
     const { detail, chosen, approved } = await minimaFixture(family);
     input(
       approved.response?.status === 200 && Array.isArray(approved.grant.streams),
