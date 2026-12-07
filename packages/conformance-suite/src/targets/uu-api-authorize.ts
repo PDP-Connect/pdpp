@@ -21,17 +21,12 @@ import type { AccountPeer } from "./uu-account-peer.ts";
 import { ACCOUNT_AUTHORIZE_PATH } from "./uu-account-peer.ts";
 
 const DATA_ACCESS = "https://pdpp.dev/data-access";
-const CALLBACK_PATH = "/app/connect/callback";
 /** UU API test mode allows 25 connect sessions per account per day; stop well before it. */
 const SESSION_BUDGET = 20;
 const CATALOG_ATTEMPTS = 6;
 const REFUSED_BY_CATALOG = ["unknown_source", "source_not_collectable", "stream_not_collectable", "unknown_stream"];
-const TRAILING_SLASH = /\/$/u;
 
 export const FIXTURE_CLIENT_ID = "fixture-client";
-
-/** The redirect URI UU API uses for every app: the one the stand-in registers. */
-export const uuCallbackUrl = (baseUrl: string): string => `${baseUrl.replace(TRAILING_SLASH, "")}${CALLBACK_PATH}`;
 
 const NO_METADATA_GATE =
   "A ruling on whether CL-12 binds a client whose authorization request goes to a Vana Account broker: UU API pushes the data-access detail to Account before it can know the owner's authorization server (Account's signed handoff names it afterwards), so there is no AS metadata to establish support before the request, and UU API refuses a server that does not advertise the type only at redemption. A peer cannot observe which of those the clause means.";
@@ -44,7 +39,20 @@ const SESSION_LIMIT =
 
 type Json = Record<string, unknown>;
 
-interface CatalogChoice {
+/** What UU API pushed as its OAuth client: the identity the stand-in AS must register to answer it. */
+export interface PushedRegistration {
+  readonly clientId: string;
+  readonly redirectUri: string;
+}
+
+/** The catalog source one run authorizes against, chosen once and shared by every application the run opens. */
+export interface CatalogChoice extends CatalogRow {
+  /** The client id and redirect URI UU API pushed for it, read from the pushed request and not assumed. */
+  readonly registration: PushedRegistration;
+}
+
+/** A catalog source and stream UU API accepted, as the stand-in declares it and the cases name it. */
+interface CatalogRow {
   /** The stand-in AS's declaration of this source. */
   readonly declaration: ClientFixtureSource;
   /** The selection the cases hand `authorize`. */
@@ -103,7 +111,11 @@ function checkExpressible(selection: ClientSelection, choice: CatalogChoice): vo
 export interface AccountAuthorizerInput {
   readonly appKey: string;
   readonly baseUrl: string;
+  /** Receives private run diagnostics: shapes only, never a credential or a body. */
+  readonly diagnose?: (event: Readonly<Record<string, boolean | number | string | undefined>>) => void;
   readonly peer: AccountPeer;
+  /** A catalog choice an earlier application of this run already made; UU API's catalog does not depend on the app. */
+  readonly shared?: { choice?: Promise<CatalogChoice> };
 }
 
 export interface AccountAuthorizer {
@@ -112,18 +124,27 @@ export interface AccountAuthorizer {
     advertisedTypes: readonly string[] | null | undefined
   ) => Promise<ClientActionResult>;
   /** The catalog source this run authorizes against, as the stand-in AS declares it and as the cases name it. */
-  readonly catalog: () => Promise<{ readonly declaration: ClientFixtureSource; readonly selection: ClientSelection }>;
+  readonly catalog: () => Promise<{
+    readonly declaration: ClientFixtureSource;
+    readonly registration: PushedRegistration;
+    readonly selection: ClientSelection;
+  }>;
   /** Deliver the last callback to UU API again, as a browser reload or an attacker's replay would. */
   readonly replayLastCallback: () => Promise<ClientActionResult>;
 }
 
-export function createAccountAuthorizer({ appKey, baseUrl, peer }: AccountAuthorizerInput): AccountAuthorizer {
-  let chosen: Promise<CatalogChoice> | undefined;
+export function createAccountAuthorizer({
+  appKey,
+  baseUrl,
+  diagnose = () => undefined,
+  peer,
+  shared = {},
+}: AccountAuthorizerInput): AccountAuthorizer {
   let sessions = 0;
   let lastCallback: string | undefined;
   const auth = { Authorization: `Bearer ${appKey}` };
 
-  function sessionBody(selection: ClientSelection, choice: CatalogChoice): string {
+  function sessionBody(selection: ClientSelection, choice: CatalogRow): string {
     const terms: Json = {};
     for (const member of ["purpose_code", "purpose_description", "access_mode"]) {
       if (selection[member] !== undefined) {
@@ -168,7 +189,7 @@ export function createAccountAuthorizer({ appKey, baseUrl, peer }: AccountAuthor
       }
       const fields = stream.fields as string[];
       const key = fields.includes("id") ? "id" : (fields[0] as string);
-      const choice: CatalogChoice = {
+      const choice: CatalogRow = {
         declaration: {
           id: row.sourceUri as string,
           kind: "connector",
@@ -198,7 +219,14 @@ export function createAccountAuthorizer({ appKey, baseUrl, peer }: AccountAuthor
       // biome-ignore lint/performance/noAwaitInLoops: the next catalog source is tried only after this one was refused.
       const attempt = await postSession(sessionBody(choice.selection, choice));
       if (attempt.ok) {
-        return choice;
+        // UU API pushed its OAuth client to the peer before it answered: that is the identity the stand-in registers.
+        const pushed = peer.pushes().at(-1);
+        if (pushed) {
+          return { ...choice, registration: { clientId: pushed.clientId, redirectUri: pushed.redirectUri } };
+        }
+        throw new PreconditionFailed(
+          "A pushed authorization request from UU API at the Account origin it was started with (the session was accepted but nothing reached the peer)."
+        );
       }
       const code = errorCodeOf(await attempt.json().catch(() => undefined));
       if (!REFUSED_BY_CATALOG.includes(code ?? "")) {
@@ -211,8 +239,8 @@ export function createAccountAuthorizer({ appKey, baseUrl, peer }: AccountAuthor
   }
 
   const catalogChoice = () => {
-    chosen ??= choose();
-    return chosen;
+    shared.choice ??= choose();
+    return shared.choice;
   };
 
   /** Deliver one callback as the owner's browser and read UU API's own answer. */
@@ -223,6 +251,12 @@ export function createAccountAuthorizer({ appKey, baseUrl, peer }: AccountAuthor
     const status = isObject(body) ? body.status : undefined;
     const failure = isObject(body) && typeof body.failure_code === "string" ? body.failure_code : undefined;
     const errorCode = failure ?? errorCodeOf(body);
+    diagnose({
+      callbackStatus: callback.status,
+      event: "callback-answered",
+      failure,
+      sessionStatus: typeof status === "string" ? status : undefined,
+    });
     return {
       ...(errorCode === undefined ? {} : { errorCode }),
       ok: callback.ok && status === "ready",
@@ -261,8 +295,8 @@ export function createAccountAuthorizer({ appKey, baseUrl, peer }: AccountAuthor
       return await deliver(location);
     },
     async catalog() {
-      const { declaration, selection } = await catalogChoice();
-      return { declaration, selection };
+      const { declaration, registration, selection } = await catalogChoice();
+      return { declaration, registration, selection };
     },
     async replayLastCallback() {
       if (!lastCallback) {

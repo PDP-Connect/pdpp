@@ -12,6 +12,7 @@
 import assert from "node:assert/strict";
 import { createHash, randomBytes } from "node:crypto";
 import { describe, it } from "node:test";
+import { PreconditionFailed } from "../src/harness/adapter.ts";
 import type { ClientDefect, ClientUnderTest, CoreClientFixture } from "../src/harness/client-adapter.ts";
 import { createPdppClientUnderTest } from "../src/harness/client-adapter.ts";
 import { makeContext, runCase } from "../src/harness/runner.ts";
@@ -346,4 +347,40 @@ it("CL-32 passes a client that retries its seeded read with PDPP-Version 0.1 on 
   } finally {
     await client.fixture.close();
   }
+});
+
+describe("a client with no sync session is judged on the pagination it can run", () => {
+  const WITHOUT_SYNC = new PreconditionFailed("A Stream Sync client: this client forwards its caller's cursor.");
+  const noSync = (client: ClientUnderTest): ClientUnderTest => ({
+    ...client,
+    syncAgain: () => Promise.reject(WITHOUT_SYNC),
+    syncOnce: () => Promise.reject(WITHOUT_SYNC),
+  });
+  const run = async (caseId: string, defects: readonly ClientDefect[]) => {
+    const client = await createPdppClientUnderTest(defects);
+    try {
+      return await runCase(caseById(caseId), {
+        ...makeContext(new ReferenceTargetAdapter(), []),
+        client: noSync(client),
+      });
+    } finally {
+      await client.fixture.close();
+    }
+  };
+  const PAGINATION = "CL-32/pins-http-version-through-sync-pagination";
+  const FIELD_LINES = "CL-32/sends-one-version-field-line-and-none-in-a-trailer";
+
+  it("passes the first page and the cursor read of a client that pins the version", async () => {
+    for (const caseId of [PAGINATION, FIELD_LINES]) {
+      // biome-ignore lint/performance/noAwaitInLoops: each case opens its own fixture.
+      const result = await run(caseId, []);
+      assert.equal(result.outcome, "pass", `${caseId}: ${result.detail ?? "(no detail)"}`);
+    }
+  });
+
+  it("still fails a client that drops the version on the cursor read, repeats it, or sends it in a trailer", async () => {
+    assert.equal((await run(PAGINATION, ["omit-version-on-continuation"])).outcome, "fail");
+    assert.equal((await run(FIELD_LINES, ["repeat-version-header"])).outcome, "fail");
+    assert.equal((await run(FIELD_LINES, ["version-in-trailer"])).outcome, "fail");
+  });
 });

@@ -199,11 +199,15 @@ test("matrix-linked legacy cases decide client records: partial never passes, fu
     "fail"
   );
 
-  // A case filed under another role (AS-39 in partial row 7.21-8) is an
-  // explicit row that earns the client record no credit, pass or fail.
-  const otherRole = recordFor(resultsFor("7.21-8", "pass"), "7.21-8");
-  assert.equal(otherRole?.outcome, "not-verified");
-  assert.ok(otherRole?.missingInputs.some((input) => input.includes("AS-39")));
+  // A case filed under another role (AS-39 in partial row 7.21-8) is no row of the client record while the client has
+  // a case of its own: the client's case alone decides it. Its pass is partial, so the record stays Not verified.
+  assert.deepEqual(
+    entryFor("7.21-8").cases.map(({ legacy }) => legacy?.caseId),
+    ["CL-21/observed-client-dpop-proof-claims"]
+  );
+  const ownRole = recordFor(resultsFor("7.21-8", "pass"), "7.21-8");
+  assert.equal(ownRole?.outcome, "not-verified");
+  assert.ok(ownRole?.missingInputs.every((input) => !input.includes("AS-39")));
   assert.equal(recordFor(resultsFor("7.21-8", "fail"), "7.21-8")?.outcome, "fail");
 
   // The same-run adapter keys results by record id and names a legacy case

@@ -512,7 +512,8 @@ async function runTarget(values: ReturnType<typeof parseCli>["values"] & { targe
       ...(reviewEvidence ? { reviewEvidence } : {}),
       ...(originalPath === undefined ? {} : { verifyTarget: (target) => verifyRerunTarget(original, target) }),
       ...(adapter.roles.length === 1 && adapter.roles.includes("client")
-        ? { createClientTarget: () => loadAdapter(targetPath) }
+        ? // A target that provisions its own per-case client (sharing one peer, say) says how; any other is loaded again.
+          { createClientTarget: adapter.createClientTarget?.bind(adapter) ?? (() => loadAdapter(targetPath)) }
         : {}),
     },
     !selectedCase

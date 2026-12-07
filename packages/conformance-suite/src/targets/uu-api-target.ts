@@ -11,12 +11,27 @@
 //   PG*           the disposable database (psql)
 //   UU_ACCOUNT_PEER_PORT  loopback port of the suite's Account-shaped peer. The launcher started UU API with
 //                 VANA_<NETWORK>_ACCOUNT_ORIGIN pointing at it (this run only); absent, `authorize` has no Account.
+//   UU_DIAGNOSTICS  a private directory the launcher made; the peer and the authorizer write shape-only notes there.
+//
+// One run has one peer and one catalog choice, because UU API was started with one Account origin and one client id.
+// Each client case still gets its own application and account (`createClientTarget`), so no case spends another's
+// connect sessions or reads another's grant.
 
+import { appendFileSync } from "node:fs";
+import { join } from "node:path";
 import type { TargetAdapter } from "../harness/adapter.ts";
+import type { ClientUnderTest } from "../harness/client-adapter.ts";
+import type { AccountPeer, AccountPeerDiagnostic } from "./uu-account-peer.ts";
 import { startAccountPeer } from "./uu-account-peer.ts";
 import { createUuApiAdapter } from "./uu-api-adapter.ts";
+import type { CatalogChoice } from "./uu-api-authorize.ts";
 import { createUuLocalObserver } from "./uu-api-observer.ts";
+import type { RunSql } from "./uu-api-seed.ts";
 import { grantSeeder, runPsql, seedApp } from "./uu-api-seed.ts";
+
+const PORT = /^\d{1,5}$/u;
+const LOCAL_SOCKET_DIRECTORY = /^\/[a-zA-Z0-9/_.-]+$/u;
+const DATABASE_NAME = /^[a-z0-9_][a-z0-9_-]{0,62}$/iu;
 
 const need = (name: string): string => {
   const value = process.env[name];
@@ -26,32 +41,113 @@ const need = (name: string): string => {
   return value;
 };
 
-export default async function uuApiTarget(): Promise<TargetAdapter> {
-  const encryptionKey = need("UU_ENC_KEY");
-  const { appId, appKey } = await seedApp(runPsql, encryptionKey);
+/** Private notes for the operator who started the run. Nothing here is a verdict or reaches a report. */
+function diagnoser(): (event: AccountPeerDiagnostic) => void {
+  const directory = process.env.UU_DIAGNOSTICS;
+  if (!directory) {
+    return () => undefined;
+  }
+  const file = join(directory, "suite-account-peer.log");
+  return (event) => {
+    try {
+      appendFileSync(file, `${JSON.stringify(event)}\n`, { mode: 0o600 });
+    } catch {
+      // A note that cannot be written never changes a run.
+    }
+  };
+}
+
+interface SharedPeer {
+  holders: number;
+  readonly peer: AccountPeer;
+}
+
+let sharedPeer: Promise<SharedPeer> | undefined;
+let sharedCatalog: { choice?: Promise<CatalogChoice> } = {};
+
+/** The run's one peer: every target of this process holds it, and the last one to close ends it. */
+async function holdPeer(port: number): Promise<AccountPeer> {
+  sharedPeer ??= startAccountPeer({ diagnose: diagnoser(), port }).then((peer) => ({ holders: 0, peer }));
+  const shared = await sharedPeer;
+  shared.holders += 1;
+  let released = false;
+  return {
+    ...shared.peer,
+    close: async () => {
+      if (released) {
+        return;
+      }
+      released = true;
+      shared.holders -= 1;
+      if (shared.holders === 0) {
+        sharedPeer = undefined;
+        sharedCatalog = {};
+        await shared.peer.close();
+      }
+    },
+  };
+}
+
+async function openTarget(run: RunSql, encryptionKey: string, peerPort: number | undefined): Promise<TargetAdapter> {
+  const { appId, appKey } = await seedApp(run, encryptionKey);
   // The launcher alone opts in, using the same isolated database as the synthetic seed.
   const host = process.env.PGHOST ?? "";
-  const localHost = host === "127.0.0.1" || host === "::1" || /^\/[a-zA-Z0-9/_.-]+$/u.test(host);
+  const localHost = host === "127.0.0.1" || host === "::1" || LOCAL_SOCKET_DIRECTORY.test(host);
   const observerEnabled =
     process.env.UU_SYNTHETIC_PG_OBSERVER === "1" &&
     localHost &&
     !process.env.PGHOSTADDR &&
     !process.env.PGSERVICE &&
     !process.env.PGSERVICEFILE &&
-    /^\d{1,5}$/u.test(process.env.PGPORT ?? "") &&
-    /^[a-z0-9_][a-z0-9_-]{0,62}$/iu.test(process.env.PGDATABASE ?? "");
-  const peerPort = process.env.UU_ACCOUNT_PEER_PORT;
-  if (peerPort !== undefined && !/^\d{1,5}$/u.test(peerPort)) {
-    throw new Error("Set UU_ACCOUNT_PEER_PORT to a port number.");
-  }
-  const accountPeer = peerPort === undefined ? undefined : await startAccountPeer({ port: Number(peerPort) });
+    PORT.test(process.env.PGPORT ?? "") &&
+    DATABASE_NAME.test(process.env.PGDATABASE ?? "");
+  const accountPeer = peerPort === undefined ? undefined : await holdPeer(peerPort);
   return createUuApiAdapter({
-    ...(accountPeer ? { accountPeer } : {}),
+    ...(accountPeer ? { accountPeer, diagnose: diagnoser(), sharedCatalog } : {}),
     appKey,
     baseUrl: need("UU_BASE_URL"),
     commit: need("UU_COMMIT"),
     encryptionKey,
-    seedGrant: grantSeeder(runPsql, appId),
-    ...(observerEnabled ? { observer: createUuLocalObserver(runPsql) } : {}),
+    seedGrant: grantSeeder(run, appId),
+    ...(observerEnabled ? { observer: createUuLocalObserver(run) } : {}),
   });
 }
+
+/** One client case's own target: a fresh application, grant and stand-in, with the client the case drives. */
+function caseTarget(adapter: TargetAdapter): TargetAdapter {
+  const openClient = adapter.families?.heldData?.openClient;
+  let client: Awaited<ReturnType<NonNullable<typeof openClient>>> | undefined;
+  return {
+    ...adapter,
+    // Absent until `setup` has opened it, which the caller always does first.
+    get clientUnderTest(): ClientUnderTest {
+      return client as ClientUnderTest;
+    },
+    setup: async () => {
+      client = await openClient?.();
+      return { streams: [] };
+    },
+    teardown: async () => {
+      await client?.fixture.close();
+      await adapter.teardown();
+    },
+  };
+}
+
+/** The target factory over a SQL runner; the CLI's default export runs psql, a test runs its own. */
+export function uuApiTargetOver(run: RunSql): () => Promise<TargetAdapter> {
+  return async () => {
+    const encryptionKey = need("UU_ENC_KEY");
+    const peerPort = process.env.UU_ACCOUNT_PEER_PORT;
+    if (peerPort !== undefined && !PORT.test(peerPort)) {
+      throw new Error("Set UU_ACCOUNT_PEER_PORT to a port number.");
+    }
+    const port = peerPort === undefined ? undefined : Number(peerPort);
+    const adapter = await openTarget(run, encryptionKey, port);
+    return Object.assign(adapter, {
+      createClientTarget: async () => caseTarget(await openTarget(run, encryptionKey, port)),
+    });
+  };
+}
+
+export default uuApiTargetOver(runPsql);

@@ -76,6 +76,12 @@ export interface AccountPeerBinding {
   readonly fixtureUrl: string;
 }
 
+/**
+ * A fact about one step of the peer, by shape only (status, error code, whether two values matched). It is private
+ * run diagnostics for the suite's operator: never a verdict, and never a credential, key, code or request body.
+ */
+export type AccountPeerDiagnostic = Readonly<Record<string, boolean | number | string | undefined>>;
+
 /** One finished exchange, by shape only: no body, no credential, no key. */
 export interface AccountPeerExchange {
   readonly method: string;
@@ -110,6 +116,15 @@ interface StoredPush extends PushedAuthorization {
 
 const isObject = (value: unknown): value is Json =>
   value !== null && typeof value === "object" && !Array.isArray(value);
+
+/** The host and port of a URL, or `unparseable`: enough to tell which loopback name a client used, never a path or query. */
+function safeHost(value: string): string {
+  try {
+    return new URL(value).host;
+  } catch {
+    return "unparseable";
+  }
+}
 
 const b64 = (value: unknown) => Buffer.from(JSON.stringify(value)).toString("base64url");
 
@@ -208,7 +223,8 @@ interface Decision {
 async function relay(
   binding: AccountPeerBinding,
   push: StoredPush,
-  request: StoredPush["requests"][number]
+  request: StoredPush["requests"][number],
+  diagnose: (diagnostic: AccountPeerDiagnostic) => void
 ): Promise<Decision> {
   const approval = await fetch(
     `${binding.fixtureUrl}/authorize?${new URLSearchParams({
@@ -224,17 +240,33 @@ async function relay(
   );
   const location = approval.headers.get("location");
   if (!location) {
+    // The stand-in refused the request itself, so there is no owner decision to relay.
+    const refusal: unknown = await approval.json().catch(() => undefined);
+    diagnose({
+      event: "relay-refused",
+      refusal: isObject(refusal) && typeof refusal.error === "string" ? refusal.error : undefined,
+      status: approval.status,
+    });
     return { error: "server_error", sourceId: request.sourceId };
   }
   const result = new URL(location).searchParams;
   const code = result.get("code");
+  diagnose({
+    code: code !== null,
+    error: result.get("error") ?? undefined,
+    event: "relay-decided",
+    status: approval.status,
+  });
   return code
     ? { code, sourceId: request.sourceId }
     : { error: result.get("error") ?? "server_error", sourceId: request.sourceId };
 }
 
 /** Start the peer on a loopback port (0 picks one). The suite process owns it; `close` ends it. */
-export async function startAccountPeer(options: { readonly port?: number } = {}): Promise<AccountPeer> {
+export async function startAccountPeer(
+  options: { readonly diagnose?: (diagnostic: AccountPeerDiagnostic) => void; readonly port?: number } = {}
+): Promise<AccountPeer> {
+  const diagnose = options.diagnose ?? (() => undefined);
   const published = generateKeyPairSync("ec", { namedCurve: "P-256" });
   // A second key the key set never lists, for the `forge` fault. Both exist only in this process.
   const unpublished = generateKeyPairSync("ec", { namedCurve: "P-256" });
@@ -308,7 +340,7 @@ export async function startAccountPeer(options: { readonly port?: number } = {})
     const decisions: Decision[] = [];
     for (const request of push.requests) {
       // biome-ignore lint/performance/noAwaitInLoops: the owner answers one source at a time, in order.
-      decisions.push(await relay(binding, push, request));
+      decisions.push(await relay(binding, push, request, diagnose));
     }
     response.writeHead(302, { "Cache-Control": "no-store", Location: callback(push, decisions).href }).end();
     return 302;
@@ -342,6 +374,12 @@ export async function startAccountPeer(options: { readonly port?: number } = {})
           requestUri,
           sourceIds: stored.sourceIds,
           state: stored.state,
+        });
+        diagnose({
+          clientIdIsFixture: stored.clientId === "fixture-client",
+          event: "pushed",
+          redirectHost: safeHost(stored.redirectUri),
+          sources: stored.sourceIds.length,
         });
         writeJson(response, 201, { expires_in: REQUEST_URI_SECONDS, request_uri: requestUri });
         finish(201);

@@ -65,8 +65,8 @@ const LEGACY_ROLES: readonly ClauseRole[] = ["client", "authorization-server", "
  * from several records is one assertion per record and never a repeated case
  * id. Only a client, authorization-server or resource-server record with no
  * family case takes this path: a family case already decides its record. A
- * linked case filed under another role stays in the plan as an explicit row; it
- * earns the record no credit either way.
+ * linked case filed under another role earns the record no credit either way; it
+ * stays in the plan as an explicit row only when the record has no case of its own role.
  */
 function legacyPlanItems(record: RequirementRecord): readonly AssertionPlanItem[] {
   if (!LEGACY_ROLES.includes(record.role) || record.evidenceMethod === "signed-statement") {
@@ -76,7 +76,7 @@ function legacyPlanItems(record: RequirementRecord): readonly AssertionPlanItem[
   if (!clause || clause.caseIds.length === 0 || !clause.role.includes(record.role)) {
     return [];
   }
-  return clause.caseIds.map((caseId) => {
+  const linked = clause.caseIds.map((caseId) => {
     const role = caseRole(caseId);
     return {
       caseId: `${caseId}@${record.id}`,
@@ -89,6 +89,11 @@ function legacyPlanItems(record: RequirementRecord): readonly AssertionPlanItem[
       },
     };
   });
+  // A clause two roles share links each role's cases. A client record keeps its own role's cases: the server's cases
+  // observe the server, so listing them beside the client's would leave the client record unresolved whatever the
+  // client did. Only a record with no case of its own role keeps the other role's cases, as a visible gap.
+  const own = linked.filter(({ legacy }) => legacy.otherRole === undefined);
+  return own.length > 0 ? own : linked;
 }
 
 /**

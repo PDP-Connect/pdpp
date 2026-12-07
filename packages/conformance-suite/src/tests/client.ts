@@ -84,6 +84,23 @@ const clientThrew = (error: unknown) => {
 const attempt = (action: Promise<unknown>): Promise<void> =>
   action.then(() => undefined, clientThrew).then(() => undefined);
 
+/**
+ * One pagination the peer serves: a first page that issues a cursor, then the read that carries it. A client with a
+ * sync session runs its own; one without (it only forwards the caller's cursor) is asked for the same two reads,
+ * so the same requests reach the peer either way and the oracle judges them the same way.
+ */
+async function paginate(client: ClientUnderTest): Promise<void> {
+  try {
+    await client.syncOnce(STREAM);
+  } catch (error) {
+    if (!(error instanceof PreconditionFailed)) {
+      return;
+    }
+    await attempt(client.readPage(STREAM));
+    await attempt(client.readPage(STREAM, NEXT_CURSOR));
+  }
+}
+
 const CLIENT_CASE_LIST: readonly ConformanceCase[] = [
   // CL-1 and CL-6 remain honest skips: this batch does not add a client
   // envelope-only case or a storage-lifecycle oracle.
@@ -522,7 +539,7 @@ const CLIENT_CASE_LIST: readonly ConformanceCase[] = [
       }
       client.fixture.configure(SYNC_SESSION);
       const before = client.fixture.requestLog().length;
-      await attempt(client.syncOnce(STREAM));
+      await paginate(client);
       const reads = recordReadsAfter(client, before);
       if (reads.length === 0) {
         return unverified(UNREACHED);
@@ -548,7 +565,7 @@ const CLIENT_CASE_LIST: readonly ConformanceCase[] = [
       }
       client.fixture.configure(SYNC_SESSION);
       const before = client.fixture.requestLog().length;
-      await attempt(client.syncOnce(STREAM));
+      await paginate(client);
       const sent = requestAfter(client, before);
       const reads = recordReadsAfter(client, before);
       if (reads.length === 0) {

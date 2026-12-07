@@ -16,8 +16,8 @@ import { FIXTURE_AS_PATHS, FIXTURE_SELECTION } from "../harness/client-oauth.ts"
 import { DEFAULT_SOURCES } from "../harness/client-selection.ts";
 import type { HeldDataClient, HeldDataFamily } from "../harness/families/held-data.ts";
 import type { AccountPeer } from "./uu-account-peer.ts";
-import type { AccountAuthorizer } from "./uu-api-authorize.ts";
-import { createAccountAuthorizer, FIXTURE_CLIENT_ID, uuCallbackUrl } from "./uu-api-authorize.ts";
+import type { AccountAuthorizer, AccountAuthorizerInput } from "./uu-api-authorize.ts";
+import { createAccountAuthorizer, FIXTURE_CLIENT_ID } from "./uu-api-authorize.ts";
 import type { createUuLocalObserver, UuSeededGrantScope } from "./uu-api-observer.ts";
 
 const IV_BYTES = 12;
@@ -71,6 +71,8 @@ export interface UuApiEnvironment {
   readonly baseUrl: string;
   /** The pinned UU API commit under test. */
   readonly commit: string;
+  /** Private run diagnostics: shapes only, never a credential or a body. */
+  readonly diagnose?: AccountAuthorizerInput["diagnose"];
   /** Base64 `APP_KEY_ENCRYPTION_KEY` of the running service, for the stored token ciphertext. */
   readonly encryptionKey: string;
   readonly observer?: ReturnType<typeof createUuLocalObserver>;
@@ -79,6 +81,8 @@ export interface UuApiEnvironment {
     seed: UuApiGrantSeed,
     ciphertext: string
   ) => Promise<{ readonly connectionId: string; readonly localScope?: UuSeededGrantScope }>;
+  /** The catalog choice every application of one run shares; the first one to need it makes it. */
+  readonly sharedCatalog?: AccountAuthorizerInput["shared"];
 }
 
 const missing = (input: string) => new PreconditionFailed(input);
@@ -138,13 +142,14 @@ export interface PeerIssuedGrant {
  */
 export async function issueGrantAtPeer(
   fixtureUrl: string,
-  redirect = `${fixtureUrl}/callback`
+  redirect = `${fixtureUrl}/callback`,
+  clientId = FIXTURE_CLIENT_ID
 ): Promise<PeerIssuedGrant> {
   const verifier = randomBytes(32).toString("base64url");
   const approval = await fetch(
     `${fixtureUrl}${FIXTURE_AS_PATHS.authorization}?${new URLSearchParams({
       authorization_details: JSON.stringify([FIXTURE_SELECTION]),
-      client_id: "fixture-client",
+      client_id: clientId,
       code_challenge: createHash("sha256").update(verifier).digest("base64url"),
       code_challenge_method: "S256",
       redirect_uri: redirect,
@@ -158,7 +163,7 @@ export async function issueGrantAtPeer(
   }
   const token = await fetch(`${fixtureUrl}${FIXTURE_AS_PATHS.token}`, {
     body: new URLSearchParams({
-      client_id: "fixture-client",
+      client_id: clientId,
       code,
       code_verifier: verifier,
       grant_type: "authorization_code",
@@ -178,7 +183,12 @@ export async function issueGrantAtPeer(
   return { accessToken: issued.access_token, grantId };
 }
 
-function grantSeed(fixtureUrl: string, { accessToken, grantId }: PeerIssuedGrant, stream: string): UuApiGrantSeed {
+function grantSeed(
+  fixtureUrl: string,
+  { accessToken, grantId }: PeerIssuedGrant,
+  stream: string,
+  clientId: string
+): UuApiGrantSeed {
   return {
     accessToken,
     artifact: {
@@ -186,14 +196,14 @@ function grantSeed(fixtureUrl: string, { accessToken, grantId }: PeerIssuedGrant
       grant_id: grantId,
       issued_at: new Date().toISOString(),
       subject: { id: "synthetic-subject" },
-      client: { client_id: "fixture-client" },
+      client: { client_id: clientId },
       source: { kind: "connector", id: SOURCE_ID },
       source_declaration: { version: "synthetic-v1" },
       purpose_code: "https://pdpp.dev/purpose/personalization",
       access_mode: "continuous",
       streams: [{ name: stream, fields: ["id", "title", "name"], required_fields: ["id"] }],
     },
-    clientId: "fixture-client",
+    clientId,
     coreQueryBaseUrl: `${fixtureUrl}/v1`,
     grantId,
     issuer: fixtureUrl,
@@ -215,21 +225,27 @@ export function createUuApiAdapter(
   const { accountPeer } = environment;
   // One authorizer per run: the catalog source it names and the session budget outlive any one client.
   const account = accountPeer
-    ? createAccountAuthorizer({ appKey: environment.appKey, baseUrl: environment.baseUrl, peer: accountPeer })
+    ? createAccountAuthorizer({
+        appKey: environment.appKey,
+        baseUrl: environment.baseUrl,
+        ...(environment.diagnose ? { diagnose: environment.diagnose } : {}),
+        peer: accountPeer,
+        ...(environment.sharedCatalog ? { shared: environment.sharedCatalog } : {}),
+      })
     : undefined;
-  const callback = uuCallbackUrl(environment.baseUrl);
   const heldData: HeldDataFamily = {
     kind: "heldData",
     limits: account ? [HELD_DATA_LIMIT, ACCOUNT_LIMIT] : [HELD_DATA_LIMIT],
     controls: {},
     async openClient(): Promise<HeldDataClient> {
-      // With an Account peer the stand-in registers UU API's callback, because UU API redeems the code with it, and
-      // declares the one catalog source UU API will be asked for, because UU API refuses a grant for any other.
+      // With an Account peer the stand-in registers the OAuth client UU API pushed (its client id and callback, as it
+      // sent them), because UU API redeems the code with them, and declares the one catalog source UU API will be asked
+      // for, because UU API refuses a grant for any other.
       // A catalog UU API refuses is not fatal here: only `authorize` needs it, and it names the missing input.
       const entry = await account?.catalog().catch(() => undefined);
       const realFixture = await startClientFixture(
         undefined,
-        entry ? { clientId: FIXTURE_CLIENT_ID, redirectUri: callback } : { clientId: FIXTURE_CLIENT_ID },
+        entry ? entry.registration : { clientId: FIXTURE_CLIENT_ID },
         undefined,
         undefined,
         entry ? { sources: [...DEFAULT_SOURCES, entry.declaration] } : undefined
@@ -254,8 +270,17 @@ export function createUuApiAdapter(
       let connection: ReturnType<UuApiEnvironment["seedGrant"]> | undefined;
       const seeded = () => {
         connection ??= (async () => {
-          const issued = await issueGrantAtPeer(fixture.url, account ? callback : undefined);
-          const seed = grantSeed(fixture.url, issued, FIXTURE_STREAM);
+          const issued = await issueGrantAtPeer(
+            fixture.url,
+            entry?.registration.redirectUri,
+            entry?.registration.clientId
+          );
+          const seed = grantSeed(
+            fixture.url,
+            issued,
+            FIXTURE_STREAM,
+            entry?.registration.clientId ?? FIXTURE_CLIENT_ID
+          );
           return await environment.seedGrant(seed, encryptUuApiToken(issued.accessToken, environment.encryptionKey));
         })();
         return connection;

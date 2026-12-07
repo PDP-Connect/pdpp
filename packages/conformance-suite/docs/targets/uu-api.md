@@ -106,6 +106,16 @@ one session on the first collectable source UU API accepts, declares that source
 (`ClientUnderTest.selection`). What UU API pushed reaches the stand-in unchanged, so a member UU API adds or a different source stays
 visible to the cases. Test mode allows 25 connect sessions a day per account; the adapter refuses to use more than 20.
 
+The stand-in registers the OAuth client UU API pushed, read from that first session's pushed request: its `client_id` and its
+`redirect_uri`, whose host is whatever name UU API's own request URL reports (`localhost` under `next dev`, not the `127.0.0.1` the suite
+reached it at). A stand-in that assumed `127.0.0.1` refused UU API's redirect URI, and the peer then sent UU API `error=server_error`.
+
+The CLI asks the target for a fresh target for each client case (`createClientTarget`). `uu-api-target.ts` gives each its own seeded app
+(its own account, so its own 25-session allowance) and its own stand-in and client, while the whole run shares one peer and one catalog
+choice, because UU API was started with one Account origin and one client id. When `UU_DIAGNOSTICS` names a private directory the peer
+and authorizer write shape-only notes (statuses, error codes, whether a value was present, a host) to `suite-account-peer.log` there;
+nothing in it reaches a report.
+
 | Record | Case | What decides it |
 | --- | --- | --- |
 | CL-1 (Core line 2620) | `CL-1/authorization-request-names-only-the-accepted-source` | The stand-in's copy of the pushed detail, and the completed redemption. |

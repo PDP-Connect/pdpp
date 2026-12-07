@@ -14,6 +14,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { createServer } from "node:http";
 import { test } from "node:test";
 import { PreconditionFailed } from "../src/harness/adapter.ts";
+import { startClientFixture } from "../src/harness/client-adapter.ts";
 import { FIXTURE_SELECTION } from "../src/harness/client-oauth.ts";
 import { runFamilyCase } from "../src/harness/runner.ts";
 import {
@@ -33,6 +34,7 @@ const STREAM_MEMBER = /stream member view/u;
 const ACCOUNT_BROKER = /Account broker/u;
 const PROCESSING_PERMISSIONS = /processing_permissions/u;
 const VANA_ACCOUNT = /Vana Account/u;
+const LOOPBACK = /loopback/u;
 const KEY = Buffer.alloc(32, 9).toString("base64");
 const APP_KEY = "uu_test_sk_standin";
 const CLIENT_ID = "fixture-client";
@@ -136,9 +138,15 @@ function json(response: ServerResponse, status: number, body: unknown) {
 }
 
 /** A UU API stand-in: sources, connect sessions and the Account callback, nothing else. */
-async function standInUu(accountOrigin: string, defects: ReadonlySet<Defect> = new Set()) {
+async function standInUu(
+  accountOrigin: string,
+  defects: ReadonlySet<Defect> = new Set(),
+  identity: { readonly clientId: string; readonly callbackOrigin?: (base: string) => string } = { clientId: CLIENT_ID }
+) {
   const sessions = new Map<string, Session>();
   let base = "";
+  // The OAuth client this UU pushes: its callback is on whatever origin its request URL reports.
+  const callbackUrl = () => `${identity.callbackOrigin?.(base) ?? base}/app/connect/callback`;
   const server = createServer(async (request, response) => {
     const url = new URL(request.url ?? "/", base);
     if (url.pathname === "/app/api/v1/sources") {
@@ -184,8 +192,8 @@ async function standInUu(accountOrigin: string, defects: ReadonlySet<Defect> = n
       const par = await fetch(`${accountOrigin}${ACCOUNT_PAR_PATH}`, {
         body: JSON.stringify({
           client_display: { name: "Stand-in" },
-          client_id: CLIENT_ID,
-          redirect_uri: `${base}/app/connect/callback`,
+          client_id: identity.clientId,
+          redirect_uri: callbackUrl(),
           requests: [
             {
               authorization_details: [detail],
@@ -206,7 +214,7 @@ async function standInUu(accountOrigin: string, defects: ReadonlySet<Defect> = n
       }
       sessions.set(state, {
         challengeVerifier: verifier,
-        clientId: CLIENT_ID,
+        clientId: identity.clientId,
         consumed: false,
         requestUri: pushed.request_uri,
         state,
@@ -278,7 +286,7 @@ async function standInUu(accountOrigin: string, defects: ReadonlySet<Defect> = n
         code: url.searchParams.get("code") ?? "",
         code_verifier: session.challengeVerifier,
         grant_type: "authorization_code",
-        redirect_uri: `${base}/app/connect/callback`,
+        redirect_uri: callbackUrl(),
       }),
       method: "POST",
     });
@@ -306,9 +314,9 @@ async function standInUu(accountOrigin: string, defects: ReadonlySet<Defect> = n
   };
 }
 
-async function arrange(defects: ReadonlySet<Defect> = new Set()) {
+async function arrange(defects: ReadonlySet<Defect> = new Set(), identity?: Parameters<typeof standInUu>[2]) {
   const peer = await startAccountPeer();
-  const uu = await standInUu(peer.origin, defects);
+  const uu = await standInUu(peer.origin, defects, identity);
   const adapter = createUuApiAdapter({
     accountPeer: peer,
     appKey: APP_KEY,
@@ -363,6 +371,32 @@ test("a valid handoff completes UU API's authorization and the stand-in redeems 
     await client.fixture.close();
     await close();
   }
+});
+
+test("the stand-in registers the OAuth client UU API pushed, not the one the suite assumed", async () => {
+  // A UU API whose pinned client id is its own, not the suite's `fixture-client`.
+  const { family, close } = await arrange(new Set(), { clientId: "client-pinned-by-this-uu" });
+  const client = await family.openClient();
+  try {
+    const result = await client.authorize(selectionOf(client));
+    assert.deepEqual({ ok: result.ok, status: result.status }, { ok: true, status: 200 });
+    assert.equal(redemptions(client.fixture.requestLog()), 1);
+  } finally {
+    await client.fixture.close();
+    await close();
+  }
+});
+
+test("the stand-in accepts a callback on any loopback name UU API's request URL reports", async () => {
+  for (const callback of ["http://127.0.0.1:9/cb", "http://[::1]:9/cb", "http://localhost:9/cb"]) {
+    // biome-ignore lint/performance/noAwaitInLoops: each registration opens and closes its own stand-in.
+    const fixture = await startClientFixture(undefined, { clientId: "c", redirectUri: callback });
+    await fixture.close();
+  }
+  await assert.rejects(
+    startClientFixture(undefined, { clientId: "c", redirectUri: "http://example.invalid/cb" }),
+    LOOPBACK
+  );
 });
 
 test("the owner's denial at the stand-in reaches UU API as a denial with no handoff", async () => {

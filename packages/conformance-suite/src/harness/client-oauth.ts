@@ -108,7 +108,7 @@ function validateCallback(uri: string | undefined) {
   const callback = new URL(uri);
   if (
     callback.protocol !== "http:" ||
-    !["127.0.0.1", "[::1]"].includes(callback.hostname) ||
+    !["127.0.0.1", "[::1]", "localhost"].includes(callback.hostname) ||
     uri.includes("#") ||
     callback.username ||
     callback.password
