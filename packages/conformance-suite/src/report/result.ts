@@ -32,6 +32,7 @@ import {
   DEFAULT_SPEC_VERSION,
   hasClauseCheck,
 } from "../requirements/matrix.ts";
+import type { OtherPartyDuty } from "../requirements/other-party.ts";
 import { SUITE_SHA256 } from "../suite-identity.ts";
 import type { RefusedStatement, SlotAttestation } from "./attestation.ts";
 import type { GovernanceReview } from "./governance-review.ts";
@@ -155,24 +156,54 @@ export interface AssessmentSubject {
  *
  * `optional` is a MAY record with no case: a permission no target can fail. It is never Pass or Fail, never a suite
  * gap, and never blocks a verdict. The report counts and lists it, so the permission is shown, not hidden.
+ *
+ * `other-party` is a duty that falls on another party in this deployment: the target declares that it holds no record
+ * payload and names who does, and Core places the duty on whoever holds the data. It is never Pass or Fail and it is
+ * not Not applicable, which needs a Core condition shown false. It is counted on its own, outside the subject's
+ * verdict, and cites the Core lines and the declaration. Only a record no case observed takes it: an observed Pass,
+ * Fail or Not applicable always stands.
  */
-export type RecordOutcome = "pass" | "fail" | "not-applicable" | "not-verified" | "not-tested" | "optional";
+export type RecordOutcome =
+  | "pass"
+  | "fail"
+  | "not-applicable"
+  | "not-verified"
+  | "not-tested"
+  | "optional"
+  | "other-party";
 
 /** The one honest outcome of one in-scope Core record. */
 export interface RecordAssessment {
   /** How the outcome arose. `no-case` and `external-artifact` are Not verified before any case ran. */
-  readonly basis: "cases" | "no-case" | "signed-statement" | "external-artifact" | "not-tested" | "optional";
+  readonly basis:
+    | "cases"
+    | "no-case"
+    | "signed-statement"
+    | "external-artifact"
+    | "not-tested"
+    | "optional"
+    | "other-party"
+    | "declared-inapplicable";
   /** For Not verified: assertions that block the judgment, such as a failed version assertion. */
   readonly blockedBy?: readonly string[];
   readonly caseIds: readonly string[];
   /** For Not verified: whose action is missing. */
   readonly cause?: NotVerifiedCause;
+  /** For Not applicable from a target declaration: the Core condition and the evidence it is false. */
+  readonly declaredInapplicability?: {
+    readonly condition: CoreCondition;
+    readonly evidence: readonly [AssertionEvidence, ...AssertionEvidence[]];
+  };
   /** For Not verified: the inputs that are missing. */
   readonly missingInputs: readonly string[];
+  /** For Other party: whose duty it is, the Core lines that place it there, and the declaration it rests on. */
+  readonly otherParty?: OtherPartyDuty;
   readonly outcome: RecordOutcome;
   /** For Not tested: why the record has no test of its own. */
   readonly reason?: string;
   readonly record: RequirementRecord;
+  /** For a signed-statement slot: the statement text the maker must sign. */
+  readonly requiredStatement?: string;
 }
 
 export interface AssessmentCounts {
@@ -186,6 +217,8 @@ export interface AssessmentCounts {
   readonly notVerified: { readonly suite: number; readonly target: number };
   /** In-scope MAY records with no case. Shown beside the outcomes; a permission is neither Pass nor a suite gap. */
   readonly optional: number;
+  /** In-scope records whose duty falls on another party in this deployment. Counted apart, never a Pass. */
+  readonly otherParty: number;
   readonly outOfScope: number;
   readonly pass: number;
 }
@@ -225,7 +258,12 @@ export interface AssessmentReport {
 const isRequiredLevel = (level: RequirementRecord["level"]) =>
   !(level === "should" || level === "should-not" || level === "may");
 
-function assessmentExitCode(subject: AssessmentSubject, required: readonly RecordAssessment[]): 0 | 1 | 2 {
+/**
+ * Another party's duty is outside the subject's verdict: it neither fails the subject nor completes it. A report whose
+ * every required record is another party's is never complete.
+ */
+function assessmentExitCode(subject: AssessmentSubject, records: readonly RecordAssessment[]): 0 | 1 | 2 {
+  const required = records.filter(({ outcome }) => outcome !== "other-party");
   if (required.some(({ outcome }) => outcome === "fail")) {
     return 1;
   }
@@ -266,6 +304,14 @@ function notTestedRecord(record: RequirementRecord, reason: string): RecordAsses
 
 function optionalRecord(record: RequirementRecord): RecordAssessment {
   return { record, basis: "optional", caseIds: [], outcome: "optional", missingInputs: [] };
+}
+
+function otherPartyRecord(
+  record: RequirementRecord,
+  duty: OtherPartyDuty,
+  caseIds: readonly string[]
+): RecordAssessment {
+  return { record, basis: "other-party", caseIds, outcome: "other-party", missingInputs: [], otherParty: duty };
 }
 
 function statementSlot(record: RequirementRecord, signedStatements: readonly SignedStatement[]): RecordAssessment {
@@ -313,6 +359,46 @@ function caseRecord(
   };
 }
 
+const OBSERVED_OUTCOMES: readonly RecordOutcome[] = ["pass", "fail", "not-applicable"];
+
+/**
+ * A record under a declaration. What its cases observed wins: a Pass, a Fail or an observed Not applicable stands
+ * whatever the target declared. Only a record no case observed takes the declared outcome.
+ */
+function declaredRecord(
+  entry: Extract<PlannedRecord, { readonly kind: "declared" }>,
+  assessed: ReadonlyMap<string, AssessedAssertion>,
+  omitted: ReadonlySet<string>,
+  signedStatements: readonly SignedStatement[]
+): RecordAssessment {
+  const [observed] = assessRecords([entry.underlying], assessed, omitted, signedStatements);
+  if (!observed || OBSERVED_OUTCOMES.includes(observed.outcome)) {
+    return observed ?? unverifiedRecord(entry.record, "no-case", "suite", `Assessed result for ${entry.record.id}`);
+  }
+  const { declaration, record } = entry;
+  switch (declaration.kind) {
+    case "other-party":
+      return otherPartyRecord(record, declaration.duty, observed.caseIds);
+    case "not-applicable":
+      return {
+        record,
+        basis: "declared-inapplicable",
+        caseIds: observed.caseIds,
+        outcome: "not-applicable",
+        missingInputs: [],
+        declaredInapplicability: { condition: declaration.condition, evidence: declaration.evidence },
+      };
+    case "statement":
+      return {
+        ...statementSlot(record, signedStatements),
+        caseIds: observed.caseIds,
+        requiredStatement: declaration.statement,
+      };
+    default:
+      throw new Error("Unknown declared outcome.");
+  }
+}
+
 /** Join planned records to the assessed cases. A record takes the worst outcome of its cases. */
 export function assessRecords(
   entries: readonly PlannedRecord[],
@@ -338,6 +424,8 @@ export function assessRecords(
         return optionalRecord(entry.record);
       case "cases":
         return caseRecord(entry.record, entry.cases, assessed, omitted);
+      case "declared":
+        return declaredRecord(entry, assessed, omitted, signedStatements);
       default:
         throw new Error("Unknown planned record.");
     }
@@ -359,6 +447,7 @@ export function countRecords(
     notApplicable: count("not-applicable"),
     notTested: count("not-tested"),
     optional: count("optional"),
+    otherParty: count("other-party"),
     notVerified: {
       suite: unverified.filter((r) => r.cause === "suite").length,
       target: unverified.filter((r) => r.cause !== "suite").length,
@@ -507,13 +596,21 @@ export function buildAssessmentReport({
     });
   const outOfScope = inventory?.outOfScope ?? [];
   const records = assessRecords(entries, assessed, omitted, signedStatements);
+  const settledApart = new Set(
+    records.flatMap(({ basis, caseIds, requiredStatement }) =>
+      basis === "other-party" || basis === "declared-inapplicable" || requiredStatement !== undefined ? caseIds : []
+    )
+  );
+  // A case no one observed under a declared record is not listed as missing work: its record carries the declaration.
+  const observedOnly = (list: readonly AssessedAssertion[]) =>
+    list.filter(({ caseId, outcome }) => !(outcome === "not-verified" && settledApart.has(caseId)));
   return {
     subject,
     ...(suite && { suite }),
     spec: SPEC_SOURCE,
-    required,
-    should,
-    may,
+    required: observedOnly(required),
+    should: observedOnly(should),
+    may: observedOnly(may),
     signedStatements,
     records,
     outOfScope,

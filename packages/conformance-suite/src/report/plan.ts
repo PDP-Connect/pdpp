@@ -6,6 +6,8 @@
 
 import type { ClauseRole, ExternalClauseActor, RequirementRecord } from "../requirements/catalog.ts";
 import { CORE_ROLES } from "../requirements/catalog.ts";
+import type { PlannedDeclaration, TargetDeclarations } from "../requirements/declared-outcomes.ts";
+import { declarationFor } from "../requirements/declared-outcomes.ts";
 import { clauseById, isPartialFor } from "../requirements/matrix.ts";
 import type { NotTestedRecord } from "../requirements/not-tested.ts";
 import { NOT_TESTED_DIRECTLY, statesRequirement } from "../requirements/not-tested.ts";
@@ -37,6 +39,16 @@ export type PlannedRecord =
    * suite gap. V1 asks for no case here, and a case a maintainer adds later replaces this entry.
    */
   | { readonly kind: "optional"; readonly record: RequirementRecord }
+  /**
+   * A record the target's declaration would settle. The cases or slot it would have had stay in `underlying`: an
+   * outcome they observe (Pass, Fail, Not applicable) stands, and the declaration fills only what no case observed.
+   */
+  | {
+      readonly kind: "declared";
+      readonly record: RequirementRecord;
+      readonly declaration: PlannedDeclaration;
+      readonly underlying: PlannedCaseRecord;
+    }
   /** Not verified before anything runs. `suite` means this suite has no case; `target` means an input is missing. */
   | {
       readonly kind: "gap";
@@ -44,6 +56,25 @@ export type PlannedRecord =
       readonly cause: "suite" | "target";
       readonly missingInput: string;
     };
+
+/** A planned record a declaration can sit over: one a case, a slot or a missing suite case would have decided. */
+export type PlannedCaseRecord = Extract<PlannedRecord, { readonly kind: "cases" | "statement-slot" | "gap" }>;
+
+/** The cases a planned entry runs, including those under a declaration. */
+function entryCases(entry: PlannedRecord): readonly AssertionPlanItem[] {
+  if (entry.kind === "declared") {
+    return entryCases(entry.underlying);
+  }
+  return entry.kind === "cases" ? entry.cases : [];
+}
+
+/** A declaration sits over a record a case, a slot or a missing suite case would decide; never over another outcome. */
+function declaredEntry(entry: PlannedRecord, declarations: TargetDeclarations | undefined): PlannedRecord {
+  const declaration = declarations && declarationFor(entry.record, declarations);
+  const sits =
+    entry.kind === "cases" || entry.kind === "statement-slot" || (entry.kind === "gap" && entry.cause === "suite");
+  return declaration && sits ? { kind: "declared", record: entry.record, declaration, underlying: entry } : entry;
+}
 
 export interface AssessmentPlan {
   /** Every case to run, once. */
@@ -127,6 +158,9 @@ function uncoveredEntry(record: RequirementRecord, reasons: ReadonlyMap<string, 
  * `notTested` with no case gets its reason. A client, authorization-server or resource-server record no family case
  * asserts gets the legacy cases its clause-matrix row links, partial rows included. A MAY record with no case is
  * optional. Any other record without a case is Not verified for a suite gap. An external actor's records are assessed only when that actor's artifact is supplied.
+ *
+ * A target's `declarations` sit over the records they name, never over an observed outcome: the record keeps its cases,
+ * and the declaration settles it only if no case observed a Pass, Fail or Not applicable.
  */
 export function buildAssessmentPlan({
   roles,
@@ -134,12 +168,15 @@ export function buildAssessmentPlan({
   cases = registeredFamilyCases(),
   records = CORE_RECORDS,
   notTested = NOT_TESTED_DIRECTLY,
+  declarations,
 }: {
   readonly roles: readonly ClauseRole[];
   readonly artifacts?: readonly ExternalClauseActor[];
   readonly cases?: readonly AssertionPlanItem[];
   readonly records?: readonly RequirementRecord[];
   readonly notTested?: readonly NotTestedRecord[];
+  /** What the target declares about its own outcomes. Absent leaves every record planned as before. */
+  readonly declarations?: TargetDeclarations | undefined;
 }): AssessmentPlan {
   const claimed = new Set<ClauseRole>(roles);
   const supplied = new Set<ClauseRole>(artifacts);
@@ -170,14 +207,14 @@ export function buildAssessmentPlan({
     }
     const found = byRecord.get(record.id);
     if (record.evidenceMethod === "signed-statement") {
-      entries.push({ kind: "statement-slot", record });
+      entries.push(declaredEntry({ kind: "statement-slot", record }, declarations));
     } else if (found?.length) {
-      entries.push({ kind: "cases", record, cases: found });
+      entries.push(declaredEntry({ kind: "cases", record, cases: found }, declarations));
     } else {
-      entries.push(uncoveredEntry(record, reasons));
+      entries.push(declaredEntry(uncoveredEntry(record, reasons), declarations));
     }
   }
-  const plannedCases = entries.flatMap((entry) => (entry.kind === "cases" ? entry.cases : []));
+  const plannedCases = entries.flatMap(entryCases);
   const planned = new Set(plannedCases);
   return {
     entries,

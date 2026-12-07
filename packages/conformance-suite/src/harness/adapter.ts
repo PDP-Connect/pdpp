@@ -23,6 +23,7 @@ import type { ProcessingSupportEvidence } from "../report/section9-scenarios.ts"
 import type { ProductionRelease, SubjectPins } from "../report/subject.ts";
 import type { ApplicabilityDeclarations } from "../requirements/applicability.ts";
 import type { Role } from "../requirements/catalog.ts";
+import type { TargetDeclarations } from "../requirements/declared-outcomes.ts";
 import type { ClientUnderTest } from "./client-adapter.ts";
 import type { DetailExpansionTranscript } from "./detail-expansion-transcript.ts";
 import type { FamilyAdapters } from "./family.ts";
@@ -1200,6 +1201,12 @@ export interface TargetAdapter {
   coLocatedIntrospect?: (accessToken: string) => Promise<PdppResponse | InProcessResponse | null>;
   /** Provision a fresh target for one accessor case, including its private credential and application state. */
   readonly createClientTarget?: () => TargetAdapter | Promise<TargetAdapter>;
+  /**
+   * What the deployment declares about its own outcomes: that it holds no record payload and who does, a Core
+   * condition it shows false, or a statement its maker must sign. A declaration fills only what no case observed; an
+   * observed Pass, Fail or Not applicable always stands.
+   */
+  readonly declarations?: TargetDeclarations;
 
   /**
    * The views this deployment's AS defines, per stream, as the ADAPTER's own

@@ -14,19 +14,49 @@ export function assessmentText(value: string): string {
   );
 }
 
+function settledApartCount(report: AssessmentReport, settledApart: ReadonlySet<string>): number {
+  return report.required.filter(({ caseId }) => settledApart.has(caseId)).length;
+}
+
+/** A declared Not applicable stands only with the record's own Core condition and sourced evidence. */
+function declaredInapplicabilityHolds({ record, declaredInapplicability }: RecordAssessment): boolean {
+  const { trigger } = record;
+  return (
+    declaredInapplicability !== undefined &&
+    trigger.kind === "core-condition" &&
+    declaredInapplicability.condition.coreLine === trigger.coreLine &&
+    declaredInapplicability.condition.condition === trigger.condition &&
+    declaredInapplicability.evidence.some(({ source, observation }) => source.trim() && observation.trim())
+  );
+}
+
 /** Check the record/assertion join before accepting a successful imported report. */
 function hasCompleteCoverage(report: AssessmentReport, required: readonly RecordAssessment[]): boolean {
   if (!(report.subject.id.trim() && report.subject.version.trim() && required.length && report.required.length)) {
     return false;
   }
-  const remaining = new Map(report.required.map((assertion) => [assertion.caseId, assertion]));
+  const settledApart = new Set(
+    report.records.flatMap(({ basis, caseIds }) =>
+      basis === "other-party" || basis === "declared-inapplicable" ? caseIds : []
+    )
+  );
+  const remaining = new Map(
+    report.required.filter(({ caseId }) => !settledApart.has(caseId)).map((assertion) => [assertion.caseId, assertion])
+  );
   if (
-    remaining.size !== report.required.length ||
+    remaining.size !== report.required.length - settledApartCount(report, settledApart) ||
     new Set(required.map(({ record }) => record.id)).size !== required.length
   ) {
     return false;
   }
-  for (const { record, basis, caseIds, outcome } of required) {
+  for (const entry of required) {
+    const { record, basis, caseIds, outcome } = entry;
+    if (basis === "declared-inapplicable") {
+      if (!declaredInapplicabilityHolds(entry)) {
+        return false;
+      }
+      continue;
+    }
     if (basis !== "cases" || caseIds.length === 0) {
       return false;
     }
@@ -54,9 +84,19 @@ function hasCompleteCoverage(report: AssessmentReport, required: readonly Record
   return remaining.size === 0;
 }
 
-function verdictText(implied: 0 | 1 | 2, unverified: number, suiteSide: number, notTested: number): string {
+function verdictText(
+  implied: 0 | 1 | 2,
+  unverified: number,
+  suiteSide: number,
+  notTested: number,
+  otherParty: number
+): string {
   if (implied === 0) {
-    return "every required assertion passed or is not applicable with evidence";
+    return `every required assertion passed or is not applicable with evidence${
+      otherParty > 0
+        ? `; ${otherParty} duties belong to another party in this deployment and are counted apart, not as passes`
+        : ""
+    }`;
   }
   if (implied === 1) {
     return "at least one required assertion failed";
@@ -141,9 +181,41 @@ function optionalView({ record }: RecordAssessment) {
   };
 }
 
-/** A planned duty no case judged: it has no assertion to list, so the record names what is missing. */
-function gapView({ record, basis, cause, missingInputs, blockedBy }: RecordAssessment) {
+/** A duty that falls on another party in this deployment: whose it is, the Core lines that say so, and the declaration. */
+function otherPartyView({ record, otherParty }: RecordAssessment) {
   return {
+    requirementId: assessmentText(record.id),
+    role: assessmentText(record.role),
+    coreLine: record.coreLine,
+    coreText: assessmentText(record.text),
+    dataHolder: assessmentText(otherParty?.dataHolder ?? ""),
+    coreLines: (otherParty?.coreLines ?? []).map(assessmentText),
+    basis: assessmentText(otherParty?.basis ?? ""),
+    declaration: assessmentText(otherParty?.declarationSource ?? ""),
+  };
+}
+
+/** A Core condition the target's declaration shows false, with its sourced evidence. */
+function declaredInapplicableView({ record, declaredInapplicability }: RecordAssessment) {
+  return {
+    requirementId: assessmentText(record.id),
+    coreLine: record.coreLine,
+    coreText: assessmentText(record.text),
+    condition: {
+      coreLine: declaredInapplicability?.condition.coreLine ?? record.coreLine,
+      condition: assessmentText(declaredInapplicability?.condition.condition ?? ""),
+    },
+    evidence: (declaredInapplicability?.evidence ?? []).map(({ source, observation }) => ({
+      source: assessmentText(source),
+      observation: assessmentText(observation),
+    })),
+  };
+}
+
+/** A planned duty no case judged: it has no assertion to list, so the record names what is missing. */
+function gapView({ record, basis, cause, missingInputs, blockedBy, requiredStatement }: RecordAssessment) {
+  return {
+    requiredStatement: requiredStatement === undefined ? undefined : assessmentText(requiredStatement),
     requirementId: assessmentText(record.id),
     coreLine: record.coreLine,
     coreText: assessmentText(record.text),
@@ -168,6 +240,7 @@ export function assessmentView(report: AssessmentReport) {
         notApplicable: count("not-applicable"),
         notVerified: count("not-verified"),
         notTested: count("not-tested"),
+        otherParty: count("other-party"),
         // Only a statement that passed the screen closes a slot. An unscreened report counts none.
         attested: new Set(
           (report.slots ?? [])
@@ -178,6 +251,10 @@ export function assessmentView(report: AssessmentReport) {
       assertions: report.required.filter(({ requirement }) => requirement.role === role).map(assertionView),
       gaps: records.filter(({ basis, outcome }) => basis !== "cases" && outcome === "not-verified").map(gapView),
       notTested: records.filter(({ outcome }) => outcome === "not-tested").map(notTestedView),
+      otherParty: records.filter(({ outcome }) => outcome === "other-party").map(otherPartyView),
+      declaredInapplicable: records
+        .filter(({ basis }) => basis === "declared-inapplicable")
+        .map(declaredInapplicableView),
     };
   });
   const unverified = required.filter((entry) => entry.outcome === "not-verified");
@@ -188,12 +265,19 @@ export function assessmentView(report: AssessmentReport) {
   let implied: 0 | 1 | 2 = 2;
   if (failed) {
     implied = 1;
-  } else if (unverified.length === 0 && hasCompleteCoverage(report, required)) {
+  } else if (
+    unverified.length === 0 &&
+    hasCompleteCoverage(
+      report,
+      required.filter(({ outcome }) => outcome !== "other-party")
+    )
+  ) {
     implied = 0;
   }
   const exitCodeDisagrees = implied !== report.exitCode;
   const notTested = required.filter((entry) => entry.outcome === "not-tested").length;
-  const headline = verdictText(implied, unverified.length, suiteSide, notTested);
+  const otherParty = required.filter((entry) => entry.outcome === "other-party").length;
+  const headline = verdictText(implied, unverified.length, suiteSide, notTested, otherParty);
   const verdict = exitCodeDisagrees
     ? `${headline}; the report's exit code ${report.exitCode} disagrees with its records (expected ${implied})`
     : headline;
@@ -214,7 +298,11 @@ export function assessmentView(report: AssessmentReport) {
       revision: report.suite.revision === null ? null : assessmentText(report.suite.revision),
       dirty: report.suite.dirty,
     },
-    scope: { inScope: report.counts.inScope, outOfScope: report.counts.outOfScope },
+    scope: {
+      inScope: report.counts.inScope,
+      outOfScope: report.counts.outOfScope,
+      otherParty: report.counts.otherParty,
+    },
     exitCode: report.exitCode,
     exitCodeDisagrees,
     impliedExitCode: implied,

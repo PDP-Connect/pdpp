@@ -19,6 +19,7 @@ import type { HeldDataPassThrough, PassThroughGrant } from "../harness/held-data
 import type { AccountPeer } from "./uu-account-peer.ts";
 import type { AccountAuthorizer, AccountAuthorizerInput } from "./uu-api-authorize.ts";
 import { createAccountAuthorizer, FIXTURE_CLIENT_ID } from "./uu-api-authorize.ts";
+import { UU_API_DECLARATIONS } from "./uu-api-declarations.ts";
 import type { createUuLocalObserver, UuSeededGrantScope } from "./uu-api-observer.ts";
 
 const IV_BYTES = 12;
@@ -417,6 +418,7 @@ export function createUuApiAdapter(
       singleUseGrants: false,
       views: false,
     },
+    declarations: UU_API_DECLARATIONS,
     families: { heldData },
     issueGrant: () =>
       Promise.reject(missing("Role: UU API is a client; grant issuance is an AS duty out of scope here.")),
