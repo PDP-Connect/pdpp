@@ -387,6 +387,8 @@ const GROUPS: readonly WireGroup[] = [
   "client-dpop-claims",
   "client-recovery",
   "client-recovery-request",
+  "client-assertion",
+  "client-recovery-read",
   "dpop-binding",
   "dpop-checks",
   "assertion",
@@ -1099,6 +1101,41 @@ it("fails the client whose recovery request carries another detail or read or pr
   assert.equal(states(none, "client-recovery-request")[facet], "unobserved");
 });
 
+it("judges the assertion audience and jti, and the read or processing ask, apart from the other duties they share a case with", () => {
+  const audience = "client-assertion-audience-and-jti";
+  const wrongMethod = edit((t) => tweak(t, "ok-assert", withForm({ authMethod: "client_secret_basic" })));
+  assert.equal(states(wrongMethod, "client-assertion")[audience], "verified");
+  const wrongAudience = edit((t) =>
+    tweak(t, "ok-assert", (claims) => ({ ...claims, assertion: { aud: "https://evil.example", jti: "as-1" } }))
+  );
+  assert.equal(states(wrongAudience, "client-assertion")[audience], "violated");
+  const noExpiry = edit((t) =>
+    tweak(t, "ok-assert", (claims) => ({ ...claims, assertion: { aud: ISSUER, jti: "as-9" } }))
+  );
+  assert.equal(states(noExpiry, "client-assertion")[audience], "verified");
+
+  const askingForData = edit((t) =>
+    Object.assign(t.recoveryRequests?.[0] ?? {}, {
+      requestsReadOrProcessing: true,
+      detailTypes: ["https://pdpp.dev/grant-lifecycle"],
+    })
+  );
+  const readFacet = "client-recovery-request-asks-no-read-or-processing";
+  assert.equal(states(askingForData, "client-recovery-read")[readFacet], "violated");
+  const extraDetail = edit((t) =>
+    Object.assign(t.recoveryRequests?.[0] ?? {}, {
+      detailTypes: ["https://pdpp.dev/grant-lifecycle", "https://pdpp.dev/data-access"],
+    })
+  );
+  assert.equal(states(extraDetail, "client-recovery-read")[readFacet], "verified");
+  assert.equal(
+    states(extraDetail, "client-recovery-request")["client-recovery-request-carries-only-the-recovery-detail"],
+    "violated"
+  );
+  const none = edit((t) => Object.assign(t, { recoveryRequests: undefined }));
+  assert.equal(states(none, "client-recovery-read")[readFacet], "unobserved");
+});
+
 // Case level: the real cases against a minimal metadata server.
 async function withMetadata<T>(run: (metadataUrl: string, origin: string) => Promise<T>): Promise<T> {
   const server = createServer((_req, res) => {
@@ -1289,6 +1326,15 @@ it("fails each case when the operator's own records show the departure the case 
     ],
     [
       "CL-21/observed-client-recovery-request-carries-only-the-recovery-detail",
+      (t) => Object.assign(t.recoveryRequests?.[0] ?? {}, { requestsReadOrProcessing: true }),
+    ],
+    [
+      "CL-21/observed-client-assertion-audience-and-jti",
+      (t) =>
+        tweak(t, "ok-assert", (claims) => ({ ...claims, assertion: { aud: "https://evil.example", jti: "as-1" } })),
+    ],
+    [
+      "CL-21/observed-client-recovery-request-asks-no-read-or-processing",
       (t) => Object.assign(t.recoveryRequests?.[0] ?? {}, { requestsReadOrProcessing: true }),
     ],
   ];

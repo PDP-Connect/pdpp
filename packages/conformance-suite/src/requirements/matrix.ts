@@ -7194,6 +7194,17 @@ const SECTION_7: readonly ClauseEntry[] = [
       "The AS refuses mixed ordinary/recovery and recovery with injected processing terms. The client case judges the detail types and read or processing request of the client's own captured recovery authorization requests. Without such records, or with a client that has captured none, the client's construction of recovery details stays unverified.",
   },
   {
+    clauseId: "7.22-2b",
+    requirementIds: ["AS-39", "CL-21"],
+    level: "must",
+    role: ["client"],
+    text: "A recovery request MUST contain no other authorization detail and MUST NOT request read or processing authority.",
+    specAnchor: "#lifecycle-recovery",
+    applicability: "client sends a lifecycle recovery request",
+    observable: "client-capture",
+    caseIds: ["CL-21/observed-client-recovery-request-asks-no-read-or-processing"],
+  },
+  {
     clauseId: "7.22-3",
     requirementIds: ["AS-39", "AS-47"],
     level: "must",

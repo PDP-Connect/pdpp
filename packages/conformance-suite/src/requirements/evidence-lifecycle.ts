@@ -369,6 +369,7 @@ export const LIFECYCLE_PROCEDURES: readonly EvidenceProcedure[] = [
       "7.21-18",
       "7.22-1",
       "7.22-2",
+      "7.22-2b",
       "7.22-3",
       "7.22-4",
       "7.22-5",

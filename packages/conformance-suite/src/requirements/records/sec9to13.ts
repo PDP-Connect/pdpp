@@ -2694,7 +2694,8 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     leadInLine: 2618,
     level: "normative-statement",
     role: "client",
-    evidenceMethod: "isolated-control",
+    // Slot: A statement about the client's internal policy; no exchange the suite runs shows that policy.
+    evidenceMethod: "signed-statement",
     trigger: { kind: "unconditional" },
     text: "A client with no provenance-dependent policy has nothing to check.",
   },
@@ -2914,7 +2915,8 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     leadInLine: 2618,
     level: "normative-statement",
     role: "client",
-    evidenceMethod: "isolated-control",
+    // Slot: Training runs inside the client; no exchange the suite runs shows a training run.
+    evidenceMethod: "signed-statement",
     trigger: { kind: "unconditional" },
     text: "Trains on PDPP inputs only when every contributing PDPP input has covering training permission and valid processing authority, as [AI training](#ai-training) defines, regardless of purpose code or acquisition grant.",
   },
@@ -2934,7 +2936,8 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     leadInLine: 2618,
     level: "normative-statement",
     role: "client",
-    evidenceMethod: "isolated-control",
+    // Slot: The client's internal reading of a legacy purpose code; no exchange the suite runs shows that reading.
+    evidenceMethod: "signed-statement",
     trigger: { kind: "unconditional" },
     text: "Treats the legacy purpose code `https://pdpp.dev/purpose/ai_training` as conferring no training authority.",
   },
@@ -3203,7 +3206,8 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     leadInLine: 2618,
     level: "normative-statement",
     role: "client",
-    evidenceMethod: "isolated-control",
+    // Slot: The client's internal inference of disclosure authority; no exchange the suite runs shows the inference.
+    evidenceMethod: "signed-statement",
     trigger: { kind: "unconditional" },
     text: "Does not infer independent-recipient disclosure authority from purpose, an owner action instruction, a claim, a positive assessment, an erasure exception, or read-token activity.",
   },
@@ -4625,7 +4629,8 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     leadInLine: 2656,
     level: "normative-statement",
     role: "client",
-    evidenceMethod: "isolated-control",
+    // Slot: The client's internal classification of an arrangement; no exchange the suite runs shows it.
+    evidenceMethod: "signed-statement",
     trigger: { kind: "unconditional" },
     text: "The client's classification does not treat that arrangement alone as independent disclosure.",
   },
@@ -4635,7 +4640,8 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     leadInLine: 2656,
     level: "normative-statement",
     role: "client",
-    evidenceMethod: "isolated-control",
+    // Slot: The client applies erasure deadlines to a party inside the client; no exchange the suite runs shows it.
+    evidenceMethod: "signed-statement",
     trigger: { kind: "unconditional" },
     text: "The client applies the same erasure deadlines to the party.",
   },
@@ -5131,7 +5137,8 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     coreLine: 2765,
     level: "should",
     role: "client",
-    evidenceMethod: "isolated-control",
+    // Slot: How an automated agent treats records is internal to that agent; no exchange the suite runs shows it.
+    evidenceMethod: "signed-statement",
     trigger: { kind: "unconditional" },
     text: "A client that gives records to an automated agent SHOULD treat them as untrusted data.",
   },
@@ -5439,7 +5446,8 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     coreLine: 2799,
     level: "should",
     role: "client",
-    evidenceMethod: "isolated-control",
+    // Slot: The data a client needs depends on its stated purpose, which no exchange the suite runs carries.
+    evidenceMethod: "signed-statement",
     trigger: { kind: "unconditional" },
     text: "Clients SHOULD request only the data they need for their stated purpose.",
   },

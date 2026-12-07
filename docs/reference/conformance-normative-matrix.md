@@ -36,12 +36,12 @@ locked PDPP text. A separate profile or standard requires its own named plan.
 
 ## Totals
 
-Clauses enumerated: **775**.
+Clauses enumerated: **776**.
 
 | MUST clauses | Count |
 | --- | --- |
-| Total | **706** |
-| With an AS, RS or client case | **632** |
+| Total | **707** |
+| With an AS, RS or client case | **633** |
 | With a separate Source declaration check | **12** |
 | With a separate report publisher check | **2** |
 | With a separate profile publisher check | **3** |
@@ -59,11 +59,11 @@ These are plan counts before a target runs. Each row includes conditional clause
 | --- | ---: | ---: | ---: | ---: |
 | authorization-server | 371 | 93 | 256 | 22 |
 | resource-server | 201 | 22 | 174 | 5 |
-| client | 119 | 31 | 85 | 3 |
+| client | 120 | 32 | 85 | 3 |
 
 | Level | Clauses |
 | --- | --- |
-| MUST | 706 |
+| MUST | 707 |
 | MAY | 28 |
 | SHOULD | 41 |
 
@@ -71,7 +71,7 @@ These are plan counts before a target runs. Each row includes conditional clause
 | --- | --- |
 | resource-server | 223 |
 | authorization-server | 395 |
-| client | 139 |
+| client | 140 |
 | source-declaration | 25 |
 | profile-publisher | 26 |
 | registry-maintainer | 2 |
@@ -88,7 +88,7 @@ above the clause total.
 | adapter-observed | 158 |
 | review-only | 84 |
 | declaration-static | 23 |
-| client-capture | 122 |
+| client-capture | 123 |
 | artifact-static | 2 |
 
 ## Clauses by Section 9 item
@@ -679,6 +679,7 @@ Provides the grant lifecycle operation and advertises `pdpp_grant_lifecycle_endp
 | `7.21-27` | 1748 | MUST | client-capture | `AS-42/C9-legal-hold-display-and-correction-history` | — | — |
 | `7.22-1` | 1804 | MUST | black-box-http | `AS-47/advertises-lifecycle-recovery-authorization-detail`<br>`AS-47/recovery-does-not-create-or-reopen-data-grant`<br>`AS-33/advertised-issuer-metadata-identifies-core-detail-types` | Checks the linked AS's Core recovery metadata. Recovery request validation and end-to-end functionality are covered separately where supplied. | [lifecycle-recovery-flow](#lifecycle-recovery-flow) |
 | `7.22-2` | 1804 | MUST | black-box-http | `AS-47/D3-recovery-only-queries-and-writes-covered-grants`<br>`AS-47/rejects-malformed-and-unapproved-recovery-details`<br>`CL-21/observed-client-recovery-request-carries-only-the-recovery-detail` | The AS refuses mixed ordinary/recovery and recovery with injected processing terms. The client case judges the detail types and read or processing request of the client's own captured recovery authorization requests. Without such records, or with a client that has captured none, the client's construction of recovery details stays unverified. | [lifecycle-recovery-flow](#lifecycle-recovery-flow) |
+| `7.22-2b` | 1804 | MUST | client-capture | `CL-21/observed-client-recovery-request-asks-no-read-or-processing` | — | — |
 | `7.22-3` | 1804 | MUST | adapter-observed | `AS-47/rejects-malformed-and-unapproved-recovery-details` | — | — |
 | `7.22-4` | 1806 | MUST | adapter-observed | `AS-47/rejects-malformed-and-unapproved-recovery-details` | — | — |
 | `7.22-5` | 1806 | MUST | adapter-observed | `AS-47/rejects-malformed-and-unapproved-recovery-details` | — | — |
@@ -1601,6 +1602,7 @@ While it runs and it or a party acting for it holds held data of a grant, attemp
 | `7.21-12` | 1715 | MUST | client-capture | `CL-21/observed-client-dpop-proof-claims` | Only the client's captured DPoP-bound requests are judged for htm and htu, never a foreign proof found in an AS audit. Only records the operator already holds are read; the suite sends no request, so a condition absent from them stays unverified. | [lifecycle-sender-proof](#lifecycle-sender-proof) |
 | `7.21-13` | 1715 | MUST | client-capture | `CL-21/observed-client-dpop-proof-claims` | Only the client's captured requests for a DPoP-bound access or recovery token are judged. The expected digest comes from the independent credential record. Only records the operator already holds are read; the suite sends no request, so a condition absent from them stays unverified. | [lifecycle-sender-proof](#lifecycle-sender-proof) |
 | `7.21-17` | 1717 | MUST | client-capture | `CL-21/observed-client-recovers-lifecycle-access` | One observed recovery after a refused disabled token covers the public-client path. The confidential-client path and a client that never needed recovery stay unverified. Only records the operator already holds are read; the suite sends no request, so a condition absent from them stays unverified. | [lifecycle-token-eligibility](#lifecycle-token-eligibility) |
+| `7.22-2b` | 1804 | MUST | client-capture | `CL-21/observed-client-recovery-request-asks-no-read-or-processing` | — | — |
 
 ### CL-22 (client, MUST)
 

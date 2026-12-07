@@ -235,7 +235,9 @@ export type WireGroup =
   | "client-authentication"
   | "client-dpop-claims"
   | "client-recovery"
-  | "client-recovery-request";
+  | "client-recovery-request"
+  | "client-assertion"
+  | "client-recovery-read";
 
 type ProofDefect =
   | "dpop-missing"
@@ -1198,6 +1200,22 @@ function recoveryRequestFacet(trace: LifecycleWireTrace): WireFinding {
     : unobserved(facet, "No captured client recovery request.");
 }
 
+/** Core 7.22: a recovery request asks for no read or processing authority. The detail-type rule is judged separately. */
+function recoveryReadFacet(trace: LifecycleWireTrace): WireFinding {
+  const facet = "client-recovery-request-asks-no-read-or-processing";
+  const sent = trace.recoveryRequests ?? [];
+  const bad = sent.filter((row) => row.requestsReadOrProcessing);
+  if (bad.length) {
+    return violated(
+      facet,
+      `The client's recovery request ${bad.map((row) => row.requestId).join(", ")} asked for read or processing authority.`
+    );
+  }
+  return sent.length
+    ? verified(facet, `${sent.length} captured client recovery request(s) ask for no read or processing authority.`)
+    : unobserved(facet, "No captured client recovery request.");
+}
+
 function sameGrantScope(retried: readonly string[], retained: readonly string[]): boolean {
   const retriedIds = new Set(retried);
   return (
@@ -1423,9 +1441,21 @@ const assertionDefected = (tx: Transaction) =>
 
 function clientFindings(
   transactions: readonly Transaction[],
-  group: "client-request-shape" | "client-authentication" | "client-dpop-claims"
+  group: "client-request-shape" | "client-authentication" | "client-assertion" | "client-dpop-claims"
 ): WireFinding[] {
   const bound = (tx: Transaction) => Boolean(tx.control.boundKeyThumbprint);
+  if (group === "client-assertion") {
+    // Core 7 (Assertions and proofs): aud and jti only. Expiry is not part of this duty.
+    return [
+      clientFacet(
+        "client-assertion-audience-and-jti",
+        transactions,
+        clientAssertionObservable,
+        (tx) => tx.defects.some((defect) => defect === "assertion-missing" || ASSERTION.includes(defect)),
+        "assertion audience and jti"
+      ),
+    ];
+  }
   if (group === "client-request-shape") {
     return [
       clientFacet(
@@ -1719,6 +1749,7 @@ export function evaluateWire(trace: unknown, expected: WireExpectations, group: 
       return { problems, findings: invalidRequestFindings(transactions) };
     case "client-request-shape":
     case "client-authentication":
+    case "client-assertion":
     case "client-dpop-claims":
       return { problems, findings: clientFindings(transactions, group) };
     case "client-recovery":
@@ -1727,6 +1758,8 @@ export function evaluateWire(trace: unknown, expected: WireExpectations, group: 
       return { problems, findings: [recoveredFacet(trace, transactions, false)] };
     case "client-recovery-request":
       return { problems, findings: [recoveryRequestFacet(trace)] };
+    case "client-recovery-read":
+      return { problems, findings: [recoveryReadFacet(trace)] };
     case "disabled-token":
       return { problems, findings: [disabledTokenFinding(trace, transactions)] };
     case "revocation-retry":

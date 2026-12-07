@@ -161,6 +161,16 @@ export const LIFECYCLE_WIRE_OBSERVATION_CASES = [
     "client-recovery-request"
   ),
   clientWireCase(
+    "observed-client-assertion-audience-and-jti",
+    "A client that authenticates with a JWT assertion sets its aud to the AS issuer identifier and includes a non-empty jti.",
+    "client-assertion"
+  ),
+  clientWireCase(
+    "observed-client-recovery-request-asks-no-read-or-processing",
+    "A client's recovery authorization request asks for no read or processing authority.",
+    "client-recovery-read"
+  ),
+  clientWireCase(
     "observed-client-recovers-lifecycle-access",
     "A client whose token was disabled and refused later recovers lifecycle access with no data grant or read authority.",
     "client-recovery"
