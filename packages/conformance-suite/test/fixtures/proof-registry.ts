@@ -1280,6 +1280,10 @@ export const BESPOKE_PROOFS: readonly { readonly caseId: string; readonly proof:
     proof: "as8-colocated-introspect.test.ts: stays-active-after-revoke stub",
   },
   {
+    caseId: "AS-8/inactive-introspection-withholds-token-details",
+    proof: "as8-colocated-introspect.test.ts: discloses-extra-fields-when-inactive stub",
+  },
+  {
     caseId: "AS-3/issued-grant-artifact-matches-section-7-schema",
     proof: "grant-schema-oracle.test.ts: missing-version artifact",
   },
