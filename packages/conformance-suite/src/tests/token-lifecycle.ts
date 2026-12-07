@@ -219,7 +219,7 @@ const discovery = deploymentCase(
       return unverified("RFC 8414 metadata was unavailable or undecodable.");
     }
     return sameUrl(object(metadata.json).revocation_endpoint, fixture.revocationUrl)
-      ? pass()
+      ? pass([metadata.evidence])
       : fail("The advertised revocation endpoint did not match the supported RFC 7009 endpoint.");
   }
 );
@@ -236,7 +236,7 @@ const lifecycleDiscovery = deploymentCase(
       return unverified("A decoded OAuth metadata document for the lifecycle discovery duty.");
     }
     return lifecycleEndpoint(metadata.pdpp_grant_lifecycle_endpoint)
-      ? pass()
+      ? pass([response.evidence])
       : fail("Decoded OAuth metadata did not advertise a well-formed lifecycle endpoint.");
   }
 );
