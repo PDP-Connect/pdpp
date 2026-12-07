@@ -25,7 +25,14 @@ const legacy = (caseId: string): ConformanceCase => {
   return found;
 };
 
-/** Legacy client oracle → the Section 9 client item it observes. */
+/**
+ * Legacy client oracle → the Section 9 client item it observes.
+ *
+ * A label may name several records with `A+B`: the case on that row then cites every named record,
+ * and because its one scripted verdict judges each of them (`CASE_JUDGEMENTS`), that verdict decides
+ * each one. Adding a record this way changes no case logic — it links a duty an existing case already
+ * judges on observed wire evidence to the record that states it.
+ */
 const BINDINGS: readonly (readonly [HeldDataLabel, string, { reader?: "authorization-result" }?])[] = [
   ["CL-1", "CL-1/authorization-request-names-only-the-accepted-source"],
   ["5.8-4-cl", "CL-1/selected-view-uri-is-sent-as-an-opaque-identifier"],
@@ -33,18 +40,22 @@ const BINDINGS: readonly (readonly [HeldDataLabel, string, { reader?: "authoriza
   ["CL-3a", "CL-3/forwards-cursors-as-opaque-values"],
   ["CL-3b", "CL-3/changes-since-does-not-reuse-next-cursor"],
   ["CL-4", "CL-4/stores-terminal-next-changes-since"],
-  ["CL-5a", "CL-5/full-resync-after-cursor-expired"],
+  // 8.12-13: a 410 `cursor_expired` restarts from `beginning`.
+  ["CL-5a+8.12-13", "CL-5/full-resync-after-cursor-expired"],
   ["CL-5a", "CL-5/endpoint-cursor-expiry-also-full-resyncs"],
   ["CL-5b", "CL-5/beginning-session-replaces-the-stored-copy"],
   ["CL-5c", "CL-5/sync-record-replaces-fields-and-preserves-null"],
-  ["CL-7a", "CL-7/unknown-error-code-keeps-http-status-authoritative"],
+  // 8.16-1: an unrecognized error code stays opaque behind the actual HTTP status.
+  ["CL-7a+8.16-1", "CL-7/unknown-error-code-keeps-http-status-authoritative"],
   ["CL-7b", "CL-7/status-incompatible-code-does-not-override-status"],
   ["CL-7b", "CL-7/unknown-error-code-preserves-bearer-challenge"],
-  ["CL-7d", "CL-7/unknown-error-identifiers-do-not-break-parser"],
+  // 8.16-4: unknown error identifiers do not cause a parse failure.
+  ["CL-7d+8.16-4", "CL-7/unknown-error-identifiers-do-not-break-parser"],
   ["CL-8a", "CL-8/reads-source-kind-from-grant"],
   ["CL-8b", "CL-8/unknown-source-kind-does-not-satisfy-known-kind-policy"],
   ["CL-9a", "CL-9/later-read-stops-using-invalid-token"],
-  ["CL-10b", "CL-10/tombstone-matches-instance-and-record"],
+  // CL-10a: a record is identified by its `instance_id` and `id` together.
+  ["CL-10b+CL-10a", "CL-10/tombstone-matches-instance-and-record"],
   ["CL-11a", "CL-11/empty-results-and-record-misses-stay-query-local"],
   ["CL-12", "CL-12/requests-detail-type-only-after-metadata-establishes-support"],
   ["CL-13a", "CL-13/uninterpretable-grant-prevents-disclosure-request"],
@@ -58,7 +69,8 @@ const BINDINGS: readonly (readonly [HeldDataLabel, string, { reader?: "authoriza
   ["CL-13a", "CL-13/disclosure-requests-follow-the-issued-result"],
   ["CL-13b", "CL-13/authorization-is-not-inferred-from-token-syntax"],
   ["CL-14", "CL-14/accepts-projected-record-against-full-schema"],
-  ["CL-15b", "CL-15/ignores-list-and-record-response-extensions"],
+  // CL-15a: unrecognized members of a Core-defined object are ignored.
+  ["CL-15b+CL-15a", "CL-15/ignores-list-and-record-response-extensions"],
   ["CL-16b", "CL-16/ignores-unknown-evidence-type-and-role"],
   ["CL-16c", "4.7-12/evidence-uri-is-not-retrieved-without-a-profile-definition"],
   ["CL-16d", "4.7-9/unverifiable-binding-supplies-no-provenance"],
@@ -69,10 +81,13 @@ const BINDINGS: readonly (readonly [HeldDataLabel, string, { reader?: "authoriza
   ["CL-28", "CL-28/lifecycle-query-goes-to-the-issuer-that-delivered-the-grant"],
   ["CL-28", "CL-28/lifecycle-report-goes-to-the-issuer-that-delivered-the-grant"],
   ["CL-32a", "CL-32/pins-http-version-on-record-read"],
-  ["CL-32a", "CL-32/rejects-unconfirmed-http-version-on-record-read"],
+  // 8.17-15: a success is used only when it carries exactly one matching `PDPP-Version`.
+  ["CL-32a+8.17-15", "CL-32/rejects-unconfirmed-http-version-on-record-read"],
   ["CL-32a", "CL-32/confirms-only-the-exact-http-version-identifier"],
-  ["CL-32a", "CL-32/pins-http-version-through-sync-pagination"],
-  ["CL-32a", "CL-32/refuses-data-from-unconfirmed-http-version"],
+  // 8.17-19: one identifier throughout a pagination or synchronization session.
+  ["CL-32a+8.17-19", "CL-32/pins-http-version-through-sync-pagination"],
+  // 8.17-16 and 8.L2488c: a failed version check is a protocol failure whose data is not used.
+  ["CL-32a+8.17-16+8.L2488c", "CL-32/refuses-data-from-unconfirmed-http-version"],
   ["CL-32b", "CL-32/version-looking-query-base-does-not-select-the-http-contract"],
   ["CL-33a", "CL-33/mandatory-fields-follow-the-issued-grant-before-disclosure"],
   ["5.4-5", "5.4-5/client-does-not-override-display-descriptions"],

@@ -89,6 +89,9 @@ export function legacyFamilyCase({ client: options, legacy, requirements }: Lega
     caseId: legacy.caseId,
     family: "heldData",
     requirements,
+    // One scripted scenario states its whole oracle together, so the one verdict it returns
+    // judges every record the binding cites. `CASE_JUDGEMENTS` records the same claim per case.
+    verdict: "every-record" as const,
     async run(family: HeldDataFamily) {
       const client = await family.openClient({
         ...options,
