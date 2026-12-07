@@ -6,6 +6,7 @@ import type { ConformanceCase } from "../harness/runner.ts";
 import { fail, pass } from "../harness/runner.ts";
 import { decodeWireDecision } from "../harness/verdict-policy.ts";
 import { heldDataCase, holds, record, T0, unverified } from "./held-data.ts";
+import { invalidRetentionScenario, withPassThrough } from "./held-data-pass-through.ts";
 import { reachedReview } from "./selection-validation.ts";
 
 const INVALID_DURATIONS = ["P1M", "P1Y", "P1W", "PT24H", "P1DT1H", "P0D", "P-1D", "P1.5D", "1D", 7] as const;
@@ -69,7 +70,7 @@ const rejectsInvalidRetention: ConformanceCase = {
   },
 };
 
-const invalidRetentionAlreadyDue = heldDataCase(
+const invalidRetentionAlreadyDueStored = heldDataCase(
   "CL-23",
   "invalid-retention-duration-is-already-due",
   "A client shown an invalid retention duration treats disposal as already due before using any covered record.",
@@ -117,6 +118,11 @@ const invalidRetentionAlreadyDue = heldDataCase(
     }
     return unresolved === undefined ? pass() : unverified(unresolved);
   }
+);
+
+const invalidRetentionAlreadyDue = withPassThrough(
+  invalidRetentionAlreadyDueStored,
+  invalidRetentionScenario(INVALID_DURATIONS)
 );
 
 export const RETENTION_FORMAT_CASES = [rejectsInvalidRetention, invalidRetentionAlreadyDue] as const;

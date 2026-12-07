@@ -125,6 +125,7 @@ export const CASE_JUDGEMENTS: Readonly<Record<string, Readonly<Record<string, st
   "CL-24/C8-downstream-absolute-deadlines": ALL,
   "CL-23/C8-backup-restore-replays-erasure": ALL,
   "CL-23/C9-event-legal-retention": ALL,
+  "CL-23/C9-retained-report-carries-event-end": ALL,
   "CL-23/C9-unknown-legal-retention": ALL,
   "CL-21/C1-reacquisition-restarts-attempts-before-use": ALL,
   "CL-24/C8-processor-mixed-derivative-deleted-with-restart-before-receipt": ALL,

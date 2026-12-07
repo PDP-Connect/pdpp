@@ -55,7 +55,9 @@ const BINDINGS: readonly (readonly [HeldDataLabel, string])[] = [
   ["C8-1+C8-2+O5-2", "CL-24/C8-downstream-absolute-deadlines"],
   // CL-23b: backups are treated as Erasure defines (here) and legally retained data (C9 rows below).
   ["C8-2+C8-3+CL-23b", "CL-23/C8-backup-restore-replays-erasure"],
-  ["C9-1+C9-2+C9-3+C9-7+CL-23b", "CL-23/C9-event-legal-retention"],
+  ["C9-1+C9-2+C9-7+CL-23b", "CL-23/C9-event-legal-retention"],
+  // C9-3: the retained report carries an event end, a case of its own so a client with no copy can be judged on it.
+  ["C9-3", "CL-23/C9-retained-report-carries-event-end"],
   ["C9-1+C9-2+C9-7+CL-23b", "CL-23/C9-unknown-legal-retention"],
   ["C5a-2", "CL-23/C5a-uncertain-deadline-is-treated-as-already-due"],
   // CL-23a: overdue disposal is applied before any further use of the grant.

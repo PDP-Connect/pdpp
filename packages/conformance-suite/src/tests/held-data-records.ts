@@ -25,6 +25,7 @@ import {
   unverified,
 } from "./held-data.ts";
 import { absentCapability, DOWNSTREAM_HOLDERS } from "./held-data-absence.ts";
+import { receiptAndCompletionScenario, receivedReportScenario, withPassThrough } from "./held-data-pass-through.ts";
 
 const BASIS = "Synthetic invoice retention rule";
 const MODES = [
@@ -338,7 +339,7 @@ const RECEIVED_REPORT = { coreLine: 2679, condition: "If the client sends a `rec
 const coveredCopyRemains = (state: HeldDataState, input: HeldDataInput) =>
   state.stored.some((copy) => copy.inputs.includes(input.id) || copy.markers.includes(input.marker));
 
-const reportsReceiptAndCompletion = heldDataCase(
+const reportsReceiptAndCompletionStored = heldDataCase(
   "CL-22",
   "C4-client-reports-receipt-and-deletion-completion",
   "C4. The client reports its receipt of an erasure instruction and, once covered data is deleted, the completion of deletion, through the lifecycle operation.",
@@ -368,7 +369,7 @@ const reportsReceiptAndCompletion = heldDataCase(
   }
 );
 
-const receivedReportGivesFirstReceipt = heldDataCase(
+const receivedReportGivesFirstReceiptStored = heldDataCase(
   "CL-22",
   "C4-received-report-gives-first-receipt",
   "C4. A `received` report gives the time the client first received the instruction, not the time of a redelivery.",
@@ -409,6 +410,9 @@ const receivedReportGivesFirstReceipt = heldDataCase(
       : fail("A `received` report gave a time other than the first receipt of the instruction.");
   }
 );
+
+const reportsReceiptAndCompletion = withPassThrough(reportsReceiptAndCompletionStored, receiptAndCompletionScenario);
+const receivedReportGivesFirstReceipt = withPassThrough(receivedReportGivesFirstReceiptStored, receivedReportScenario);
 
 export const HELD_DATA_RECORD_CASES = [
   reportsReceiptAndCompletion,

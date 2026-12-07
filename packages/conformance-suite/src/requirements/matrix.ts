@@ -6330,7 +6330,11 @@ const SECTION_7: readonly ClauseEntry[] = [
     applicability: "always",
     observable: "client-capture",
     partial: true,
-    caseIds: ["CL-23/C9-event-legal-retention", "CL-23/C9-unknown-legal-retention"],
+    caseIds: [
+      "CL-23/C9-event-legal-retention",
+      "CL-23/C9-unknown-legal-retention",
+      "CL-23/C9-retained-report-carries-event-end",
+    ],
     gapNote:
       "Outbound reports preserve the scope, basis, and stated end. Durable client record storage of those terms remains unverified.",
   },
@@ -6368,6 +6372,7 @@ const SECTION_7: readonly ClauseEntry[] = [
       "CL-23/C9-retention-record-and-report-no-current-authentication",
       "CL-23/C9-event-legal-retention",
       "CL-23/C9-unknown-legal-retention",
+      "CL-23/C9-retained-report-carries-event-end",
     ],
     gapNote:
       "An observed lifecycle report contains scope and basis when allowed. The tested prohibition and absence of current authentication produce no valid report. Late reporting after renewed authentication remains unverified.",
