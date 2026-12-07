@@ -10,9 +10,16 @@
 // so bearer tokens must never reach a report file. Redaction happens here, on
 // the way into the record, rather than as a cleanup pass that can be skipped.
 
+import { AsyncLocalStorage } from "node:async_hooks";
 import type { Evidence } from "../report/result.ts";
 import { EVIDENCE_BODY_LIMIT } from "../report/result.ts";
 import { PreconditionFailed } from "./adapter.ts";
+import {
+  CORE_QUERY_ROUTES,
+  FIXTURE_AS_PATHS,
+  isEvidenceRouteSegment,
+  RESOURCE_METADATA_PATH,
+} from "./evidence-routes.ts";
 import { IncompleteExchange } from "./incomplete-exchange.ts";
 import { isCredentialEvidenceName } from "./lifecycle-wire-trace.ts";
 
@@ -53,55 +60,70 @@ function credentialEvidenceName(key: string): boolean {
   return isCredentialEvidenceName(key) && (!PRIVATE_COMPONENT.test(key) || PRIVATE_KEY_NAME.test(key));
 }
 
-const REDIRECT_SIGNATURE = /^(?:sig|signature|(?:x-amz|x-goog)-signature)$/iu;
+const TRAILING_SLASH = /\/$/u;
+const MASKED_SEGMENT = encodeURIComponent(REDACTED);
 
-const OPAQUE_PATH_VALUE = /^[A-Za-z0-9_~+=-]{24,}$/u;
-const ROUTE_WORDS = /^[a-z]+(?:[-_][a-z]+)+$/u;
-
-function opaquePathValue(value: string): boolean {
-  if (!OPAQUE_PATH_VALUE.test(value) || ROUTE_WORDS.test(value)) {
-    return false;
-  }
-  const counts = new Map<string, number>();
-  for (const character of value) {
-    counts.set(character, (counts.get(character) ?? 0) + 1);
-  }
-  let entropy = 0;
-  for (const count of counts.values()) {
-    const frequency = count / value.length;
-    entropy -= frequency * Math.log2(frequency);
-  }
-  return entropy >= 3.7;
+interface EvidenceRoutes {
+  readonly exact?: URL | undefined;
+  readonly queryBase?: URL | undefined;
 }
 
-function redactPathSegment(segment: string): string {
-  let decoded = segment;
-  try {
-    decoded = decodeURIComponent(segment);
-  } catch {
-    // Invalid percent/UTF-8 encoding is still possible in captured URLs.
-    decoded = segment.replace(/%(?<hex>[0-7][0-9a-f])/giu, (_match, hex: string) =>
-      String.fromCharCode(Number.parseInt(hex, 16))
-    );
-  }
-  // A percent-encoded delimiter can be part of a value, never a pathname split.
-  return decoded.search(JWT_SECRET) >= 0 || decoded.search(HTTP_AUTH_SECRET) >= 0 || opaquePathValue(decoded)
-    ? encodeURIComponent(REDACTED)
-    : segment;
+const caseRoutes = new AsyncLocalStorage<EvidenceRoutes>();
+
+/** Bind discovery routes to this case, never to a process-wide or cross-target allowlist. */
+export function withEvidenceRoutes<T>(
+  baseUrl: string,
+  queryBase: string | undefined,
+  metadataPath: string | undefined,
+  run: () => T
+): T {
+  return caseRoutes.run(
+    {
+      exact: metadataPath ? (URL.parse(metadataPath, baseUrl) ?? undefined) : undefined,
+      queryBase: queryBase ? (URL.parse(queryBase, baseUrl) ?? undefined) : undefined,
+    },
+    run
+  );
 }
 
-function redactUrl(url: URL): string {
+function routePath(url: URL, { exact, queryBase }: EvidenceRoutes): string {
+  if (exact?.origin === url.origin && exact.pathname === url.pathname) {
+    return exact.pathname;
+  }
+  const prefix = queryBase?.origin === url.origin ? queryBase.pathname.replace(TRAILING_SLASH, "") : "";
+  const prefixCount =
+    prefix && (url.pathname === prefix || url.pathname.startsWith(`${prefix}/`)) ? prefix.split("/").length : 0;
+  const segments = url.pathname.split("/");
+  // Core stream names, record IDs and blob IDs are data even if they happen to spell a route word.
+  const { streams, records, blobs } = CORE_QUERY_ROUTES;
+  const valueSlots = new Set<number>();
+  const streamIndex = segments.indexOf(streams.slice(1), Math.max(prefixCount, 1));
+  const blobIndex = segments.indexOf(blobs.slice(1), Math.max(prefixCount, 1));
+  if (streamIndex >= 0) {
+    valueSlots.add(streamIndex + 1);
+    if (segments[streamIndex + 2] === records.slice(1)) {
+      valueSlots.add(streamIndex + 3);
+    }
+  } else if (blobIndex >= 0) {
+    valueSlots.add(blobIndex + 1);
+  }
+  return segments
+    .map((segment, index) =>
+      !segment || index < prefixCount || (!valueSlots.has(index) && isEvidenceRouteSegment(segment))
+        ? segment
+        : MASKED_SEGMENT
+    )
+    .join("/");
+}
+
+function redactUrl(url: URL, routes: EvidenceRoutes = {}): string {
   if (url.protocol !== "http:" && url.protocol !== "https:") {
     return REDACTED;
   }
   const safe = new URL(url);
   safe.hash = ""; // Fragments are not HTTP evidence and may carry credential material.
-  safe.pathname = safe.pathname.split("/").map(redactPathSegment).join("/");
-  for (const key of new Set(safe.searchParams.keys())) {
-    if (credentialEvidenceName(key) || REDIRECT_SIGNATURE.test(key)) {
-      safe.searchParams.set(key, REDACTED);
-    }
-  }
+  safe.pathname = routePath(url, routes);
+  safe.search = new URLSearchParams([...url.searchParams.keys()].map((key) => [key, REDACTED])).toString();
   if (safe.username) {
     safe.username = "";
   }
@@ -111,7 +133,11 @@ function redactUrl(url: URL): string {
   return safe.toString();
 }
 
-function redact(headers: Headers | Record<string, string>, responseUrl?: URL): Record<string, string> {
+function redact(
+  headers: Headers | Record<string, string>,
+  responseUrl?: URL,
+  routes: EvidenceRoutes = {}
+): Record<string, string> {
   const out: Record<string, string> = {};
   const entries = headers instanceof Headers ? [...headers.entries()] : Object.entries(headers);
   for (const [key, value] of entries) {
@@ -119,9 +145,9 @@ function redact(headers: Headers | Record<string, string>, responseUrl?: URL): R
     if (name === "location" && responseUrl) {
       const target = URL.parse(value, responseUrl);
       out[name] =
-        target && (target.protocol === "http:" || target.protocol === "https:") ? redactUrl(target) : REDACTED;
+        target && (target.protocol === "http:" || target.protocol === "https:") ? redactUrl(target, routes) : REDACTED;
     } else {
-      out[name] = credentialEvidenceName(key) || name === "set-cookie" ? REDACTED : scrubEvidenceValue(value);
+      out[name] = credentialEvidenceName(key) || name === "set-cookie" ? REDACTED : scrubEvidenceValue(value, routes);
     }
   }
   return out;
@@ -131,7 +157,7 @@ const ABSOLUTE_URL = /\b[a-z][a-z0-9+.-]*:(?:\/\/[^\s"'<>]+|(?:[^\s"'<>]+))/giu;
 
 const SPECIAL_URL_SCHEME = /^(?:data|javascript|file|blob):/iu;
 
-function scrubEvidenceValue(value: string): string {
+function scrubEvidenceValue(value: string, routes: EvidenceRoutes): string {
   return value
     .replace(ABSOLUTE_URL, (candidate) => {
       // Do not mistake prose labels such as "error:invalid_grant" for URLs.
@@ -142,7 +168,7 @@ function scrubEvidenceValue(value: string): string {
       if (!url) {
         return REDACTED;
       }
-      const safe = redactUrl(url);
+      const safe = redactUrl(url, routes);
       return safe === url.toString() ? candidate : safe;
     })
     .replace(FREE_TEXT_CREDENTIAL, (match) => `${match.slice(0, match.search(CREDENTIAL_SEPARATOR) + 1)} ${REDACTED}`)
@@ -150,17 +176,34 @@ function scrubEvidenceValue(value: string): string {
     .replace(JWT_SECRET, REDACTED);
 }
 
-function redactBody(text: string): string {
-  const scrubValue = scrubEvidenceValue;
+const METADATA_ENDPOINT_KEYS = new Set([
+  "authorization_endpoint",
+  "introspection_endpoint",
+  "pdpp_core_query_base",
+  "pdpp_grant_lifecycle_endpoint",
+  "pushed_authorization_request_endpoint",
+  "registration_endpoint",
+  "revocation_endpoint",
+  "token_endpoint",
+]);
+
+function redactBody(text: string, requestUrl: URL, routes: EvidenceRoutes): string {
+  const scrubValue = (value: string) => scrubEvidenceValue(value, routes);
+  const metadata = [FIXTURE_AS_PATHS.metadata, RESOURCE_METADATA_PATH].some(
+    (path) => requestUrl.pathname === path || requestUrl.pathname.startsWith(`${path}/`)
+  );
   try {
     const parsed: unknown = JSON.parse(text);
     let changed = false;
-    const visit = (value: unknown, parentKey = ""): unknown => {
+    const visit = (value: unknown, parentKey = "", depth = 0): unknown => {
       if (Array.isArray(value)) {
-        return value.map((member) => visit(member, parentKey));
+        return value.map((member) => visit(member, parentKey, depth + 1));
       }
       if (typeof value === "string") {
-        const safe = scrubValue(value);
+        // Metadata explicitly names routes; only its own top-level endpoint fields can supply them.
+        const endpoint =
+          metadata && depth === 1 && METADATA_ENDPOINT_KEYS.has(parentKey) ? URL.parse(value, requestUrl) : null;
+        const safe = endpoint ? redactUrl(endpoint, { exact: endpoint }) : scrubValue(value);
         changed ||= safe !== value;
         return safe;
       }
@@ -176,7 +219,7 @@ function redactBody(text: string): string {
             changed = true;
             return [key, REDACTED];
           }
-          return [key, visit(member, key)];
+          return [key, visit(member, key, depth + 1)];
         })
       );
     };
@@ -239,7 +282,24 @@ export interface PdppBytesResponse {
   readonly status: number;
 }
 
+const wireUrls = new WeakMap<PdppResponse, string>();
+const observedRequestUrls = new WeakMap<Evidence, string>();
+
+/** Internal wire assertion utility. The captured Evidence object never contains this URL. */
+export function requestUrlOnWire(evidence: Evidence): string | undefined {
+  return observedRequestUrls.get(evidence);
+}
+
+/** Resolve protocol links against the wire response, never the URL published in evidence. */
+export function resolveResponseLink(response: PdppResponse, reference: string): string | undefined {
+  return URL.parse(reference, wireUrls.get(response))?.href;
+}
+
 export interface RequestOptions {
+  /** Discovery's static document prefix, never a record or stream URL. */
+  readonly advertisedEvidenceQueryBase?: string;
+  /** An exact endpoint explicitly advertised by discovery, not an arbitrary response URL. */
+  readonly advertisedEvidenceRoute?: string;
   /** Request body, for the provisioning calls an adapter makes. Not captured as
    * evidence: it may carry adapter credentials, and no conformance case asserts
    * on it. */
@@ -296,6 +356,15 @@ async function readExchange(baseUrl: string, path: string, options: RequestOptio
   }
 
   const method = options.method ?? "GET";
+  const scoped = caseRoutes.getStore();
+  const routes: EvidenceRoutes = {
+    exact: options.advertisedEvidenceRoute
+      ? (URL.parse(options.advertisedEvidenceRoute, baseUrl) ?? undefined)
+      : scoped?.exact,
+    queryBase: options.advertisedEvidenceQueryBase
+      ? (URL.parse(options.advertisedEvidenceQueryBase, baseUrl) ?? undefined)
+      : scoped?.queryBase,
+  };
   let partial: Evidence | undefined;
   try {
     const response = await fetch(url, {
@@ -307,10 +376,11 @@ async function readExchange(baseUrl: string, path: string, options: RequestOptio
       ...(options.body !== undefined && { body: options.body }),
     });
     partial = {
-      request: { method, url: redactUrl(url), headers: redact(headers) },
-      response: { status: response.status, headers: redact(response.headers, url), body: "<incomplete>" },
+      request: { method, url: redactUrl(url, routes), headers: redact(headers, undefined, routes) },
+      response: { status: response.status, headers: redact(response.headers, url, routes), body: "<incomplete>" },
     };
-    return { url, headers, method, response, body: await readBody(response) };
+    observedRequestUrls.set(partial, url.href);
+    return { url, headers, method, response, routes, body: await readBody(response) };
   } catch (cause) {
     throw exchangeFailure(cause, partial);
   }
@@ -326,7 +396,7 @@ async function readExchange(baseUrl: string, path: string, options: RequestOptio
  * form the spec names.
  */
 export async function request(baseUrl: string, path: string, options: RequestOptions = {}): Promise<PdppResponse> {
-  const { url, headers, method, response, body } = await readExchange(baseUrl, path, options);
+  const { url, headers, method, response, routes, body } = await readExchange(baseUrl, path, options);
   const text = new TextDecoder().decode(body);
 
   let json: unknown;
@@ -336,24 +406,27 @@ export async function request(baseUrl: string, path: string, options: RequestOpt
     json = undefined;
   }
 
-  return {
+  const result: PdppResponse = {
     status: response.status,
     headers: response.headers,
     body,
     text,
     json,
     evidence: {
-      request: { method, url: redactUrl(url), headers: redact(headers) },
+      request: { method, url: redactUrl(url, routes), headers: redact(headers, undefined, routes) },
       response: {
         status: response.status,
-        headers: redact(response.headers, url),
+        headers: redact(response.headers, url, routes),
         body: (() => {
-          const safe = redactBody(text);
+          const safe = redactBody(text, url, routes);
           return safe.length > EVIDENCE_BODY_LIMIT ? `${safe.slice(0, EVIDENCE_BODY_LIMIT)}…[truncated]` : safe;
         })(),
       },
     },
   };
+  wireUrls.set(result, response.url || url.href);
+  observedRequestUrls.set(result.evidence, url.href);
+  return result;
 }
 
 /**
@@ -374,23 +447,25 @@ export async function requestBytes(
   path: string,
   options: RequestOptions = {}
 ): Promise<PdppBytesResponse> {
-  const { url, headers, method, response, body } = await readExchange(baseUrl, path, {
+  const { url, headers, method, response, routes, body } = await readExchange(baseUrl, path, {
     ...options,
     redirect: "manual",
   });
-  return {
+  const result: PdppBytesResponse = {
     status: response.status,
     headers: response.headers,
     body,
     evidence: {
-      request: { method, url: redactUrl(url), headers: redact(headers) },
+      request: { method, url: redactUrl(url, routes), headers: redact(headers, undefined, routes) },
       response: {
         status: response.status,
-        headers: redact(response.headers, url),
+        headers: redact(response.headers, url, routes),
         body: `<${body.length} bytes>`,
       },
     },
   };
+  observedRequestUrls.set(result.evidence, url.href);
+  return result;
 }
 
 /** A different or unconfirmed contract cannot supply evidence for another Core behavior. */

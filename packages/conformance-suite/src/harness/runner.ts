@@ -34,8 +34,9 @@ import type { RequirementRecord } from "../requirements/catalog.ts";
 import type { SeededStream, TargetAdapter } from "./adapter.ts";
 import { PreconditionFailed, redactCredentials } from "./adapter.ts";
 import type { ClientUnderTest } from "./client-adapter.ts";
+import { CORE_QUERY_BASE, CORE_QUERY_ROUTES, RESOURCE_METADATA_PATH } from "./evidence-routes.ts";
 import type { FamilyAdapters } from "./family.ts";
-import { CoreContractUnavailable } from "./http.ts";
+import { CoreContractUnavailable, withEvidenceRoutes } from "./http.ts";
 import { IncompleteExchange } from "./incomplete-exchange.ts";
 import { ObservedConformanceFailure } from "./observed-conformance-failure.ts";
 import { withSingleAssertionRecorder } from "./verdict-policy.ts";
@@ -648,7 +649,12 @@ export async function runCase(conformanceCase: ConformanceCase, rawContext: Case
       };
     }
 
-    verdict = await conformanceCase.run(context);
+    verdict = await withEvidenceRoutes(
+      context.adapter.baseUrl,
+      context.adapter.queryBase,
+      context.adapter.wellKnownPath,
+      () => conformanceCase.run(context)
+    );
   } catch (error) {
     // A step that could not arrange the case's precondition is missing evidence,
     // not a verdict on the target.
@@ -749,19 +755,20 @@ export async function runCases(
 }
 
 export function makeContext(adapter: TargetAdapter, streams: readonly SeededStream[]): CaseContext {
-  const base = (adapter.queryBase ?? "/v1").replace(TRAILING_SLASH, "");
+  const base = (adapter.queryBase ?? CORE_QUERY_BASE).replace(TRAILING_SLASH, "");
   return {
     adapter,
     streams,
     streamWith: (semantics) => streams.find((s) => s.semantics === semantics),
     path: (suffix) => {
-      const queryEndpoint =
-        suffix === "/streams" || suffix.startsWith("/streams/") || suffix === "/blobs" || suffix.startsWith("/blobs/");
+      const queryEndpoint = [CORE_QUERY_ROUTES.streams, CORE_QUERY_ROUTES.blobs].some(
+        (route) => suffix === route || suffix.startsWith(`${route}/`)
+      );
       if (queryEndpoint && adapter.queryBaseRequired && adapter.queryBase === undefined) {
         throw new MissingFamilyInput("The target metadata did not provide a valid pdpp_core_query_base.");
       }
       return `${base}${suffix.startsWith("/") ? suffix : `/${suffix}`}`;
     },
-    wellKnownPath: () => adapter.wellKnownPath ?? "/.well-known/oauth-protected-resource",
+    wellKnownPath: () => adapter.wellKnownPath ?? RESOURCE_METADATA_PATH,
   };
 }

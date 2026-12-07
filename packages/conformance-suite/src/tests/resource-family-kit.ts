@@ -6,7 +6,7 @@
 import type { ResourceStreamSelection, ResourcesFamily } from "../harness/families/resources.ts";
 import { describeResourceExchange } from "../harness/families/resources.ts";
 import type { PdppResponse, RequestOptions } from "../harness/http.ts";
-import { isNonDecision, request } from "../harness/http.ts";
+import { isNonDecision, request, resolveResponseLink } from "../harness/http.ts";
 import type { FamilyCase } from "../harness/runner.ts";
 import { MissingFamilyInput } from "../harness/runner.ts";
 import { decodeWireDecision, recordDecodedFailure } from "../harness/verdict-policy.ts";
@@ -40,7 +40,10 @@ export class Observation {
     path: string,
     options: RequestOptions & { readonly query?: Record<string, string | undefined> } = {}
   ): Promise<PdppResponse> {
-    const response = await request(family.queryBase, `${family.queryBase}${path}`, options);
+    const response = await request(family.queryBase, `${family.queryBase}${path}`, {
+      ...options,
+      advertisedEvidenceQueryBase: family.queryBase,
+    });
     if (!isNonDecision(response.status)) {
       this.captured.set(response, describeResourceExchange(response));
     }
@@ -266,7 +269,7 @@ export function instanceQuery(
  */
 export function fetchUrlOf(response: PdppResponse): string | undefined {
   const value = object(object(object(response.json).data).blob_ref).fetch_url;
-  return typeof value === "string" ? resolveFetchUrl(value, response.evidence.request.url) : undefined;
+  return typeof value === "string" ? resolveResponseLink(response, value) : undefined;
 }
 
 export function resolveFetchUrl(reference: string, responseUrl: string): string | undefined {

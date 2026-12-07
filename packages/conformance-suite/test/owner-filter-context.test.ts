@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import type { TestContext } from "node:test";
 import { it } from "node:test";
 import type { TargetAdapter } from "../src/harness/adapter.ts";
+import { requestUrlOnWire } from "../src/harness/http.ts";
 import type { FixtureRecordWrite } from "../src/harness/record-operator-fixture.ts";
 import { makeContext, runCase } from "../src/harness/runner.ts";
 import { RECORD_CONTEXT_CASES } from "../src/tests/record-context.ts";
@@ -249,10 +250,11 @@ for (const family of ["page", "sync"] as const) {
       assert.equal(evidence.length, calls - (status === undefined ? 2 : 1));
       const last = evidence.at(-1);
       if (status === undefined) {
-        assert.ok(evidence.every(({ request }) => request.url !== comparisons[0]));
+        assert.ok(evidence.every((exchange) => requestUrlOnWire(exchange) !== comparisons[0]));
       } else {
         assert.ok(last);
-        assert.equal(last.request.url, comparisons[0]);
+        assert.equal(requestUrlOnWire(last), comparisons[0]);
+        assert.ok([...new URL(last.request.url).searchParams.values()].every((value) => value === "<redacted>"));
         assert.equal(last.response.status, status);
         if (behavior === "expired-replay" || behavior === "unavailable-replay") {
           assert.deepEqual(
@@ -291,20 +293,21 @@ for (const [family, behavior] of [
     const evidence = result.evidence ?? [];
     const replay = evidence.at(-1);
     assert.ok(replay);
-    assert.equal(replay.request.url, comparisons[0]);
+    assert.equal(requestUrlOnWire(replay), comparisons[0]);
     assert.equal(replay.response.status, 400);
     assert.deepEqual(JSON.parse(replay.response.body ?? "{}"), INVALID_CURSOR);
     const tokenParam = family === "page" ? "cursor" : "changes_since";
     const tokenField = family === "page" ? "next_cursor" : "next_changes_since";
-    const filterQuery = new URL(replay.request.url).searchParams;
+    const filterQuery = new URL(requestUrlOnWire(replay) ?? "").searchParams;
     assert.equal(filterQuery.get(FILTER), "filter-match");
     const issued = filterQuery.get(tokenParam);
     assert.ok(issued);
     const origin = evidence.find((entry) => JSON.parse(entry.response.body ?? "{}")[tokenField] === issued);
     assert.ok(origin);
-    assert.equal(new URL(origin.request.url).searchParams.get(FILTER), null);
-    for (const { request } of evidence) {
-      const params = new URL(request.url).searchParams;
+    assert.equal(new URL(requestUrlOnWire(origin) ?? "").searchParams.get(FILTER), null);
+    for (const exchange of evidence) {
+      const { request } = exchange;
+      const params = new URL(requestUrlOnWire(exchange) ?? "").searchParams;
       assert.equal(params.get("connector_id"), SCOPE.connector_id);
       assert.equal(params.get("order"), SCOPE.order);
       assert.equal(request.headers["pdpp-version"], "0.1");
@@ -312,8 +315,8 @@ for (const [family, behavior] of [
     }
     const filteredControlRows = evidence
       .slice(0, -1)
-      .filter(({ request }) => {
-        const params = new URL(request.url).searchParams;
+      .filter((exchange) => {
+        const params = new URL(requestUrlOnWire(exchange) ?? "").searchParams;
         return params.has(FILTER) && (family === "sync" || params.get("limit") === "1");
       })
       .flatMap(({ response }) => {

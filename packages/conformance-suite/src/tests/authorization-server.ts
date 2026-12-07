@@ -21,6 +21,7 @@
 
 import { isDeepStrictEqual } from "node:util";
 import type { TargetAdapter } from "../harness/adapter.ts";
+import { FIXTURE_AS_PATHS } from "../harness/evidence-routes.ts";
 import { grantSchemaViolations } from "../harness/grant-schema.ts";
 import type { PdppResponse } from "../harness/http.ts";
 import { isNonDecision, request } from "../harness/http.ts";
@@ -80,7 +81,7 @@ async function discoverIntrospectionEndpoint(asBaseUrl: string): Promise<string 
 async function fetchAsMetadata(asBaseUrl: string): Promise<PdppResponse> {
   const { origin, pathname } = new URL(asBaseUrl);
   const issuerPath = pathname.replace(TRAILING_SLASH, "");
-  const wellKnown = "/.well-known/oauth-authorization-server";
+  const wellKnown = FIXTURE_AS_PATHS.metadata;
 
   // Probed in order, not in parallel: the path-aware form is the RFC 8414
   // answer for an issuer WITH a path, and a deployment may legitimately serve
@@ -163,6 +164,7 @@ async function introspect(
     headers.authorization = `Basic ${basic}`;
   }
   return await request(endpoint, "", {
+    advertisedEvidenceRoute: endpoint,
     method: "POST",
     headers,
     body: `token=${encodeURIComponent(token)}`,
@@ -392,7 +394,7 @@ export const AUTHORIZATION_SERVER_CASES: readonly ConformanceCase[] = [
     async run(context) {
       const exchange = await observeRevokedIntrospection(context);
       if (!("body" in exchange)) {
-        return unverified("The run did not observe an inactive response after revocation.");
+        return unverified("No inactive introspection response after revocation.");
       }
       const disclosed = (["subject_id", "client_id", "grant_id", "authorization_details"] as const).filter(
         (key) => exchange.body[key] !== undefined
@@ -579,6 +581,7 @@ export const AUTHORIZATION_SERVER_CASES: readonly ConformanceCase[] = [
       // Deliberately no credential: RFC 7662 requires the AS to authenticate the
       // caller. An open endpoint turns any leaked token into a lookup oracle.
       const response = await request(endpoint, "", {
+        advertisedEvidenceRoute: endpoint,
         method: "POST",
         headers: { "content-type": "application/x-www-form-urlencoded" },
         body: `token=${encodeURIComponent(grant.accessToken)}`,

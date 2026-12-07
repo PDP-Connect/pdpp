@@ -236,7 +236,7 @@ test("only captured redirect evidence loses its synthetic signing value", async 
     assert.equal(captured.includes("inert-signature"), false);
     assert.equal(captured.includes("duplicate-sig"), false);
     assert.equal(captured.includes("second-inert"), false);
-    assert.equal(captured.includes("expires=0"), true);
+    assert.equal(captured.includes("expires=%3Credacted%3E"), true);
   } finally {
     globalThis.fetch = original;
   }

@@ -83,5 +83,11 @@ test("the RFC recommendation can pass but cannot convert failed or missing revoc
       results.map(({ outcome }) => outcome),
       scenarios[index]?.[1]
     );
+    if (index > 0) {
+      assert.equal(
+        results.find(({ caseId }) => caseId === advisoryId)?.detail,
+        "UNVERIFIED: No inactive introspection response after revocation."
+      );
+    }
   });
 });

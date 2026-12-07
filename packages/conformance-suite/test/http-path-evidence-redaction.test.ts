@@ -3,44 +3,82 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { request } from "../src/harness/http.ts";
+import * as http from "../src/harness/http.ts";
 
-const BASE = "https://example.invalid";
-const PLACEHOLDER = "%3Credacted%3E";
+const BASE = "https://example.invalid:8443";
+const MASK = "%3Credacted%3E";
+const CODE = "a".repeat(20);
 
-test("captured Location hides a synthetic JWT-shaped path segment", async (t) => {
-  const fixture = ["eyJhbGciOiJub25lIn0", "eyJzdWIiOiJmaXh0dXJlIn0", "fixture"].join(".");
-  t.mock.method(globalThis, "fetch", () =>
-    Promise.resolve(new Response(null, { status: 302, headers: { Location: `/reset/${fixture}` } }))
-  );
-  const result = await request(BASE, "/oauth/token");
-  assert.equal(result.evidence.response.headers.location, `${BASE}/reset/${PLACEHOLDER}`);
-  assert.equal(result.headers.get("location"), `/reset/${fixture}`, "wire response is unchanged");
-});
-
-test("captured request hides a synthetic opaque path value without changing the wire request", async (t) => {
-  const fixture = "Q8jv2KPa1Zt6Rm4Nx9Fh3Yw7Cg5Ds0";
-  const path = `/claim/${fixture}`;
+test("a short path value and ordinary query values are absent from capture, not from the wire", async (t) => {
+  const path = `/reset/${CODE}?page=${CODE}&page=second&empty=#fragment`;
   let sent: string | undefined;
   t.mock.method(globalThis, "fetch", (url: URL) => {
-    sent = url.pathname;
+    sent = url.href;
     return Promise.resolve(new Response(null, { status: 204 }));
   });
-  const result = await request(BASE, path);
-  assert.equal(sent, path);
-  assert.equal(result.evidence.request.url, `${BASE}/claim/${PLACEHOLDER}`);
+  const result = await http.request(BASE, path);
+  assert.equal(sent, BASE + path);
+  assert.equal(result.evidence.request.url, `${BASE}/${MASK}/${MASK}?page=${MASK}&page=${MASK}&empty=${MASK}`);
 });
 
-test("captured URL hides a synthetic bearer-shaped segment and preserves ordinary route names", async (t) => {
+test("a Location keeps route shape, not a short path value, userinfo, query values, or fragment", async (t) => {
+  const location = `https://name:fixture@example.invalid:8443/reset/${CODE}?view=${CODE}#fixture`;
+  t.mock.method(globalThis, "fetch", () => Promise.resolve(new Response(null, { status: 302, headers: { location } })));
+  const result = await http.request(BASE, "/oauth/token");
+  assert.equal(result.evidence.request.url, `${BASE}/oauth/token`);
+  assert.equal(result.headers.get("location"), location);
+  assert.equal(result.evidence.response.headers.location, `${BASE}/${MASK}/${MASK}?view=${MASK}`);
+});
+
+test("a driven Core route stays readable without publishing identifiers spelled like route words", async (t) => {
+  t.mock.method(globalThis, "fetch", () => Promise.resolve(new Response(null, { status: 204 })));
+  const result = await http.request(BASE, "/v1/streams/token/records/revoke");
+  assert.equal(result.evidence.request.url, `${BASE}/v1/streams/${MASK}/records/${MASK}`);
+});
+
+test("a discovered exact endpoint stays readable without allowlisting its segments on unrelated URLs", async (t) => {
+  const endpoint = `${BASE}/tenant/oauth2/check-token`;
   t.mock.method(globalThis, "fetch", () =>
-    Promise.resolve(new Response(null, { status: 302, headers: { Location: "/credential/Bearer%20fixture123456789" } }))
+    Promise.resolve(
+      new Response(null, { status: 302, headers: { location: `https://elsewhere.invalid/tenant/${CODE}` } })
+    )
   );
-  const paths = ["/oauth/token", "/v1/streams/x/records", "/v1/streams/ordinary-hyphenated-stream-name/records"];
-  await Promise.all(
-    paths.map(async (path) => {
-      const result = await request(BASE, path);
-      assert.equal(result.evidence.request.url, BASE + path);
-      assert.equal(result.evidence.response.headers.location, `${BASE}/credential/${PLACEHOLDER}`);
-    })
-  );
+  const result = await http.request(endpoint, "", { advertisedEvidenceRoute: endpoint, query: { value: CODE } });
+  assert.equal(result.evidence.request.url, `${endpoint}?value=${MASK}`);
+  assert.equal(result.evidence.response.headers.location, `https://elsewhere.invalid/${MASK}/${MASK}`);
+});
+
+test("relative protocol links resolve from the wire URL, not from the published route shape", async (t) => {
+  t.mock.method(globalThis, "fetch", () => Promise.resolve(new Response(null, { status: 204 })));
+  const result = await http.request(BASE, `/v1/streams/${CODE}/records`);
+  assert.equal(http.resolveResponseLink(result, "assets/data"), `${BASE}/v1/streams/${CODE}/assets/data`);
+});
+
+test("the existing synthetic JWT, opaque and bearer guards still mask dynamic path segments", async (t) => {
+  const fixtures = [
+    ["eyJhbGciOiJub25lIn0", "eyJzdWIiOiJmaXh0dXJlIn0", "fixture"].join("."),
+    "Q8jv2KPa1Zt6Rm4Nx9Fh3Yw7Cg5Ds0",
+    "Bearer%20fixture123456789",
+  ];
+  let location = "";
+  t.mock.method(globalThis, "fetch", () => Promise.resolve(new Response(null, { status: 302, headers: { location } })));
+  for (const value of fixtures) {
+    location = `/authorize/${value}`;
+    // biome-ignore lint/performance/noAwaitInLoops: the wire mock supplies the current fixture.
+    const result = await http.request(BASE, `/v1/streams/${value}/records`);
+    assert.equal(result.headers.get("location"), location);
+    assert.equal(result.evidence.response.headers.location, `${BASE}/authorize/${MASK}`);
+    assert.equal(result.evidence.request.url, `${BASE}/v1/streams/${MASK}/records`);
+  }
+});
+
+test("only the current case's advertised query prefix stays readable", async (t) => {
+  const pathname = "/deployment/custom-core/streams/example/records";
+  t.mock.method(globalThis, "fetch", () => Promise.resolve(new Response(null, { status: 204 })));
+  const [advertised, ordinary] = await Promise.all([
+    http.withEvidenceRoutes(BASE, "/deployment/custom-core", undefined, () => http.request(BASE, pathname)),
+    http.request(BASE, pathname),
+  ]);
+  assert.equal(advertised.evidence.request.url, `${BASE}/deployment/custom-core/streams/${MASK}/records`);
+  assert.equal(ordinary.evidence.request.url, `${BASE}/${MASK}/${MASK}/streams/${MASK}/records`);
 });

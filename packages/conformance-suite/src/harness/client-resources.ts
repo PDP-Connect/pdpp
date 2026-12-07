@@ -7,6 +7,7 @@ import { isDeepStrictEqual } from "node:util";
 import { compareConsentTimes, isConsentTimeValue } from "../source/consent-time.ts";
 import type { ClientFixtureSource, Detail, FixtureGrant, FixtureStreamGrant } from "./client-selection.ts";
 import { DEFAULT_SOURCE, object } from "./client-selection.ts";
+import { RESOURCE_METADATA_PATH } from "./evidence-routes.ts";
 import { compareCodePoints, compareRecordSortValues } from "./record-order.ts";
 
 export interface ClientFixtureRecord {
@@ -51,7 +52,7 @@ const DEFAULT_RECORD = {
   },
 };
 
-export const RESOURCE_METADATA_PATH = "/.well-known/oauth-protected-resource";
+export { RESOURCE_METADATA_PATH } from "./evidence-routes.ts";
 
 const HTTP_TOKEN = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/u;
 const POSITIVE_INTEGER = /^[0-9]+$/u;

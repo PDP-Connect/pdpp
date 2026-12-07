@@ -4,7 +4,7 @@
 // Sub-area 1: endpoints, grant enforcement, request shape, errors, API versioning and metadata.
 
 import type { ResourcesFamily } from "../harness/families/resources.ts";
-import { isNonDecision } from "../harness/http.ts";
+import { isNonDecision, resolveResponseLink } from "../harness/http.ts";
 import type { FamilyCase } from "../harness/runner.ts";
 import {
   dataOf,
@@ -17,7 +17,6 @@ import {
   instanceQuery,
   Observation,
   object,
-  resolveFetchUrl,
   resourceDecision,
   rows,
 } from "./resource-family-kit.ts";
@@ -37,7 +36,7 @@ async function observeBlobFetch(
   );
   const blobRef = object(object(withBlob?.data).blob_ref);
   const fetchUrl = blobRef.fetch_url;
-  const blobUrl = typeof fetchUrl === "string" ? resolveFetchUrl(fetchUrl, list.evidence.request.url) : undefined;
+  const blobUrl = typeof fetchUrl === "string" ? resolveResponseLink(list, fetchUrl) : undefined;
   const listDecoded = list.status === 200 && Array.isArray(object(list.json).data);
   const blob = listDecoded && blobUrl ? await seen.raw(family, blobUrl, { token }) : undefined;
   const known = family.fixture.blobs.find(({ id }) => id === blobRef.blob_id)?.bytes;

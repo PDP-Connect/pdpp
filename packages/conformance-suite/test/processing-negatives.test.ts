@@ -42,7 +42,10 @@ test("captured discovery rejects an unregistered permission independently of reg
       const verdict = await runCase(discovery, makeContext(adapter, []));
       assert.equal(verdict.outcome, expected, verdict.detail ?? "");
       if (expected === "fail") {
-        assert.ok(verdict.evidence?.[0]?.response.body.includes(unregistered));
+        assert.equal(verdict.detail, "Metadata advertised an unregistered processing permission.");
+        const body = verdict.evidence?.[0]?.response.body ?? "";
+        assert.ok(body.includes("https://fixture.invalid/%3Credacted%3E/%3Credacted%3E"));
+        assert.ok(!body.includes(unregistered));
         const result = await runCase(cessation, makeContext(adapter, []));
         assert.equal(result.outcome, "not-verified", result.detail ?? "");
       }

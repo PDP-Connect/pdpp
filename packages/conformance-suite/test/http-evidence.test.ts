@@ -9,7 +9,7 @@ import { request } from "../src/harness/http.ts";
 import { IncompleteExchange } from "../src/harness/incomplete-exchange.ts";
 
 const ACCESS_TOKEN_QUERY = /access_token=%3Credacted%3E/u;
-const PAGE_QUERY = /page=2/u;
+const PAGE_QUERY = /page=%3Credacted%3E/u;
 
 async function serve(t: { after: (fn: () => Promise<void>) => void }, handler: Parameters<typeof createServer>[1]) {
   const requested: string[] = [];
@@ -124,5 +124,5 @@ test("arbitrarily named headers cannot publish recognizable credentials or unsaf
   const serialized = JSON.stringify(response.evidence);
   assert.ok(!serialized.includes("synthetic-"));
   assert.ok(!serialized.includes("c3ludGhldGljOnBhc3N3b3Jk"));
-  assert.ok(serialized.includes("example.invalid/path"));
+  assert.ok(serialized.includes("example.invalid/%3Credacted%3E"));
 });
