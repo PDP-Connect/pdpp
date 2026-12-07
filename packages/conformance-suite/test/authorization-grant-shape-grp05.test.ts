@@ -117,7 +117,9 @@ const GRANT_FAULTS: readonly {
     caseId: "AS-3a",
     fails: "7.2-2",
     neighbour: "6.11-13",
-    change: (grant) => (row(grant).required_fields = undefined),
+    change: (grant) => {
+      row(grant).required_fields = undefined;
+    },
   },
   {
     label: "required_fields that is an empty array instead of the declared floor",
@@ -169,14 +171,18 @@ const GRANT_FAULTS: readonly {
     caseId: "AS-3a",
     fails: "7-1419-3",
     neighbour: "7.2-2",
-    change: (grant) => (row(grant).instance_ids = undefined),
+    change: (grant) => {
+      row(grant).instance_ids = undefined;
+    },
   },
   {
     label: "a grant without purpose_code",
     caseId: "AS-3a",
     fails: "7-1419-3",
     neighbour: "7-1384-4",
-    change: (grant) => (grant.purpose_code = undefined),
+    change: (grant) => {
+      grant.purpose_code = undefined;
+    },
   },
   {
     label: "a purpose_description other than the requested one in the grant",
@@ -192,7 +198,9 @@ const GRANT_FAULTS: readonly {
     caseId: "AS-31a",
     fails: "6.16-12",
     neighbour: "6.16-10",
-    change: (grant) => (grant.retention = undefined),
+    change: (grant) => {
+      grant.retention = undefined;
+    },
   },
 ];
 

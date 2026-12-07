@@ -21,7 +21,7 @@ const subject = { id: "Held-data stand-in", version: "0.1", limits: [HELD_DATA_S
 const CONDITIONAL_ONLY = new Set(["O9a-2"]);
 const calibrated = HELD_DATA_FAMILY_CASES.filter(({ requirements }) => !CONDITIONAL_ONLY.has(requirements[0].id));
 /** A cited cell of a narrowed row has its own fault; the first cell of any other case keys the case's fault. */
-const OWN_FAULT_CELL = /^(?:C4|C5a|C8|C9|O5|O8|O10)-\d|^CL-6b$|^7\.24-5$/u;
+const OWN_FAULT_CELL = /^(?:C4|C5a|C8|C9|O5|O8|O10)-\d|^CL-6b$|^7\.24-5$|^7\.18-17$/u;
 const faultCells = (testCase: (typeof HELD_DATA_FAMILY_CASES)[number]) =>
   testCase.requirements.map(({ id }) => id).filter((id, index) => index === 0 || OWN_FAULT_CELL.test(id));
 const cites = (testCase: (typeof HELD_DATA_FAMILY_CASES)[number], id: string) =>

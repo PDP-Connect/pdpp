@@ -11,9 +11,9 @@
 
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { collapsedFamilyCase } from "./family-collapse.ts";
 import { startResourceStandIn } from "../src/harness/standins/resources.ts";
 import { RESOURCE_CASES } from "../src/tests/resource-family.ts";
+import { collapsedFamilyCase } from "./family-collapse.ts";
 import type { Answer, Edit, Exchange } from "./fixtures/edit-proxy.ts";
 import { startEditProxy } from "./fixtures/edit-proxy.ts";
 

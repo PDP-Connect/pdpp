@@ -40,7 +40,7 @@ export function outcomeOf(
     readonly evidence?: readonly Evidence[] | undefined;
     readonly applicability?: CaseApplicability;
   },
-  observed: readonly AssertionEvidence[] = [],
+  observed: readonly AssertionEvidence[] = []
 ): AssertionOutcome {
   const detail = result.detail ?? "";
   // Use only status from legacy exchanges, not request URLs or peer text.
@@ -108,8 +108,8 @@ export function legacyFamilyCase({ client: options, legacy, requirements }: Lega
               captureClientSessions(async () => {
                 registerCapturedClientSession(() => client.fixture.requestLog().slice(start));
                 return await runCase(legacy, { ...makeContext(new ReferenceTargetAdapter(), []), client });
-              }),
-            ),
+              })
+            )
           );
           const { result: captured, evidence: readbacks } = result;
           const wire = capturedExchangeEvidence(captured.sessions).map(({ response }) => ({
@@ -117,7 +117,9 @@ export function legacyFamilyCase({ client: options, legacy, requirements }: Lega
             observation: `The peer fixture recorded HTTP ${response.status}.`,
           }));
           const verdict = outcomeOf(requirements, legacy.assertion, captured.result, [...readbacks, ...wire]);
-          if ((verdict.outcome !== "pass" && verdict.outcome !== "fail") || !local.length) return verdict;
+          if ((verdict.outcome !== "pass" && verdict.outcome !== "fail") || !local.length) {
+            return verdict;
+          }
           return {
             ...verdict,
             evidence: [
@@ -126,7 +128,7 @@ export function legacyFamilyCase({ client: options, legacy, requirements }: Lega
               ...local.map((observation) => ({ source: "UU API synthetic local grant readback", observation })),
             ],
           };
-        },
+        }
       );
     },
   };

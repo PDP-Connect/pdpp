@@ -87,6 +87,27 @@ function legacyPlanItems(record: RequirementRecord): readonly AssertionPlanItem[
 }
 
 /**
+ * A record no family case asserts: the reason its duty is not tested directly, else the legacy cases its clause-matrix
+ * row links, else a suite gap.
+ */
+function uncoveredEntry(record: RequirementRecord, reasons: ReadonlyMap<string, string>): PlannedRecord {
+  const reason = reasons.get(record.id);
+  if (reason !== undefined) {
+    return { kind: "not-tested", record, reason };
+  }
+  const legacy = legacyPlanItems(record);
+  if (legacy.length > 0) {
+    return { kind: "cases", record, cases: legacy };
+  }
+  return {
+    kind: "gap",
+    record,
+    cause: "suite",
+    missingInput: `Suite case for ${record.id} (${record.evidenceMethod}); no case asserts this record yet`,
+  };
+}
+
+/**
  * Plan every Core duty for the claimed roles.
  *
  * A signed-statement record always gets a statement slot. Other records get each case that asserts the id. A record in
@@ -139,20 +160,8 @@ export function buildAssessmentPlan({
       entries.push({ kind: "statement-slot", record });
     } else if (found?.length) {
       entries.push({ kind: "cases", record, cases: found });
-    } else if (reasons.has(record.id)) {
-      entries.push({ kind: "not-tested", record, reason: reasons.get(record.id) ?? "" });
     } else {
-      const legacy = legacyPlanItems(record);
-      if (legacy.length > 0) {
-        entries.push({ kind: "cases", record, cases: legacy });
-      } else {
-        entries.push({
-          kind: "gap",
-          record,
-          cause: "suite",
-          missingInput: `Suite case for ${record.id} (${record.evidenceMethod}); no case asserts this record yet`,
-        });
-      }
+      entries.push(uncoveredEntry(record, reasons));
     }
   }
   const plannedCases = entries.flatMap((entry) => (entry.kind === "cases" ? entry.cases : []));

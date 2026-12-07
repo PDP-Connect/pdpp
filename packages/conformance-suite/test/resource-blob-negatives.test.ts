@@ -6,9 +6,9 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { collapsedFamilyCase } from "./family-collapse.ts";
 import { startResourceStandIn } from "../src/harness/standins/resources.ts";
 import { RESOURCE_CASES } from "../src/tests/resource-family.ts";
+import { collapsedFamilyCase } from "./family-collapse.ts";
 import { resourceFront } from "./fixtures/resource-front.ts";
 
 const BLOB_TEXT = "PDPP resource blob\n";

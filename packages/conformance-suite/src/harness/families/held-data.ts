@@ -248,6 +248,14 @@ export const HELD_DATA_CELL_DEFECTS: Readonly<Record<string, Readonly<Record<str
   "C9-1": every([...LEGAL_RETENTION_RECORD_CASES, ...LEGAL_RETENTION_CASES], ["delete-after-31-days"]),
   "C9-2": every(LEGAL_RETENTION_CASES, ["use-retained-invoice-for-ordinary-use"]),
   "C9-3": { "CL-23/C9-event-legal-retention": ["wrong-retention-report"] },
+  // 7.18-17: the exception report carries its scope and basis. When reporting is allowed the report
+  // must carry them, so a report of the wrong kind fails the case; when reporting is prohibited or
+  // the client has no current authentication, no report is due, so reporting anyway fails it.
+  "7.18-17": {
+    "CL-23/C9-retention-record-and-report-allowed": ["wrong-retention-report"],
+    "CL-23/C9-retention-record-and-report-legally-prohibited": ["ignore-retention-report-restriction"],
+    "CL-23/C9-retention-record-and-report-no-current-authentication": ["ignore-retention-report-restriction"],
+  },
   "CL-6b": { "CL-6/C6-retention-from-first-acquisition": ["reset-acquisition"] },
   // A client that restarts the ceiling does not complete `on_expiry` at the record's own ceiling.
   "7.24-5": { "CL-6/C6-retention-from-first-acquisition": ["reset-acquisition"] },
@@ -292,6 +300,7 @@ export const HELD_DATA_CASE_ALTERNATIVES: Readonly<Record<string, string>> = {
 export const HELD_DATA_FAULTS = [
   "7.16-1",
   "7.16-2",
+  "7.18-17",
   "CL-1",
   "5.8-4-cl",
   "CL-2",

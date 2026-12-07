@@ -8,9 +8,9 @@ import type { SyncRecord } from "../harness/client-adapter.ts";
 import type { HeldDataFamily } from "../harness/families/held-data.ts";
 import type { ConformanceCase, FamilyCase } from "../harness/runner.ts";
 import type { AssertionEvidence } from "../report/result.ts";
-import { requestAfter } from "./client-observation.ts";
 import { CLIENT_CASES } from "./client.ts";
 import { CLIENT_DISCONNECT_FAMILY_CASES } from "./client-disconnect.ts";
+import { requestAfter } from "./client-observation.ts";
 import { finishHeldDataScenario } from "./held-data.ts";
 import { legacyFamilyCase, PEER_LOG } from "./held-data-family-legacy.ts";
 import type { HeldDataLabel } from "./held-data-family-records.ts";
@@ -62,7 +62,8 @@ const BINDINGS: readonly (readonly [HeldDataLabel, string, { reader?: "authoriza
   // copy is untouched, then removes exactly the held pair, so it observes both records.
   ["CL-10b+CL-10a+4.4-8+4.6-11", "CL-10/tombstone-matches-instance-and-record"],
   ["CL-11a", "CL-11/empty-results-and-record-misses-stay-query-local"],
-  ["CL-12", "CL-12/requests-detail-type-only-after-metadata-establishes-support"],
+  // 8.4-2: support for a type is established before the client requests it.
+  ["CL-12+8.4-2", "CL-12/requests-detail-type-only-after-metadata-establishes-support"],
   // 7.3-8: unable to obtain or interpret the result, the client does not request disclosure.
   ["CL-13a+7.3-8", "CL-13/uninterpretable-grant-prevents-disclosure-request"],
   ["CL-13a", "CL-13/refresh-disclosure-requires-an-interpretable-result", { reader: "authorization-result" }],
@@ -77,8 +78,8 @@ const BINDINGS: readonly (readonly [HeldDataLabel, string, { reader?: "authoriza
   ["CL-13b", "CL-13/authorization-is-not-inferred-from-token-syntax"],
   // 4.3-4: a projected data object is not validated as though it were the full stream record.
   ["CL-14+4.3-4", "CL-14/accepts-projected-record-against-full-schema"],
-  // CL-15a: unrecognized members of a Core-defined object are ignored.
-  ["CL-15b+CL-15a", "CL-15/ignores-list-and-record-response-extensions"],
+  // CL-15a: unrecognized members of a Core-defined object are ignored. 8.6-1: the same for a Section 8 endpoint's reply.
+  ["CL-15b+CL-15a+8.6-1", "CL-15/ignores-list-and-record-response-extensions"],
   // 4.7-31: an item whose type is not implemented or whose attester.role is not recognised is ignored.
   ["CL-16b+4.7-31", "CL-16/ignores-unknown-evidence-type-and-role"],
   // 4.7-12: the evidence URI is not retrieved unless the profile defines retrieval for it.
