@@ -88,6 +88,10 @@ const ALSO_OBSERVED_BY: Readonly<Record<string, readonly string[]>> = {
   // The fixture's historical AS-46a switch removes the narrowing disposition disclosure
   // in Core 2562; it is witnessed under AS-46c, not the security-revocation duty AS-46a.
   "AS-46a": ["AS-46a/authorization-family-narrowing-by-revoke-and-reissue"],
+  // The AS-14a fault accepts an unsupported permission, which the AS-33 metadata case refuses (Core 6.9).
+  "AS-14a": ["AS-33/authorization-family-detail-metadata"],
+  // The 6.9-7 fault advertises and accepts the reserved identifier, which the AS-14a processing case also observes.
+  "6.9-7": ["AS-14a/authorization-family-closed-processing-permissions"],
 };
 
 for (const fault of AUTHORIZATION_FAULTS.filter((id) => id !== PAR_RECOMMENDATION)) {

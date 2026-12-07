@@ -30,6 +30,8 @@ const DECLARED_PURPOSE = "https://pdpp.dev/purpose/personalization";
 /** The one processing permission this stand-in supports: advertised, and issued exactly as requested. */
 const SUPPORTED_PERMISSION = "urn:conformance:processing:supported";
 const LEGACY_TRAINING_PURPOSE = "https://pdpp.dev/purpose/ai_training";
+/** The reserved AI-training processing identifier: never advertised, never granted (Core 6.9). */
+const RESERVED_TRAINING_PERMISSION = "https://pdpp.dev/processing/ai_training";
 const CHOSEN_IDENTIFIER = "did:example:fixture-owner-choice";
 const RECOVERY = LIFECYCLE_RECOVERY;
 const P = FIXTURE_AS_PATHS;
@@ -168,6 +170,11 @@ function omitPublicCheck(detail: Detail, fault: AuthorizationFault | undefined):
   const isSupportedRequest = Array.isArray(asked) && asked.length > 0 && asked.every((p) => p === SUPPORTED_PERMISSION);
   // The AS-14a fault ignores a malformed or unsupported permission; a supported one is the AS-36d case's subject.
   if (fault === "AS-14a" && !isSupportedRequest) {
+    const { processing_permissions: _permissions, ...ordinary } = detail;
+    return ordinary;
+  }
+  // The 6.9-7 fault accepts the reserved AI-training identifier and issues the request without it.
+  if (fault === "6.9-7" && Array.isArray(asked) && asked.includes(RESERVED_TRAINING_PERMISSION)) {
     const { processing_permissions: _permissions, ...ordinary } = detail;
     return ordinary;
   }
@@ -564,14 +571,27 @@ export function createAuthorizationStandIn(
     });
   }
 
+  function advertisedDetailTypes(): string[] {
+    if (fault === "AS-33") {
+      return [DATA_ACCESS];
+    }
+    if (fault === "8.4-1") {
+      return [RECOVERY];
+    }
+    return [DATA_ACCESS, RECOVERY];
+  }
+
   function metadata() {
     return {
       issuer: ORIGIN,
       ...(offersPushedRequests() ? { pushed_authorization_request_endpoint: ORIGIN + P.par } : {}),
       authorization_endpoint: ORIGIN + P.authorization,
       token_endpoint: ORIGIN + P.token,
-      authorization_details_types_supported: fault === "AS-33" ? [DATA_ACCESS] : [DATA_ACCESS, RECOVERY],
-      pdpp_processing_permissions_supported: options.supportsProcessingPermission ? [SUPPORTED_PERMISSION] : [],
+      authorization_details_types_supported: advertisedDetailTypes(),
+      pdpp_processing_permissions_supported: [
+        ...(options.supportsProcessingPermission ? [SUPPORTED_PERMISSION] : []),
+        ...(fault === "6.9-7" ? [RESERVED_TRAINING_PERMISSION] : []),
+      ],
     };
   }
 
