@@ -61,7 +61,7 @@ test("each token and lifecycle case passes clean and contributes to a complete s
       JSON.stringify(result)
     );
   }
-  assert.equal(clean.filter(({ outcome }) => outcome === "pass").length, 18);
+  assert.equal(clean.filter(({ outcome }) => outcome === "pass").length, 26);
   assert.equal(clean.filter(({ outcome }) => outcome === "not-verified").length, 3);
   for (const result of clean) {
     if (result.outcome === "pass") {
@@ -82,9 +82,31 @@ test("each token and lifecycle case passes clean and contributes to a complete s
 const FAULT_FAILS: Partial<Record<TokenLifecycleFault, readonly string[]>> = {
   "AS-20": ["AS-20", "S10-token-security-18"],
   "S10-token-security-10": ["S10-token-security-10"],
-  "S10-token-security-16": ["AS-20", "S10-token-security-16", "S10-token-security-17"],
-  "S10-token-security-17": ["AS-20", "S10-token-security-16", "S10-token-security-17"],
+  "S10-token-security-16": ["AS-20", "S10-token-security-13", "S10-token-security-16", "S10-token-security-17"],
+  "S10-token-security-17": ["AS-20", "S10-token-security-13", "S10-token-security-16", "S10-token-security-17"],
 };
+
+/**
+ * Cases a seeded fault fails although the fault is not named for them, because the stand-in breaks what they
+ * read too: revoked tokens that stay active (AS-8) also keep a refresh revocation's access token active
+ * (S10-revocation-4), and a client token without its grant_id, client_id or authorization_details (AS-9,
+ * 8.L1998a, 8.L1999a, 8.L2001a) fails the binding and the introspection case alike.
+ */
+const ALSO_FAILS: Partial<Record<TokenLifecycleFault, readonly string[]>> = {
+  "AS-8": ["S10-revocation-4/"],
+  "AS-9": ["8.L1998a/"],
+  "8.L1998a": ["AS-9/"],
+  "8.L1999a": ["AS-9/"],
+  "8.L2001a": ["AS-9/"],
+  "S10-revocation-4": ["AS-40/"],
+};
+
+/**
+ * Cases that may read Not verified under a fault, because the fault removes what they read: AS-25 has no ended
+ * grant to inspect once a refresh revocation no longer ends its grant (S10-revocation-4); AS-32 compares the
+ * introspected authorization_details (8.L2001a); 8.L2000a has no expiring token to read under AS-35.
+ */
+const MAY_BE_NOT_VERIFIED = ["AS-9/", "AS-10/", "AS-39/", "AS-35/", "AS-20/", "8.L2000a/", "AS-32/", "AS-25/"];
 
 for (const fault of TOKEN_LIFECYCLE_FAULTS) {
   test(`the ${fault} fault fails only its own token or lifecycle cases`, async () => {
@@ -92,9 +114,12 @@ for (const fault of TOKEN_LIFECYCLE_FAULTS) {
     const report = buildAssessmentReport({ subject, plan, results });
     const failures = [...report.required, ...report.should].filter(({ outcome }) => outcome === "fail");
     const named = FAULT_FAILS[fault];
+    const also = ALSO_FAILS[fault] ?? [];
     assert.deepEqual(
       failures.map(({ caseId }) => caseId).sort((a, b) => a.localeCompare(b)),
-      TOKEN_LIFECYCLE_CASES.filter((testCase) => cites(testCase, fault))
+      TOKEN_LIFECYCLE_CASES.filter(
+        (testCase) => cites(testCase, fault) || also.some((prefix) => testCase.caseId.startsWith(prefix))
+      )
         .flatMap(familyPlanItems)
         .filter(
           ({ requirement }) =>
@@ -109,8 +134,7 @@ for (const fault of TOKEN_LIFECYCLE_FAULTS) {
       assert.ok(
         result.outcome === "pass" ||
           result.outcome === "fail" ||
-          (["AS-9/", "AS-10/", "AS-39/", "AS-35/", "AS-20/"].some((prefix) => result.caseId.startsWith(prefix)) &&
-            result.outcome === "not-verified"),
+          (MAY_BE_NOT_VERIFIED.some((prefix) => result.caseId.startsWith(prefix)) && result.outcome === "not-verified"),
         JSON.stringify(result)
       );
     }

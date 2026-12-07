@@ -227,7 +227,13 @@ export type TokenLifecycleFault =
   | "RS-19"
   | "S10-token-security-10"
   | "S10-token-security-16"
-  | "S10-token-security-17";
+  | "S10-token-security-17"
+  | "8.L1998a"
+  | "8.L1999a"
+  | "8.L2000a"
+  | "8.L2001a"
+  | "S10-revocation-4"
+  | "S10-revocation-5";
 export type TokenLifecycleStandIn = StandInFamily<TokenLifecycleFamily, TokenLifecycleControls, TokenLifecycleFault>;
 
 export const TOKEN_LIFECYCLE_FAULTS = [
@@ -247,6 +253,12 @@ export const TOKEN_LIFECYCLE_FAULTS = [
   "S10-token-security-10",
   "S10-token-security-16",
   "S10-token-security-17",
+  "8.L1998a",
+  "8.L1999a",
+  "8.L2000a",
+  "8.L2001a",
+  "S10-revocation-4",
+  "S10-revocation-5",
 ] as const satisfies readonly TokenLifecycleFault[];
 
 export const TOKEN_LIFECYCLE_MEMORY_LIMIT =

@@ -48,8 +48,25 @@ test("each token and lifecycle case passes on the clean stand-in without PAR", a
 const FAULT_FAILS: Partial<Record<TokenLifecycleFault, readonly string[]>> = {
   "AS-20": ["AS-20", "S10-token-security-18"],
   "S10-token-security-10": ["S10-token-security-10"],
-  "S10-token-security-16": ["AS-20", "S10-token-security-16", "S10-token-security-17"],
-  "S10-token-security-17": ["AS-20", "S10-token-security-16", "S10-token-security-17"],
+  "S10-token-security-16": ["AS-20", "S10-token-security-13", "S10-token-security-16", "S10-token-security-17"],
+  "S10-token-security-17": ["AS-20", "S10-token-security-13", "S10-token-security-16", "S10-token-security-17"],
+};
+
+/** Cases a fault fails without citing it, because the stand-in breaks what they read (see token-family.test.ts). */
+const ALSO_FAILS: Partial<Record<TokenLifecycleFault, readonly string[]>> = {
+  "AS-8": ["S10-revocation-4/"],
+  "AS-9": ["8.L1998a/"],
+  "8.L1998a": ["AS-9/"],
+  "8.L1999a": ["AS-9/"],
+  "8.L2001a": ["AS-9/"],
+  "S10-revocation-4": ["AS-40/"],
+};
+
+/** Cases that read Not verified under a fault that removes what they read. */
+const NOT_VERIFIED_UNDER: Partial<Record<TokenLifecycleFault, readonly string[]>> = {
+  "AS-35": ["8.L2000a/"],
+  "8.L2001a": ["AS-32/"],
+  "S10-revocation-4": ["AS-25/"],
 };
 
 for (const fault of TOKEN_LIFECYCLE_FAULTS) {
@@ -63,11 +80,12 @@ for (const fault of TOKEN_LIFECYCLE_FAULTS) {
         const record: RequirementRecord | undefined = testCase.requirements[assertionIndex];
         // The AS-44i fault also changes the retained instruction covered by 7.23-35.
         const named = FAULT_FAILS[fault];
+        const alsoFails = (ALSO_FAILS[fault] ?? []).some((prefix) => testCase.caseId.startsWith(prefix));
         const appliesToRecord: boolean =
           testCase.verdict === "per-record"
             ? (named ? named.includes(record?.id ?? "") : record?.id === fault) ||
               (fault === "AS-44i" && record?.id === "7.23-35")
-            : cites;
+            : cites || alsoFails;
         const dutyNeedsAnUnobservedProbe = ["AS-9/", "AS-10/", "AS-39/"].some((prefix) =>
           testCase.caseId.startsWith(prefix)
         );
@@ -75,6 +93,8 @@ for (const fault of TOKEN_LIFECYCLE_FAULTS) {
         if (dutyNeedsAnUnobservedProbe) {
           expectedOutcome = appliesToRecord && result.outcome === "fail" ? "fail" : "not-verified";
         } else if ((fault === "AS-10" || fault === "AS-35") && cites) {
+          expectedOutcome = "not-verified";
+        } else if ((NOT_VERIFIED_UNDER[fault] ?? []).some((prefix) => testCase.caseId.startsWith(prefix))) {
           expectedOutcome = "not-verified";
         } else if (
           fault === "AS-20" &&

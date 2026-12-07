@@ -400,6 +400,12 @@ const PASS_ROUTES: Partial<Record<TokenLifecycleFault, readonly TokenRoute[]>> =
     "RS ordinary read",
   ],
   "RS-19": ["RS ordinary read"],
+  "8.L1998a": ["POST token endpoint (authorization code)", "Token introspection"],
+  "8.L1999a": ["POST token endpoint (authorization code)", "Token introspection"],
+  "8.L2000a": ["POST token endpoint (authorization code)", "Token introspection"],
+  "8.L2001a": ["POST token endpoint (authorization code)", "Token introspection"],
+  "S10-revocation-4": ["POST revocation endpoint", "Token introspection"],
+  "S10-revocation-5": ["POST revocation endpoint", "Token introspection"],
 };
 
 /** The first record keys the case and its fault; `alsoObserves` are further records the case observes. */
@@ -455,7 +461,7 @@ const revocationStatus = defineCase(
       "Introspection did not report the revoked grant's token inactive."
     );
   },
-  ["S10-revocation-20"]
+  ["S10-revocation-20", "8.L1995a"]
 );
 
 const binding = defineCase("AS-9", "token-family-one-grant-token-binding", async (family) => {
@@ -738,6 +744,10 @@ const refreshEligibility = defineCase(
         )
       : unresolved("Single-use token response", "Complete decoded single-use grant details");
     const replies: Headers[] = [single.headers];
+    let rotation = unresolved(
+      "Continuous refresh rotation and family membership",
+      "A successor refresh token distinct from the presented one, and the superseded token's replay outcome"
+    );
     let reuse = unresolved(
       "Superseded refresh replay and successor refresh",
       "A decoded invalid_grant reply to the superseded refresh token, and a refused successor refresh token"
@@ -763,6 +773,7 @@ const refreshEligibility = defineCase(
         "S10-token-security-18": capture.attach(noRefresh, "case", ["POST token endpoint (authorization code)"]),
         "S10-token-security-16": capture.attach(reuse, "case", ["POST token endpoint (refresh)"]),
         "S10-token-security-17": capture.attach(familyStatus, "case", ["Token introspection"]),
+        "S10-token-security-13": capture.attach(rotation, "case", ["POST token endpoint (refresh)"]),
       },
     });
     if (!continuous) {
@@ -811,6 +822,12 @@ const refreshEligibility = defineCase(
       return finish(unresolved("Continuous refresh rotation", "A replacement refresh token for the continuous grant"));
     }
     if (successorRefresh === originalRefresh) {
+      rotation = observed(
+        "Continuous refresh rotation and family membership",
+        false,
+        "",
+        "The successful refresh reused its prior refresh credential."
+      );
       return finish(
         observed(
           "Continuous refresh family rotation and replay handling",
@@ -837,6 +854,13 @@ const refreshEligibility = defineCase(
     const accessTokens = [continuous.token, text(object(rotated.json).access_token) as string];
     const { successorRefused, accessInactive } = await familyAfterReplay(family, as, successorRefresh, accessTokens);
     const reuseDecision = allDecided([replayRefused, successorRefused, accessInactive]);
+    rotation = decided(
+      "Continuous refresh rotation and family membership",
+      reuseDecision,
+      "A successful refresh rotated the refresh credential, and reuse of the superseded credential ended its family.",
+      "The superseded refresh credential stayed usable after rotation, so it did not belong to a live family.",
+      "Decoded replay, successor and access-token decisions"
+    );
     reuse = decided(
       "Superseded refresh replay and successor refresh",
       reuseDecision,
@@ -855,7 +879,13 @@ const refreshEligibility = defineCase(
     );
     return finish(replayOutcome(replayRefused, accessInactive, reuseDecision));
   },
-  ["S10-token-security-10", "S10-token-security-16", "S10-token-security-17", "S10-token-security-18"],
+  [
+    "S10-token-security-10",
+    "S10-token-security-13",
+    "S10-token-security-16",
+    "S10-token-security-17",
+    "S10-token-security-18",
+  ],
   "per-record"
 );
 
@@ -1462,6 +1492,114 @@ const inactiveBearer = defineCase("RS-19", "token-family-rejects-unknown-bearer"
   );
 });
 
+/** The introspection of a continuous client token that was just issued, for the client-token duties of Section 8. */
+async function activeClientToken(family: CapturingTokenFamily) {
+  const as = await oauth(family);
+  const granted = await issue(family, as);
+  const status = tokenObservation(await family.introspect(granted.token).catch(() => undefined));
+  return { granted, status };
+}
+
+const clientGrantId = defineCase("8.L1998a", "token-family-client-introspection-grant-id", async (family) => {
+  const { granted, status } = await activeClientToken(family);
+  if (status.active !== true) {
+    return unresolved("Client token introspection", "A decoded active decision for the issued client token");
+  }
+  return observed(
+    "Introspection of the issued client token",
+    status.body.grant_id === granted.id,
+    "The introspection of the active client token named the grant it is bound to.",
+    "The introspection of the active client token did not name its grant in grant_id."
+  );
+});
+
+const clientId = defineCase("8.L1999a", "token-family-client-introspection-client-id", async (family) => {
+  const { status } = await activeClientToken(family);
+  if (status.active !== true) {
+    return unresolved("Client token introspection", "A decoded active decision for the issued client token");
+  }
+  return observed(
+    "Introspection of the issued client token",
+    status.body.client_id === family.client.id,
+    "The introspection of the active client token named its client in client_id.",
+    "The introspection of the active client token did not name its client in client_id."
+  );
+});
+
+const clientExpiry = defineCase("8.L2000a", "token-family-client-introspection-exp-when-expiring", async (family) => {
+  const { granted, status } = await activeClientToken(family);
+  if (status.active !== true) {
+    return unresolved("Client token introspection", "A decoded active decision for the issued client token");
+  }
+  if (!finitePositive(granted.body.expires_in)) {
+    return unresolved("Client token expiry", "A token response that gives the continuous token a finite expires_in");
+  }
+  const issuedAt = epoch(granted.grant.issued_at);
+  input(Number.isFinite(issuedAt), "Issuance time of the continuous grant");
+  return observed(
+    "Introspection of the expiring client token",
+    Number.isSafeInteger(status.body.exp) && (status.body.exp as number) * 1000 > issuedAt,
+    "The positive introspection of the expiring client token carried a future exp.",
+    "The positive introspection of the expiring client token omitted exp, or gave one not after issuance."
+  );
+});
+
+const clientDetails = defineCase(
+  "8.L2001a",
+  "token-family-client-introspection-authorization-details",
+  async (family) => {
+    const { granted, status } = await activeClientToken(family);
+    if (status.active !== true) {
+      return unresolved("Client token introspection", "A decoded active decision for the issued client token");
+    }
+    return observed(
+      "Introspection of the issued client token",
+      rows(status.body.authorization_details).length === 1 &&
+        sameGrantDetails(status.body.authorization_details, granted.details),
+      "The introspection of the active client token carried one authorization element for its grant.",
+      "The introspection of the active client token did not carry the grant's authorization element in authorization_details."
+    );
+  }
+);
+
+const refreshRevocation = defineCase(
+  "S10-revocation-4",
+  "token-family-refresh-revocation-ends-family",
+  async (family) => {
+    const as = await oauth(family);
+    const granted = await issue(family, as);
+    const reply = await as.revoke(input(granted.refresh, "Continuous grant refresh token"));
+    if (reply.status !== 200) {
+      return unresolved("Refresh-token revocation", `An RFC 7009 acknowledgement; observed HTTP ${reply.status}.`);
+    }
+    const status = tokenObservation(await family.introspect(granted.token).catch(() => undefined));
+    return decided(
+      "Introspection of the family's access token after its refresh token was revoked",
+      status.active === undefined ? undefined : status.active === false,
+      "Revoking the refresh token ended the family's access token.",
+      "The family's access token stayed active after its refresh token was revoked.",
+      "A decoded active decision for the family's access token"
+    );
+  }
+);
+
+const accessRevocation = defineCase("S10-revocation-5", "token-family-access-revocation-ends-token", async (family) => {
+  const as = await oauth(family);
+  const granted = await issue(family, as);
+  const reply = await as.revoke(granted.token);
+  if (reply.status !== 200) {
+    return unresolved("Access-token revocation", `An RFC 7009 acknowledgement; observed HTTP ${reply.status}.`);
+  }
+  const status = tokenObservation(await family.introspect(granted.token).catch(() => undefined));
+  return decided(
+    "Introspection of the access token after it was revoked",
+    status.active === undefined ? undefined : status.active === false,
+    "Revoking the access token ended that token.",
+    "The revoked access token stayed active.",
+    "A decoded active decision for the revoked access token"
+  );
+});
+
 export const TOKEN_LIFECYCLE_CASES: readonly FamilyCase<"tokens">[] = [
   revocationStatus,
   binding,
@@ -1477,6 +1615,12 @@ export const TOKEN_LIFECYCLE_CASES: readonly FamilyCase<"tokens">[] = [
   endedByExpiry,
   bindingsKept,
   inactiveBearer,
+  clientGrantId,
+  clientId,
+  clientExpiry,
+  clientDetails,
+  refreshRevocation,
+  accessRevocation,
 ].map((testCase) => {
   const assessed = judged(testCase);
   return assessed.caseId === "AS-44i/token-family-ended-grant-bindings-kept-while-erasure-is-owed"
