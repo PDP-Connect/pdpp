@@ -36,7 +36,7 @@ test("clean explicitly unpinned target is recorded and assessment status propaga
     const commit = git("rev-parse", "HEAD");
     writeFileSync(
       join(bin, "test-sandbox"),
-      '#!/bin/sh\nprintf "{}\\n" > "$UU_OUT/uu-api.report.json"\nexit "$STUB_RC"\n',
+      '#!/bin/sh\nprintf "{}\\n" > "$UU_OUT/uu-api.report.json"\nprintf "# Synthetic fixture\\n" > "$UU_OUT/uu-api.report.md"\nexit "$STUB_RC"\n',
       { mode: 0o700 }
     );
     const run = (suffix: string, rc: number, allow: boolean) =>

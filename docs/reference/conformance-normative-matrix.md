@@ -41,12 +41,12 @@ Clauses enumerated: **775**.
 | MUST clauses | Count |
 | --- | --- |
 | Total | **706** |
-| With an AS, RS or client case | **630** |
+| With an AS, RS or client case | **632** |
 | With a separate Source declaration check | **12** |
 | With a separate report publisher check | **2** |
 | With a separate profile publisher check | **3** |
 | Without a case · specification-review | **25** |
-| Without a case · deployment-review | **33** |
+| Without a case · deployment-review | **31** |
 | Without a case · mixed-evidence | **1** |
 
 These counts partition the MUST inventory. Of the clauses with deployment cases, **486** have explicit limits on what those cases establish. Source and publisher checks produce separate receipts. Each implementation result also depends on its role, scope, observed behavior and applicable review.
@@ -59,7 +59,7 @@ These are plan counts before a target runs. Each row includes conditional clause
 | --- | ---: | ---: | ---: | ---: |
 | authorization-server | 371 | 93 | 256 | 22 |
 | resource-server | 201 | 22 | 174 | 5 |
-| client | 119 | 29 | 85 | 5 |
+| client | 119 | 31 | 85 | 3 |
 
 | Level | Clauses |
 | --- | --- |
@@ -84,9 +84,9 @@ above the clause total.
 
 | Observable | Clauses |
 | --- | --- |
-| black-box-http | 387 |
-| adapter-observed | 156 |
-| review-only | 85 |
+| black-box-http | 386 |
+| adapter-observed | 158 |
+| review-only | 84 |
 | declaration-static | 23 |
 | client-capture | 122 |
 | artifact-static | 2 |
@@ -377,7 +377,7 @@ Rejects a source declaration containing an unrecognized `source.kind` or `stream
 | `5.5-1` | 856 | MUST | declaration-static | Source: `language-tag-syntax` | Pending evidence procedure: language-declaration. | [language-declaration](#language-declaration) |
 | `5.5-2` | 856 | MUST | declaration-static | Source: `case-insensitive-language-key-uniqueness` | Pending evidence procedure: language-declaration. | [language-declaration](#language-declaration) |
 | `5.5-3` | 856 | MUST | declaration-static | Source: `nonempty-language-maps-and-values` | Pending evidence procedure: language-declaration. | [language-declaration](#language-declaration) |
-| `5.5-4` | 856 | MUST | review-only | — | The obligation binds a profile, a registry or an evidence mechanism that Core leaves to a companion document, so no Core wire behavior exists to observe. | [language-meaning](#language-meaning) |
+| `5.5-4` | 856 | MUST | review-only | Signed statement slot (not a pass): `5.5-4` | The obligation binds a profile, a registry or an evidence mechanism that Core leaves to a companion document, so no Core wire behavior exists to observe. | [language-meaning](#language-meaning) |
 | `5.5-5` | 858 | MUST | adapter-observed | `AS-22/untagged-declaration-label` | Observes the language attributed to one plain declaration label on final review. Other members and surfaces remain unobserved. | [consent-language](#consent-language) |
 | `5.5-6` | 858 | MUST | declaration-static | Source: `each-map-includes-default-language` | Pending evidence procedure: language-declaration. | [language-declaration](#language-declaration) |
 | `5.5-7` | 858 | MUST | declaration-static | `AS-22/invalid-declaration-locale-refused` | Covers invalid tags and defaults, duplicate keys, empty maps and invalid values in source names and stream-field labels. Other localized display positions are unobserved at AS admission. | [language-declaration](#language-declaration) |
@@ -408,7 +408,7 @@ For Core `data-access` details, if it offers client-initiated revocation, ends g
 | --- | --- | --- | --- | --- | --- | --- |
 | `7.15-3` | 1569 | SHOULD | client-capture | — | — | — |
 | `7.18-30` | 1654 | MUST | client-capture | `AS-43/D5-deletion-date-only-after-authenticated-receipt`<br>`AS-25/P4-family-delete-without-owner-receipt-date`<br>`AS-39/D5-conveyed-delete-without-receipt-date` | — | — |
-| `7.21-2` | 1692 | MUST | black-box-http | `AS-39/D2-expired-token-and-indistinguishable-grant-errors` | — | — |
+| `7.21-2` | 1692 | MUST | black-box-http | `AS-39/D2-expired-token-and-indistinguishable-grant-errors`<br>`AS-39/advertises-valid-lifecycle-endpoint` | — | — |
 | `10.8-1` | 2777 | MUST | black-box-http | `AS-25/P5-family-refresh-without-disposition`<br>`AS-25/P4-current-family-token-records-owner-delete`<br>`AS-25/P4-superseded-refresh-public-authentication`<br>`AS-25/P4-superseded-refresh-confidential-authentication` | Current and superseded refresh tokens are exercised over one grant. Other access tokens, multi-grant refresh families and scope variants remain unverified. | [revocation-scope](#revocation-scope) |
 | `10.8-2` | 2777 | MUST | black-box-http | `AS-25/P5-family-access-without-disposition`<br>`AS-25/P5-standalone-access-without-disposition` | — | — |
 | `10.8-3` | 2777 | MUST | black-box-http | `AS-25/P5-family-access-without-disposition`<br>`AS-25/P5-standalone-access-without-disposition` | — | — |
@@ -651,7 +651,7 @@ Provides the grant lifecycle operation and advertises `pdpp_grant_lifecycle_endp
 | --- | --- | --- | --- | --- | --- | --- |
 | `7.18-30` | 1654 | MUST | client-capture | `AS-43/D5-deletion-date-only-after-authenticated-receipt`<br>`AS-25/P4-family-delete-without-owner-receipt-date`<br>`AS-39/D5-conveyed-delete-without-receipt-date` | — | — |
 | `7.21-1` | 1688 | MUST | black-box-http | `AS-39/D2-expired-token-and-indistinguishable-grant-errors` | One public-client query and write refusal are exercised. Other authentication modes and operation shapes remain unverified. | [lifecycle-discovery-and-shape](#lifecycle-discovery-and-shape) |
-| `7.21-2` | 1692 | MUST | black-box-http | `AS-39/D2-expired-token-and-indistinguishable-grant-errors` | — | — |
+| `7.21-2` | 1692 | MUST | black-box-http | `AS-39/D2-expired-token-and-indistinguishable-grant-errors`<br>`AS-39/advertises-valid-lifecycle-endpoint` | — | — |
 | `7.21-3` | 1698 | MUST | client-capture | `CL-21/observed-client-names-grants-as-lifecycle-requires` | The client's own capture of public-client lifecycle requests is checked for one grant_id. A client that sent none stays unverified. Only records the operator already holds are read; the suite sends no request, so a condition absent from them stays unverified. | [lifecycle-discovery-and-shape](#lifecycle-discovery-and-shape) |
 | `7.21-4` | 1709 | MUST | black-box-http | `CL-21/observed-client-names-grants-as-lifecycle-requires` | Corrected to the client role: the clause states what a write names, and the AS's refusal of a malformed request is 7.21-5. Only writes the client captured are judged. Only records the operator already holds are read; the suite sends no request, so a condition absent from them stays unverified. | [lifecycle-discovery-and-shape](#lifecycle-discovery-and-shape) |
 | `7.21-5` | 1709 | MUST | black-box-http | `AS-39/D2d-observed-malformed-requests-are-rejected-with-invalid-request` | Refusals recorded for a malformed request, a missing grant_id, instruction_id, reported_at or retained_until, an unknown report, disposition or token_type_hint value, and a request carrying both report and pdpp_disposition must each be HTTP 400 invalid_request. A missing token is not judged. The 7.21-25 date checks stay with their own case. Only records the operator already holds are read; the suite sends no request, so a condition absent from them stays unverified. | [lifecycle-discovery-and-shape](#lifecycle-discovery-and-shape) |
@@ -1736,9 +1736,7 @@ Imposes the held-data duties on every party acting for it, and relays erasure in
 
 If it offers its own disconnect, states what happens to held data and offers `keep` and `delete` with neither preselected. Treats `delete` as an erasure instruction effective at once.
 
-| Clause | Spec line | Level | Observable | Cases | Gap | Evidence procedure |
-| --- | --- | --- | --- | --- | --- | --- |
-| `7.16-1` | 1582 | MUST | review-only | — | The obligation governs what the authorization server shows or retains during owner review, which the black-box adapter cannot observe. | [client-disconnect](#client-disconnect) |
+No clause in sections 4-8 or 10 maps to this item.
 
 ### CL-26 (client, MUST)
 
@@ -1939,12 +1937,12 @@ reports.
 | `5.3-5` | 790 | MUST | declaration-static | Source: `declared-consent-time-field` | The Source runner checks the named top-level field in the pinned declaration. AS refusal is observed separately under 5.6-3. | [consent-time-declaration](#consent-time-declaration) |
 | `5.3-8` | 798 | MUST | declaration-static | `AS-16/embedded-schema-remote-reference-refused`<br>`5.3-8/invalid-embedded-schema-refused` | AS admission samples the dialect, six metaschema violations, local fragment references, absolute and relative-document $ref, and remote $dynamicRef. Other metaschema violations and schema positions for references remain unobserved. The Source runner checks its pinned declaration separately. | [declaration-structure](#declaration-structure) |
 | `5.3-9` | 800 | MUST | declaration-static | `5.3-9/undeclared-root-required-field-refused` | — | — |
-| `5.3-10` | 802 | MUST | review-only | — | The obligation binds a profile, a registry or an evidence mechanism that Core leaves to a companion document, so no Core wire behavior exists to observe. | [required-field-intent](#required-field-intent) |
+| `5.3-10` | 802 | MUST | review-only | Signed statement slot (not a pass): `5.3-10` | The obligation binds a profile, a registry or an evidence mechanism that Core leaves to a companion document, so no Core wire behavior exists to observe. | [required-field-intent](#required-field-intent) |
 | `5.4-1` | 811 | MAY | declaration-static | — | — | — |
 | `5.4-4` | 817 | MUST | declaration-static | `5.4-4/undeclared-display-field-key-refused` | The admission case observes AS refusal. The Source runner checks all display field keys in the pinned declaration. | [declaration-structure](#declaration-structure) |
 | `5.4-5` | 819 | MUST | client-capture | `5.4-5/client-does-not-override-display-descriptions` | Observes an ordinary fixture selection through a loopback code flow. Other supported selection shapes and binding-specific display surfaces remain unobserved. | [safe-display-text](#safe-display-text) |
 | `5.6-2` | 875 | MUST | declaration-static | Source: `declared-consent-time-format` | Pending evidence procedure: consent-time-declaration. | [consent-time-declaration](#consent-time-declaration) |
-| `5.6-4` | 877 | MUST | review-only | Source: `period-content-disclosure-flag` | The published flag alone does not establish what the records can contain. Review the source's period semantics and representative full records. | [period-record-content](#period-record-content) |
+| `5.6-4` | 877 | MUST | review-only | Signed statement slot (not a pass): `5.6-4`<br>Source: `period-content-disclosure-flag` | The published flag alone does not establish what the records can contain. Review the source's period semantics and representative full records. | [period-record-content](#period-record-content) |
 | `5.6-9` | 882 | MUST | adapter-observed | `AS-7/owner-review-shows-declared-budget-date-meaning` | Checks the declared owner-entered date meaning and a controlled source-date fallback when the date has no declared meaning. Equivalent localized wording and its comprehensibility need human review. | [owner-date-meaning](#owner-date-meaning) |
 | `5.6-13` | 885 | SHOULD | declaration-static | — | — | — |
 | `5.8-1` | 916 | MAY | declaration-static | — | — | — |
@@ -2019,7 +2017,8 @@ reports.
 | `7.14-4` | 1558 | MUST | client-capture | `CL-23/C5a-uncertain-deadline-is-treated-as-already-due` | — | — |
 | `7.14-5` | 1558 | MUST | adapter-observed | `CL-23/C5a-overdue-disposal-precedes-use-on-resume` | — | — |
 | `7.14-6` | 1558 | MUST | adapter-observed | `CL-23/C5a-uncertain-deadline-is-treated-as-already-due` | — | — |
-| `7.16-2` | 1582 | MUST | black-box-http | — | Pending evidence procedure: client-disconnect. | [client-disconnect](#client-disconnect) |
+| `7.16-1` | 1582 | MUST | adapter-observed | `7.16-1/disconnect-states-held-data-consequences` | — | — |
+| `7.16-2` | 1582 | MUST | adapter-observed | `7.16-2/disconnect-offers-unselected-choices` | — | — |
 | `8.0-1` | 1951 | MUST | black-box-http | `RS-1/list-streams-envelope`<br>`8.5-5/advertised-default-resolves-at-query-base`<br>`RS-1/single-record-read`<br>`RS-23/blob-fetch-url-selects-and-requires-instance` | Exercises discovery and granted stream, record and attachment reads. Each remaining Section 8 operation and each independent client/server pair needs its own observations. | [core-rs-operations](#core-rs-operations) |
 | `8.3-2` | 1997 | MUST | black-box-http | `7.4-6/separated-client-records-omit-internal-subject` | Checks a list response with a distinct synthetic internal subject. Other disclosure surfaces are unobserved. | [pairwise-identity](#pairwise-identity) |
 | `8.3-3` | 2002 | MUST | black-box-http | `AS-9/separated-core-client-context-carries-approved-bindings`<br>`RS-24/separated-instance-binding-faults-fail-closed` | Checks ordinary Core instance mappings and a malformed response in one separated list read. Other operations and token contexts are unobserved. | [instance-introspection-bindings](#instance-introspection-bindings) |
@@ -2062,8 +2061,8 @@ reports.
 | `8.15-3` | 2354 | MUST | black-box-http | `RS-23/blob-fetch-url-selects-and-requires-instance` | — | — |
 | `8.15-7` | 2376 | MUST | black-box-http | `RS-18/loopback-signed-url-expires-by-cache-deadline` | The clock and signed delivery are verified on the declared loopback authority. Supply independent expiry evidence for each deployed storage authority. | [signed-blob-lifetime](#signed-blob-lifetime) |
 | `8.15-10` | 2376 | MUST | black-box-http | `8.15-10/positive-client-context-includes-known-expiry` | Checks one expiring Core client access token. Owner and other supported expiring token types need separate captures. | [as-introspection-and-discovery](#as-introspection-and-discovery) |
-| `9.4-1` | 2658 | MUST | artifact-static | — | Partial. Run --check-classification on the shareable report. It compares the kind and roles of each held-data assertion (scenarios P, C and D) with the pinned plan. It does not check the onward-disclosure assertions (O scenarios), which 9.5-1 covers. | [held-data-report-observation](#held-data-report-observation) |
-| `9.5-1` | 2694 | MUST | artifact-static | — | Partial. Run --check-classification on the shareable report. It compares the kind and roles of each onward-disclosure assertion (O scenarios) with the pinned plan. It does not check the held-data assertions (P, C and D scenarios), which 9.4-1 covers. | [held-data-report-observation](#held-data-report-observation) |
+| `9.4-1` | 2658 | MUST | artifact-static | Publisher artifact: `--check-classification` → `9.4-1` | Partial. Run --check-classification on the shareable report. It compares the kind and roles of each held-data assertion (scenarios P, C and D) with the pinned plan. It does not check the onward-disclosure assertions (O scenarios), which 9.5-1 covers. | [held-data-report-observation](#held-data-report-observation) |
+| `9.5-1` | 2694 | MUST | artifact-static | Publisher artifact: `--check-classification` → `9.5-1` | Partial. Run --check-classification on the shareable report. It compares the kind and roles of each onward-disclosure assertion (O scenarios) with the pinned plan. It does not check the held-data assertions (P, C and D scenarios), which 9.4-1 covers. | [held-data-report-observation](#held-data-report-observation) |
 | `10.2-3` | 2732 | MUST | adapter-observed | `RS-3/D1a-positive-cache-expires-by-sixty-seconds`<br>`RS-3/D1a-positive-cache-never-outlives-token-exp`<br>`RS-3/D1a-late-positive-introspection-cannot-authorize-records`<br>`RS-3/D1a-late-positive-introspection-cannot-authorize-signed-blob`<br>`RS-3/D1a-late-introspection-past-token-expiry-records`<br>`RS-3/D1a-late-introspection-past-token-expiry-signed-blob` | The RS records path is exercised with cached results beyond 60 seconds and beyond an earlier token exp. In-flight positives cross each limit on both records and signed-blob reads. Other RS surfaces and standalone replay remain unverified. | [introspection-cache-expiry](#introspection-cache-expiry) |
 | `10.2-10` | 2745 | SHOULD | review-only | — | The spec marks this subsection non-normative guidance; recorded so the scan's keyword hit is accounted for rather than appearing as an untracked clause. | — |
 | `10.2-11` | 2745 | MUST | review-only | — | The locked text labels this paragraph non-normative and describes an expectation for a future specification. | [future-sender-constraint](#future-sender-constraint) |
@@ -2077,7 +2076,7 @@ reports.
 | `12.4-3` | 2896 | MUST | client-capture | `12.4-3/resource-metadata-unknown-capability-is-ignored`<br>`12.4-3/authorization-server-metadata-unknown-capability-is-ignored` | Observes unknown members of several JSON types in resource metadata and in AS metadata. Unknown capabilities inside known members, token responses and other metadata documents, and a malformed known-field parse-failure control remain unobserved. | [forward-compatible-responses](#forward-compatible-responses) |
 | `4.L274-1` | 274 | SHOULD | review-only | — | Arrange a duplicate with changed data and inspect the owner-visible conflict history. | — |
 | `5.L856-1` | 856 | SHOULD | review-only | — | For each language map, inventory which primary languages have a standalone key. | — |
-| `5.L877-1` | 877 | SHOULD | review-only | — | Compare summary and ordinary record streams in the published declaration and a full export. | — |
+| `5.L877-1` | 877 | SHOULD | review-only | Signed statement slot (not a pass): `5.L877-1` | Compare summary and ordinary record streams in the published declaration and a full export. | — |
 | `6.L1032-1` | 1032 | SHOULD | review-only | — | Capture the consent screen for an unverified synthetic client and inspect its indicator. | — |
 | `6.L1034-1` | 1034 | SHOULD | review-only | — | Capture the generated monogram alongside the resolved display name. | — |
 | `6.L1090-1` | 1090 | SHOULD | review-only | — | Compare the requested purpose URI with the declared use and linked agreement identifiers. | — |
@@ -3715,21 +3714,6 @@ own evidence record and leaves the automated result unchanged.
 - [`7.15-13` (line 1578)](../../packages/conformance-suite/spec/spec-core.md#ending-paths) — authorization-server
 - [`7.15-14` (line 1578)](../../packages/conformance-suite/spec/spec-core.md#ending-paths) — authorization-server (the condition the clause states holds)
 - [`7.15-18` (line 1578)](../../packages/conformance-suite/spec/spec-core.md#ending-paths) — authorization-server
-
-### client-disconnect
-
-**Method.** deployment-review. **Profile scope.** Core 0.1.
-
-**Setup.** Open the target client's own disconnect flow while it holds data under a valid grant. Record the initial choices and submit keep and delete in separate fresh grants.
-
-**Controls.** Open the flow without making a choice, and use an unaffected grant to detect unintended scope changes.
-
-**Observe.** Capture held-data wording, selected/default controls, local instruction record, outbound request and held-data state.
-
-**Applicability evidence.** Identify whether the client offers disconnect and distinguish this surface from the AS's owner action.
-
-- [`7.16-1` (line 1582)](../../packages/conformance-suite/spec/spec-core.md#client-disconnect) — client (the condition the clause states holds)
-- [`7.16-2` (line 1582)](../../packages/conformance-suite/spec/spec-core.md#client-disconnect) — client (the client offers a way to disconnect or end its access)
 
 ### assessment-current-state
 

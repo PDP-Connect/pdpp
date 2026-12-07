@@ -1,13 +1,14 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { createHash, createPublicKey, verify } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import type { ClauseRole } from "../requirements/catalog.ts";
 import { isCoreRole, SPEC_SOURCE } from "../requirements/catalog.ts";
 import type { AttestationContext, AttestedStatement } from "./attestation.ts";
-import { screenAttestations, subjectSha256 } from "./attestation.ts";
+import { screenAttestations, statementSha256, subjectSha256 } from "./attestation.ts";
 import type { AssessmentPlan, PlannedRecord } from "./plan.ts";
-import { buildAssessmentPlan } from "./plan.ts";
+import { assessPlan, buildAssessmentPlan } from "./plan.ts";
 import type { AssessedAssertion, AssessmentReport } from "./result.ts";
 
 export type AdmissionRole = "source-declaration" | "client" | "authorization-server" | "resource-server";
@@ -19,10 +20,13 @@ export interface IntakeFacts {
   readonly completeForm?: boolean;
   readonly corporateIdentityAttached?: boolean;
   readonly dco?: boolean;
+  readonly programmePlanSha256?: string;
   readonly reportSubjectId?: string;
   /** Digest of the assessed party and exact artifact/config identity, verified by intake. */
   readonly reportSubjectSha256?: string;
   readonly reportSubjectVersion?: string;
+  /** SHA-256 of the exact report bytes the reproducer verified, independently of the applicant. */
+  readonly reproducedReportSha256?: string;
   readonly reproductionVerified?: boolean;
   readonly roles: readonly AdmissionRole[];
   readonly sourceEndpointsResolved?: boolean;
@@ -34,6 +38,44 @@ export interface IntakeFacts {
   readonly suiteRevision?: string;
 }
 
+/** The key comes from programme-owned configuration, never the applicant data. */
+export interface ProgrammeIntakeProof {
+  readonly maintainerKey: string;
+  readonly signature: string;
+}
+
+const lexical = (left: string, right: string) => (left < right ? -1 : Number(left > right));
+const admissionCanonical = (input: unknown) =>
+  JSON.stringify(input, (_key, value: unknown) =>
+    value && typeof value === "object" && !Array.isArray(value)
+      ? Object.fromEntries(Object.entries(value).sort(([left], [right]) => lexical(left, right)))
+      : value
+  );
+export function admissionIntakePayload(facts: IntakeFacts): Buffer {
+  return Buffer.from(`PDPP programme intake v1\n${admissionCanonical(facts)}`);
+}
+export function admissionPlanSha256(plan: AssessmentPlan): string {
+  return createHash("sha256").update(admissionCanonical(plan)).digest("hex");
+}
+
+function authenticatedIntake(facts: IntakeFacts, proof?: ProgrammeIntakeProof): boolean {
+  if (!proof || typeof proof.signature !== "string" || typeof proof.maintainerKey !== "string") {
+    return false;
+  }
+  try {
+    const key = createPublicKey(proof.maintainerKey);
+    const signature = Buffer.from(proof.signature, "base64");
+    return (
+      key.asymmetricKeyType === "ed25519" &&
+      signature.length === 64 &&
+      signature.toString("base64") === proof.signature &&
+      verify(null, admissionIntakePayload(facts), key, signature)
+    );
+  } catch {
+    return false;
+  }
+}
+
 interface AdmissionBlocker {
   readonly item: "1" | "2" | "3" | "4" | "6a" | "7" | "8" | "8a" | "9" | "10" | "11";
   readonly reason: string;
@@ -41,14 +83,16 @@ interface AdmissionBlocker {
 }
 
 export interface AdmissionsOptions {
-  /** Pending programme decision: reviewed residual can close Registered only when explicitly enabled. */
-  readonly allowReviewedResidualForRegistered?: boolean;
+  /** Actual input-byte digest computed by the trusted file reader, never read from the report. */
+  readonly actualReportSha256?: string;
   readonly context?: AttestationContext;
   /** Trusted inventory override for tests or a pinned program's published suite; never from the submitted report. */
   readonly plan?: AssessmentPlan;
+  readonly programmeIntake?: ProgrammeIntakeProof;
   readonly statements?: readonly AttestedStatement[];
 }
 
+const SHA256 = /^[a-f0-9]{64}$/u;
 const FULL_COMMIT = /^[a-f0-9]{40}$/u;
 const knownRole = (value: unknown): value is AdmissionRole => isCoreRole(value) || value === "source-declaration";
 const key = (assertion: AssessedAssertion) => `${assertion.requirement.id}/${assertion.caseId}`;
@@ -146,7 +190,7 @@ const blocker = (
   requirementIds: readonly string[] = []
 ): AdmissionBlocker => ({ item, reason, requirementIds });
 
-function intakeBlockers(report: AssessmentReport, intake: IntakeFacts): AdmissionBlocker[] {
+function intakeBlockers(report: AssessmentReport, intake: IntakeFacts, actualReportSha256: string): AdmissionBlocker[] {
   const common: AdmissionBlocker[] = [];
   if (intake.completeForm !== true) {
     common.push(blocker("1", "Participation form has not been confirmed complete."));
@@ -168,6 +212,13 @@ function intakeBlockers(report: AssessmentReport, intake: IntakeFacts): Admissio
   if (intake.dco !== true) {
     common.push(blocker("4", "Submission DCO sign-off has not been confirmed."));
   }
+  if (
+    typeof intake.reproducedReportSha256 !== "string" ||
+    !SHA256.test(intake.reproducedReportSha256) ||
+    intake.reproducedReportSha256 !== actualReportSha256
+  ) {
+    common.push(blocker("6a", "The assessed report does not match the reproducer’s verified report digest."));
+  }
   const { suite } = report;
   if (
     intake.reproductionVerified !== true ||
@@ -182,21 +233,52 @@ function intakeBlockers(report: AssessmentReport, intake: IntakeFacts): Admissio
   return common;
 }
 
-function reviewedSlots(report: AssessmentReport, intake: IntakeFacts, options: AdmissionsOptions): Set<string> {
+function screenedSlots(report: AssessmentReport, intake: IntakeFacts, options: AdmissionsOptions) {
   const { context, statements } = options;
   if (
-    options.allowReviewedResidualForRegistered !== true ||
-    !context ||
-    !statements ||
+    !(context && statements) ||
     intake.reportSubjectSha256 !== subjectSha256(context.subject) ||
     context.subject.party.id !== report.subject.id
   ) {
-    return new Set();
+    return {
+      covered: new Set<string>(),
+      attested: [],
+      exactSet: !(report.signedStatements?.length || statements?.length),
+    };
   }
-  const checked = screenAttestations(report, statements, { ...context, maxAgeDays: context.maxAgeDays ?? 365 });
-  return new Set(
-    checked.slots.filter(({ label }) => label === "Attested — reviewed").map(({ requirementId }) => requirementId)
-  );
+  try {
+    const checked = screenAttestations(report, statements, { ...context, maxAgeDays: context.maxAgeDays ?? 365 });
+    // Registered coverage is a self-attestation: each accepted statement's signer
+    // principal must be the accountable party for this subject, not merely a
+    // trusted signer. The CLI trust root names principals by signer name, so
+    // there the signer must equal the subject party id.
+    const accountable = checked.accepted.every(({ statement }) => {
+      const identity = context.verifier.identify({ party: statement.signer, role: "signer" });
+      return identity ? identity.principal === context.subject.party.id : statement.signer === context.subject.party.id;
+    });
+    if (!accountable) {
+      return { covered: new Set<string>(), attested: [], exactSet: false };
+    }
+    const attested = checked.accepted.flatMap(({ statement, label, closes }) =>
+      closes.map((requirementId) => ({ requirementId, label, statementSha256: statementSha256(statement) }))
+    );
+    const inputMatchesAttached =
+      statements.length === checked.accepted.length &&
+      checked.refused.length === 0 &&
+      checked.accepted.every(({ refusedSlots }) => refusedSlots.length === 0) &&
+      new Set(statements.map(statementSha256)).size === statements.length &&
+      isDeepStrictEqual(
+        checked.report.signedStatements.map(admissionCanonical).sort(lexical),
+        report.signedStatements.map(admissionCanonical).sort(lexical)
+      );
+    return {
+      covered: new Set(attested.map(({ requirementId }) => requirementId)),
+      attested,
+      exactSet: inputMatchesAttached,
+    };
+  } catch {
+    return { covered: new Set<string>(), attested: [], exactSet: false };
+  }
 }
 
 function roleBlockers(role: AdmissionRole, report: AssessmentReport, intake: IntakeFacts): AdmissionBlocker[] {
@@ -272,6 +354,7 @@ export function malformedAdmissionInput(reason: string) {
   return {
     authorization: "eligibility-only" as const,
     subject: null,
+    attestedSlots: [],
     roles: [],
     inputBlockers: [blocker("6a", reason)],
   };
@@ -281,35 +364,69 @@ function scopeBlockers(report: AssessmentReport, plan: AssessmentPlan, byCase: R
   const expected = new Map(
     plan.cases.map(({ caseId, requirement }) => [`${requirement.id}/${caseId}`, bucketFor(requirement.level)])
   );
-  const invalidAssertions = new Set<string>();
+  const knownIds = new Set(plan.entries.map(({ record }) => record.id));
+  const invalidAssertionIds = new Set<string>();
+  let invalidAssertionCount = 0;
   for (const [id, rows] of byCase) {
     if (rows.length !== 1 || rows[0]?.bucket !== expected.get(id)) {
+      invalidAssertionCount += rows.length;
       for (const { row } of rows) {
-        invalidAssertions.add(row.requirement.id);
+        if (knownIds.has(row.requirement.id)) {
+          invalidAssertionIds.add(row.requirement.id);
+        }
       }
     }
   }
-  const knownIds = new Set(plan.entries.map(({ record }) => record.id));
   const seenIds = new Set<string>();
-  const invalidRecords = new Set<string>();
+  const invalidRecordIds = new Set<string>();
+  let invalidRecordCount = 0;
   for (const { record } of report.records) {
     if (!knownIds.has(record.id) || seenIds.has(record.id)) {
-      invalidRecords.add(record.id);
+      invalidRecordCount += 1;
+      if (knownIds.has(record.id)) {
+        invalidRecordIds.add(record.id);
+      }
     }
     seenIds.add(record.id);
   }
   return [
-    ...(invalidAssertions.size
+    ...(invalidAssertionCount
       ? [
-          blocker("6a", "Assertion rows are unplanned, repeated or in the wrong outcome section.", [
-            ...invalidAssertions,
+          blocker(
+            "6a",
+            `${invalidAssertionCount} assertion rows are unplanned, repeated or in the wrong outcome section.`,
+            [...invalidAssertionIds]
+          ),
+        ]
+      : []),
+    ...(invalidRecordCount
+      ? [
+          blocker("6a", `The report contains ${invalidRecordCount} unplanned or repeated record rows.`, [
+            ...invalidRecordIds,
           ]),
         ]
       : []),
-    ...(invalidRecords.size
-      ? [blocker("6a", "The report contains unplanned or repeated record rows.", [...invalidRecords])]
-      : []),
   ];
+}
+
+function verifyReportSummary(report: AssessmentReport, plan: AssessmentPlan): boolean {
+  try {
+    const rebuilt = assessPlan({
+      subject: report.subject,
+      plan,
+      results: [...report.required, ...report.should, ...report.may],
+      signedStatements: report.signedStatements,
+      ...(report.suite && { suite: report.suite }),
+    });
+    return (
+      isDeepStrictEqual(rebuilt.records, report.records) &&
+      isDeepStrictEqual(rebuilt.outOfScope, report.outOfScope) &&
+      isDeepStrictEqual(rebuilt.counts, report.counts) &&
+      rebuilt.exitCode === report.exitCode
+    );
+  } catch {
+    return false;
+  }
 }
 
 /** Evaluate eligibility only. Verified still needs the public committee recommendation under §5.1. */
@@ -326,6 +443,7 @@ export function assessAdmissions(
     return {
       authorization: "eligibility-only" as const,
       subject: null,
+      attestedSlots: [],
       roles: [],
       inputBlockers: [blocker("1", "Intake must state explicit, distinct supported roles.")],
     };
@@ -335,7 +453,9 @@ export function assessAdmissions(
       Array.isArray(report?.records) &&
       Array.isArray(report.required) &&
       Array.isArray(report.should) &&
-      Array.isArray(report.may)
+      Array.isArray(report.may) &&
+      Array.isArray(report.signedStatements) &&
+      Array.isArray(report.outOfScope)
     ) ||
     typeof submitted?.subject?.id !== "string" ||
     !report.subject.id.trim() ||
@@ -353,16 +473,34 @@ export function assessAdmissions(
     options.plan ??
     buildAssessmentPlan({ roles, artifacts: roles.includes("source-declaration") ? ["source-declaration"] : [] });
   const byCase = indexedAssertions(report);
-  const reviewed = reviewedSlots(report, intake, options);
-  const common = [...intakeBlockers(report, intake), ...scopeBlockers(report, plan, byCase)];
+  const screened = screenedSlots(report, intake, options);
+  const actualReportSha256 =
+    options.actualReportSha256 ?? createHash("sha256").update(JSON.stringify(report)).digest("hex");
+  const common = [...intakeBlockers(report, intake, actualReportSha256), ...scopeBlockers(report, plan, byCase)];
+  if (!authenticatedIntake(intake, options.programmeIntake)) {
+    common.push(blocker("6a", "Intake facts need a signature from the configured programme maintainer."));
+  }
+  if (options.plan && intake.programmePlanSha256 !== admissionPlanSha256(options.plan)) {
+    common.push(blocker("6a", "The programme maintainer receipt does not bind the explicit plan override."));
+  }
+  if (!screened.exactSet) {
+    common.push(blocker("6a", "Attached statements are not exactly the independently screened statement set."));
+  }
+  if (!verifyReportSummary(report, plan)) {
+    common.push(blocker("6a", "Record outcomes, counts, or exit code do not match the trusted plan and assertions."));
+  }
   return {
     authorization: "eligibility-only" as const,
-    subject: { id: report.subject.id, version: report.subject.version },
+    subject:
+      intake.reportSubjectId === report.subject.id && intake.reportSubjectVersion === report.subject.version
+        ? { id: intake.reportSubjectId, version: intake.reportSubjectVersion }
+        : null,
     inputBlockers: [],
+    attestedSlots: screened.exactSet ? screened.attested : [],
     roles: intake.roles.map((role) => {
       const registered = [...common];
       const entries = plan.entries.filter(({ record }) => record.role === role);
-      const missing = requiredBlockers(entries, byCase, report, reviewed);
+      const missing = requiredBlockers(entries, byCase, report, screened.covered);
       if (!entries.some(isRequired) || missing.length) {
         registered.push(
           blocker(
@@ -374,10 +512,19 @@ export function assessAdmissions(
       }
       registered.push(...roleBlockers(role, report, intake));
       const verified = [...registered, ...verifiedBlockers(role, intake)];
+      const eligibleForRecommendation = verified.length === 0;
+      verified.push(
+        blocker("11", "A machine-verified full committee recommendation is not supported by this admission path.")
+      );
       return {
         role,
         registered: { eligible: registered.length === 0, blockers: registered },
-        verified: { eligible: verified.length === 0, blockers: verified, committeeRecommendationRequired: true },
+        verified: {
+          eligible: false,
+          eligibleForRecommendation,
+          blockers: verified,
+          committeeRecommendationRequired: true,
+        },
       };
     }),
   };

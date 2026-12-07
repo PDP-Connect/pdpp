@@ -72,6 +72,7 @@ function observeBlobRefusal(
   seen.expectDecision(
     {
       decision: "decoded",
+      reply,
       matches:
         decision.decision === "refused" &&
         ((allowUnauthorized && reply.status === 401) ||
@@ -84,7 +85,7 @@ function observeBlobRefusal(
 
 const blobReadable = defineCase("blob-served-only-through-a-readable-reference", ["RS-18a"], (family) => {
   const { instances, records, streams: names } = family.fixture.cast;
-  const seen = new Observation("Blob fetches under different grants");
+  const seen = new Observation("Blob fetches under different grants", true);
   const write = input(family.controls?.write, "A control that changes the store's records");
   let witnessMissing = false;
   return observing(seen, async () => {
@@ -97,7 +98,18 @@ const blobReadable = defineCase("blob-served-only-through-a-readable-reference",
     });
     const url = fetchUrlOf(read);
     if (!url) {
-      seen.expect(false, "", "The record's blob_ref carried no fetch_url.");
+      const delivered = object(read.json);
+      if (
+        read.status !== 200 ||
+        delivered.id !== records.blobbed ||
+        delivered.instance_id !== instances.first ||
+        typeof delivered.data !== "object" ||
+        delivered.data === null
+      ) {
+        seen.unresolved("A decoded referencing record before judging whether the token may fetch its blob");
+        return;
+      }
+      seen.expect(false, "", "The delivered fixture record's blob_ref carried no fetch_url.");
       return;
     }
     const served = await seen.raw(family, url, { token: full.token });
@@ -168,7 +180,7 @@ const blobReadable = defineCase("blob-served-only-through-a-readable-reference",
 
 const selfExport = defineCase("owner-reads-records-without-a-grant", ["RS-13"], async (family) => {
   const { instances, records, streams: names } = family.fixture.cast;
-  const seen = new Observation("Owner self-export");
+  const seen = new Observation("Owner self-export", true);
   const owner = input(family.ownerToken, "Owner token for the store");
   const stored = family.fixture.storedInstances ?? [instances.first, instances.second];
   const list = await seen.get(family, `/streams/${names.primary}/records`, { token: owner, query: { limit: "100" } });
@@ -188,7 +200,8 @@ const selfExport = defineCase("owner-reads-records-without-a-grant", ["RS-13"], 
     seen.expect(
       keys.includes(records.secondOnly),
       "The owner's list also reached the records of the second instance.",
-      "The owner's list omitted the records of the second instance."
+      "The owner's list omitted the records of the second instance.",
+      [list]
     );
   }
   return seen.outcome();
@@ -227,7 +240,7 @@ function disclosesSubject(value: unknown, inPayload = false): boolean {
 
 const subjectPrivate = defineCase("subject-id-never-reaches-a-client", ["RS-12b"], (family) => {
   const { instances, records, streams: names } = family.fixture.cast;
-  const seen = new Observation("Client reads");
+  const seen = new Observation("Client reads", true);
   return observing(seen, async () => {
     const { token } = await grantOf(family, [
       { name: names.primary, fields: ["id", "title"], instanceIds: [instances.first] },
@@ -236,7 +249,8 @@ const subjectPrivate = defineCase("subject-id-never-reaches-a-client", ["RS-12b"
       seen.expect(
         !disclosesSubject(response.json),
         `The ${label} named no subject.`,
-        `The ${label} (${response.status}) disclosed a subject identifier.`
+        `The ${label} (${response.status}) disclosed a subject identifier.`,
+        response.json === undefined ? [] : [response]
       );
     const streams = await seen.get(family, "/streams", { token });
     clean("stream listing", streams);

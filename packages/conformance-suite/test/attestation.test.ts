@@ -67,7 +67,11 @@ const report = buildAssessmentReport({
 const context: AttestationContext = {
   now: NOW,
   subject: SUBJECT,
-  verifier: ed25519Verifier({ "Operator Inc": asBase64(signer.publicKey), Committee: asBase64(reviewer.publicKey) }),
+  verifier: ed25519Verifier(
+    { "Operator Inc": asBase64(signer.publicKey), Committee: asBase64(reviewer.publicKey) },
+    undefined,
+    { "Operator Inc": SUBJECT.party.id }
+  ),
   revokedStatementSha256: new Set(),
 };
 
@@ -274,7 +278,8 @@ describe("the committee review is checked as strictly as the statement", () => {
     const aliasContext = {
       verifier: ed25519Verifier(
         { "Operator Inc": asBase64(signer.publicKey) },
-        { "Review Alias": asBase64(signer.publicKey) }
+        { "Review Alias": asBase64(signer.publicKey) },
+        { "Operator Inc": SUBJECT.party.id }
       ),
     };
     const body = { ...draft(), kind: "reviewed" as const, reviewer: "Review Alias" };
@@ -288,7 +293,7 @@ describe("the committee review is checked as strictly as the statement", () => {
       verifier: ed25519Verifier(
         { "Operator Inc": asBase64(signer.publicKey) },
         { "Review Alias": asBase64(reviewer.publicKey) },
-        { "Operator Inc": "acme", "Review Alias": "acme" }
+        { "Operator Inc": SUBJECT.party.id, "Review Alias": SUBJECT.party.id }
       ),
     };
     const body = { ...draft(), kind: "reviewed" as const, reviewer: "Review Alias" };
@@ -299,6 +304,17 @@ describe("the committee review is checked as strictly as the statement", () => {
 });
 
 describe("dates, configuration and enums are checked exactly", () => {
+  it("refuses another trusted principal even with the correct subject digest", () => {
+    const verifier = ed25519Verifier({ Stranger: asBase64(stranger.publicKey) });
+    assert.deepEqual(refusals(selfSigned({ signer: "Stranger" }, stranger.privateKey), { verifier }), [
+      "wrong-subject",
+    ]);
+  });
+
+  it("caps otherwise current statements at the default validity window", () => {
+    assert.deepEqual(refusals(selfSigned({ expiresAt: "2027-11-02T00:00:00Z" })), ["stale"]);
+  });
+
   it("refuses an impossible calendar date that Date.parse would roll over", () => {
     assert.deepEqual(refusals(selfSigned({ issuedAt: "2026-02-30T00:00:00Z" })), ["malformed"]);
     assert.deepEqual(refusals(selfSigned({ expiresAt: "2027-13-01T00:00:00Z" })), ["malformed"]);
