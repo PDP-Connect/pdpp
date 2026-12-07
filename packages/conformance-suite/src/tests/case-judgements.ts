@@ -54,7 +54,9 @@ export const CASE_JUDGEMENTS: Readonly<Record<string, Readonly<Record<string, st
     "AS-29d":
       "needs an owner choice to disclose a global subject identifier to one client, compared with the default pairwise identifier, and the retained consent evidence for that choice; the grant alone cannot show that the owner chose it or what was retained (setIdentifierElection covers the 7.4 identifier records, not this binding evidence)",
   },
-  "AS-30a/authorization-family-field-and-time-minima": ALL,
+  // AS-30a/authorization-family-field-and-time-minima declares its verdict per record on the case itself
+  // (verdict: "per-record"), as AS-6a does; an entry here would force every-record and erase that split.
+  "AS-30d/authorization-family-unmet-minimum-is-access-denied": ALL,
   "AS-31a/authorization-family-request-commitments-and-retention-shape": ALL,
   "7.24-3/authorization-family-retention-duration-is-whole-days": ALL,
   "AS-46a/authorization-family-narrowing-by-revoke-and-reissue": {

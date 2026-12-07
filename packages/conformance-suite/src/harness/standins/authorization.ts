@@ -135,6 +135,46 @@ function withStreamFault<
   return stream;
 }
 
+/**
+ * Deliberately broken issued terms for the required stream of a request that carries a minimum, used only in
+ * synthetic calibration. Each variant breaks one minimum-exchange record and leaves the others as issued.
+ */
+function withMinimumFault<
+  Stream extends {
+    readonly name: string;
+    readonly fields: readonly string[];
+    readonly required_fields: readonly string[];
+    readonly time_constraint?: { readonly since?: string; readonly until?: string; readonly field: string };
+  },
+>(stream: Stream, fault: AuthorizationFault | undefined, minimumExchange: boolean): Stream {
+  if (!minimumExchange || stream.name !== FIXTURE.stream) {
+    return stream;
+  }
+  if (fault === "6.15-4") {
+    return { ...stream, fields: stream.fields.filter((field) => field !== FIXTURE.minimum) };
+  }
+  if (fault === "6.11-9") {
+    return { ...stream, required_fields: [FIXTURE.minimum] };
+  }
+  if (fault === "6.15-10" && stream.time_constraint) {
+    // Starts after the minimum's first day, so the window no longer contains the whole minimum window.
+    return { ...stream, time_constraint: { ...stream.time_constraint, since: "2026-01-11" } };
+  }
+  return stream;
+}
+
+/** Every stream the request names is optional, and the owner declined each one it offered. */
+function declinedEveryOptionalStream(detail: Detail, streams: Record<string, unknown> | undefined): boolean {
+  const offered = Array.isArray(detail.streams) ? detail.streams.map((stream) => object(stream)) : [];
+  const decisions = Object.values(streams ?? {});
+  return (
+    offered.length > 0 &&
+    offered.every((stream) => stream?.necessity !== "required") &&
+    decisions.length > 0 &&
+    decisions.every((decision) => decision === null)
+  );
+}
+
 /** The request bounds the date-time stream, whose time capability a private eligibility state can remove. */
 function requestsInstantRange(detail: Detail): boolean {
   return (
@@ -712,8 +752,17 @@ export function createAuthorizationStandIn(
               }),
             }
           : approvable;
+      // The minimum exchange: a request with a minimum, approved by an owner who declined an optional stream.
+      const minimumExchange =
+        detailRequestsMinimum(detail) && Object.values(choice.streams ?? {}).some((decision) => decision === null);
       const terms = approveDetail(requested, ownerSources, {
-        chooseStream: (_request, stream) => choice.streams?.[stream.name],
+        chooseStream: (_request, stream) => {
+          // The 6.11-1a and 6.11-1b faults keep an optional stream the owner declined, when the request has a minimum.
+          const chosen = choice.streams?.[stream.name];
+          return chosen === null && minimumExchange && (fault === "6.11-1a" || fault === "6.11-1b")
+            ? undefined
+            : chosen;
+        },
       });
       const pairwiseSubject = fault === "AS-29a" ? subject : pairwise("subject", subject, clientId);
       const subjectId = elections.get(clientId) === "chosen" ? CHOSEN_IDENTIFIER : pairwiseSubject;
@@ -787,7 +836,11 @@ export function createAuthorizationStandIn(
             if (fault === "AS-24a") {
               activeGrantByTerms.set(termsKey, grantId);
             }
-            const streams = terms.streams.map((stream) => {
+            // The 6.14-5 fault drops the required stream from a request that carries a minimum.
+            const kept = terms.streams.filter(
+              (stream) => !(fault === "6.14-5" && minimumExchange && stream.name === FIXTURE.stream)
+            );
+            const streams = kept.map((stream) => {
               if (
                 fault === "AS-13a" &&
                 Array.isArray(detail.streams) &&
@@ -802,7 +855,7 @@ export function createAuthorizationStandIn(
               if (fault === "AS-11a" && stream.name === SEEDS.compound.stream && stream.resources) {
                 return { ...stream, resources: stream.resources.map((id) => id.replaceAll("%41", "A")) };
               }
-              return withStreamFault(stream, fault);
+              return withStreamFault(withMinimumFault(stream, fault, minimumExchange), fault);
             });
             const grant = {
               ...terms,
@@ -845,17 +898,16 @@ export function createAuthorizationStandIn(
           const privateVariant = reviewedEligibility === "view-availability";
           const header =
             fault === "6.12-29" && reviewedEligibility === "no-instance" ? { "Retry-After": "1" } : undefined;
-          return redirect(
-            params,
-            {
-              error:
-                (fault === "AS-57a" && privateVariant) ||
-                (fault === "AS-30d" && !measured && !terms && detailRequestsMinimum(detail))
-                  ? "invalid_authorization_details"
-                  : "access_denied",
-            },
-            header
-          );
+          let error = "access_denied";
+          if (
+            (fault === "AS-57a" && privateVariant) ||
+            (fault === "AS-30d" && !measured && !terms && detailRequestsMinimum(detail))
+          ) {
+            error = "invalid_authorization_details";
+          } else if (fault === "6.11-2" && !terms && declinedEveryOptionalStream(detail, choice.streams)) {
+            error = "invalid_request";
+          }
+          return redirect(params, { error }, header);
         },
         async retained() {
           return structuredClone(retained);
