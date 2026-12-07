@@ -159,7 +159,10 @@ describe("signed statements through the CLI entry point", () => {
       "--statements",
       file("statements.json", statements),
       "--trust-root",
-      file("root.json", { signers: { "Operator Inc": pem(signer.publicKey) } }),
+      file("root.json", {
+        signers: { "Operator Inc": pem(signer.publicKey) },
+        principals: { "Operator Inc": pins.party.id },
+      }),
       "--subject",
       file("pins.json", pins),
       "--revocations",

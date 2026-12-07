@@ -61,3 +61,65 @@ test("an exactly repeated key still fails when another member of the declaration
   const result = await judge(JSON.parse(text), text);
   assert.equal(result.outcome, "fail", JSON.stringify(result));
 });
+
+test("only the record that consumed text receives text evidence, without exposing artifact data", async () => {
+  const fixture = createSourceArtifactStandIn();
+  const raw = clean.replace("Example items", "artifact-value-must-not-be-reported");
+  const record = await judge(JSON.parse(raw), raw);
+  assert.equal(record.outcome, "pass");
+  assert.ok("evidence" in record);
+  assert.deepEqual(record.evidence, [
+    {
+      source: "Captured declaration object and matching supplied JSON text",
+      observation: "5.5-2: no violation observed; exact repeated language key present: false.",
+    },
+  ]);
+
+  const nonText = SOURCE_ARTIFACT_CASES.find(({ requirements }) => requirements[0].id === "4.6-3");
+  assert.ok(nonText);
+  const original = fixture.captureArtifact;
+  assert.ok(original);
+  const result = await runFamilyCase(nonText, {
+    families: {
+      sourceArtifacts: {
+        ...fixture,
+        captureArtifact(includeText) {
+          assert.equal(includeText, false);
+          return original(includeText);
+        },
+      },
+    },
+  });
+  assert.equal(result.outcome, "pass");
+  assert.ok("evidence" in result);
+  assert.deepEqual(result.evidence, [
+    { source: "Captured declaration object", observation: "4.6-3: no violation observed." },
+  ]);
+});
+
+test("a textual failure reports key presence and no artifact values", async () => {
+  const raw = repeated.replace("Another", "artifact-value-must-not-be-reported");
+  const result = await judge(JSON.parse(raw), raw);
+  assert.equal(result.outcome, "fail");
+  assert.ok("evidence" in result);
+  assert.deepEqual(result.evidence, [
+    {
+      source: "Captured declaration object and matching supplied JSON text",
+      observation: "5.5-2: violation present; exact repeated language key present: true.",
+    },
+  ]);
+});
+
+test("missing, invalid and mismatched captures name their distinct gaps and cannot carry evidence", async () => {
+  const values = [
+    [undefined, "a parsed declaration cannot show"],
+    ["{not json", "does not decode as JSON"],
+    [repeated, "decodes to a different declaration"],
+  ] as const;
+  const results = await Promise.all(values.map(([text]) => judge(JSON.parse(clean), text)));
+  for (const [index, result] of results.entries()) {
+    assert.equal(result.outcome, "not-verified");
+    assert.ok(result.missingInput.includes(values[index]?.[1] ?? "unexpected fixture index"));
+    assert.ok(!("evidence" in result));
+  }
+});

@@ -271,9 +271,7 @@ export class HttpTargetAdapter implements TargetAdapter {
 
     const response = await this.arrange(endpoint, JSON.stringify(wanted));
     if (response.status < 200 || response.status >= 300) {
-      throw new PreconditionFailed(
-        `grant issue endpoint ${endpoint} was refused: HTTP ${response.status} ${response.text.slice(0, 200)}`
-      );
+      throw new PreconditionFailed(`grant issue endpoint ${endpoint} was refused: HTTP ${response.status}`);
     }
     const body = response.json as { grant_id?: unknown; access_token?: unknown; grant?: unknown } | undefined;
     if (
@@ -309,9 +307,7 @@ export class HttpTargetAdapter implements TargetAdapter {
     }
     const response = await this.arrange(endpoint, JSON.stringify({ grant_id: grantId }));
     if (response.status < 200 || response.status >= 300) {
-      throw new PreconditionFailed(
-        `revoke endpoint ${endpoint} was refused: HTTP ${response.status} ${response.text.slice(0, 200)}`
-      );
+      throw new PreconditionFailed(`revoke endpoint ${endpoint} was refused: HTTP ${response.status}`);
     }
   }
 

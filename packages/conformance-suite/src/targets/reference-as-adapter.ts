@@ -195,13 +195,23 @@ interface ApprovalRefusal {
 }
 
 async function approvalRefusalOf(response: Response): Promise<ApprovalRefusal | undefined> {
-  const refusalBody = parseJson(await response.text()) as { error?: { param?: unknown } | string | null } | null;
+  const refusalBody = parseJson(await response.text()) as {
+    error?: { param?: unknown; message?: unknown } | string | null;
+  } | null;
   const errorCode = errorCodeOf(refusalBody);
   if (response.status < 400 || response.status >= 500 || errorCode === undefined) {
     return undefined;
   }
   const detail = refusalBody?.error;
-  const revisionField = typeof detail === "object" && detail !== null && detail.param === "approval_review_revision";
+  // The pinned reference AS emits a specific stale-review diagnostic without
+  // a structured param or dedicated error code.
+  const revisionField =
+    typeof detail === "object" &&
+    detail !== null &&
+    (detail.param === "approval_review_revision" ||
+      (response.status === 400 &&
+        errorCode === "invalid_request" &&
+        detail.message === "Pending consent review is stale"));
   return { status: response.status, errorCode, phase: "approval", ...(revisionField && { revisionField: true }) };
 }
 

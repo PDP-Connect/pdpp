@@ -18,6 +18,7 @@ import {
   accepted,
   defineAuthorizationCase,
   discovery,
+  exchangeEvidence,
   oauth,
   observed,
   plain,
@@ -26,6 +27,7 @@ import {
   reviewFrom,
   selection,
   shapeCase,
+  withExchangeEvidence,
 } from "./authorization-family-support.ts";
 import { judged } from "./case-judgements.ts";
 import { DATE_RANGE, INSTANT_RANGE, PURPOSE_DESCRIPTION } from "./selection-request-shape.ts";
@@ -57,7 +59,11 @@ export const AUTHORIZATION_CASES: readonly FamilyCase<"authorization">[] = [
       [selection({ streams: [{ ...plain, name: "undeclared" }] })],
       [selection({ streams: [{ ...plain, fields: ["undeclared"] }] })],
       [selection({ streams: undefined, selection_preset: "undeclared" })],
-    ]
+    ],
+    {
+      "AS-2a": [0, 1, 2],
+      "AS-2b": "Correlated resolution and grant evidence identifying the same retained SourceDeclaration snapshot",
+    }
   ),
   shapeCase(
     ["AS-5a", "AS-5b", "AS-5c"],
@@ -68,13 +74,19 @@ export const AUTHORIZATION_CASES: readonly FamilyCase<"authorization">[] = [
       [selection({ streams: undefined })],
       [selection({ streams: [{ name: FIXTURE.stream }] })],
       [selection({ streams: [{ ...plain, fields: [] }] })],
-    ]
+    ],
+    {
+      "AS-5a": "Binding-neutral Source validation capture for the request with both and neither selection forms",
+      "AS-5b": [0, 1],
+      "AS-5c": [0, 1, 2, 3],
+    }
   ),
   {
     ...defineAuthorizationCase(["AS-6a", "AS-6b", "AS-6c"], "extension-purpose", async (family) => {
       const client = await oauth(family);
       const complete = [selection({ purpose_code: externalPurpose, purpose_description: PURPOSE_DESCRIPTION })];
-      const allowed = await accepted(await client.submit(complete));
+      const completeResponse = await client.submit(complete);
+      const allowed = await accepted(completeResponse);
       // A review that cannot be obtained limits only what the owner is shown; it does not undo what was observed.
       let review: Awaited<ReturnType<typeof reviewFrom>> | undefined;
       let reviewMissing = "Authenticated owner review of the accepted purpose";
@@ -88,15 +100,15 @@ export const AUTHORIZATION_CASES: readonly FamilyCase<"authorization">[] = [
           reviewMissing = error.message;
         }
       }
-      const missing = await publicRefusal(await client.submit([selection({ purpose_code: externalPurpose })]));
-      const blank = await publicRefusal(
-        await client.submit([
-          selection({
-            purpose_code: externalPurpose,
-            purpose_description: " ",
-          }),
-        ])
-      );
+      const missingResponse = await client.submit([selection({ purpose_code: externalPurpose })]);
+      const blankResponse = await client.submit([
+        selection({
+          purpose_code: externalPurpose,
+          purpose_description: " ",
+        }),
+      ]);
+      const missing = await publicRefusal(missingResponse);
+      const blank = await publicRefusal(blankResponse);
       const shownDescription = review?.shown?.purposeDescription;
       const boundCode = review?.shown?.purposeCode;
       const acceptance = observed(
@@ -132,9 +144,12 @@ export const AUTHORIZATION_CASES: readonly FamilyCase<"authorization">[] = [
       };
       return {
         byRecord: {
-          "AS-6a": acceptance,
+          "AS-6a": withExchangeEvidence(acceptance, await exchangeEvidence(completeResponse)),
           // A refusal that was observed wrong stands whether or not the review could be read.
-          "AS-6b": refusals.outcome === "fail" ? refusals : display(),
+          "AS-6b": withExchangeEvidence(
+            refusals.outcome === "fail" ? refusals : display(),
+            await exchangeEvidence(missingResponse, blankResponse)
+          ),
           "AS-6c": {
             outcome: "not-verified",
             missingInput: `Observation of AS-6c: ${MAY_PURPOSE_POLICY}`,
@@ -205,27 +220,34 @@ export const AUTHORIZATION_CASES: readonly FamilyCase<"authorization">[] = [
       timed(DATE_RANGE, instant),
       timed({ since: "2026-01-01T25:00:00Z" }, instant),
       timed({ since: INSTANT_RANGE.until, until: INSTANT_RANGE.since }, instant),
-    ]
+    ],
+    {
+      "AS-27b": [0, 1, 2, 3, 4, 5, 6],
+      "AS-27e": "Captured accepted bound and issued bound compared for exact value and type",
+    }
   ),
   defineAuthorizationCase(["AS-27f"], "time-constraint-type-follows-field-format", async (family) => {
     const dated = { ...plain, time_range: DATE_RANGE };
     const timestamped = { ...instant, time_range: INSTANT_RANGE };
-    const { grant } = await issue(family, selection({ streams: [dated, timestamped] }));
+    const { grant, response } = await issue(family, selection({ streams: [dated, timestamped] }));
     const constraintOf = (name: string) =>
       record(
         record(Array.isArray(grant.streams) ? grant.streams.find((row) => record(row).name === name) : undefined)
           .time_constraint
       );
-    return observed(
-      "Time-bounded grants over a date field and a date-time field",
-      isDeepStrictEqual(constraintOf(FIXTURE.stream), { field: FIXTURE.timeField, type: "date", ...DATE_RANGE }) &&
-        isDeepStrictEqual(constraintOf(FIXTURE.dateTime), {
-          field: FIXTURE.instantField,
-          type: "date-time",
-          ...INSTANT_RANGE,
-        }),
-      "Each issued time_constraint names its declared field and takes its type from that field's format.",
-      "An issued time_constraint carried a type that differs from the declared format of its field."
+    return withExchangeEvidence(
+      observed(
+        "Time-bounded grants over a date field and a date-time field",
+        isDeepStrictEqual(constraintOf(FIXTURE.stream), { field: FIXTURE.timeField, type: "date", ...DATE_RANGE }) &&
+          isDeepStrictEqual(constraintOf(FIXTURE.dateTime), {
+            field: FIXTURE.instantField,
+            type: "date-time",
+            ...INSTANT_RANGE,
+          }),
+        "Each issued time_constraint names its declared field and takes its type from that field's format.",
+        "An issued time_constraint carried a type that differs from the declared format of its field."
+      ),
+      await exchangeEvidence(response)
     );
   }),
   defineAuthorizationCase(["AS-33"], "detail-metadata", async (family) => {
@@ -272,7 +294,10 @@ export const AUTHORIZATION_CASES: readonly FamilyCase<"authorization">[] = [
   ...AUTHORIZATION_PUSHED_REQUEST_CASES,
   ...AUTHORIZATION_GRANT_CASES,
   ...AUTHORIZATION_ADMISSION_CASES,
-].map(judged);
+].map((testCase) => {
+  const attributed = judged(testCase);
+  return testCase.verdict === "per-record" ? { ...attributed, verdict: "per-record" } : attributed;
+});
 
 /** Evidence slots outside an in-process calibration scope. Include these in a broader assessment. */
 export const AUTHORIZATION_EVIDENCE_GAPS: readonly AssessedAssertion[] = [
