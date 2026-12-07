@@ -340,6 +340,7 @@ async function issue(family: TokenLifecycleFamily, as: OAuth, singleUse = false,
     id: input(text(grant.grant_id), "Issued grant ID"),
     details,
     body,
+    headers: response.headers,
   };
 }
 
@@ -426,31 +427,36 @@ function defineCase(
   };
 }
 
-const revocationStatus = defineCase("AS-8", "token-family-immediate-introspection-revocation", async (family) => {
-  const end = input(family.controls?.endGrant, "Synthetic owner revocation control");
-  const as = await oauth(family);
-  const granted = await issue(family, as);
-  input(tokenObservation(await family.introspect(granted.token)).active === true, "Initially active token status");
-  await end(granted.id, "keep");
-  const after = tokenObservation(await family.introspect(granted.token));
-  if (after.active === true) {
+const revocationStatus = defineCase(
+  "AS-8",
+  "token-family-immediate-introspection-revocation",
+  async (family) => {
+    const end = input(family.controls?.endGrant, "Synthetic owner revocation control");
+    const as = await oauth(family);
+    const granted = await issue(family, as);
+    input(tokenObservation(await family.introspect(granted.token)).active === true, "Initially active token status");
+    await end(granted.id, "keep");
+    const after = tokenObservation(await family.introspect(granted.token));
+    if (after.active === true) {
+      return observed(
+        "Local token status or RFC 7662 response after owner revocation",
+        false,
+        "",
+        "Introspection still reported the revoked grant's token active."
+      );
+    }
+    if (after.active !== false) {
+      return unresolved("Token status after owner revocation", "A decoded post-revocation active decision");
+    }
     return observed(
       "Local token status or RFC 7662 response after owner revocation",
-      false,
-      "",
-      "Introspection still reported the revoked grant's token active."
+      true,
+      "The previously active token became inactive as soon as its grant was revoked.",
+      "Introspection did not report the revoked grant's token inactive."
     );
-  }
-  if (after.active !== false) {
-    return unresolved("Token status after owner revocation", "A decoded post-revocation active decision");
-  }
-  return observed(
-    "Local token status or RFC 7662 response after owner revocation",
-    true,
-    "The previously active token became inactive as soon as its grant was revoked.",
-    "Introspection did not report the revoked grant's token inactive."
-  );
-});
+  },
+  ["S10-revocation-20"]
+);
 
 const binding = defineCase("AS-9", "token-family-one-grant-token-binding", async (family) => {
   const as = await oauth(family);
@@ -629,97 +635,229 @@ const singleUseWindow = defineCase("AS-10", "token-family-first-single-use-windo
   );
 });
 
-const refreshEligibility = defineCase("AS-20", "token-family-no-single-use-refresh-token", async (family) => {
-  const as = await oauth(family);
-  const single = await issue(family, as, true);
-  const continuous = await issue(family, as).catch(() => undefined);
-  const candidateHasRefresh = !!text(single.body.refresh_token);
-  if (!continuous) {
-    return candidateHasRefresh
-      ? observed(
-          "Single-use token response",
-          false,
-          "",
-          "The response for a single-use-only grant included a refresh credential."
-        )
-      : unresolved("Continuous token candidate", "An independently decoded continuous-grant token response");
+const NO_STORE_REPLY = /\bno-store\b/iu;
+
+const noStoreReply = (headers: Headers) =>
+  NO_STORE_REPLY.test(headers.get("Cache-Control") ?? "") && headers.get("Pragma")?.trim() === "no-cache";
+
+/** Combines decisions: any observed failure wins, then an undecided part leaves the record open. */
+function allDecided(parts: readonly (boolean | undefined)[]): boolean | undefined {
+  if (parts.includes(false)) {
+    return false;
   }
-  if (!(completeGrantDetails(continuous.details, "continuous") && completeGrantDetails(single.details, "single_use"))) {
-    return unresolved(
-      "Continuous and single-use Core token responses",
-      "Complete decoded grants confirming the independent continuous and single-use candidates"
-    );
-  }
-  if (candidateHasRefresh) {
-    return observed(
-      "Continuous and single-use Core token responses",
-      false,
-      "",
-      "The response for a single-use-only grant included a refresh credential."
-    );
-  }
-  const originalRefresh = input(continuous.refresh, "Continuous grant refresh token");
-  const rotated = await as.refresh(originalRefresh).catch(() => undefined);
-  if (rotated?.status !== 200 || !text(object(rotated.json).access_token)) {
-    return unresolved("Continuous refresh rotation", "A decoded refresh response that issues a successor token");
-  }
-  const successorRefresh = text(object(rotated.json).refresh_token);
-  if (!successorRefresh) {
-    return unresolved("Continuous refresh rotation", "A replacement refresh token for the continuous grant");
-  }
-  if (successorRefresh === originalRefresh) {
-    return observed(
-      "Continuous refresh family rotation and replay handling",
-      false,
-      "",
-      "The successful refresh reused its prior refresh credential."
-    );
-  }
-  const replay = await as.refresh(originalRefresh).catch(() => undefined);
-  const replayBody = object(replay?.json);
-  if (!replay) {
-    return unresolved("Superseded refresh replay", "A decoded replay decision for the old refresh token");
-  }
-  if (isNonDecision(replay.status) || replay.status === 401 || replay.status === 403 || replay.status === 404) {
-    return unresolved("Superseded refresh replay", `A decoded invalid_grant decision; observed HTTP ${replay.status}.`);
-  }
-  if (!(text(replayBody.error) || text(replayBody.access_token) || text(replayBody.refresh_token))) {
-    return unresolved("Superseded refresh replay", "A decoded issuance or OAuth error in the replay reply");
-  }
-  if (replay.status !== 400 || replayBody.error !== "invalid_grant") {
-    return observed(
-      "Continuous refresh family rotation and replay handling",
-      false,
-      "",
-      "Reusing a superseded refresh token did not return invalid_grant."
-    );
-  }
-  const [originalStatus, successorStatus] = await Promise.all([
-    family.introspect(continuous.token).catch(() => undefined),
-    family.introspect(text(object(rotated.json).access_token) as string).catch(() => undefined),
-  ]);
-  const statuses = [tokenObservation(originalStatus), tokenObservation(successorStatus)];
+  return parts.includes(undefined) ? undefined : true;
+}
+
+/** Whether both family-linked access tokens are inactive: undefined until both are decided. */
+function accessInactiveDecision(statuses: readonly { readonly active: boolean | undefined }[]): boolean | undefined {
   if (statuses.some(({ active }) => active === true)) {
+    return false;
+  }
+  return statuses.every(({ active }) => active === false) ? true : undefined;
+}
+
+function decided(
+  source: string,
+  decision: boolean | undefined,
+  success: string,
+  failure: string,
+  missingInput: string
+): AssertionOutcome {
+  return decision === undefined ? unresolved(source, missingInput) : observed(source, decision, success, failure);
+}
+
+/** After a superseded token's replay: is the successor refresh token refused, and are the family's access tokens inactive? */
+async function familyAfterReplay(
+  family: CapturingTokenFamily,
+  as: OAuth,
+  successorRefresh: string,
+  accessTokens: readonly string[]
+) {
+  const successor = await as.refresh(successorRefresh).catch(() => undefined);
+  const successorRefused =
+    successor === undefined || isNonDecision(successor.status)
+      ? undefined
+      : successor.status === 400 && object(successor.json).error === "invalid_grant";
+  const statuses = (
+    await Promise.all(accessTokens.map((token) => family.introspect(token).catch(() => undefined)))
+  ).map(tokenObservation);
+  return { successorRefused, statuses, accessInactive: accessInactiveDecision(statuses) };
+}
+
+/** The AS-20 record's outcome once the superseded token's replay has been observed. */
+function replayOutcome(
+  replayRefused: boolean,
+  accessInactive: boolean | undefined,
+  reuseDecision: boolean | undefined
+): AssertionOutcome {
+  const source = "Continuous refresh family rotation and replay handling";
+  if (!replayRefused) {
+    return observed(source, false, "", "Reusing a superseded refresh token did not return invalid_grant.");
+  }
+  if (accessInactive === false) {
     return observed(
-      "Continuous refresh family rotation and replay handling",
+      source,
       false,
       "",
       "A family-linked access token remained active after superseded refresh-token replay."
     );
   }
-  if (statuses.some(({ active }) => active !== false)) {
+  if (accessInactive === undefined) {
     return unresolved(
       "Continuous refresh family status",
       "Decoded inactive decisions for both family-linked access tokens"
     );
   }
+  if (reuseDecision === undefined) {
+    return unresolved("Continuous refresh family replay", "A decoded refusal of the successor refresh token");
+  }
   return observed(
     "Single-use response plus continuous refresh rotation and replay handling",
-    true,
+    reuseDecision,
     "Only the continuous grant received refresh authority; rotation and reuse ended the family.",
     "The single-use response carried refresh authority or continuous-family replay was not contained."
   );
-});
+}
+
+const refreshEligibility = defineCase(
+  "AS-20",
+  "token-family-no-single-use-refresh-token",
+  async (family) => {
+    const { capture } = family;
+    const as = await oauth(family);
+    const single = await issue(family, as, true);
+    const continuous = await issue(family, as).catch(() => undefined);
+    const candidateHasRefresh = !!text(single.body.refresh_token);
+    // S10-18 needs only the single-use response: a data-access response covering only single-use grants carries no refresh credential.
+    const noRefresh = completeGrantDetails(single.details, "single_use")
+      ? observed(
+          "Single-use token response",
+          !candidateHasRefresh,
+          "The response for a single-use-only grant carried no refresh credential.",
+          "The response for a single-use-only grant included a refresh credential."
+        )
+      : unresolved("Single-use token response", "Complete decoded single-use grant details");
+    const replies: Headers[] = [single.headers];
+    let reuse = unresolved(
+      "Superseded refresh replay and successor refresh",
+      "A decoded invalid_grant reply to the superseded refresh token, and a refused successor refresh token"
+    );
+    let familyStatus = unresolved(
+      "Family-linked access token status",
+      "Decoded inactive decisions for both family-linked access tokens"
+    );
+    const finish = (asOutcome: AssertionOutcome) => ({
+      byRecord: {
+        "AS-20": capture.attach(asOutcome, "case", PASS_ROUTES["AS-20"]),
+        "S10-token-security-10": capture.attach(
+          decided(
+            "Successful token responses",
+            replies.every(noStoreReply),
+            "Each successful token response carried Cache-Control no-store and Pragma no-cache.",
+            "A successful token response omitted Cache-Control no-store or Pragma no-cache.",
+            "Headers of the successful token responses"
+          ),
+          "case",
+          ["POST token endpoint (authorization code)"]
+        ),
+        "S10-token-security-18": capture.attach(noRefresh, "case", ["POST token endpoint (authorization code)"]),
+        "S10-token-security-16": capture.attach(reuse, "case", ["POST token endpoint (refresh)"]),
+        "S10-token-security-17": capture.attach(familyStatus, "case", ["Token introspection"]),
+      },
+    });
+    if (!continuous) {
+      return finish(
+        candidateHasRefresh
+          ? observed(
+              "Single-use token response",
+              false,
+              "",
+              "The response for a single-use-only grant included a refresh credential."
+            )
+          : unresolved("Continuous token candidate", "An independently decoded continuous-grant token response")
+      );
+    }
+    replies.push(continuous.headers);
+    if (
+      !(completeGrantDetails(continuous.details, "continuous") && completeGrantDetails(single.details, "single_use"))
+    ) {
+      return finish(
+        unresolved(
+          "Continuous and single-use Core token responses",
+          "Complete decoded grants confirming the independent continuous and single-use candidates"
+        )
+      );
+    }
+    if (candidateHasRefresh) {
+      return finish(
+        observed(
+          "Continuous and single-use Core token responses",
+          false,
+          "",
+          "The response for a single-use-only grant included a refresh credential."
+        )
+      );
+    }
+    const originalRefresh = input(continuous.refresh, "Continuous grant refresh token");
+    const rotated = await as.refresh(originalRefresh).catch(() => undefined);
+    if (rotated?.status !== 200 || !text(object(rotated.json).access_token)) {
+      return finish(
+        unresolved("Continuous refresh rotation", "A decoded refresh response that issues a successor token")
+      );
+    }
+    replies.push(rotated.headers);
+    const successorRefresh = text(object(rotated.json).refresh_token);
+    if (!successorRefresh) {
+      return finish(unresolved("Continuous refresh rotation", "A replacement refresh token for the continuous grant"));
+    }
+    if (successorRefresh === originalRefresh) {
+      return finish(
+        observed(
+          "Continuous refresh family rotation and replay handling",
+          false,
+          "",
+          "The successful refresh reused its prior refresh credential."
+        )
+      );
+    }
+    const replay = await as.refresh(originalRefresh).catch(() => undefined);
+    const replayBody = object(replay?.json);
+    if (!replay) {
+      return finish(unresolved("Superseded refresh replay", "A decoded replay decision for the old refresh token"));
+    }
+    if (isNonDecision(replay.status) || replay.status === 401 || replay.status === 403 || replay.status === 404) {
+      return finish(
+        unresolved("Superseded refresh replay", `A decoded invalid_grant decision; observed HTTP ${replay.status}.`)
+      );
+    }
+    if (!(text(replayBody.error) || text(replayBody.access_token) || text(replayBody.refresh_token))) {
+      return finish(unresolved("Superseded refresh replay", "A decoded issuance or OAuth error in the replay reply"));
+    }
+    const replayRefused = replay.status === 400 && replayBody.error === "invalid_grant";
+    const accessTokens = [continuous.token, text(object(rotated.json).access_token) as string];
+    const { successorRefused, accessInactive } = await familyAfterReplay(family, as, successorRefresh, accessTokens);
+    const reuseDecision = allDecided([replayRefused, successorRefused, accessInactive]);
+    reuse = decided(
+      "Superseded refresh replay and successor refresh",
+      reuseDecision,
+      "Reuse returned invalid_grant, the family's access tokens were inactive, and the successor refresh token was refused.",
+      replayRefused
+        ? "The superseded refresh token's family was not ended: a family-linked access token or the successor refresh token stayed usable."
+        : "Reusing a superseded refresh token did not return invalid_grant.",
+      "Decoded replay, successor refresh and access-token decisions"
+    );
+    familyStatus = decided(
+      "Family-linked access token status",
+      accessInactive,
+      "Both family-linked access tokens reported inactive after the superseded token's replay.",
+      "A family-linked access token remained active after superseded refresh-token replay.",
+      "Decoded inactive decisions for both family-linked access tokens"
+    );
+    return finish(replayOutcome(replayRefused, accessInactive, reuseDecision));
+  },
+  ["S10-token-security-10", "S10-token-security-16", "S10-token-security-17", "S10-token-security-18"],
+  "per-record"
+);
 
 const confidentialDisposition = defineCase(
   "AS-25",

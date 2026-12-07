@@ -230,7 +230,7 @@ export function createFixtureGrants(
       !credential.revoked &&
       now < credential.expires &&
       (credential.kind === "recovery" ||
-        ((!credential.family || !!credential.family.current) &&
+        ((!credential.family || !!credential.family.current || faultEnabled("S10-token-security-17")) &&
           readState(credential.state, now).read_state === "active"))
     );
   }
@@ -302,7 +302,9 @@ export function createFixtureGrants(
       return;
     }
     if (key !== credential.family.current) {
-      credential.family.current = undefined;
+      if (!faultEnabled("S10-token-security-16")) {
+        credential.family.current = undefined;
+      }
       return;
     }
     const { family } = credential;
@@ -539,7 +541,7 @@ export function createFixtureGrants(
       read_state === "active" &&
       !credential.revoked &&
       now < credential.expires &&
-      (!credential.family || credential.family.current)
+      (!credential.family || credential.family.current || faultEnabled("S10-token-security-17"))
     ) {
       return { credential };
     }

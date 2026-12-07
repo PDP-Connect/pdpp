@@ -266,6 +266,15 @@ export function createFixtureAuthorization(
     redirect(response, params, { code });
   }
 
+  /** A successful token reply. The S10-token-security-10 fault omits the no-store and no-cache headers. */
+  function tokenReply(response: ServerResponse, body: unknown) {
+    if (grants.faultEnabled("S10-token-security-10")) {
+      response.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify(body));
+      return;
+    }
+    oauthJson(response, 200, body);
+  }
+
   function redeem(form: URLSearchParams, response: ServerResponse, header?: string) {
     if (repeats(form)) {
       oauthJson(response, 400, { error: "invalid_request" });
@@ -280,7 +289,7 @@ export function createFixtureAuthorization(
       const refresh = form.get("refresh_token");
       const result = refresh && grants.refresh(refresh);
       if (result) {
-        oauthJson(response, 200, result);
+        tokenReply(response, result);
       } else {
         oauthJson(response, 400, { error: refresh ? "invalid_grant" : "invalid_request" });
       }
@@ -326,7 +335,7 @@ export function createFixtureAuthorization(
       return;
     }
     issued.push({ selection: approval.selection, grant, accessToken: result.access_token });
-    oauthJson(response, 200, result);
+    tokenReply(response, result);
   }
 
   function metadata(origin: string, response: ServerResponse) {
