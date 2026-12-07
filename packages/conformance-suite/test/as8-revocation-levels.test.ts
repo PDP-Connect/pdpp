@@ -33,16 +33,17 @@ async function verdicts(after: PdppResponse | null) {
   let reads = 0;
   const adapter = {
     roles: ["authorization-server"],
-    issueGrant: async () => {
-      issued++;
-      return { accessToken: "synthetic-token", grantId: "synthetic-grant" };
+    issueGrant: () => {
+      issued += 1;
+      return Promise.resolve({ accessToken: "synthetic-token", grantId: "synthetic-grant" });
     },
-    revokeGrant: async () => {
-      revoked++;
+    revokeGrant: () => {
+      revoked += 1;
+      return Promise.resolve();
     },
-    coLocatedIntrospect: async () => {
-      reads++;
-      return revoked ? after : response({ active: true });
+    coLocatedIntrospect: () => {
+      reads += 1;
+      return Promise.resolve(revoked > 0 ? after : response({ active: true }));
     },
   } as unknown as TargetAdapter;
   const streams = [{ name: "fixture", fields: ["example"] }] as unknown as SeededStream[];
@@ -71,15 +72,16 @@ test("AS-8 passes the Core MUST and separately reports the RFC advisory from the
 });
 
 test("the RFC recommendation can pass but cannot convert failed or missing revocation evidence", async () => {
-  for (const [after, outcomes] of [
+  const scenarios = [
     [response({ active: false }), ["pass", "pass"]],
     [response({ active: true }), ["fail", "not-verified"]],
     [null, ["not-verified", "not-verified"]],
-  ] as const) {
-    const { results } = await verdicts(after);
+  ] as const;
+  const runs = await Promise.all(scenarios.map(([after]) => verdicts(after)));
+  runs.forEach(({ results }, index) => {
     assert.deepEqual(
       results.map(({ outcome }) => outcome),
-      outcomes
+      scenarios[index]?.[1]
     );
-  }
+  });
 });
