@@ -1376,3 +1376,32 @@ it("the proof fixtures account for every operator HTTP case", () => {
     ])
   );
 });
+
+it("RS-11 pass records the two captured reads that decided it, and a Vary without PDPP-Version still fails", async () => {
+  const slug = "reusable-versioned-representations-vary-by-contract";
+  const { cache } = fixture();
+  assert.ok(cache);
+  const clean = await runCase(caseFor(slug), makeContext(adapterWith({ cache }), []));
+  assert.equal(clean.outcome, "pass", clean.detail ?? "");
+  assert.deepEqual(
+    clean.evidence?.map(({ request, response }) => [request.url, response.status]),
+    [
+      ["first representation", 200],
+      ["other representation", 200],
+    ]
+  );
+  const unvaried = {
+    ...cache,
+    first: {
+      ...cache.first,
+      response: {
+        ...cache.first.response,
+        headers: cache.first.response.headers.map(
+          ([name, value]) => [name, name === "Vary" ? "Accept" : value] as const
+        ),
+      },
+    },
+  };
+  const faulty = await runCase(caseFor(slug), makeContext(adapterWith({ cache: unvaried }), []));
+  assert.equal(faulty.outcome, "fail", faulty.detail ?? "");
+});

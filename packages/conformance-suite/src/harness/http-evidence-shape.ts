@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import type { Evidence } from "../report/result.ts";
 import { EVIDENCE_BODY_LIMIT } from "../report/result.ts";
 
 const REDACTED = "<redacted>";
@@ -172,4 +173,30 @@ export function captureBodyShape(json: unknown, hadBody: boolean): string {
   }
   const shape = JSON.stringify(visit(json, { remaining: MAX_SHAPE_NODES }));
   return shape.length <= EVIDENCE_BODY_LIMIT ? shape : JSON.stringify("<truncated>");
+}
+
+/**
+ * A response that a case did not receive as a suite request, but that the target's adapter captured
+ * and handed back: its status, header names and media types, and body shape. The request line is the
+ * caller's label, because the suite did not send the request. An absent body is marked, never shown
+ * as an empty one.
+ */
+export function capturedResponseEvidence(
+  label: string,
+  response: {
+    readonly status: number;
+    readonly body?: unknown;
+    readonly headers?: readonly (readonly [string, string])[];
+  }
+): Evidence {
+  return {
+    request: { method: "CAPTURED", url: label, headers: {} },
+    response: {
+      status: response.status,
+      headers: captureHeaders(
+        new Headers((response.headers ?? []).map(([name, value]): [string, string] => [name, value]))
+      ),
+      body: response.body === undefined ? "<not-captured>" : captureBodyShape(response.body, true),
+    },
+  };
 }

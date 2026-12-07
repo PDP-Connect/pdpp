@@ -353,3 +353,32 @@ test("historical narrowing injection witnesses AS-46c, not unexercised security 
   assert.equal(results.find(({ caseId }) => caseId.endsWith("@AS-46a"))?.outcome, "not-verified");
   assert.equal(results.find(({ caseId }) => caseId.endsWith("@AS-46c"))?.outcome, "fail");
 });
+
+test("AS-14 pass records the decoded selection refusal as its evidence, and an accepted reserved permission still fails", async () => {
+  const adapter = new ReferenceTargetAdapter();
+  const testCase = AUTHORIZATION_SERVER_CASES.find(
+    ({ caseId }) => caseId === "AS-14/reserved-ai-training-permission-refused"
+  );
+  assert.ok(testCase);
+  const stream: SeededStream = {
+    name: "fixture-stream",
+    fields: ["id"],
+    primaryKey: ["id"],
+    recordCount: 1,
+    semantics: "append_only",
+  };
+  const ordinary = { status: 201, body: { request_uri: "urn:fixture:review" } };
+  adapter.submitSelection = async (request) =>
+    request.processingPermissions?.includes("https://pdpp.dev/processing/ai_training")
+      ? { status: 400, errorCode: "invalid_authorization_details", body: { error: "invalid_authorization_details" } }
+      : ordinary;
+  const clean = await runCase(testCase, makeContext(adapter, [stream]));
+  assert.equal(clean.outcome, "pass", clean.detail ?? "");
+  assert.deepEqual(
+    clean.evidence?.map(({ request, response }) => [request.url, response.status]),
+    [["selection request refused as reserved", 400]]
+  );
+  adapter.submitSelection = async () => ordinary;
+  const faulty = await runCase(testCase, makeContext(adapter, [stream]));
+  assert.equal(faulty.outcome, "fail", faulty.detail ?? "");
+});
