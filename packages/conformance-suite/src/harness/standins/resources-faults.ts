@@ -7,6 +7,7 @@
 import type { ClientFixtureRecord } from "../client-resources.ts";
 import type { ResourceFault, ResourceStreamFixture } from "../families/resources.ts";
 import { compareRecordSortValues } from "../record-order.ts";
+import type { ResourceNames } from "./resources-data.ts";
 
 export interface Exchange {
   readonly body?: Buffer | undefined;
@@ -34,6 +35,8 @@ export interface FaultContext {
   readonly hasTimeRange: (token: string) => boolean;
   /** Every page cursor and synchronization token this stand-in has issued. */
   readonly issuedTokens: ReadonlySet<string>;
+  /** The names the stand-in was built with, so a fault can name the fixture's own records. */
+  readonly names: ResourceNames;
   /** Whether the presented bearer is the owner token. */
   readonly owner: boolean;
   readonly peerUrl: string;
@@ -420,6 +423,99 @@ export const FAULTS: Readonly<Record<ResourceFault, Fault>> = {
     }
     return isRecordsList(exchange.path) && reply.status === 200 ? decorate(reply) : undefined;
   },
+  // A resumed sync session also tombstones a record that no session removed: a tombstone for no other record.
+  "RS-20a": ({ exchange, names, reply }) => {
+    const body = parsed(reply);
+    const data: unknown[] = Array.isArray(body.data) ? body.data : [];
+    const tombstone = data.find((row) => object(row).deleted === true);
+    if (
+      !(
+        isRecordsList(exchange.path) &&
+        reply.status === 200 &&
+        exchange.query.has("changes_since") &&
+        exchange.query.get("changes_since") !== "beginning" &&
+        tombstone !== undefined
+      )
+    ) {
+      return;
+    }
+    return withJson(reply, { ...body, data: [...data, { ...object(tombstone), id: names.records.shared }] });
+  },
+
+  // A resumed sync session withholds the record that became visible after the previous session.
+  "8.L2251a": ({ exchange, names, reply }) => {
+    const body = parsed(reply);
+    if (
+      !(
+        isRecordsList(exchange.path) &&
+        reply.status === 200 &&
+        exchange.query.has("changes_since") &&
+        exchange.query.get("changes_since") !== "beginning" &&
+        Array.isArray(body.data)
+      )
+    ) {
+      return;
+    }
+    const added = `${names.instances.first}\u0000${names.records.added}`;
+    const data = body.data.filter((row) => `${object(row).instance_id}\u0000${object(row).id}` !== added);
+    return withJson(reply, { ...body, data });
+  },
+
+  // A list with the cursor field granted places absent or invalid sort values first instead of last.
+  "8.L2245h": ({ exchange, reply }) => {
+    const body = parsed(reply);
+    if (
+      !(
+        isRecordsList(exchange.path) &&
+        reply.status === 200 &&
+        Array.isArray(body.data) &&
+        !exchange.query.has("changes_since") &&
+        body.data.some((row) => "created_at" in object(object(row).data))
+      )
+    ) {
+      return;
+    }
+    const unsortable = (row: unknown) => {
+      const at = object(object(row).data).created_at;
+      return typeof at !== "string" || Number.isNaN(Date.parse(at));
+    };
+    return withJson(reply, {
+      ...body,
+      data: [...body.data.filter(unsortable), ...body.data.filter((row) => !unsortable(row))],
+    });
+  },
+
+  // A single-record read that names an instance the store holds serves the default instance's record instead.
+  "8.L2336a": ({ defaultInstance, exchange, forward, records }) => {
+    const asked = exchange.query.get("instance_id");
+    if (
+      !SINGLE_RECORD.test(exchange.path) ||
+      asked === null ||
+      asked === defaultInstance ||
+      !records().some((entry) => entry.instance_id === asked)
+    ) {
+      return;
+    }
+    const query = new URLSearchParams(exchange.query);
+    query.set("instance_id", defaultInstance);
+    return forward({ query });
+  },
+
+  // A single-record read that names an instance the store does not hold is served, not refused as not found.
+  "8.13-6": ({ defaultInstance, exchange, forward, records }) => {
+    const asked = exchange.query.get("instance_id");
+    if (
+      !SINGLE_RECORD.test(exchange.path) ||
+      asked === null ||
+      records().some((entry) => entry.instance_id === asked)
+    ) {
+      return;
+    }
+    const query = new URLSearchParams(exchange.query);
+    query.set("instance_id", defaultInstance);
+    return forward({ query });
+  },
+
   // The owner subject is disclosed to a client.
   "RS-12b": ({ exchange, owner, reply }) => {
     const body = parsed(reply);

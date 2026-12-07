@@ -390,32 +390,41 @@ const noFilters = defineCase("filter-rejected-before-declaration", ["RS-9a"], as
   return seen.outcome();
 });
 
-const unknownParameters = defineCase("unknown-parameters-and-shapes-rejected", ["RS-10"], async (family) => {
-  const { instances, streams: names } = family.fixture.cast;
-  const seen = new Observation("Client record list with unsupported parameters", true);
-  const { token } = await grantOf(family, [
-    { name: names.primary, fields: ["id", "title"], instanceIds: [instances.first] },
-  ]);
-  for (const query of [{ bogus: "1" }, { view: "basic" }, { "expand[]": "folder" }, { "expand_limit[folder]": "1" }]) {
-    const name = Object.keys(query)[0] ?? "";
-    // biome-ignore lint/performance/noAwaitInLoops: each iteration records its exchange on the shared Observation, so the evidence order must follow the probe order.
-    const response = await seen.get(family, `/streams/${names.primary}/records`, { token, query });
-    seen.expectDecision(
-      resourceDecision(
-        response,
-        () =>
-          response.status === 400 &&
-          errorOf(response).code === "invalid_request" &&
-          errorOf(response).type === "invalid_request_error",
-        "decoded invalid_request or a decoded list response",
-        decodedListReply(response)
-      ),
-      `${name} was rejected with 400.`,
-      `${name} returned ${response.status}; unknown or unsupported parameters must be rejected, not ignored.`
-    );
+const unknownParameters = defineCase(
+  "unknown-parameters-and-shapes-rejected",
+  ["RS-10", "8.L2230b", "8.L2222a"],
+  async (family) => {
+    const { instances, streams: names } = family.fixture.cast;
+    const seen = new Observation("Client record list with unsupported parameters", true);
+    const { token } = await grantOf(family, [
+      { name: names.primary, fields: ["id", "title"], instanceIds: [instances.first] },
+    ]);
+    for (const query of [
+      { bogus: "1" },
+      { view: "basic" },
+      { "expand[]": "folder" },
+      { "expand_limit[folder]": "1" },
+    ]) {
+      const name = Object.keys(query)[0] ?? "";
+      // biome-ignore lint/performance/noAwaitInLoops: each iteration records its exchange on the shared Observation, so the evidence order must follow the probe order.
+      const response = await seen.get(family, `/streams/${names.primary}/records`, { token, query });
+      seen.expectDecision(
+        resourceDecision(
+          response,
+          () =>
+            response.status === 400 &&
+            errorOf(response).code === "invalid_request" &&
+            errorOf(response).type === "invalid_request_error",
+          "decoded invalid_request or a decoded list response",
+          decodedListReply(response)
+        ),
+        `${name} was rejected with 400.`,
+        `${name} returned ${response.status}; unknown or unsupported parameters must be rejected, not ignored.`
+      );
+    }
+    return seen.outcome();
   }
-  return seen.outcome();
-});
+);
 
 const versioning = defineCase("version-selection-and-rejection", ["RS-11a"], async (family) => {
   const { instances, streams: names } = family.fixture.cast;

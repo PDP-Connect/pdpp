@@ -40,96 +40,120 @@ const clientTombstoneShape = (row: Record<string, unknown>) =>
     .join(",");
 const CLIENT_TOMBSTONE = "deleted,id,instance_id,object,stream";
 
+/** Every record the resumed-session case judges, when the session never got far enough to judge them. */
+const unresolvedDelta = (outcome: AssertionOutcome) => ({
+  byRecord: {
+    "RS-7b": outcome,
+    "8.L2251d": outcome,
+    "8.L2226b": outcome,
+    "8.L2251a": outcome,
+    "8.L2226a": outcome,
+  },
+});
+
 const delta: FamilyCase<"resources"> = {
-  ...defineCase("session-returns-only-changes-in-the-projection", ["RS-7b", "8.L2251d", "8.L2226b"], async (family) => {
-    const { instances, records, streams: names } = family.fixture.cast;
-    const seen = new Observation("Incremental sync after owner and store changes", true);
-    const unchanged = new Observation("Record visible at both horizons in a resumed session", true);
-    const write = input(family.controls?.write, "A control that changes the store's records");
-    const { token } = await grantOf(family, [primaryGrant(family)]);
-    const first = await seen.get(family, `/streams/${names.primary}/records`, {
-      token,
-      query: { changes_since: "beginning", limit: "100" },
-    });
-    const resume = next(first);
-    if (typeof resume !== "string") {
+  ...defineCase(
+    "session-returns-only-changes-in-the-projection",
+    ["RS-7b", "8.L2251d", "8.L2226b", "8.L2251a", "8.L2226a"],
+    async (family) => {
+      const { instances, records, streams: names } = family.fixture.cast;
+      const seen = new Observation("Incremental sync after owner and store changes", true);
+      const unchanged = new Observation("Record visible at both horizons in a resumed session", true);
+      // Judged apart from `seen`: a record newly visible at the new horizon (8.L2251a) and the tombstone (8.L2226a).
+      const arrived = new Observation("Records newly visible in a resumed session", true);
+      const vanished = new Observation("Tombstones in a resumed session", true);
+      const write = input(family.controls?.write, "A control that changes the store's records");
+      const { token } = await grantOf(family, [primaryGrant(family)]);
+      const first = await seen.get(family, `/streams/${names.primary}/records`, {
+        token,
+        query: { changes_since: "beginning", limit: "100" },
+      });
+      const resume = next(first);
+      if (typeof resume !== "string") {
+        seen.expect(
+          false,
+          "",
+          `The first sync page (changes_since=beginning) returned ${answered(first)} and carried no next_changes_since to resume from.`
+        );
+        return unresolvedDelta(seen.outcome());
+      }
+      await write({ kind: "remove", stream: names.primary, instanceId: instances.first, id: records.deletable });
+      await write({
+        kind: "patch",
+        stream: names.primary,
+        instanceId: instances.first,
+        id: records.shared,
+        data: { title: "Alpha again" },
+      });
+      await write({
+        kind: "patch",
+        stream: names.primary,
+        instanceId: instances.first,
+        id: records.blobbed,
+        data: { body: "hidden text changed" },
+      });
+      await write({
+        kind: "upsert",
+        stream: names.primary,
+        instanceId: instances.first,
+        id: records.added,
+        data: { title: "Seventh", created_at: "2026-04-01T00:00:00Z" },
+      });
+      const second = await seen.get(family, `/streams/${names.primary}/records`, {
+        token,
+        query: { changes_since: resume, limit: "100" },
+      });
+      unchanged.adopt(seen, second);
+      arrived.adopt(seen, second);
+      vanished.adopt(seen, second);
+      const ids = idsOf(second);
+      const decodedSession =
+        second.status === 200 &&
+        Array.isArray(object(second.json).data) &&
+        typeof object(second.json).has_more === "boolean";
+      if (!decodedSession) {
+        seen.expectDecision(
+          resourceDecision(second, () => false, "decoded resumed session"),
+          "Resumed session.",
+          "The resumed session returned a decoded refusal."
+        );
+        return unresolvedDelta(seen.outcome());
+      }
       seen.expect(
-        false,
-        "",
-        `The first sync page (changes_since=beginning) returned ${answered(first)} and carried no next_changes_since to resume from.`
+        ids.includes(`${instances.first}/${records.shared}`),
+        "A record whose projection changed was returned.",
+        "A record whose projection changed was not returned.",
+        [second]
       );
-      return { byRecord: { "RS-7b": seen.outcome(), "8.L2251d": seen.outcome(), "8.L2226b": seen.outcome() } };
-    }
-    await write({ kind: "remove", stream: names.primary, instanceId: instances.first, id: records.deletable });
-    await write({
-      kind: "patch",
-      stream: names.primary,
-      instanceId: instances.first,
-      id: records.shared,
-      data: { title: "Alpha again" },
-    });
-    await write({
-      kind: "patch",
-      stream: names.primary,
-      instanceId: instances.first,
-      id: records.blobbed,
-      data: { body: "hidden text changed" },
-    });
-    await write({
-      kind: "upsert",
-      stream: names.primary,
-      instanceId: instances.first,
-      id: records.added,
-      data: { title: "Seventh", created_at: "2026-04-01T00:00:00Z" },
-    });
-    const second = await seen.get(family, `/streams/${names.primary}/records`, {
-      token,
-      query: { changes_since: resume, limit: "100" },
-    });
-    unchanged.adopt(seen, second);
-    const ids = idsOf(second);
-    const decodedSession =
-      second.status === 200 &&
-      Array.isArray(object(second.json).data) &&
-      typeof object(second.json).has_more === "boolean";
-    if (!decodedSession) {
-      seen.expectDecision(
-        resourceDecision(second, () => false, "decoded resumed session"),
-        "Resumed session.",
-        "The resumed session returned a decoded refusal."
+      arrived.expect(
+        ids.includes(`${instances.first}/${records.added}`),
+        "A newly visible record was returned.",
+        "A newly visible record was not returned.",
+        [second]
       );
-      return { byRecord: { "RS-7b": seen.outcome(), "8.L2251d": seen.outcome(), "8.L2226b": seen.outcome() } };
+      vanished.expect(
+        ids.includes(`${instances.first}/${records.deletable}`),
+        "The deleted record appeared as a tombstone.",
+        "The deleted record did not appear.",
+        [second]
+      );
+      unchanged.expect(
+        !ids.includes(`${instances.first}/${records.blobbed}`),
+        "A record visible at both horizons with an unchanged projection was omitted.",
+        "A record visible at both horizons whose projection did not change was returned again.",
+        [second]
+      );
+      return {
+        byRecord: {
+          "RS-7b": worst(seen.outcome(), unchanged.outcome(), arrived.outcome(), vanished.outcome()),
+          "8.L2251d": unchanged.outcome(),
+          "8.L2226b": unchanged.outcome(),
+          "8.L2251a": arrived.outcome(),
+          "8.L2226a": worst(arrived.outcome(), vanished.outcome()),
+        },
+      };
     }
-    seen.expect(
-      ids.includes(`${instances.first}/${records.shared}`),
-      "A record whose projection changed was returned.",
-      "A record whose projection changed was not returned.",
-      [second]
-    );
-    seen.expect(
-      ids.includes(`${instances.first}/${records.added}`),
-      "A newly visible record was returned.",
-      "A newly visible record was not returned."
-    );
-    seen.expect(
-      ids.includes(`${instances.first}/${records.deletable}`),
-      "The deleted record appeared as a tombstone.",
-      "The deleted record did not appear."
-    );
-    unchanged.expect(
-      !ids.includes(`${instances.first}/${records.blobbed}`),
-      "A record visible at both horizons with an unchanged projection was omitted.",
-      "A record visible at both horizons whose projection did not change was returned again.",
-      [second]
-    );
-    return {
-      byRecord: {
-        "RS-7b": worst(seen.outcome(), unchanged.outcome()),
-        "8.L2251d": unchanged.outcome(),
-        "8.L2226b": unchanged.outcome(),
-      },
-    };
-  }),
+  ),
   verdict: "per-record",
 };
 
@@ -200,7 +224,7 @@ const terminalOnly: FamilyCase<"resources"> = {
   verdict: "per-record",
 };
 
-const tombstones = defineCase("tombstones-for-removed-records-only", ["RS-20c"], async (family) => {
+const tombstones = defineCase("tombstones-for-removed-records-only", ["RS-20c", "RS-20a"], async (family) => {
   const { instances, records, streams: names } = family.fixture.cast;
   const seen = new Observation("Tombstones in a changes_since session", true);
   const write = input(family.controls?.write, "A control that changes the store's records");
@@ -326,96 +350,100 @@ const ownerTombstones: FamilyCase<"resources"> = {
   verdict: "per-record",
 };
 
-// biome-ignore lint/complexity/noExcessiveCognitiveComplexity: Keep independent cursor and sync decisions in one ordered Observation.
-const binding = defineCase("tokens-bind-to-their-query-context", ["RS-21a"], async (family) => {
-  const { streams: names } = family.fixture.cast;
-  const seen = new Observation("Reusing continuation tokens", true);
-  const path = `/streams/${names.primary}/records`;
-  const selection = { ...primaryGrant(family), fields: ["id", "title", "created_at"] };
-  const { token } = await grantOf(family, [selection]);
-  /** Only attributable list/error replies may decide comparisons. */
-  const isList = (response: PdppResponse) =>
-    response.status === 200 &&
-    Array.isArray(object(response.json).data) &&
-    typeof object(response.json).has_more === "boolean";
-  const isError = (response: PdppResponse) =>
-    response.status >= 400 &&
-    response.status < 500 &&
-    ![408, 429].includes(response.status) &&
-    typeof errorOf(response).code === "string" &&
-    typeof errorOf(response).type === "string";
-  const compare = (response: PdppResponse, matches: boolean, label: string) =>
-    seen.expectDecision(
-      isList(response) || isError(response)
-        ? { decision: "decoded", matches, reply: response }
-        : { decision: "missing", missingInput: `a decoded ${label} reply` },
-      `The ${label} matched its protocol requirement.`,
-      `The decoded ${label} contradicted its protocol requirement.`
-    );
-  const mismatch = async (what: string, request: Parameters<typeof seen.get>[2]) => {
-    const response = await seen.get(family, path, request);
-    compare(response, response.status === 400 && errorOf(response).code === "invalid_cursor", `token reused ${what}`);
-  };
-  const firstPage = await seen.get(family, path, { token, query: { limit: "2" } });
-  const cursor = object(firstPage.json).next_cursor;
-  if (typeof cursor === "string") {
-    // The control: the same context continues, so a refusal below is a decision about the changed dimension.
-    const same = await seen.get(family, path, { token, query: { limit: "2", cursor } });
-    // A continuation is a decoded list that goes on from the first page, not an empty page or a repeat of it.
-    const firstIds = new Set(idsOf(firstPage));
-    const continued = isList(same) && dataOf(same).length > 0 && idsOf(same).every((id) => !firstIds.has(id));
-    compare(same, continued, "same-context page continuation");
-    if (!continued) {
-      return seen.outcome();
+const binding = defineCase(
+  "tokens-bind-to-their-query-context",
+  ["RS-21a", "8.L2247e", "8.L2253c", "8.L2253a"],
+  // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: Keep independent cursor and sync decisions in one ordered Observation.
+  async (family) => {
+    const { streams: names } = family.fixture.cast;
+    const seen = new Observation("Reusing continuation tokens", true);
+    const path = `/streams/${names.primary}/records`;
+    const selection = { ...primaryGrant(family), fields: ["id", "title", "created_at"] };
+    const { token } = await grantOf(family, [selection]);
+    /** Only attributable list/error replies may decide comparisons. */
+    const isList = (response: PdppResponse) =>
+      response.status === 200 &&
+      Array.isArray(object(response.json).data) &&
+      typeof object(response.json).has_more === "boolean";
+    const isError = (response: PdppResponse) =>
+      response.status >= 400 &&
+      response.status < 500 &&
+      ![408, 429].includes(response.status) &&
+      typeof errorOf(response).code === "string" &&
+      typeof errorOf(response).type === "string";
+    const compare = (response: PdppResponse, matches: boolean, label: string) =>
+      seen.expectDecision(
+        isList(response) || isError(response)
+          ? { decision: "decoded", matches, reply: response }
+          : { decision: "missing", missingInput: `a decoded ${label} reply` },
+        `The ${label} matched its protocol requirement.`,
+        `The decoded ${label} contradicted its protocol requirement.`
+      );
+    const mismatch = async (what: string, request: Parameters<typeof seen.get>[2]) => {
+      const response = await seen.get(family, path, request);
+      compare(response, response.status === 400 && errorOf(response).code === "invalid_cursor", `token reused ${what}`);
+    };
+    const firstPage = await seen.get(family, path, { token, query: { limit: "2" } });
+    const cursor = object(firstPage.json).next_cursor;
+    if (typeof cursor === "string") {
+      // The control: the same context continues, so a refusal below is a decision about the changed dimension.
+      const same = await seen.get(family, path, { token, query: { limit: "2", cursor } });
+      // A continuation is a decoded list that goes on from the first page, not an empty page or a repeat of it.
+      const firstIds = new Set(idsOf(firstPage));
+      const continued = isList(same) && dataOf(same).length > 0 && idsOf(same).every((id) => !firstIds.has(id));
+      compare(same, continued, "same-context page continuation");
+      if (!continued) {
+        return seen.outcome();
+      }
+      await mismatch("under another order", { token, query: { limit: "2", cursor, order: "asc" } });
+      await mismatch("with other fields", { token, query: { limit: "2", cursor, fields: "id" } });
+      await mismatch("as a changes_since token", { token, query: { limit: "2", changes_since: cursor } });
+      if (seen.failed) {
+        return seen.outcome();
+      }
+      const other = await grantOf(family, [selection]);
+      await mismatch("under another grant", { token: other.token, query: { limit: "2", cursor } });
+      // The owner scope is judged only where the owner can read the list at all; that is RS-13's subject.
+      const ownerPage = family.ownerToken
+        ? await seen.get(family, path, { token: family.ownerToken, query: { limit: "2" } })
+        : undefined;
+      const ownerCursor = object(ownerPage?.json).next_cursor;
+      if (family.ownerToken && ownerPage?.status === 200 && typeof ownerCursor === "string") {
+        await mismatch("under the owner's scope", { token: family.ownerToken, query: { limit: "2", cursor } });
+        await mismatch("by a client, from the owner's scope", { token, query: { limit: "2", cursor: ownerCursor } });
+      }
+    } else {
+      if (!isList(firstPage)) {
+        return seen.unobservable("a decoded opening client page");
+      }
+      seen.expect(false, "", "The decoded first page carried no next_cursor.");
     }
-    await mismatch("under another order", { token, query: { limit: "2", cursor, order: "asc" } });
-    await mismatch("with other fields", { token, query: { limit: "2", cursor, fields: "id" } });
-    await mismatch("as a changes_since token", { token, query: { limit: "2", changes_since: cursor } });
-    if (seen.failed) {
-      return seen.outcome();
+    const session = await seen.get(family, path, { token, query: { changes_since: "beginning", limit: "100" } });
+    const resume = next(session);
+    if (typeof resume === "string") {
+      const same = await seen.get(family, path, { token, query: { changes_since: resume, limit: "100" } });
+      // A continued session is a decoded list that ends in a checkpoint of its own; a bare 200 shows neither.
+      const continued = isList(same) && typeof next(same) === "string";
+      compare(same, continued, "same-context sync continuation");
+      if (!continued) {
+        return seen.outcome();
+      }
+      await mismatch("with other fields", { token, query: { changes_since: resume, fields: "id", limit: "100" } });
+      await mismatch("as a page cursor", { token, query: { cursor: resume, limit: "100" } });
+      if (seen.failed) {
+        return seen.outcome();
+      }
+      const other = await grantOf(family, [selection]);
+      await mismatch("under another grant", { token: other.token, query: { changes_since: resume, limit: "100" } });
+    } else {
+      // No sync token to reuse: what was seen on the page cursors stands, and otherwise the sync binding is unobserved.
+      return seen.unobservable(
+        `A first changes_since page that carries next_changes_since (the first sync page returned ${answered(session)})`
+      );
     }
-    const other = await grantOf(family, [selection]);
-    await mismatch("under another grant", { token: other.token, query: { limit: "2", cursor } });
-    // The owner scope is judged only where the owner can read the list at all; that is RS-13's subject.
-    const ownerPage = family.ownerToken
-      ? await seen.get(family, path, { token: family.ownerToken, query: { limit: "2" } })
-      : undefined;
-    const ownerCursor = object(ownerPage?.json).next_cursor;
-    if (family.ownerToken && ownerPage?.status === 200 && typeof ownerCursor === "string") {
-      await mismatch("under the owner's scope", { token: family.ownerToken, query: { limit: "2", cursor } });
-      await mismatch("by a client, from the owner's scope", { token, query: { limit: "2", cursor: ownerCursor } });
-    }
-  } else {
-    if (!isList(firstPage)) {
-      return seen.unobservable("a decoded opening client page");
-    }
-    seen.expect(false, "", "The decoded first page carried no next_cursor.");
+    return seen.outcome();
   }
-  const session = await seen.get(family, path, { token, query: { changes_since: "beginning", limit: "100" } });
-  const resume = next(session);
-  if (typeof resume === "string") {
-    const same = await seen.get(family, path, { token, query: { changes_since: resume, limit: "100" } });
-    // A continued session is a decoded list that ends in a checkpoint of its own; a bare 200 shows neither.
-    const continued = isList(same) && typeof next(same) === "string";
-    compare(same, continued, "same-context sync continuation");
-    if (!continued) {
-      return seen.outcome();
-    }
-    await mismatch("with other fields", { token, query: { changes_since: resume, fields: "id", limit: "100" } });
-    await mismatch("as a page cursor", { token, query: { cursor: resume, limit: "100" } });
-    if (seen.failed) {
-      return seen.outcome();
-    }
-    const other = await grantOf(family, [selection]);
-    await mismatch("under another grant", { token: other.token, query: { changes_since: resume, limit: "100" } });
-  } else {
-    // No sync token to reuse: what was seen on the page cursors stands, and otherwise the sync binding is unobserved.
-    return seen.unobservable(
-      `A first changes_since page that carries next_changes_since (the first sync page returned ${answered(session)})`
-    );
-  }
-  return seen.outcome();
-});
+);
 
 // One exchange, four observations: the session's order decides RS-21b; its refusal of expand[] decides
 // 8.12-27; the readable-position check on each token decides 4.4-1 and 4.4-3.

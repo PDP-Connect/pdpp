@@ -297,6 +297,7 @@ export async function startResourceStandIn(names: ResourceNames = DEFAULT_NAMES)
         widen,
         token: presented,
         records: () => records,
+        names,
         hasTimeRange: (candidate) => (issued.get(candidate) ?? []).some((stream) => stream.timeRange !== undefined),
       };
       reply = (active ? await FAULTS[active](context) : undefined) ?? upstream;
