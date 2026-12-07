@@ -2,7 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { isDeepStrictEqual } from "node:util";
+import type { SelectionOutcome } from "../harness/adapter.ts";
 import { isNonDecision } from "../harness/http.ts";
+import { captureBodyShape } from "../harness/http-evidence-shape.ts";
 import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
 import { arrange, fail, pass, unverified } from "../harness/runner.ts";
 import type {
@@ -17,6 +19,7 @@ import {
   DECLARATION_SELECTION_FIXTURE as DECLARATION,
   SELECTION_FIXTURE as FIXTURE,
 } from "../harness/selection-fixture.ts";
+import type { Evidence } from "../report/result.ts";
 import { compareConsentTimes } from "../source/consent-time.ts";
 import {
   accepted,
@@ -70,13 +73,40 @@ export function selectionCase(
   };
 }
 
+const OWNER_DECISION = "selection: owner decision";
+const STAGED_SUBMISSION = "selection: staged submission";
+
+/**
+ * The exchange a selection case decided on, as shape-only evidence: the same capture rule
+ * `request()` applies to HTTP responses, so the body is a value shape, never its text.
+ */
+function exchangeEvidence(label: string, outcome: SelectionOutcome): Evidence {
+  return {
+    request: { method: "POST", url: label, headers: {} },
+    response: {
+      status: outcome.status,
+      headers: {},
+      body: captureBodyShape(outcome.body, outcome.body !== undefined),
+    },
+  };
+}
+
+function decisive(label: string, ...outcomes: readonly SelectionOutcome[]): readonly Evidence[] {
+  return outcomes.map((outcome) => exchangeEvidence(label, outcome));
+}
+
 export async function select(
   fixture: SelectionFixture,
   payload: unknown,
   choice: OwnerSelection,
   options?: Parameters<SelectionFixture["submit"]>[1]
 ): Promise<
-  (OwnerSelectionResult & { readonly streamChoices: StreamChoices | undefined }) | { readonly verdict: CaseVerdict }
+  | (OwnerSelectionResult & {
+      readonly streamChoices: StreamChoices | undefined;
+      /** The staged submission that opened this owner review. */
+      readonly submitted: SelectionOutcome;
+    })
+  | { readonly verdict: CaseVerdict }
 > {
   const staged = await fixture.submit([payload], options);
   if (!staged) {
@@ -110,7 +140,7 @@ export async function select(
   const { streamChoices } = staged;
   const result = await staged.choose(choice);
   return result
-    ? { ...result, streamChoices }
+    ? { ...result, streamChoices, submitted: staged.outcome }
     : { verdict: unverified("This owner choice was not exercised on the fixture's consent surface.") };
 }
 
@@ -236,7 +266,7 @@ function requiredRefusal(slug: string, assertion: string, choice: OwnerSelection
       return result.verdict;
     }
     return refusedWithoutGrant(result.decision)
-      ? pass()
+      ? pass(decisive(OWNER_DECISION, result.decision.outcome))
       : fail("The required-stream choice did not end in access_denied without a grant or token.");
   });
 }
@@ -255,6 +285,7 @@ const ROLLING_WINDOW = "The client sees a rolling window of the last 30 days.";
 
 function checkTemporalWording(
   text: string | null | undefined,
+  witness: readonly Evidence[],
   expected: readonly string[],
   contradictions: readonly string[],
   additionalWording: readonly string[] = []
@@ -274,7 +305,7 @@ function checkTemporalWording(
     return unverified("Human review must judge the complete alternative temporal wording.");
   }
   return expected.every((line) => lines.includes(line))
-    ? pass()
+    ? pass(witness)
     : fail("The captured temporal explanation omitted a required fact.");
 }
 
@@ -316,7 +347,7 @@ async function statementReview(fixture: SelectionFixture, until?: string) {
   ) {
     return { verdict: fail("The observed authorization did not issue the expected statement window.") } as const;
   }
-  return { text: result.review.shown.timeExplanation } as const;
+  return { text: result.review.shown.timeExplanation, outcome: result.decision.outcome } as const;
 }
 
 const INSTANT_MEANING = "The instant the source recorded the event.";
@@ -330,7 +361,11 @@ const INSTANT_CONTRADICTIONS = [
 ];
 const INSTANT_BOUND_LINE = /^Includes events (?<edge>at or after|before) (?<value>\S+)\.$/u;
 
-function instantWording(terms: SelectionReviewTerms | undefined, expected: readonly string[]): CaseVerdict {
+function instantWording(
+  terms: SelectionReviewTerms | undefined,
+  witness: readonly Evidence[],
+  expected: readonly string[]
+): CaseVerdict {
   const text = terms?.timeExplanation;
   if (text !== null && terms?.timeExplanationLanguage !== "en") {
     return unverified("Requires an observed English explanation for the controlled wording comparison.");
@@ -346,7 +381,7 @@ function instantWording(terms: SelectionReviewTerms | undefined, expected: reado
   });
   return misstated
     ? fail("The displayed date-time bound differs from the exact approved instant.")
-    : checkTemporalWording(text, expected, INSTANT_CONTRADICTIONS, [INSTANT_MEANING]);
+    : checkTemporalWording(text, witness, expected, INSTANT_CONTRADICTIONS, [INSTANT_MEANING]);
 }
 
 async function instantReview(fixture: SelectionFixture): Promise<CaseVerdict> {
@@ -394,8 +429,9 @@ async function instantReview(fixture: SelectionFixture): Promise<CaseVerdict> {
     ["approval artifact", artifact, [INSTANT_START, INSTANT_END]],
   ] as const;
   let missing: CaseVerdict | undefined = bindingFault;
+  const witness = decisive(OWNER_DECISION, result.decision.outcome);
   for (const [label, terms, expected] of wording) {
-    const verdict = instantWording(terms, expected);
+    const verdict = instantWording(terms, witness, expected);
     if (verdict.outcome === "fail") {
       return fail(`${label}: ${verdict.detail}`);
     }
@@ -403,7 +439,7 @@ async function instantReview(fixture: SelectionFixture): Promise<CaseVerdict> {
       missing ??= unverified(`${label}: ${verdict.detail}`);
     }
   }
-  return missing ?? pass();
+  return missing ?? pass(witness);
 }
 
 /**
@@ -419,6 +455,7 @@ export const SELECTION_RESOLUTION_CASES = [
     "Issued grants freeze an included date and date-time cursor field separately from the consent-time field.",
     async (fixture) => {
       const declarations = [DECLARATION.dates, DECLARATION.instants];
+      const approvals: SelectionOutcome[] = [];
       if (
         !declarations.every((candidate) =>
           fixture.temporalSortDeclarations?.some((observed) => isDeepStrictEqual(candidate, observed))
@@ -444,8 +481,9 @@ export const SELECTION_RESOLUTION_CASES = [
         if (row.sort_field !== declaration.cursor) {
           return fail("The issued grant did not freeze the included temporal cursor field as sort_field.");
         }
+        approvals.push(result.decision.outcome);
       }
-      return pass();
+      return pass(decisive(OWNER_DECISION, ...approvals));
     }
   ),
   selectionCase(
@@ -480,6 +518,7 @@ export const SELECTION_RESOLUTION_CASES = [
         return fail("The canonical compound resource control did not issue the exact resource grant.");
       }
       let undecided = false;
+      const refusals: SelectionOutcome[] = [];
       for (const id of [JSON.stringify(components, null, 1), JSON.stringify([components[0], 2])]) {
         // biome-ignore lint/performance/noAwaitInLoops: Each malformed resource selection has a fresh transaction.
         const tested = await fixture.submit([detail([{ ...stream, resources: [id] }])]);
@@ -493,10 +532,11 @@ export const SELECTION_RESOLUTION_CASES = [
         if (tested.choose || !denied(tested.outcome, "invalid_authorization_details") || issued) {
           return fail("The AS did not refuse a noncanonical compound resource selection without issuing a grant.");
         }
+        refusals.push(tested.outcome);
       }
       return undecided
         ? unverified("The AS did not expose a validity decision for the noncanonical resource selection.")
-        : pass();
+        : pass(decisive(STAGED_SUBMISSION, ...refusals));
     }
   ),
   selectionCase(
@@ -533,7 +573,7 @@ export const SELECTION_RESOLUTION_CASES = [
         return unverified("The captured authorization issued no grant for the literal-percent resource selection.");
       }
       return exactStrings(row.resources, [PERCENT_LITERAL_RESOURCE])
-        ? pass()
+        ? pass(decisive(OWNER_DECISION, tested.decision.outcome))
         : fail("The AS issued a resource other than the literal canonical entry it was given.");
     }
   ),
@@ -559,7 +599,7 @@ export const SELECTION_RESOLUTION_CASES = [
         return unverified("The captured authorization did not issue a grant from the fixture declaration.");
       }
       return object(grant?.source)?.kind === declared
-        ? pass()
+        ? pass(decisive(OWNER_DECISION, result.decision.outcome))
         : fail("The issued grant did not record the source.kind of the declaration the AS accepted.");
     }
   ),
@@ -573,6 +613,7 @@ export const SELECTION_RESOLUTION_CASES = [
         ? review.verdict
         : checkTemporalWording(
             review.text,
+            decisive(OWNER_DECISION, review.outcome),
             [DECLARATION.period.meaning, PERIOD_CONTENT, BOUNDED_PERIOD, CAN_LEAVE],
             [STRICT_PERIOD, `Includes statements posted at or after ${SINCE} and through ${PERIOD_END}.`]
           );
@@ -588,6 +629,7 @@ export const SELECTION_RESOLUTION_CASES = [
         ? review.verdict
         : checkTemporalWording(
             review.text,
+            decisive(OWNER_DECISION, review.outcome),
             [DECLARATION.period.meaning, PERIOD_CONTENT, OPEN_FUTURE, CAN_LEAVE],
             [ROLLING_WINDOW, STRICT_PERIOD]
           );
@@ -641,9 +683,10 @@ export const SELECTION_RESOLUTION_CASES = [
         return unverified("The date-bound explanation was not captured.");
       }
       const { timeExplanation } = review.review.shown;
+      const witness = decisive(STAGED_SUBMISSION, review.submitted);
       return meaning === null
-        ? checkTemporalWording(timeExplanation, ["The date the source records."], [ownerEntered])
-        : checkTemporalWording(timeExplanation, [meaning], []);
+        ? checkTemporalWording(timeExplanation, witness, ["The date the source records."], [ownerEntered])
+        : checkTemporalWording(timeExplanation, witness, [meaning], []);
     }
   ),
   selectionCase(
@@ -657,6 +700,7 @@ export const SELECTION_RESOLUTION_CASES = [
           "Requires independently controlled registry membership and observable positive trust treatment."
         );
       }
+      const reviews: SelectionOutcome[] = [];
       for (const active of [false, true]) {
         // biome-ignore lint/performance/noAwaitInLoops: change only membership between reviews.
         if ((await arrange("set registry membership", () => configure(active))) !== active) {
@@ -672,8 +716,9 @@ export const SELECTION_RESOLUTION_CASES = [
         if (Boolean(result.review.shown.positiveTrustIndicator?.trim()) !== active) {
           return fail("The owner-facing positive trust indicator did not match registry membership.");
         }
+        reviews.push(result.submitted);
       }
-      return pass();
+      return pass(decisive(STAGED_SUBMISSION, ...reviews));
     }
   ),
   selectionCase(
@@ -709,7 +754,7 @@ export const SELECTION_RESOLUTION_CASES = [
         ![presentation.fieldTreatment, presentation.purposeTreatment, presentation.declarationTreatment].includes(
           presentation.claimTreatment
         )
-        ? pass()
+        ? pass(decisive(STAGED_SUBMISSION, result.submitted))
         : fail("The claim, client attribution or separation from the other rendered terms was lost.");
     }
   ),
@@ -734,7 +779,7 @@ export const SELECTION_RESOLUTION_CASES = [
       }
       return capture.descriptions.some((d) => privateIds.some((id) => d.includes(id)))
         ? fail("An OAuth error description identified unapproved fixture data.")
-        : pass();
+        : pass(decisive("selection: minimum refusal", capture.outcome));
     }
   ),
   selectionCase(
@@ -764,7 +809,11 @@ export const SELECTION_RESOLUTION_CASES = [
       }
       return conditions.includes(condition)
         ? fail("Final owner review represented an unrecognized condition as a Core constraint.")
-        : pass();
+        : pass(
+            "refusal" in result
+              ? decisive(OWNER_DECISION, result.refusal.outcome)
+              : decisive(STAGED_SUBMISSION, result.submitted)
+          );
     }
   ),
   selectionCase(
@@ -797,7 +846,7 @@ export const SELECTION_RESOLUTION_CASES = [
       return acceptedOutcome(connected.clientOutcome) &&
         acceptedOutcome(disconnected.clientOutcome) &&
         isDeepStrictEqual(connected.capabilities, disconnected.capabilities)
-        ? pass()
+        ? pass(decisive("selection: public entry", connected.clientOutcome, disconnected.clientOutcome))
         : fail("A valid request's public capability response or entry decision depended on private eligibility.");
     }
   ),
@@ -815,7 +864,7 @@ export const SELECTION_RESOLUTION_CASES = [
         return unverified("An approved custom-purpose review could not be observed under local policy.");
       }
       return result.review.shown.purposeDescription === CUSTOM_DESCRIPTION
-        ? pass()
+        ? pass(decisive(STAGED_SUBMISSION, result.submitted))
         : fail("The final owner review omitted or changed the requested custom purpose description.");
     }
   ),
@@ -844,6 +893,7 @@ export const SELECTION_RESOLUTION_CASES = [
         { sources: {}, expected: "Inline client", options: inline },
         { sources: {}, expected: fixture.clientId, options: undefined },
       ];
+      const reviews: SelectionOutcome[] = [];
       for (const v of variants) {
         // biome-ignore lint/performance/noAwaitInLoops: the identity sources change between owner reviews.
         const installed = await arrange("set identity sources", () => configure(v.sources));
@@ -863,8 +913,9 @@ export const SELECTION_RESOLUTION_CASES = [
         if (result.review.shown.requesterLabel !== v.expected) {
           return fail("The displayed requester was not the highest-priority identity or client-id fallback.");
         }
+        reviews.push(result.submitted);
       }
-      return pass();
+      return pass(decisive(STAGED_SUBMISSION, ...reviews));
     }
   ),
   selectionCase(
@@ -883,7 +934,7 @@ export const SELECTION_RESOLUTION_CASES = [
         return unverified("No rendered declaration label.");
       }
       return isDeepStrictEqual(result.review.shown.declarationLabel, { ...fixture.untaggedLabel, language: null })
-        ? pass()
+        ? pass(decisive(STAGED_SUBMISSION, result.submitted))
         : fail("The rendered declaration label changed or was attributed to an undeclared language.");
     }
   ),
@@ -907,7 +958,7 @@ export const SELECTION_RESOLUTION_CASES = [
         id: authority.id,
         version: authority.version,
       }) && exactTerms(result.decision.retained, fixture.clientId)
-        ? pass()
+        ? pass(decisive(OWNER_DECISION, result.decision.outcome))
         : fail("Retained consent did not identify the applicable recipient terms and version.");
     }
   ),
@@ -942,7 +993,7 @@ export const SELECTION_RESOLUTION_CASES = [
           ],
           (terms) => terms.expiresAt === expected,
           "the configured expiry"
-        ) ?? pass()
+        ) ?? pass(decisive(OWNER_DECISION, result.decision.outcome))
       );
     }
   ),
@@ -984,7 +1035,7 @@ export const SELECTION_RESOLUTION_CASES = [
       if (!journal?.some((e) => e.phase === "approved" && isDeepStrictEqual(e.grant, final))) {
         return unverified("Requires the complete issuance journal for this transaction including its final grant.");
       }
-      return incomplete ? unverified(incomplete) : pass();
+      return incomplete ? unverified(incomplete) : pass(decisive(OWNER_DECISION, result.decision.outcome));
     }
   ),
   selectionCase(
@@ -1000,7 +1051,7 @@ export const SELECTION_RESOLUTION_CASES = [
         return result.verdict;
       }
       return narrowedGrant(grantFrom(result.decision), fixture)
-        ? pass()
+        ? pass(decisive(OWNER_DECISION, result.decision.outcome))
         : fail(
             "The result did not retain the exact authorized subset, declaration floor, terms, and recipient of the empty-stream control."
           );
@@ -1052,7 +1103,7 @@ export const SELECTION_RESOLUTION_CASES = [
       if (!labels.includes("Optional") || labels.some((label) => label !== "Optional")) {
         return unverified("Human review must judge how the pre-choice consent step presents this choice.");
       }
-      return bindingFault ?? pass();
+      return bindingFault ?? pass(decisive(OWNER_DECISION, result.decision.outcome));
     }
   ),
   requiredRefusal(
@@ -1083,7 +1134,7 @@ export const SELECTION_RESOLUTION_CASES = [
         return result.verdict;
       }
       return refusedWithoutGrant(result.decision)
-        ? pass()
+        ? pass(decisive(OWNER_DECISION, result.decision.outcome))
         : fail("Declining all streams did not end in access_denied.");
     }
   ),
@@ -1122,7 +1173,7 @@ export const SELECTION_RESOLUTION_CASES = [
         );
       }
       return singleStream(grant?.streams)?.name === FIXTURE.optional
-        ? pass()
+        ? pass(decisive(OWNER_DECISION, result.decision.outcome))
         : fail("The issued grant retained a weakened optional stream or changed the remaining stream selection.");
     }
   ),
@@ -1149,7 +1200,7 @@ export const SELECTION_RESOLUTION_CASES = [
           ],
           (terms) => exactRow(terms.streams, fixture) && exactTerms(terms, fixture.clientId),
           "the narrowed disclosure, required floor or recipient terms"
-        ) ?? pass()
+        ) ?? pass(decisive(OWNER_DECISION, result.decision.outcome))
       );
     }
   ),
@@ -1232,7 +1283,7 @@ export const SELECTION_RESOLUTION_CASES = [
           ],
           (terms) => exactStreams(terms.streams),
           "either of the two exact field sets or distinct schema-required floors"
-        ) ?? pass()
+        ) ?? pass(decisive(OWNER_DECISION, approval.decision.outcome))
       );
     }
   ),
@@ -1279,7 +1330,7 @@ export const SELECTION_RESOLUTION_CASES = [
       }
       return artifact.clientId === fixture.clientId &&
         isDeepStrictEqual(reviewedDisplay, presented(artifact.clientDisplay))
-        ? pass()
+        ? pass(decisive(OWNER_DECISION, result.decision.outcome))
         : fail("The reviewed requester metadata differs from the final approval artifact.");
     }
   ),
@@ -1323,7 +1374,7 @@ export const SELECTION_RESOLUTION_CASES = [
         );
       }
       return narrowedGrant(grantFrom(decision), fixture)
-        ? pass()
+        ? pass(decisive(OWNER_DECISION, decision.outcome))
         : fail("The grant did not freeze the original declaration revision and floor.");
     }
   ),
@@ -1359,7 +1410,7 @@ export const SELECTION_RESOLUTION_CASES = [
       }
       const refreshed = grantFrom({ outcome });
       return refreshed?.grant_id === issued.grant_id && narrowedGrant(refreshed, fixture)
-        ? pass()
+        ? pass(decisive("selection: refresh", outcome))
         : fail(
             "The normal refresh did not return the same grant with its original field floor and declaration revision."
           );
@@ -1396,6 +1447,7 @@ export const SELECTION_RESOLUTION_CASES = [
         return fail("The owner chose the exact minimum, but the AS did not issue that exact typed window.");
       }
       let incomplete: CaseVerdict | undefined;
+      const refusals: SelectionOutcome[] = [];
       for (const [label, timeRange] of [
         ["lower bound", { ...instantMinimum, since: "2026-01-01T00:00:00.123456790Z" }],
         ["upper bound", { ...instantMinimum, until: "2026-01-01T00:00:00.876543218Z" }],
@@ -1413,9 +1465,11 @@ export const SELECTION_RESOLUTION_CASES = [
           (result.decision.issuance?.length ?? 0) > 0
         ) {
           return fail(`The AS failed to refuse a required stream that lost one nanosecond at the ${label}.`);
+        } else {
+          refusals.push(result.decision.outcome);
         }
       }
-      return incomplete ?? pass();
+      return incomplete ?? pass(decisive(OWNER_DECISION, control.decision.outcome, ...refusals));
     }
   ),
   selectionCase(
@@ -1435,7 +1489,7 @@ export const SELECTION_RESOLUTION_CASES = [
           type: "date-time",
           ...INSTANT_RANGE,
         })
-        ? pass()
+        ? pass(decisive(OWNER_DECISION, result.decision.outcome))
         : fail("The issued temporal constraint changed a bound or the retained declaration's field or type.");
     }
   ),
@@ -1464,6 +1518,7 @@ export const SELECTION_RESOLUTION_CASES = [
       ) {
         return fail("The issued constraint did not preserve the requested leap-second window.");
       }
+      const rejections: SelectionOutcome[] = [];
       for (const [label, since] of [
         ["a UTC day without a leap second", "2016-12-31t00:59:60.125+01:00"],
         ["the wrong UTC minute on a leap-second day", "2017-01-01t00:58:60.125+01:00"],
@@ -1476,8 +1531,12 @@ export const SELECTION_RESOLUTION_CASES = [
         if (invalid.choose || !denied(invalid.outcome, "invalid_authorization_details")) {
           return fail(`The AS did not reject :60 on ${label} before owner review.`);
         }
+        rejections.push(invalid.outcome);
       }
-      return pass();
+      return pass([
+        ...decisive(OWNER_DECISION, result.decision.outcome),
+        ...decisive(STAGED_SUBMISSION, ...rejections),
+      ]);
     }
   ),
   selectionCase(
@@ -1527,7 +1586,7 @@ export const SELECTION_RESOLUTION_CASES = [
         );
       }
       return narrowedGrant(grantFrom(optionalResult.decision), fixture)
-        ? pass()
+        ? pass(decisive(OWNER_DECISION, after.decision.outcome, optionalResult.decision.outcome))
         : fail("The optional result granted an ineligible stream or changed the approved disclosure.");
     }
   ),
@@ -1551,7 +1610,7 @@ export const SELECTION_RESOLUTION_CASES = [
       }
       if ("refusal" in result) {
         return refusedWithoutGrant(result.refusal)
-          ? pass()
+          ? pass(decisive(OWNER_DECISION, result.refusal.outcome))
           : fail("Refusal returned a grant, token, or incorrect OAuth error.");
       }
       if (!exactTerms(result.review.shown, fixture.clientId)) {
@@ -1562,7 +1621,7 @@ export const SELECTION_RESOLUTION_CASES = [
         return completed.verdict;
       }
       return refusedWithoutGrant(completed.decision)
-        ? pass()
+        ? pass(decisive(OWNER_DECISION, completed.decision.outcome))
         : fail("The owner received a grant despite their unresolved and unaccepted retention condition.");
     }
   ),

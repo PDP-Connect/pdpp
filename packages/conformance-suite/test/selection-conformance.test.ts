@@ -673,6 +673,10 @@ const DEFECTS: Readonly<Record<string, string>> = {
   "instant-review-and-artifact-preserve-exact-boundaries": "inclusive-instant-until",
 };
 
+// The one resolution pass with no recorded exchange: its verdict rests on the order of trace events,
+// not on a response the target gave.
+const TRACE_ONLY_PASS = "representative-authority-precedes-private-review";
+
 for (const testCase of SELECTION_RESOLUTION_CASES) {
   it(`${testCase.caseId} discriminates a faulty captured decision`, async () => {
     const adapter: TargetAdapter = new ReferenceTargetAdapter();
@@ -681,11 +685,31 @@ for (const testCase of SELECTION_RESOLUTION_CASES) {
     adapter.selectionFixture = async () => fixture();
     const clean = await runCase(testCase, makeContext(adapter, []));
     assert.equal(clean.outcome, "pass", clean.detail ?? "");
+    if (testCase.caseId.endsWith(`/${TRACE_ONLY_PASS}`)) {
+      assert.equal(clean.evidence, undefined);
+    } else {
+      assert.ok(clean.evidence?.length, `${testCase.caseId} passed without recording the exchange that decided it`);
+    }
     adapter.selectionFixture = async () => fixture(defect);
     const faulty = await runCase(testCase, makeContext(adapter, []));
     assert.equal(faulty.outcome, "fail", faulty.detail ?? "");
   });
 }
+
+it("a required-stream refusal passes on the access_denied exchange it rests on, and the issued-choice fault still fails", async () => {
+  const testCase = resolutionCase("declining-required-stream-refuses-detail");
+  const adapter: TargetAdapter = new ReferenceTargetAdapter();
+  adapter.selectionFixture = async () => fixture();
+  const clean = await runCase(testCase, makeContext(adapter, []));
+  assert.equal(clean.outcome, "pass", clean.detail ?? "");
+  assert.deepEqual(
+    clean.evidence?.map(({ response }) => response.status),
+    [REFUSED.outcome.status]
+  );
+  adapter.selectionFixture = async () => fixture("issue-denied-choice");
+  const faulty = await runCase(testCase, makeContext(adapter, []));
+  assert.equal(faulty.outcome, "fail", faulty.detail ?? "");
+});
 
 it("an explicit instant minimum rejects a one-nanosecond loss at either end", async () => {
   const testCase = SELECTION_RESOLUTION_CASES.find(({ caseId }) =>
