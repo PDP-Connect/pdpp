@@ -157,8 +157,9 @@ test("matrix-linked legacy cases decide client records: partial never passes, fu
   const legacyEntries = plan.entries.filter(
     (entry) => entry.kind === "cases" && entry.cases.some((item) => item.legacy)
   );
-  // The 36 client records whose only deciding cases are matrix-linked legacy cases.
-  assert.equal(legacyEntries.length, 36);
+  // The 13 client records whose only deciding cases are matrix-linked legacy cases; the other client
+  // records now have family cases (the held-data bindings), which decide them directly.
+  assert.equal(legacyEntries.length, 13);
   const entryFor = (id: string) => {
     const entry = plan.entries.find(({ record }) => record.id === id);
     assert.ok(entry && entry.kind === "cases", id);
@@ -174,21 +175,22 @@ test("matrix-linked legacy cases decide client records: partial never passes, fu
   const recordFor = (results: readonly AssertionResult[], id: string) =>
     assessPlan({ subject, plan, results }).records.find(({ record }) => record.id === id);
 
-  // Partial row 4.3-4: a passing legacy case stays Not verified naming the
+  // Partial row 7.3-7: a passing legacy case stays Not verified naming the
   // uncovered part; a failing one fails the record.
-  const partialPass = recordFor(resultsFor("4.3-4", "pass"), "4.3-4");
+  const partialPass = recordFor(resultsFor("7.3-7", "pass"), "7.3-7");
   assert.equal(partialPass?.outcome, "not-verified");
-  assert.ok(partialPass?.missingInputs.some((input) => input.includes("Detail reads")));
-  assert.equal(recordFor(resultsFor("4.3-4", "fail"), "4.3-4")?.outcome, "fail");
+  assert.ok(partialPass?.missingInputs.some((input) => input.includes("claim set")));
+  assert.equal(recordFor(resultsFor("7.3-7", "fail"), "7.3-7")?.outcome, "fail");
 
-  // Full row 7.17-8 links four legacy cases: Pass only when every one passed.
-  assert.equal(entryFor("7.17-8").cases.length, 4);
-  assert.equal(recordFor(resultsFor("7.17-8", "pass"), "7.17-8")?.outcome, "pass");
-  const [firstPass, ...restPass] = resultsFor("7.17-8", "pass");
+  // Full row 7.17-6 links one legacy case: it passes when that case passed, stays Not verified
+  // without a result, and fails when the case failed. (Server rows below cover several cases.)
+  assert.equal(entryFor("7.17-6").cases.length, 1);
+  assert.equal(recordFor(resultsFor("7.17-6", "pass"), "7.17-6")?.outcome, "pass");
+  const [firstPass, ...restPass] = resultsFor("7.17-6", "pass");
   assert.ok(firstPass);
-  assert.equal(recordFor(restPass, "7.17-8")?.outcome, "not-verified");
+  assert.equal(recordFor(restPass, "7.17-6")?.outcome, "not-verified");
   assert.equal(
-    recordFor([...restPass, { caseId: firstPass.caseId, outcome: "fail", detail: "d", evidence }], "7.17-8")?.outcome,
+    recordFor([...restPass, { caseId: firstPass.caseId, outcome: "fail", detail: "d", evidence }], "7.17-6")?.outcome,
     "fail"
   );
 
@@ -202,27 +204,29 @@ test("matrix-linked legacy cases decide client records: partial never passes, fu
   // The same-run adapter keys results by record id and names a legacy case
   // that did not run instead of dropping it.
   const legacyPass: CaseResult = {
-    caseId: "CL-10/tombstone-matches-instance-and-record",
-    requirementId: "CL-10",
-    assertion: "A tombstone for an unheld pair leaves the held record untouched.",
+    caseId: "CL-21/C1-reacquisition-restarts-attempts-before-use",
+    requirementId: "CL-21",
+    assertion: "A client that reacquires a grant restarts its attempts before using it.",
     outcome: "pass",
   };
   const adapted = legacyAssertionResults(plan, [legacyPass]);
   assert.equal(
-    adapted.find(({ caseId }) => caseId === "CL-10/tombstone-matches-instance-and-record@4.4-8")?.outcome,
+    adapted.find(({ caseId }) => caseId === "CL-21/C1-reacquisition-restarts-attempts-before-use@7.17-6")?.outcome,
     "pass"
   );
-  const omitted = adapted.find(({ caseId }) => caseId === "CL-5/full-resync-after-cursor-expired@4.4-12");
+  const omitted = adapted.find(
+    ({ caseId }) => caseId === "CL-21/assessment-is-associated-with-its-original-request@7.17-3"
+  );
   assert.equal(omitted?.outcome, "not-verified");
-  assert.ok(omitted?.outcome === "not-verified" && omitted.missingInput.includes("CL-5/full-resync"));
+  assert.ok(omitted?.outcome === "not-verified" && omitted.missingInput.includes("CL-21/assessment-is-associated"));
 });
 
 // The authorization-server and resource-server bridge: the same crediting rules as the client's,
 // plus a pass must rest on an exchange the case recorded in the same run.
 const SERVER_ROWS = [
   // A full row linking two role-matched cases, and a partial row with a gap note.
-  { role: "authorization-server", full: "6.14-5", partial: "5.3-7" },
-  { role: "resource-server", full: "4.4-14", partial: "4.3-1" },
+  { role: "authorization-server", full: "6.15-16", partial: "5.3-7" },
+  { role: "resource-server", full: "8.13-5", partial: "3.0-1" },
 ] as const;
 const exchange = {
   request: { method: "POST", url: "<target-origin>/lifecycle", headers: {} },
@@ -317,10 +321,11 @@ for (const { role, full, partial } of SERVER_ROWS) {
   });
 }
 
-test("server legacy links leave 370 authorization-server and 305 resource-server records as suite gaps", () => {
-  // Before the bridge: 635 and 424. 265 and 119 of those records now decide through linked cases.
+test("server legacy links and family cases leave 325 authorization-server and 294 resource-server records as suite gaps", () => {
+  // Before the bridge: 635 and 424. The bridge took them to 370 and 305; the family cases that
+  // decide records directly took them to 325 and 294.
   const gaps = (role: "authorization-server" | "resource-server") =>
     buildAssessmentPlan({ roles: [role] }).entries.filter((entry) => entry.kind === "gap").length;
-  assert.equal(gaps("authorization-server"), 370);
-  assert.equal(gaps("resource-server"), 305);
+  assert.equal(gaps("authorization-server"), 325);
+  assert.equal(gaps("resource-server"), 294);
 });

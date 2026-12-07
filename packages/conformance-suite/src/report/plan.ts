@@ -350,6 +350,10 @@ function notTestedReasons(
   for (const { id, reason } of notTested) {
     const record = byId.get(id);
     if (!record) {
+      // A caller may plan over a subset of the Core records; an entry outside that subset is unchecked here.
+      if (CORE_RECORDS.some((core) => core.id === id)) {
+        continue;
+      }
       throw new Error(`Not-tested entry ${id} names no Core record.`);
     }
     if (record.level !== "normative-statement" || REQUIREMENT_WORD.test(record.text)) {
