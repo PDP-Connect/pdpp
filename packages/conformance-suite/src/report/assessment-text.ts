@@ -115,6 +115,14 @@ export function renderAssessmentText(report: AssessmentReport): string {
     }
     lines.push(...gaps.flatMap(gapLines));
   }
+  lines.push("", `Optional (MAY) records with no case: ${view.optional.length}`);
+  for (const record of view.optional) {
+    lines.push(
+      `OPTIONAL · ${record.role} · ${record.requirementId} · Core line ${record.coreLine}`,
+      `  Core: ${record.coreText}`,
+      "  A permission: a target cannot fail it, and it is never counted as a pass."
+    );
+  }
   lines.push("", view.screened ? "Signed statements" : "Signed statements (Not screened, not counted)");
   for (const statement of view.signedStatements) {
     lines.push(

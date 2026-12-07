@@ -120,3 +120,41 @@ export const CLIENT_DISCONNECT_FAMILY_CASES: readonly FamilyCase<"heldData">[] =
     },
   })
 );
+
+/**
+ * CL-25a: a client that offers its own disconnect states the held-data consequences and offers keep and delete
+ * with neither preselected. Both 7.16 oracles judge the same captured flow, so one flow decides this record:
+ * a failure wins, then a missing input, and a pass needs both oracles to pass.
+ */
+export const CLIENT_DISCONNECT_OFFER_CASE: FamilyCase<"heldData"> = {
+  caseId: "CL-25/disconnect-offer-states-and-offers-unselected-choices",
+  family: "heldData",
+  requirements: [requirementRecord("CL-25a")] satisfies CaseRecords,
+  async run(family) {
+    const caseId = "CL-25/disconnect-offer-states-and-offers-unselected-choices";
+    const client = await family.openClient({ caseId, requirementId: "CL-25a" });
+    return finishHeldDataScenario(
+      () => client.fixture.close(),
+      async () => {
+        const flow = await client.captureDisconnectFlow?.();
+        const absence = flow === null || flow === undefined ? sourcedAbsence(client) : undefined;
+        if (absence) {
+          return outcomeOf([requirementRecord("CL-25a")], caseId, absence);
+        }
+        const outcomes = ORACLES.map(({ judge }) => judge(flow));
+        const failed = outcomes.find((outcome) => outcome.outcome === "fail");
+        if (failed) {
+          return failed;
+        }
+        const unverifiedOutcome = outcomes.find((outcome) => outcome.outcome !== "pass");
+        if (unverifiedOutcome) {
+          return unverifiedOutcome;
+        }
+        const [first, ...rest] = outcomes.flatMap((outcome) => (outcome.outcome === "pass" ? outcome.evidence : []));
+        return first
+          ? { outcome: "pass", evidence: [first, ...rest] }
+          : { outcome: "not-verified", missingInput: "Independent capture of the disconnect flow" };
+      }
+    );
+  },
+};

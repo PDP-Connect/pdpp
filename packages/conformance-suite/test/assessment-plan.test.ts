@@ -63,6 +63,7 @@ test("a plan gives every in-scope record exactly one outcome and the counts add 
       counts.fail +
       counts.notApplicable +
       counts.notTested +
+      counts.optional +
       counts.notVerified.suite +
       counts.notVerified.target,
     counts.inScope
@@ -129,7 +130,10 @@ test("roles the subject does not claim are out of scope, and external actors nee
   assert.ok(
     supplied.entries.every(
       (entry) =>
-        (entry.kind === "gap" && entry.cause === "suite") || entry.kind === "statement-slot" || entry.kind === "cases"
+        (entry.kind === "gap" && entry.cause === "suite") ||
+        entry.kind === "statement-slot" ||
+        entry.kind === "cases" ||
+        entry.kind === "optional"
     )
   );
 });
@@ -157,9 +161,10 @@ test("matrix-linked legacy cases decide client records: partial never passes, fu
   const legacyEntries = plan.entries.filter(
     (entry) => entry.kind === "cases" && entry.cases.some((item) => item.legacy)
   );
-  // The 13 client records whose only deciding cases are matrix-linked legacy cases; the other client
-  // records now have family cases (the held-data bindings), which decide them directly.
-  assert.equal(legacyEntries.length, 13);
+  // The 25 client records whose only deciding cases are matrix-linked legacy cases (7.22-2b and ten more were added
+  // as client-wire, peer-capture and partial rows); the other client records have family cases (the held-data
+  // bindings), which decide them directly.
+  assert.equal(legacyEntries.length, 25);
   const entryFor = (id: string) => {
     const entry = plan.entries.find(({ record }) => record.id === id);
     assert.ok(entry && entry.kind === "cases", id);
@@ -321,11 +326,12 @@ for (const { role, full, partial } of SERVER_ROWS) {
   });
 }
 
-test("server legacy links and family cases leave 325 authorization-server and 294 resource-server records as suite gaps", () => {
+test("server legacy links and family cases leave 280 authorization-server and 271 resource-server records as suite gaps", () => {
   // Before the bridge: 635 and 424. The bridge took them to 370 and 305; the family cases that
-  // decide records directly took them to 325 and 294.
+  // decide records directly took them to 325 and 294. Reporting a MAY record with no case as optional took them to 280
+  // and 271.
   const gaps = (role: "authorization-server" | "resource-server") =>
     buildAssessmentPlan({ roles: [role] }).entries.filter((entry) => entry.kind === "gap").length;
-  assert.equal(gaps("authorization-server"), 325);
-  assert.equal(gaps("resource-server"), 294);
+  assert.equal(gaps("authorization-server"), 280);
+  assert.equal(gaps("resource-server"), 271);
 });

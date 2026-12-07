@@ -151,6 +151,60 @@ const CLIENT_CASE_LIST: readonly ConformanceCase[] = [
     },
   },
 
+  {
+    caseId: "CL-3/continuation-keeps-the-context-of-its-cursor",
+    requirementId: "CL-3",
+    assertion: "The client follows a next_cursor with the same context that produced it.",
+    async run({ client }) {
+      if (!client) {
+        return unverified("Requires a ClientUnderTest adapter with a fixture request log.");
+      }
+      client.fixture.configure(SYNC_SESSION);
+      const before = client.fixture.requestLog().length;
+      await attempt(client.syncOnce(STREAM));
+      const [first, next] = recordReadsAfter(client, before);
+      if (!first || first.query.cursor || next?.query.cursor !== NEXT_CURSOR) {
+        return unverified("A first page without a cursor and a follow-up that carries the cursor the peer issued.");
+      }
+      const context = (request: typeof first) =>
+        [...new URLSearchParams(request.queryString ?? "")]
+          .filter(([name]) => name !== "cursor")
+          .map(([name, value]) => `${name}=${value}`)
+          .sort((a, b) => a.localeCompare(b))
+          .join("&");
+      if (!context(first)) {
+        return unverified("A first page request that states a context (a changes_since or other query member).");
+      }
+      return next.path === first.path && context(next) === context(first)
+        ? observedReadPass([first, next], "The follow-up request repeated the first request's path and query context.")
+        : fail("The follow-up request carrying the cursor did not repeat the context that produced it.");
+    },
+  },
+  {
+    caseId: "CL-3/new-context-restarts-without-a-cursor",
+    requirementId: "CL-3",
+    assertion: "A client that changes the context of its reads begins again without the cursor of the earlier context.",
+    async run({ client }) {
+      if (!client) {
+        return unverified("Requires a ClientUnderTest adapter with a fixture request log.");
+      }
+      client.fixture.configure(SYNC_SESSION);
+      const before = client.fixture.requestLog().length;
+      const first = await client.syncOnce(STREAM);
+      client.fixture.configure({ kind: "page", nextChangesSince: "resume-updated" });
+      await attempt(client.syncAgain(STREAM));
+      const [, page, resume] = recordReadsAfter(client, before);
+      if (!first.ok || page?.query.cursor !== NEXT_CURSOR || resume?.query.changes_since !== CHANGES_SINCE) {
+        return unverified(
+          "A first session that issued a cursor, then a read whose context is the stored changes_since."
+        );
+      }
+      return resume.query.cursor === undefined
+        ? observedReadPass([page, resume], "The read in the new context carried no cursor from the earlier one.")
+        : fail("The client carried a cursor from an earlier context into a read in a new context.");
+    },
+  },
+
   // ------------------------------------------------------------- CL-4 / 8.9-16
   {
     caseId: "CL-4/stores-terminal-next-changes-since",
@@ -480,6 +534,40 @@ const CLIENT_CASE_LIST: readonly ConformanceCase[] = [
             "The peer logged 0.1 on the first request and on the request with its continuation cursor."
           )
         : fail("Expected contract 0.1 on both the first and subsequent synchronization requests.");
+    },
+  },
+  {
+    caseId: "CL-32/sends-one-version-field-line-and-none-in-a-trailer",
+    requirementId: "CL-32",
+    assertion:
+      "Every request the client sends carries at most one PDPP-Version field line in its header section and none in a trailer.",
+    async run({ client }) {
+      if (!client) {
+        return unverified("Requires a ClientUnderTest adapter with a fixture request log.");
+      }
+      client.fixture.configure(SYNC_SESSION);
+      const before = client.fixture.requestLog().length;
+      await attempt(client.syncOnce(STREAM));
+      const sent = requestAfter(client, before);
+      const reads = recordReadsAfter(client, before);
+      if (reads.length === 0) {
+        return unverified(UNREACHED);
+      }
+      if (sent.some((request) => request.versionFieldLines === undefined || request.versionInTrailer === undefined)) {
+        return unverified("The peer's request capture counted no PDPP-Version field lines and trailers.");
+      }
+      const offence = sent.find((request) => (request.versionFieldLines ?? 0) > 1 || request.versionInTrailer);
+      if (offence) {
+        return fail(
+          offence.versionInTrailer
+            ? "The client sent PDPP-Version in a trailer."
+            : `The client sent ${offence.versionFieldLines} PDPP-Version field lines in one header section.`
+        );
+      }
+      return observedReadPass(
+        reads,
+        "Each captured request carried exactly one PDPP-Version field line and no trailer."
+      );
     },
   },
   {

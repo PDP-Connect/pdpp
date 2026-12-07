@@ -9,7 +9,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash, randomBytes } from "node:crypto";
 import type { IncomingMessage, Server, ServerResponse } from "node:http";
-import { createServer } from "node:http";
+import { createServer, request as httpRequest } from "node:http";
 import type { ClientFixtureRegistration } from "./client-authentication.ts";
 import type { ClientFixtureReport } from "./client-grants.ts";
 import type { OpenIssuerBoundClient } from "./client-issuer.ts";
@@ -79,6 +79,10 @@ export interface ClientRequest {
    * 0.1 identifier, absent, repeated, or some other single value.
    */
   readonly responseVersion?: "0.1" | "absent" | "other" | "repeated";
+  /** How many `PDPP-Version` field lines the request carried in its header section. */
+  readonly versionFieldLines?: number;
+  /** Whether the request carried a `PDPP-Version` field in its trailer section. */
+  readonly versionInTrailer?: boolean;
 }
 
 /** One peer session whose captured exchanges a running client case consumed. */
@@ -363,6 +367,9 @@ type ClientDefect =
   | "drop-null-fields"
   | "omit-beginning-on-recovery"
   | "omit-sync-context-on-continuation"
+  | "carry-cursor-into-new-context"
+  | "repeat-version-header"
+  | "version-in-trailer"
   | "omit-http-version"
   | "omit-version-on-continuation"
   | "retain-old-baseline"
@@ -402,6 +409,57 @@ function viewOnTheWire(view: string, defects: ReadonlySet<ClientDefect>): string
   return defects.has("normalize-view-uri") ? (URL.parse(view)?.href ?? view) : view;
 }
 
+/** Count the request's field lines of one name, from the raw header list Node keeps as received. */
+function fieldLines(raw: readonly string[], name: string): number {
+  return raw.filter((value, index) => index % 2 === 0 && value.toLowerCase() === name).length;
+}
+
+function responseOf(incoming: IncomingMessage, body: Buffer): Response {
+  const headers = new Headers();
+  for (const [name, value] of Object.entries(incoming.headers)) {
+    for (const line of Array.isArray(value) ? value : [value]) {
+      if (line !== undefined) {
+        headers.append(name, line);
+      }
+    }
+  }
+  return new Response(body, { status: incoming.statusCode ?? 0, headers });
+}
+
+/**
+ * A GET whose `PDPP-Version` field goes out as two field lines or, besides one header line, in a trailer.
+ * `fetch` cannot write either; a client that does is the departure these defects stand in for.
+ */
+function fetchWithVersionDeparture(
+  url: URL,
+  headers: Readonly<Record<string, string>>,
+  departure: "repeated-line" | "trailer"
+): Promise<Response> {
+  return new Promise((resolve, reject) => {
+    const outgoing = httpRequest(
+      url,
+      {
+        method: "GET",
+        headers: {
+          ...headers,
+          "PDPP-Version": departure === "repeated-line" ? ["0.1", "0.1"] : "0.1",
+          ...(departure === "trailer" && { "Transfer-Encoding": "chunked", Trailer: "PDPP-Version" }),
+        },
+      },
+      (incoming) => {
+        const chunks: Buffer[] = [];
+        incoming.on("data", (chunk: Buffer) => chunks.push(chunk));
+        incoming.on("end", () => resolve(responseOf(incoming, Buffer.concat(chunks))));
+      }
+    );
+    outgoing.on("error", reject);
+    if (departure === "trailer") {
+      outgoing.addTrailers({ "PDPP-Version": "0.1" });
+    }
+    outgoing.end();
+  });
+}
+
 /**
  * A synthetic client written for this suite. It mirrors the response-handling
  * shape of the `@pdpp/mcp-server` client but is NOT that client: a pass here is
@@ -420,6 +478,23 @@ class SyntheticRsClient {
     this.defects = defects;
   }
 
+  private send(url: URL, query: Readonly<Record<string, string>>): Promise<Response> {
+    const headers = {
+      Accept: "application/json",
+      Authorization: `Bearer ${this.accessToken}`,
+      "User-Agent": "@pdpp/mcp-server",
+    };
+    if (this.defects.has("repeat-version-header")) {
+      return fetchWithVersionDeparture(url, headers, "repeated-line");
+    }
+    if (this.defects.has("version-in-trailer")) {
+      return fetchWithVersionDeparture(url, headers, "trailer");
+    }
+    const unversioned =
+      this.defects.has("omit-http-version") || (query.cursor && this.defects.has("omit-version-on-continuation"));
+    return fetch(url, { method: "GET", headers: { ...headers, ...(unversioned ? {} : { "PDPP-Version": "0.1" }) } });
+  }
+
   async getJson<Body = unknown>(path: string, query: Readonly<Record<string, string>> = {}): Promise<RsResponse<Body>> {
     if (!this.accessToken) {
       return { error: { code: "no_authorized_grant" }, ok: false, status: 0 };
@@ -428,17 +503,7 @@ class SyntheticRsClient {
     for (const [key, value] of Object.entries(query)) {
       url.searchParams.set(key, value);
     }
-    const response = await fetch(url, {
-      method: "GET",
-      headers: {
-        Accept: "application/json",
-        Authorization: `Bearer ${this.accessToken}`,
-        "User-Agent": "@pdpp/mcp-server",
-        ...(this.defects.has("omit-http-version") || (query.cursor && this.defects.has("omit-version-on-continuation"))
-          ? {}
-          : { "PDPP-Version": "0.1" }),
-      },
-    });
+    const response = await this.send(url, query);
     const confirmed = response.headers.get("pdpp-version");
     const exact =
       confirmed === "0.1" ||
@@ -675,6 +740,8 @@ async function startFixture(
       query: queryValues(url),
       queryString: url.search,
       ...(exchange.rawBody === undefined ? {} : { rawBody: exchange.rawBody }),
+      versionFieldLines: fieldLines(request.rawHeaders, "pdpp-version"),
+      versionInTrailer: fieldLines(request.rawTrailers, "pdpp-version") > 0,
     };
     const captureIndex = requests.push(captured) - 1;
     response.once("finish", () => {
@@ -1075,6 +1142,12 @@ export async function createPdppClientUnderTest(
     return actionResult(response);
   }
 
+  /** A new context begins without a cursor; the defect carries the previous session's last cursor into it. */
+  function firstQuery(baseline: SyncState | undefined, query: Readonly<Record<string, string>>) {
+    const carried = defectSet.has("carry-cursor-into-new-context") ? baseline?.nextCursor : undefined;
+    return carried === undefined ? query : { ...query, cursor: carried };
+  }
+
   async function sync(
     stream: string,
     baseline: SyncState | undefined,
@@ -1082,7 +1155,7 @@ export async function createPdppClientUnderTest(
   ): Promise<ClientActionResult> {
     const records = recordsAtStart(baseline, changesSince);
     const query = changesSince === undefined ? {} : { changes_since: changesSince };
-    let response = await getPage(stream, query);
+    let response = await getPage(stream, firstQuery(baseline, query));
     let nextCursor: string | undefined;
     const pageCursors = new Set<string>();
     let pages = 0;

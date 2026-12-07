@@ -20,7 +20,7 @@ import { withClientRecords } from "./held-data-client-records.ts";
 import type { HeldDataAlternative } from "./held-data-deployment.ts";
 import { createHeldDataDeployment } from "./held-data-deployment.ts";
 
-/** States, with a source, the capabilities this client declares it does not have. */
+/** States, with a source, the capabilities this client declares it does not have; they replace the deployment's own claim of each. */
 function withDeclaredAbsences(deployment: HeldDataDeployment, absent: readonly string[] = []): HeldDataDeployment {
   if (!absent.length) {
     return deployment;
@@ -94,7 +94,7 @@ export function createHeldDataStandIn(forced: readonly string[] = []): HeldDataS
         });
       return {
         ...base,
-        ...(options.requirementId === "7.16-1" || options.requirementId === "7.16-2" ? { captureDisconnectFlow } : {}),
+        ...(["7.16-1", "7.16-2", "CL-25a"].includes(options.requirementId ?? "") ? { captureDisconnectFlow } : {}),
         heldDataDeployment: withClientRecords(
           withDeclaredAbsences(
             createHeldDataDeployment(

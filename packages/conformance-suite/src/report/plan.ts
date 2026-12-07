@@ -8,7 +8,7 @@ import type { ClauseRole, ExternalClauseActor, RequirementRecord } from "../requ
 import { CORE_ROLES } from "../requirements/catalog.ts";
 import { clauseById } from "../requirements/matrix.ts";
 import type { NotTestedRecord } from "../requirements/not-tested.ts";
-import { NOT_TESTED_DIRECTLY, REQUIREMENT_WORD } from "../requirements/not-tested.ts";
+import { NOT_TESTED_DIRECTLY, statesRequirement } from "../requirements/not-tested.ts";
 import { CORE_RECORDS } from "../requirements/records/index.ts";
 import { registeredFamilyCases } from "../tests/family-registry.ts";
 import { caseRole } from "./requirements.ts";
@@ -32,6 +32,11 @@ export type PlannedRecord =
   | { readonly kind: "statement-slot"; readonly record: RequirementRecord }
   /** A Core record that states no duty of its own. Reported with its reason; never Pass or Fail, never a suite gap. */
   | { readonly kind: "not-tested"; readonly record: RequirementRecord; readonly reason: string }
+  /**
+   * A MAY record with no case: a permission, so no target can fail it. Reported as optional, never Pass and never a
+   * suite gap. V1 asks for no case here, and a case a maintainer adds later replaces this entry.
+   */
+  | { readonly kind: "optional"; readonly record: RequirementRecord }
   /** Not verified before anything runs. `suite` means this suite has no case; `target` means an input is missing. */
   | {
       readonly kind: "gap";
@@ -88,7 +93,7 @@ function legacyPlanItems(record: RequirementRecord): readonly AssertionPlanItem[
 
 /**
  * A record no family case asserts: the reason its duty is not tested directly, else the legacy cases its clause-matrix
- * row links, else a suite gap.
+ * row links, else optional for a MAY record, else a suite gap.
  */
 function uncoveredEntry(record: RequirementRecord, reasons: ReadonlyMap<string, string>): PlannedRecord {
   const reason = reasons.get(record.id);
@@ -98,6 +103,9 @@ function uncoveredEntry(record: RequirementRecord, reasons: ReadonlyMap<string, 
   const legacy = legacyPlanItems(record);
   if (legacy.length > 0) {
     return { kind: "cases", record, cases: legacy };
+  }
+  if (record.level === "may") {
+    return { kind: "optional", record };
   }
   return {
     kind: "gap",
@@ -112,8 +120,8 @@ function uncoveredEntry(record: RequirementRecord, reasons: ReadonlyMap<string, 
  *
  * A signed-statement record always gets a statement slot. Other records get each case that asserts the id. A record in
  * `notTested` with no case gets its reason. A client, authorization-server or resource-server record no family case
- * asserts gets the legacy cases its clause-matrix row links, partial rows included. Any other record without a case is
- * Not verified for a suite gap. An external actor's records are assessed only when that actor's artifact is supplied.
+ * asserts gets the legacy cases its clause-matrix row links, partial rows included. A MAY record with no case is
+ * optional. Any other record without a case is Not verified for a suite gap. An external actor's records are assessed only when that actor's artifact is supplied.
  */
 export function buildAssessmentPlan({
   roles,
@@ -347,7 +355,7 @@ function notTestedReasons(
 ): ReadonlyMap<string, string> {
   const byId = new Map(records.map((record) => [record.id, record]));
   const reasons = new Map<string, string>();
-  for (const { id, reason } of notTested) {
+  for (const { id, reason, negated } of notTested) {
     const record = byId.get(id);
     if (!record) {
       // A caller may plan over a subset of the Core records; an entry outside that subset is unchecked here.
@@ -356,7 +364,7 @@ function notTestedReasons(
       }
       throw new Error(`Not-tested entry ${id} names no Core record.`);
     }
-    if (record.level !== "normative-statement" || REQUIREMENT_WORD.test(record.text)) {
+    if (record.level !== "normative-statement" || statesRequirement(record.text, negated === true)) {
       throw new Error(`Not-tested record ${id} states a requirement; it must have a test or stay a suite gap.`);
     }
     if (byRecord.has(id)) {

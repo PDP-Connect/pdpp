@@ -161,6 +161,36 @@ export const LIFECYCLE_WIRE_OBSERVATION_CASES = [
     "client-recovery-request"
   ),
   clientWireCase(
+    "observed-client-assertion-audience",
+    "A client that authenticates with a JWT assertion sets its aud to the AS issuer identifier.",
+    "client-assertion-audience"
+  ),
+  clientWireCase(
+    "observed-client-assertion-jti",
+    "A client that authenticates with a JWT assertion includes a non-empty jti that no other assertion of the client repeats.",
+    "client-assertion-jti"
+  ),
+  clientWireCase(
+    "observed-client-revocation-conveys-the-owner-choice",
+    "A client the owner directs to revoke a grant carries the owner's choice as pdpp_disposition on its revocation request.",
+    "client-revocation-disposition"
+  ),
+  clientWireCase(
+    "observed-client-revocation-reports-the-time-of-the-choice",
+    "A client the owner directs to revoke a grant with delete carries the time of the choice as reported_at on its revocation request.",
+    "client-revocation-time"
+  ),
+  clientWireCase(
+    "observed-client-resends-report-refused-for-expired-credential",
+    "A client sends again a report the AS refused because its credential had expired, once it holds a credential that authenticates the write.",
+    "client-report-resend"
+  ),
+  clientWireCase(
+    "observed-client-recovery-request-asks-no-read-or-processing",
+    "A client's recovery authorization request asks for no read or processing authority.",
+    "client-recovery-read"
+  ),
+  clientWireCase(
     "observed-client-recovers-lifecycle-access",
     "A client whose token was disabled and refused later recovers lifecycle access with no data grant or read authority.",
     "client-recovery"

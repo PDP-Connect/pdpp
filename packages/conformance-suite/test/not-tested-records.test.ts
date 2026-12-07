@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { renderAssessmentText } from "../src/report/assessment-text.ts";
 import { assessPlan, buildAssessmentPlan } from "../src/report/plan.ts";
-import { NOT_TESTED_DIRECTLY, REQUIREMENT_WORD } from "../src/requirements/not-tested.ts";
+import { NOT_TESTED_DIRECTLY, REQUIREMENT_WORD, statesRequirement } from "../src/requirements/not-tested.ts";
 import { CORE_RECORDS } from "../src/requirements/records/index.ts";
 
 const subject = { id: "fake adapter", version: "0", limits: [] };
@@ -25,10 +25,16 @@ const recordById = (id: string) => {
 
 test("every listed record is a Core statement with no requirement word", () => {
   assert.ok(NOT_TESTED_DIRECTLY.length > 0);
-  for (const { id, reason } of NOT_TESTED_DIRECTLY) {
+  for (const { id, reason, negated } of NOT_TESTED_DIRECTLY) {
     const record = recordById(id);
     assert.equal(record.level, "normative-statement", `${id} carries a requirement level`);
-    assert.doesNotMatch(record.text, REQUIREMENT_WORD, `${id} states a requirement: ${record.text}`);
+    assert.equal(statesRequirement(record.text, negated === true), false, `${id} states a requirement: ${record.text}`);
+    // The allowance is for a stated absence of a duty only: without it the record's word still trips the guard.
+    assert.equal(
+      negated === true,
+      REQUIREMENT_WORD.test(record.text),
+      `${id} sets negated only for a required-word text`
+    );
     assert.ok(reason.trim().length > 0, `${id} has no reason`);
   }
 });
@@ -78,4 +84,11 @@ test("the report text shows the reason for a not-tested record", () => {
   assert.match(text, CORE_LINE_1382);
   assert.ok(text.includes(`  Reason: ${reason}`));
   assert.match(text, SINGLE_NOT_TESTED);
+});
+
+test("a negated requirement word passes only for a stated absence, and any other word still states a duty", () => {
+  assert.equal(statesRequirement("While no held data remains, no attempt is required.", true), false);
+  assert.equal(statesRequirement("While no held data remains, no attempt is required.", false), true);
+  assert.equal(statesRequirement("No attempt is required, but the client MUST report.", true), true);
+  assert.equal(statesRequirement("An attempt is required.", true), true);
 });
