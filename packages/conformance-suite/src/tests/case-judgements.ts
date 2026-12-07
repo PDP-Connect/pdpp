@@ -51,6 +51,10 @@ export const CASE_JUDGEMENTS: Readonly<Record<string, Readonly<Record<string, st
       "needs a rendered relative label (such as 'last month') with a frozen clock and time zone to compare against the exact bounds shown, and an owner artifact or adapter record that the AS verified the label for those bounds; no review the family reads shows a label, and without one there is no positive evidence either way",
   },
   "AS-29a/authorization-family-pairwise-identifiers": {
+    "AS-29a":
+      "the exchange observes subject.id and instance handles differ between clients, but AS-29a also states that grantors[].id and the ID Token sub differ; the exchange has no representative grant and returns no ID Token, so a Pass would claim what was not observed. A shared identifier still fails this record",
+    "AS-29b":
+      "the exchange sees two grants of one client keep the same subject.id and instance handles, but not whether a client can reverse the identifier; no probe derives the internal identifier from the client's value. A shared or changed identifier still fails this record",
     "AS-29c":
       "needs a controlled representative login and the signed ID Token issued to it, to compare its sub with the authenticated grantor and not the represented subject; the family returns no ID Token and its representative sessions only approve a review",
     "AS-29d":
@@ -76,7 +80,6 @@ export const CASE_JUDGEMENTS: Readonly<Record<string, Readonly<Record<string, st
     "AS-22c":
       "a MAY: rejecting a declaration whose language versions differ in meaning is permitted, so neither accepting nor rejecting one is a violation, and no input turns either into one",
   },
-  "AS-23a/authorization-family-same-revision-representative-approval": ALL,
   "AS-48a/authorization-family-retrieval-policy-audit": {
     "AS-48b":
       "needs the operator's per-hop policy decision for each redirect and the final URL (URL, decision, time), correlated to the fixture's redirect events; the client wire shows only the outcome",

@@ -31,7 +31,8 @@ const EXPECTED_UNJUDGED: Readonly<Record<string, readonly string[]>> = {
   // Core 2543: acceptance/rejection alone does not compare issued bounds for value and type.
   "AS-27b/authorization-family-typed-time-bounds": ["AS-27e"],
   "AS-28a/authorization-family-reviewed-time-meaning-and-bounds": ["AS-28b"],
-  "AS-29a/authorization-family-pairwise-identifiers": ["AS-29c", "AS-29d"],
+  // Core 2545: grantors[].id and the ID Token sub are not observed by this exchange (AS-29a); AS-29b's reversal clause is not probed.
+  "AS-29a/authorization-family-pairwise-identifiers": ["AS-29a", "AS-29b", "AS-29c", "AS-29d"],
   "AS-34a/authorization-family-localized-display-binding": ["AS-34d"],
   "AS-46a/authorization-family-narrowing-by-revoke-and-reissue": ["AS-46a", "AS-46b", "AS-46d"],
   "AS-48a/authorization-family-retrieval-policy-audit": ["AS-48b", "AS-48c"],
@@ -150,6 +151,8 @@ const ALSO_OBSERVED_BY: Readonly<Record<string, readonly string[]>> = {
   "AS-14a": ["AS-33/authorization-family-detail-metadata"],
   // The 6.9-7 fault advertises and accepts the reserved identifier, which the AS-14a processing case also observes.
   "6.9-7": ["AS-14a/authorization-family-closed-processing-permissions"],
+  // The AS-29a record is unjudged for its pass, but a shared identifier between clients still fails it (fail wins).
+  "AS-29a": ["AS-29a/authorization-family-pairwise-identifiers"],
 };
 
 for (const pushedRequests of [true, false]) {
