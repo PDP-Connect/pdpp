@@ -8,7 +8,7 @@
 import { randomUUID } from "node:crypto";
 import { createServer } from "node:http";
 import type { ClientActionResult, ClientRequest } from "./client-adapter.ts";
-import { requestHeaders } from "./client-adapter.ts";
+import { registerCapturedClientSession, requestHeaders, responseVersionShape } from "./client-adapter.ts";
 import { oauthJson } from "./client-grants.ts";
 import { createFixtureAuthorization, FIXTURE_AS_PATHS } from "./client-oauth.ts";
 import type { FixtureGrant } from "./client-selection.ts";
@@ -53,6 +53,7 @@ export async function startIssuerFixture(
   const refreshToken = `refresh-${label}-${randomUUID()}`;
   const lifecyclePath = `/lifecycle/${randomUUID()}`;
   const requests: ClientRequest[] = [];
+  registerCapturedClientSession(() => requests.slice());
   let bootstrap = true;
   let mintSeedRefresh = false;
   const authorization = createFixtureAuthorization(
@@ -127,6 +128,16 @@ export async function startIssuerFixture(
       queryString: url.search,
     };
     const index = requests.push(captured) - 1;
+    response.once("finish", () => {
+      const prior = requests[index];
+      if (prior) {
+        requests[index] = {
+          ...prior,
+          responseStatus: response.statusCode,
+          responseVersion: responseVersionShape(response.getHeader("pdpp-version")),
+        };
+      }
+    });
     if (method === "POST" && url.pathname === FIXTURE_AS_PATHS.token && !body && bootstrap) {
       oauthJson(response, 200, seedGrant());
       return;
