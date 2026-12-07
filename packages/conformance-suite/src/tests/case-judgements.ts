@@ -39,12 +39,12 @@ export const CASE_JUDGEMENTS: Readonly<Record<string, Readonly<Record<string, st
     "AS-56d":
       "needs a requested processing permission the target supports as a known control, and an unsupported or unknown permission, to show neither yields an ordinary grant or a silent substitution; the stand-in advertises an empty permission set (AS-14a refuses every permission) and the case reads review rows only",
   },
+  // AS-3a, AS-16a and AS-31a state each cited record's own outcome in their case (verdict "per-record"),
+  // so the grant-shape records they decide need no entry here.
   "AS-57a/authorization-family-matched-private-selection-variants": ALL,
-  "AS-3a/authorization-family-complete-grant-and-protected-delivery": ALL,
   "AS-11a/authorization-family-canonical-resource-keys": ALL,
   "AS-13a/authorization-family-resolved-views-and-frozen-sort": ALL,
   "AS-15a/authorization-family-exact-review-and-stale-approval": ALL,
-  "AS-16a/authorization-family-retained-declaration-through-issuance": ALL,
   "AS-24a/authorization-family-independent-grant-identities": ALL,
   "AS-28a/authorization-family-reviewed-time-meaning-and-bounds": {
     "AS-28b":
@@ -56,10 +56,10 @@ export const CASE_JUDGEMENTS: Readonly<Record<string, Readonly<Record<string, st
     "AS-29d":
       "needs an owner choice to disclose a global subject identifier to one client, compared with the default pairwise identifier, and the retained consent evidence for that choice; the grant alone cannot show that the owner chose it or what was retained (setIdentifierElection covers the 7.4 identifier records, not this binding evidence)",
   },
-  // AS-30a/authorization-family-field-and-time-minima declares its verdict per record on the case itself
-  // (verdict: "per-record"), as AS-6a does; an entry here would force every-record and erase that split.
+  // AS-30a/authorization-family-field-and-time-minima and AS-31a/authorization-family-request-commitments-and-retention-shape
+  // declare their verdict per record on the case itself (verdict: "per-record"); an entry here would force every-record
+  // and erase that split.
   "AS-30d/authorization-family-unmet-minimum-is-access-denied": ALL,
-  "AS-31a/authorization-family-request-commitments-and-retention-shape": ALL,
   "7.24-3/authorization-family-retention-duration-is-whole-days": ALL,
   "AS-46a/authorization-family-narrowing-by-revoke-and-reissue": {
     "AS-46a":
