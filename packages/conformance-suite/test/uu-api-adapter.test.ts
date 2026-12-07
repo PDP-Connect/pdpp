@@ -406,7 +406,7 @@ test("a 2xx answer counts as a read only when its body decodes to a record list"
   });
   const client = await adapter.families?.heldData?.openClient();
   try {
-    assert.equal((await client.readPage("fixture_stream")).ok, false);
+    assert.equal((await client?.readPage("fixture_stream"))?.ok, false);
   } finally {
     await client?.fixture.close();
     await new Promise<void>((resolve) => plain.close(() => resolve()));
