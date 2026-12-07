@@ -57,7 +57,12 @@ test("a plan gives every in-scope record exactly one outcome and the counts add 
   assert.equal(counts.inScope, inScope.length);
   assert.equal(counts.outOfScope, CORE_RECORDS.length - inScope.length);
   assert.equal(
-    counts.pass + counts.fail + counts.notApplicable + counts.notVerified.suite + counts.notVerified.target,
+    counts.pass +
+      counts.fail +
+      counts.notApplicable +
+      counts.notTested +
+      counts.notVerified.suite +
+      counts.notVerified.target,
     counts.inScope
   );
   assert.equal(report.exitCode, 2);

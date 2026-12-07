@@ -137,12 +137,16 @@ export interface AssessmentSubject {
   readonly version: string;
 }
 
-export type RecordOutcome = "pass" | "fail" | "not-applicable" | "not-verified";
+/**
+ * `not-tested` is a Core record that states no duty of its own. It is never Pass or Fail, and it is not a
+ * suite gap. It still blocks a complete verdict, as Not verified does.
+ */
+export type RecordOutcome = "pass" | "fail" | "not-applicable" | "not-verified" | "not-tested";
 
 /** The one honest outcome of one in-scope Core record. */
 export interface RecordAssessment {
   /** How the outcome arose. `no-case` and `external-artifact` are Not verified before any case ran. */
-  readonly basis: "cases" | "no-case" | "signed-statement" | "external-artifact";
+  readonly basis: "cases" | "no-case" | "signed-statement" | "external-artifact" | "not-tested";
   /** For Not verified: assertions that block the judgment, such as a failed version assertion. */
   readonly blockedBy?: readonly string[];
   readonly caseIds: readonly string[];
@@ -151,6 +155,8 @@ export interface RecordAssessment {
   /** For Not verified: the inputs that are missing. */
   readonly missingInputs: readonly string[];
   readonly outcome: RecordOutcome;
+  /** For Not tested: why the record has no test of its own. */
+  readonly reason?: string;
   readonly record: RequirementRecord;
 }
 
@@ -160,6 +166,8 @@ export interface AssessmentCounts {
   readonly fail: number;
   readonly inScope: number;
   readonly notApplicable: number;
+  /** In-scope records that state no duty and have a stated reason. Never a suite gap. */
+  readonly notTested: number;
   readonly notVerified: { readonly suite: number; readonly target: number };
   readonly outOfScope: number;
   readonly pass: number;
@@ -235,6 +243,10 @@ function unverifiedRecord(
   return { record, basis, caseIds: [], outcome: "not-verified", cause, missingInputs: [missingInput] };
 }
 
+function notTestedRecord(record: RequirementRecord, reason: string): RecordAssessment {
+  return { record, basis: "not-tested", caseIds: [], outcome: "not-tested", missingInputs: [], reason };
+}
+
 function statementSlot(record: RequirementRecord, signedStatements: readonly SignedStatement[]): RecordAssessment {
   const covering = signedStatements.filter(({ requirementIds }) => requirementIds.includes(record.id));
   if (covering.some(({ kind }) => kind === "reviewed")) {
@@ -299,6 +311,8 @@ export function assessRecords(
         );
       case "statement-slot":
         return statementSlot(entry.record, signedStatements);
+      case "not-tested":
+        return notTestedRecord(entry.record, entry.reason);
       case "cases":
         return caseRecord(entry.record, entry.cases, assessed, omitted);
       default:
@@ -320,6 +334,7 @@ export function countRecords(
     pass: count("pass"),
     fail: count("fail"),
     notApplicable: count("not-applicable"),
+    notTested: count("not-tested"),
     notVerified: {
       suite: unverified.filter((r) => r.cause === "suite").length,
       target: unverified.filter((r) => r.cause !== "suite").length,
