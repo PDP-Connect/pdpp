@@ -121,7 +121,6 @@ function assertionView(assertion: AssessedAssertion) {
 
 const isRequiredLevel = (level: string) => !(level === "should" || level === "should-not" || level === "may");
 
-/** A planned duty no case judged: it has no assertion to list, so the record names what is missing. */
 /** A Core record that states no duty: its reason stands in for a verdict. */
 function notTestedView({ record, reason }: RecordAssessment) {
   return {
@@ -132,6 +131,7 @@ function notTestedView({ record, reason }: RecordAssessment) {
   };
 }
 
+/** A planned duty no case judged: it has no assertion to list, so the record names what is missing. */
 function gapView({ record, basis, cause, missingInputs, blockedBy }: RecordAssessment) {
   return {
     requirementId: assessmentText(record.id),
