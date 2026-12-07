@@ -148,7 +148,11 @@ const signerKeys = keys();
 const reviewerKeys = keys();
 const pem = (key: ReturnType<typeof keys>["publicKey"]) => key.export({ type: "spki", format: "pem" }).toString();
 const NOW = new Date("2026-12-01T00:00:00Z");
-const verifier = ed25519Verifier({ "Operator Inc": pem(signerKeys.publicKey), Committee: pem(reviewerKeys.publicKey) });
+const verifier = ed25519Verifier(
+  { "Operator Inc": pem(signerKeys.publicKey), Committee: pem(reviewerKeys.publicKey) },
+  undefined,
+  { "Operator Inc": SUBJECT.party.id }
+);
 
 function statement(requirementIds: readonly string[], overrides: Partial<AttestedStatement> = {}): AttestedStatement {
   const body = {
@@ -485,8 +489,8 @@ describe("the AS and RS baseline migrates the same way", () => {
   );
   const migrated = importLegacyAssessment(baseline, { id: "reference", version: "baseline", limits: [] });
 
-  it("keeps all 420 cases with their tallies and an incomplete verdict", () => {
-    assert.equal(migrated.rows.length, 420);
+  it("keeps all 421 cases with their tallies and an incomplete verdict", () => {
+    assert.equal(migrated.rows.length, 421);
     assert.deepEqual(
       migrated.rows.map(({ caseId }) => caseId).sort(byCodeUnit),
       Object.keys(baseline.cases).sort(byCodeUnit)
@@ -500,7 +504,7 @@ describe("the AS and RS baseline migrates the same way", () => {
       skip: 0,
       unsupported: 0,
       "not-tested": 0,
-      "not-verified": 394,
+      "not-verified": 395,
     });
     assert.equal(migrated.exitCode, 1);
     assert.equal(migrated.counts.notApplicable, 0);
