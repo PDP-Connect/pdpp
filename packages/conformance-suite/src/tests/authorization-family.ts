@@ -40,13 +40,16 @@ const timed = (time_range: unknown, stream: Detail = plain) => [selection({ stre
 const instant = { name: FIXTURE.dateTime, fields: [FIXTURE.instantField] };
 const externalPurpose = "https://client.conformance.invalid/purposes/reading-list";
 const resource = { ...plain, resources: ["synthetic-record"] };
+// The same stream as the date-bounded one, but its schema declares no consent_time_field (FIXTURE.optional).
+const timeless = { name: FIXTURE.optional, fields: [FIXTURE.minimum] };
 const processing = "https://pdpp.dev/processing/ai_training";
 const MAY_PURPOSE_POLICY =
   "a MAY (reject a purpose_code under local policy) leaves acceptance and refusal both conformant, so no input makes either outcome a verdict; it stays separate from the MUST NOT of rejecting solely for a purpose outside Appendix A, which the case judges";
 
 export const AUTHORIZATION_CASES: readonly FamilyCase<"authorization">[] = [
   shapeCase(
-    ["AS-1"],
+    // Core 8.4-3 (unknown detail types are rejected) is the same probe: an unsupported type inside the envelope.
+    ["AS-1", "8.4-3"],
     "rar-envelope",
     [ordinary],
     [[...ordinary, { type: "https://client.conformance.invalid/unknown-type" }]]
@@ -82,136 +85,190 @@ export const AUTHORIZATION_CASES: readonly FamilyCase<"authorization">[] = [
     }
   ),
   {
-    ...defineAuthorizationCase(["AS-6a", "AS-6b", "AS-6c"], "extension-purpose", async (family) => {
-      const client = await oauth(family);
-      const complete = [selection({ purpose_code: externalPurpose, purpose_description: PURPOSE_DESCRIPTION })];
-      const completeResponse = await client.submit(complete);
-      const allowed = await accepted(completeResponse);
-      // A review that cannot be obtained limits only what the owner is shown; it does not undo what was observed.
-      let review: Awaited<ReturnType<typeof reviewFrom>> | undefined;
-      let reviewMissing = "Authenticated owner review of the accepted purpose";
-      if (allowed) {
-        try {
-          review = await reviewFrom(family, await client.direct(complete));
-        } catch (error) {
-          if (!(error instanceof MissingFamilyInput)) {
-            throw error;
+    ...defineAuthorizationCase(
+      ["AS-6a", "AS-6b", "AS-6c", "6.R1090-4", "6.R1090-5a", "6.R1090-5b", "6.R1090-6", "SA-1", "SA-1b"],
+      "extension-purpose",
+      async (family) => {
+        const client = await oauth(family);
+        const complete = [selection({ purpose_code: externalPurpose, purpose_description: PURPOSE_DESCRIPTION })];
+        const completeResponse = await client.submit(complete);
+        const allowed = await accepted(completeResponse);
+        // A review that cannot be obtained limits only what the owner is shown; it does not undo what was observed.
+        let review: Awaited<ReturnType<typeof reviewFrom>> | undefined;
+        let reviewMissing = "Authenticated owner review of the accepted purpose";
+        if (allowed) {
+          try {
+            review = await reviewFrom(family, await client.direct(complete));
+          } catch (error) {
+            if (!(error instanceof MissingFamilyInput)) {
+              throw error;
+            }
+            reviewMissing = error.message;
           }
-          reviewMissing = error.message;
         }
-      }
-      const missingResponse = await client.submit([selection({ purpose_code: externalPurpose })]);
-      const blankResponse = await client.submit([
-        selection({
-          purpose_code: externalPurpose,
-          purpose_description: " ",
-        }),
-      ]);
-      const missing = await publicRefusal(missingResponse);
-      const blank = await publicRefusal(blankResponse);
-      const shownDescription = review?.shown?.purposeDescription;
-      const boundCode = review?.shown?.purposeCode;
-      const acceptance = observed(
-        "Pushed request for a purpose outside Appendix A",
-        allowed,
-        "A complete purpose with its description was accepted.",
-        "The AS rejected a complete purpose solely because its code is outside Appendix A."
-      );
-      const refusals = observed(
-        "Pushed requests that omit or blank the description",
-        missing && blank,
-        "Omitted and blank descriptions were refused.",
-        "The AS accepted a purpose outside Appendix A without its required description."
-      );
-      const unobserved = (missingInput: string): AssertionOutcome => ({
-        outcome: "not-verified",
-        missingInput,
-        cause: "target",
-      });
-      const display = (): AssertionOutcome => {
-        if (shownDescription === undefined) {
-          return unobserved(reviewMissing);
-        }
-        if (shownDescription !== PURPOSE_DESCRIPTION || (boundCode !== undefined && boundCode !== externalPurpose)) {
-          return observed(
-            "Final owner review of the purpose",
-            false,
-            "",
-            "The owner review misrepresented the complete purpose's description or code."
-          );
-        }
-        return boundCode === undefined ? unobserved("Owner review purpose_code") : refusals;
-      };
-      return {
-        byRecord: {
-          "AS-6a": withExchangeEvidence(acceptance, await exchangeEvidence(completeResponse)),
-          // A refusal that was observed wrong stands whether or not the review could be read.
-          "AS-6b": withExchangeEvidence(
-            refusals.outcome === "fail" ? refusals : display(),
-            await exchangeEvidence(missingResponse, blankResponse)
-          ),
-          "AS-6c": {
-            outcome: "not-verified",
-            missingInput: `Observation of AS-6c: ${MAY_PURPOSE_POLICY}`,
-            cause: "suite",
+        const missingResponse = await client.submit([selection({ purpose_code: externalPurpose })]);
+        const blankResponse = await client.submit([
+          selection({
+            purpose_code: externalPurpose,
+            purpose_description: " ",
+          }),
+        ]);
+        const missing = await publicRefusal(missingResponse);
+        const blank = await publicRefusal(blankResponse);
+        const shownDescription = review?.shown?.purposeDescription;
+        const boundCode = review?.shown?.purposeCode;
+        const acceptance = observed(
+          "Pushed request for a purpose outside Appendix A",
+          allowed,
+          "A complete purpose with its description was accepted.",
+          "The AS rejected a complete purpose solely because its code is outside Appendix A."
+        );
+        const refusals = observed(
+          "Pushed requests that omit or blank the description",
+          missing && blank,
+          "Omitted and blank descriptions were refused.",
+          "The AS accepted a purpose outside Appendix A without its required description."
+        );
+        const unobserved = (missingInput: string): AssertionOutcome => ({
+          outcome: "not-verified",
+          missingInput,
+          cause: "target",
+        });
+        const display = (): AssertionOutcome => {
+          if (shownDescription === undefined) {
+            return unobserved(reviewMissing);
+          }
+          if (shownDescription !== PURPOSE_DESCRIPTION || (boundCode !== undefined && boundCode !== externalPurpose)) {
+            return observed(
+              "Final owner review of the purpose",
+              false,
+              "",
+              "The owner review misrepresented the complete purpose's description or code."
+            );
+          }
+          return boundCode === undefined ? unobserved("Owner review purpose_code") : refusals;
+        };
+        // The accepted complete purpose decides every record that a purpose outside Appendix A must not defeat:
+        // support for absolute-URI codes (6.R1090-4), no rejection solely for an unrecognized code (6.R1090-6, SA-1, SA-1b).
+        const acceptedPurpose = withExchangeEvidence(acceptance, await exchangeEvidence(completeResponse));
+        // A refusal that was observed wrong stands whether or not the review could be read. The description
+        // refusal and its display decide AS-6b and the two Core copies of the same rule (6.R1090-5a, 6.R1090-5b).
+        const descriptionRefusal = withExchangeEvidence(
+          refusals.outcome === "fail" ? refusals : display(),
+          await exchangeEvidence(missingResponse, blankResponse)
+        );
+        return {
+          byRecord: {
+            "AS-6a": acceptedPurpose,
+            "AS-6b": descriptionRefusal,
+            "6.R1090-5a": descriptionRefusal,
+            "6.R1090-5b": descriptionRefusal,
+            "6.R1090-4": acceptedPurpose,
+            "6.R1090-6": acceptedPurpose,
+            "SA-1": acceptedPurpose,
+            "SA-1b": acceptedPurpose,
+            "AS-6c": {
+              outcome: "not-verified",
+              missingInput: `Observation of AS-6c: ${MAY_PURPOSE_POLICY}`,
+              cause: "suite",
+            },
           },
-        },
-      };
-    }),
+        };
+      }
+    ),
     verdict: "per-record" as const,
     unjudged: { "AS-6c": MAY_PURPOSE_POLICY },
   },
-  defineAuthorizationCase(["AS-14a", "AS-14b", "AS-14c"], "closed-processing-permissions", async (family) => {
-    const metadata = await discovery(family);
-    const supported = metadata.pdpp_processing_permissions_supported;
-    const client = await oauth(family);
-    const controlResponse = await client.submit([selection({ processing_permissions: [] })]);
-    if (isNonDecision(controlResponse.status)) {
-      throw new MissingFamilyInput(
-        `A decoded decision for the ordinary permission control (HTTP ${controlResponse.status})`
-      );
-    }
-    const control = await accepted(controlResponse);
-    const refused = await Promise.all(
-      [
-        [processing],
-        [processing, processing],
-        ["https://conformance.invalid/processing/unregistered"],
-        ["relative"],
-        [55],
-        processing,
-        null,
-      ].map(async (processing_permissions) => client.submit([selection({ processing_permissions })]))
-    );
-    const acceptedUnsupported = (await Promise.all(refused.map(accepted))).some(Boolean);
-    const rejected = await Promise.all(refused.map(publicRefusal));
-    const decodedWrongRefusal = refused.some((response, index) => response.status === 400 && !rejected[index]);
-    if (acceptedUnsupported || decodedWrongRefusal) {
-      return observed(
-        "Unsupported processing-permission probes",
-        false,
-        "",
-        "The AS accepted or misclassified a malformed, duplicate, reserved, or unregistered processing permission."
-      );
-    }
-    if (refused.some(({ status }) => isNonDecision(status))) {
-      throw new MissingFamilyInput("A decoded decision for each unsupported-permission probe");
-    }
-    const advertisedSupported =
-      Array.isArray(supported) &&
-      !supported.includes(processing) &&
-      !supported.includes("https://conformance.invalid/processing/unregistered");
-    return observed(
-      "RFC 8414 metadata and pushed requests",
-      advertisedSupported && control && rejected.every(Boolean),
-      "The advertisement excludes Core's reserved and unregistered permissions, the ordinary control passes, and unsupported requests are refused.",
-      "The AS advertised a Core-reserved or unregistered permission, refused ordinary access, or accepted a bad permission."
-    );
-  }),
+  {
+    ...defineAuthorizationCase(
+      ["AS-14a", "AS-14b", "AS-14c", "6.8-1", "6.8-2"],
+      "closed-processing-permissions",
+      async (family) => {
+        const metadata = await discovery(family);
+        const supported = metadata.pdpp_processing_permissions_supported;
+        const client = await oauth(family);
+        const controlResponse = await client.submit([selection({ processing_permissions: [] })]);
+        if (isNonDecision(controlResponse.status)) {
+          throw new MissingFamilyInput(
+            `A decoded decision for the ordinary permission control (HTTP ${controlResponse.status})`
+          );
+        }
+        const control = await accepted(controlResponse);
+        const refused = await Promise.all(
+          [
+            [processing],
+            [processing, processing],
+            ["https://conformance.invalid/processing/unregistered"],
+            ["relative"],
+            [55],
+            processing,
+            null,
+          ].map(async (processing_permissions) => client.submit([selection({ processing_permissions })]))
+        );
+        // Each probe is its own observation: an accepted probe fails the records it contradicts, while a
+        // refusal counts for a record only when the probe was decided (a 4xx answer), not on its error code.
+        const acceptedUnsupported = (await Promise.all(refused.map(accepted))).some(Boolean);
+        const rejected = await Promise.all(refused.map(publicRefusal));
+        const decodedWrongRefusal = refused.some((response, index) => response.status === 400 && !rejected[index]);
+        const failed = acceptedUnsupported || decodedWrongRefusal;
+        if (!failed && refused.some(({ status }) => isNonDecision(status))) {
+          throw new MissingFamilyInput("A decoded decision for each unsupported-permission probe");
+        }
+        const advertisedSupported =
+          Array.isArray(supported) &&
+          !supported.includes(processing) &&
+          !supported.includes("https://conformance.invalid/processing/unregistered");
+        const evidence = await exchangeEvidence(controlResponse, ...refused);
+        const aggregate = failed
+          ? observed(
+              "Unsupported processing-permission probes",
+              false,
+              "",
+              "The AS accepted or misclassified a malformed, duplicate, reserved, or unregistered processing permission."
+            )
+          : observed(
+              "RFC 8414 metadata and pushed requests",
+              advertisedSupported && control && rejected.every(Boolean),
+              "The advertisement excludes Core's reserved and unregistered permissions, the ordinary control passes, and unsupported requests are refused.",
+              "The AS advertised a Core-reserved or unregistered permission, refused ordinary access, or accepted a bad permission."
+            );
+        const everyProbeDecided = refused.every(({ status }) => status >= 400 && status < 500);
+        const malformedRejected = observed(
+          "Malformed, duplicate, unknown and unsupported processing-permission probes",
+          control && everyProbeDecided && !acceptedUnsupported,
+          "The ordinary control was accepted, and each malformed, duplicate, unknown or unsupported permission detail was rejected.",
+          "The AS accepted a malformed, duplicate, unknown or unsupported processing permission, or answered a probe without a rejection."
+        );
+        const noSubstitution = observed(
+          "Unsupported processing-permission probes, as accepted pushed requests",
+          !acceptedUnsupported,
+          "No malformed or unsupported permission detail was accepted, so none was ignored, substituted or narrowed.",
+          "The AS accepted a malformed or unsupported processing permission, so it ignored, substituted or narrowed the value or stood an ordinary grant in its place."
+        );
+        return {
+          byRecord: {
+            "AS-14a": withExchangeEvidence(aggregate, evidence),
+            "AS-14b": withExchangeEvidence(aggregate, evidence),
+            "AS-14c": withExchangeEvidence(aggregate, evidence),
+            "6.8-1": withExchangeEvidence(malformedRejected, evidence),
+            "6.8-2": withExchangeEvidence(noSubstitution, evidence),
+          },
+        };
+      }
+    ),
+    verdict: "per-record" as const,
+  },
   shapeCase(
-    ["AS-27b", "AS-27e"],
+    ["AS-27b", "AS-27e", "6.11-16", "6.11-17", "6.R1202-1", "6.11-14"],
     "typed-time-bounds",
-    [timed(DATE_RANGE), timed(INSTANT_RANGE, instant), timed(LEAP_SECOND_RANGE, instant)],
+    // The last control is the same stream with no time_range: the refusal of the time_range probe below is
+    // then the time_range's own doing, not the stream's.
+    [
+      timed(DATE_RANGE),
+      timed(INSTANT_RANGE, instant),
+      timed(LEAP_SECOND_RANGE, instant),
+      [selection({ streams: [timeless] })],
+    ],
     [
       timed({}),
       timed({ since: "2026-02-29" }),
@@ -220,10 +277,19 @@ export const AUTHORIZATION_CASES: readonly FamilyCase<"authorization">[] = [
       timed(DATE_RANGE, instant),
       timed({ since: "2026-01-01T25:00:00Z" }, instant),
       timed({ since: INSTANT_RANGE.until, until: INSTANT_RANGE.since }, instant),
+      timed(DATE_RANGE, timeless),
     ],
     {
       "AS-27b": [0, 1, 2, 3, 4, 5, 6],
       "AS-27e": "Captured accepted bound and issued bound compared for exact value and type",
+      // Core 6.11-16: a time_range with neither bound (probe 0).
+      "6.11-16": [0],
+      // Same sentence as AS-27b (Section 9 restates Core 6.11-17): every invalid bound below is refused.
+      "6.11-17": [0, 1, 2, 3, 4, 5, 6],
+      // Core 6.R1202-1: a bound of the wrong type for its field (probes 2 and 4), with matching bounds accepted.
+      "6.R1202-1": [2, 4],
+      // Core 6.11-14: a time_range on a stream with no consent_time_field (probe 7).
+      "6.11-14": [7],
     }
   ),
   defineAuthorizationCase(["AS-27f"], "time-constraint-type-follows-field-format", async (family) => {
@@ -306,7 +372,7 @@ export const AUTHORIZATION_CASES: readonly FamilyCase<"authorization">[] = [
     }),
     verdict: "per-record" as const,
   },
-  shapeCase(["6.6-6"], "closed-detail-members", [ordinary], [[selection({ fixture_unknown: true })]]),
+  shapeCase(["6.6-6", "6.6-5"], "closed-detail-members", [ordinary], [[selection({ fixture_unknown: true })]]),
   shapeCase(
     ["6.11-4"],
     "sole-field-wildcard",

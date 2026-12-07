@@ -151,6 +151,24 @@ function requestsMinimum(params: URLSearchParams): boolean {
   return detailRequestsMinimum(object(parseAuthorizationDetails(params.get("authorization_details") ?? "")?.[0]));
 }
 
+/** The detail with each stream's time_range removed. */
+function withoutTimeRanges(detail: Detail): Detail {
+  if (!Array.isArray(detail.streams)) {
+    return detail;
+  }
+  return {
+    ...detail,
+    streams: detail.streams.map((row) => {
+      const stream = object(row);
+      if (!(stream && "time_range" in stream)) {
+        return row;
+      }
+      const { time_range: _range, ...rest } = stream;
+      return rest;
+    }),
+  };
+}
+
 /** Deliberately broken variant of one public check, used only in synthetic calibration. */
 function omitPublicCheck(detail: Detail, fault: AuthorizationFault | undefined): Detail {
   const { streams, ...members } = detail;
@@ -411,7 +429,14 @@ export function createAuthorizationStandIn(
       }
       return;
     }
-    const checked = omitPublicCheck(detail, fault);
+    const omitted = omitPublicCheck(detail, fault);
+    // The AS-27b fault stores a time_range that the public check would refuse, and leaves a valid one alone.
+    const checked =
+      fault === "AS-27b" &&
+      object(omitted.source)?.id === declaration.id &&
+      !meetsPublicCapabilities(omitted, declaration, false)
+        ? withoutTimeRanges(omitted)
+        : omitted;
     // A supported permission passes the closed-form check below only when set aside; the detail keeps it.
     const { processing_permissions: requested, ...withoutRequest } = checked;
     const supportedRequest =
