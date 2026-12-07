@@ -4,6 +4,7 @@
 import { isDeepStrictEqual } from "node:util";
 import { grantSchemaViolations } from "../harness/grant-schema.ts";
 import { isNonDecision } from "../harness/http.ts";
+import { capturedResponseEvidence } from "../harness/http-evidence-shape.ts";
 import type { LifecycleFixture, LifecyclePackageFixture } from "../harness/lifecycle-deployment.ts";
 import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
 import { fail, pass } from "../harness/runner.ts";
@@ -100,7 +101,7 @@ const refresh: ConformanceCase = {
         : unverified("Authenticated introspection returned no decoded active decision for the refreshed access token.");
     }
     return sameGrants(expected, grantsFrom(observed.json))
-      ? pass()
+      ? pass([observed.evidence])
       : fail("Authenticated introspection disagreed with the immutable grant returned during refresh.");
   },
 };
@@ -151,8 +152,15 @@ async function checkPackageRefresh(
   if (reported === undefined || reported === null) {
     return unverified("The adapter could not observe authenticated package-token introspection.");
   }
+  // The AS's own refresh answer decides the package's grants. The introspection leg
+  // returns a body with no status, so it is not recorded as an exchange.
   return sameGrants(expected, grantsFrom(reported))
-    ? pass()
+    ? pass([
+        capturedResponseEvidence("package refresh token exchange", {
+          status: refreshed.status,
+          body: refreshed.tokenResponseBody,
+        }),
+      ])
     : fail("The refreshed package and authenticated introspection returned different grant facts.");
 }
 
@@ -232,7 +240,7 @@ const recoveryResult = lifecycleCase(
     ) {
       return fail("Recovery returned extra or incorrect authority or presented a lifecycle assessment.");
     }
-    return pass();
+    return pass([capturedResponseEvidence("recovery token result", { status: result.status, body: result.body })]);
   }
 );
 

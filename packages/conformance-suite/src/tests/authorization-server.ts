@@ -25,6 +25,7 @@ import { FIXTURE_AS_PATHS } from "../harness/evidence-routes.ts";
 import { grantSchemaViolations } from "../harness/grant-schema.ts";
 import type { PdppResponse } from "../harness/http.ts";
 import { isNonDecision, request } from "../harness/http.ts";
+import { capturedResponseEvidence } from "../harness/http-evidence-shape.ts";
 import type { ConformanceCase } from "../harness/runner.ts";
 import { advisory, arrange, fail, pass, shareObservation } from "../harness/runner.ts";
 import { unverified } from "./held-data.ts";
@@ -669,7 +670,7 @@ export const AUTHORIZATION_SERVER_CASES: readonly ConformanceCase[] = [
           "The decoded refusal for reserved training permission did not match invalid_authorization_details."
         );
       }
-      return pass();
+      return pass([capturedResponseEvidence("selection request refused as reserved", denied)]);
     },
   },
 
