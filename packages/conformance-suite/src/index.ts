@@ -170,7 +170,7 @@ export {
 } from "./report/legacy-import.ts";
 export { renderMarkdown } from "./report/markdown.ts";
 export type { AssessmentPlan, PlannedRecord } from "./report/plan.ts";
-export { assessPlan, buildAssessmentPlan } from "./report/plan.ts";
+export { assessPlan, buildAssessmentPlan, legacyAssertionResults } from "./report/plan.ts";
 export { buildAttestationContext, readStatements, screenAssessment } from "./report/publish.ts";
 export type {
   ClauseCaseEntry,

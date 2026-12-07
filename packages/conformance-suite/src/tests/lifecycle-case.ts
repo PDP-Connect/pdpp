@@ -11,6 +11,7 @@ import type {
   LifecycleGrantFixture,
 } from "../harness/lifecycle-deployment.ts";
 import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
+import type { Evidence } from "../report/result.ts";
 import { DAY, T0, unverified } from "./held-data.ts";
 
 export type WireObject = Readonly<Record<string, unknown>>;
@@ -70,15 +71,24 @@ export function lifecycleCase(
     if (metadata.status !== 200 || !endpoint) {
       return unverified("Lifecycle discovery did not provide an endpoint for this query.");
     }
+    // Every answer the lifecycle endpoint gave this case is a recorded exchange. A scenario's
+    // lifecycle reads are what its verdict rests on, so a pass that cites no evidence of its own
+    // carries them; without this a bare pass has no exchange behind it in the report.
+    const exchanges: Evidence[] = [];
     const lifecycle: LifecycleClient = async (grant, fields, token = grant.accessToken) => {
       const auth = await grant.lifecycleAuthentication?.(endpoint.href, token);
-      return request(fixture.metadataUrl, endpoint.href, {
+      const response = await request(fixture.metadataUrl, endpoint.href, {
         method: "POST",
         headers: { ...auth?.headers, "Content-Type": "application/x-www-form-urlencoded" },
         body: new URLSearchParams({ ...auth?.fields, grant_id: grant.grantId, token, ...fields }).toString(),
       });
+      exchanges.push(response.evidence);
+      return response;
     };
-    return run(fixture, lifecycle, deployment, object(metadata.json));
+    const verdict = await run(fixture, lifecycle, deployment, object(metadata.json));
+    return verdict.outcome === "pass" && !verdict.evidence?.length && exchanges.length
+      ? { ...verdict, evidence: exchanges }
+      : verdict;
   });
 }
 

@@ -6,8 +6,8 @@ import { test } from "node:test";
 import type { TokenLifecycleFamily } from "../src/harness/families/tokens.ts";
 import type { FamilyAdapters } from "../src/harness/family.ts";
 import { assertionId, familyPlanItems, runFamilyAssertions } from "../src/harness/runner.ts";
-import { assessPlan, buildAssessmentPlan } from "../src/report/plan.ts";
-import type { AssertionResult, SignedStatement } from "../src/report/result.ts";
+import { assessPlan, buildAssessmentPlan, legacyAssertionResults } from "../src/report/plan.ts";
+import type { AssertionResult, CaseResult, SignedStatement } from "../src/report/result.ts";
 import { CORE_ROLES } from "../src/requirements/catalog.ts";
 import { CORE_RECORDS } from "../src/requirements/records/index.ts";
 import { registeredFamilyCaseList } from "../src/tests/family-registry.ts";
@@ -50,7 +50,9 @@ test("a plan gives every in-scope record exactly one outcome and the counts add 
       })
     )
   ).flat();
-  assert.equal(results.length, planned.size);
+  // The family results cover every planned family assertion; the plan's legacy
+  // client items are decided by the same run's legacy results, not by a family.
+  assert.equal(results.length, plan.cases.filter((item) => !item.legacy).length);
   const report = assessPlan({ subject, plan, results });
   assert.equal(report.records.length, inScope.length);
   const { counts } = report;
@@ -143,4 +145,177 @@ test("a signed statement is counted as attested but does not score a record", ()
   assert.equal(row?.outcome, "not-verified");
   assert.equal(report.counts.attested, 1);
   assert.equal(claimed("client").length > 0, true);
+});
+
+test("matrix-linked legacy cases decide client records: partial never passes, full needs every case", () => {
+  const plan = buildAssessmentPlan({ roles: ["client"] });
+  const legacyEntries = plan.entries.filter(
+    (entry) => entry.kind === "cases" && entry.cases.some((item) => item.legacy)
+  );
+  // The 36 client records whose only deciding cases are matrix-linked legacy cases.
+  assert.equal(legacyEntries.length, 36);
+  const entryFor = (id: string) => {
+    const entry = plan.entries.find(({ record }) => record.id === id);
+    assert.ok(entry && entry.kind === "cases", id);
+    return entry;
+  };
+  const evidence = [{ source: "legacy case", observation: "observed" }] as const;
+  const resultsFor = (id: string, outcome: "pass" | "fail"): AssertionResult[] =>
+    entryFor(id).cases.map((item) =>
+      outcome === "pass"
+        ? { caseId: item.caseId, outcome, evidence }
+        : { caseId: item.caseId, outcome, detail: "observed failure", evidence }
+    );
+  const recordFor = (results: readonly AssertionResult[], id: string) =>
+    assessPlan({ subject, plan, results }).records.find(({ record }) => record.id === id);
+
+  // Partial row 4.3-4: a passing legacy case stays Not verified naming the
+  // uncovered part; a failing one fails the record.
+  const partialPass = recordFor(resultsFor("4.3-4", "pass"), "4.3-4");
+  assert.equal(partialPass?.outcome, "not-verified");
+  assert.ok(partialPass?.missingInputs.some((input) => input.includes("Detail reads")));
+  assert.equal(recordFor(resultsFor("4.3-4", "fail"), "4.3-4")?.outcome, "fail");
+
+  // Full row 7.17-8 links four legacy cases: Pass only when every one passed.
+  assert.equal(entryFor("7.17-8").cases.length, 4);
+  assert.equal(recordFor(resultsFor("7.17-8", "pass"), "7.17-8")?.outcome, "pass");
+  const [firstPass, ...restPass] = resultsFor("7.17-8", "pass");
+  assert.ok(firstPass);
+  assert.equal(recordFor(restPass, "7.17-8")?.outcome, "not-verified");
+  assert.equal(
+    recordFor([...restPass, { caseId: firstPass.caseId, outcome: "fail", detail: "d", evidence }], "7.17-8")?.outcome,
+    "fail"
+  );
+
+  // A case filed under another role (AS-39 in partial row 7.21-8) is an
+  // explicit row that earns the client record no credit, pass or fail.
+  const otherRole = recordFor(resultsFor("7.21-8", "pass"), "7.21-8");
+  assert.equal(otherRole?.outcome, "not-verified");
+  assert.ok(otherRole?.missingInputs.some((input) => input.includes("AS-39")));
+  assert.equal(recordFor(resultsFor("7.21-8", "fail"), "7.21-8")?.outcome, "fail");
+
+  // The same-run adapter keys results by record id and names a legacy case
+  // that did not run instead of dropping it.
+  const legacyPass: CaseResult = {
+    caseId: "CL-10/tombstone-matches-instance-and-record",
+    requirementId: "CL-10",
+    assertion: "A tombstone for an unheld pair leaves the held record untouched.",
+    outcome: "pass",
+  };
+  const adapted = legacyAssertionResults(plan, [legacyPass]);
+  assert.equal(
+    adapted.find(({ caseId }) => caseId === "CL-10/tombstone-matches-instance-and-record@4.4-8")?.outcome,
+    "pass"
+  );
+  const omitted = adapted.find(({ caseId }) => caseId === "CL-5/full-resync-after-cursor-expired@4.4-12");
+  assert.equal(omitted?.outcome, "not-verified");
+  assert.ok(omitted?.outcome === "not-verified" && omitted.missingInput.includes("CL-5/full-resync"));
+});
+
+// The authorization-server and resource-server bridge: the same crediting rules as the client's,
+// plus a pass must rest on an exchange the case recorded in the same run.
+const SERVER_ROWS = [
+  // A full row linking two role-matched cases, and a partial row with a gap note.
+  { role: "authorization-server", full: "6.14-5", partial: "5.3-7" },
+  { role: "resource-server", full: "4.4-14", partial: "4.3-1" },
+] as const;
+const exchange = {
+  request: { method: "POST", url: "<target-origin>/lifecycle", headers: {} },
+  response: { status: 200, headers: {}, body: "{}" },
+};
+const recorded = [{ source: "legacy case", observation: "observed" }] as const;
+
+for (const { role, full, partial } of SERVER_ROWS) {
+  const plan = buildAssessmentPlan({ roles: [role] });
+  const entryFor = (id: string) => {
+    const entry = plan.entries.find(({ record }) => record.id === id);
+    assert.ok(entry && entry.kind === "cases", id);
+    return entry;
+  };
+  const resultsFor = (id: string, outcome: "pass" | "fail"): AssertionResult[] =>
+    entryFor(id).cases.map((item) =>
+      outcome === "pass"
+        ? { caseId: item.caseId, outcome, evidence: recorded }
+        : { caseId: item.caseId, outcome, detail: "observed failure", evidence: recorded }
+    );
+  const recordFor = (results: readonly AssertionResult[], id: string) =>
+    assessPlan({ subject, plan, results }).records.find(({ record }) => record.id === id);
+
+  test(`${role}: a full link passes only when every linked case passed`, () => {
+    assert.equal(entryFor(full).cases.length > 1, true);
+    assert.equal(recordFor(resultsFor(full, "pass"), full)?.outcome, "pass");
+    const [first, ...rest] = resultsFor(full, "pass");
+    assert.ok(first);
+    // One linked case with no result stays Not verified; it is never skipped over.
+    assert.equal(recordFor(rest, full)?.outcome, "not-verified");
+    // An observed failure wins over the passing cases beside it.
+    assert.equal(
+      recordFor([...rest, { caseId: first.caseId, outcome: "fail", detail: "d", evidence: recorded }], full)?.outcome,
+      "fail"
+    );
+  });
+
+  test(`${role}: a partial link never passes and names what it does not exercise`, () => {
+    const passed = recordFor(resultsFor(partial, "pass"), partial);
+    assert.equal(passed?.outcome, "not-verified");
+    assert.ok(passed?.missingInputs.some((input) => input.trim().length > 0));
+    assert.equal(recordFor(resultsFor(partial, "fail"), partial)?.outcome, "fail");
+  });
+
+  test(`${role}: a link to another role's case gives no credit`, () => {
+    const { record } = entryFor(full);
+    const item = {
+      caseId: "CL-1/other-role@wrong",
+      requirement: record,
+      legacy: { caseId: "CL-1/other-role", partial: false, otherRole: "client" },
+    };
+    const wrongRole = { entries: [{ kind: "cases" as const, record, cases: [item] }], outOfScope: [], cases: [item] };
+    const results = legacyAssertionResults(wrongRole, [
+      { caseId: "CL-1/other-role", requirementId: "CL-1", assertion: "a", outcome: "pass", evidence: [exchange] },
+    ]);
+    assert.equal(results[0]?.outcome, "not-verified");
+    const report = assessPlan({ subject, plan: wrongRole, results });
+    assert.equal(report.records.find((entry) => entry.record.id === record.id)?.outcome, "not-verified");
+    // Credit is withheld whichever way that case went.
+    const failed = legacyAssertionResults(wrongRole, [
+      { caseId: "CL-1/other-role", requirementId: "CL-1", assertion: "a", outcome: "fail", detail: "d" },
+    ]);
+    assert.equal(failed[0]?.outcome, "not-verified");
+  });
+
+  test(`${role}: a legacy case with no same-run result stays Not verified and names itself`, () => {
+    const adapted = legacyAssertionResults(plan, []);
+    const [item] = entryFor(full).cases;
+    assert.ok(item?.legacy);
+    const missing = adapted.find(({ caseId }) => caseId === item.caseId);
+    assert.equal(missing?.outcome, "not-verified");
+    assert.ok(missing?.outcome === "not-verified" && missing.missingInput.includes(item.legacy.caseId));
+  });
+
+  test(`${role}: a pass with no recorded exchange is Not verified; a failure stands without one`, () => {
+    const [item] = entryFor(partial).cases;
+    assert.ok(item?.legacy);
+    const base = { caseId: item.legacy.caseId, requirementId: "X", assertion: "a" } as const;
+    const bare = legacyAssertionResults(plan, [{ ...base, outcome: "pass" }]).find(
+      ({ caseId }) => caseId === item.caseId
+    );
+    assert.equal(bare?.outcome, "not-verified");
+    assert.ok(bare?.outcome === "not-verified" && bare.missingInput.includes("recorded exchange"));
+    const withExchange = legacyAssertionResults(plan, [{ ...base, outcome: "pass", evidence: [exchange] }]).find(
+      ({ caseId }) => caseId === item.caseId
+    );
+    assert.equal(withExchange?.outcome, "pass");
+    const failed = legacyAssertionResults(plan, [{ ...base, outcome: "fail", detail: "d" }]).find(
+      ({ caseId }) => caseId === item.caseId
+    );
+    assert.equal(failed?.outcome, "fail");
+  });
+}
+
+test("server legacy links leave 370 authorization-server and 305 resource-server records as suite gaps", () => {
+  // Before the bridge: 635 and 424. 265 and 119 of those records now decide through linked cases.
+  const gaps = (role: "authorization-server" | "resource-server") =>
+    buildAssessmentPlan({ roles: [role] }).entries.filter((entry) => entry.kind === "gap").length;
+  assert.equal(gaps("authorization-server"), 370);
+  assert.equal(gaps("resource-server"), 305);
 });
