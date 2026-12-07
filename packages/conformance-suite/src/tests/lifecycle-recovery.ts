@@ -39,8 +39,9 @@ const discovery = lifecycleCase(
   async (fixture) => {
     const response = await request(fixture.metadataUrl, fixture.metadataUrl);
     const types = object(response.json).authorization_details_types_supported;
+    // The metadata read is the whole decision, so it is the exchange this pass cites.
     return response.status === 200 && Array.isArray(types) && types.includes(RECOVERY)
-      ? pass()
+      ? pass([response.evidence])
       : fail("RFC 8414 metadata omits the lifecycle recovery detail type.");
   }
 );
