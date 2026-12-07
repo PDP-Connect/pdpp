@@ -22,9 +22,14 @@ const cites = (testCase: FamilyCase<"authorization">, fault: string) =>
 
 // Pin the supported fixture's evidence gaps independently of case-judgements.ts.
 const EXPECTED_UNJUDGED: Readonly<Record<string, readonly string[]>> = {
-  "AS-2a/authorization-family-public-capabilities": ["AS-2c", "AS-2d"],
+  // Core 2515: PAR admission does not correlate resolution and issuance to the same retained declaration.
+  "AS-2a/authorization-family-public-capabilities": ["AS-2b", "AS-2c", "AS-2d"],
+  // Core 2518: the OAuth mapping alone does not identify the binding-neutral Source verdict.
+  "AS-5a/authorization-family-one-selection-form": ["AS-5a"],
   "AS-6a/authorization-family-extension-purpose": ["AS-6c"],
   "AS-22a/authorization-family-closed-declaration-enums-and-languages": ["AS-22c"],
+  // Core 2543: acceptance/rejection alone does not compare issued bounds for value and type.
+  "AS-27b/authorization-family-typed-time-bounds": ["AS-27e"],
   "AS-28a/authorization-family-reviewed-time-meaning-and-bounds": ["AS-28b"],
   "AS-29a/authorization-family-pairwise-identifiers": ["AS-29c", "AS-29d"],
   "AS-34a/authorization-family-localized-display-binding": ["AS-34d"],
