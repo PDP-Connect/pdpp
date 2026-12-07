@@ -250,30 +250,62 @@ export const AUTHORIZATION_CASES: readonly FamilyCase<"authorization">[] = [
       await exchangeEvidence(response)
     );
   }),
-  defineAuthorizationCase(["AS-33"], "detail-metadata", async (family) => {
-    const { authorization_details_types_supported: types } = await discovery(family);
-    const client = await oauth(family);
-    const recovery = await accepted(
-      await client.submit([{ type: LIFECYCLE_RECOVERY, grant_ids: ["synthetic-grant"] }])
-    );
-    const unknown = await publicRefusal(
-      await client.submit([{ type: "https://client.conformance.invalid/unregistered" }])
-    );
-    const extra = await publicRefusal(
-      await client.submit([{ type: LIFECYCLE_RECOVERY, grant_ids: ["synthetic-grant"], misplaced: true }])
-    );
-    return observed(
-      "RFC 8414 metadata and pushed requests",
-      Array.isArray(types) &&
-        types.includes(DATA_ACCESS) &&
-        types.includes(LIFECYCLE_RECOVERY) &&
-        recovery &&
-        unknown &&
-        extra,
-      "Advertises both Core types, accepts recovery request syntax, and rejects unknown types.",
-      "The advertised Core types or the corresponding request validation did not match."
-    );
-  }),
+  {
+    ...defineAuthorizationCase(["AS-33", "8.4-1", "7.22-1", "6.9-7", "6.9-7-mn"], "detail-metadata", async (family) => {
+      const metadata = await discovery(family);
+      const types = metadata.authorization_details_types_supported;
+      const reserved = metadata.pdpp_processing_permissions_supported;
+      const client = await oauth(family);
+      const recovery = await accepted(
+        await client.submit([{ type: LIFECYCLE_RECOVERY, grant_ids: ["synthetic-grant"] }])
+      );
+      const unknown = await publicRefusal(
+        await client.submit([{ type: "https://client.conformance.invalid/unregistered" }])
+      );
+      const extra = await publicRefusal(
+        await client.submit([{ type: LIFECYCLE_RECOVERY, grant_ids: ["synthetic-grant"], misplaced: true }])
+      );
+      // Core 6.9: a reserved identifier is unsupported, so a permission-free control is accepted and a request carrying it is refused.
+      const control = await accepted(await client.submit([selection({ processing_permissions: [] })]));
+      const reservedRefused = await publicRefusal(
+        await client.submit([selection({ processing_permissions: [processing] })])
+      );
+      const advertisesDataAccess = Array.isArray(types) && types.includes(DATA_ACCESS);
+      const advertisesRecovery = Array.isArray(types) && types.includes(LIFECYCLE_RECOVERY);
+      const reservedAdvertised = Array.isArray(reserved) && reserved.includes(processing);
+      const reservedObservation = observed(
+        "RFC 8414 metadata and pushed requests",
+        !reservedAdvertised && control && reservedRefused,
+        "The advertisement omits the reserved AI-training identifier, and a request carrying it is refused beside an accepted control.",
+        "The AS advertised the reserved AI-training identifier, or accepted a request carrying it."
+      );
+      return {
+        byRecord: {
+          "AS-33": observed(
+            "RFC 8414 metadata and pushed requests",
+            advertisesDataAccess && advertisesRecovery && recovery && unknown && extra,
+            "Advertises both Core types, accepts recovery request syntax, and rejects unknown types.",
+            "The advertised Core types or the corresponding request validation did not match."
+          ),
+          "8.4-1": observed(
+            "RFC 8414 metadata",
+            advertisesDataAccess,
+            "The metadata advertises the data-access type in authorization_details_types_supported.",
+            "The metadata does not advertise the data-access type in authorization_details_types_supported."
+          ),
+          "7.22-1": observed(
+            "RFC 8414 metadata and pushed requests",
+            advertisesRecovery && recovery,
+            "The metadata advertises the grant-lifecycle type, and a recovery request of that type is accepted.",
+            "The grant-lifecycle type was not advertised, or a recovery request of that type was refused."
+          ),
+          "6.9-7": reservedObservation,
+          "6.9-7-mn": reservedObservation,
+        },
+      };
+    }),
+    verdict: "per-record" as const,
+  },
   shapeCase(["6.6-6"], "closed-detail-members", [ordinary], [[selection({ fixture_unknown: true })]]),
   shapeCase(
     ["6.11-4"],

@@ -144,6 +144,10 @@ const ALSO_OBSERVED_BY: Readonly<Record<string, readonly string[]>> = {
   // The fixture's historical AS-46a switch removes the narrowing disposition disclosure
   // in Core 2562; it is witnessed under AS-46c, not the security-revocation duty AS-46a.
   "AS-46a": ["AS-46a/authorization-family-narrowing-by-revoke-and-reissue"],
+  // The AS-14a fault accepts an unsupported permission, which the AS-33 metadata case refuses (Core 6.9).
+  "AS-14a": ["AS-33/authorization-family-detail-metadata"],
+  // The 6.9-7 fault advertises and accepts the reserved identifier, which the AS-14a processing case also observes.
+  "6.9-7": ["AS-14a/authorization-family-closed-processing-permissions"],
 };
 
 for (const pushedRequests of [true, false]) {
@@ -176,6 +180,27 @@ for (const fault of AUTHORIZATION_FAULTS) {
       const baseline = judgesNone ? "not-verified" : "pass";
       assert.equal(result.outcome, observes ? "fail" : baseline, JSON.stringify(result));
     }
+  });
+}
+
+// Each record the detail-metadata case judges fails under the one seeded fault that breaks its own statement.
+const DETAIL_METADATA = AUTHORIZATION_CASES.find(({ caseId }) => caseId.startsWith("AS-33/"));
+const DETAIL_METADATA_FAULTS: readonly (readonly [AuthorizationFault, readonly string[]])[] = [
+  ["8.4-1", ["8.4-1", "AS-33"]],
+  ["AS-33", ["7.22-1", "AS-33"]],
+  ["6.9-7", ["6.9-7", "6.9-7-mn"]],
+];
+for (const [fault, failing] of DETAIL_METADATA_FAULTS) {
+  test(`the ${fault} fault fails the detail-metadata records ${failing.join(", ")} and no others`, async () => {
+    assert.ok(DETAIL_METADATA);
+    const authorization = createAuthorizationStandIn(undefined, {});
+    authorization.fault(fault);
+    const results = await runFamilyAssertions(DETAIL_METADATA, { families: { authorization } });
+    const outcomes = Object.fromEntries(results.map(({ caseId, outcome }) => [caseId.split("@").at(-1), outcome]));
+    const expected = Object.fromEntries(
+      DETAIL_METADATA.requirements.map(({ id }) => [id, failing.includes(id) ? "fail" : "pass"])
+    );
+    assert.deepEqual(outcomes, expected);
   });
 }
 
