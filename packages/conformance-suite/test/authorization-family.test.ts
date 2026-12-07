@@ -134,8 +134,10 @@ test("every authorization case passes clean and contributes to the scoped report
 });
 
 // A fault that drops the minimum leaves a below-minimum selection accepted, so the case that watches the
-// refusal of such a selection also sees the wrong decision. No other fault has such a second observer.
+// refusal of such a selection also sees the wrong decision. Other shared observations are listed below.
 const ALSO_OBSERVED_BY: Readonly<Record<string, readonly string[]>> = {
+  // The binding-neutral AS-5a record stays unjudged; AS-5b and AS-5c observe its OAuth refusal (Core 2518).
+  "AS-5a": ["AS-5a/authorization-family-one-selection-form"],
   "AS-30a": ["AS-30d/authorization-family-unmet-minimum-is-access-denied"],
   // Answering the owner-dependent request with the public error is also a client-visible reason for the owner's private state.
   "AS-27c": ["AS-27d/authorization-family-owner-declaration-failure-is-eligibility"],
@@ -143,6 +145,20 @@ const ALSO_OBSERVED_BY: Readonly<Record<string, readonly string[]>> = {
   // in Core 2562; it is witnessed under AS-46c, not the security-revocation duty AS-46a.
   "AS-46a": ["AS-46a/authorization-family-narrowing-by-revoke-and-reissue"],
 };
+
+for (const pushedRequests of [true, false]) {
+  test(`the selection-form fault is observed only at its judged OAuth duties (PAR: ${pushedRequests})`, async () => {
+    const testCase = AUTHORIZATION_CASES.find(
+      ({ caseId }) => caseId === "AS-5a/authorization-family-one-selection-form"
+    );
+    assert.ok(testCase);
+    const authorization = createAuthorizationStandIn(undefined, { pushedRequests });
+    authorization.fault("AS-5a");
+    const results = await runFamilyAssertions(testCase, { families: { authorization } });
+    const outcomes = Object.fromEntries(results.map(({ caseId, outcome }) => [caseId.split("@").at(-1), outcome]));
+    assert.deepEqual(outcomes, { "AS-5a": "not-verified", "AS-5b": "fail", "AS-5c": "fail" });
+  });
+}
 
 for (const fault of AUTHORIZATION_FAULTS) {
   test(`the ${fault} fault fails exactly the authorization cases that cite it`, async () => {

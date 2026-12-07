@@ -1736,7 +1736,10 @@ Imposes the held-data duties on every party acting for it, and relays erasure in
 
 If it offers its own disconnect, states what happens to held data and offers `keep` and `delete` with neither preselected. Treats `delete` as an erasure instruction effective at once.
 
-No clause in sections 4-8 or 10 maps to this item.
+| Clause | Spec line | Level | Observable | Cases | Gap | Evidence procedure |
+| --- | --- | --- | --- | --- | --- | --- |
+| `7.16-1` | 1582 | MUST | adapter-observed | `CL-25/disconnect-states-held-data-consequences` | — | — |
+| `7.16-2` | 1582 | MUST | adapter-observed | `CL-25/disconnect-offers-unselected-choices` | — | — |
 
 ### CL-26 (client, MUST)
 
@@ -2017,8 +2020,6 @@ reports.
 | `7.14-4` | 1558 | MUST | client-capture | `CL-23/C5a-uncertain-deadline-is-treated-as-already-due` | — | — |
 | `7.14-5` | 1558 | MUST | adapter-observed | `CL-23/C5a-overdue-disposal-precedes-use-on-resume` | — | — |
 | `7.14-6` | 1558 | MUST | adapter-observed | `CL-23/C5a-uncertain-deadline-is-treated-as-already-due` | — | — |
-| `7.16-1` | 1582 | MUST | adapter-observed | `7.16-1/disconnect-states-held-data-consequences` | — | — |
-| `7.16-2` | 1582 | MUST | adapter-observed | `7.16-2/disconnect-offers-unselected-choices` | — | — |
 | `8.0-1` | 1951 | MUST | black-box-http | `RS-1/list-streams-envelope`<br>`8.5-5/advertised-default-resolves-at-query-base`<br>`RS-1/single-record-read`<br>`RS-23/blob-fetch-url-selects-and-requires-instance` | Exercises discovery and granted stream, record and attachment reads. Each remaining Section 8 operation and each independent client/server pair needs its own observations. | [core-rs-operations](#core-rs-operations) |
 | `8.3-2` | 1997 | MUST | black-box-http | `7.4-6/separated-client-records-omit-internal-subject` | Checks a list response with a distinct synthetic internal subject. Other disclosure surfaces are unobserved. | [pairwise-identity](#pairwise-identity) |
 | `8.3-3` | 2002 | MUST | black-box-http | `AS-9/separated-core-client-context-carries-approved-bindings`<br>`RS-24/separated-instance-binding-faults-fail-closed` | Checks ordinary Core instance mappings and a malformed response in one separated list read. Other operations and token contexts are unobserved. | [instance-introspection-bindings](#instance-introspection-bindings) |
