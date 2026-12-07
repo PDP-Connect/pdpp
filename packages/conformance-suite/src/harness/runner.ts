@@ -229,19 +229,29 @@ export async function runFamilyAssertions<Kind extends keyof FamilyAdapters>(
         testCase.caseId
       );
     }
-    if (testCase.requirements.length === 1 && isSourcedFailure(outcome)) {
-      return recordOutcome(record, caseId, outcome);
-    }
     const unobserved = testCase.unjudged?.[record.id];
-    const unboundFailure =
-      outcome.outcome === "fail"
-        ? ` Case ${testCase.caseId} observed failure; it did not attribute that result to this duty.`
-        : "";
+    // Keep a group failure visible without overriding an explicit coverage boundary.
+    // If every cited duty is unjudged, still carry the group evidence rather than lose it.
+    const noJudgedDuty = testCase.requirements.every(({ id }) => testCase.unjudged?.[id] !== undefined);
+    if (
+      outcome.outcome === "fail" &&
+      hasNamedObservation(outcome) &&
+      (testCase.requirements.length === 1 || unobserved === undefined || noJudgedDuty)
+    ) {
+      if (testCase.requirements.length === 1 || (testCase.verdict === "every-record" && unobserved === undefined)) {
+        return recordOutcome(record, caseId, outcome);
+      }
+      return {
+        ...outcome,
+        caseId,
+        detail: `Group failure in ${testCase.caseId} (not attributed to an individual duty): ${outcome.detail}`,
+      };
+    }
     if (unobserved !== undefined) {
       return {
         caseId,
         outcome: "not-verified",
-        missingInput: `Observation of ${record.id}: ${unobserved}${unboundFailure}`,
+        missingInput: `Observation of ${record.id}: ${unobserved}`,
         cause: "suite",
       };
     }
@@ -249,7 +259,7 @@ export async function runFamilyAssertions<Kind extends keyof FamilyAdapters>(
       return {
         caseId,
         outcome: "not-verified",
-        missingInput: `Per-record outcome of ${record.id}: ${testCase.caseId} cites ${testCase.requirements.length} records and returned one verdict that does not say which it judges.${unboundFailure}`,
+        missingInput: `Per-record outcome of ${record.id}: ${testCase.caseId} cites ${testCase.requirements.length} records and returned one verdict that does not say which it judges.`,
         cause: "suite",
       };
     }

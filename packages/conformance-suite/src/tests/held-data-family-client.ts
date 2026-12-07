@@ -8,6 +8,7 @@ import type { SyncRecord } from "../harness/client-adapter.ts";
 import type { HeldDataFamily } from "../harness/families/held-data.ts";
 import type { ConformanceCase, FamilyCase } from "../harness/runner.ts";
 import { CLIENT_CASES } from "./client.ts";
+import { CLIENT_DISCONNECT_FAMILY_CASES } from "./client-disconnect.ts";
 import { finishHeldDataScenario } from "./held-data.ts";
 import { legacyFamilyCase, PEER_LOG } from "./held-data-family-legacy.ts";
 import type { HeldDataLabel } from "./held-data-family-records.ts";
@@ -137,5 +138,6 @@ export const HELD_DATA_CLIENT_CASES: readonly FamilyCase<"heldData">[] = [
   ...BINDINGS.map(([id, caseId, client]) =>
     legacyFamilyCase({ client, legacy: legacy(caseId), requirements: heldDataRecords(id) })
   ),
+  ...CLIENT_DISCONNECT_FAMILY_CASES,
   ordinaryReadReplaces,
 ];

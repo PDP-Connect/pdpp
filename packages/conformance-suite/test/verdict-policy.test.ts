@@ -114,7 +114,9 @@ test("a shared failed observation remains visible even when none of its records 
     }),
   };
   const outcomes = await runFamilyAssertions(candidate, { families: { resources: {} } } as never);
-  assert.ok(outcomes.every((row) => row.outcome === "not-verified" && row.missingInput.includes("observed failure")));
+  assert.ok(
+    outcomes.every((row) => row.outcome === "fail" && row.detail.includes("not attributed to an individual duty"))
+  );
 });
 
 test("a role-ambiguous unresolved case prevents a passing bound case from closing the duty", () => {
