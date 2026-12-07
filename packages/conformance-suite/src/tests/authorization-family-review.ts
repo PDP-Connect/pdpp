@@ -120,6 +120,12 @@ const ATTRIBUTED_CLAIMS_RECORDS = [
   "6.R1069-2",
   "6.R1053-2",
   "7.2-9",
+  "6.R1029-1",
+  "6.R1034-2",
+  "6.R1053-1",
+  "6.5-5",
+  "7-1379-5",
+  "7-1379-7",
 ] as const;
 // One exchange shows the chosen language version of each declaration label, and the tag it is bound to.
 const LOCALIZED_DISPLAY_RECORDS = [
@@ -130,6 +136,8 @@ const LOCALIZED_DISPLAY_RECORDS = [
   "6.R1077-1",
   "6.R1079-1",
   "6.R1081-1",
+  "6.R1080-1",
+  "6.5-5",
   "7.2-12",
 ] as const;
 
@@ -203,8 +211,14 @@ export const AUTHORIZATION_REVIEW_CASES = [
         isDeepStrictEqual(retained?.claimPresentation, presentation) &&
         // Core 6.R1053-2 and 7.2-9: the retained record keeps the claims, and the artifact binds the client display rendered.
         isDeepStrictEqual(retained?.clientClaims, shown?.clientClaims) &&
+        // Core 7-1379-5 and 7-1379-7: the retained client_display is the metadata presented, with its exact policy target.
+        isDeepStrictEqual(retained?.clientDisplay, shown?.clientDisplay) &&
+        retained?.clientDisplay?.policy_uri === policy &&
         artifact?.clientId === family.client.id &&
-        isDeepStrictEqual(artifact?.clientDisplay, shown?.clientDisplay),
+        isDeepStrictEqual(artifact?.clientDisplay, shown?.clientDisplay) &&
+        // Core 6.5-5: the requester and each client-authored claim are rendered in their own direction.
+        !!review.renderedHtml?.includes('<h1 dir="auto">') &&
+        !!review.renderedHtml?.includes('<p data-kind="claim" dir="auto">'),
       "Requester links, distinct presentation and exact attributed claims were preserved.",
       "Requester identity, claim attribution, presentation, or approval binding differed."
     );
@@ -224,8 +238,11 @@ export const AUTHORIZATION_REVIEW_CASES = [
         const review = await reviewFrom(family, result, vector.language ? { language: vector.language } : {});
         const expected = { member: "display.name", language: vector.tag, text: vector.label };
         await review.finish("approve", review.revision);
-        return [review.shown, review.artifact, await review.retained()].every((surface) =>
-          isDeepStrictEqual(surface?.declarationLabel, expected)
+        // Core 6.5-5: the declaration label is rendered in its own direction, as the other display values are.
+        return (
+          [review.shown, review.artifact, await review.retained()].every((surface) =>
+            isDeepStrictEqual(surface?.declarationLabel, expected)
+          ) && !!review.renderedHtml?.includes('<p data-kind="declaration" dir="auto">')
         );
       })
     );
