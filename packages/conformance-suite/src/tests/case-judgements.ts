@@ -189,6 +189,8 @@ export const CASE_JUDGEMENTS: Readonly<Record<string, Readonly<Record<string, st
  * its outcomes and stays Not verified, so no unjudged reason is needed for it.
  */
 const PER_RECORD_CASES: ReadonlySet<string> = new Set([
+  // One instance exchange decides the handle rules, the instance selector and the not-covered refusal as separate observations.
+  "RS-23a/instance-handles-on-records-and-reads",
   // One blob exchange decides the instance selector (8.15-1, 8.15-2) as separate observations.
   "RS-23e/blob-fetch-requires-instance-id",
   // One blob exchange decides the readable-reference rule as separate refusals, not as one verdict.
