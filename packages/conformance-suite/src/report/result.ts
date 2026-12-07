@@ -118,6 +118,18 @@ export type NotVerifiedCause = "suite" | "target";
 
 export interface AssertionPlanItem {
   readonly caseId: string;
+  /**
+   * Set when this item is a legacy case the clause matrix links to the record
+   * (`caseId` is then `<legacy caseId>@<record id>`). A partial row's passing
+   * case never passes the record; a case filed under another role earns it no
+   * credit. See `legacyPlanItems` in plan.ts.
+   */
+  readonly legacy?: {
+    readonly caseId: string;
+    readonly gapNote?: string;
+    readonly otherRole?: string;
+    readonly partial: boolean;
+  };
   readonly requirement: RequirementRecord;
 }
 

@@ -7,8 +7,8 @@ import type { TargetAdapter } from "./harness/adapter.ts";
 import type { FamilyAdapters } from "./harness/family.ts";
 import type { ConformanceCase, FamilyCase } from "./harness/runner.ts";
 import { assertionId, makeContext, runCases, runFamilyAssertions, unverified } from "./harness/runner.ts";
-import { assessPlan, buildAssessmentPlan } from "./report/plan.ts";
-import type { AssertionResult, AssessmentReport, ConformanceReport } from "./report/result.ts";
+import { assessPlan, buildAssessmentPlan, legacyAssertionResults } from "./report/plan.ts";
+import type { AssertionResult, AssessmentReport, CaseResult, ConformanceReport } from "./report/result.ts";
 import { assertCaseScope, buildReport, validateTargetRoles } from "./report/result.ts";
 import type { ReviewEvidenceInput } from "./report/review-evidence.ts";
 import { readTargetReviewIdentity } from "./report/review-evidence.ts";
@@ -259,7 +259,11 @@ export function runsUnderPlan(
 export async function assessFamilies(
   adapter: Pick<TargetAdapter, "families" | "targetId" | "targetVersion">,
   roles: ConformanceReport["target"]["roles"],
-  options: { readonly nameSubject?: boolean } = {}
+  options: {
+    readonly nameSubject?: boolean;
+    /** This run's legacy case results, deciding the client records the matrix links to them. */
+    readonly legacyResults?: readonly CaseResult[];
+  } = {}
 ): Promise<AssessmentReport> {
   // A supplied declaration puts the source-declaration records in scope, assessed against it.
   const artifacts = adapter.families?.sourceArtifacts ? (["source-declaration"] as const) : [];
@@ -273,7 +277,10 @@ export async function assessFamilies(
       groups.push(await runFamilyAssertions(testCase, adapter));
     }
   }
-  const results: AssertionResult[] = groups.flat().filter(({ caseId }) => planned.has(caseId));
+  const results: AssertionResult[] = [
+    ...groups.flat().filter(({ caseId }) => planned.has(caseId)),
+    ...legacyAssertionResults(plan, options.legacyResults ?? []),
+  ];
   const limits = Object.values(adapter.families ?? {}).flatMap((family) => family?.limits ?? []);
   return assessPlan({
     suite: { ...SUITE, ...readSuiteRevision() },
@@ -362,7 +369,10 @@ export async function runAssessedSuite(
       },
       cases: results,
     });
-    return { report, ...(withAssessment && { assessment: await assessFamilies(adapter, roles) }) };
+    return {
+      report,
+      ...(withAssessment && { assessment: await assessFamilies(adapter, roles, { legacyResults: results }) }),
+    };
   } catch (error) {
     failed = true;
     throw error;
