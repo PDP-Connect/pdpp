@@ -782,6 +782,8 @@ export const AUTHORIZATION_GRANT_CASES = [
         "6.11-2",
         "6.11-9",
         "6.14-5",
+        "4.3-6a",
+        "4.3-6b",
         "6.15-4",
         "6.15-10",
         "6.15-11",
@@ -802,13 +804,17 @@ export const AUTHORIZATION_GRANT_CASES = [
           streams: { [FIXTURE.stream]: { ...chosen, timeRange: { ...MINIMUM_RANGE, since: "2026-01-11" } } },
         });
         const noStreams = await stage(family, selection(), { streams: { [FIXTURE.stream]: null } });
-        const [belowResult, belowFloorResult, overResult, timeResult, noStreamsResult] = await Promise.all([
-          below.finish(),
-          belowFloor.finish(),
-          over.finish(),
-          timeBelowMinimum.finish(),
-          noStreams.finish(),
-        ]);
+        // The owner declines the required stream and keeps the optional one: the whole request must be refused.
+        const requiredDeclined = await stage(family, detail, { streams: { [FIXTURE.stream]: null } });
+        const [belowResult, belowFloorResult, overResult, timeResult, noStreamsResult, requiredDeclinedResult] =
+          await Promise.all([
+            below.finish(),
+            belowFloor.finish(),
+            over.finish(),
+            timeBelowMinimum.finish(),
+            noStreams.finish(),
+            requiredDeclined.finish(),
+          ]);
         const refusals = [belowResult, belowFloorResult, overResult, timeResult, noStreamsResult];
         const issued = approved.response?.status === 200 && Array.isArray(approved.grant.streams);
         const grantStreams = Array.isArray(approved.grant.streams) ? approved.grant.streams.map(record) : [];
@@ -870,6 +876,22 @@ export const AUTHORIZATION_GRANT_CASES = [
               noStreamsResult.query?.get("error") === "access_denied" && !noStreamsResult.code,
               "Leaving no stream was refused as access_denied with no authorization code.",
               "A selection that left no stream was not refused as access_denied without a code."
+            ),
+            // Core 4.3-6: an envelope the owner finds unacceptable is the owner declining the stream it belongs to. The
+            // optional stream the owner declined must be omitted; the required one must refuse issuance. Other
+            // envelope-review bindings (4.3-5's disclosure at review) stay with the legacy envelope case.
+            "4.3-6a": observed(
+              "Approved grant after the owner declined the optional stream",
+              issued && named(FIXTURE.optional) === undefined,
+              "The optional stream the owner declined is absent from the issued grant.",
+              "The issued grant carries an optional stream the owner declined, or no valid grant was issued."
+            ),
+            // Core 4.3-6b states only that issuance is refused: the error code is 6.11-2's and AS-30d's duty, not this one's.
+            "4.3-6b": observed(
+              "Owner declined the required stream while the optional stream stayed selected",
+              REFUSAL_ERRORS.has(requiredDeclinedResult.query?.get("error") ?? "") && !requiredDeclinedResult.code,
+              "Declining the required stream refused issuance with an error and no authorization code.",
+              "Declining the required stream still issued an authorization code."
             ),
             "6.11-9": onRetained(
               observed(

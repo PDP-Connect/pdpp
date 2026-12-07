@@ -366,8 +366,8 @@ for (const [fault, failing, passing] of [
 const MINIMA_EXCHANGE = "AS-30a/authorization-family-field-and-time-minima";
 const COMBINED = ["AS-30a", "AS-30b", "AS-30c"] as const;
 for (const [fault, failing] of [
-  ["6.11-1a", ["6.11-1a", "6.11-1b", ...COMBINED]],
-  ["6.11-1b", ["6.11-1a", "6.11-1b", ...COMBINED]],
+  ["6.11-1a", ["6.11-1a", "6.11-1b", "4.3-6a", ...COMBINED]],
+  ["6.11-1b", ["6.11-1a", "6.11-1b", "4.3-6a", ...COMBINED]],
   ["6.11-2", ["6.11-2"]],
   ["6.11-9", ["6.11-9"]],
   ["6.14-5", ["6.14-5", ...COMBINED]],
@@ -407,6 +407,8 @@ test("the minimum exchange passes every record it judges on the conforming stand
       ["6.11-2", "pass"],
       ["6.11-9", "pass"],
       ["6.14-5", "pass"],
+      ["4.3-6a", "pass"],
+      ["4.3-6b", "pass"],
       ["6.15-4", "pass"],
       ["6.15-10", "pass"],
       ["6.15-11", "pass"],

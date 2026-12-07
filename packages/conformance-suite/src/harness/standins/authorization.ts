@@ -803,10 +803,24 @@ export function createAuthorizationStandIn(
       const terms = approveDetail(requested, ownerSources, {
         chooseStream: (_request, stream) => {
           // The 6.11-1a and 6.11-1b faults keep an optional stream the owner declined, when the request has a minimum.
+          // The 4.3-6a fault keeps the declined optional stream the same way; the 4.3-6b fault keeps a declined
+          // required stream, so issuance proceeds without it being granted.
           const chosen = choice.streams?.[stream.name];
-          return chosen === null && minimumExchange && (fault === "6.11-1a" || fault === "6.11-1b")
-            ? undefined
-            : chosen;
+          if (
+            chosen === null &&
+            minimumExchange &&
+            (fault === "6.11-1a" || fault === "6.11-1b") &&
+            stream.name === FIXTURE.optional
+          ) {
+            return;
+          }
+          if (chosen === null && fault === "4.3-6a" && stream.name === FIXTURE.optional) {
+            return;
+          }
+          if (chosen === null && fault === "4.3-6b" && stream.name === FIXTURE.stream) {
+            return;
+          }
+          return chosen;
         },
       });
       const pairwiseSubject = fault === "AS-29a" ? subject : pairwise("subject", subject, clientId);
