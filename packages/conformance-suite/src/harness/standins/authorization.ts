@@ -962,8 +962,17 @@ export function createAuthorizationStandIn(
       if (url.origin !== ORIGIN) {
         throw new Error("The authorization fixture does not make network requests.");
       }
-      if (!(running && stateReadable)) {
+      if (!running) {
         return json(503, { error: "temporarily_unavailable" });
+      }
+      if (!stateReadable) {
+        return json(401, {
+          error: {
+            type: "authentication_error",
+            code: "authorization_state.unsupported_legacy_shape",
+            message: "The stored authorization state is unsupported.",
+          },
+        });
       }
       if (url.pathname === P.metadata && request.method === "GET") {
         return json(200, metadata());

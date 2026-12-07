@@ -176,7 +176,42 @@ interface ClauseAssessment extends ClauseRollUp {
 
 const RESULT_PRECEDENCE: readonly ClauseResult[] = ["fail", "not-verified", "advisory", "pass", "not-applicable"];
 
-type CaseFinding = Pick<CaseResult, "detail" | "httpStatuses" | "observation" | "outcome">;
+type CaseFinding = Pick<CaseResult, "detail" | "evidence" | "httpStatuses" | "observation" | "outcome">;
+type CapturedExchange = NonNullable<CaseFinding["evidence"]>[number];
+
+function observedActive(exchange: CapturedExchange | undefined, expected: boolean): boolean {
+  if (exchange?.response?.status !== 200) {
+    return false;
+  }
+  try {
+    const body: unknown = JSON.parse(exchange.response.body);
+    return typeof body === "object" && body !== null && "active" in body && body.active === expected;
+  } catch {
+    return false;
+  }
+}
+
+function clauseCaseOutcome(
+  clause: ClauseEntry,
+  { caseId, outcome }: ClauseCaseEntry,
+  finding: CaseFinding | undefined
+): ClauseCaseOutcome {
+  // AS-8 keeps the RFC SHOULD advisory as a case outcome. Credit its separate
+  // Core MUST only when the report still has the case's two ordered observations.
+  if (clause.clauseId !== "10.8-12" || caseId !== "AS-8/revoked-token-introspects-inactive" || outcome !== "advisory") {
+    return outcome;
+  }
+  const [before, after] = finding?.evidence ?? [];
+  const request = before?.request;
+  return request?.url &&
+    request.method &&
+    after?.request?.url === request.url &&
+    after.request.method === request.method &&
+    observedActive(before, true) &&
+    observedActive(after, false)
+    ? "pass"
+    : "not-verified";
+}
 
 export function caseRole(caseId: string): Role | undefined {
   const scope = caseId.split("/")[0] ?? "";
@@ -259,7 +294,7 @@ export function assessClause(
       return caseBinding === role || (caseBinding === undefined && unresolved);
     });
     const executable = rollUpClauseResult({
-      caseOutcomes: roleCases.map(({ outcome }) => outcome),
+      caseOutcomes: roleCases.map((entry) => clauseCaseOutcome(clause, entry, results.get(entry.caseId))),
       level: clause.level,
       observable: clause.observable,
       ...(gapNote ? { gapNote } : {}),

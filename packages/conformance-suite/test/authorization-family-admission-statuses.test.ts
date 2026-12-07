@@ -335,3 +335,21 @@ for (const [status, error] of [
     assert.equal(result.outcome, "not-verified");
   });
 }
+
+test("AS-21 observes the fixture's structured persisted-state rejection with and without PAR", async () => {
+  await Promise.all(
+    [true, false].map(async (pushedRequests) => {
+      const family = createAuthorizationStandIn(undefined, { pushedRequests });
+      const result = await runFamilyCase(found("AS-21a"), { families: { authorization: family } });
+      assert.equal(result.outcome, "pass", JSON.stringify(result));
+    })
+  );
+});
+
+test("historical narrowing injection witnesses AS-46c, not unexercised security revocation", async () => {
+  const family = createAuthorizationStandIn();
+  family.fault("AS-46a");
+  const results = await runFamilyAssertions(found("AS-46a"), { families: { authorization: family } });
+  assert.equal(results.find(({ caseId }) => caseId.endsWith("@AS-46a"))?.outcome, "not-verified");
+  assert.equal(results.find(({ caseId }) => caseId.endsWith("@AS-46c"))?.outcome, "fail");
+});

@@ -107,3 +107,22 @@ test("single-quoted credential values are absent from every captured report stri
   const response = await request(base, "/diagnostic");
   assert.equal(JSON.stringify(response.evidence).includes(secret), false, JSON.stringify(response.evidence));
 });
+
+test("arbitrarily named headers cannot publish recognizable credentials or unsafe URLs", async (t) => {
+  const { base } = await serve(t, (_req, res) => {
+    res.writeHead(200, {
+      "X-Response-Hint": "Bearer synthetic-opaque-response",
+      "X-Download-Reference":
+        "https://name:synthetic-password@example.invalid/path?signature=synthetic-signature#synthetic-fragment",
+      "X-Other-Reference": "data:text/plain,synthetic-data",
+    });
+    res.end("plain");
+  });
+  const response = await request(base, "/diagnostic", {
+    headers: { "X-Request-Hint": "Basic c3ludGhldGljOnBhc3N3b3Jk" },
+  });
+  const serialized = JSON.stringify(response.evidence);
+  assert.ok(!serialized.includes("synthetic-"));
+  assert.ok(!serialized.includes("c3ludGhldGljOnBhc3N3b3Jk"));
+  assert.ok(serialized.includes("example.invalid/path"));
+});
