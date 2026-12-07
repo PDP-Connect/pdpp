@@ -168,6 +168,11 @@ export const CASE_JUDGEMENTS: Readonly<Record<string, Readonly<Record<string, st
   "RS-26a/withheld-members-are-absent": ALL,
   "RS-30c/required-fields-survive-narrowing": ALL,
   "RS-32a/existing-and-invented-names-refused-alike": ALL,
+  // Record reads and sync: each case is one scripted exchange whose single verdict judges every cited record.
+  "RS-10/unknown-parameters-and-shapes-rejected": ALL,
+  "RS-20c/tombstones-for-removed-records-only": ALL,
+  "RS-21a/tokens-bind-to-their-query-context": ALL,
+  "RS-23a/instance-handles-on-records-and-reads": ALL,
   "RS-21b/session-order-expansion-and-opaque-tokens": {
     "RS-21a": "the case never replays a cursor or token against another grant or query context",
   },

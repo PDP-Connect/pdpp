@@ -117,71 +117,75 @@ const invalidExcluded = defineCase(
   }
 );
 
-const instanceHandles = defineCase("instance-handles-on-records-and-reads", ["RS-23a"], async (family) => {
-  const { instances, records, streams: names, titles } = family.fixture.cast;
-  const seen = new Observation("Reads over a grant that lists two instances", true);
-  const listed = [instances.first, instances.second];
-  const { token } = await grantOf(family, [{ name: names.primary, fields: ["id", "title"], instanceIds: listed }]);
-  const list = await seen.get(family, `/streams/${names.primary}/records`, { token, query: { limit: "100" } });
-  seen.expectResponse(
-    list,
-    list.status === 200 &&
-      dataOf(list).length > 0 &&
-      dataOf(list).every((row) => typeof row.instance_id === "string" && listed.includes(row.instance_id)),
-    "Every record carried one of the handles its grant lists.",
-    "A listed record had a handle outside the grant.",
-    "A protocol decision for the list resource-server reply"
-  );
-  const handleOf = (instance: string) =>
-    dataOf(list).find((row) => row.id === records.shared && row.instance_id === instance);
-  seen.expect(
-    object(handleOf(instances.first)?.data).title === titles.sharedFirst &&
-      object(handleOf(instances.second)?.data).title === titles.sharedSecond,
-    "The same key in two instances carried the handle of the instance that holds it.",
-    "The shared record's rows did not pair each title with its own instance handle.",
-    decodedListReply(list) ? [list] : []
-  );
-  const missing = await seen.get(family, `/streams/${names.primary}/records/${records.shared}`, { token });
-  seen.expectResponse(
-    missing,
-    missing.status === 400 && errorOf(missing).code === "invalid_request",
-    "A single read without instance_id was rejected before lookup.",
-    `A single read without instance_id returned ${missing.status}, not 400 invalid_request, though the grant lists two instances.`,
-    "A protocol decision for the missing resource-server reply"
-  );
-  const second = await seen.get(family, `/streams/${names.primary}/records/${records.shared}`, {
-    token,
-    query: { instance_id: instances.second },
-  });
-  seen.expectResponse(
-    second,
-    second.status === 200 &&
-      object(object(second.json).data).title === titles.sharedSecond &&
-      object(second.json).instance_id === instances.second,
-    "The same key in two instances was told apart by instance_id.",
-    `A read of ${records.shared} in ${instances.second} returned HTTP ${second.status} or an unexpected decoded record.`,
-    "A protocol decision for the second resource-server reply"
-  );
-  const uncovered = await seen.get(family, `/streams/${names.primary}/records/${records.shared}`, {
-    token,
-    query: { instance_id: instances.absent },
-  });
-  seen.expectDecision(
-    resourceDecision(
-      uncovered,
-      () =>
-        uncovered.status === 404 &&
-        errorOf(uncovered).code === "not_found" &&
-        errorOf(uncovered).type === "not_found_error",
-      "decoded refusal or served record for the uncovered instance",
-      decodedRecordReply(uncovered, records.shared)
-    ),
-    "An instance the grant does not cover read as not found.",
-    "The uncovered instance did not produce the required not_found refusal."
-  );
-  await observeSyncHandles(family, seen, token);
-  return seen.outcome();
-});
+const instanceHandles = defineCase(
+  "instance-handles-on-records-and-reads",
+  ["RS-23a", "8.L2336a", "8.13-6"],
+  async (family) => {
+    const { instances, records, streams: names, titles } = family.fixture.cast;
+    const seen = new Observation("Reads over a grant that lists two instances", true);
+    const listed = [instances.first, instances.second];
+    const { token } = await grantOf(family, [{ name: names.primary, fields: ["id", "title"], instanceIds: listed }]);
+    const list = await seen.get(family, `/streams/${names.primary}/records`, { token, query: { limit: "100" } });
+    seen.expectResponse(
+      list,
+      list.status === 200 &&
+        dataOf(list).length > 0 &&
+        dataOf(list).every((row) => typeof row.instance_id === "string" && listed.includes(row.instance_id)),
+      "Every record carried one of the handles its grant lists.",
+      "A listed record had a handle outside the grant.",
+      "A protocol decision for the list resource-server reply"
+    );
+    const handleOf = (instance: string) =>
+      dataOf(list).find((row) => row.id === records.shared && row.instance_id === instance);
+    seen.expect(
+      object(handleOf(instances.first)?.data).title === titles.sharedFirst &&
+        object(handleOf(instances.second)?.data).title === titles.sharedSecond,
+      "The same key in two instances carried the handle of the instance that holds it.",
+      "The shared record's rows did not pair each title with its own instance handle.",
+      decodedListReply(list) ? [list] : []
+    );
+    const missing = await seen.get(family, `/streams/${names.primary}/records/${records.shared}`, { token });
+    seen.expectResponse(
+      missing,
+      missing.status === 400 && errorOf(missing).code === "invalid_request",
+      "A single read without instance_id was rejected before lookup.",
+      `A single read without instance_id returned ${missing.status}, not 400 invalid_request, though the grant lists two instances.`,
+      "A protocol decision for the missing resource-server reply"
+    );
+    const second = await seen.get(family, `/streams/${names.primary}/records/${records.shared}`, {
+      token,
+      query: { instance_id: instances.second },
+    });
+    seen.expectResponse(
+      second,
+      second.status === 200 &&
+        object(object(second.json).data).title === titles.sharedSecond &&
+        object(second.json).instance_id === instances.second,
+      "The same key in two instances was told apart by instance_id.",
+      `A read of ${records.shared} in ${instances.second} returned HTTP ${second.status} or an unexpected decoded record.`,
+      "A protocol decision for the second resource-server reply"
+    );
+    const uncovered = await seen.get(family, `/streams/${names.primary}/records/${records.shared}`, {
+      token,
+      query: { instance_id: instances.absent },
+    });
+    seen.expectDecision(
+      resourceDecision(
+        uncovered,
+        () =>
+          uncovered.status === 404 &&
+          errorOf(uncovered).code === "not_found" &&
+          errorOf(uncovered).type === "not_found_error",
+        "decoded refusal or served record for the uncovered instance",
+        decodedRecordReply(uncovered, records.shared)
+      ),
+      "An instance the grant does not cover read as not found.",
+      "The uncovered instance did not produce the required not_found refusal."
+    );
+    await observeSyncHandles(family, seen, token);
+    return seen.outcome();
+  }
+);
 
 /** A sync session over the same grant: every row and the tombstone of a record removed mid-session carry the grant's handle. */
 async function observeSyncHandles(family: ResourcesFamily, seen: Observation, token: string) {
@@ -483,7 +487,7 @@ const sameRefusal = defineCase("existing-and-invented-names-refused-alike", ["RS
 const defaultOrder: FamilyCase<"resources"> = {
   ...defineCase(
     "list-order-follows-the-frozen-sort-field",
-    ["RS-33a", "8.L2245d", "8.L2220a", "8.L2245b"],
+    ["RS-33a", "8.L2245d", "8.L2220a", "8.L2245b", "8.L2245c", "8.L2245h"],
     async (family) => {
       const { instances, streams: names, orders } = family.fixture.cast;
       const keyed = new Observation("List order without the cursor field", true);
@@ -542,6 +546,8 @@ const defaultOrder: FamilyCase<"resources"> = {
           "8.L2245d": defaultDirection,
           "8.L2220a": defaultDirection,
           "8.L2245b": dated.outcome(),
+          "8.L2245c": dated.outcome(),
+          "8.L2245h": dated.outcome(),
         },
       };
     }
