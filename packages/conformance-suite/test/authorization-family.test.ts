@@ -139,6 +139,8 @@ const ALSO_OBSERVED_BY: Readonly<Record<string, readonly string[]>> = {
   // The binding-neutral AS-5a record stays unjudged; AS-5b and AS-5c observe its OAuth refusal (Core 2518).
   "AS-5a": ["AS-5a/authorization-family-one-selection-form"],
   "AS-30a": ["AS-30d/authorization-family-unmet-minimum-is-access-denied"],
+  // The AS-27b fault accepts a publicly invalid time bound, which is the probe AS-27c refuses, so AS-27c also sees it.
+  "AS-27b": ["AS-27c/authorization-family-public-validation-error-only-for-public-invalidity"],
   // Answering the owner-dependent request with the public error is also a client-visible reason for the owner's private state.
   "AS-27c": ["AS-27d/authorization-family-owner-declaration-failure-is-eligibility"],
   // The fixture's historical AS-46a switch removes the narrowing disposition disclosure

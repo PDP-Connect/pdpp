@@ -23,6 +23,8 @@ export const CASE_JUDGEMENTS: Readonly<Record<string, Readonly<Record<string, st
     "AS-2d":
       "needs the private-capability fixture of AS-2c and an authenticated owner review of its request, where an optional unapproved stream is omitted, or a required-stream or minimum failure ends in access_denied identical to an ordinary refusal, with no private diagnostic reaching the client; the case never reaches that review",
   },
+  "AS-1/authorization-family-rar-envelope": ALL,
+  "6.6-6/authorization-family-closed-detail-members": ALL,
   "AS-5a/authorization-family-one-selection-form": ALL,
   "AS-14a/authorization-family-closed-processing-permissions": ALL,
   "AS-27b/authorization-family-typed-time-bounds": ALL,
