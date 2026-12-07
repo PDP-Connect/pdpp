@@ -30,6 +30,9 @@ if [[ "${1:-}" == inner ]]; then
   export AUTH_MODE=fake AUTH_FAKE_SECRET=$(node -p 'require("crypto").randomBytes(32).toString("base64url")')
   export PDPP_ALLOW_LOCAL=true VANA_MOKSHA_PLATFORM_PRIVATE_KEY= VANA_MAINNET_PLATFORM_PRIVATE_KEY=
   port=$(node -e 'const s=require("net").createServer().listen(0,"127.0.0.1",()=>{console.log(s.address().port);s.close()})')
+  # The suite's Account-shaped peer listens here, in the suite process started below. UU API reads its Account origin
+  # and pinned PDPP client from the environment at start, so both are set for this boot only, never exported earlier.
+  peer_port=$(node -e 'const s=require("net").createServer().listen(0,"127.0.0.1",()=>{console.log(s.address().port);s.close()})')
   uu_pid=
   cleanup() { if [[ -n "$uu_pid" ]]; then kill -TERM "$uu_pid" 2>/dev/null || true; wait "$uu_pid" 2>/dev/null || true; fi; }
   trap cleanup EXIT
@@ -40,7 +43,8 @@ if [[ "${1:-}" == inner ]]; then
     import pg from "pg"; import { drizzle } from "drizzle-orm/node-postgres"; import { migrate } from "drizzle-orm/node-postgres/migrator";
     const client = new pg.Client({ connectionString: process.env.DATABASE_URL }); await client.connect();
     await migrate(drizzle(client), { migrationsFolder: "drizzle" }); await client.end();' > "$UU_DIAGNOSTICS/migrate.log" 2>&1
-  ./node_modules/.bin/next dev --webpack --hostname 127.0.0.1 --port "$port" > "$UU_DIAGNOSTICS/uu-api.log" 2>&1 &
+  VANA_MOKSHA_ACCOUNT_ORIGIN="http://127.0.0.1:$peer_port" VANA_MOKSHA_PDPP_CLIENT_ID=fixture-client \
+    ./node_modules/.bin/next dev --webpack --hostname 127.0.0.1 --port "$port" > "$UU_DIAGNOSTICS/uu-api.log" 2>&1 &
   uu_pid=$!
   for _ in $(seq 1 120); do
     if curl --silent --fail --max-time 5 "http://127.0.0.1:$port/app/api/health" > /dev/null; then break; fi
@@ -55,7 +59,7 @@ if [[ "${1:-}" == inner ]]; then
   # One run assesses and writes the four-outcome report; a Fail or an unverified duty is a result, not a script error.
   rc=0
   UU_BASE_URL="http://127.0.0.1:$port" UU_COMMIT=$UU_TARGET_COMMIT UU_ENC_KEY=$APP_KEY_ENCRYPTION_KEY \
-    UU_SYNTHETIC_PG_OBSERVER=1 node --import tsx src/cli.ts --target src/targets/uu-api-target.ts --quiet \
+    UU_SYNTHETIC_PG_OBSERVER=1 UU_ACCOUNT_PEER_PORT=$peer_port node --import tsx src/cli.ts --target src/targets/uu-api-target.ts --quiet \
       --assessment-json "$UU_OUT/uu-api.report.json" --assessment-markdown "$UU_OUT/uu-api.report.md" || rc=$?
   [[ -s "$UU_OUT/uu-api.report.json" ]] || exit 70
   case "$rc" in 0|1|2) exit "$rc" ;; *) exit 70 ;; esac

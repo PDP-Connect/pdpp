@@ -7,6 +7,7 @@ import type {
   CapturedClientSession,
   ClientActionResult,
   ClientRequest,
+  ClientSelection,
   ClientUnderTest,
 } from "../harness/client-adapter.ts";
 import { issuedTokenMatches } from "../harness/client-adapter.ts";
@@ -83,17 +84,25 @@ function requestParams(request: ClientRequest): URLSearchParams {
   return params;
 }
 
+/** The selection a case hands `authorize`: the client's own when it can name only its catalog's sources, else the fixture's. */
+export function givenSelection(client: ClientUnderTest): ClientSelection {
+  return structuredClone(client.selection ?? FIXTURE_SELECTION);
+}
+
 export function selectionAttempts(client: ClientUnderTest, start: number) {
+  const given = givenSelection(client) as { source?: { id?: string }; streams?: { name?: string }[]; type?: unknown };
+  const givenStream = given.streams?.[0]?.name ?? STREAM;
   return requestAfter(client, start).flatMap((request) => {
     if (request.path !== FIXTURE_AS_PATHS.authorization && request.path !== FIXTURE_AS_PATHS.par) {
       return [];
     }
     const detail = requestedDetail(requestParams(request));
     const source = detail?.source as { id?: string } | undefined;
-    return detail?.type === FIXTURE_SELECTION.type &&
-      source?.id === FIXTURE_SELECTION.source.id &&
+    return detail !== undefined &&
+      detail.type === given.type &&
+      source?.id === given.source?.id &&
       Array.isArray(detail.streams) &&
-      detail.streams.some((row) => row?.name === STREAM)
+      detail.streams.some((row) => row?.name === givenStream)
       ? [detail]
       : [];
   });
