@@ -55,12 +55,48 @@ function credentialEvidenceName(key: string): boolean {
 
 const REDIRECT_SIGNATURE = /^(?:sig|signature|(?:x-amz|x-goog)-signature)$/iu;
 
+const OPAQUE_PATH_VALUE = /^[A-Za-z0-9_~+=-]{24,}$/u;
+const ROUTE_WORDS = /^[a-z]+(?:[-_][a-z]+)+$/u;
+
+function opaquePathValue(value: string): boolean {
+  if (!OPAQUE_PATH_VALUE.test(value) || ROUTE_WORDS.test(value)) {
+    return false;
+  }
+  const counts = new Map<string, number>();
+  for (const character of value) {
+    counts.set(character, (counts.get(character) ?? 0) + 1);
+  }
+  let entropy = 0;
+  for (const count of counts.values()) {
+    const frequency = count / value.length;
+    entropy -= frequency * Math.log2(frequency);
+  }
+  return entropy >= 3.7;
+}
+
+function redactPathSegment(segment: string): string {
+  let decoded = segment;
+  try {
+    decoded = decodeURIComponent(segment);
+  } catch {
+    // Invalid percent/UTF-8 encoding is still possible in captured URLs.
+    decoded = segment.replace(/%(?<hex>[0-7][0-9a-f])/giu, (_match, hex: string) =>
+      String.fromCharCode(Number.parseInt(hex, 16))
+    );
+  }
+  // A percent-encoded delimiter can be part of a value, never a pathname split.
+  return decoded.search(JWT_SECRET) >= 0 || decoded.search(HTTP_AUTH_SECRET) >= 0 || opaquePathValue(decoded)
+    ? encodeURIComponent(REDACTED)
+    : segment;
+}
+
 function redactUrl(url: URL): string {
   if (url.protocol !== "http:" && url.protocol !== "https:") {
     return REDACTED;
   }
   const safe = new URL(url);
   safe.hash = ""; // Fragments are not HTTP evidence and may carry credential material.
+  safe.pathname = safe.pathname.split("/").map(redactPathSegment).join("/");
   for (const key of new Set(safe.searchParams.keys())) {
     if (credentialEvidenceName(key) || REDIRECT_SIGNATURE.test(key)) {
       safe.searchParams.set(key, REDACTED);

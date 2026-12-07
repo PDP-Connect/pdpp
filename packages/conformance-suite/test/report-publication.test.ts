@@ -489,8 +489,8 @@ describe("the AS and RS baseline migrates the same way", () => {
   );
   const migrated = importLegacyAssessment(baseline, { id: "reference", version: "baseline", limits: [] });
 
-  it("keeps all 421 cases with their tallies and an incomplete verdict", () => {
-    assert.equal(migrated.rows.length, 421);
+  it("keeps all 422 cases with their tallies and an incomplete verdict", () => {
+    assert.equal(migrated.rows.length, 422);
     assert.deepEqual(
       migrated.rows.map(({ caseId }) => caseId).sort(byCodeUnit),
       Object.keys(baseline.cases).sort(byCodeUnit)
@@ -498,7 +498,7 @@ describe("the AS and RS baseline migrates the same way", () => {
     assert.doesNotThrow(() => assertNoDrops(Object.keys(baseline.cases), migrated));
     assert.ok(migrated.rows.every(({ subject }) => subject === "reference"));
     assert.deepEqual(migrated.legacyTallies, {
-      pass: 15,
+      pass: 16,
       fail: 10,
       advisory: 1,
       skip: 0,
