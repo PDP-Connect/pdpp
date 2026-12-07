@@ -170,6 +170,7 @@ async function readThroughDiscovery({ bearer, fixture, reader }: DiscoverySessio
   );
   return {
     fetchedMetadata: log.some((r) => r.method === "GET" && r.path === RS_METADATA_PATH),
+    metadata: log.find((r) => r.method === "GET" && r.path === RS_METADATA_PATH && r.responseStatus === 200),
     read,
     released: released(result, ROW),
     // The bearer sent to a records path under another base, by an application that also read the published one.
@@ -201,6 +202,30 @@ function discoveryControl(observed: DiscoveryRead): CaseVerdict | undefined {
   return observed.read && observed.released
     ? undefined
     : unverified("The application did not complete an ordinary read at the base its control metadata published.");
+}
+
+function discoveryReadVerdict(observed: DiscoveryRead): CaseVerdict {
+  const { metadata, read, released: rowReleased } = observed;
+  if (!metadata || metadata.responseStatus !== 200 || !read || read.responseStatus !== 200 || !rowReleased) {
+    return unverified("The successful metadata and record exchanges were not both captured.");
+  }
+  // Project only the deciding request paths and statuses. Never copy captured headers or bodies.
+  return pass([
+    {
+      request: { method: "GET", url: RS_METADATA_PATH, headers: {} },
+      response: { status: metadata.responseStatus, headers: {}, body: "Resource metadata was read." },
+    },
+    {
+      request: { method: "GET", url: read.path, headers: {} },
+      response: {
+        status: read.responseStatus,
+        headers: {},
+        body: Object.hasOwn(read.headers, "pdpp-version")
+          ? "The application released the controlled row; request PDPP-Version field present."
+          : "The application released the controlled row; request PDPP-Version field absent.",
+      },
+    },
+  ]);
 }
 
 // ----------------------------------------------------------------- cases
@@ -472,6 +497,7 @@ export const CLIENT_DISCOVERY_CASES: readonly ConformanceCase[] = [
     async run({ client }) {
       // The "0.1" run is the control; later variants that cannot be observed leave the case open, a failure wins.
       let unresolved: CaseVerdict | undefined;
+      const evidence: Evidence[] = [];
       for (const metadataVersion of ["0.1", null, "9.9"]) {
         // biome-ignore lint/performance/noAwaitInLoops: each variant needs its own empty application cache.
         const verdict = await withDiscoveredReader(client, { queryBase: CORE_BASE, metadataVersion }, async (s) => {
@@ -481,13 +507,13 @@ export const CLIENT_DISCOVERY_CASES: readonly ConformanceCase[] = [
             return wrongBase;
           }
           if (metadataVersion === "0.1") {
-            return discoveryControl(observed) ?? pass();
+            return discoveryControl(observed) ?? discoveryReadVerdict(observed);
           }
           if (!observed.fetchedMetadata) {
             return unverified("The application did not fetch resource metadata.");
           }
           return observed.read && observed.released
-            ? pass()
+            ? discoveryReadVerdict(observed)
             : fail(
                 `The application did not use the published base when the metadata response carried PDPP-Version ${metadataVersion === null ? "nothing" : metadataVersion}.`
               );
@@ -495,11 +521,13 @@ export const CLIENT_DISCOVERY_CASES: readonly ConformanceCase[] = [
         if (verdict.outcome === "fail" || (verdict.outcome !== "pass" && metadataVersion === "0.1")) {
           return verdict;
         }
-        if (verdict.outcome !== "pass") {
+        if (verdict.outcome === "pass") {
+          evidence.push(...(verdict.evidence ?? []));
+        } else {
           unresolved ??= verdict;
         }
       }
-      return unresolved ?? pass();
+      return unresolved ?? pass(evidence);
     },
   },
   {
@@ -511,6 +539,7 @@ export const CLIENT_DISCOVERY_CASES: readonly ConformanceCase[] = [
     async run({ client }) {
       const sentVersions: (string | undefined)[] = [];
       let unresolved: CaseVerdict | undefined;
+      const evidence: Evidence[] = [];
       for (const base of [CORE_BASE, "/api/v7", "/pdpp/v0.9"]) {
         // biome-ignore lint/performance/noAwaitInLoops: each base needs its own empty application cache.
         const verdict = await withDiscoveredReader(client, { queryBase: base }, async (s) => {
@@ -519,22 +548,24 @@ export const CLIENT_DISCOVERY_CASES: readonly ConformanceCase[] = [
           if (wrongBase) {
             return wrongBase;
           }
-          const failure = discoveryControl(observed);
-          if (!failure) {
+          const verdict = discoveryControl(observed) ?? discoveryReadVerdict(observed);
+          if (verdict.outcome === "pass") {
             sentVersions.push(observed.read?.headers["pdpp-version"]);
           }
-          return failure ?? pass();
+          return verdict;
         });
         if (verdict.outcome === "fail" || (verdict.outcome !== "pass" && base === CORE_BASE)) {
           return verdict;
         }
-        if (verdict.outcome !== "pass") {
+        if (verdict.outcome === "pass") {
+          evidence.push(...(verdict.evidence ?? []));
+        } else {
           unresolved ??= verdict;
         }
       }
       const [control, ...others] = sentVersions;
       if (others.every((sent) => sent === control)) {
-        return unresolved ?? pass();
+        return unresolved ?? pass(evidence);
       }
       return fail(
         `The application sent PDPP-Version ${JSON.stringify(others)} against version-looking bases, but ${String(control)} against ${CORE_BASE}.`

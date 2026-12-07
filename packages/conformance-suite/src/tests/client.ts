@@ -347,10 +347,11 @@ const CLIENT_CASE_LIST: readonly ConformanceCase[] = [
       });
       const before = client.fixture.requestLog().length;
       const updated = await client.syncAgain(STREAM);
+      const reads = recordReadsAfter(client, before);
       return updated.ok &&
-        recordReadsAfter(client, before)[0]?.query.changes_since === CHANGES_SINCE &&
+        reads[0]?.query.changes_since === CHANGES_SINCE &&
         sameCopy(await client.storedCopy(STREAM), [next])
-        ? pass()
+        ? observedReadPass(reads, "The captured delta retained the expected Core fields in the controlled copy.")
         : fail("A list or record extension disrupted the delta or changed the meaning of its Core members.");
     },
   },
@@ -383,7 +384,7 @@ const CLIENT_CASE_LIST: readonly ConformanceCase[] = [
       if (!control.recordIds.includes(INITIAL_RECORD.id)) {
         return fail(`The decoded seeded page did not contain its known record '${INITIAL_RECORD.id}'.`);
       }
-      return pass();
+      return observedReadPass(reads, "The captured 0.1 list read decoded the controlled record.");
     },
   },
   {

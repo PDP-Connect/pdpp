@@ -57,6 +57,23 @@ no record is stored. Product inputs named below.
 - authorization, resources, tokens, sourceArtifacts: AS and RS duties. Out of scope for the client role; this
   adapter supplies none of them. Any client-role row in them waits on `authorize`.
 
+## Evidence needed before enabling additional client assessment coverage
+
+A successful seeded read is not proof of the ordinary approval, discovery, or stored-copy lifecycle. Keep
+these cases unverified until a separately authorized isolated deployment records the deciding observations.
+Do not substitute a synthesized success or rely on the existence of a client hook alone.
+
+| Case families | Missing evidence to ask the target owner for |
+| --- | --- |
+| CL-1, CL-12, CL-18, CL-27 and authorization-dependent CL-32 discovery | An ordinary completed approval observed end to end, plus the discovery and authorization decisions that preceded it. A seeded grant does not demonstrate these. |
+| CL-28 issuer-bound lifecycle | Correlated ordinary lifecycle observations attributable to the issuing peers, with restart evidence only where the client claims that behavior. |
+| CL-3 to CL-5 and CL-10 stored-copy and synchronization variants | Actual client-owned sync or read-back observations for the claimed capability. An SDK embedded by a separate app is a different target. |
+| Held-data copy, use, disposal, and time-dependent rows | Authorized deployment declaration and independently observed lifecycle state where relevant. A payload not returned from this API is not proof it was never retained; keep applicability tied to the actual Core condition. |
+
+Use named observations with the route shape and status, not capture bodies or credentials. Bind results to
+the deployed product and suite revisions. Missing prerequisites remain setup errors; do not read or log a
+secret to fill an evidence gap.
+
 ## Boot
 
 Local only. UU API needs Postgres (provided by `test-sandbox --pg 18`), `AUTH_MODE=fake` with
