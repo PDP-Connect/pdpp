@@ -3,6 +3,7 @@
 
 import { validateListEnvelope } from "@pdpp/list-envelope";
 import { EVIDENCE_BODY_LIMIT } from "../report/result.ts";
+import { CORE_EXPAND_QUERY as EXPAND } from "./evidence-routes.ts";
 import { CORE_HTTP_VERSION, expansionValidationUnavailable } from "./http.ts";
 import type { Evaluation, Finding } from "./passive-findings.ts";
 import { unobserved, verified, violated } from "./passive-findings.ts";
@@ -39,7 +40,6 @@ export interface SyncExpansionTranscript {
   };
 }
 
-const EXPAND = "expand[]";
 const EXPAND_LIMIT = /^expand_limit\[[^[\]]+\]$/u;
 const POSITIVE_INTEGER = /^[1-9][0-9]*$/u;
 const LIST_PATH = /\/streams\/[^/]+\/records$/u;

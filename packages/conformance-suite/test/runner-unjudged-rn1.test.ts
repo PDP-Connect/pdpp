@@ -178,3 +178,20 @@ it("a recorded single-duty failure survives an unrelated teardown exception", as
   assert.equal((await runFamilyCase(candidate, adapter)).outcome, "fail");
   assert.equal((await runFamilyAssertions(candidate, adapter))[0]?.outcome, "fail");
 });
+
+it("keeps sourced group failures without claiming attribution to the cited duties", async () => {
+  const candidate: FamilyCase<"authorization"> = {
+    caseId: "fixture/unbound-group-failure",
+    family: "authorization",
+    requirements: requirementRecords([A, B]),
+    verdict: "per-record",
+    run: async () => sourced,
+  };
+  const outcomes = await runFamilyAssertions(candidate, adapter);
+  assert.equal(outcomes.length, 2);
+  for (const result of outcomes) {
+    assert.equal(result.outcome, "fail");
+    assert.ok(result.detail.includes("not attributed to an individual duty"));
+    assert.deepEqual(result.evidence, evidence);
+  }
+});

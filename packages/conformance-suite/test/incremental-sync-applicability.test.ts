@@ -24,6 +24,7 @@ import { once } from "node:events";
 import { createServer } from "node:http";
 import { describe, it } from "node:test";
 import type { SeededStream, TargetAdapter } from "../src/harness/adapter.ts";
+import { requestUrlOnWire } from "../src/harness/http.ts";
 import { makeContext, runCase } from "../src/harness/runner.ts";
 import { assessClause } from "../src/report/requirements.ts";
 import { clauseById } from "../src/requirements/matrix.ts";
@@ -288,7 +289,10 @@ for (const [scenario, pageCount, outcome, observedPages] of [
     }
     if (outcome === "fail") {
       assert.ok(result.detail?.includes("page 2"), result.detail ?? "");
-      assert.equal(new URL(result.evidence?.at(-1)?.request.url ?? "").searchParams.get("cursor"), "page-2");
+      const last = result.evidence?.at(-1);
+      assert.ok(last);
+      assert.equal(new URL(requestUrlOnWire(last) ?? "").searchParams.get("cursor"), "page-2");
+      assert.equal(new URL(last.request.url).searchParams.get("cursor"), "<redacted>");
     }
   });
 }
@@ -399,7 +403,7 @@ for (const [order, missing, omitInventory, expected] of [
       order.filter((name) => name !== omitInventory)
     );
     assert.deepEqual(
-      result.evidence?.map((item) => new URL(item.request.url).pathname),
+      result.evidence?.map((item) => new URL(requestUrlOnWire(item) ?? "").pathname),
       reads.map((name) => `/v1/streams/${name}/records`)
     );
     if (expected === "fail") {

@@ -46,8 +46,7 @@ const isCoreRole = (role: ClauseRole) => CORE_ROLES.some((core) => core === role
 /**
  * Plan every Core duty for the claimed roles.
  *
- * A record gets each case that asserts its id. A signed-statement record without a case gets a
- * statement slot. Any other record without a case is Not verified for a suite gap. An external
+ * A signed-statement record always gets a statement slot. Other records get each case that asserts the id. Any other record without a case is Not verified for a suite gap. An external
  * actor's records are assessed only when that actor's artifact is supplied.
  */
 export function buildAssessmentPlan({
@@ -88,10 +87,10 @@ export function buildAssessmentPlan({
       continue;
     }
     const found = byRecord.get(record.id);
-    if (found?.length) {
-      entries.push({ kind: "cases", record, cases: found });
-    } else if (record.evidenceMethod === "signed-statement") {
+    if (record.evidenceMethod === "signed-statement") {
       entries.push({ kind: "statement-slot", record });
+    } else if (found?.length) {
+      entries.push({ kind: "cases", record, cases: found });
     } else {
       entries.push({
         kind: "gap",

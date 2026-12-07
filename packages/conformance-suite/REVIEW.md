@@ -235,14 +235,14 @@ Run the versioned suite from a pinned checkout and use its `--assessment-json`
 output, not a viewer, legacy summary, or hand-edited counts.
 
 ```sh
-pnpm --filter @pdpp/conformance-suite exec node --import tsx src/cli.ts admissions --report assessment.json --intake intake.json
+pnpm --filter @pdpp/conformance-suite exec node --import tsx src/cli.ts admissions --report assessment.json --intake intake.json --programme-key programme-key.pem --intake-signature intake-signature.txt
 ```
 
 The intake workflow, not the applicant's report, supplies the checked facts:
 `roles` (Accessor = `client`, Operator = `authorization-server` /
 `resource-server`, Source = `source-declaration`),
 `specificationVersion`, `completeForm`, `accountabilityConfirmed`, `dco`,
-`reproductionVerified`, and the exact `suiteRevision`. It also supplies
+`reproductionVerified`, the exact `suiteRevision`, and `reproducedReportSha256` (the lowercase SHA-256 of the exact report bytes independently verified by the reproducer, not a digest supplied by the applicant). Changing or reserializing the report after reproduction requires binding a newly verified digest. It also supplies
 applicable Source evidence (`sourceSchemaValidated`, `sourceEndpointsResolved`,
 and `sourceUpdate` / `sourceSubmitterAuthorized` for an update), and the
 Verified evidence checks (`corporateIdentityAttached`; for Accessor,
@@ -250,16 +250,19 @@ Verified evidence checks (`corporateIdentityAttached`; for Accessor,
 Run this against the intake facts maintained by the registry, not a second
 applicant-controlled JSON document.
 
-Reviewed residual statements can cover only an independently screened
+Signed statements can cover only an independently screened
 signed-statement slot, never an executable assertion. To use them, pass
 `--statements`, `--trust-root`, `--subject` and the current `--revocations`
 file. The verified intake `reportSubjectSha256` must bind the exact
 assessed subject to those artifact/configuration pins. Trust keys and
-revocations belong to the maintainer, not the applicant. The provisional
-policy is off for Registered; opt in with `--allow-reviewed-residual` only
-for an explicit programme trial pending a governance decision. Neither
-policy rewrites the suite verdict. Renewal uses a new assessment and newly
-screened evidence; old coverage is not carried over.
+revocations belong to the maintainer, not the applicant; the programme key
+and intake signature are likewise supplied separately from the submission,
+as in the invocation above, and omitting them blocks admission. A freshly
+screened self-attestation from the accountable party (the statement signer
+must be the subject party) is admitted for Registered by default and shown
+as attested, never Pass; a third party's statement does not close the slot.
+Screening does not rewrite the suite verdict. Renewal uses a new assessment
+and newly screened evidence; old coverage is not carried over.
 
 Each role has separate Registered and Verified eligibility and Appendix A
 blockers with affected requirement IDs. Exit 0 means every requested role
@@ -268,12 +271,10 @@ passes the selected gate (`--level registered` by default, or
 eligibility still needs the public committee recommendation. This command
 does not award, renew, publish, or revoke a status.
 
-The automated Registered gate does not accept reviewed residuals by default.
-`--allow-reviewed-residual` is an explicit programme trial pending the
-governance decision, not a default or a status award. Have intake record the
-verified `reportSubjectId` and `reportSubjectVersion` rather than copying them
-from applicant-supplied JSON. Verified Source additionally needs
-`sourcePublisherIsDataHolder` and committee review under §5.5.
+Have intake record the verified `reportSubjectId` and
+`reportSubjectVersion` rather than copying them from applicant-supplied
+JSON. Verified Source additionally needs `sourcePublisherIsDataHolder` and
+committee review under §5.5.
 
 `admissions --level registered` (default) and `--level verified` set the
 eligibility exit-code target; 0 = all requested roles eligible at that level,
