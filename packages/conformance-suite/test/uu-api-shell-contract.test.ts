@@ -3,7 +3,7 @@
 
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -38,16 +38,16 @@ test("UU wrapper records clean exact synthetic inputs and does not flatten setup
     // server, impersonates the real sandbox, or establishes deployed UU API behavior.
     writeFileSync(
       join(bin, "test-sandbox"),
-      '#!/bin/sh\nif [ "$FIXTURE_EXIT" = 2 ]; then printf "{}" > "$UU_OUT/uu-api.report.json"; fi\nexit "$FIXTURE_EXIT"\n',
+      '#!/bin/sh\nif [ "$FIXTURE_EXIT" = 2 ]; then printf "{}" > "$UU_OUT/uu-api.report.json"; if [ "$FIXTURE_MODE" != partial ]; then printf "Report" > "$UU_OUT/uu-api.report.md"; fi; fi\nexit "$FIXTURE_EXIT"\n',
       { mode: 0o700 }
     );
-    const run = (name: string, dir: string, inner: number, allow = true) =>
+    const run = (name: string, dir: string, inner: number, allow = true, mode = "complete") =>
       spawnSync(
         "bash",
         [command, "run", "--uu-checkout", dir, "--out", join(tmp, name), ...(allow ? ["--allow-unpinned"] : [])],
         {
           encoding: "utf8",
-          env: { PATH: `${bin}:${process.env.PATH}`, HOME: tmp, FIXTURE_EXIT: String(inner) },
+          env: { PATH: `${bin}:${process.env.PATH}`, HOME: tmp, FIXTURE_EXIT: String(inner), FIXTURE_MODE: mode },
         }
       ).status;
     assert.equal(run("not-the-pin", target, 2, false), 64);
@@ -61,6 +61,13 @@ test("UU wrapper records clean exact synthetic inputs and does not flatten setup
     assert.equal(run("missing", join(tmp, "missing-target"), 2), 64);
     assert.equal(run("sandbox-setup", target, 64), 64);
     assert.equal(run("no-report", target, 1), 70);
+    assert.equal(run("partial", target, 2, true, "partial"), 70);
+    assert.equal(provenance.assessment_exit_code, 2);
+    for (const name of ["no-report", "partial", "sandbox-setup"]) {
+      for (const file of ["uu-api.report.json", "uu-api.report.md", "uu-api.provenance.json"]) {
+        assert.equal(existsSync(join(tmp, name, file)), false, `${name}: ${file}`);
+      }
+    }
     writeFileSync(join(target, "tracked"), "changed input");
     assert.equal(run("dirty-target", target, 2), 64);
     assert.equal(git(target, ["restore", "tracked"]).status, 0);

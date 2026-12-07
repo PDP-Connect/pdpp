@@ -4,6 +4,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import type { TokenLifecycleFamily, TokenLifecycleFault, TokenOwnerChoice } from "../harness/families/tokens.ts";
+import { TokenFamilyCapture } from "../harness/families/tokens.ts";
 import { isNonDecision, request } from "../harness/http.ts";
 import type { FamilyCase } from "../harness/runner.ts";
 import { MissingFamilyInput } from "../harness/runner.ts";
@@ -63,7 +64,7 @@ function lifecycleFieldOutcome(
   contradictory: string
 ): Decision {
   if (!observation.decoded) {
-    return isNonDecision(observation.status) || observation.status === 200 ? "not-verified" : "fail";
+    return observation.decodedRefusal ? "fail" : "not-verified";
   }
   if (!observation.bound) {
     return "fail";
@@ -211,23 +212,48 @@ function stringList(value: unknown, allowEmpty = false): string[] | undefined {
   return value as string[];
 }
 
-async function oauth(family: TokenLifecycleFamily) {
-  const metadata = await request(family.metadataUrl, family.metadataUrl, { redirect: "manual" });
+const routes = {
+  pushed_authorization_request_endpoint: "POST PAR endpoint",
+  pdpp_grant_lifecycle_endpoint: "POST lifecycle endpoint",
+  revocation_endpoint: "POST revocation endpoint",
+  token_endpoint: "POST token endpoint (authorization code)",
+} as const;
+
+function tokenRoute(grantType: string | undefined, replay: boolean) {
+  if (replay) {
+    return "POST token endpoint (repeated authorization code)";
+  }
+  return grantType === "refresh_token" ? "POST token endpoint (refresh)" : routes.token_endpoint;
+}
+
+interface CapturingTokenFamily extends TokenLifecycleFamily {
+  readonly capture: TokenFamilyCapture;
+}
+
+async function oauth(family: CapturingTokenFamily) {
+  const { capture } = family;
+  const metadata = capture.response(
+    "GET AS metadata",
+    await request(family.metadataUrl, family.metadataUrl, { redirect: "manual" })
+  );
   input(metadata.status === 200, "RFC 8414 metadata");
   const document = object(metadata.json);
   const { client } = family;
   const endpoint = (name: string) => input(text(document[name]), `RFC 8414 ${name}`);
-  const post = (name: string, fields: Record<string, string>) =>
-    request(family.metadataUrl, endpoint(name), {
+  const post = async (name: keyof typeof routes, fields: Record<string, string>, replay = false) => {
+    const response = await request(family.metadataUrl, endpoint(name), {
       body: new URLSearchParams(fields).toString(),
       headers: { ...client.headers, "Content-Type": "application/x-www-form-urlencoded" },
       method: "POST",
       redirect: "manual",
     });
+    const route = name === "token_endpoint" ? tokenRoute(fields.grant_type, replay) : routes[name];
+    return capture.response(route, response);
+  };
   let lastRedemption: Record<string, string> | undefined;
   return {
     /** Redeem the last authorization code again: a second issuance attempt against the same grant. */
-    redeemAgain: () => post("token_endpoint", input(lastRedemption, "A previous authorization code redemption")),
+    redeemAgain: () => post("token_endpoint", input(lastRedemption, "A previous authorization code redemption"), true),
     async exchange(details: readonly unknown[], choice?: TokenOwnerChoice) {
       const verifier = randomBytes(32).toString("base64url");
       const challenge = createHash("sha256").update(verifier).digest("base64url");
@@ -258,22 +284,20 @@ async function oauth(family: TokenLifecycleFamily) {
         location = await family.approve(owner.href, choice);
       } else {
         input(!choice, "Owner approval control for an owner-chosen grant");
-        const approval = await request(family.metadataUrl, endpoint("authorization_endpoint"), {
-          query,
-          redirect: "manual",
-        });
+        const approval = capture.response(
+          "GET authorization endpoint",
+          await request(family.metadataUrl, endpoint("authorization_endpoint"), { query, redirect: "manual" })
+        );
         input(approval.status === 302, "Approved synthetic authorization");
         location = approval.headers.get("location");
       }
       input(location, "Authorization callback");
-      const callback = new URL(location as string, client.redirectUri);
+      const callback = input(URL.parse(location as string, client.redirectUri), "Decoded authorization callback URL");
       const redirect = new URL(client.redirectUri);
-      input(
-        callback.origin === redirect.origin &&
-          callback.pathname === redirect.pathname &&
-          callback.searchParams.get("state") === state,
-        "Authorization response bound to this transaction"
-      );
+      const matchesRedirect = callback.origin === redirect.origin && callback.pathname === redirect.pathname;
+      const hasExpectedState = callback.searchParams.get("state") === state;
+      capture.approval(callback.searchParams.has("code"), matchesRedirect, hasExpectedState);
+      input(matchesRedirect && hasExpectedState, "Authorization response bound to this transaction");
       const code = input(callback.searchParams.get("code"), "Approved authorization code");
       lastRedemption = {
         grant_type: "authorization_code",
@@ -327,7 +351,18 @@ function lifecycleObservation(response: Awaited<ReturnType<OAuth["lifecycle"]>>,
     response.status === 200 &&
     typeof answer.grant_id === "string" &&
     (typeof answer.read_state === "string" || typeof answer.error === "string");
-  return { status: response.status, answer: decoded ? answer : undefined, decoded, bound: answer.grant_id === grantId };
+  const decodedRefusal =
+    response.status >= 400 &&
+    response.status < 500 &&
+    !isNonDecision(response.status) &&
+    !!text(object(response.json).error);
+  return {
+    status: response.status,
+    answer: decoded ? answer : undefined,
+    decoded,
+    decodedRefusal,
+    bound: answer.grant_id === grantId,
+  };
 }
 
 function combines(decisions: readonly ("pass" | "fail" | "not-verified")[]): AssertionOutcome["outcome"] {
@@ -344,7 +379,7 @@ function combines(decisions: readonly ("pass" | "fail" | "not-verified")[]): Ass
 function defineCase(
   id: TokenLifecycleFault,
   slug: string,
-  run: FamilyCase<"tokens">["run"],
+  run: (family: CapturingTokenFamily) => ReturnType<FamilyCase<"tokens">["run"]>,
   alsoObserves: readonly string[] = [],
   verdict?: FamilyCase<"tokens">["verdict"]
 ): FamilyCase<"tokens"> {
@@ -352,7 +387,15 @@ function defineCase(
     caseId: `${id}/${slug}`,
     family: "tokens",
     requirements: requirementRecords([id, ...alsoObserves]),
-    run,
+    async run(family) {
+      const capture = new TokenFamilyCapture();
+      const outcome = await run({
+        ...family,
+        capture,
+        introspect: async (token) => capture.introspection(await family.introspect(token)),
+      });
+      return "byRecord" in outcome ? outcome : capture.attach(outcome);
+    },
     ...(verdict && { verdict }),
   };
 }
@@ -483,10 +526,7 @@ const singleUseWindow = defineCase("AS-10", "token-family-first-single-use-windo
     deadline = opened + granted.body.expires_in * 1000;
   }
   const initial = await family.read(granted.token);
-  const initialBody = await initial
-    .clone()
-    .json()
-    .catch(() => undefined);
+  const initialBody = await family.capture.readBody(initial);
   if (
     initial.status !== 200 ||
     initial.headers.get("PDPP-Version") !== "0.1" ||
@@ -517,10 +557,7 @@ const singleUseWindow = defineCase("AS-10", "token-family-first-single-use-windo
   // A second issuance against the consumed grant, outside the window and outside any refresh family.
   // Not observed here: atomicity of the consumption under concurrent redemption, and a later token of
   // a refresh family inside the window (a single-use grant has no refresh token, AS-20).
-  const readBody = await read
-    ?.clone()
-    .json()
-    .catch(() => undefined);
+  const readBody = await family.capture.readBody(read);
   const again = await as.redeemAgain().catch(() => undefined);
   const readServed =
     read?.status === 200 &&
@@ -620,6 +657,9 @@ const refreshEligibility = defineCase("AS-20", "token-family-no-single-use-refre
   if (isNonDecision(replay.status) || replay.status === 401 || replay.status === 403 || replay.status === 404) {
     return unresolved("Superseded refresh replay", `A decoded invalid_grant decision; observed HTTP ${replay.status}.`);
   }
+  if (!(text(replayBody.error) || text(replayBody.access_token) || text(replayBody.refresh_token))) {
+    return unresolved("Superseded refresh replay", "A decoded issuance or OAuth error in the replay reply");
+  }
   if (replay.status !== 400 || replayBody.error !== "invalid_grant") {
     return observed(
       "Continuous refresh family rotation and replay handling",
@@ -684,6 +724,7 @@ const confidentialDisposition = defineCase(
     await crash();
     const interruption = await as.revoke(refresh, { pdpp_disposition: "delete" }).catch(() => undefined);
     input(interruption === undefined, "Interrupted revocation exchange without an acknowledgement");
+    family.capture.unacknowledgedRevocation();
     await restart();
     const after = lifecycleObservation(await as.lifecycle(first.id), first.id);
     const afterAnswer = after.answer ?? {};
@@ -698,7 +739,7 @@ const confidentialDisposition = defineCase(
     await advance(endedAt + 120_000);
     const retried = await as.revoke(refresh, { pdpp_disposition: "delete" }).catch(() => undefined);
     if (!after.decoded) {
-      if (isNonDecision(after.status) || after.status === 200) {
+      if (!after.decodedRefusal) {
         return unresolved(
           "Lifecycle assessment after restart",
           `A decoded terminal answer; observed HTTP ${after.status}.`
@@ -767,7 +808,10 @@ const refreshResult = defineCase("AS-32", "token-family-refresh-returns-frozen-g
   const body = object(next.json);
   input(next.status === 200 && text(body.access_token) !== undefined, "Observed refresh access token issuance");
   const introspection = tokenObservation(await family.introspect(text(body.access_token) as string));
-  if (!Array.isArray(introspection.body.authorization_details)) {
+  if (
+    (introspection.status !== undefined && introspection.status !== 200) ||
+    !Array.isArray(introspection.body.authorization_details)
+  ) {
     return unresolved("Refresh successor introspection", "The introspection authorization_details result");
   }
   if (!(completeGrantDetails(first.details) && completeGrantDetails(body.authorization_details))) {
@@ -912,7 +956,7 @@ const orderedAssessment = defineCase(
     );
     const after = lifecycleObservation(await as.lifecycle(first.id, refresh), first.id);
     if (!after.decoded) {
-      if (isNonDecision(after.status) || after.status === 200 || !after.bound) {
+      if (!(after.decodedRefusal && after.bound)) {
         return unresolved(
           "Lifecycle query after acknowledged erasure",
           `A decoded effective erasure instruction; observed HTTP ${after.status}.`
@@ -988,10 +1032,7 @@ const recovery = defineCase("AS-47", "token-family-recovery-is-lifecycle-only", 
   const status = await family.introspect(token).catch(() => undefined);
   const read = await family.read(token).catch(() => undefined);
   const state = stateResponse ? lifecycleObservation(stateResponse, grant.id) : undefined;
-  const readBody = await read
-    ?.clone()
-    .json()
-    .catch(() => undefined);
+  const readBody = await family.capture.readBody(read);
   const challenge = read?.headers.get("WWW-Authenticate") ?? "";
   if (rows(object(readBody).data).length > 0) {
     return observed(
@@ -1129,19 +1170,24 @@ const bindingsKept = defineCase(
     );
     await advance(endedAt + 400 * DAY);
     const after = lifecycleObservation(await as.lifecycle(granted.id), granted.id);
+    const { capture } = family;
     if (!after.decoded) {
-      if (isNonDecision(after.status) || after.status === 200) {
-        return unresolved(
-          "Late lifecycle query for the ended grant",
-          `A decoded late terminal answer; observed HTTP ${after.status}.`
-        );
-      }
-      return observed(
-        "Lifecycle assessments right after the ending and over a year later",
-        false,
-        "",
-        "The AS refused a valid late lifecycle query."
+      const missing = unresolved(
+        "Late lifecycle query for the ended grant",
+        `A decoded late terminal answer; observed HTTP ${after.status}.`
       );
+      const retention = after.decodedRefusal
+        ? capture.attach(
+            observed(
+              "Lifecycle assessments right after the ending and over a year later",
+              false,
+              "",
+              "The AS refused a valid late lifecycle query."
+            ),
+            "lifecycle"
+          )
+        : missing;
+      return { byRecord: { "AS-44i": retention, "7.23-34": missing, "7.23-35": missing } };
     }
     const answer = after.answer ?? {};
     const firstErasure = object(before.erasure);
@@ -1162,23 +1208,32 @@ const bindingsKept = defineCase(
       );
     return {
       byRecord: {
-        "AS-44i": observed(
-          "Lifecycle answer for the ended grant after a long interval",
-          retentionCommon,
-          "The AS retained the grant's terminal state and ending instant.",
-          "The AS changed or lost the grant's terminal state or ending instant."
+        "AS-44i": capture.attach(
+          observed(
+            "Lifecycle answer for the ended grant after a long interval",
+            retentionCommon,
+            "The AS retained the grant's terminal state and ending instant.",
+            "The AS changed or lost the grant's terminal state or ending instant."
+          ),
+          "lifecycle"
         ),
-        "7.23-34": observed(
-          "Lifecycle grant binding after a long interval",
-          after.bound,
-          "The lifecycle answer remained bound to the requested grant.",
-          "The lifecycle answer lost or changed the requested grant binding."
+        "7.23-34": capture.attach(
+          observed(
+            "Lifecycle grant binding after a long interval",
+            after.bound,
+            "The lifecycle answer remained bound to the requested grant.",
+            "The lifecycle answer lost or changed the requested grant binding."
+          ),
+          "late-lifecycle"
         ),
-        "7.23-35": observed(
-          "Erasure instruction after a long interval",
-          sameErasure,
-          "The AS retained the same erasure instruction.",
-          "The AS lost or changed the erasure instruction while no completion was reported."
+        "7.23-35": capture.attach(
+          observed(
+            "Erasure instruction after a long interval",
+            sameErasure,
+            "The AS retained the same erasure instruction.",
+            "The AS lost or changed the erasure instruction while no completion was reported."
+          ),
+          "lifecycle"
         ),
       },
     };
@@ -1190,10 +1245,7 @@ const bindingsKept = defineCase(
 const inactiveBearer = defineCase("RS-19", "token-family-rejects-unknown-bearer", async (family) => {
   const grant = await issue(family, await oauth(family));
   const control = await family.read(grant.token);
-  const controlBody = await control
-    .clone()
-    .json()
-    .catch(() => undefined);
+  const controlBody = await family.capture.readBody(control);
   if (
     control.status !== 200 ||
     control.headers.get("PDPP-Version") !== "0.1" ||
@@ -1203,10 +1255,7 @@ const inactiveBearer = defineCase("RS-19", "token-family-rejects-unknown-bearer"
   }
   const refused = await family.read("token-family-unknown-bearer");
   const challenge = refused.headers.get("WWW-Authenticate") ?? "";
-  const refusedBody = await refused
-    .clone()
-    .json()
-    .catch(() => undefined);
+  const refusedBody = await family.capture.readBody(refused);
   if (rows(object(refusedBody).data).length > 0) {
     return observed(
       "Ordinary Core exchange with an unknown bearer",

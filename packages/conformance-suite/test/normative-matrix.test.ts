@@ -8,6 +8,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { REPORT_CLASSIFICATION_CHECK_IDS } from "../src/report/classification.ts";
 import { caseRole } from "../src/report/requirements.ts";
 import { isCoreRole, REQUIREMENTS } from "../src/requirements/catalog.ts";
 import { evidenceProcedureFor } from "../src/requirements/evidence-plans.ts";
@@ -151,11 +152,20 @@ test("each role bound by a machine-observable MUST with cases has an observation
   }
 });
 
-test("a partial clause names its cases and the part they leave out", () => {
-  const bad = clauses
-    .filter((clause) => clause.partial && (clause.caseIds.length === 0 || !clause.gapNote?.trim()))
-    .map((clause) => clause.clauseId);
-  assert.deepEqual(bad, [], `Partial clauses need at least one case and a gapNote naming the gap: ${bad.join(", ")}.`);
+test("a partial clause names a registered check and the part it leaves out", () => {
+  const publisherChecks = new Set<string>(REPORT_CLASSIFICATION_CHECK_IDS);
+  const bad = clauses.filter((clause) => {
+    if (!clause.partial) {
+      return false;
+    }
+    const artifactChecks = clause.publisherCheckIds ?? [];
+    const registeredArtifactCheck =
+      clause.observable === "artifact-static" &&
+      artifactChecks.some((id) => id === clause.clauseId) &&
+      artifactChecks.every((id) => publisherChecks.has(id));
+    return !clause.gapNote?.trim() || (clause.caseIds.length === 0 && !registeredArtifactCheck);
+  }).map((clause) => clause.clauseId);
+  assert.deepEqual(bad, [], `Partial clauses need a registered check and a gapNote naming the gap: ${bad.join(", ")}.`);
 });
 
 test("partial cases do not count as full MUST-clause coverage", () => {

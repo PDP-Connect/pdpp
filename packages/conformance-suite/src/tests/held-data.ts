@@ -11,6 +11,8 @@ import type {
   HeldDataState,
   StoredData,
 } from "../harness/held-data-deployment.ts";
+import { AsyncLocalStorage } from "node:async_hooks";
+import type { AssertionEvidence } from "../report/result.ts";
 import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
 import { fail, unverified as notVerified, pass } from "../harness/runner.ts";
 import { absentCapability, DOWNSTREAM_HOLDERS, OWN_DISCONNECT } from "./held-data-absence.ts";
@@ -21,6 +23,38 @@ export const T0 = Date.UTC(2026, 6, 1);
 export const DELETE_BOUND = 30 * DAY;
 
 export type ClientScenario = (fixture: HeldDataFixture, deployment: HeldDataDeployment) => Promise<CaseVerdict>;
+
+const heldDataReadbacks = new AsyncLocalStorage<AssertionEvidence[]>();
+
+/** Retain only authored, numeric readback facts. No opaque target labels, values or claim identifiers. */
+export async function captureHeldDataReadbacks<T>(run: () => Promise<T>) {
+  const evidence: AssertionEvidence[] = [];
+  const result = await heldDataReadbacks.run(evidence, run);
+  return { result, evidence };
+}
+
+function observedHeldDataFixture(fixture: HeldDataFixture): HeldDataFixture {
+  const evidence = heldDataReadbacks.getStore();
+  if (!evidence) return fixture;
+  return new Proxy(fixture, {
+    get(target, key) {
+      if (key === "observe") {
+        return async () => {
+          const state = await target.observe();
+          // Each count is from the returned storage/operation readback the case actually consumed.
+          // A logged snapshot is not itself a pass; its specific oracle still has to pass.
+          evidence.push({
+            source: "Held-data fixture readback",
+            observation: `Readback ${evidence.length + 1}: ${state.stored.length} stored copies; ${state.uses.length} use events; ${state.receipts.length} receipts; ${state.disposals.length} disposals; ${state.attempts.length} lifecycle attempts.`,
+          });
+          return state;
+        };
+      }
+      const value = Reflect.get(target, key, target);
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  });
+}
 
 /** Teardown is secondary to a fixture's already observed outcome. */
 export async function finishHeldDataScenario<T>(close: () => Promise<void>, run: () => Promise<T>): Promise<T> {
@@ -97,7 +131,7 @@ export function heldDataCase(
       return finishHeldDataScenario(
         () => fixture.close(),
         async () => {
-          const verdict = await run(fixture, deployment);
+          const verdict = await run(observedHeldDataFixture(fixture), deployment);
           const observed = { ...observation, ...verdict.observation };
           const scope = {
             ...observed.deployment,
