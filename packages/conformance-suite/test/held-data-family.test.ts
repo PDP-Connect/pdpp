@@ -123,9 +123,27 @@ function declaring(options: Parameters<ReturnType<typeof createHeldDataStandIn>[
   return { ...standIn, openClient: (own = {}) => standIn.openClient({ ...own, ...options }) };
 }
 
+for (const requirementId of ["CL-8a", "CL-8b"] as const) {
+  test(`${requirementId} is not verified when the client only declares the capability absent`, async () => {
+    const own = HELD_DATA_FAMILY_CASES.filter((testCase) => testCase.requirements[0].id === requirementId);
+    assert.ok(own.length);
+    const family = declaring({ declaresProvenancePolicy: false });
+    const results = (
+      await Promise.all(own.map((testCase) => runFamilyAssertions(testCase, { families: { heldData: family } })))
+    ).flat();
+    assert.ok(results.length);
+    for (const result of results) {
+      // Core line 2627 makes actual policy dependence the condition, not the adapter's declaration.
+      assert.ok(result.outcome === "not-verified", JSON.stringify(result));
+      assert.ok(result.missingInput.includes("independent evidence"));
+      assert.ok(result.missingInput.includes("Core line 2627"));
+    }
+    const report = buildAssessmentReport({ subject, plan: own.flatMap(familyPlanItems), results });
+    assert.equal(report.exitCode, 2);
+  });
+}
+
 for (const [requirementId, options] of [
-  ["CL-8a", { declaresProvenancePolicy: false }],
-  ["CL-8b", { declaresProvenancePolicy: false }],
   ["C8-1", { absent: ["processor", "backup"] }],
   ["O2-1", { absent: ["summary", "processor", "score", "embedding", "shared-link", "tool-call"] }],
   ["P4-1", { absent: ["client-disconnect"] }],

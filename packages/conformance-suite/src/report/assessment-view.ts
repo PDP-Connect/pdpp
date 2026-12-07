@@ -14,12 +14,44 @@ export function assessmentText(value: string): string {
   );
 }
 
-/** The exit code the required outcomes imply: a failure beats incomplete evidence, which beats a pass. */
-function impliedExitCode(failed: number, unverified: number): 0 | 1 | 2 {
-  if (failed > 0) {
-    return 1;
+/** Check the record/assertion join before accepting a successful imported report. */
+function hasCompleteCoverage(report: AssessmentReport, required: readonly RecordAssessment[]): boolean {
+  if (!(report.subject.id.trim() && report.subject.version.trim() && required.length && report.required.length)) {
+    return false;
   }
-  return unverified > 0 ? 2 : 0;
+  const remaining = new Map(report.required.map((assertion) => [assertion.caseId, assertion]));
+  if (
+    remaining.size !== report.required.length ||
+    new Set(required.map(({ record }) => record.id)).size !== required.length
+  ) {
+    return false;
+  }
+  for (const { record, basis, caseIds, outcome } of required) {
+    if (basis !== "cases" || caseIds.length === 0) {
+      return false;
+    }
+    let passed = false;
+    for (const caseId of caseIds) {
+      const assertion = remaining.get(caseId);
+      if (
+        !assertion ||
+        assertion.requirement.id !== record.id ||
+        assertion.requirement.role !== record.role ||
+        assertion.requirement.level !== record.level ||
+        assertion.requirement.coreLine !== record.coreLine ||
+        (assertion.outcome !== "pass" && assertion.outcome !== "not-applicable") ||
+        !assertion.evidence.some(({ source, observation }) => source.trim() && observation.trim())
+      ) {
+        return false;
+      }
+      passed ||= assertion.outcome === "pass";
+      remaining.delete(caseId);
+    }
+    if (outcome !== (passed ? "pass" : "not-applicable")) {
+      return false;
+    }
+  }
+  return remaining.size === 0;
 }
 
 function verdictText(implied: 0 | 1 | 2, unverified: number, suiteSide: number): string {
@@ -28,6 +60,9 @@ function verdictText(implied: 0 | 1 | 2, unverified: number, suiteSide: number):
   }
   if (implied === 1) {
     return "at least one required assertion failed";
+  }
+  if (unverified === 0) {
+    return "assessment incomplete (required records, assertion evidence or subject identity are missing or inconsistent)";
   }
   return `assessment incomplete (${unverified} Not verified: ${suiteSide} need a suite case, ${unverified - suiteSide} need an input from the target)`;
 }
@@ -110,7 +145,11 @@ export function assessmentView(report: AssessmentReport) {
         notApplicable: count("not-applicable"),
         notVerified: count("not-verified"),
         // Only a statement that passed the screen closes a slot. An unscreened report counts none.
-        attested: (report.slots ?? []).filter(({ requirementId }) => ids.has(requirementId)).length,
+        attested: new Set(
+          (report.slots ?? [])
+            .filter(({ requirementId }) => ids.has(requirementId))
+            .map(({ requirementId }) => requirementId)
+        ).size,
       },
       assertions: report.required.filter(({ requirement }) => requirement.role === role).map(assertionView),
       gaps: records.filter(({ basis, outcome }) => basis !== "cases" && outcome === "not-verified").map(gapView),
@@ -118,9 +157,15 @@ export function assessmentView(report: AssessmentReport) {
   });
   const unverified = required.filter((entry) => entry.outcome === "not-verified");
   const suiteSide = unverified.filter(({ cause }) => cause === "suite").length;
-  const failed = required.filter((entry) => entry.outcome === "fail").length;
-  // The headline comes from the records, not from the stored exit code, so a wrong exit code cannot hide a failure.
-  const implied = impliedExitCode(failed, unverified.length);
+  // A failure at either level beats incomplete evidence, even if the stored exit code says otherwise.
+  const failed =
+    required.some(({ outcome }) => outcome === "fail") || report.required.some(({ outcome }) => outcome === "fail");
+  let implied: 0 | 1 | 2 = 2;
+  if (failed) {
+    implied = 1;
+  } else if (unverified.length === 0 && hasCompleteCoverage(report, required)) {
+    implied = 0;
+  }
   const exitCodeDisagrees = implied !== report.exitCode;
   const headline = verdictText(implied, unverified.length, suiteSide);
   const verdict = exitCodeDisagrees

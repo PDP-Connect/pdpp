@@ -8,7 +8,7 @@ import { test } from "node:test";
 import type { TargetAdapter } from "../src/harness/adapter.ts";
 import type { ClientRequest, ClientUnderTest } from "../src/harness/client-adapter.ts";
 import { createPdppClientUnderTest } from "../src/harness/client-adapter.ts";
-import { FIXTURE_SELECTION } from "../src/harness/client-oauth.ts";
+import { FIXTURE_AS_PATHS, FIXTURE_SELECTION } from "../src/harness/client-oauth.ts";
 import { makeContext, runCase } from "../src/harness/runner.ts";
 import { ALL_CASES } from "../src/suite.ts";
 import { createLifecycleDeployment } from "./fixtures/lifecycle-deployment.ts";
@@ -197,9 +197,12 @@ test("processing permission verdicts require complete authorization captures", a
         syncAgain: unused,
         syncOnce: unused,
         authorize(selection) {
-          log.push(capturedGet("/.well-known/oauth-authorization-server"));
+          log.push({ ...capturedGet(FIXTURE_AS_PATHS.metadata), responseStatus: 200 });
           const trial = Object.hasOwn(selection, "processing_permissions");
           log.push(...(trial ? captures : [direct(ordinary)]));
+          if (!trial) {
+            log.push({ method: "POST", path: FIXTURE_AS_PATHS.token, headers: {}, query: {}, responseStatus: 200 });
+          }
           grants.push({ selection: FIXTURE_SELECTION, accessToken: "fixture-token" });
           return Promise.resolve({ ok: true, status: 200 });
         },

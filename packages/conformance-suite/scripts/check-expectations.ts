@@ -118,6 +118,11 @@ if (option === "--update") {
     for (const id of new Set([...Object.keys(want), ...Object.keys(got)])) {
       if (want[id] !== got[id]) {
         console.error(`${key} ${id}: expected ${want[id] ?? "(absent)"}, got ${got[id] ?? "(absent)"}`);
+        if (key === "must" || key === "should") {
+          // The reference run is synthetic, so its clause row is safe to show and says why it changed.
+          const row = clauses.find(({ clauseId }) => clauseId === id);
+          console.error(`  clause row: ${JSON.stringify(row).slice(0, 4000)}`);
+        }
         differences += 1;
       }
     }

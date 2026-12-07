@@ -40,7 +40,7 @@ export function expansionValidationUnavailable(status: number): boolean {
 
 /** Headers whose values are replaced before capture. */
 const REDACTED = "<redacted>";
-const BEARER_SECRET = /\bBearer\s+[\w.~+/=-]{8,}/giu;
+const HTTP_AUTH_SECRET = /\b(?<scheme>Bearer|Basic)\s+[\w.~+/=-]{8,}/giu;
 const JWT_SECRET = /\beyJ[\w-]+\.[\w-]+\.[\w-]*/gu;
 const FORM_PARAMETER = /(?:^|[?&;])[^?#&;\s=]+=/u;
 const FREE_TEXT_CREDENTIAL =
@@ -55,19 +55,58 @@ function credentialEvidenceName(key: string): boolean {
 
 const REDIRECT_SIGNATURE = /^(?:sig|signature|(?:x-amz|x-goog)-signature)$/iu;
 
-function redactUrl(url: URL, redirect = false): string {
+const OPAQUE_PATH_VALUE = /^[A-Za-z0-9_~+=-]{24,}$/u;
+const ROUTE_WORDS = /^[a-z]+(?:[-_][a-z]+)+$/u;
+
+function opaquePathValue(value: string): boolean {
+  if (!OPAQUE_PATH_VALUE.test(value) || ROUTE_WORDS.test(value)) {
+    return false;
+  }
+  const counts = new Map<string, number>();
+  for (const character of value) {
+    counts.set(character, (counts.get(character) ?? 0) + 1);
+  }
+  let entropy = 0;
+  for (const count of counts.values()) {
+    const frequency = count / value.length;
+    entropy -= frequency * Math.log2(frequency);
+  }
+  return entropy >= 3.7;
+}
+
+function redactPathSegment(segment: string): string {
+  let decoded = segment;
+  try {
+    decoded = decodeURIComponent(segment);
+  } catch {
+    // Invalid percent/UTF-8 encoding is still possible in captured URLs.
+    decoded = segment.replace(/%(?<hex>[0-7][0-9a-f])/giu, (_match, hex: string) =>
+      String.fromCharCode(Number.parseInt(hex, 16))
+    );
+  }
+  // A percent-encoded delimiter can be part of a value, never a pathname split.
+  return decoded.search(JWT_SECRET) >= 0 || decoded.search(HTTP_AUTH_SECRET) >= 0 || opaquePathValue(decoded)
+    ? encodeURIComponent(REDACTED)
+    : segment;
+}
+
+function redactUrl(url: URL): string {
+  if (url.protocol !== "http:" && url.protocol !== "https:") {
+    return REDACTED;
+  }
   const safe = new URL(url);
   safe.hash = ""; // Fragments are not HTTP evidence and may carry credential material.
+  safe.pathname = safe.pathname.split("/").map(redactPathSegment).join("/");
   for (const key of new Set(safe.searchParams.keys())) {
-    if (credentialEvidenceName(key) || (redirect && REDIRECT_SIGNATURE.test(key))) {
+    if (credentialEvidenceName(key) || REDIRECT_SIGNATURE.test(key)) {
       safe.searchParams.set(key, REDACTED);
     }
   }
   if (safe.username) {
-    safe.username = REDACTED;
+    safe.username = "";
   }
   if (safe.password) {
-    safe.password = REDACTED;
+    safe.password = "";
   }
   return safe.toString();
 }
@@ -80,20 +119,39 @@ function redact(headers: Headers | Record<string, string>, responseUrl?: URL): R
     if (name === "location" && responseUrl) {
       const target = URL.parse(value, responseUrl);
       out[name] =
-        target && (target.protocol === "http:" || target.protocol === "https:") ? redactUrl(target, true) : REDACTED;
+        target && (target.protocol === "http:" || target.protocol === "https:") ? redactUrl(target) : REDACTED;
     } else {
-      out[name] = credentialEvidenceName(key) || name === "set-cookie" ? REDACTED : value;
+      out[name] = credentialEvidenceName(key) || name === "set-cookie" ? REDACTED : scrubEvidenceValue(value);
     }
   }
   return out;
 }
 
+const ABSOLUTE_URL = /\b[a-z][a-z0-9+.-]*:(?:\/\/[^\s"'<>]+|(?:[^\s"'<>]+))/giu;
+
+const SPECIAL_URL_SCHEME = /^(?:data|javascript|file|blob):/iu;
+
+function scrubEvidenceValue(value: string): string {
+  return value
+    .replace(ABSOLUTE_URL, (candidate) => {
+      // Do not mistake prose labels such as "error:invalid_grant" for URLs.
+      if (!(candidate.includes("://") || SPECIAL_URL_SCHEME.test(candidate))) {
+        return candidate;
+      }
+      const url = URL.parse(candidate);
+      if (!url) {
+        return REDACTED;
+      }
+      const safe = redactUrl(url);
+      return safe === url.toString() ? candidate : safe;
+    })
+    .replace(FREE_TEXT_CREDENTIAL, (match) => `${match.slice(0, match.search(CREDENTIAL_SEPARATOR) + 1)} ${REDACTED}`)
+    .replace(HTTP_AUTH_SECRET, `$<scheme> ${REDACTED}`)
+    .replace(JWT_SECRET, REDACTED);
+}
+
 function redactBody(text: string): string {
-  const scrubValue = (value: string) =>
-    value
-      .replace(FREE_TEXT_CREDENTIAL, (match) => `${match.slice(0, match.search(CREDENTIAL_SEPARATOR) + 1)} ${REDACTED}`)
-      .replace(BEARER_SECRET, `Bearer ${REDACTED}`)
-      .replace(JWT_SECRET, REDACTED);
+  const scrubValue = scrubEvidenceValue;
   try {
     const parsed: unknown = JSON.parse(text);
     let changed = false;
