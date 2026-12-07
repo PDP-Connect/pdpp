@@ -142,6 +142,64 @@ function grantFrom(body: Detail): Detail {
   return result.type === DATA_ACCESS ? record(result.grant) : {};
 }
 
+/** The expiry a representative approval needs: the stand-in accepts one within a day of its clock. */
+const REPRESENTATIVE_EXPIRY = "2026-12-01T23:00:00.000Z";
+
+/** Grantor identifiers in the order the grant lists them. */
+const grantorIds = (grant: Detail): string[] =>
+  Array.isArray(grant.grantors) ? grant.grantors.map((entry) => text(record(entry).id) ?? "") : [];
+
+/**
+ * A grant that every authorized representative approved, for `identity`. Each session approves the same final review
+ * revision before the client redeems the code, as the representative admission case does.
+ */
+async function representativeGrant(family: AuthorizationFamily, identity: AuthorizationFamily["client"]) {
+  const sessions = input(family.representativeSessions, "Authorized representative sessions");
+  const staged = await stage(
+    family,
+    selection(),
+    { representativeSessions: sessions.authorized, expiresAt: REPRESENTATIVE_EXPIRY },
+    identity
+  );
+  const representative = input(staged.review.representative, "Representative review and approval events");
+  await Promise.all(sessions.authorized.map((session) => representative.approve(session, staged.review.revision)));
+  const { code } = await staged.finish();
+  const response = code ? await staged.client.redeem(code) : undefined;
+  const body = record(await response?.json());
+  const issued = response?.status === 200 && !!text(body.access_token);
+  return { issued, grant: issued ? grantFrom(body) : {} };
+}
+
+type RepresentativeGrant = Awaited<ReturnType<typeof representativeGrant>>;
+
+/**
+ * The representative records of the pairwise exchange, from the subject-approved grant and the representative grants
+ * `[first client, first client again, second client]`. A record is observed only when the grants it reads were issued.
+ */
+function representativeOutcomes(ordinary: Detail, [first, again, other]: readonly RepresentativeGrant[]) {
+  const outcomes: Record<string, AssertionOutcome> = {};
+  if (first?.issued && again?.issued && other?.issued) {
+    const firstIds = grantorIds(first.grant);
+    outcomes["7-1390-10"] = observed(
+      "Two client-facing representative grants",
+      firstIds.length > 0 &&
+        isDeepStrictEqual(firstIds, grantorIds(again.grant)) &&
+        firstIds.every((id) => !grantorIds(other.grant).includes(id)),
+      "Each grantors[].id is the same in one client's two representative grants and differs for a second client.",
+      "A grantors[].id changed for one client or matched a second client's."
+    );
+  }
+  if (first?.issued) {
+    outcomes["7-1390-4"] = observed(
+      "Ordinary and representative grants",
+      ordinary.grantors === undefined && grantorIds(first.grant).length > 0,
+      "The subject-approved grant carries no grantors, and the representative-approved grant lists them.",
+      "A grant lists grantors where the subject approved, or omits them where representatives approved."
+    );
+  }
+  return outcomes;
+}
+
 export async function stage(
   family: AuthorizationFamily,
   detail: Detail,
@@ -676,7 +734,7 @@ export const AUTHORIZATION_GRANT_CASES = [
 
   {
     ...defineAuthorizationCase(
-      ["AS-29a", "AS-29b", "AS-29c", "AS-29d", "AS-29e", "7-1378-6"],
+      ["AS-29a", "AS-29b", "AS-29c", "AS-29d", "AS-29e", "7-1378-6", "7.4-2b", "7-1398-5", "7-1390-4", "7-1390-10"],
       "pairwise-identifiers",
       async (family) => {
         const other = input(family.otherClient, "A second synthetic client for the same owner and instance");
@@ -692,10 +750,16 @@ export const AUTHORIZATION_GRANT_CASES = [
               isDeepStrictEqual(stream(grant).instance_ids, stream(separate.grant).instance_ids)));
         const subjectSharedWithOther = (grant: Detail) =>
           !!text(record(grant.subject).id) && record(grant.subject).id === record(separate.grant.subject).id;
+        const instanceSharedWithOther = (grant: Detail) =>
+          Array.isArray(stream(grant).instance_ids) &&
+          isDeepStrictEqual(stream(grant).instance_ids, stream(separate.grant).instance_ids);
         if (separate.issued && [first, again].some((result) => result.issued && sharedWithOther(result.grant))) {
           const failure =
             "A client identifier changed, was shared with another client, or revealed the internal subject.";
           const subjectShared = [first, again].some((result) => result.issued && subjectSharedWithOther(result.grant));
+          const instanceShared = [first, again].some(
+            (result) => result.issued && instanceSharedWithOther(result.grant)
+          );
           return {
             byRecord: {
               "AS-29a": observed("Two client-facing grant series", false, "", failure),
@@ -706,6 +770,16 @@ export const AUTHORIZATION_GRANT_CASES = [
                       false,
                       "",
                       "The subject.id issued to the first client is the subject.id issued to a second client."
+                    ),
+                  }
+                : {}),
+              ...(instanceShared
+                ? {
+                    "7-1398-5": observed(
+                      "Two client-facing grant series",
+                      false,
+                      "",
+                      "An instance handle issued to the first client is the handle issued to a second client."
                     ),
                   }
                 : {}),
@@ -732,8 +806,35 @@ export const AUTHORIZATION_GRANT_CASES = [
           subjectId !== resourceResult.subject_id &&
           !JSON.stringify(first.body).includes(String(resourceResult.subject_id)) &&
           !("pdpp_instance_bindings" in first.body);
+        // The representative grants: one for each client, and a second for the first client to show its grantors[] are
+        // stable. Absent when the family holds no representative sessions, so those records are not observed.
+        const representatives: RepresentativeGrant[] = family.representativeSessions
+          ? [
+              await representativeGrant(family, family.client),
+              await representativeGrant(family, family.client),
+              await representativeGrant(family, other),
+            ]
+          : [];
+        const representedRecords = representativeOutcomes(first.grant, representatives);
+        // Stable for one client and different for a second client, with the handle of the first grant in each.
+        const instancePairwise =
+          Array.isArray(stream(first.grant).instance_ids) &&
+          isDeepStrictEqual(stream(first.grant).instance_ids, stream(again.grant).instance_ids) &&
+          !isDeepStrictEqual(stream(first.grant).instance_ids, stream(separate.grant).instance_ids);
         return {
           byRecord: {
+            "7.4-2b": observed(
+              "Two client-facing grant series",
+              stableForOneClient,
+              "The subject and instance identifiers of one client are the same in its two grants.",
+              "A client's subject or instance identifier changed between its two grants."
+            ),
+            "7-1398-5": observed(
+              "Two client-facing grant series",
+              instancePairwise,
+              "A client's instance handles are the same in its two grants and differ for a second client.",
+              "An instance handle is not pairwise for the grant's client."
+            ),
             "AS-29a": observed(
               "Two client-facing grant series",
               differsForSecondClient,
@@ -754,6 +855,7 @@ export const AUTHORIZATION_GRANT_CASES = [
               "The subject.id is the same for one client and differs for a second client.",
               "The subject.id is not pairwise for the grant's client."
             ),
+            ...representedRecords,
             "AS-29e": observed(
               "The token body and the RS observation",
               internalHidden,

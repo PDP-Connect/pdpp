@@ -336,6 +336,7 @@ test("server legacy links and family cases leave 280 authorization-server and 27
   // and 271.
   const gaps = (role: "authorization-server" | "resource-server") =>
     buildAssessmentPlan({ roles: [role] }).entries.filter((entry) => entry.kind === "gap").length;
-  assert.equal(gaps("authorization-server"), 280);
+  // Group 11 (pairwise identifiers and representative grantors) cites four records and makes three signed-statement slots.
+  assert.equal(gaps("authorization-server"), 273);
   assert.equal(gaps("resource-server"), 271);
 });
