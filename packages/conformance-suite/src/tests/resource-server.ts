@@ -1289,7 +1289,9 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
           response: { status, headers: {}, body },
         });
         return fail("Unauthorized access: the known fixture blob was served or handed off without an access token.", [
-          ...positiveEvidence.map(({ response: control }) => safeEvidence(control.status, "Authorized fixture control.")),
+          ...positiveEvidence.map(({ response: control }) =>
+            safeEvidence(control.status, "Authorized fixture control.")
+          ),
           safeEvidence(response.status, "The unauthenticated fixture request returned bytes or a signed handoff."),
         ]);
       }

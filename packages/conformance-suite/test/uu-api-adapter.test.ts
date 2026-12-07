@@ -291,15 +291,12 @@ test("CL-2 uses the seeded peer revocation exchange, not the app-facing envelope
     const peerStatuses: number[] = [];
     const uu = await fakeUu(async () => {
       const [seed] = seeds;
-      const peer = await fetch(
-        `${seed?.coreQueryBaseUrl}/streams/fixture_stream/records`,
-        {
-          headers: {
-            Authorization: `Bearer ${seed?.accessToken}`,
-            "PDPP-Version": "0.1",
-          },
+      const peer = await fetch(`${seed?.coreQueryBaseUrl}/streams/fixture_stream/records`, {
+        headers: {
+          Authorization: `Bearer ${seed?.accessToken}`,
+          "PDPP-Version": "0.1",
         },
-      );
+      });
       peerStatuses.push(peer.status);
       await peer.arrayBuffer();
       return { status: 503, body: { error: "lifecycle_unavailable" } };
@@ -316,8 +313,7 @@ test("CL-2 uses the seeded peer revocation exchange, not the app-facing envelope
     });
     try {
       const testCase = HELD_DATA_FAMILY_CASES.find(
-        ({ caseId }) =>
-          caseId === "CL-2/grant-revocation-stops-further-requests",
+        ({ caseId }) => caseId === "CL-2/grant-revocation-stops-further-requests"
       );
       assert.ok(testCase);
       const family = adapter.families?.heldData;
@@ -328,21 +324,14 @@ test("CL-2 uses the seeded peer revocation exchange, not the app-facing envelope
             families: {
               heldData: {
                 ...family,
-                async openClient(
-                  options: Parameters<typeof family.openClient>[0],
-                ) {
+                async openClient(options: Parameters<typeof family.openClient>[0]) {
                   const client = await family.openClient(options);
                   return {
                     ...client,
                     fixture: {
                       ...client.fixture,
                       requestLog: () =>
-                        client.fixture
-                          .requestLog()
-                          .map(
-                            ({ responseStatus: _status, ...request }) =>
-                              request,
-                          ),
+                        client.fixture.requestLog().map(({ responseStatus: _status, ...request }) => request),
                     },
                   };
                 },
@@ -357,19 +346,17 @@ test("CL-2 uses the seeded peer revocation exchange, not the app-facing envelope
         assert.equal(result.outcome, "pass");
         assert.ok(result.evidence.length > 0);
         const evidence = JSON.stringify(result.evidence);
-        assert.doesNotMatch(evidence, /lifecycle_unavailable|uu_test_sk_abc/);
+        assert.doesNotMatch(evidence, /lifecycle_unavailable|uu_test_sk_abc/u);
       } else {
         assert.equal(result.outcome, "not-verified");
-        assert.match(result.missingInput, /completed revocation response/i);
+        assert.match(result.missingInput, /completed revocation response/iu);
       }
     } finally {
       await uu.close();
     }
   }
   await t.test("records completed peer 401", () => verify(true));
-  await t.test("cannot pass without the completed peer response", () =>
-    verify(false),
-  );
+  await t.test("cannot pass without the completed peer response", () => verify(false));
 });
 
 test("the CLI target module names the environment it needs instead of guessing", async () => {
