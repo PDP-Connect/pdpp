@@ -86,7 +86,7 @@ export const AUTHORIZATION_CASES: readonly FamilyCase<"authorization">[] = [
   ),
   {
     ...defineAuthorizationCase(
-      ["AS-6a", "AS-6b", "AS-6c", "6.R1090-4", "6.R1090-5a", "6.R1090-5b", "6.R1090-6", "SA-1", "SA-1b"],
+      ["AS-6a", "AS-6b", "AS-6c", "6.R1090-4", "6.R1090-5a", "6.R1090-5b", "6.R1090-6", "6.R1091-2", "SA-1", "SA-1b"],
       "extension-purpose",
       async (family) => {
         const client = await oauth(family);
@@ -151,6 +151,16 @@ export const AUTHORIZATION_CASES: readonly FamilyCase<"authorization">[] = [
         // The accepted complete purpose decides every record that a purpose outside Appendix A must not defeat:
         // support for absolute-URI codes (6.R1090-4), no rejection solely for an unrecognized code (6.R1090-6, SA-1, SA-1b).
         const acceptedPurpose = withExchangeEvidence(acceptance, await exchangeEvidence(completeResponse));
+        // Core 6.R1091-2: the owner review displays the purpose description the complete request carried.
+        const displayedDescription: AssertionOutcome =
+          review?.shown === undefined
+            ? unobserved(reviewMissing)
+            : observed(
+                "Final owner review of the purpose description",
+                shownDescription === PURPOSE_DESCRIPTION,
+                "The owner review displayed the purpose description the complete request carried.",
+                "The owner review did not display the purpose description the complete request carried."
+              );
         // A refusal that was observed wrong stands whether or not the review could be read. The description
         // refusal and its display decide AS-6b and the two Core copies of the same rule (6.R1090-5a, 6.R1090-5b).
         const descriptionRefusal = withExchangeEvidence(
@@ -163,6 +173,7 @@ export const AUTHORIZATION_CASES: readonly FamilyCase<"authorization">[] = [
             "AS-6b": descriptionRefusal,
             "6.R1090-5a": descriptionRefusal,
             "6.R1090-5b": descriptionRefusal,
+            "6.R1091-2": withExchangeEvidence(displayedDescription, await exchangeEvidence(completeResponse)),
             "6.R1090-4": acceptedPurpose,
             "6.R1090-6": acceptedPurpose,
             "SA-1": acceptedPurpose,

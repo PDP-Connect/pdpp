@@ -822,6 +822,8 @@ export function createAuthorizationStandIn(
             // Core 7.2-8, 7.2-9 and 7.2-12: the approval artifact binds the purpose, the client identity and the language tag.
             ...(fault === "7.2-8" ? { purposeCode: "" } : {}),
             ...(fault === "7.2-9" ? { clientDisplay: { name: clientId } } : {}),
+            // Core 6.R1053-1: the final approval artifact binds the reviewed client claims; the fault leaves them out.
+            ...(fault === "6.R1053-1" && shown.clientClaims?.length ? { clientClaims: [] } : {}),
             ...(fault === "7.2-12" && shown.declarationLabel
               ? { declarationLabel: { ...shown.declarationLabel, language: null } }
               : {}),
@@ -939,6 +941,17 @@ export function createAuthorizationStandIn(
               earlierDeclarationLabels: fault === "7.2-13" ? [] : earlierSteps.map(({ label }) => label),
               // Core 6.R1053-2: retained consent evidence keeps the bound client claims (the fault keeps none).
               ...(fault === "6.R1053-2" && artifact.clientClaims?.length ? { clientClaims: [] } : {}),
+              // Core 7-1379-5: a retained client_display is the metadata presented during consent; the fault retains none.
+              ...(fault === "7-1379-5" ? { clientDisplay: {} } : {}),
+              // Core 7-1379-7: a displayed policy_uri is retained as its exact URI; the fault retains another target.
+              ...(fault === "7-1379-7" && artifact.clientDisplay?.policy_uri
+                ? {
+                    clientDisplay: {
+                      ...artifact.clientDisplay,
+                      policy_uri: "https://altered.conformance.invalid/privacy",
+                    },
+                  }
+                : {}),
             });
             codes.set(code, { grant, challenge: params.get("code_challenge") ?? "", expiresAt: now + 60_000 });
             return redirect(params, { code });

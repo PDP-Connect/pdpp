@@ -149,6 +149,16 @@ const ALSO_OBSERVED_BY: Readonly<Record<string, readonly string[]>> = {
   "AS-46a": ["AS-46a/authorization-family-narrowing-by-revoke-and-reissue"],
   // The AS-14a fault accepts an unsupported permission, which the AS-33 metadata case refuses (Core 6.9).
   "AS-14a": ["AS-33/authorization-family-detail-metadata"],
+  // Core 6.R1091-2: a review that omits the purpose description also loses the purpose text the inert-sink case reads.
+  // It also changes the reviewed description: the exact-review case sees the review change between approval and retention, and
+  // the commitments case sees a recipient commitment missing from the review.
+  "6.R1091-2": [
+    "5.10-8/authorization-family-inert-client-review-text",
+    "AS-15a/authorization-family-exact-review-and-stale-approval",
+    "AS-31a/authorization-family-request-commitments-and-retention-shape",
+  ],
+  // Core 7-1379-5: a retained client_display that differs from the reviewed one also breaks the exact-review case.
+  "7-1379-5": ["AS-15a/authorization-family-exact-review-and-stale-approval"],
   // The 6.9-7 fault advertises and accepts the reserved identifier, which the AS-14a processing case also observes.
   "6.9-7": ["AS-14a/authorization-family-closed-processing-permissions"],
   // The AS-29a record is unjudged for its pass, but a shared identifier between clients still fails it (fail wins).
