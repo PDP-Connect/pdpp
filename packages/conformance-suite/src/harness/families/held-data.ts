@@ -49,6 +49,10 @@ export interface HeldDataFamily extends ConformanceFamily<"heldData", HeldDataCo
  */
 export const HELD_DATA_CASE_DEFECTS = {
   "CL-25/disconnect-states-held-data-consequences": ["omit-disconnect-consequences"],
+  "CL-25/disconnect-offer-states-and-offers-unselected-choices": [
+    "omit-disconnect-consequences",
+    "preselect-disconnect-keep",
+  ],
   "CL-25/disconnect-offers-unselected-choices": ["preselect-disconnect-keep"],
   "CL-1/authorization-request-names-only-the-accepted-source": ["introduce-declaration-authority"],
   "CL-1/selected-view-uri-is-sent-as-an-opaque-identifier": ["normalize-view-uri", "resolve-view-identifier"],
@@ -237,6 +241,16 @@ const every = (cases: readonly string[], defects: readonly string[]): Record<str
 export const HELD_DATA_CELL_DEFECTS: Readonly<Record<string, Readonly<Record<string, readonly string[]>>>> = {
   "C4-1": { "CL-22/C4-first-receipt-survives-redelivery": ["delete-after-31-days"] },
   "C4-2": { "CL-22/C4-first-receipt-survives-redelivery": ["reset-receipt"] },
+  // Client sentences linked to an existing case by a binding; each reuses the defect that breaks the same duty there.
+  "CL-22c": { "CL-22/C4-first-receipt-survives-redelivery": ["reset-receipt"] },
+  "CL-23a": { "CL-23/C5a-overdue-disposal-precedes-use-on-resume": ["defer-resume-disposal-until-after-use"] },
+  "CL-23b": {
+    "CL-23/C8-backup-restore-replays-erasure": ["keep-backup-copy-past-deadline"],
+    "CL-23/C9-event-legal-retention": ["keep-invoice-after-obligation"],
+    "CL-23/C9-unknown-legal-retention": ["keep-invoice-after-obligation"],
+  },
+  "CL-30b": { "CL-30/O5-independent-reuse-is-not-processor-use": ["allow-processor-reuse"] },
+  "CL-31b": { "CL-31/O10-legal-disclosure-is-limited-and-recorded": ["overbroad-legal-release"] },
   "C8-1": every(MIXED_CASES, ["give-processor-new-deadline"]),
   "C8-2": {
     ...every(PROCESSOR_CASES, ["keep-processor-copy-past-deadline"]),
@@ -304,6 +318,7 @@ export const HELD_DATA_FAULTS = [
   "CL-1",
   "5.8-4-cl",
   "CL-2",
+  "CL-25a",
   "CL-3a",
   "CL-3b",
   "CL-4",

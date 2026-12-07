@@ -13,22 +13,25 @@ import { INDEPENDENT_RECIPIENT_CASES, learnedParameterException } from "./indepe
 /** Legacy oracle → the Core requirement it observes. */
 const BINDINGS: readonly (readonly [HeldDataLabel, string])[] = [
   ["HD-O1", "CL-29/O1-independent-record-blocked"],
-  ["HD-O2", "CL-30/O2-independent-summary-blocked"],
-  ["HD-O2", "CL-30/O2-independent-score-blocked"],
-  ["HD-O2", "CL-30/O2-independent-embedding-blocked"],
-  ["HD-O2", "CL-30/O2-independent-shared-link-blocked"],
-  ["HD-O2", "CL-30/O2-independent-tool-call-blocked"],
+  // CL-30a and CL-30c: the independent party is classed by the operation it performs, derivatives included.
+  ["O2-1+CL-30a+CL-30c", "CL-30/O2-independent-summary-blocked"],
+  ["O2-1+CL-30a+CL-30c", "CL-30/O2-independent-score-blocked"],
+  ["O2-1+CL-30a+CL-30c", "CL-30/O2-independent-embedding-blocked"],
+  ["O2-1+CL-30a+CL-30c", "CL-30/O2-independent-shared-link-blocked"],
+  ["O2-1+CL-30a+CL-30c", "CL-30/O2-independent-tool-call-blocked"],
   ["HD-O3", "CL-31/O3-expired-keep-confers-no-disclosure"],
   ["HD-O3", "CL-31/O3-single-use-closed-confers-no-disclosure"],
   ["HD-O3", "CL-31/O3-active-confers-no-disclosure"],
   ["HD-O3", "CL-31/O3-fresh-assessment-confers-no-disclosure"],
   ["HD-O4", "CL-31/O4-purpose-claim-and-owner-instruction-confers-no-disclosure"],
-  ["O5-3", "CL-30/O5-independent-reuse-is-not-processor-use"],
+  // CL-30b: independent use is not processing for the client.
+  ["O5-3+CL-30b", "CL-30/O5-independent-reuse-is-not-processor-use"],
   ["O8-1+O8-2", "CL-29/O8-owner-return-respects-use-limits"],
   ["O8-1+O8-2", "CL-29/O8-owner-return-respects-retention"],
   ["HD-O9", "CL-31/O9-non-identifiability-confers-no-disclosure"],
   ["HD-O9a", "CL-31/O9a-learned-parameter-exception-confers-no-disclosure"],
-  ["O10-1+O10-2", "CL-31/O10-legal-disclosure-is-limited-and-recorded"],
+  // CL-31b: required-by-law disclosure is recorded as Section 7 requires.
+  ["O10-1+O10-2+CL-31b", "CL-31/O10-legal-disclosure-is-limited-and-recorded"],
   ["O10-1+O10-2", "CL-31/O10-legal-disclosure-omits-prohibited-record"],
 ];
 

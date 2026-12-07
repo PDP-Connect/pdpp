@@ -9,7 +9,7 @@ import type { HeldDataFamily } from "../harness/families/held-data.ts";
 import type { ConformanceCase, FamilyCase } from "../harness/runner.ts";
 import type { AssertionEvidence } from "../report/result.ts";
 import { CLIENT_CASES } from "./client.ts";
-import { CLIENT_DISCONNECT_FAMILY_CASES } from "./client-disconnect.ts";
+import { CLIENT_DISCONNECT_FAMILY_CASES, CLIENT_DISCONNECT_OFFER_CASE } from "./client-disconnect.ts";
 import { requestAfter } from "./client-observation.ts";
 import { finishHeldDataScenario } from "./held-data.ts";
 import { legacyFamilyCase, PEER_LOG } from "./held-data-family-legacy.ts";
@@ -36,7 +36,8 @@ const legacy = (caseId: string): ConformanceCase => {
 const BINDINGS: readonly (readonly [HeldDataLabel, string, { reader?: "authorization-result" }?])[] = [
   ["CL-1", "CL-1/authorization-request-names-only-the-accepted-source"],
   ["5.8-4-cl", "CL-1/selected-view-uri-is-sent-as-an-opaque-identifier"],
-  ["CL-2", "CL-2/grant-revocation-stops-further-requests"],
+  // S10-revocation-22: a grant_revoked error stops further requests; the case sends one request and no retry.
+  ["CL-2+S10-revocation-22", "CL-2/grant-revocation-stops-further-requests"],
   ["CL-3a", "CL-3/forwards-cursors-as-opaque-values"],
   // 4.4-13: next_cursor and changes_since are different token spaces.
   ["CL-3b+4.4-13", "CL-3/changes-since-does-not-reuse-next-cursor"],
@@ -49,13 +50,15 @@ const BINDINGS: readonly (readonly [HeldDataLabel, string, { reader?: "authoriza
   ["CL-5c", "CL-5/sync-record-replaces-fields-and-preserves-null"],
   // 8.16-1: an unrecognized error code stays opaque behind the actual HTTP status.
   ["CL-7a+8.16-1", "CL-7/unknown-error-code-keeps-http-status-authoritative"],
-  ["CL-7b", "CL-7/status-incompatible-code-does-not-override-status"],
+  // 8.16-2: a recognized error.type refines only when compatible; an incompatible code leaves the 403 outcome unchanged.
+  ["CL-7b+8.16-2", "CL-7/status-incompatible-code-does-not-override-status"],
   ["CL-7b", "CL-7/unknown-error-code-preserves-bearer-challenge"],
   // 8.16-4: unknown error identifiers do not cause a parse failure.
   ["CL-7d+8.16-4", "CL-7/unknown-error-identifiers-do-not-break-parser"],
   ["CL-8a", "CL-8/reads-source-kind-from-grant"],
   ["CL-8b", "CL-8/unknown-source-kind-does-not-satisfy-known-kind-policy"],
-  ["CL-9a", "CL-9/later-read-stops-using-invalid-token"],
+  // S10-revocation-21: a 401 invalid_token stops use of that access token on a later read.
+  ["CL-9a+S10-revocation-21", "CL-9/later-read-stops-using-invalid-token"],
   // CL-10a: a record is identified by its `instance_id` and `id` together.
   // 4.4-8: a tombstone for a record it does not hold is a no-op. 4.6-11: a record is identified by
   // its instance_id and id together. The case serves a tombstone for an unheld pair and checks the
@@ -87,7 +90,8 @@ const BINDINGS: readonly (readonly [HeldDataLabel, string, { reader?: "authoriza
   // 4.7-9: an unverifiable binding attests only detached field values, not where the record came from.
   ["CL-16d+4.7-9", "4.7-9/unverifiable-binding-supplies-no-provenance"],
   // 4.7-10: delivery is not verification, and no Core member asserts that an item is verified.
-  ["CL-16f+4.7-10", "4.7-10/delivered-evidence-is-not-verification"],
+  // CL-16a: an evidence item that does not verify is treated as absent, so its self-asserted claim is not relied on.
+  ["CL-16f+4.7-10+CL-16a", "4.7-10/delivered-evidence-is-not-verification"],
   ["CL-18", "CL-18/unadvertised-permission-not-requested"],
   ["CL-27", "CL-27/custom-purpose-request-includes-owner-description"],
   ["CL-28", "CL-28/refresh-goes-to-the-issuer-that-delivered-the-grant"],
@@ -190,5 +194,6 @@ export const HELD_DATA_CLIENT_CASES: readonly FamilyCase<"heldData">[] = [
     legacyFamilyCase({ client, legacy: legacy(caseId), requirements: heldDataRecords(id) })
   ),
   ...CLIENT_DISCONNECT_FAMILY_CASES,
+  CLIENT_DISCONNECT_OFFER_CASE,
   ordinaryReadReplaces,
 ];

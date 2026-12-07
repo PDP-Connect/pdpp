@@ -59,5 +59,5 @@ export const HELD_DATA_UNOBSERVED_CELLS: Readonly<Record<string, string>> = {
  * names the missing input. A case never scores one, and no signed statement is implied here.
  */
 export const HELD_DATA_UNOBSERVED_ITEMS: Readonly<Record<string, RequirementRecord>> = Object.fromEntries(
-  ["CL-10c", "CL-17a", "CL-17b", "CL-17c", "CL-19a", "CL-19b", "CL-25a"].map((id) => [id, requirementRecord(id)])
+  ["CL-10c", "CL-17a", "CL-17b", "CL-17c", "CL-19a", "CL-19b"].map((id) => [id, requirementRecord(id)])
 );
