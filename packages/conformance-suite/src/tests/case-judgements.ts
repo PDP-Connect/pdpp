@@ -100,6 +100,7 @@ export const CASE_JUDGEMENTS: Readonly<Record<string, Readonly<Record<string, st
   // Resource cases.
   "RS-2b/each-disclosure-under-one-grant": ALL,
   "RS-22c/absent-or-invalid-time-excluded-everywhere": ALL,
+  "RS-33a/list-order-follows-the-frozen-sort-field": ALL,
   "RS-23e/blob-fetch-requires-instance-id": {
     "RS-23a": "the case sees instance_id on a blob fetch_url only, not on every record and tombstone served",
   },

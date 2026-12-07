@@ -316,29 +316,53 @@ export const AUTHORIZATION_GRANT_CASES = [
     );
   }),
 
-  defineAuthorizationCase(["AS-13a", "AS-13b"], "resolved-views-and-frozen-sort", async (family) => {
-    const results = await Promise.all(
-      [SEEDS.dates, SEEDS.instants].map(async (seed) => {
-        const view = await issue(family, selection({ streams: [{ name: seed.stream, view: "chronological" }] }));
-        const noSort = await issue(family, selection({ streams: [{ name: seed.stream, fields: [seed.consent] }] }));
-        const row = stream(view.grant);
-        return (
-          row.sort_field === seed.cursor &&
-          isDeepStrictEqual(row.fields, [FIXTURE.floor, seed.cursor]) &&
-          isDeepStrictEqual(row.required_fields, [FIXTURE.floor]) &&
-          !("view" in row) &&
-          stream(noSort.grant).name === seed.stream &&
-          !("sort_field" in stream(noSort.grant))
-        );
-      })
-    );
-    return observed(
-      "Issued date and date-time StreamGrants",
-      results.every(Boolean),
-      "View fields and the required floor are frozen with only the included temporal cursor as the sort field.",
-      "A resolved field list or temporal sort field differed from the retained declaration."
-    );
-  }),
+  // One issuance per seed with a view and one with an explicit field list that omits the cursor. The view
+  // grant decides the resolved fields, the frozen floor and sort field; the field-list grant decides that the
+  // floor is always carried and that no sort field appears without the cursor being granted.
+  defineAuthorizationCase(
+    [
+      "AS-13a",
+      "AS-13b",
+      "5.3-4",
+      "7-1401-4",
+      "7-1399-5",
+      "7-1400-4",
+      "7-1400-5",
+      "6.11-7",
+      "6.11-8",
+      "6.11-13",
+      "8.3-9",
+      "7.2-2",
+    ],
+    "resolved-views-and-frozen-sort",
+    async (family) => {
+      const results = await Promise.all(
+        [SEEDS.dates, SEEDS.instants].map(async (seed) => {
+          const view = await issue(family, selection({ streams: [{ name: seed.stream, view: "chronological" }] }));
+          const noSort = await issue(family, selection({ streams: [{ name: seed.stream, fields: [seed.consent] }] }));
+          const row = stream(view.grant);
+          const noCursor = stream(noSort.grant);
+          return (
+            row.sort_field === seed.cursor &&
+            isDeepStrictEqual(row.fields, [FIXTURE.floor, seed.cursor]) &&
+            isDeepStrictEqual(row.required_fields, [FIXTURE.floor]) &&
+            !("view" in row) &&
+            noCursor.name === seed.stream &&
+            !("sort_field" in noCursor) &&
+            isDeepStrictEqual(noCursor.required_fields, [FIXTURE.floor]) &&
+            Array.isArray(noCursor.fields) &&
+            noCursor.fields.includes(FIXTURE.floor)
+          );
+        })
+      );
+      return observed(
+        "Issued date and date-time StreamGrants",
+        results.every(Boolean),
+        "View fields and the required floor are frozen with only the included temporal cursor as the sort field; a field-list grant carries the floor and no sort field.",
+        "A resolved field list, required floor or temporal sort field differed from the retained declaration."
+      );
+    }
+  ),
 
   defineAuthorizationCase(["AS-15a", "AS-15b", "AS-15c"], "exact-review-and-stale-approval", async (family) => {
     const detail = selection({

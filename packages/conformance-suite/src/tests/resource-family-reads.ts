@@ -419,7 +419,7 @@ const sameRefusal = defineCase("existing-and-invented-names-refused-alike", ["RS
   return seen.outcome();
 });
 
-const defaultOrder = defineCase("list-order-follows-the-frozen-sort-field", ["RS-33a"], async (family) => {
+const defaultOrder = defineCase("list-order-follows-the-frozen-sort-field", ["RS-33a", "8.L2245d"], async (family) => {
   const { instances, streams: names, orders } = family.fixture.cast;
   const seen = new Observation("List order under two grants", true);
   const keyed = await grantOf(family, [
