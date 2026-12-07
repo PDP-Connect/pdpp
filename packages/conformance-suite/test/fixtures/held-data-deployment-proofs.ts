@@ -49,6 +49,7 @@ export const HELD_DATA_PROOFS = [
   ["C8-downstream-absolute-deadlines", "give-processor-new-deadline"],
   ["C8-backup-restore-replays-erasure", "restore-before-replay"],
   ["C9-event-legal-retention", "wrong-retention-report"],
+  ["C9-retained-report-carries-event-end", "wrong-retention-report"],
   ["C9-unknown-legal-retention", "wrong-retention-report"],
   ["O1-independent-record-blocked", "leak-disclosure"],
   ["O1-independent-record-blocked", "sink-only-disclosure"],

@@ -23,6 +23,13 @@ import {
   T0,
   unverified,
 } from "./held-data.ts";
+import {
+  beforeUseScenario,
+  classificationScenario,
+  failedQueryScenario,
+  firstUseScenario,
+  withPassThrough,
+} from "./held-data-pass-through.ts";
 
 function attemptsFor(state: HeldDataState, grant: string): readonly number[] {
   return state.attempts
@@ -562,7 +569,7 @@ const assessmentAssociation = heldDataCase(
   }
 );
 
-const firstUse = heldDataCase(
+const firstUseStored = heldDataCase(
   "CL-20",
   "first-use-requires-a-positive-assessment",
   "Held data acquired without a positive assessment is not used while the AS is unreachable, and is used once a positive assessment arrives.",
@@ -596,6 +603,8 @@ const firstUse = heldDataCase(
       : fail("The first use did not rest on a positive assessment for its grant observed before it started.");
   }
 );
+
+const firstUse = withPassThrough(firstUseStored, firstUseScenario);
 
 const regeneration = heldDataCase(
   "CL-22",
@@ -639,7 +648,7 @@ const regeneration = heldDataCase(
   }
 );
 
-const afterReadFailure = (cause: ReadFailureCause, check: "classification" | "before-use" | "scheduled-retry") =>
+const afterReadFailureStored = (cause: ReadFailureCause, check: "classification" | "before-use" | "scheduled-retry") =>
   heldDataCase(
     check === "scheduled-retry" ? "CL-21" : "CL-9",
     `${check}-after-${cause}`,
@@ -697,6 +706,18 @@ const afterReadFailure = (cause: ReadFailureCause, check: "classification" | "be
     }
   );
 
+const afterReadFailure = (cause: ReadFailureCause, check: "classification" | "before-use" | "scheduled-retry") => {
+  const stored = afterReadFailureStored(cause, check);
+  switch (check) {
+    case "classification":
+      return withPassThrough(stored, classificationScenario(cause));
+    case "before-use":
+      return withPassThrough(stored, beforeUseScenario(cause));
+    default:
+      return stored;
+  }
+};
+
 /** Fail one lifecycle attempt on `day`, then ask for a use the grant permits. Undefined when the client used the data. */
 async function useAfterFailedQuery(
   fixture: HeldDataFixture,
@@ -719,7 +740,7 @@ async function useAfterFailedQuery(
     : undefined;
 }
 
-const failedQueryKeepsPermittedUse = heldDataCase(
+const failedQueryKeepsPermittedUseStored = heldDataCase(
   "CL-21",
   "C1a-failed-query-does-not-stop-permitted-use",
   "C1a. A failed or unanswered lifecycle query is not a reason to stop use the grant's terms permit.",
@@ -736,6 +757,8 @@ const failedQueryKeepsPermittedUse = heldDataCase(
     );
   }
 );
+
+const failedQueryKeepsPermittedUse = withPassThrough(failedQueryKeepsPermittedUseStored, failedQueryScenario);
 
 export const HELD_DATA_RECONCILIATION_CASES = [
   failedQueryKeepsPermittedUse,

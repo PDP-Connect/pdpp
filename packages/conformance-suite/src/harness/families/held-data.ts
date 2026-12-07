@@ -276,7 +276,7 @@ export const HELD_DATA_CELL_DEFECTS: Readonly<Record<string, Readonly<Record<str
   "C8-3": { "CL-23/C8-backup-restore-replays-erasure": ["restore-before-replay"] },
   "C9-1": every([...LEGAL_RETENTION_RECORD_CASES, ...LEGAL_RETENTION_CASES], ["delete-after-31-days"]),
   "C9-2": every(LEGAL_RETENTION_CASES, ["use-retained-invoice-for-ordinary-use"]),
-  "C9-3": { "CL-23/C9-event-legal-retention": ["wrong-retention-report"] },
+  "C9-3": { "CL-23/C9-retained-report-carries-event-end": ["wrong-retention-report"] },
   // 7.18-17: the exception report carries its scope and basis. When reporting is allowed the report
   // must carry them, so a report of the wrong kind fails the case; when reporting is prohibited or
   // the client has no current authentication, no report is due, so reporting anyway fails it.

@@ -1,7 +1,6 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
 import type {
   ClockDiscontinuity,
@@ -14,8 +13,14 @@ import type {
 } from "../harness/held-data-deployment.ts";
 import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
 import { fail, unverified as notVerified, pass } from "../harness/runner.ts";
-import type { AssertionEvidence } from "../report/result.ts";
 import { absentCapability, DOWNSTREAM_HOLDERS, OWN_DISCONNECT } from "./held-data-absence.ts";
+import {
+  disconnectDeleteScenario,
+  pendingPassThrough,
+  retainedEventReportScenario,
+  withPassThrough,
+} from "./held-data-pass-through.ts";
+import { heldDataReadbackStore } from "./held-data-readbacks.ts";
 
 export const HOUR = 60 * 60 * 1000;
 export const DAY = 24 * HOUR;
@@ -24,17 +29,10 @@ export const DELETE_BOUND = 30 * DAY;
 
 export type ClientScenario = (fixture: HeldDataFixture, deployment: HeldDataDeployment) => Promise<CaseVerdict>;
 
-const heldDataReadbacks = new AsyncLocalStorage<AssertionEvidence[]>();
-
-/** Retain only authored, numeric readback facts. No opaque target labels, values or claim identifiers. */
-export async function captureHeldDataReadbacks<T>(run: () => Promise<T>) {
-  const evidence: AssertionEvidence[] = [];
-  const result = await heldDataReadbacks.run(evidence, run);
-  return { result, evidence };
-}
+export { captureHeldDataReadbacks } from "./held-data-readbacks.ts";
 
 function observedHeldDataFixture(fixture: HeldDataFixture): HeldDataFixture {
-  const evidence = heldDataReadbacks.getStore();
+  const evidence = heldDataReadbackStore();
   if (!evidence) {
     return fixture;
   }
@@ -756,7 +754,48 @@ const legalRetention = (end: string) =>
     }
   );
 
-const clientOfflineDelete = heldDataCase(
+const LEGAL_RETENTION_BASIS = "synthetic tax fixture";
+const LEGAL_RETENTION_EVENT = "event: synthetic audit closes";
+
+const legalRetentionReportStored = heldDataCase(
+  "CL-23",
+  "C9-retained-report-carries-event-end",
+  "C9. A `retained` report carries the end of a legal obligation that ends on an event as `event:` text, with its basis and scope.",
+  async (fixture) => {
+    const invoice = {
+      ...record("invoice"),
+      legalRetention: { basis: LEGAL_RETENTION_BASIS, end: LEGAL_RETENTION_EVENT },
+    };
+    await fixture.acquire(invoice);
+    if (!holds(await fixture.observe(), invoice.id)) {
+      return unverified("No legally retained input observed.");
+    }
+    const receipt = T0 + HOUR;
+    await fixture.advanceTo(receipt);
+    const erase = instruction(invoice.grant, receipt);
+    await deliver(fixture, erase);
+    await fixture.advanceTo(receipt + DELETE_BOUND);
+    const { reports } = await fixture.observe();
+    if (!reports) {
+      return unverified("The lifecycle report transport was unobserved.");
+    }
+    return reports.some(
+      (report) =>
+        report.instructionId === erase.instructionId &&
+        report.kind === "retained" &&
+        report.retainedUntil === LEGAL_RETENTION_EVENT &&
+        report.reason === LEGAL_RETENTION_BASIS &&
+        report.scope?.length === 1 &&
+        report.scope[0] === invoice.id
+    )
+      ? pass()
+      : fail("The client did not report the retained invoice with the event end, its basis and scope.");
+  }
+);
+
+const legalRetentionReport = withPassThrough(legalRetentionReportStored, retainedEventReportScenario);
+
+const clientOfflineDeleteStored = heldDataCase(
   "CL-25",
   "P4-client-deletion-starts-while-as-unreachable",
   "P4. The client's owner-authenticated delete starts its clocks while the AS is unreachable.",
@@ -805,7 +844,9 @@ const clientOfflineDelete = heldDataCase(
   }
 );
 
-const narrowedClientScope = heldDataCase(
+const clientOfflineDelete = withPassThrough(clientOfflineDeleteStored, disconnectDeleteScenario);
+
+const narrowedClientScopeStored = heldDataCase(
   "CL-22",
   "P3-narrower-grant-does-not-relabel-an-old-acquisition",
   "P3. The narrowed grant preserves only actual new acquisitions within scope. The old grant's copies and derivatives are erased.",
@@ -862,6 +903,11 @@ const narrowedClientScope = heldDataCase(
     }
     return pass();
   }
+);
+
+const narrowedClientScope = pendingPassThrough(
+  narrowedClientScopeStored,
+  "A way to read through the grant a re-approval creates, to see that the narrower grant serves only its own scope: the client's authorization result does not name the connection that holds it, so the application cannot read through the replacement grant."
 );
 
 const earlierStopUse = heldDataCase(
@@ -952,4 +998,5 @@ export const HELD_DATA_CASES = [
   backup,
   legalRetention("event: synthetic audit closes"),
   legalRetention("unknown"),
+  legalRetentionReport,
 ] satisfies readonly ConformanceCase[];

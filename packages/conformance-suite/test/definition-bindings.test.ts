@@ -140,7 +140,7 @@ const HELD_BINDINGS: readonly HeldBinding[] = [
     record: "C4-2",
     caseId: "CL-22/C4-first-receipt-survives-redelivery",
   },
-  { definition: "1743-1745 retained write", record: "C9-3", caseId: "CL-23/C9-event-legal-retention" },
+  { definition: "1743-1745 retained write", record: "C9-3", caseId: "CL-23/C9-retained-report-carries-event-end" },
   {
     definition:
       "1847 retention ceiling counts from first acquisition; rereading, deriving and a later grant never restart it",

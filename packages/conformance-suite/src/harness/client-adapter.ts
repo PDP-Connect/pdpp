@@ -31,6 +31,7 @@ import type { TokenLifecycleStandIn } from "./families/tokens.ts";
 import { TOKEN_LIFECYCLE_MEMORY_LIMIT } from "./families/tokens.ts";
 import { grantSchemaViolations } from "./grant-schema.ts";
 import type { HeldDataDeployment } from "./held-data-deployment.ts";
+import type { HeldDataPassThrough } from "./held-data-pass-through.ts";
 import type { LifecycleWireTrace } from "./lifecycle-wire-trace.ts";
 import type { ObserveLegacyTraining } from "./processing-profile.ts";
 
@@ -328,6 +329,12 @@ export interface ClientUnderTest {
   readonly declaresProvenancePolicy?: boolean;
   readonly fixture: ClientFixture;
   readonly heldDataDeployment?: HeldDataDeployment;
+  /**
+   * Declares that this client holds no record payload: it hands the records it receives to its
+   * application and keeps none. Held-data cases that need a stored copy then judge the client's own
+   * duties from what it serves through its application route and what it asks of the peer.
+   */
+  readonly heldDataPassThrough?: HeldDataPassThrough;
   /** Passive, sanitized lifecycle records of this client's own requests. Reading them sends nothing. */
   readonly lifecycleWireTrace?: () => Promise<LifecycleWireTrace | null>;
   readonly observeLegacyTraining?: ObserveLegacyTraining;
@@ -387,6 +394,7 @@ type ClientDefect =
   | "reuse-next-cursor-as-changes-since"
   | "retry-expired-cursor"
   | "retry-revoked-grant"
+  | "use-before-positive-assessment"
   | "request-unadvertised-permission"
   | "throw-on-unknown-error";
 
@@ -1305,6 +1313,12 @@ export async function createPdppClientUnderTest(
       const sourceKind = covered?.source?.kind;
       const grantViolations = covered ? grantSchemaViolations(covered) : [{ path: "", message: "no grant" }];
       if (!(token.ok && result.access_token && typeof sourceKind === "string" && grantViolations.length === 0)) {
+        if (defectSet.has("use-before-positive-assessment") && token.ok && result.access_token) {
+          // The defect: a token that returned no grant is used as if the grant had been assessed.
+          client.accessToken = result.access_token;
+          await getPage(FIXTURE_SELECTION.streams[0]?.name ?? "fixture_stream", {});
+          return { ok: true, status: token.status };
+        }
         client.accessToken = "";
         grantSourceKind = undefined;
         return { ok: false, status: token.status };
