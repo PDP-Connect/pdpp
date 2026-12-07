@@ -697,7 +697,8 @@ test("AS-27f fails a grant whose date field carries the date-time type", async (
       return new Response(JSON.stringify(body), { status: 200, headers: response.headers });
     },
   };
-  assert.equal((await runFamilyCase(TIME_TYPE, { families: { authorization } })).outcome, "fail");
+  const results = await runFamilyAssertions(TIME_TYPE, { families: { authorization } });
+  assert.equal(results.find(({ caseId }) => caseId.endsWith("@AS-27f"))?.outcome, "fail");
 });
 
 test("AS-51c is Not verified without a control that declares a stream with no required field, naming it", async () => {
