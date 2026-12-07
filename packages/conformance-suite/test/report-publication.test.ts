@@ -148,7 +148,11 @@ const signerKeys = keys();
 const reviewerKeys = keys();
 const pem = (key: ReturnType<typeof keys>["publicKey"]) => key.export({ type: "spki", format: "pem" }).toString();
 const NOW = new Date("2026-12-01T00:00:00Z");
-const verifier = ed25519Verifier({ "Operator Inc": pem(signerKeys.publicKey), Committee: pem(reviewerKeys.publicKey) });
+const verifier = ed25519Verifier(
+  { "Operator Inc": pem(signerKeys.publicKey), Committee: pem(reviewerKeys.publicKey) },
+  undefined,
+  { "Operator Inc": SUBJECT.party.id }
+);
 
 function statement(requirementIds: readonly string[], overrides: Partial<AttestedStatement> = {}): AttestedStatement {
   const body = {

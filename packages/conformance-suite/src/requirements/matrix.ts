@@ -5921,7 +5921,7 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.16-1",
-    requirementIds: [],
+    requirementIds: ["CL-25"],
     level: "must",
     role: ["client"],
     text: "A client that offers the owner a way to disconnect it, or to end its access, MUST state in that flow what happens to held data.",
@@ -5932,7 +5932,7 @@ const SECTION_7: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.16-2",
-    requirementIds: [],
+    requirementIds: ["CL-25"],
     level: "must",
     role: ["client"],
     text: "It MUST let the owner choose `keep` or `delete`, with neither preselected.",
