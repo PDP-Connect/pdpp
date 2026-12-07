@@ -44,9 +44,17 @@ import { SELECTION_VALIDATION_CASES } from "../src/tests/selection-validation.ts
 const CLIENT = "synthetic-client";
 const INSTANCE = "synthetic-client-instance";
 const DATA_ACCESS = "https://pdpp.dev/data-access";
-const INVALID = { status: 400, errorCode: "invalid_authorization_details" };
-const REFUSED = { outcome: { status: 302, errorCode: "access_denied", body: { error: "access_denied" } } };
-const STAGED = { status: 201, body: { session_id: "synthetic-review" } };
+// The requests the synthetic fixture records: the pushed authorization request that opens a review, the
+// owner's decision on it, and the token exchange that delivers an approval.
+const AS_ORIGIN = "https://fixture.invalid";
+const PAR = { method: "POST", url: `${AS_ORIGIN}/par`, headerNames: ["content-type"] };
+const DECISION = { method: "POST", url: `${AS_ORIGIN}/authorize`, headerNames: ["content-type"] };
+const TOKEN = { method: "POST", url: `${AS_ORIGIN}/token`, headerNames: ["content-type"] };
+const INVALID = { status: 400, errorCode: "invalid_authorization_details", request: PAR };
+const REFUSED = {
+  outcome: { status: 302, errorCode: "access_denied", body: { error: "access_denied" }, request: DECISION },
+};
+const STAGED = { status: 201, body: { session_id: "synthetic-review" }, request: PAR };
 const row = {
   name: FIXTURE.stream,
   fields: [FIXTURE.floor, FIXTURE.minimum],
@@ -66,7 +74,11 @@ const SOURCE_KIND = "provider_native";
 type Json = Record<string, unknown>;
 type Submit = SelectionFixture["submit"];
 function oauthSuccess(resolvedGrant: Json): SelectionOutcome {
-  return { status: 200, body: { authorization_details: [{ type: DATA_ACCESS, grant: resolvedGrant }] } };
+  return {
+    status: 200,
+    body: { authorization_details: [{ type: DATA_ACCESS, grant: resolvedGrant }] },
+    request: TOKEN,
+  };
 }
 
 function grant(streams: readonly Json[]): Json {

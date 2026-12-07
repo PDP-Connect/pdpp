@@ -420,9 +420,14 @@ export class ReferenceAsAdapter implements TargetAdapter {
           }),
     };
     let response: Response;
+    const sent = {
+      method: "POST",
+      url: `${this.config.asUrl}/oauth/par`,
+      headerNames: ["content-type", "accept"],
+    } as const;
     try {
-      response = await fetch(`${this.config.asUrl}/oauth/par`, {
-        method: "POST",
+      response = await fetch(sent.url, {
+        method: sent.method,
         redirect: "manual",
         headers: {
           "Content-Type": "application/json",
@@ -443,7 +448,7 @@ export class ReferenceAsAdapter implements TargetAdapter {
     const text = await response.text();
     const body = parseJson(text);
     const errorCode = errorCodeOf(body);
-    return { status: response.status, body: text, ...(errorCode === undefined ? {} : { errorCode }) };
+    return { status: response.status, body: text, request: sent, ...(errorCode === undefined ? {} : { errorCode }) };
   }
 
   private refreshableResult(clientId: string, body: Record<string, unknown> | null): RefreshableGrant | null {
@@ -659,6 +664,12 @@ export class ReferenceAsAdapter implements TargetAdapter {
         streams: returnedGrantStreams(resolvedGrant, grantId) ?? [],
         tokenResponseBody,
         tokenResponseHeaders: redeemed.headers,
+        tokenRequest: {
+          method: "POST",
+          url: `${this.config.asUrl}/oauth/token`,
+          headerNames: ["content-type"],
+        },
+        tokenResponseStatus: redeemed.status,
       },
     };
   }

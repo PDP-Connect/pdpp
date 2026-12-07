@@ -29,6 +29,7 @@ import type { FamilyAdapters } from "./family.ts";
 import type { GrantIntegrityEvidence } from "./grant-integrity-audit.ts";
 import type { HeldDataDeployment } from "./held-data-deployment.ts";
 import type { PdppResponse } from "./http.ts";
+import type { CapturedRequest } from "./http-evidence-shape.ts";
 import type { LifecycleDeployment } from "./lifecycle-deployment.ts";
 import type { LifecycleWireTrace } from "./lifecycle-wire-trace.ts";
 import type { LiveUpstreamScopeEvidence } from "./live-upstream-scope.ts";
@@ -328,6 +329,16 @@ export interface IssuedGrant {
     readonly fields: readonly string[];
   }[];
   /**
+   * The request the adapter made to the token endpoint for this token, and the
+   * status that endpoint answered. Method, URL and header NAMES only (see
+   * `CapturedRequest`). Cases that read `tokenResponseBody` or
+   * `tokenResponseHeaders` cite this exchange; without it they pass bare, because
+   * the suite will not invent a request line for an exchange it did not see.
+   * An adapter that builds the call from a library where the URL is not at hand
+   * records the URL it configured for the call.
+   */
+  readonly tokenRequest?: CapturedRequest;
+  /**
    * The token endpoint's response BODY for this grant, unparsed and unreshaped.
    *
    * Core Section 7 requires a complete authorization result for each covered
@@ -359,6 +370,7 @@ export interface IssuedGrant {
    * an absent header map as an absent header.
    */
   readonly tokenResponseHeaders?: Readonly<Record<string, string>>;
+  readonly tokenResponseStatus?: number;
 }
 
 /**
@@ -709,6 +721,8 @@ export interface SelectionOutcome {
    * independently known: the suite never infers a cause from response prose.
    */
   readonly refusalReason?: "registry-membership" | "local-policy" | "other";
+  /** The request the adapter actually made for this answer: method, URL and header names, never values. */
+  readonly request?: CapturedRequest;
   readonly status: number;
 }
 

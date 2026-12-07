@@ -34,6 +34,7 @@ import type {
   UrlHostedClientOutcome,
 } from "../harness/adapter.ts";
 import type { PdppResponse } from "../harness/http.ts";
+import type { CapturedRequest } from "../harness/http-evidence-shape.ts";
 import type { Role } from "../requirements/catalog.ts";
 import { checkDeclaration } from "../source/declaration.ts";
 import type { Defect, StreamFixture } from "./reference-server.ts";
@@ -934,9 +935,12 @@ export class ReferenceTargetAdapter implements TargetAdapter {
    * reports the 10.2-4 case Not verified rather than reading a failed fetch as a
    * missing header.
    */
-  private async fetchTokenResponse(
-    grantId: string
-  ): Promise<{ headers: Record<string, string>; body: unknown } | null> {
+  private async fetchTokenResponse(grantId: string): Promise<{
+    headers: Record<string, string>;
+    body: unknown;
+    request: CapturedRequest;
+    status: number;
+  } | null> {
     try {
       const response = await fetch(`${this.server.tokenEndpoint}?grant_id=${encodeURIComponent(grantId)}`, {
         headers: {
@@ -950,6 +954,9 @@ export class ReferenceTargetAdapter implements TargetAdapter {
       return {
         headers: Object.fromEntries([...response.headers].map(([k, v]) => [k.toLowerCase(), v])),
         body,
+        // The endpoint it called, without the grant handle in the query string.
+        request: { method: "GET", url: this.server.tokenEndpoint, headerNames: ["authorization"] },
+        status: response.status,
       };
     } catch {
       return null;
@@ -1050,7 +1057,12 @@ export class ReferenceTargetAdapter implements TargetAdapter {
       ...(rawGrant === undefined ? {} : { rawGrant }),
       ...(tokenResponse === null
         ? {}
-        : { tokenResponseHeaders: tokenResponse.headers, tokenResponseBody: tokenResponse.body }),
+        : {
+            tokenResponseHeaders: tokenResponse.headers,
+            tokenResponseBody: tokenResponse.body,
+            tokenRequest: tokenResponse.request,
+            tokenResponseStatus: tokenResponse.status,
+          }),
       // The RESOLVED field set, not the requested one. For a request naming a
       // view these differ, and Core Section 5 makes the resolved list the
       // authoritative content of the grant; echoing the request here would
@@ -1198,6 +1210,15 @@ export class ReferenceTargetAdapter implements TargetAdapter {
    * proven to discriminate, which is the bar every other negative case meets.
    */
   async submitSelection(request: SelectionRequest): Promise<SelectionOutcome> {
+    // This stand-in decides the request in process, as its authorization server would. The request it
+    // records is the pushed authorization request route a client would send it to, on its own origin.
+    return {
+      ...this.decideSelection(request),
+      request: { method: "POST", url: `${this.baseUrl}/oauth/par`, headerNames: ["content-type", "accept"] },
+    };
+  }
+
+  private decideSelection(request: SelectionRequest): SelectionOutcome {
     const reject = (errorCode: string, description: string): SelectionOutcome => ({
       status: 400,
       errorCode,

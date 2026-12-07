@@ -1,7 +1,6 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import type { Evidence } from "../report/result.ts";
 import { EVIDENCE_BODY_LIMIT } from "../report/result.ts";
 
 const REDACTED = "<redacted>";
@@ -176,27 +175,31 @@ export function captureBodyShape(json: unknown, hadBody: boolean): string {
 }
 
 /**
- * A response that a case did not receive as a suite request, but that the target's adapter captured
- * and handed back: its status, header names and media types, and body shape. The request line is the
- * caller's label, because the suite did not send the request. An absent body is marked, never shown
- * as an empty one.
+ * The request an adapter itself made to obtain a capture: the method, the URL it sent to, and the
+ * names (never the values) of the headers it sent. No body and no header value is recorded here, so a
+ * capture cannot carry a credential. Where an adapter reaches the exchange through a library call that
+ * hides the final URL, it records the URL it configured for that call.
  */
-export function capturedResponseEvidence(
-  label: string,
-  response: {
-    readonly status: number;
-    readonly body?: unknown;
-    readonly headers?: readonly (readonly [string, string])[];
-  }
-): Evidence {
-  return {
-    request: { method: "CAPTURED", url: label, headers: {} },
-    response: {
-      status: response.status,
-      headers: captureHeaders(
-        new Headers((response.headers ?? []).map(([name, value]): [string, string] => [name, value]))
-      ),
-      body: response.body === undefined ? "<not-captured>" : captureBodyShape(response.body, true),
-    },
-  };
+export interface CapturedRequest {
+  readonly headerNames?: readonly string[];
+  readonly method: string;
+  readonly url: string;
+}
+
+/**
+ * One exchange an adapter made and handed back: the request it made beside the status and the body.
+ * Every capture contract that returns a parsed status and body extends this, so a verdict that rests
+ * on the capture can cite the exchange rather than a label. A capture without `request` is not a
+ * recorded exchange and cannot back a verdict.
+ */
+export interface CapturedExchange {
+  readonly body?: unknown;
+  readonly headers?: readonly (readonly [string, string])[];
+  readonly request?: CapturedRequest | undefined;
+  readonly status: number;
+}
+
+/** Header names only; every value is redacted, and a content type reduces to a public media type. */
+export function captureHeaderNames(names: readonly string[] | undefined): Record<string, string> {
+  return captureHeaders(Object.fromEntries((names ?? []).map((name) => [name, ""])));
 }

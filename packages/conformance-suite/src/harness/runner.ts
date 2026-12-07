@@ -451,7 +451,7 @@ export type ConformanceCase = CaseScope & {
 
 /** Helpers so a case body reads as an assertion rather than a result literal. */
 export const pass = (evidence?: readonly Evidence[]): CaseVerdict =>
-  evidence ? { outcome: "pass", evidence } : { outcome: "pass" };
+  evidence?.length ? { outcome: "pass", evidence } : { outcome: "pass" };
 
 export const fail = (detail: string, evidence?: readonly Evidence[]): CaseVerdict =>
   evidence ? { outcome: "fail", detail, evidence } : { outcome: "fail", detail };

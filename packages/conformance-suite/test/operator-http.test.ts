@@ -70,8 +70,16 @@ const STREAM: SeededStream = {
   semantics: "append_only",
 };
 
+// The request the synthetic adapter records for each read: the route and the names of the headers it sent.
+const LIST_REQUEST = {
+  method: "GET",
+  url: "https://fixture.invalid/v1/streams/items/records",
+  headerNames: ["authorization", "pdpp-version"],
+};
+
 function observed(body: unknown, version?: string, headers: OperatorRead["response"]["headers"] = []): OperatorRead {
   return {
+    request: LIST_REQUEST,
     ...(version === undefined ? {} : { requestedVersion: version }),
     response: { status: 200, headers: [["PDPP-Version", version ?? "0.1"], ...headers], trailers: [], body },
   };
@@ -158,7 +166,16 @@ function fixture(): OperatorHttpFixture {
       granularity: 3600,
       instances: ["instance-a", "instance-b"],
       updatedInstance: "instance-a",
-      protectedMetadata: { status: 200, headers: [], body: { pdpp_freshness_granularity_seconds: 3600 } },
+      protectedMetadata: {
+        request: {
+          method: "GET",
+          url: "https://fixture.invalid/.well-known/oauth-protected-resource",
+          headerNames: [],
+        },
+        status: 200,
+        headers: [],
+        body: { pdpp_freshness_granularity_seconds: 3600 },
+      },
     },
     freshnessPageCoverage: {
       scope: FRESHNESS_SCOPE,
@@ -1383,13 +1400,15 @@ it("RS-11 pass records the two captured reads that decided it, and a Vary withou
   assert.ok(cache);
   const clean = await runCase(caseFor(slug), makeContext(adapterWith({ cache }), []));
   assert.equal(clean.outcome, "pass", clean.detail ?? "");
+  // Each cited read carries the request the adapter made (method, route shape, header names), not a label.
   assert.deepEqual(
-    clean.evidence?.map(({ request, response }) => [request.url, response.status]),
+    clean.evidence?.map(({ request, response }) => [request.method, request.headers, response.status]),
     [
-      ["first representation", 200],
-      ["other representation", 200],
+      ["GET", { authorization: "<redacted>", "pdpp-version": "<redacted>" }, 200],
+      ["GET", { authorization: "<redacted>", "pdpp-version": "<redacted>" }, 200],
     ]
   );
+  assert.ok(clean.evidence?.every(({ request }) => request.url.endsWith("/records")));
   const unvaried = {
     ...cache,
     first: {

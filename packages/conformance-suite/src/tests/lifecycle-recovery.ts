@@ -2,11 +2,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { isDeepStrictEqual } from "node:util";
-import { request } from "../harness/http.ts";
+import { capturedExchanges, request } from "../harness/http.ts";
 import type { LifecycleFixture, LifecycleGrantFixture } from "../harness/lifecycle-deployment.ts";
 import { fail, pass } from "../harness/runner.ts";
+import type { Evidence } from "../report/result.ts";
 import { HOUR, T0, unverified } from "./held-data.ts";
-import { entry, lifecycleCase, matches, object } from "./lifecycle-case.ts";
+import { entry, lifecycleCase, matches, object, readExchange, recorded } from "./lifecycle-case.ts";
 
 const RECOVERY = "https://pdpp.dev/grant-lifecycle";
 const OWNER = "recovery-fixture-owner";
@@ -71,7 +72,9 @@ const requestShapes = lifecycleCase(
     }
     // An observed leak fails the case; a request that got no decision is only left unverified at the end.
     let noDecision = false;
+    const staged = [control];
     const signedOut = await probe.stage(live.clientId, null, [detail([ended.grantId])]);
+    staged.push(signedOut);
     if (signedOut.review || signedOut.approve) {
       return fail("The recovery request reached owner review without an authenticated owner.");
     }
@@ -90,6 +93,7 @@ const requestShapes = lifecycleCase(
     for (const authorizationDetails of invalid) {
       // biome-ignore lint/performance/noAwaitInLoops: Each staged request must get its own response on the same fixture.
       const denied = await probe.stage(live.clientId, OWNER, authorizationDetails);
+      staged.push(denied);
       const wire = object(denied.body);
       const named = authorizationDetails
         .flatMap((row) => (Array.isArray(row.grant_ids) ? row.grant_ids : []))
@@ -110,7 +114,7 @@ const requestShapes = lifecycleCase(
     }
     return noDecision
       ? unverified("A recovery request got no decision (no status or a service error), so its refusal is not shown.")
-      : pass();
+      : pass(capturedExchanges(...staged));
   }
 );
 
@@ -171,7 +175,7 @@ const reviewBinding = lifecycleCase(
       return unverified("No observation of both the immutable approval and retained consent bindings.");
     }
     return approval.status === 200
-      ? pass()
+      ? pass(capturedExchanges(staged, approval))
       : unverified(
           "No successful approval with observation of both the immutable approval and retained consent bindings."
         );
@@ -183,15 +187,17 @@ async function observeRecoveryReads(
   credentials: readonly string[]
 ) {
   let allRefused = true;
+  const exchanges: Evidence[] = [];
   for (const credential of credentials) {
     // biome-ignore lint/performance/noAwaitInLoops: preserve a decoded result before any later unavailable probe.
     const observation = await read(credential);
+    exchanges.push(...readExchange(observation));
     if (observation.decodedDecision && observation.status >= 200 && observation.status < 300) {
-      return "served" as const;
+      return { result: "served" as const, exchanges };
     }
     allRefused &&= observation.decodedDecision && [401, 403].includes(observation.status);
   }
-  return allRefused ? ("all-refused" as const) : ("undecided" as const);
+  return { result: allRefused ? ("all-refused" as const) : ("undecided" as const), exchanges };
 }
 
 const recoveryDoesNotIssueGrant = lifecycleCase(
@@ -239,11 +245,18 @@ const recoveryDoesNotIssueGrant = lifecycleCase(
     if (!isDeepStrictEqual(sorted(before), sorted(after))) {
       return newAuthority();
     }
-    const reads = await observeRecoveryReads(read, [spent.accessToken, ended.accessToken, token]);
+    const { result: reads, exchanges: readExchanges } = await observeRecoveryReads(read, [
+      spent.accessToken,
+      ended.accessToken,
+      token,
+    ]);
     if (reads === "served") {
       return newAuthority();
     }
-    const introspected = object(await fixture.introspect(token));
+    const { value: introspectedBody, exchanges: introspection } = await recorded(fixture, async () =>
+      fixture.introspect?.(token)
+    );
+    const introspected = object(introspectedBody);
     if (introspected.active === true) {
       return newAuthority();
     }
@@ -252,11 +265,13 @@ const recoveryDoesNotIssueGrant = lifecycleCase(
       typeof answer.read_state === "string" &&
       typeof answer.held_data === "string" &&
       !matches(answer, readState, "permitted", endedAt);
-    const endedAnswer = entry(await query(ended, {}, token), ended);
+    const endedResponse = await query(ended, {}, token);
+    const endedAnswer = entry(endedResponse, ended);
     if (contradicts(endedAnswer, "revoked", T0 + HOUR)) {
       return newAuthority();
     }
-    const spentAnswer = entry(await query(spent, {}, token), spent);
+    const spentResponse = await query(spent, {}, token);
+    const spentAnswer = entry(spentResponse, spent);
     if (contradicts(spentAnswer, "window_closed")) {
       return newAuthority();
     }
@@ -272,7 +287,13 @@ const recoveryDoesNotIssueGrant = lifecycleCase(
       );
     }
     return reads === "all-refused" && introspected.active === false
-      ? pass()
+      ? pass([
+          ...capturedExchanges(result),
+          ...readExchanges,
+          ...introspection,
+          endedResponse.evidence,
+          spentResponse.evidence,
+        ])
       : unverified(
           "A read or introspection after recovery gave no authorization refusal or inactive answer (redirect or no decodable response)."
         );

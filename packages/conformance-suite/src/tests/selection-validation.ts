@@ -5,31 +5,15 @@
 // require an adapter fixture published independently of owner state.
 
 import type { SeededStream, SelectionOutcome, TargetAdapter } from "../harness/adapter.ts";
-import { isNonDecision } from "../harness/http.ts";
+import { capturedExchanges, isNonDecision } from "../harness/http.ts";
 import type { ConformanceCase } from "../harness/runner.ts";
 import { fail, pass, unverified } from "../harness/runner.ts";
-import type { Evidence } from "../report/result.ts";
 
 const NO_HOOK =
   "The adapter has no submitSelection hook, so selection-time validation cannot be observed. Closing this needs an adapter that can submit a selection request without approving it.";
 
 /** Core Section 6 maps selection validation failures to this RFC 9396 code. */
 const SELECTION_ERROR = "invalid_authorization_details";
-
-/**
- * Evidence for the report. `SelectionOutcome` is the adapter's summary rather
- * than a raw HTTP exchange, so the case records what it actually judged.
- */
-function outcomeEvidence(label: string, outcome: SelectionOutcome): Evidence {
-  return {
-    request: { method: "POST", url: label, headers: {} },
-    response: {
-      status: outcome.status,
-      headers: {},
-      body: typeof outcome.body === "string" ? outcome.body : JSON.stringify(outcome.body ?? null),
-    },
-  };
-}
 
 /**
  * True only when the outcome is a decoded pushed-authorization-request success
@@ -138,7 +122,7 @@ export const SELECTION_VALIDATION_CASES: readonly ConformanceCase[] = [
       if (!outcome) {
         return unverified(NO_HOOK);
       }
-      const evidence = [outcomeEvidence("selection: undeclared stream", outcome)];
+      const evidence = capturedExchanges(outcome);
       if (isNonDecision(outcome.status)) {
         return unverified(`The selection request returned HTTP ${outcome.status}, which is not a decision.`, evidence);
       }
@@ -187,7 +171,7 @@ export const SELECTION_VALIDATION_CASES: readonly ConformanceCase[] = [
       if (!outcome) {
         return unverified(NO_HOOK);
       }
-      const evidence = [outcomeEvidence("selection: undeclared field", outcome)];
+      const evidence = capturedExchanges(outcome);
       if (isNonDecision(outcome.status)) {
         return unverified(`The selection request returned HTTP ${outcome.status}, which is not a decision.`, evidence);
       }
@@ -236,7 +220,7 @@ export const SELECTION_VALIDATION_CASES: readonly ConformanceCase[] = [
       if (!outcome) {
         return unverified(NO_HOOK);
       }
-      const evidence = [outcomeEvidence("selection: unrecognized preset", outcome)];
+      const evidence = capturedExchanges(outcome);
       if (isNonDecision(outcome.status)) {
         return unverified(`The selection request returned HTTP ${outcome.status}, which is not a decision.`, evidence);
       }
@@ -298,10 +282,7 @@ export const SELECTION_VALIDATION_CASES: readonly ConformanceCase[] = [
       if (!outcome) {
         return unverified(NO_HOOK);
       }
-      const evidence = [
-        outcomeEvidence("selection: preset only", presetOnly),
-        outcomeEvidence("selection: both streams and preset", outcome),
-      ];
+      const evidence = [...capturedExchanges(presetOnly), ...capturedExchanges(outcome)];
       if (isNonDecision(outcome.status)) {
         return unverified(`The selection request returned HTTP ${outcome.status}, which is not a decision.`, evidence);
       }
@@ -343,7 +324,7 @@ export const SELECTION_VALIDATION_CASES: readonly ConformanceCase[] = [
       if (!outcome) {
         return unverified(NO_HOOK);
       }
-      const evidence = [outcomeEvidence("selection: neither streams nor preset", outcome)];
+      const evidence = capturedExchanges(outcome);
       if (isNonDecision(outcome.status)) {
         return unverified(`The selection request returned HTTP ${outcome.status}, which is not a decision.`, evidence);
       }
@@ -394,7 +375,7 @@ export const SELECTION_VALIDATION_CASES: readonly ConformanceCase[] = [
       if (!outcome) {
         return unverified(NO_HOOK);
       }
-      const evidence = [outcomeEvidence("selection: unregistered purpose_code", outcome)];
+      const evidence = capturedExchanges(outcome);
       if (isNonDecision(outcome.status)) {
         return unverified(`The selection request returned HTTP ${outcome.status}, which is not a decision.`, evidence);
       }
@@ -426,7 +407,7 @@ export const SELECTION_VALIDATION_CASES: readonly ConformanceCase[] = [
       if (!incomplete) {
         return unverified("The adapter did not return an outcome for the unregistered purpose without a description.");
       }
-      evidence.push(outcomeEvidence("selection: unregistered purpose without description", incomplete));
+      evidence.push(...capturedExchanges(incomplete));
       if (isNonDecision(incomplete.status)) {
         return unverified(
           `The incomplete selection returned HTTP ${incomplete.status}, which is not a decision.`,
@@ -476,7 +457,7 @@ export const SELECTION_VALIDATION_CASES: readonly ConformanceCase[] = [
       if (!outcome) {
         return unverified(NO_HOOK);
       }
-      const evidence = [outcomeEvidence("selection: declared top-level field", outcome)];
+      const evidence = capturedExchanges(outcome);
       if (isNonDecision(outcome.status)) {
         return unverified(`The selection request returned HTTP ${outcome.status}, which is not a decision.`, evidence);
       }
@@ -519,7 +500,7 @@ export const SELECTION_VALIDATION_CASES: readonly ConformanceCase[] = [
       if (!outcome) {
         return unverified(NO_HOOK);
       }
-      const evidence = [outcomeEvidence("selection: nonexistent top-level field", outcome)];
+      const evidence = capturedExchanges(outcome);
       if (isNonDecision(outcome.status)) {
         return unverified(`The selection request returned HTTP ${outcome.status}, which is not a decision.`, evidence);
       }
@@ -566,7 +547,7 @@ export const SELECTION_VALIDATION_CASES: readonly ConformanceCase[] = [
       if (!outcome) {
         return unverified(NO_HOOK);
       }
-      const evidence = [outcomeEvidence("selection: dotted nested-field selector", outcome)];
+      const evidence = capturedExchanges(outcome);
       if (isNonDecision(outcome.status)) {
         return unverified(`The selection request returned HTTP ${outcome.status}, which is not a decision.`, evidence);
       }
@@ -629,7 +610,7 @@ export const SELECTION_VALIDATION_CASES: readonly ConformanceCase[] = [
       if (!outcome) {
         return unverified(NO_HOOK);
       }
-      const evidence = [outcomeEvidence("selection: wildcard beside a named stream", outcome)];
+      const evidence = capturedExchanges(outcome);
       if (isNonDecision(outcome.status)) {
         return unverified(`The selection request returned HTTP ${outcome.status}, which is not a decision.`, evidence);
       }
@@ -687,7 +668,7 @@ export const SELECTION_VALIDATION_CASES: readonly ConformanceCase[] = [
       if (!outcome) {
         return unverified(NO_HOOK);
       }
-      const evidence = [outcomeEvidence("selection: duplicate stream name", outcome)];
+      const evidence = capturedExchanges(outcome);
       if (isNonDecision(outcome.status)) {
         return unverified(`The selection request returned HTTP ${outcome.status}, which is not a decision.`, evidence);
       }
@@ -774,11 +755,7 @@ export const SELECTION_VALIDATION_CASES: readonly ConformanceCase[] = [
       if (!outcome) {
         return unverified(NO_HOOK);
       }
-      const evidence = [
-        outcomeEvidence(`selection: time_range on ${capable.name} (control, capable)`, control),
-        outcomeEvidence(`selection: ordinary selection on ${incapable.name} (control)`, ordinary),
-        outcomeEvidence(`selection: time_range on ${incapable.name} (no consent_time_field)`, outcome),
-      ];
+      const evidence = [...capturedExchanges(control), ...capturedExchanges(ordinary), ...capturedExchanges(outcome)];
       if (isNonDecision(outcome.status)) {
         return unverified(`The selection request returned HTTP ${outcome.status}, which is not a decision.`, evidence);
       }
@@ -841,11 +818,7 @@ export const SELECTION_VALIDATION_CASES: readonly ConformanceCase[] = [
       if (!outcome) {
         return unverified(NO_HOOK);
       }
-      const evidence = [
-        outcomeEvidence(`selection: ordinary selection on ${cursorOnly.name} (control)`, ordinary),
-        outcomeEvidence(`selection: time_range on ${capable.name} (control)`, control),
-        outcomeEvidence(`selection: time_range on ${cursorOnly.name} (cursor_field only)`, outcome),
-      ];
+      const evidence = [...capturedExchanges(ordinary), ...capturedExchanges(control), ...capturedExchanges(outcome)];
       if (isNonDecision(outcome.status)) {
         return unverified(`The selection request returned HTTP ${outcome.status}, which is not a decision.`, evidence);
       }

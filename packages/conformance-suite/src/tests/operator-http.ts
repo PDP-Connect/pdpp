@@ -5,8 +5,8 @@ import { isDeepStrictEqual } from "node:util";
 import { approvedTermsProblem, grantTermDifferences } from "../harness/approved-grant-terms.ts";
 import { frozenWindowMatches } from "../harness/grant-readback.ts";
 import { grantSchemaViolations, REQUIRED_GRANT_VERSION } from "../harness/grant-schema.ts";
-import { CORE_HTTP_VERSION, PDPP_VERSION_HEADER, request, requestCore } from "../harness/http.ts";
-import { capturedResponseEvidence } from "../harness/http-evidence-shape.ts";
+import { CORE_HTTP_VERSION, capturedExchanges, PDPP_VERSION_HEADER, request, requestCore } from "../harness/http.ts";
+import type { CapturedExchange } from "../harness/http-evidence-shape.ts";
 import type { OperatorHttpFixture, OperatorRead } from "../harness/operator-http.ts";
 import { OWNER_LIST_SORT_WITNESSES, RECORD_LIST_TIME_WINDOW } from "../harness/operator-http.ts";
 import { compareCodePoints } from "../harness/record-order.ts";
@@ -22,6 +22,15 @@ const CORE_ACCESS = "https://pdpp.dev/data-access";
 const CORE_RECOVERY = "https://pdpp.dev/grant-lifecycle";
 const TRAILING_SLASH = /\/$/u;
 const EXPLICIT_FRESHNESS = /^(?:s-maxage|max-age)=[1-9]\d*$/u;
+
+/** One operator read as the exchange it recorded: the request the adapter made beside its response. */
+const readExchange = ({ request: sent, response }: OperatorRead): CapturedExchange => ({
+  ...response,
+  ...(sent && { request: sent }),
+});
+
+/** The read as evidence. A read the adapter recorded no request for adds none, so a case resting on it stays bare. */
+const readEvidence = (read: OperatorRead) => capturedExchanges(readExchange(read));
 
 function readOperatorFixture({ adapter }: CaseContext) {
   return arrange("operatorHttpFixture", async () => adapter.operatorHttpFixture?.());
@@ -222,11 +231,7 @@ function ownerListSort({ ownerListSort: fixture }: OperatorHttpFixture): CaseVer
     return fail("The descending owner list returned the seeded records in the wrong current cursor-field order.");
   }
   return asc && desc
-    ? pass([
-        capturedResponseEvidence("owner list, ascending", owner.asc.response),
-        capturedResponseEvidence("owner list, descending", owner.desc.response),
-        capturedResponseEvidence("client list, ascending (control)", client.asc.response),
-      ])
+    ? pass([...readEvidence(owner.asc), ...readEvidence(owner.desc), ...readEvidence(client.asc)])
     : unverified("Both owner directions require a confirmed terminal list containing all six seeded records.");
 }
 
@@ -408,10 +413,7 @@ function boundedListMembership(
     return unverified("The bounded capture ended before its terminal page, so complete membership is unobserved.");
   }
   return result.length === expected.size
-    ? pass([
-        capturedResponseEvidence("unbounded client list", unbounded.read.response),
-        capturedResponseEvidence("bounded client list", bounded.read.response),
-      ])
+    ? pass([...readEvidence(unbounded.read), ...readEvidence(bounded.read)])
     : fail("The bounded list omitted a record at the inclusive start or inside the window.");
 }
 
@@ -556,9 +558,9 @@ function collectionProgressCase(
       ? {
           ...verdict,
           evidence: [
-            capturedResponseEvidence("before collection", before.response),
-            capturedResponseEvidence("after included collection", afterIncluded.response),
-            capturedResponseEvidence("protected resource metadata", freshness.protectedMetadata),
+            ...readEvidence(before),
+            ...readEvidence(afterIncluded),
+            ...capturedExchanges(freshness.protectedMetadata),
           ],
         }
       : verdict;
@@ -657,10 +659,7 @@ function comparePageMembership({ instances, populated, empty }: FreshnessPageCov
     observed += 1;
   }
   return observed === 2
-    ? pass([
-        capturedResponseEvidence("populated record page", populated.response),
-        capturedResponseEvidence("empty record page", empty.response),
-      ])
+    ? pass([...readEvidence(populated), ...readEvidence(empty)])
     : unverified("Both captured record pages must attach optional freshness.");
 }
 
@@ -700,10 +699,7 @@ function comparePageFreshness({
   }
   return populatedTime === null
     ? unverified("The captures did not show a reportable success time for the collected instance.")
-    : pass([
-        capturedResponseEvidence("populated record page", populated.response),
-        capturedResponseEvidence("empty record page", empty.response),
-      ]);
+    : pass([...readEvidence(populated), ...readEvidence(empty)]);
 }
 
 export const OPERATOR_HTTP_CASES = [
@@ -890,10 +886,7 @@ export const OPERATOR_HTTP_CASES = [
         return names.includes("*") || names.includes("pdpp-version");
       });
       return varies
-        ? pass([
-            capturedResponseEvidence("first representation", first.response),
-            capturedResponseEvidence("other representation", other.response),
-          ])
+        ? pass([...readEvidence(first), ...readEvidence(other)])
         : fail("A reusable representation omitted PDPP-Version from Vary.");
     }
   ),
@@ -926,10 +919,7 @@ export const OPERATOR_HTTP_CASES = [
         confirmed(other, otherVersion) &&
         isDeepStrictEqual(rows(core.response.body), coreRows) &&
         isDeepStrictEqual(other.response.body, otherBody)
-        ? pass([
-            capturedResponseEvidence("Core list", core.response),
-            capturedResponseEvidence("incompatible list", other.response),
-          ])
+        ? pass([...readEvidence(core), ...readEvidence(other)])
         : fail(
             "A selected representation or its confirmed HTTP version differed from the independently specified contract."
           );
@@ -971,10 +961,7 @@ export const OPERATOR_HTTP_CASES = [
         object(object(response.body)?.error)?.code === "invalid_cursor" &&
         isDeepStrictEqual(headerLines(response, PDPP_VERSION_HEADER), [other]) &&
         !recordEnvelope(otherContractContinuation)
-        ? pass([
-            capturedResponseEvidence("normal cursor continuation", original.response),
-            capturedResponseEvidence("continuation at the other contract", otherContractContinuation.response),
-          ])
+        ? pass([...readEvidence(original), ...readEvidence(otherContractContinuation)])
         : fail("The second selected contract did not reject the cursor with a confirmed 400 invalid_cursor.");
     }
   ),
@@ -1001,10 +988,7 @@ export const OPERATOR_HTTP_CASES = [
       return both.every(
         (capture) => confirmed(capture) && isDeepStrictEqual(recordEnvelope(capture)?.data, projection.rows)
       )
-        ? pass([
-            capturedResponseEvidence("default read", projection.implicit.response),
-            capturedResponseEvidence("explicit 0.1 read", projection.explicit.response),
-          ])
+        ? pass([...readEvidence(projection.implicit), ...readEvidence(projection.explicit)])
         : fail("The selected header or effective authorized projection differed on the default or explicit read.");
     }
   ),
@@ -1070,10 +1054,7 @@ export const OPERATOR_HTTP_CASES = [
       }
       const { [member]: _, ...known } = added;
       return confirmed(extended) && isDeepStrictEqual(original, known)
-        ? pass([
-            capturedResponseEvidence("unextended list", control.response),
-            capturedResponseEvidence("list with the optional member", extended.response),
-          ])
+        ? pass([...readEvidence(control), ...readEvidence(extended)])
         : fail("The added member changed the Core record list that a client sees when it ignores the extension.");
     }
   ),
@@ -1109,10 +1090,7 @@ export const OPERATOR_HTTP_CASES = [
         call?.operation === "introspection" &&
         call.authenticatedAsResourceServer &&
         call.status === read.introspection.status
-        ? pass([
-            capturedResponseEvidence("client list result", read.result),
-            capturedResponseEvidence("authenticated introspection", read.introspection),
-          ])
+        ? pass([...capturedExchanges(read.result, read.introspection)])
         : fail("A separated record read made more than one AS lookup or omitted authenticated introspection.");
     }
   ),
@@ -1127,7 +1105,7 @@ export const OPERATOR_HTTP_CASES = [
       return protectedMetadata.status === 200 &&
         metadata &&
         Object.hasOwn(metadata, "pdpp_freshness_granularity_seconds")
-        ? pass([capturedResponseEvidence("protected resource metadata", protectedMetadata)])
+        ? pass(capturedExchanges(protectedMetadata))
         : fail("Protected resource metadata did not declare a granularity for the captured client freshness.");
     }
   ),
@@ -1165,7 +1143,7 @@ export const OPERATOR_HTTP_CASES = [
         }
       }
       return observed && !incomplete
-        ? pass(attached.map(([label, capture]) => capturedResponseEvidence(label, capture.response)))
+        ? pass(attached.flatMap(([, capture]) => readEvidence(capture)))
         : unverified("Requires readable client freshness entries to check for last_failure_at.");
     }
   ),
@@ -1192,7 +1170,7 @@ export const OPERATOR_HTTP_CASES = [
         return unverified("Requires a comparable Core client record list that attaches freshness.");
       }
       return pages.every(({ page }) => matchesFreshnessMembership(page.freshness, instances))
-        ? pass(pages.map(({ label, capture }) => capturedResponseEvidence(label, capture.response)))
+        ? pass(pages.flatMap(({ capture }) => readEvidence(capture)))
         : fail("A collection capture did not list exactly the frozen grant's instance handles without stream.");
     }
   ),
@@ -1226,11 +1204,7 @@ export const OPERATOR_HTTP_CASES = [
         return fail("Freshness changed for data outside the scope of the fixture collection.");
       }
       return comparisons.every((order) => order === 0)
-        ? pass([
-            capturedResponseEvidence("before collection", before.response),
-            capturedResponseEvidence("after excluded collection", afterExcluded.response),
-            capturedResponseEvidence("after included collection", afterIncluded.response),
-          ])
+        ? pass([...readEvidence(before), ...readEvidence(afterExcluded), ...readEvidence(afterIncluded)])
         : unverified("Requires comparable success values for the independently authorized instances.");
     }
   ),
@@ -1314,10 +1288,7 @@ export const OPERATOR_HTTP_CASES = [
         );
       }
       return next && isDeepStrictEqual(old.freshness, next.freshness)
-        ? pass([
-            capturedResponseEvidence("first page", first.response),
-            capturedResponseEvidence("continuation page", continuation.response),
-          ])
+        ? pass([...readEvidence(first), ...readEvidence(continuation)])
         : fail("The same sync continuation changed or omitted the first page's freshness snapshot.");
     }
   ),
@@ -1347,7 +1318,7 @@ export const OPERATOR_HTTP_CASES = [
       return original.version === REQUIRED_GRANT_VERSION &&
         confirmed(read) &&
         isDeepStrictEqual(recordEnvelope(read)?.data, retainedGrant.rows)
-        ? pass([capturedResponseEvidence("ordinary read of the retained grant", read.response)])
+        ? pass([...readEvidence(read)])
         : fail("The HTTP contract or new declaration version changed enforcement of the recognized retained grant.");
     }
   ),

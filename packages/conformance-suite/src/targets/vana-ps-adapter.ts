@@ -461,6 +461,7 @@ export class VanaPsAdapter implements TargetAdapter {
    * so a grant and its header map are always from the same exchange.
    */
   private lastTokenResponseHeaders: Record<string, string> | null = null;
+  private lastTokenResponseStatus: number | null = null;
   /** Body of the most recent successful token-endpoint redemption (RFC 9396 §7). */
   private lastTokenResponseBody: unknown = undefined;
 
@@ -476,6 +477,16 @@ export class VanaPsAdapter implements TargetAdapter {
     return {
       ...(this.lastTokenResponseHeaders === null ? {} : { tokenResponseHeaders: this.lastTokenResponseHeaders }),
       ...(this.lastTokenResponseBody === undefined ? {} : { tokenResponseBody: this.lastTokenResponseBody }),
+      ...(this.lastTokenResponseStatus === null
+        ? {}
+        : {
+            tokenResponseStatus: this.lastTokenResponseStatus,
+            tokenRequest: {
+              method: "POST",
+              url: `${this.config.baseUrl}/pdpp/v1/token`,
+              headerNames: ["content-type"],
+            },
+          }),
     };
   }
 
@@ -972,13 +983,19 @@ export class VanaPsAdapter implements TargetAdapter {
       detail.selection_preset = wanted.selectionPreset;
     }
 
-    const response = await fetch(`${this.config.baseUrl}/pdpp/v1/authorize`, {
+    const headers = {
+      authorization: `Bearer ${owner}`,
+      "content-type": "application/json",
+      ...(wanted.pdppVersion ? { "PDPP-Version": wanted.pdppVersion } : {}),
+    };
+    const sent = {
       method: "POST",
-      headers: {
-        authorization: `Bearer ${owner}`,
-        "content-type": "application/json",
-        ...(wanted.pdppVersion ? { "PDPP-Version": wanted.pdppVersion } : {}),
-      },
+      url: `${this.config.baseUrl}/pdpp/v1/authorize`,
+      headerNames: Object.keys(headers),
+    } as const;
+    const response = await fetch(sent.url, {
+      method: sent.method,
+      headers,
       body: JSON.stringify({
         client_id: this.config.clientId,
         redirect_uri: this.config.redirectUri,
@@ -994,6 +1011,7 @@ export class VanaPsAdapter implements TargetAdapter {
       status: response.status,
       ...(typeof errorCode === "string" ? { errorCode } : {}),
       body,
+      request: sent,
     };
   }
 
@@ -1136,6 +1154,7 @@ export class VanaPsAdapter implements TargetAdapter {
       // token or refresh token", so headers from a tokenless response would be
       // evidence about a different obligation.
       this.lastTokenResponseHeaders = Object.fromEntries([...response.headers].map(([k, v]) => [k.toLowerCase(), v]));
+      this.lastTokenResponseStatus = response.status;
     }
     return token.access_token ?? null;
   }

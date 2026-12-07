@@ -376,16 +376,22 @@ test("AS-14 pass records the decoded selection refusal as its evidence, and an a
     recordCount: 1,
     semantics: "append_only",
   };
-  const ordinary = { status: 201, body: { request_uri: "urn:fixture:review" } };
+  const sent = { method: "POST", url: "https://fixture.invalid/par", headerNames: ["content-type"] };
+  const ordinary = { status: 201, body: { request_uri: "urn:fixture:review" }, request: sent };
   adapter.submitSelection = async (request) =>
     request.processingPermissions?.includes("https://pdpp.dev/processing/ai_training")
-      ? { status: 400, errorCode: "invalid_authorization_details", body: { error: "invalid_authorization_details" } }
+      ? {
+          status: 400,
+          errorCode: "invalid_authorization_details",
+          body: { error: "invalid_authorization_details" },
+          request: sent,
+        }
       : ordinary;
   const clean = await runCase(testCase, makeContext(adapter, [stream]));
   assert.equal(clean.outcome, "pass", clean.detail ?? "");
   assert.deepEqual(
-    clean.evidence?.map(({ request, response }) => [request.url, response.status]),
-    [["selection request refused as reserved", 400]]
+    clean.evidence?.map(({ request, response }) => [request.method, request.headers, response.status]),
+    [["POST", { "content-type": "<redacted>" }, 400]]
   );
   adapter.submitSelection = async () => ordinary;
   const faulty = await runCase(testCase, makeContext(adapter, [stream]));

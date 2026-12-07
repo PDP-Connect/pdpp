@@ -14,7 +14,8 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import type { Evidence } from "../report/result.ts";
 import { PreconditionFailed } from "./adapter.ts";
 import { CORE_QUERY_ROUTES, isEvidenceQueryName, isEvidenceRouteSegment } from "./evidence-routes.ts";
-import { captureBodyShape, captureHeaders } from "./http-evidence-shape.ts";
+import type { CapturedExchange } from "./http-evidence-shape.ts";
+import { captureBodyShape, captureHeaderNames, captureHeaders } from "./http-evidence-shape.ts";
 import { IncompleteExchange } from "./incomplete-exchange.ts";
 
 export const CORE_HTTP_VERSION = "0.1";
@@ -129,6 +130,62 @@ function redactUrl(url: URL, routes: EvidenceRoutes = {}): string {
     [...url.searchParams.keys()].map((key) => [isEvidenceQueryName(key) ? key : REDACTED, REDACTED])
   ).toString();
   return origin + routePath(url, routes) + (query ? `?${query}` : "");
+}
+
+/**
+ * The shape of an adapter-supplied body. An adapter may hand back the body as the text it received, so a
+ * string is decoded as JSON first and only its value shape is kept; text that is not JSON is marked, never
+ * shown. An absent body is marked as not captured.
+ */
+function capturedBodyShape(body: unknown): string {
+  if (body === undefined) {
+    return "<not-captured>";
+  }
+  if (typeof body !== "string") {
+    return captureBodyShape(body, true);
+  }
+  if (body === "") {
+    return "";
+  }
+  try {
+    return captureBodyShape(JSON.parse(body), true);
+  } catch {
+    return captureBodyShape(undefined, true);
+  }
+}
+
+/**
+ * The exchange an adapter made and handed back, as report evidence: the real request (method, route
+ * shape, header names) and the response's status, header names and body shape. The URL takes the same
+ * redaction `request()` applies to the suite's own requests. A capture that carries no request, or a
+ * URL that is not an http(s) URL, is not a recorded exchange, so this returns nothing and a verdict
+ * resting on it stays bare.
+ */
+export function capturedExchangeEvidence(exchange: CapturedExchange | null | undefined): Evidence | undefined {
+  const sent = exchange?.request;
+  const url = sent ? URL.parse(sent.url) : null;
+  if (!(exchange && sent && url && Number.isInteger(exchange.status))) {
+    return;
+  }
+  const redacted = redactUrl(url, caseRoutes.getStore());
+  if (redacted === REDACTED) {
+    return;
+  }
+  return {
+    request: { method: sent.method.toUpperCase(), url: redacted, headers: captureHeaderNames(sent.headerNames) },
+    response: {
+      status: exchange.status,
+      headers: captureHeaders(
+        new Headers((exchange.headers ?? []).map(([name, value]): [string, string] => [name, value]))
+      ),
+      body: capturedBodyShape(exchange.body),
+    },
+  };
+}
+
+/** The recorded exchanges among these captures, in order. Captures without a request add none. */
+export function capturedExchanges(...exchanges: readonly (CapturedExchange | null | undefined)[]): Evidence[] {
+  return exchanges.flatMap((exchange) => capturedExchangeEvidence(exchange) ?? []);
 }
 
 export interface PdppResponse {

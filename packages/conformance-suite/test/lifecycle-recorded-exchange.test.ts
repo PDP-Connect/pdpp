@@ -33,14 +33,14 @@ async function exercise(scenario: LifecycleScenario): Promise<CaseVerdict> {
   }
 }
 
-test("a lifecycle pass that cites no evidence carries the lifecycle exchanges it read", async () => {
+test("a lifecycle pass that cites no evidence carries only the last lifecycle read, not its setup lookups", async () => {
   const verdict = await exercise(async (_fixture, lifecycle) => {
     await lifecycle(grant as never);
     await lifecycle(grant as never);
     return pass();
   });
   assert.equal(verdict.outcome, "pass");
-  assert.equal("evidence" in verdict ? verdict.evidence?.length : 0, 2);
+  assert.equal("evidence" in verdict ? verdict.evidence?.length : 0, 1);
   assert.equal("evidence" in verdict ? verdict.evidence?.[0]?.response.status : 0, 200);
 });
 

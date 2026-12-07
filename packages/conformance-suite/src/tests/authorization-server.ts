@@ -24,8 +24,7 @@ import type { TargetAdapter } from "../harness/adapter.ts";
 import { FIXTURE_AS_PATHS } from "../harness/evidence-routes.ts";
 import { grantSchemaViolations } from "../harness/grant-schema.ts";
 import type { PdppResponse } from "../harness/http.ts";
-import { isNonDecision, request } from "../harness/http.ts";
-import { capturedResponseEvidence } from "../harness/http-evidence-shape.ts";
+import { capturedExchanges, isNonDecision, request } from "../harness/http.ts";
 import type { ConformanceCase } from "../harness/runner.ts";
 import { advisory, arrange, fail, pass, shareObservation } from "../harness/runner.ts";
 import { unverified } from "./held-data.ts";
@@ -643,12 +642,7 @@ export const AUTHORIZATION_SERVER_CASES: readonly ConformanceCase[] = [
       if (reachedReview(denied)) {
         return fail(
           "The reserved training permission was accepted; it must be refused as invalid_authorization_details.",
-          [
-            {
-              request: { method: "POST", url: "selection: AI training processing permission", headers: {} },
-              response: { status: denied.status, headers: {}, body: JSON.stringify({ accepted: true }) },
-            },
-          ]
+          capturedExchanges(denied)
         );
       }
       if (!(control && reachedReview(control))) {
@@ -670,7 +664,7 @@ export const AUTHORIZATION_SERVER_CASES: readonly ConformanceCase[] = [
           "The decoded refusal for reserved training permission did not match invalid_authorization_details."
         );
       }
-      return pass([capturedResponseEvidence("selection request refused as reserved", denied)]);
+      return pass(capturedExchanges(denied));
     },
   },
 
@@ -837,21 +831,23 @@ export const AUTHORIZATION_SERVER_CASES: readonly ConformanceCase[] = [
       const noCache = pragma.toLowerCase().includes("no-cache");
       // Only record the facts this check asserts. Token endpoint headers may
       // carry credentials, including in unrelated or malformed header values.
-      const evidence = [
-        {
-          request: { method: "POST", url: "token endpoint", headers: {} },
-          response: {
-            status: 200,
-            headers: {},
-            body: JSON.stringify({
-              cacheControlPresent: cacheControl !== "",
-              pragmaPresent: pragma !== "",
-              noStore,
-              noCache,
-            }),
-          },
-        },
-      ];
+      // The response carries credentials, so only the facts this check asserts are kept, as a shape-only
+      // capture of the token request the adapter made. No request recorded means a bare verdict.
+      const evidence = capturedExchanges(
+        grant.tokenRequest && grant.tokenResponseStatus !== undefined
+          ? {
+              request: grant.tokenRequest,
+              status: grant.tokenResponseStatus,
+              headers: Object.entries(headers).filter(([name]) => name === "cache-control" || name === "pragma"),
+              body: {
+                cacheControlPresent: cacheControl !== "",
+                pragmaPresent: pragma !== "",
+                noStore,
+                noCache,
+              },
+            }
+          : undefined
+      );
       // Cache-Control and Pragma values are not credentials and a developer
       // debugging this failure needs them, so echo them, bounded so a malformed
       // value cannot dump a long blob into the report.
@@ -896,21 +892,20 @@ export const AUTHORIZATION_SERVER_CASES: readonly ConformanceCase[] = [
 
       const tokenDetails = (grant.tokenResponseBody as { authorization_details?: unknown } | null)
         ?.authorization_details;
-      const evidence = [
-        {
-          request: { method: "POST", url: "token endpoint", headers: {} },
-          // Never capture the redeemed body: access, refresh and ID tokens
-          // (and extension credentials) are unrelated to this assertion.
-          response: {
-            status: 200,
-            headers: {},
-            body: JSON.stringify({
-              authorizationDetailsPresent: tokenDetails !== undefined,
-              authorizationDetailsCount: Array.isArray(tokenDetails) ? tokenDetails.length : 0,
-            }),
-          },
-        },
-      ];
+      // Never capture the redeemed body: access, refresh and ID tokens (and extension credentials) are
+      // unrelated to this assertion. Only the presence and count of authorization_details are kept.
+      const evidence = capturedExchanges(
+        grant.tokenRequest && grant.tokenResponseStatus !== undefined
+          ? {
+              request: grant.tokenRequest,
+              status: grant.tokenResponseStatus,
+              body: {
+                authorizationDetailsPresent: tokenDetails !== undefined,
+                authorizationDetailsCount: Array.isArray(tokenDetails) ? tokenDetails.length : 0,
+              },
+            }
+          : undefined
+      );
       const tokenGrant = dataAccessGrant(tokenDetails);
       if (tokenGrant?.grant_id !== grant.grantId || grantSchemaViolations(tokenGrant).length > 0) {
         return fail(

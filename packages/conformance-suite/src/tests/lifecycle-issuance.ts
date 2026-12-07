@@ -1,12 +1,14 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { capturedExchanges } from "../harness/http.ts";
+import type { CapturedExchange } from "../harness/http-evidence-shape.ts";
 import type { IssuancePath, LifecycleFixture, LifecycleGrantFixture } from "../harness/lifecycle-deployment.ts";
 import type { CaseVerdict } from "../harness/runner.ts";
 import { fail, pass } from "../harness/runner.ts";
 import { decodeWireDecision } from "../harness/verdict-policy.ts";
 import { HOUR, T0, unverified } from "./held-data.ts";
-import { capabilityAbsent, entry, lifecycleCase, object } from "./lifecycle-case.ts";
+import { capabilityAbsent, entry, lifecycleCase, object, recorded } from "./lifecycle-case.ts";
 
 async function revokeForRestore(fixture: LifecycleFixture, grant: LifecycleGrantFixture): Promise<boolean> {
   await fixture.advanceTo(T0 + 2 * HOUR);
@@ -40,13 +42,13 @@ export function tokenDecision(status: number, body: unknown): TokenDecision {
 export const refusedByStatus = (status: number): boolean =>
   status >= 400 && status < 500 && status !== 408 && status !== 429;
 
-function exchangeVerdict(after: { readonly status: number; readonly body: unknown }, issued: string): CaseVerdict {
+function exchangeVerdict(after: CapturedExchange, issued: string): CaseVerdict {
   const decision = tokenDecision(after.status, after.body);
   if (decision === "issued") {
     return fail(issued);
   }
   return decision === "refused"
-    ? pass()
+    ? pass(capturedExchanges(after))
     : unverified("The exchange after the restore returned no decoded refusal, so no decision was observed.");
 }
 
@@ -111,7 +113,10 @@ const restoredRefresh = lifecycleCase(
     }
     await fixture.restoreMain(snapshot);
     const after = await fixture.exchangeRefresh(rotated.refreshToken);
-    const introspection = object(await fixture.introspect(rotated.accessToken));
+    const { value: introspected, exchanges: introspectionExchange } = await recorded(fixture, async () =>
+      fixture.introspect?.(rotated.accessToken ?? "")
+    );
+    const introspection = object(introspected);
     if (
       after.accessToken !== undefined ||
       after.refreshToken !== undefined ||
@@ -121,9 +126,9 @@ const restoredRefresh = lifecycleCase(
       return fail("A restored family returned credentials or active introspection for the revoked grant.");
     }
     // A refusal is a decoded token error; an inactive result or the explicit unavailable answer is the introspection decision.
-    const introspected = introspection.active === false || introspection.error === "temporarily_unavailable";
-    return tokenDecision(after.status, after.tokenResponseBody) === "refused" && introspected
-      ? pass()
+    const decided = introspection.active === false || introspection.error === "temporarily_unavailable";
+    return tokenDecision(after.status, after.tokenResponseBody) === "refused" && decided
+      ? pass([...capturedExchanges({ ...after, body: after.tokenResponseBody }), ...introspectionExchange])
       : unverified("The refresh refusal or the introspection result was not a decoded decision.");
   }
 );
@@ -199,12 +204,15 @@ const restoredPackageFanout = lifecycleCase(
       return unverified("The child revocation was not acknowledged.");
     }
     await fixture.restoreMain(snapshot);
-    const status = await fixture.readPackageChild(bundle.accessToken, child.grantId);
+    const { value: status, exchanges } = await recorded(
+      fixture,
+      async () => (await fixture.readPackageChild?.(bundle.accessToken, child.grantId)) ?? 0
+    );
     if (status >= 200 && status < 300) {
       return fail("Direct fan-out revived a child's revoked read authority.");
     }
     return refusedByStatus(status)
-      ? pass()
+      ? pass(exchanges)
       : unverified("The fan-out read after the restore was neither served nor refused with a client error.");
   }
 );

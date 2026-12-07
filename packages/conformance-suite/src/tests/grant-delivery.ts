@@ -3,14 +3,13 @@
 
 import { isDeepStrictEqual } from "node:util";
 import { grantSchemaViolations } from "../harness/grant-schema.ts";
-import { isNonDecision } from "../harness/http.ts";
-import { capturedResponseEvidence } from "../harness/http-evidence-shape.ts";
+import { capturedExchanges, isNonDecision } from "../harness/http.ts";
 import type { LifecycleFixture, LifecyclePackageFixture } from "../harness/lifecycle-deployment.ts";
 import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
 import { fail, pass } from "../harness/runner.ts";
 import { introspectByAnyRoute, normalizeGrant } from "./authorization-server.ts";
 import { unverified } from "./held-data.ts";
-import { capabilityAbsent, lifecycleCase, object } from "./lifecycle-case.ts";
+import { capabilityAbsent, lifecycleCase, object, recorded } from "./lifecycle-case.ts";
 
 const DATA_ACCESS = "https://pdpp.dev/data-access";
 const RECOVERY = "https://pdpp.dev/grant-lifecycle";
@@ -148,18 +147,21 @@ async function checkPackageRefresh(
   ) {
     return fail("Package refresh omitted, merged, duplicated or changed a covered grant.");
   }
-  const reported = await fixture.introspect(refreshed.accessToken);
-  if (reported === undefined || reported === null) {
+  const { value: reported, exchanges: introspected } = await recorded(fixture, async () =>
+    fixture.introspect?.(refreshed.accessToken ?? "")
+  );
+  if (!reported) {
     return unverified("The adapter could not observe authenticated package-token introspection.");
   }
-  // The AS's own refresh answer decides the package's grants. The introspection leg
-  // returns a body with no status, so it is not recorded as an exchange.
+  // The refresh answer and the introspection of the new token decide the package's grants.
   return sameGrants(expected, grantsFrom(reported))
     ? pass([
-        capturedResponseEvidence("package refresh token exchange", {
+        ...capturedExchanges({
           status: refreshed.status,
           body: refreshed.tokenResponseBody,
+          request: refreshed.request,
         }),
+        ...introspected,
       ])
     : fail("The refreshed package and authenticated introspection returned different grant facts.");
 }
@@ -195,7 +197,9 @@ const packageDelivery = (renew: boolean) =>
       ) {
         return fail("Initial package delivery omitted, merged, duplicated or changed a covered grant.");
       }
-      return renew ? checkPackageRefresh(fixture, bundle, expected) : pass();
+      return renew
+        ? checkPackageRefresh(fixture, bundle, expected)
+        : pass(capturedExchanges({ status: 200, body: bundle.tokenResponseBody, request: bundle.tokenRequest }));
     }
   );
 
@@ -240,7 +244,7 @@ const recoveryResult = lifecycleCase(
     ) {
       return fail("Recovery returned extra or incorrect authority or presented a lifecycle assessment.");
     }
-    return pass([capturedResponseEvidence("recovery token result", { status: result.status, body: result.body })]);
+    return pass(capturedExchanges(result));
   }
 );
 
