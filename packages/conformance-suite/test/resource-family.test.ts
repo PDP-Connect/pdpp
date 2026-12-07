@@ -307,7 +307,7 @@ test("a bare 404 cannot certify a time exclusion or an uncovered instance", asyn
   try {
     for (const id of ["RS-22c", "RS-23a"]) {
       // biome-ignore lint/performance/noAwaitInLoops: exercise each negative oracle in sequence.
-      const result = await runFamilyCase(byId(id), { families: { resources: front.family } });
+      const result = await collapsedFamilyCase(byId(id), { families: { resources: front.family } });
       assert.equal(result.outcome, "not-verified", JSON.stringify(result));
     }
   } finally {
@@ -695,7 +695,7 @@ test("RS-23a fails a record served with a handle the grant does not list", async
   await withRows(
     (row) => (row.deleted === true ? row : { ...row, instance_id: "someone-elses-handle" }),
     async (family) => {
-      const result = await runFamilyCase(byId("RS-23a"), { families: { resources: family } });
+      const result = await collapsedFamilyCase(byId("RS-23a"), { families: { resources: family } });
       assert.equal(result.outcome, "fail", JSON.stringify(result));
     }
   );
@@ -706,7 +706,7 @@ test("RS-23a fails a record served under the other listed instance's handle", as
   await withRows(
     (row) => (row.deleted === true ? row : { ...row, instance_id: row.instance_id === first ? second : first }),
     async (family) => {
-      const result = await runFamilyCase(byId("RS-23a"), { families: { resources: family } });
+      const result = await collapsedFamilyCase(byId("RS-23a"), { families: { resources: family } });
       assert.equal(result.outcome, "fail", JSON.stringify(result));
     }
   );
@@ -724,7 +724,7 @@ test("RS-23a fails a tombstone served with another handle, and a tombstone with 
         return handle === undefined ? rest : { ...rest, instance_id: handle };
       },
       async (family) => {
-        const result = await runFamilyCase(byId("RS-23a"), { families: { resources: family } });
+        const result = await collapsedFamilyCase(byId("RS-23a"), { families: { resources: family } });
         assert.equal(result.outcome, "fail", `${String(handle)}: ${JSON.stringify(result)}`);
       }
     );
@@ -852,7 +852,15 @@ test("the readable-reference fault fails each blob record that a served refusal 
   const failing = [...results].filter(([, result]) => result.outcome === "fail").map(([id]) => id);
   assert.deepEqual(
     failing.sort((a, b) => a.localeCompare(b)),
-    [`${BLOB_READABLE}@8.15-4`, `${BLOB_READABLE}@8.L2364a`, `${BLOB_READABLE}@RS-18a`, `${BLOB_READABLE}@RS-18b`]
+    [
+      `${BLOB_READABLE}@8.15-4`,
+      `${BLOB_READABLE}@8.L2360a`,
+      `${BLOB_READABLE}@8.L2364a`,
+      `${BLOB_READABLE}@8.L2364b`,
+      `${BLOB_READABLE}@8.L2428a`,
+      `${BLOB_READABLE}@RS-18a`,
+      `${BLOB_READABLE}@RS-18b`,
+    ]
   );
 });
 

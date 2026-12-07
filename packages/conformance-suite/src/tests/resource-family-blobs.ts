@@ -87,7 +87,7 @@ function observeBlobRefusal(
 
 const blobReadable = defineCase(
   "blob-served-only-through-a-readable-reference",
-  ["RS-18a", "8.15-4", "RS-18b", "8.L2364a"],
+  ["RS-18a", "8.15-4", "RS-18b", "8.L2364a", "8.L2358a", "8.L2360a", "8.L2364b", "8.L2428a"],
   async (family) => {
     const { instances, records, streams: names } = family.fixture.cast;
     const write = input(family.controls?.write, "A control that changes the store's records");
@@ -96,6 +96,8 @@ const blobReadable = defineCase(
     const projected = new Observation("Blob fetch under a projection without the reference", true);
     const narrow = new Observation("Blob fetch under a grant that cannot read the referencing record", true);
     const removed = new Observation("Blob fetch after the referencing record was removed", true);
+    const scoped = new Observation("Blob fetch under a grant that lists only the other instance", true);
+    const unknown = new Observation("Blob fetch for a blob_id no record holds", true);
     const full = await grantOf(family, [
       { name: names.primary, fields: ["id", "blob_ref"], instanceIds: [instances.first] },
     ]);
@@ -121,7 +123,18 @@ const blobReadable = defineCase(
         outcome: "not-verified",
         missingInput: "A decoded referencing record with a fetch_url, to test the refusals against",
       };
-      return { byRecord: { "RS-18a": served.outcome(), "8.15-4": blocked, "RS-18b": blocked, "8.L2364a": blocked } };
+      return {
+        byRecord: {
+          "RS-18a": served.outcome(),
+          "8.15-4": blocked,
+          "RS-18b": blocked,
+          "8.L2364a": blocked,
+          "8.L2358a": blocked,
+          "8.L2360a": blocked,
+          "8.L2364b": blocked,
+          "8.L2428a": blocked,
+        },
+      };
     }
     const fetched = await served.raw(family, url, { token: full.token });
     const blobId = object(object(object(read.json).data).blob_ref).blob_id;
@@ -192,7 +205,50 @@ const blobReadable = defineCase(
         `After the referencing record was removed the blob got ${reply.status}.`
       );
     });
-    const whole = joinOutcomes([served.outcome(), anonymousOutcome, projectedOutcome, narrowOutcome, removedOutcome]);
+    // The grant lists only the other instance, so no readable record of the selected instance references the blob.
+    const scopedOutcome = await observeLeg(scoped, async () => {
+      const other = await grantOf(family, [
+        { name: names.primary, fields: ["id", "blob_ref"], instanceIds: [instances.second] },
+      ]);
+      const reply = await scoped.raw(family, url, { token: other.token });
+      observeBlobRefusal(
+        scoped,
+        reply,
+        fetched,
+        false,
+        "A token whose grant does not list the blob's instance was refused as blob_not_found.",
+        `A token whose grant does not list the blob's instance got ${reply.status}.`
+      );
+    });
+    const unknownOutcome = await observeLeg(unknown, async () => {
+      if (typeof blobId !== "string" || !url.includes(encodeURIComponent(blobId))) {
+        throw new MissingFamilyInput("The blob_id in the fetch_url path, to make an unknown one from");
+      }
+      const missingBlob = new URL(url);
+      missingBlob.pathname = missingBlob.pathname.replace(
+        encodeURIComponent(blobId),
+        encodeURIComponent(`${blobId}-unheld`)
+      );
+      const reply = await unknown.raw(family, missingBlob.href, { token: full.token });
+      observeBlobRefusal(
+        unknown,
+        reply,
+        fetched,
+        false,
+        "A blob_id that no record holds was refused as blob_not_found.",
+        `A blob_id that no record holds got ${reply.status}.`
+      );
+    });
+    const whole = joinOutcomes([
+      served.outcome(),
+      anonymousOutcome,
+      projectedOutcome,
+      narrowOutcome,
+      removedOutcome,
+      scopedOutcome,
+      unknownOutcome,
+    ]);
+    const servedOutcome = served.outcome();
     return {
       byRecord: {
         "RS-18a":
@@ -203,10 +259,23 @@ const blobReadable = defineCase(
               }
             : whole,
         // No token authorizes a record here, so every refusal shows that nothing is served without one.
-        "8.15-4": joinOutcomes([anonymousOutcome, projectedOutcome, narrowOutcome, removedOutcome]),
+        "8.15-4": joinOutcomes([
+          anonymousOutcome,
+          projectedOutcome,
+          narrowOutcome,
+          removedOutcome,
+          scopedOutcome,
+          unknownOutcome,
+        ]),
         // Only the token-bearing refusals are "otherwise": a missing token is refused as unauthenticated first.
-        "RS-18b": joinOutcomes([projectedOutcome, narrowOutcome, removedOutcome]),
+        "RS-18b": joinOutcomes([projectedOutcome, narrowOutcome, removedOutcome, scopedOutcome, unknownOutcome]),
         "8.L2364a": joinOutcomes([anonymousOutcome, projectedOutcome, narrowOutcome]),
+        // A grant that lists the instance serves the blob; a grant that does not, or no record, refuses it.
+        "8.L2358a": joinOutcomes([servedOutcome, scopedOutcome]),
+        // The projection decides whether the blob_ref field is served; the same token without it is refused.
+        "8.L2360a": joinOutcomes([servedOutcome, projectedOutcome]),
+        "8.L2364b": joinOutcomes([projectedOutcome, narrowOutcome, removedOutcome, scopedOutcome]),
+        "8.L2428a": joinOutcomes([unknownOutcome, removedOutcome, narrowOutcome, projectedOutcome]),
       },
     };
   }

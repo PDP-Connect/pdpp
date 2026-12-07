@@ -117,82 +117,121 @@ const invalidExcluded = defineCase(
   }
 );
 
-const instanceHandles = defineCase("instance-handles-on-records-and-reads", ["RS-23a"], async (family) => {
-  const { instances, records, streams: names, titles } = family.fixture.cast;
-  const seen = new Observation("Reads over a grant that lists two instances", true);
-  const listed = [instances.first, instances.second];
-  const { token } = await grantOf(family, [{ name: names.primary, fields: ["id", "title"], instanceIds: listed }]);
-  const list = await seen.get(family, `/streams/${names.primary}/records`, { token, query: { limit: "100" } });
-  seen.expectResponse(
-    list,
-    list.status === 200 &&
-      dataOf(list).length > 0 &&
-      dataOf(list).every((row) => typeof row.instance_id === "string" && listed.includes(row.instance_id)),
-    "Every record carried one of the handles its grant lists.",
-    "A listed record had a handle outside the grant.",
-    "A protocol decision for the list resource-server reply"
-  );
-  const handleOf = (instance: string) =>
-    dataOf(list).find((row) => row.id === records.shared && row.instance_id === instance);
-  seen.expect(
-    object(handleOf(instances.first)?.data).title === titles.sharedFirst &&
-      object(handleOf(instances.second)?.data).title === titles.sharedSecond,
-    "The same key in two instances carried the handle of the instance that holds it.",
-    "The shared record's rows did not pair each title with its own instance handle.",
-    decodedListReply(list) ? [list] : []
-  );
-  const missing = await seen.get(family, `/streams/${names.primary}/records/${records.shared}`, { token });
-  seen.expectResponse(
-    missing,
-    missing.status === 400 && errorOf(missing).code === "invalid_request",
-    "A single read without instance_id was rejected before lookup.",
-    `A single read without instance_id returned ${missing.status}, not 400 invalid_request, though the grant lists two instances.`,
-    "A protocol decision for the missing resource-server reply"
-  );
-  const second = await seen.get(family, `/streams/${names.primary}/records/${records.shared}`, {
-    token,
-    query: { instance_id: instances.second },
-  });
-  seen.expectResponse(
-    second,
-    second.status === 200 &&
-      object(object(second.json).data).title === titles.sharedSecond &&
-      object(second.json).instance_id === instances.second,
-    "The same key in two instances was told apart by instance_id.",
-    `A read of ${records.shared} in ${instances.second} returned HTTP ${second.status} or an unexpected decoded record.`,
-    "A protocol decision for the second resource-server reply"
-  );
-  const uncovered = await seen.get(family, `/streams/${names.primary}/records/${records.shared}`, {
-    token,
-    query: { instance_id: instances.absent },
-  });
-  seen.expectDecision(
-    resourceDecision(
-      uncovered,
-      () =>
-        uncovered.status === 404 &&
-        errorOf(uncovered).code === "not_found" &&
-        errorOf(uncovered).type === "not_found_error",
-      "decoded refusal or served record for the uncovered instance",
-      decodedRecordReply(uncovered, records.shared)
-    ),
-    "An instance the grant does not cover read as not found.",
-    "The uncovered instance did not produce the required not_found refusal."
-  );
-  await observeSyncHandles(family, seen, token);
-  return seen.outcome();
-});
+const instanceHandles = defineCase(
+  "instance-handles-on-records-and-reads",
+  ["RS-23a", "RS-23d", "8.L2336a", "8.L2336d", "8.13-6"],
+  async (family) => {
+    const { instances, records, streams: names, titles } = family.fixture.cast;
+    const listed = [instances.first, instances.second];
+    const { token } = await grantOf(family, [{ name: names.primary, fields: ["id", "title"], instanceIds: listed }]);
+    // One observation per record: the same exchange feeds each, and a record is judged only on the legs it cites.
+    const handles = new Observation("Every record of a list over a grant that lists two instances", true);
+    const pairing = new Observation("The same key in two instances, each paired with its own handle", true);
+    const syncRows = new Observation("Every record of a sync session over the same grant", true);
+    const tombstone = new Observation("The tombstone of a record removed mid-session", true);
+    const selected = new Observation("A single-record read with instance_id", true);
+    const required = new Observation("Single-record reads without instance_id", true);
+    const uncovered = new Observation("A single-record read with an instance the grant does not list", true);
 
-/** A sync session over the same grant: every row and the tombstone of a record removed mid-session carry the grant's handle. */
-async function observeSyncHandles(family: ResourcesFamily, seen: Observation, token: string) {
+    const list = await handles.get(family, `/streams/${names.primary}/records`, { token, query: { limit: "100" } });
+    handles.expectResponse(
+      list,
+      list.status === 200 &&
+        dataOf(list).length > 0 &&
+        dataOf(list).every((row) => typeof row.instance_id === "string" && listed.includes(row.instance_id)),
+      "Every record carried one of the handles its grant lists.",
+      "A listed record had a handle outside the grant.",
+      "A protocol decision for the list resource-server reply"
+    );
+    pairing.adopt(handles, list);
+    const handleOf = (instance: string) =>
+      dataOf(list).find((row) => row.id === records.shared && row.instance_id === instance);
+    pairing.expect(
+      object(handleOf(instances.first)?.data).title === titles.sharedFirst &&
+        object(handleOf(instances.second)?.data).title === titles.sharedSecond,
+      "The same key in two instances carried the handle of the instance that holds it.",
+      "The shared record's rows did not pair each title with its own instance handle.",
+      decodedListReply(list) ? [list] : []
+    );
+
+    await observeSyncHandles(family, syncRows, tombstone, token);
+
+    const missing = await required.get(family, `/streams/${names.primary}/records/${records.shared}`, { token });
+    required.expectResponse(
+      missing,
+      missing.status === 400 && errorOf(missing).code === "invalid_request",
+      "A single read without instance_id was rejected before lookup.",
+      `A single read without instance_id returned ${missing.status}, not 400 invalid_request, though the grant lists two instances.`,
+      "A protocol decision for the missing resource-server reply"
+    );
+    // The requirement turns on the query context alone: a key held in one instance is refused the same way.
+    const missingOnce = await required.get(family, `/streams/${names.primary}/records/${records.secondOnly}`, {
+      token,
+    });
+    required.expectResponse(
+      missingOnce,
+      missingOnce.status === 400 && errorOf(missingOnce).code === "invalid_request",
+      "A key held in one instance, read without instance_id, was rejected too.",
+      `A key held in one instance, read without instance_id, returned ${missingOnce.status}, not 400 invalid_request.`,
+      "A protocol decision for the single-instance resource-server reply"
+    );
+
+    const second = await selected.get(family, `/streams/${names.primary}/records/${records.shared}`, {
+      token,
+      query: { instance_id: instances.second },
+    });
+    selected.expectResponse(
+      second,
+      second.status === 200 &&
+        object(object(second.json).data).title === titles.sharedSecond &&
+        object(second.json).instance_id === instances.second,
+      "The same key in two instances was told apart by instance_id.",
+      `A read of ${records.shared} in ${instances.second} returned HTTP ${second.status} or an unexpected decoded record.`,
+      "A protocol decision for the second resource-server reply"
+    );
+
+    const outside = await uncovered.get(family, `/streams/${names.primary}/records/${records.shared}`, {
+      token,
+      query: { instance_id: instances.absent },
+    });
+    uncovered.expectDecision(
+      resourceDecision(
+        outside,
+        () =>
+          outside.status === 404 &&
+          errorOf(outside).code === "not_found" &&
+          errorOf(outside).type === "not_found_error",
+        "decoded refusal or served record for the uncovered instance",
+        decodedRecordReply(outside, records.shared)
+      ),
+      "An instance the grant does not cover read as not found.",
+      "The uncovered instance did not produce the required not_found refusal."
+    );
+
+    return {
+      byRecord: {
+        "RS-23a": joinOutcomes([handles.outcome(), syncRows.outcome(), tombstone.outcome(), selected.outcome()]),
+        "RS-23d": joinOutcomes([pairing.outcome(), syncRows.outcome(), tombstone.outcome(), selected.outcome()]),
+        "8.L2336a": selected.outcome(),
+        "8.L2336d": required.outcome(),
+        "8.13-6": uncovered.outcome(),
+      },
+    };
+  }
+);
+
+/**
+ * A sync session over the same grant. The rows are judged on the first page; the tombstone of a record removed
+ * mid-session, found by resuming from the cursor, is judged on the tombstone observation alone.
+ */
+async function observeSyncHandles(family: ResourcesFamily, rows: Observation, tombstone: Observation, token: string) {
   const { instances, records, streams: names } = family.fixture.cast;
   const write = family.controls?.write;
   const path = `/streams/${names.primary}/records`;
   const listed = [instances.first, instances.second];
-  const first = await seen.get(family, path, { token, query: { changes_since: "beginning", limit: "100" } });
+  const first = await rows.get(family, path, { token, query: { changes_since: "beginning", limit: "100" } });
   const resume = object(first.json).next_changes_since;
-  // The first page's handles are judged whether or not it can be resumed, and whether or not a write can follow.
-  seen.expectResponse(
+  rows.expectResponse(
     first,
     first.status === 200 &&
       dataOf(first).length > 0 &&
@@ -201,29 +240,30 @@ async function observeSyncHandles(family: ResourcesFamily, seen: Observation, to
     "A sync record carried a handle that was not one of the grant's handles.",
     "A protocol decision for the first resource-server reply"
   );
-  if (typeof resume !== "string") {
-    seen.expect(
-      false,
-      "",
-      `The first sync page returned ${first.status} and carried no next_changes_since to resume from.`
+  await observeLeg(tombstone, async () => {
+    if (typeof resume !== "string") {
+      tombstone.expect(
+        false,
+        "",
+        `The first sync page returned ${first.status} and carried no next_changes_since to resume from.`
+      );
+      return;
+    }
+    if (!write) {
+      // The tombstone is the only observation that needs a write: what was seen above still decides.
+      throw new MissingFamilyInput("A control that changes the store's records");
+    }
+    await write({ kind: "remove", stream: names.primary, instanceId: instances.first, id: records.deletable });
+    const second = await tombstone.get(family, path, { token, query: { changes_since: resume, limit: "100" } });
+    const gone = dataOf(second).find((row) => row.deleted === true && row.id === records.deletable);
+    tombstone.expectResponse(
+      second,
+      second.status === 200 && gone?.instance_id === instances.first,
+      "A tombstone carried the handle of the instance the record was removed from.",
+      "The resumed sync did not provide the fixture tombstone with its expected instance handle.",
+      "A protocol decision for the second resource-server reply"
     );
-    return;
-  }
-  if (!write) {
-    // The tombstone is the only observation that needs a write: what was seen above still decides.
-    seen.unobservable("A control that changes the store's records");
-    return;
-  }
-  await write({ kind: "remove", stream: names.primary, instanceId: instances.first, id: records.deletable });
-  const second = await seen.get(family, path, { token, query: { changes_since: resume, limit: "100" } });
-  const gone = dataOf(second).find((row) => row.deleted === true && row.id === records.deletable);
-  seen.expectResponse(
-    second,
-    second.status === 200 && gone?.instance_id === instances.first,
-    "A tombstone carried the handle of the instance the record was removed from.",
-    "The resumed sync did not provide the fixture tombstone with its expected instance handle.",
-    "A protocol decision for the second resource-server reply"
-  );
+  });
 }
 
 const blobInstance = defineCase("blob-fetch-requires-instance-id", ["RS-23e", "8.15-1", "8.15-2"], async (family) => {
