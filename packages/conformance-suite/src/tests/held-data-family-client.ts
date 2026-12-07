@@ -38,12 +38,14 @@ const BINDINGS: readonly (readonly [HeldDataLabel, string, { reader?: "authoriza
   ["5.8-4-cl", "CL-1/selected-view-uri-is-sent-as-an-opaque-identifier"],
   ["CL-2", "CL-2/grant-revocation-stops-further-requests"],
   ["CL-3a", "CL-3/forwards-cursors-as-opaque-values"],
-  ["CL-3b", "CL-3/changes-since-does-not-reuse-next-cursor"],
+  // 4.4-13: next_cursor and changes_since are different token spaces.
+  ["CL-3b+4.4-13", "CL-3/changes-since-does-not-reuse-next-cursor"],
   ["CL-4", "CL-4/stores-terminal-next-changes-since"],
-  // 8.12-13: a 410 `cursor_expired` restarts from `beginning`.
-  ["CL-5a+8.12-13", "CL-5/full-resync-after-cursor-expired"],
+  // 8.12-13: a 410 `cursor_expired` restarts from `beginning`. 4.4-12: after the cursor expires the client starts again from `beginning`.
+  ["CL-5a+8.12-13+4.4-12", "CL-5/full-resync-after-cursor-expired"],
   ["CL-5a", "CL-5/endpoint-cursor-expiry-also-full-resyncs"],
-  ["CL-5b", "CL-5/beginning-session-replaces-the-stored-copy"],
+  // 4.4-9: a completed beginning session replaces the copy synchronized under that context.
+  ["CL-5b+4.4-9", "CL-5/beginning-session-replaces-the-stored-copy"],
   ["CL-5c", "CL-5/sync-record-replaces-fields-and-preserves-null"],
   // 8.16-1: an unrecognized error code stays opaque behind the actual HTTP status.
   ["CL-7a+8.16-1", "CL-7/unknown-error-code-keeps-http-status-authoritative"],
@@ -55,10 +57,14 @@ const BINDINGS: readonly (readonly [HeldDataLabel, string, { reader?: "authoriza
   ["CL-8b", "CL-8/unknown-source-kind-does-not-satisfy-known-kind-policy"],
   ["CL-9a", "CL-9/later-read-stops-using-invalid-token"],
   // CL-10a: a record is identified by its `instance_id` and `id` together.
-  ["CL-10b+CL-10a", "CL-10/tombstone-matches-instance-and-record"],
+  // 4.4-8: a tombstone for a record it does not hold is a no-op. 4.6-11: a record is identified by
+  // its instance_id and id together. The case serves a tombstone for an unheld pair and checks the
+  // copy is untouched, then removes exactly the held pair, so it observes both records.
+  ["CL-10b+CL-10a+4.4-8+4.6-11", "CL-10/tombstone-matches-instance-and-record"],
   ["CL-11a", "CL-11/empty-results-and-record-misses-stay-query-local"],
   ["CL-12", "CL-12/requests-detail-type-only-after-metadata-establishes-support"],
-  ["CL-13a", "CL-13/uninterpretable-grant-prevents-disclosure-request"],
+  // 7.3-8: unable to obtain or interpret the result, the client does not request disclosure.
+  ["CL-13a+7.3-8", "CL-13/uninterpretable-grant-prevents-disclosure-request"],
   ["CL-13a", "CL-13/refresh-disclosure-requires-an-interpretable-result", { reader: "authorization-result" }],
   ["CL-13a", "CL-13/multi-grant-disclosure-requires-an-interpretable-grant", { reader: "authorization-result" }],
   [
@@ -66,15 +72,21 @@ const BINDINGS: readonly (readonly [HeldDataLabel, string, { reader?: "authoriza
     "CL-13/multi-grant-refresh-disclosure-requires-an-interpretable-grant",
     { reader: "authorization-result" },
   ],
-  ["CL-13a", "CL-13/disclosure-requests-follow-the-issued-result"],
+  // 7.3-6: the client inspects the issued result before it requests record disclosure.
+  ["CL-13a+7.3-6", "CL-13/disclosure-requests-follow-the-issued-result"],
   ["CL-13b", "CL-13/authorization-is-not-inferred-from-token-syntax"],
-  ["CL-14", "CL-14/accepts-projected-record-against-full-schema"],
+  // 4.3-4: a projected data object is not validated as though it were the full stream record.
+  ["CL-14+4.3-4", "CL-14/accepts-projected-record-against-full-schema"],
   // CL-15a: unrecognized members of a Core-defined object are ignored.
   ["CL-15b+CL-15a", "CL-15/ignores-list-and-record-response-extensions"],
-  ["CL-16b", "CL-16/ignores-unknown-evidence-type-and-role"],
-  ["CL-16c", "4.7-12/evidence-uri-is-not-retrieved-without-a-profile-definition"],
-  ["CL-16d", "4.7-9/unverifiable-binding-supplies-no-provenance"],
-  ["CL-16f", "4.7-10/delivered-evidence-is-not-verification"],
+  // 4.7-31: an item whose type is not implemented or whose attester.role is not recognised is ignored.
+  ["CL-16b+4.7-31", "CL-16/ignores-unknown-evidence-type-and-role"],
+  // 4.7-12: the evidence URI is not retrieved unless the profile defines retrieval for it.
+  ["CL-16c+4.7-12", "4.7-12/evidence-uri-is-not-retrieved-without-a-profile-definition"],
+  // 4.7-9: an unverifiable binding attests only detached field values, not where the record came from.
+  ["CL-16d+4.7-9", "4.7-9/unverifiable-binding-supplies-no-provenance"],
+  // 4.7-10: delivery is not verification, and no Core member asserts that an item is verified.
+  ["CL-16f+4.7-10", "4.7-10/delivered-evidence-is-not-verification"],
   ["CL-18", "CL-18/unadvertised-permission-not-requested"],
   ["CL-27", "CL-27/custom-purpose-request-includes-owner-description"],
   ["CL-28", "CL-28/refresh-goes-to-the-issuer-that-delivered-the-grant"],

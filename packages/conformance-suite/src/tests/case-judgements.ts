@@ -89,7 +89,7 @@ export const CASE_JUDGEMENTS: Readonly<Record<string, Readonly<Record<string, st
   "AS-50a/authorization-family-hosted-identity-and-policy": ALL,
   // Held-data cases: each is one scripted scenario whose oracle states every cited cell item together.
   "4.11-3/accepts-redacted-reference-in-place": ALL,
-  // Legacy client bindings that also cite a Section 8 client record or a Section 9 client cell.
+  // Legacy client bindings that also cite a Core Section 4, 7 or 8 record or a Section 9 client cell.
   // Each names one duty the case's oracle already observes on the wire, so the verdict it returns
   // decides that record too; no case logic changed.
   "CL-5/full-resync-after-cursor-expired": ALL,
@@ -100,6 +100,15 @@ export const CASE_JUDGEMENTS: Readonly<Record<string, Readonly<Record<string, st
   "CL-32/rejects-unconfirmed-http-version-on-record-read": ALL,
   "CL-32/refuses-data-from-unconfirmed-http-version": ALL,
   "CL-32/pins-http-version-through-sync-pagination": ALL,
+  "CL-3/changes-since-does-not-reuse-next-cursor": ALL,
+  "CL-5/beginning-session-replaces-the-stored-copy": ALL,
+  "CL-13/uninterpretable-grant-prevents-disclosure-request": ALL,
+  "CL-13/disclosure-requests-follow-the-issued-result": ALL,
+  "CL-14/accepts-projected-record-against-full-schema": ALL,
+  "CL-16/ignores-unknown-evidence-type-and-role": ALL,
+  "4.7-9/unverifiable-binding-supplies-no-provenance": ALL,
+  "4.7-10/delivered-evidence-is-not-verification": ALL,
+  "4.7-12/evidence-uri-is-not-retrieved-without-a-profile-definition": ALL,
   "CL-22/C4-first-receipt-survives-redelivery": ALL,
   "CL-6/C6-retention-from-first-acquisition": ALL,
   "CL-23/C6-owner-hash-is-identifiable": ALL,
