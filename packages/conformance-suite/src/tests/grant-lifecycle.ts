@@ -272,7 +272,8 @@ export const GRANT_LIFECYCLE_CASES: readonly ConformanceCase[] = [
 
       const attempt = await adapter.reissueAgainstConsumedGrant(first.grantId);
       const evidence = attempt.evidence ? [attempt.evidence] : [];
-      if (!evidence.length || attempt.kind === "inconclusive") {
+      // An in-process decision sent no request, so it cites none; a decision over the wire must cite its exchange.
+      if (attempt.kind === "inconclusive" || !(evidence.length || attempt.inProcess)) {
         const detail = attempt.kind === "inconclusive" ? attempt.detail : "The issuance decision carried no evidence.";
         return { ...unverified(detail), evidence };
       }
@@ -280,6 +281,9 @@ export const GRANT_LIFECYCLE_CASES: readonly ConformanceCase[] = [
         return { ...unverified("The issuance decision did not concern the same consumed grant."), evidence };
       }
       if (attempt.kind === "refused") {
+        if (!attempt.evidence) {
+          return pass(evidence);
+        }
         const { status } = attempt.evidence.response;
         return status >= 400 && status < 500 && !isTransientStatus(status)
           ? pass(evidence)

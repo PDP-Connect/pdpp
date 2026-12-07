@@ -1130,9 +1130,14 @@ export interface TargetReviewIdentity {
   readonly deploymentSha256: string;
 }
 
+/** What decided an issuance: the request the adapter sent, or the target's own process, which sent none. */
+export type ConsumedGrantDecision =
+  | { readonly evidence: Evidence; readonly inProcess?: undefined }
+  | { readonly evidence?: undefined; readonly inProcess: true };
+
 export type ConsumedGrantIssuance =
-  | { readonly kind: "issued"; readonly grantId: string; readonly accessToken: string; readonly evidence: Evidence }
-  | { readonly kind: "refused"; readonly grantId: string; readonly evidence: Evidence }
+  | ({ readonly kind: "issued"; readonly grantId: string; readonly accessToken: string } & ConsumedGrantDecision)
+  | ({ readonly kind: "refused"; readonly grantId: string } & ConsumedGrantDecision)
   | { readonly kind: "inconclusive"; readonly detail: string; readonly evidence?: Evidence };
 
 /**

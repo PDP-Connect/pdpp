@@ -1645,21 +1645,11 @@ export class ReferenceTargetAdapter implements TargetAdapter {
     if (outcome.kind === "unavailable") {
       return Promise.resolve({ kind: "inconclusive", detail: "The synthetic grant was unavailable for issuance." });
     }
-    const evidence = {
-      request: { method: "ISSUE", url: "synthetic same-grant access-token issuance", headers: {} },
-      response: {
-        status: outcome.kind === "issued" ? 200 : 403,
-        headers: {},
-        body: JSON.stringify({
-          grant_id: grantId,
-          result: outcome.kind === "issued" ? "access_token_issued" : outcome.code,
-        }),
-      },
-    };
+    // The reference server decides this in its own process: no request was sent, so the verdict cites none.
     return Promise.resolve(
       outcome.kind === "issued"
-        ? { kind: "issued", grantId, accessToken: outcome.accessToken, evidence }
-        : { kind: "refused", grantId, evidence }
+        ? { kind: "issued", grantId, accessToken: outcome.accessToken, inProcess: true }
+        : { kind: "refused", grantId, inProcess: true }
     );
   }
 
