@@ -92,6 +92,17 @@ const ALSO_OBSERVED_BY: Readonly<Record<string, readonly string[]>> = {
   "AS-14a": ["AS-33/authorization-family-detail-metadata"],
   // The 6.9-7 fault advertises and accepts the reserved identifier, which the AS-14a processing case also observes.
   "6.9-7": ["AS-14a/authorization-family-closed-processing-permissions"],
+  // Review-side and grant-side faults that change terms the grant also carries: the cases that compare the
+  // review with the issued grant, or the artifact with the review, observe the same disagreement.
+  "7.2-6": [
+    "AS-4/authorization-family-expanded-wildcard-and-preset",
+    "AS-16a/authorization-family-retained-declaration-through-issuance",
+  ],
+  "6.16-11": ["AS-31a/authorization-family-request-commitments-and-retention-shape"],
+  "6.16-21": ["AS-3a/authorization-family-complete-grant-and-protected-delivery"],
+  "7.2-8": ["AS-31a/authorization-family-request-commitments-and-retention-shape"],
+  "7.2-9": ["AS-3a/authorization-family-complete-grant-and-protected-delivery"],
+  "7.2-12": ["AS-15a/authorization-family-exact-review-and-stale-approval"],
 };
 
 for (const fault of AUTHORIZATION_FAULTS.filter((id) => id !== PAR_RECOMMENDATION)) {

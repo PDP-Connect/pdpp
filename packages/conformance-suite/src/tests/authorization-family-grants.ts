@@ -30,7 +30,7 @@ import {
   text,
   withExchangeEvidence,
 } from "./authorization-family-support.ts";
-import { DATE_RANGE, MINIMUM_RANGE, PURPOSE_DESCRIPTION, RETENTION } from "./selection-request-shape.ts";
+import { DATE_RANGE, MINIMUM_RANGE, PURPOSE_CODE, PURPOSE_DESCRIPTION, RETENTION } from "./selection-request-shape.ts";
 import { PERCENT_LITERAL_RESOURCE } from "./selection-resolution.ts";
 
 const optional = { name: FIXTURE.optional, fields: ["*"] };
@@ -219,6 +219,19 @@ async function minimaFixture(family: AuthorizationFamily) {
   });
   return { detail, chosen, approved };
 }
+
+// One exchange issues the reviewed grant, then refuses stale approval: the review, its artifact, and the decision are judged together.
+const EXACT_REVIEW_RECORDS = [
+  "AS-15a",
+  "AS-15b",
+  "AS-15c",
+  "6.16-11",
+  "6.16-21",
+  "7.2-6",
+  "7.2-8",
+  "7.2-15",
+  "7.2-17",
+] as const;
 
 export const AUTHORIZATION_GRANT_CASES = [
   perRecordCase(
@@ -464,7 +477,7 @@ export const AUTHORIZATION_GRANT_CASES = [
     }
   ),
 
-  defineAuthorizationCase(["AS-15a", "AS-15b", "AS-15c"], "exact-review-and-stale-approval", async (family) => {
+  defineAuthorizationCase(EXACT_REVIEW_RECORDS, "exact-review-and-stale-approval", async (family) => {
     const detail = selection({
       ...continuous,
       purpose_description: PURPOSE_DESCRIPTION,
@@ -478,10 +491,13 @@ export const AUTHORIZATION_GRANT_CASES = [
     const source = "Final review, retained artifact, revision mutation, eligibility change and issued grant";
     const failure = "The exact review did not survive approval or the AS accepted a stale approval.";
     // What the control approval and the stale revision already showed is judged before any isolated control is required.
+    // Core 7.2-8: the approval artifact carries the exact purpose code and description.
     const exactlyBound =
       !!output &&
       output.expiresAt === expiration &&
       output.purposeDescription === PURPOSE_DESCRIPTION &&
+      control.review.artifact?.purposeCode === PURPOSE_CODE &&
+      control.review.artifact?.purposeDescription === PURPOSE_DESCRIPTION &&
       isDeepStrictEqual(output.retention, RETENTION) &&
       output.clientId === family.client.id &&
       isDeepStrictEqual(output.streams, control.grant.streams) &&

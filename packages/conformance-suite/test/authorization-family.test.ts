@@ -153,6 +153,17 @@ const ALSO_OBSERVED_BY: Readonly<Record<string, readonly string[]>> = {
   "6.9-7": ["AS-14a/authorization-family-closed-processing-permissions"],
   // The AS-29a record is unjudged for its pass, but a shared identifier between clients still fails it (fail wins).
   "AS-29a": ["AS-29a/authorization-family-pairwise-identifiers"],
+  // Review-side and grant-side faults that change terms the grant also carries: the cases that compare the
+  // review with the issued grant, or the artifact with the review, observe the same disagreement.
+  "7.2-6": [
+    "AS-4/authorization-family-expanded-wildcard-and-preset",
+    "AS-16a/authorization-family-retained-declaration-through-issuance",
+  ],
+  "6.16-11": ["AS-31a/authorization-family-request-commitments-and-retention-shape"],
+  "6.16-21": ["AS-3a/authorization-family-complete-grant-and-protected-delivery"],
+  "7.2-8": ["AS-31a/authorization-family-request-commitments-and-retention-shape"],
+  "7.2-9": ["AS-3a/authorization-family-complete-grant-and-protected-delivery"],
+  "7.2-12": ["AS-15a/authorization-family-exact-review-and-stale-approval"],
 };
 
 for (const pushedRequests of [true, false]) {
