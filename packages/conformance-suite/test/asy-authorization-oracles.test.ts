@@ -275,7 +275,7 @@ for (const [name, observed, controlReceived] of [
     };
     const result = await runCase(scenario, {
       ...makeContext({} as TargetAdapter, []),
-      client: { observeLegacyTraining } as ClientUnderTest,
+      client: { fixture: { requestLog: () => [] }, observeLegacyTraining } as unknown as ClientUnderTest,
     });
     assert.equal(result.outcome, "fail", result.detail ?? "");
   });

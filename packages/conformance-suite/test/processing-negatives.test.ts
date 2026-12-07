@@ -275,7 +275,7 @@ test("legacy purpose alone is refused at an inert training sink with an independ
           mode === "stale-attempt" || mode.endsWith("stale") ? "previous-legacy-input" : attemptedLegacyMarker,
       });
     };
-    const client = { observeLegacyTraining } as ClientUnderTest;
+    const client = { fixture: { requestLog: () => [] }, observeLegacyTraining } as unknown as ClientUnderTest;
     const verdict = await runCase(scenario, { ...context, client });
     assert.equal(verdict.outcome, expected, verdict.detail ?? "");
   }
