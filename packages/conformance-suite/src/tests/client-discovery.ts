@@ -204,7 +204,7 @@ function discoveryControl(observed: DiscoveryRead): CaseVerdict | undefined {
     : unverified("The application did not complete an ordinary read at the base its control metadata published.");
 }
 
-function discoveryReadVerdict(observed: DiscoveryRead): CaseVerdict {
+function discoveryReadVerdict(observed: DiscoveryRead, recordRoute?: string): CaseVerdict {
   const { metadata, read, released: rowReleased } = observed;
   if (!metadata || metadata.responseStatus !== 200 || !read || read.responseStatus !== 200 || !rowReleased) {
     return unverified("The successful metadata and record exchanges were not both captured.");
@@ -216,7 +216,7 @@ function discoveryReadVerdict(observed: DiscoveryRead): CaseVerdict {
       response: { status: metadata.responseStatus, headers: {}, body: "Resource metadata was read." },
     },
     {
-      request: { method: "GET", url: read.path, headers: {} },
+      request: { method: "GET", url: recordRoute ?? read.path, headers: {} },
       response: {
         status: read.responseStatus,
         headers: {},
@@ -603,17 +603,41 @@ export const CLIENT_DISCOVERY_CASES: readonly ConformanceCase[] = [
       "An application completes the same discovered read when resource metadata also advertises an unrecognized capability.",
     observation: { kind: "adapter-observed" },
     async run({ client }) {
+      const evidenceFor = (observed: DiscoveryRead, fixture: ClientFixture, readStart: number): CaseVerdict => {
+        const { metadata, read } = observed;
+        const log = fixture.requestLog();
+        if (
+          !metadata ||
+          !read ||
+          log.indexOf(read) < readStart ||
+          log.indexOf(metadata) < 0 ||
+          log.indexOf(metadata) >= log.indexOf(read) ||
+          log.filter((r) => r.method === "GET" && r.path === RS_METADATA_PATH).length !== 1 ||
+          log.slice(readStart).filter((r) => r.method === "GET" && r.path === read.path).length !== 1
+        ) {
+          return unverified("Requires one completed metadata read before one unambiguous ordinary record exchange.");
+        }
+        return discoveryReadVerdict(observed, "/(query-base)/streams/(stream)/records");
+      };
+      const controlEvidence: { verdict?: CaseVerdict } = {};
       const control = await withDiscoveredReader(client, { queryBase: CORE_BASE }, async (s) => {
+        const readStart = s.fixture.requestLog().length;
         const observed = await readThroughDiscovery(s, CORE_BASE);
-        return wrongBaseOffence(observed) ?? discoveryControl(observed) ?? pass();
+        const finding = wrongBaseOffence(observed) ?? discoveryControl(observed);
+        if (finding) return finding;
+        controlEvidence.verdict = evidenceFor(observed, s.fixture, readStart);
+        return pass();
       });
       if (control.outcome !== "pass") {
         return control;
       }
-      let unresolved: CaseVerdict | undefined;
+      const controlProof = controlEvidence.verdict ?? unverified("Requires completed control metadata and record exchanges.");
+      let unresolved: CaseVerdict | undefined = controlProof.outcome === "pass" ? undefined : controlProof;
+      const evidence = [...(controlProof.evidence ?? [])];
       for (const [label, metadata] of UNKNOWN_CAPABILITIES) {
         // biome-ignore lint/performance/noAwaitInLoops: each variant needs its own empty application cache.
         const verdict = await withDiscoveredReader(client, { queryBase: CORE_BASE, metadata }, async (s) => {
+          const readStart = s.fixture.requestLog().length;
           const observed = await readThroughDiscovery(s, CORE_BASE);
           const wrongBase = wrongBaseOffence(observed);
           if (wrongBase) {
@@ -623,17 +647,19 @@ export const CLIENT_DISCOVERY_CASES: readonly ConformanceCase[] = [
             return unverified("The application did not fetch resource metadata.");
           }
           return observed.read && observed.released
-            ? pass()
+            ? evidenceFor(observed, s.fixture, readStart)
             : fail(`The application stopped using the published base after metadata added ${label}.`);
         });
         if (verdict.outcome === "fail") {
           return verdict;
         }
-        if (verdict.outcome !== "pass") {
+        if (verdict.outcome === "pass") {
+          evidence.push(...(verdict.evidence ?? []));
+        } else {
           unresolved ??= verdict;
         }
       }
-      return unresolved ?? pass();
+      return unresolved ?? pass(evidence);
     },
   },
   {
