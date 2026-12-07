@@ -5928,7 +5928,7 @@ const SECTION_7: readonly ClauseEntry[] = [
     specAnchor: "#client-disconnect",
     applicability: "the condition the clause states holds",
     observable: "adapter-observed",
-    caseIds: ["7.16-1/disconnect-states-held-data-consequences"],
+    caseIds: ["CL-25/disconnect-states-held-data-consequences"],
   },
   {
     clauseId: "7.16-2",
@@ -5939,7 +5939,7 @@ const SECTION_7: readonly ClauseEntry[] = [
     specAnchor: "#client-disconnect",
     applicability: "the client offers a way to disconnect or end its access",
     observable: "adapter-observed",
-    caseIds: ["7.16-2/disconnect-offers-unselected-choices"],
+    caseIds: ["CL-25/disconnect-offers-unselected-choices"],
   },
   {
     clauseId: "7.17-1",

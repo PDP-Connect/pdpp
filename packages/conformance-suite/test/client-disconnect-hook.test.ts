@@ -5,7 +5,8 @@ import { test } from "node:test";
 import type { ClientDisconnectCapture } from "../src/harness/client-adapter.ts";
 import { runFamilyAssertions } from "../src/harness/runner.ts";
 import { createHeldDataStandIn } from "../src/harness/standins/held-data-stand-in.ts";
-import { CLIENT_DISCONNECT_FAMILY_CASES } from "../src/tests/client-disconnect.ts";
+import { assertCaseScope } from "../src/report/result.ts";
+import { CLIENT_DISCONNECT_CASES, CLIENT_DISCONNECT_FAMILY_CASES } from "../src/tests/client-disconnect.ts";
 import { HELD_DATA_CLIENT_CASES } from "../src/tests/held-data-family-client.ts";
 
 const clean: ClientDisconnectCapture = {
@@ -32,6 +33,18 @@ async function outcomes(capture?: ClientDisconnectCapture) {
   ).flat();
 }
 
+test("legacy disconnect cases use CL-25 and atomic cases keep both clause records", () => {
+  assert.equal(CLIENT_DISCONNECT_CASES.length, 2);
+  for (const entry of CLIENT_DISCONNECT_CASES) {
+    assert.equal(entry.requirementId, "CL-25");
+    assert.equal(assertCaseScope(entry), "client");
+  }
+  assert.deepEqual(CLIENT_DISCONNECT_FAMILY_CASES.map(({ requirements }) => requirements[0].id), [
+    "7.16-1",
+    "7.16-2",
+  ]);
+});
+
 test("an independent clean capture decides both disconnect predicates", async () => {
   assert.deepEqual(
     (await outcomes(clean)).map(({ outcome }) => outcome),
@@ -42,7 +55,7 @@ test("an independent clean capture decides both disconnect predicates", async ()
     ...base,
     openClient: async () => ({ ...(await base.openClient()), captureDisconnectFlow: async () => clean }),
   };
-  const cases = HELD_DATA_CLIENT_CASES.filter(({ caseId }) => caseId.startsWith("7.16-"));
+  const cases = HELD_DATA_CLIENT_CASES.filter(({ caseId }) => CLIENT_DISCONNECT_FAMILY_CASES.some((entry) => entry.caseId === caseId));
   assert.equal(cases.length, 2);
   const report = (
     await Promise.all(cases.map((entry) => runFamilyAssertions(entry, { families: { heldData: family } })))

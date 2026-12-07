@@ -48,8 +48,8 @@ export interface HeldDataFamily extends ConformanceFamily<"heldData", HeldDataCo
  * case from completing never rides along.
  */
 export const HELD_DATA_CASE_DEFECTS = {
-  "7.16-1/disconnect-states-held-data-consequences": ["omit-disconnect-consequences"],
-  "7.16-2/disconnect-offers-unselected-choices": ["preselect-disconnect-keep"],
+  "CL-25/disconnect-states-held-data-consequences": ["omit-disconnect-consequences"],
+  "CL-25/disconnect-offers-unselected-choices": ["preselect-disconnect-keep"],
   "CL-1/authorization-request-names-only-the-accepted-source": ["introduce-declaration-authority"],
   "CL-1/selected-view-uri-is-sent-as-an-opaque-identifier": ["normalize-view-uri", "resolve-view-identifier"],
   "CL-2/grant-revocation-stops-further-requests": ["retry-revoked-grant"],

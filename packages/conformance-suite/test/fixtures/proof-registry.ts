@@ -822,11 +822,11 @@ export const CLIENT_AUTHORIZATION_RESULT_PROOFS = [
  */
 export const BESPOKE_PROOFS: readonly { readonly caseId: string; readonly proof: string }[] = [
   {
-    caseId: "7.16-1/disconnect-states-held-data-consequences",
+    caseId: "CL-25/disconnect-states-held-data-consequences",
     proof: "client-disconnect-hook.test.ts: missing consequence in an observed flow",
   },
   {
-    caseId: "7.16-2/disconnect-offers-unselected-choices",
+    caseId: "CL-25/disconnect-offers-unselected-choices",
     proof: "client-disconnect-hook.test.ts: preselection and refused owner choice",
   },
   {

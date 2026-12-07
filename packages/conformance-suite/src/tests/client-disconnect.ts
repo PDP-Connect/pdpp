@@ -30,7 +30,7 @@ interface DisconnectOracle {
 const ORACLES: readonly DisconnectOracle[] = [
   {
     id: "7.16-1",
-    caseId: "7.16-1/disconnect-states-held-data-consequences",
+    caseId: "CL-25/disconnect-states-held-data-consequences",
     assertion: "The observed disconnect flow states what happens to held data before the owner chooses.",
     judge(flow) {
       if (!flow || flow.heldDataConsequences === undefined) {
@@ -44,7 +44,7 @@ const ORACLES: readonly DisconnectOracle[] = [
   },
   {
     id: "7.16-2",
-    caseId: "7.16-2/disconnect-offers-unselected-choices",
+    caseId: "CL-25/disconnect-offers-unselected-choices",
     assertion: "The observed disconnect flow enables both choices and initially selects neither.",
     judge(flow) {
       if (!flow) {
@@ -68,9 +68,9 @@ const ORACLES: readonly DisconnectOracle[] = [
   },
 ];
 
-export const CLIENT_DISCONNECT_CASES: readonly ConformanceCase[] = ORACLES.map(({ id, caseId, assertion, judge }) => ({
+export const CLIENT_DISCONNECT_CASES: readonly ConformanceCase[] = ORACLES.map(({ caseId, assertion, judge }) => ({
   caseId,
-  clauseId: id,
+  requirementId: "CL-25",
   assertion,
   async run({ client }) {
     const observed = judge(await client?.captureDisconnectFlow?.());
