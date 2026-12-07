@@ -298,6 +298,24 @@ export const FAULTS: Readonly<Record<ResourceFault, Fault>> = {
     return withJson(reply, { ...body, data });
   },
 
+  // A list with the cursor field granted is ordered by key, not by the frozen sort field.
+  "8.L2245b": ({ exchange, reply }) => {
+    const body = parsed(reply);
+    if (
+      !(
+        isRecordsList(exchange.path) &&
+        reply.status === 200 &&
+        Array.isArray(body.data) &&
+        !exchange.query.has("changes_since") &&
+        body.data.some((row) => object(object(row).data).created_at !== undefined)
+      )
+    ) {
+      return;
+    }
+    const key = (entry: unknown) => `${object(entry).instance_id}\u0000${object(entry).id}`;
+    return withJson(reply, { ...body, data: [...body.data].sort((a, b) => (key(a) < key(b) ? 1 : -1)) });
+  },
+
   // Unchanged records are returned again, as if hidden fields had changed.
   "RS-7b": async ({ exchange, forward, reply }) => {
     const since = exchange.query.get("changes_since");
@@ -322,6 +340,25 @@ export const FAULTS: Readonly<Record<ResourceFault, Fault>> = {
     const extra = (Array.isArray(everything.data) ? everything.data : []).filter((entry) => !present.has(key(entry)));
     const data = [...body.data, ...extra].sort((a, b) => (key(a) < key(b) ? 1 : -1));
     return withJson(reply, { ...body, data });
+  },
+
+  // The terminal page of a paged session loses its synchronization token.
+  "4.4-14": ({ exchange, reply }) => {
+    const body = parsed(reply);
+    if (
+      !(
+        isRecordsList(exchange.path) &&
+        exchange.query.has("changes_since") &&
+        exchange.query.has("cursor") &&
+        reply.status === 200 &&
+        body.has_more === false &&
+        "next_changes_since" in body
+      )
+    ) {
+      return;
+    }
+    const { next_changes_since: _token, ...rest } = body;
+    return withJson(reply, rest);
   },
 
   // A non-terminal page carries a synchronization token.
