@@ -518,53 +518,98 @@ export const AUTHORIZATION_GRANT_CASES = [
     }
   ),
 
-  defineAuthorizationCase(
-    ["AS-29a", "AS-29b", "AS-29c", "AS-29d", "AS-29e"],
-    "pairwise-identifiers",
-    async (family) => {
-      const other = input(family.otherClient, "A second synthetic client for the same owner and instance");
-      const introspect = input(family.introspect, "Authenticated RS grant observation");
-      const first = await attempt(family, selection());
-      const again = await attempt(family, selection());
-      const separate = await attempt(family, selection(), undefined, other);
-      // An identifier two clients share is a failure on the grants that were issued, whatever else is missing.
-      const sharedWithOther = (grant: Detail) =>
-        !!text(record(grant.subject).id) &&
-        (record(grant.subject).id === record(separate.grant.subject).id ||
-          (Array.isArray(stream(grant).instance_ids) &&
-            isDeepStrictEqual(stream(grant).instance_ids, stream(separate.grant).instance_ids)));
-      if (separate.issued && [first, again].some((result) => result.issued && sharedWithOther(result.grant))) {
-        return observed(
-          "Two client-facing grant series",
-          false,
-          "",
-          "A client identifier changed, was shared with another client, or revealed the internal subject."
-        );
-      }
-      for (const result of [first, again, separate]) {
-        if (result.response && !result.issued) {
-          throw new MissingFamilyInput("Successful token exchange for the issued grant");
+  {
+    ...defineAuthorizationCase(
+      ["AS-29a", "AS-29b", "AS-29c", "AS-29d", "AS-29e", "7-1378-6"],
+      "pairwise-identifiers",
+      async (family) => {
+        const other = input(family.otherClient, "A second synthetic client for the same owner and instance");
+        const introspect = input(family.introspect, "Authenticated RS grant observation");
+        const first = await attempt(family, selection());
+        const again = await attempt(family, selection());
+        const separate = await attempt(family, selection(), undefined, other);
+        // An identifier two clients share is a failure on the grants that were issued, whatever else is missing.
+        const sharedWithOther = (grant: Detail) =>
+          !!text(record(grant.subject).id) &&
+          (record(grant.subject).id === record(separate.grant.subject).id ||
+            (Array.isArray(stream(grant).instance_ids) &&
+              isDeepStrictEqual(stream(grant).instance_ids, stream(separate.grant).instance_ids)));
+        const subjectSharedWithOther = (grant: Detail) =>
+          !!text(record(grant.subject).id) && record(grant.subject).id === record(separate.grant.subject).id;
+        if (separate.issued && [first, again].some((result) => result.issued && sharedWithOther(result.grant))) {
+          const failure =
+            "A client identifier changed, was shared with another client, or revealed the internal subject.";
+          const subjectShared = [first, again].some((result) => result.issued && subjectSharedWithOther(result.grant));
+          return {
+            byRecord: {
+              "AS-29a": observed("Two client-facing grant series", false, "", failure),
+              ...(subjectShared
+                ? {
+                    "7-1378-6": observed(
+                      "Two client-facing grant series",
+                      false,
+                      "",
+                      "The subject.id issued to the first client is the subject.id issued to a second client."
+                    ),
+                  }
+                : {}),
+            },
+          };
         }
-      }
-      const token = input(text(first.body.access_token), "First client's OAuth access token");
-      const resourceResult = record(await introspect(token));
-      const subjectId = record(first.grant.subject).id;
-      return observed(
-        "Two client-facing grant series and the RS observation",
-        !!text(subjectId) &&
+        for (const result of [first, again, separate]) {
+          if (result.response && !result.issued) {
+            throw new MissingFamilyInput("Successful token exchange for the issued grant");
+          }
+        }
+        const token = input(text(first.body.access_token), "First client's OAuth access token");
+        const resourceResult = record(await introspect(token));
+        const subjectId = record(first.grant.subject).id;
+        const stableForOneClient =
+          !!text(subjectId) &&
           subjectId === record(again.grant.subject).id &&
+          isDeepStrictEqual(stream(first.grant).instance_ids, stream(again.grant).instance_ids);
+        const differsForSecondClient =
           subjectId !== record(separate.grant.subject).id &&
-          isDeepStrictEqual(stream(first.grant).instance_ids, stream(again.grant).instance_ids) &&
-          !isDeepStrictEqual(stream(first.grant).instance_ids, stream(separate.grant).instance_ids) &&
+          !isDeepStrictEqual(stream(first.grant).instance_ids, stream(separate.grant).instance_ids);
+        const internalHidden =
           !!text(resourceResult.subject_id) &&
           subjectId !== resourceResult.subject_id &&
           !JSON.stringify(first.body).includes(String(resourceResult.subject_id)) &&
-          !("pdpp_instance_bindings" in first.body),
-        "Subject and instance identifiers are stable for one client and differ for the second.",
-        "A client identifier changed, was shared with another client, or revealed the internal subject."
-      );
-    }
-  ),
+          !("pdpp_instance_bindings" in first.body);
+        return {
+          byRecord: {
+            "AS-29a": observed(
+              "Two client-facing grant series",
+              differsForSecondClient,
+              "The subject and instance identifiers issued to the second client differ from the first client's.",
+              "A client identifier was shared with another client."
+            ),
+            "AS-29b": observed(
+              "Two client-facing grant series",
+              stableForOneClient,
+              "The subject and instance identifiers of one client are the same in its two grants.",
+              "A client's subject or instance identifier changed between its two grants."
+            ),
+            "7-1378-6": observed(
+              "Two client-facing grant series",
+              !!text(subjectId) &&
+                subjectId === record(again.grant.subject).id &&
+                subjectId !== record(separate.grant.subject).id,
+              "The subject.id is the same for one client and differs for a second client.",
+              "The subject.id is not pairwise for the grant's client."
+            ),
+            "AS-29e": observed(
+              "The token body and the RS observation",
+              internalHidden,
+              "The client-facing token body carries neither the internal subject identifier nor pdpp_instance_bindings.",
+              "The client-facing token body revealed the internal subject identifier or pdpp_instance_bindings."
+            ),
+          },
+        };
+      }
+    ),
+    verdict: "per-record" as const,
+  },
 
   defineAuthorizationCase(["AS-30a", "AS-30b", "AS-30c"], "field-and-time-minima", async (family) => {
     const { detail, chosen, approved } = await minimaFixture(family);
