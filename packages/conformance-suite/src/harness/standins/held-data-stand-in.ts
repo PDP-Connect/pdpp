@@ -94,9 +94,7 @@ export function createHeldDataStandIn(forced: readonly string[] = []): HeldDataS
         });
       return {
         ...base,
-        ...(options.requirementId === "7.16-1" || options.requirementId === "7.16-2"
-          ? { captureDisconnectFlow }
-          : {}),
+        ...(options.requirementId === "7.16-1" || options.requirementId === "7.16-2" ? { captureDisconnectFlow } : {}),
         heldDataDeployment: withClientRecords(
           withDeclaredAbsences(
             createHeldDataDeployment(
