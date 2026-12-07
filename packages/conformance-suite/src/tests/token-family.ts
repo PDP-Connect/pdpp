@@ -3,7 +3,12 @@
 
 import { createHash, randomBytes } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
-import type { TokenLifecycleFamily, TokenLifecycleFault, TokenOwnerChoice } from "../harness/families/tokens.ts";
+import type {
+  TokenLifecycleFamily,
+  TokenLifecycleFault,
+  TokenOwnerChoice,
+  TokenRoute,
+} from "../harness/families/tokens.ts";
 import { TokenFamilyCapture } from "../harness/families/tokens.ts";
 import { isNonDecision, request } from "../harness/http.ts";
 import type { FamilyCase } from "../harness/runner.ts";
@@ -375,6 +380,27 @@ function combines(decisions: readonly ("pass" | "fail" | "not-verified")[]): Ass
   return "pass";
 }
 
+// Required reply routes are tied to the duty, not to whichever setup endpoint replied first.
+const PASS_ROUTES: Partial<Record<TokenLifecycleFault, readonly TokenRoute[]>> = {
+  "AS-8": ["Token introspection"],
+  "AS-9": ["POST token endpoint (authorization code)", "Token introspection"],
+  "AS-10": ["Token introspection", "RS ordinary read", "POST token endpoint (repeated authorization code)"],
+  "AS-20": ["POST token endpoint (authorization code)", "POST token endpoint (refresh)", "Token introspection"],
+  "AS-25": ["POST revocation endpoint", "POST lifecycle endpoint"],
+  "AS-32": ["POST token endpoint (refresh)", "Token introspection"],
+  "AS-35": ["POST token endpoint (authorization code)", "POST token endpoint (refresh)"],
+  "AS-39": ["POST revocation endpoint", "POST lifecycle endpoint"],
+  "AS-40": ["POST revocation endpoint", "POST lifecycle endpoint"],
+  "AS-44c": ["POST token endpoint (refresh)", "POST lifecycle endpoint"],
+  "AS-47": [
+    "POST token endpoint (authorization code)",
+    "POST lifecycle endpoint",
+    "Token introspection",
+    "RS ordinary read",
+  ],
+  "RS-19": ["RS ordinary read"],
+};
+
 /** The first record keys the case and its fault; `alsoObserves` are further records the case observes. */
 function defineCase(
   id: TokenLifecycleFault,
@@ -394,7 +420,7 @@ function defineCase(
         capture,
         introspect: async (token) => capture.introspection(await family.introspect(token)),
       });
-      return "byRecord" in outcome ? outcome : capture.attach(outcome);
+      return "byRecord" in outcome ? outcome : capture.attach(outcome, "case", PASS_ROUTES[id]);
     },
     ...(verdict && { verdict }),
   };

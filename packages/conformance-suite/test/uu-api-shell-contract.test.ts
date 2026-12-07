@@ -3,7 +3,17 @@
 
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -38,20 +48,51 @@ test("UU wrapper records clean exact synthetic inputs and does not flatten setup
     // server, impersonates the real sandbox, or establishes deployed UU API behavior.
     writeFileSync(
       join(bin, "test-sandbox"),
-      '#!/bin/sh\nif [ "$FIXTURE_EXIT" = 2 ]; then printf "{}" > "$UU_OUT/uu-api.report.json"; if [ "$FIXTURE_MODE" != partial ]; then printf "Report" > "$UU_OUT/uu-api.report.md"; fi; fi\nexit "$FIXTURE_EXIT"\n',
+      `#!/bin/sh
+read -r rc mode < "$(dirname "$0")/scenario"
+if env | grep -Eq '^(SYNTHETIC_PRIVATE_VALUE|TEST_SANDBOX_OFF|DATABASE_URL)='; then exit 99; fi
+test "$UU_NODE_BIN" = /synthetic/node || exit 99
+test "$9" = --receipt || exit 99
+shift 9
+test "$1" = "$UU_DIAGNOSTICS/sandbox-receipt.json" || exit 99
+printf 'private fixture receipt' > "$1"
+if [ "$rc" = 2 ]; then
+  printf "{}" > "$UU_OUT/uu-api.report.json"
+  if [ "$mode" != partial ]; then printf "Report" > "$UU_OUT/uu-api.report.md"; fi
+fi
+exit "$rc"
+`,
       { mode: 0o700 }
     );
-    const run = (name: string, dir: string, inner: number, allow = true, mode = "complete") =>
-      spawnSync(
+    const run = (name: string, dir: string, inner: number, allow = true, mode = "complete") => {
+      writeFileSync(join(bin, "scenario"), `${inner} ${mode}\n`);
+      return spawnSync(
         "bash",
         [command, "run", "--uu-checkout", dir, "--out", join(tmp, name), ...(allow ? ["--allow-unpinned"] : [])],
         {
           encoding: "utf8",
-          env: { PATH: `${bin}:${process.env.PATH}`, HOME: tmp, FIXTURE_EXIT: String(inner), FIXTURE_MODE: mode },
+          env: {
+            PATH: `${bin}:${process.env.PATH}`,
+            HOME: tmp,
+            UU_NODE_BIN: "/synthetic/node",
+            SYNTHETIC_PRIVATE_VALUE: "fixture value only",
+            DATABASE_URL: "fixture DB, never use",
+            TEST_SANDBOX_OFF: "1",
+          },
         }
       ).status;
+    };
     assert.equal(run("not-the-pin", target, 2, false), 64);
     assert.equal(run("incomplete", target, 2), 2);
+    assert.deepEqual(readdirSync(join(tmp, "incomplete")).sort(), [
+      "uu-api.provenance.json",
+      "uu-api.report.json",
+      "uu-api.report.md",
+    ]);
+    const privateDir = readdirSync(tmp).find((name) => name.startsWith(".uu-api-diagnostics."));
+    assert.ok(privateDir);
+    assert.equal(statSync(join(tmp, privateDir)).mode % 0o1000, 0o700);
+    assert.equal(readFileSync(join(tmp, privateDir, "sandbox-receipt.json"), "utf8"), "private fixture receipt");
     const provenance = JSON.parse(readFileSync(join(tmp, "incomplete", "uu-api.provenance.json"), "utf8"));
     assert.equal(provenance.suite_commit, suiteId);
     assert.equal(provenance.target_commit, targetId);

@@ -256,3 +256,90 @@ test("reference and advisory duties without cases are visible in the assessment 
     assert.ok(rendered.includes("Next step:"));
   }
 });
+
+test("incomplete or inconsistent required coverage does not render as a pass", () => {
+  const subject = { id: "fixture", version: "1", limits: [] };
+  const passing = buildAssessmentReport({ subject, plan: [present(plan[0])], results: [present(results[0])] });
+  for (const incomplete of [
+    { ...passing, records: [], required: [] },
+    { ...passing, records: [] },
+    { ...passing, required: [] },
+    { ...passing, subject: { ...subject, id: "  " } },
+    { ...passing, subject: { ...subject, version: " " } },
+    { ...passing, records: passing.records.map((record) => ({ ...record, caseIds: ["other"] })) },
+  ]) {
+    const view = assessmentView(incomplete);
+    assert.equal(view.impliedExitCode, 2, view.verdict);
+    assert.match(view.verdict, INCOMPLETE_VERDICT);
+  }
+});
+
+test("CLI returns failure when a required assertion contradicts a passing record", () => {
+  const passing = buildAssessmentReport({
+    subject: { id: "fixture", version: "1", limits: [] },
+    plan: [present(plan[0])],
+    results: [present(results[0])],
+  });
+  const assertion = present(passing.required[0]);
+  const contradicted = {
+    ...passing,
+    required: [
+      {
+        ...assertion,
+        outcome: "fail" as const,
+        detail: "wrong",
+        evidence: [{ source: "fixture", observation: "wrong" }] as const,
+      },
+    ],
+  };
+  const dir = mkdtempSync(join(tmpdir(), "assessment-render-"));
+  try {
+    const file = join(dir, "contradicted.json");
+    writeFileSync(file, JSON.stringify(contradicted));
+    const run = spawnSync(process.execPath, ["--import", "tsx", cliPath, file], {
+      cwd: packageRoot,
+      encoding: "utf8",
+    });
+    assert.equal(run.status, 1, run.stderr);
+    assert.match(run.stdout, FAILED_VERDICT);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("report construction removes credential-shaped data from sourced verdicts", () => {
+  const marker = "syntheticCredentialForReportTest";
+  const value = `Authorization: Bearer ${marker}`;
+  const evidence = [{ source: value, observation: value }] as const;
+  const built = buildAssessmentReport({
+    subject: { id: "fixture", version: "1", limits: [] },
+    plan: plan.slice(0, 3),
+    results: [
+      { caseId: "one/case", outcome: "pass", evidence },
+      { caseId: "two/case", outcome: "fail", detail: value, evidence },
+      {
+        caseId: "three/case",
+        outcome: "not-applicable",
+        condition: { condition: "when enabled", coreLine: 124 },
+        evidence,
+      },
+    ],
+  });
+  assert.deepEqual(
+    built.required.map(({ outcome }) => outcome),
+    ["pass", "fail", "not-applicable"]
+  );
+  assert.ok(!JSON.stringify(built).includes(marker));
+  assert.ok(JSON.stringify(built).includes("[redacted]"));
+});
+
+test("role attestation counts distinct screened requirements rather than slots", () => {
+  const view = assessmentView({
+    ...report,
+    slots: [
+      { caseId: "one/declaration", label: "Attested, not reviewed", requirementId: "one" },
+      { caseId: "one/other", label: "Attested, not reviewed", requirementId: "one" },
+    ],
+  });
+  assert.equal(present(view.roles[0]).counts.attested, 1);
+});

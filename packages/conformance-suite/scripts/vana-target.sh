@@ -895,14 +895,12 @@ wait_until_ready() {
       return 0
     fi
     if [ -f "$PID_FILE" ] && ! kill -0 "$(cat "$PID_FILE")" 2>/dev/null; then
-      log "server process exited during startup; last log lines:"
-      tail -20 "$LOG_FILE" >&2 || true
+      log "server process exited during startup; private diagnostic log: $LOG_FILE"
       return 1
     fi
     sleep 2
   done
-  log "not ready within ${READY_TIMEOUT_SECONDS}s; last log lines:"
-  tail -20 "$LOG_FILE" >&2 || true
+  log "not ready within ${READY_TIMEOUT_SECONDS}s; private diagnostic log: $LOG_FILE"
   return 1
 }
 

@@ -6,7 +6,11 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { startClientFixture } from "../src/harness/client-adapter.ts";
 import type { TokenLifecycleFamily, TokenLifecycleFault } from "../src/harness/families/tokens.ts";
-import { TOKEN_LIFECYCLE_FAULTS, TOKEN_LIFECYCLE_MEMORY_LIMIT } from "../src/harness/families/tokens.ts";
+import {
+  TOKEN_LIFECYCLE_FAULTS,
+  TOKEN_LIFECYCLE_MEMORY_LIMIT,
+  TokenFamilyCapture,
+} from "../src/harness/families/tokens.ts";
 import type { FamilyCase } from "../src/harness/runner.ts";
 import { familyPlanItems, runFamilyAssertions, runFamilyCase } from "../src/harness/runner.ts";
 import type { AssertionResult, SignedStatement } from "../src/report/result.ts";
@@ -337,11 +341,7 @@ test("token-family evidence captures exchange shape without copying wire data", 
         observation.includes("redirect location=present")
     )
   );
-  assert.ok(
-    evidence.some(
-      ({ source, observation }) => source === "Owner approval callback" && observation.includes("code=present")
-    )
-  );
+  assert.ok(evidence.every(({ source }) => source !== "Owner approval callback"));
   assert.equal(evidence.filter(({ source }) => source === "Token introspection").length, 2);
   const serialized = JSON.stringify(buildAssessmentReport({ subject, plan, results: [result] }));
   assert.equal(serialized.includes("sentinel-"), false, serialized);
@@ -1680,4 +1680,22 @@ test("AS-10 does not fail a server when the post-expiry read is a 503", async ()
   } finally {
     await peer.close();
   }
+});
+
+test("a credited token assertion needs its decisive response, not prior issuance or an unknown object", () => {
+  const capture = new TokenFamilyCapture();
+  const verdict = {
+    outcome: "pass",
+    evidence: [{ source: "Token introspection", observation: "The later token status was checked." }],
+  } as const;
+  capture.response("POST token endpoint (authorization code)", {
+    status: 200,
+    headers: new Headers(),
+    json: { access_token: "synthetic-credential" },
+  });
+  capture.introspection({ active: true });
+  capture.introspection({ unrelated: true });
+  assert.equal(capture.attach(verdict, "case", ["Token introspection"]).outcome, "not-verified");
+  capture.introspection({ active: false });
+  assert.equal(capture.attach(verdict, "case", ["Token introspection"]).outcome, "pass");
 });

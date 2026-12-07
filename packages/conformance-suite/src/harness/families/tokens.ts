@@ -4,7 +4,7 @@
 import type { AssertionEvidence, AssertionOutcome } from "../../report/result.ts";
 import type { ConformanceFamily, FamilyControls, StandInFamily } from "../family.ts";
 
-type TokenRoute =
+export type TokenRoute =
   | "GET AS metadata"
   | "POST PAR endpoint"
   | "GET authorization endpoint"
@@ -82,17 +82,27 @@ export class TokenFamilyCapture {
   }
 
   /** Excludes setup exchanges when a particular record judges only lifecycle answers. */
-  attach(outcome: AssertionOutcome, scope: "case" | "lifecycle" | "late-lifecycle" = "case"): AssertionOutcome {
+  attach(
+    outcome: AssertionOutcome,
+    scope: "case" | "lifecycle" | "late-lifecycle" = "case",
+    decisiveRoutes: readonly TokenRoute[] = []
+  ): AssertionOutcome {
     if (outcome.outcome !== "pass" && outcome.outcome !== "fail") {
       return outcome;
     }
     const captured =
       scope === "case" ? this.exchanges : this.exchanges.filter(({ route }) => route === "POST lifecycle endpoint");
     const selected = scope === "late-lifecycle" ? captured.slice(-1) : captured;
-    if (!selected.some(({ decoded, route }) => decoded && !SETUP_ROUTES.has(route))) {
+    const scoped = selected.filter(({ route }) => !SETUP_ROUTES.has(route));
+    const final = new Map(scoped.map((item) => [item.route, item]));
+    const required = scope === "case" ? decisiveRoutes : ["POST lifecycle endpoint" as const];
+    if (
+      outcome.outcome === "pass" &&
+      (required.length === 0 || !required.every((route) => final.get(route)?.decoded))
+    ) {
       return { outcome: "not-verified", missingInput: "A captured, decoded token-family reply for this assertion." };
     }
-    const evidence: AssertionEvidence[] = selected.map(({ route, observation }) => ({ source: route, observation }));
+    const evidence: AssertionEvidence[] = scoped.map(({ route, observation }) => ({ source: route, observation }));
     return { ...outcome, evidence: [...outcome.evidence, ...evidence] };
   }
 
@@ -121,10 +131,26 @@ export class TokenFamilyCapture {
     }
     this.exchanges.push({
       route,
-      decoded: payload !== undefined || (route === "POST revocation endpoint" && status === 200),
+      decoded: decisiveReply(route, status, payload),
       observation: `${parts.join("; ")}.`,
     });
   }
+}
+
+function decisiveReply(route: TokenRoute, status: number | undefined, payload: ReturnType<typeof fields>): boolean {
+  if (route === "POST revocation endpoint" && status === 200) {
+    return true;
+  }
+  if (
+    status !== undefined &&
+    (status < 200 || (status >= 300 && status < 400) || status === 408 || status === 429 || status >= 500)
+  ) {
+    return false;
+  }
+  if (route === "Token introspection") {
+    return typeof payload?.active === "boolean";
+  }
+  return status !== undefined && payload !== undefined;
 }
 
 const SETUP_ROUTES: ReadonlySet<TokenRoute> = new Set([

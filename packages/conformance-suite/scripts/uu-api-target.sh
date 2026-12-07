@@ -20,7 +20,7 @@ PIN=c421ab74354f40440320d55b89600fffb7873679
 here=$(cd "$(dirname "$0")/.." && pwd)
 
 if [[ "${1:-}" == inner ]]; then
-  : "${UU_API_REF:?}" "${UU_OUT:?}" "${UU_TARGET_COMMIT:?}"
+  : "${UU_API_REF:?}" "${UU_OUT:?}" "${UU_TARGET_COMMIT:?}" "${UU_DIAGNOSTICS:?}" "${DATABASE_URL:?}"
   # UU API's pin runs on Node 24.22.1 (the earlier assessment's runtime); set UU_NODE_BIN to use another.
   if [[ -n "${UU_NODE_BIN:-}" ]]; then export PATH="$UU_NODE_BIN:$PATH"; fi
   export NEXT_TELEMETRY_DISABLED=1 NODE_ENV=development
@@ -39,8 +39,8 @@ if [[ "${1:-}" == inner ]]; then
   node --input-type=module -e '
     import pg from "pg"; import { drizzle } from "drizzle-orm/node-postgres"; import { migrate } from "drizzle-orm/node-postgres/migrator";
     const client = new pg.Client({ connectionString: process.env.DATABASE_URL }); await client.connect();
-    await migrate(drizzle(client), { migrationsFolder: "drizzle" }); await client.end();' > "$UU_OUT/migrate.log" 2>&1
-  ./node_modules/.bin/next dev --webpack --hostname 127.0.0.1 --port "$port" > "$UU_OUT/uu-api.log" 2>&1 &
+    await migrate(drizzle(client), { migrationsFolder: "drizzle" }); await client.end();' > "$UU_DIAGNOSTICS/migrate.log" 2>&1
+  ./node_modules/.bin/next dev --webpack --hostname 127.0.0.1 --port "$port" > "$UU_DIAGNOSTICS/uu-api.log" 2>&1 &
   uu_pid=$!
   for _ in $(seq 1 120); do
     if curl --silent --fail --max-time 5 "http://127.0.0.1:$port/app/api/health" > /dev/null; then break; fi
@@ -97,8 +97,7 @@ elif [[ "$allow_unpinned" != true ]]; then
   exit 64
 fi
 mkdir -p "$out"
-export UU_API_REF UU_OUT=$(cd "$out" && pwd)
-export UU_TARGET_COMMIT=$target_commit
+UU_OUT=$(cd "$out" && pwd)
 if [[ -n "$(ls -A "$UU_OUT")" ]]; then printf 'Output directory must be empty.\n' >&2; exit 64; fi
 cd "$here"
 suite_commit=$(git rev-parse --verify HEAD)
@@ -117,8 +116,18 @@ cleanup_handoff() {
   fi
 }
 trap cleanup_handoff EXIT
+# Raw logs and the receipt are not part of the report handoff.
+diagnostics=$(mktemp -d "$(dirname -- "$UU_OUT")/.uu-api-diagnostics.XXXXXX") || exit 70
+mkdir -- "$diagnostics/home"
+printf 'Private UU API diagnostics (not part of the handoff): %s\n' "$diagnostics" >&2
+sandbox=$(command -v test-sandbox) || exit 70
 rc=0
-TEST_SANDBOX_REQUIRE=1 test-sandbox --net none --pg 18 --mem 16G --timeout 1500 --receipt "$UU_OUT/sandbox-receipt.json" -- bash "$0" inner || rc=$?
+env -i PATH="$PATH" HOME="$diagnostics/home" LANG=C \
+  XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-}" DBUS_SESSION_BUS_ADDRESS="${DBUS_SESSION_BUS_ADDRESS:-}" \
+  TEST_SANDBOX_REQUIRE=1 UU_API_REF="$UU_API_REF" UU_OUT="$UU_OUT" UU_TARGET_COMMIT="$target_commit" \
+  UU_DIAGNOSTICS="$diagnostics" UU_NODE_BIN="${UU_NODE_BIN:-}" \
+  "$sandbox" --net none --pg 18 --mem 16G --timeout 1500 --receipt "$diagnostics/sandbox-receipt.json" -- \
+  bash -c 'unset XDG_RUNTIME_DIR DBUS_SESSION_BUS_ADDRESS; exec bash "$1" inner' _ "$here/scripts/uu-api-target.sh" || rc=$?
 case "$rc" in 0|1|2) ;; 64) exit 64 ;; *) exit 70 ;; esac
 [[ -s "$UU_OUT/uu-api.report.json" && -s "$UU_OUT/uu-api.report.md" ]] || exit 70
 marker=$(mktemp "$UU_OUT/.uu-api.provenance.XXXXXX") || exit 70

@@ -6,6 +6,7 @@ import { test } from "node:test";
 import { runFamilyAssertions } from "../src/harness/runner.ts";
 import { createAuthorizationStandIn } from "../src/harness/standins/authorization.ts";
 import { AUTHORIZATION_CASES } from "../src/tests/authorization-family.ts";
+import { exchangeEvidence, oauth, withExchangeEvidence } from "../src/tests/authorization-family-support.ts";
 
 test("authorization evidence binds accepted and refused purpose exchanges to different records", async () => {
   const authorization = createAuthorizationStandIn();
@@ -46,4 +47,24 @@ test("a public validation decision does not prove the retained declaration snaps
   assert.equal(evidence[0]?.outcome, "pass");
   assert.equal(evidence[1]?.outcome, "not-verified");
   assert.ok(evidence[1].missingInput.includes("retained SourceDeclaration snapshot"));
+});
+
+test("authorization evidence refuses a Pass when only the control exchange was decoded", async () => {
+  const standIn = createAuthorizationStandIn();
+  const client = await oauth({
+    ...standIn,
+    request: (request) =>
+      request.method === "POST"
+        ? Promise.resolve(new Response("opaque synthetic response", { status: 400 }))
+        : standIn.request(request),
+  });
+  const control = await oauth(standIn);
+  const decoded = await control.submit([]);
+  const opaque = await client.submit([]);
+  const verdict = {
+    outcome: "pass",
+    evidence: [{ source: "Fixture verdict", observation: "The assertion claimed both exchanges were decoded." }],
+  } as const;
+  assert.equal(withExchangeEvidence(verdict, await exchangeEvidence(decoded, opaque)).outcome, "not-verified");
+  assert.equal(withExchangeEvidence(verdict, await exchangeEvidence(decoded, undefined)).outcome, "not-verified");
 });

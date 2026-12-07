@@ -50,7 +50,11 @@ export function observed(source: string, matches: boolean, success: string, fail
 }
 
 type OAuthRoute = "authorization" | "pushed authorization request" | "token" | "owner decision";
-const exchanges = new WeakMap<Response, Promise<AssertionEvidence>>();
+interface CapturedAuthorizationExchange extends AssertionEvidence {
+  readonly decisive: boolean;
+}
+
+const exchanges = new WeakMap<Response, Promise<CapturedAuthorizationExchange>>();
 
 function redirectFacts(response: Response, client: AuthorizationFamily["client"]): string[] {
   const location = response.headers.get("location");
@@ -60,6 +64,9 @@ function redirectFacts(response: Response, client: AuthorizationFamily["client"]
   try {
     const expected = new URL(client.redirectUri);
     const redirect = new URL(location, expected);
+    if (redirect.protocol !== "http:" && redirect.protocol !== "https:") {
+      return ["non-HTTP Location"];
+    }
     if (redirect.origin !== expected.origin || redirect.pathname !== expected.pathname) {
       return ["non-callback redirect"];
     }
@@ -108,35 +115,59 @@ function observeExchange(
   const body = route === "owner decision" ? Promise.resolve([]) : jsonFacts(response);
   exchanges.set(
     response,
-    body.then((decoded) => ({ source, observation: [...facts, ...decoded].join("; ") }))
+    body.then((decoded) => ({
+      source,
+      observation: [...facts, ...decoded].join("; "),
+      decisive:
+        response.status === 302
+          ? (route === "authorization" && facts.includes("non-callback redirect")) ||
+            (facts.includes("registered callback") &&
+              (facts.includes("callback code present") || facts.includes("callback error present")))
+          : response.status >= 200 &&
+            response.status < 500 &&
+            response.status !== 408 &&
+            response.status !== 429 &&
+            (decoded.includes("error present") ||
+              (route === "pushed authorization request" && decoded.includes("request_uri present")) ||
+              (route === "token" && decoded.includes("access_token present"))),
+    }))
   );
   return response;
 }
 
-export function exchangeEvidence(...responses: readonly (Response | undefined)[]): Promise<AssertionEvidence[]> {
+export function exchangeEvidence(
+  ...responses: readonly (Response | undefined)[]
+): Promise<CapturedAuthorizationExchange[]> {
   return Promise.all(
-    responses.flatMap((response) => {
-      const item = response && exchanges.get(response);
-      return item ? [item] : [];
-    })
+    responses.map(
+      (response) =>
+        (response && exchanges.get(response)) ?? {
+          source: "Authorization exchange",
+          observation: "No captured response.",
+          decisive: false,
+        }
+    )
   );
 }
 
 export function withExchangeEvidence(
   verdict: AssertionOutcome,
-  evidence: readonly AssertionEvidence[]
+  evidence: readonly CapturedAuthorizationExchange[]
 ): AssertionOutcome {
   if (verdict.outcome !== "pass" && verdict.outcome !== "fail") {
     return verdict;
   }
-  if (verdict.outcome === "pass" && evidence.length === 0) {
+  if (verdict.outcome === "pass" && (evidence.length === 0 || !evidence.every(({ decisive }) => decisive))) {
     return {
       outcome: "not-verified",
       missingInput: "Decoded authorization exchange bound to this record",
       cause: "suite",
     };
   }
-  return { ...verdict, evidence: [verdict.evidence[0], ...verdict.evidence.slice(1), ...evidence] };
+  return {
+    ...verdict,
+    evidence: [...verdict.evidence, ...evidence.map(({ source, observation }) => ({ source, observation }))],
+  };
 }
 
 export const record = (value: unknown): Detail => object(value) ?? {};
