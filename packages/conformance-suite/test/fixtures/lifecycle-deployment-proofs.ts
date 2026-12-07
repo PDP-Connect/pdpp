@@ -11,6 +11,7 @@ export const LIFECYCLE_PROOFS = [
   ["first-single-use-read-window-closes-at-expiry", "single-use-readable-after-window"],
   ["single-use-only-response-omits-refresh-token", "single-use-refresh"],
   ["advertises-supported-revocation-endpoint", "omit-revocation-discovery"],
+  ["advertises-valid-lifecycle-endpoint", "padded-lifecycle-discovery"],
   ["revocation-validates-disposition", "accept-unknown-disposition"],
   ["upgrade-requires-fresh-consent-for-unlinked-family", "infer-missing-family-link"],
   ["P1-owner-withdrawal-requires-each-disposition", "preselect-disposition"],

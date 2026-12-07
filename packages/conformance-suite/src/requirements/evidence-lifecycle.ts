@@ -146,12 +146,12 @@ export const LIFECYCLE_PROCEDURES: readonly EvidenceProcedure[] = [
   {
     id: "client-disconnect",
     clauseIds: ["7.16-1", "7.16-2"],
-    method: "deployment-review",
+    method: "executable-coverage",
     setup:
       "Open the target client's own disconnect flow while it holds data under a valid grant. Record the initial choices and submit keep and delete in separate fresh grants.",
     controls: "Open the flow without making a choice, and use an unaffected grant to detect unintended scope changes.",
     observe:
-      "Capture held-data wording, selected/default controls, local instruction record, outbound request and held-data state.",
+      "Capture held-data wording, selected/default controls and witnessed submissions of both choices without retaining wording or grant identifiers.",
     applicabilityEvidence:
       "Identify whether the client offers disconnect and distinguish this surface from the AS's owner action.",
   },

@@ -6,12 +6,14 @@
 // not a TargetAdapter) and the vocabulary (a skip names the missing input, an unsupported
 // declaration becomes a Core-conditioned not-applicable).
 
+import { captureClientSessions, registerCapturedClientSession } from "../harness/client-adapter.ts";
 import type { HeldDataClientOptions, HeldDataFamily } from "../harness/families/held-data.ts";
 import type { CaseRecords, ConformanceCase, FamilyCase } from "../harness/runner.ts";
 import { makeContext, runCase } from "../harness/runner.ts";
-import type { AssertionOutcome, CaseApplicability, Evidence } from "../report/result.ts";
+import type { AssertionEvidence, AssertionOutcome, CaseApplicability, Evidence } from "../report/result.ts";
 import { ReferenceTargetAdapter } from "../targets/reference-adapter.ts";
-import { finishHeldDataScenario } from "./held-data.ts";
+import { capturedExchangeEvidence } from "./client-observation.ts";
+import { captureHeldDataReadbacks, finishHeldDataScenario } from "./held-data.ts";
 
 export const PEER_LOG = "Peer fixture request log and client readback";
 
@@ -33,22 +35,25 @@ export function outcomeOf(
     readonly detail?: string;
     readonly evidence?: readonly Evidence[] | undefined;
     readonly applicability?: CaseApplicability;
-  }
+  },
+  observed: readonly AssertionEvidence[] = []
 ): AssertionOutcome {
   const detail = result.detail ?? "";
   switch (result.outcome) {
-    case "pass":
-      if (result.evidence?.length) {
-        const [first, ...rest] = result.evidence.map(({ request, response }) => ({
+    case "pass": {
+      // The case may have explicitly captured wire evidence. Use only its status;
+      // free-form request URLs and peer text are not safe to copy to the report.
+      const exchanges = (result.evidence ?? [])
+        .filter(({ response }) => Number.isInteger(response.status) && response.status >= 100 && response.status < 600)
+        .map(({ response }) => ({
           source: "Captured peer exchange",
-          observation: `${request.method} ${request.url} returned HTTP ${response.status}.`,
+          observation: `The case captured HTTP ${response.status}.`,
         }));
-        if (!first) {
-          return { outcome: "not-verified", missingInput: `Observed evidence supporting: ${assertion}` };
-        }
-        return { outcome: "pass", evidence: [first, ...rest] };
-      }
-      return { outcome: "not-verified", missingInput: `Observed evidence supporting: ${assertion}` };
+      const [first, ...rest] = [...observed, ...exchanges];
+      return first
+        ? { outcome: "pass", evidence: [first, ...rest] }
+        : { outcome: "not-verified", missingInput: `Observed evidence supporting: ${assertion}` };
+    }
     case "fail":
       return {
         outcome: "fail",
@@ -90,8 +95,18 @@ export function legacyFamilyCase({ client: options, legacy, requirements }: Lega
       return finishHeldDataScenario(
         () => client.fixture.close(),
         async () => {
-          const result = await runCase(legacy, { ...makeContext(new ReferenceTargetAdapter(), []), client });
-          return outcomeOf(requirements, legacy.assertion, result);
+          const start = client.fixture.requestLog().length;
+          const { result: captured, evidence: readbacks } = await captureHeldDataReadbacks(() =>
+            captureClientSessions(async () => {
+              registerCapturedClientSession(() => client.fixture.requestLog().slice(start));
+              return await runCase(legacy, { ...makeContext(new ReferenceTargetAdapter(), []), client });
+            })
+          );
+          const wire = capturedExchangeEvidence(captured.sessions).map(({ request, response }) => ({
+            source: "Captured peer exchange",
+            observation: `${request.method} ${request.url} returned HTTP ${response.status}.`,
+          }));
+          return outcomeOf(requirements, legacy.assertion, captured.result, [...readbacks, ...wire]);
         }
       );
     },

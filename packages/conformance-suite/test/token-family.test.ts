@@ -13,10 +13,8 @@ import type { AssertionResult, SignedStatement } from "../src/report/result.ts";
 import { buildAssessmentReport } from "../src/report/result.ts";
 import { TOKEN_LIFECYCLE_CASES } from "../src/tests/token-family.ts";
 
-const UNKNOWN_OUTCOME = /Unknown assertion outcome/u;
 const UNEXPECTED_503 = /HTTP 503/u;
 const GRANT_EXPIRY = /grant expiry/u;
-const WRONG_CONDITION = /planned Core condition/u;
 const now = Date.parse("2026-12-01T00:00:00Z");
 const object = (value: unknown): Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
@@ -58,6 +56,16 @@ test("each token and lifecycle case passes clean and contributes to a complete s
       ["AS-9/", "AS-10/", "AS-39/"].some((prefix) => result.caseId.startsWith(prefix)) ? "not-verified" : "pass",
       JSON.stringify(result)
     );
+  }
+  assert.equal(clean.filter(({ outcome }) => outcome === "pass").length, 13);
+  assert.equal(clean.filter(({ outcome }) => outcome === "not-verified").length, 3);
+  for (const result of clean) {
+    if (result.outcome === "pass") {
+      assert.ok(
+        result.evidence.some(({ observation }) => observation.includes("Decoded object reply")),
+        result.caseId
+      );
+    }
   }
   const report = buildAssessmentReport({ subject, plan, results: clean });
   assert.equal(report.exitCode, 2);
@@ -165,10 +173,14 @@ test("the report rejects a legacy skip and an inapplicability claim about the wr
   const item = plan.find(({ requirement }) => requirement.id === "AS-25");
   assert.ok(item && item.requirement.trigger.kind !== "unconditional");
   const legacy = { caseId: item.caseId, outcome: "skip" };
-  assert.throws(
-    () => buildAssessmentReport({ subject, plan: [item], results: [legacy as unknown as AssertionResult] }),
-    UNKNOWN_OUTCOME
-  );
+  const malformed = buildAssessmentReport({ subject, plan: [item], results: [legacy as unknown as AssertionResult] });
+  assert.equal(malformed.exitCode, 2);
+  assert.deepEqual(malformed.required[0], {
+    ...item,
+    outcome: "not-verified",
+    missingInput: `Recognized assertion outcome for ${item.caseId}`,
+    cause: "suite",
+  });
 
   const wrongCondition: AssertionResult = {
     caseId: item.caseId,
@@ -176,7 +188,14 @@ test("the report rejects a legacy skip and an inapplicability claim about the wr
     condition: { coreLine: 1483, condition: "The AS issues a single_use grant." },
     evidence: [{ source: "Synthetic issuance inventory", observation: "No single-use grants were issued." }],
   };
-  assert.throws(() => buildAssessmentReport({ subject, plan: [item], results: [wrongCondition] }), WRONG_CONDITION);
+  const wrong = buildAssessmentReport({ subject, plan: [item], results: [wrongCondition] });
+  assert.equal(wrong.exitCode, 2);
+  assert.deepEqual(wrong.required[0], {
+    ...item,
+    outcome: "not-verified",
+    missingInput: `Evidence for the planned Core condition of ${item.caseId}`,
+    cause: "suite",
+  });
 });
 
 test("revocation reaches introspection on every authorization server, whoever starts the revocation", () => {
@@ -290,6 +309,83 @@ async function runWithFetchRewrite(
     await peer.close();
   }
 }
+
+test("token-family evidence captures exchange shape without copying wire data", async () => {
+  const testCase = TOKEN_LIFECYCLE_CASES.find(({ caseId }) => caseId.startsWith("AS-8/"));
+  assert.ok(testCase);
+  const result = await runWithFetchRewrite(testCase.caseId, async (url, _request, response) => {
+    if (url.pathname !== "/token") {
+      return;
+    }
+    const body = object(await response.json());
+    const headers = new Headers(response.headers);
+    headers.set("Set-Cookie", "sentinel-header-value");
+    headers.set("Location", "/sentinel-redirect-path?ignored=sentinel-query-value");
+    return new Response(
+      JSON.stringify({ ...body, id_token: "sentinel-token-value", message: "sentinel-server-text" }),
+      { status: response.status, headers }
+    );
+  });
+  assert.equal(result.outcome, "pass", JSON.stringify(result));
+  const { evidence } = result;
+  assert.ok(
+    evidence.some(
+      ({ source, observation }) =>
+        source === "POST token endpoint (authorization code)" &&
+        observation.includes("HTTP 200") &&
+        observation.includes("id_token=present") &&
+        observation.includes("redirect location=present")
+    )
+  );
+  assert.ok(
+    evidence.some(
+      ({ source, observation }) => source === "Owner approval callback" && observation.includes("code=present")
+    )
+  );
+  assert.equal(evidence.filter(({ source }) => source === "Token introspection").length, 2);
+  const serialized = JSON.stringify(buildAssessmentReport({ subject, plan, results: [result] }));
+  assert.equal(serialized.includes("sentinel-"), false, serialized);
+});
+
+test("lifecycle retention evidence is scoped to each record's observed replies", async () => {
+  const testCase = TOKEN_LIFECYCLE_CASES.find(({ caseId }) => caseId.startsWith("AS-44i/"));
+  assert.ok(testCase);
+  const results = await run(testCase);
+  assert.equal(results.length, 3);
+  for (const result of results) {
+    assert.equal(result.outcome, "pass", JSON.stringify(result));
+    const captures = result.evidence.filter(({ observation }) => observation.includes("Decoded object reply"));
+    assert.ok(
+      captures.every(({ source }) => source === "POST lifecycle endpoint"),
+      JSON.stringify(result)
+    );
+    assert.equal(captures.length, result.caseId.endsWith("7.23-34") ? 1 : 2, JSON.stringify(result));
+  }
+});
+
+test("an undecodable lifecycle HTTP response does not decide a lifecycle refusal", async () => {
+  let queries = 0;
+  const result = await runWithFetchRewrite(
+    "AS-44i/token-family-ended-grant-bindings-kept-while-erasure-is-owed",
+    (url) => {
+      if (url.pathname === "/grant-lifecycle") {
+        queries += 1;
+        if (queries === 2) {
+          return new Response("sentinel-server-text", { status: 400 });
+        }
+      }
+      return;
+    },
+    (family) => family,
+    true
+  );
+  assert.equal(result.length, 3);
+  for (const record of result) {
+    assert.equal(record.outcome, "not-verified", JSON.stringify(record));
+    assert.equal(record.missingInput.includes("decoded late terminal answer"), true, JSON.stringify(record));
+    assert.equal(JSON.stringify(record).includes("sentinel-server-text"), false);
+  }
+});
 
 const refreshRefusal = (status: number, body: unknown) => (form: URLSearchParams) =>
   form.get("grant_type") === "refresh_token"

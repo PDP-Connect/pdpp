@@ -13,6 +13,7 @@ import {
   accepted,
   callback,
   defineAuthorizationCase,
+  exchangeEvidence,
   input,
   oauth,
   observed,
@@ -22,6 +23,7 @@ import {
   reviewFrom,
   selection,
   text,
+  withExchangeEvidence,
 } from "./authorization-family-support.ts";
 import { DATE_RANGE, MINIMUM_RANGE, PURPOSE_DESCRIPTION, RETENTION } from "./selection-request-shape.ts";
 import { PERCENT_LITERAL_RESOURCE } from "./selection-resolution.ts";
@@ -267,25 +269,28 @@ export const AUTHORIZATION_GRANT_CASES = [
     ];
     const rows = Array.isArray(wildcard.grant.streams) ? wildcard.grant.streams.map(record) : [];
     const presetRows = Array.isArray(preset.grant.streams) ? preset.grant.streams.map(record) : [];
-    return observed(
-      "Owner review and resulting grants for wildcard and declared preset",
-      isDeepStrictEqual(
-        rows.map(({ name }) => name),
-        expectedNames
-      ) &&
-        rows.every(
-          ({ name, instance_ids, fields }) =>
-            Array.isArray(instance_ids) &&
-            instance_ids.length === 1 &&
-            Array.isArray(fields) &&
-            declaresExactly(String(name), fields)
+    return withExchangeEvidence(
+      observed(
+        "Owner review and resulting grants for wildcard and declared preset",
+        isDeepStrictEqual(
+          rows.map(({ name }) => name),
+          expectedNames
         ) &&
-        isDeepStrictEqual(rows, wildcard.review.shown?.streams) &&
-        presetRows.length === 1 &&
-        stream(preset.grant).name === FIXTURE.stream &&
-        isDeepStrictEqual(stream(preset.grant).fields, [FIXTURE.floor, FIXTURE.minimum]),
-      "The wildcard and preset became explicit reviewed streams, fields and instance handles.",
-      "The approved wildcard or preset remained implicit or expanded differently in the grant."
+          rows.every(
+            ({ name, instance_ids, fields }) =>
+              Array.isArray(instance_ids) &&
+              instance_ids.length === 1 &&
+              Array.isArray(fields) &&
+              declaresExactly(String(name), fields)
+          ) &&
+          isDeepStrictEqual(rows, wildcard.review.shown?.streams) &&
+          presetRows.length === 1 &&
+          stream(preset.grant).name === FIXTURE.stream &&
+          isDeepStrictEqual(stream(preset.grant).fields, [FIXTURE.floor, FIXTURE.minimum]),
+        "The wildcard and preset became explicit reviewed streams, fields and instance handles.",
+        "The approved wildcard or preset remained implicit or expanded differently in the grant."
+      ),
+      await exchangeEvidence(wildcard.response, preset.response)
     );
   }),
 

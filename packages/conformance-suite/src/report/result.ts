@@ -176,6 +176,7 @@ export interface AssessmentSuite {
 }
 
 export interface AssessmentReport {
+  readonly attestationScreenedAt?: string;
   readonly counts: AssessmentCounts;
   readonly exitCode: 0 | 1 | 2;
   readonly may: readonly AssessedAssertion[];

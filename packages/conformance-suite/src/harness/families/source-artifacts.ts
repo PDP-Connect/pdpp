@@ -1,17 +1,80 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { isDeepStrictEqual } from "node:util";
+import type { AssertionEvidence } from "../../report/result.ts";
 import type { ConformanceFamily } from "../family.ts";
 
-/** The parsed declaration under assessment, supplied by its publisher or reviewer. */
-export interface SourceArtifactsFamily extends ConformanceFamily<"sourceArtifacts"> {
+interface DeclarationArtifact {
   readonly declaration: unknown;
-  /**
-   * The declaration exactly as published, before parsing. JSON.parse keeps one of two identical keys, so a
-   * parsed declaration cannot show that a language map repeated one (Core 5.5-2); 5.5-2 reads this text.
-   * Without it, 5.5-2 cannot pass.
-   */
+  /** The exact pre-parse bytes as decoded JSON text, not a reserialization of downloaded JSON. */
   readonly declarationText?: string;
+  readonly textOrigin?: "fixture";
+}
+
+/** The parsed declaration under assessment, supplied by its publisher or reviewer. */
+export interface SourceArtifactsFamily extends ConformanceFamily<"sourceArtifacts">, DeclarationArtifact {
+  /** Read both forms from a single snapshot, when the adapter can supply one. */
+  captureArtifact?: (includeText: boolean) => DeclarationArtifact;
+}
+
+type TextCapture =
+  | { readonly kind: "matched"; readonly text: string; readonly origin?: "fixture" }
+  | { readonly kind: "missing" | "invalid-json" | "different-declaration" | "not-requested" };
+
+/** Capture only the inputs a check can consume. This family has no HTTP exchange. */
+export function captureSourceArtifact(family: SourceArtifactsFamily, includeText: boolean) {
+  const artifact = family.captureArtifact?.(includeText) ?? family;
+  const { declaration } = artifact;
+  const text = includeText ? artifact.declarationText : undefined;
+  let textCapture: TextCapture = { kind: includeText ? "missing" : "not-requested" };
+  if (text !== undefined) {
+    try {
+      textCapture = isDeepStrictEqual(JSON.parse(text), declaration)
+        ? { kind: "matched", text, ...(artifact.textOrigin === undefined ? {} : { origin: artifact.textOrigin }) }
+        : { kind: "different-declaration" };
+    } catch {
+      textCapture = { kind: "invalid-json" };
+    }
+  }
+  return { declaration, text: textCapture };
+}
+
+export function declarationTextMissingInput(text: TextCapture): string {
+  switch (text.kind) {
+    case "different-declaration":
+      return "The declaration text as published: the supplied text decodes to a different declaration";
+    case "invalid-json":
+      return "The declaration text as published: the supplied text does not decode as JSON";
+    default:
+      return "The declaration text as published: a parsed declaration cannot show a key repeated exactly";
+  }
+}
+
+const FINDINGS = {
+  violation: "violation present",
+  inapplicable: "governed member absent",
+  ok: "no violation observed",
+} as const;
+
+/** Evidence for an actual semantic read; never serialize the artifact or any of its keys or values. */
+export function sourceArtifactEvidence(
+  recordId: SourceArtifactFault,
+  finding: keyof typeof FINDINGS,
+  textFinding?: { readonly repeated: boolean; readonly origin?: "fixture" }
+): readonly [AssertionEvidence] {
+  const description = FINDINGS[finding];
+  return [
+    textFinding === undefined
+      ? { source: "Captured declaration object", observation: `${recordId}: ${description}.` }
+      : {
+          source:
+            textFinding.origin === "fixture"
+              ? "Captured declaration object and matching fixture JSON text"
+              : "Captured declaration object and matching supplied JSON text",
+          observation: `${recordId}: ${description}; exact repeated language key present: ${textFinding.repeated}.`,
+        },
+  ];
 }
 
 /** One requirement id per calibrated declaration check. */

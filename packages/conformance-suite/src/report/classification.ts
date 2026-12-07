@@ -10,7 +10,7 @@ import { buildSection9ScenarioEvidence } from "./section9-scenarios.ts";
 
 /** Legacy outcomes a migrated row carries unchanged; every other legacy outcome migrates to not-verified. */
 const CARRIED: ReadonlySet<string> = new Set(["pass", "fail", "advisory"]);
-const CLAUSES = ["9.4-1", "9.5-1"] as const;
+export const REPORT_CLASSIFICATION_CHECK_IDS = ["9.4-1", "9.5-1"] as const;
 const COMMIT = /^[0-9a-f]{40}$/u;
 /** The neutral label an import gives a case this suite does not register. */
 const UNREGISTERED_CASE = /^unregistered-case-\d{4}$/u;
@@ -126,7 +126,7 @@ export function inspectReportClassification(bytes: Uint8Array) {
   const scenarios = indexed(document.section9Scenarios);
   const known = new Set(expected.map(({ id }) => id));
   const scopeMatches = scenarios && [...scenarios.keys()].every((key) => typeof key === "string" && known.has(key));
-  const checks = CLAUSES.map((clauseId) => {
+  const checks = REPORT_CLASSIFICATION_CHECK_IDS.map((clauseId) => {
     const group = expected.filter(({ id }) => id.startsWith("O") === (clauseId === "9.5-1"));
     const invalid = group.flatMap((entry) => {
       const assertions = indexed(scenarios?.get(entry.id)?.assertions);
