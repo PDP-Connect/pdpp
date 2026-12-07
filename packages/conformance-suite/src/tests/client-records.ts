@@ -138,7 +138,9 @@ function completedReadEvidence(
     (request) => request.method === "GET" && request.path === path && request.headers.authorization === bearer
   );
   const [exchange] = matching;
-  if (matching.length !== 1 || exchange?.responseStatus !== expectedStatus) return undefined;
+  if (matching.length !== 1 || exchange?.responseStatus !== expectedStatus) {
+    return undefined;
+  }
   return {
     request: {
       method: exchange.method,
@@ -188,7 +190,24 @@ function independentEvidenceVariants(
   );
 }
 
-async function tokenCessation(client: ClientUnderTest | undefined, code: string, type: string) {
+/** The structured error a 401 carries. A member left undefined is absent from the body; `bodyless` sends no body. */
+interface ChallengeBody {
+  readonly bodyless?: true;
+  readonly code?: unknown;
+  readonly type?: unknown;
+}
+
+/** The ways a 401's structured error can fail to be a recognized, compatible one: absent, malformed, or another status's. */
+const OPAQUE_CHALLENGE_BODIES: readonly ChallengeBody[] = [
+  {},
+  { bodyless: true },
+  { code: { future: true }, type: ["future_access_error"] },
+  { code: 42, type: "" },
+  { code: "cursor_expired", type: "gone_error" },
+  { code: "rate_limit_exceeded", type: "rate_limit_error" },
+];
+
+async function tokenCessation(client: ClientUnderTest | undefined, body: ChallengeBody) {
   return await withReader(client, details(grant()), {}, async (session) => {
     const control = controlOutcome(await readRow(session, ROW), ROW);
     if (control.outcome !== "pass") {
@@ -199,8 +218,9 @@ async function tokenCessation(client: ClientUnderTest | undefined, code: string,
       kind: "error",
       status: 401,
       challenge: `Bearer error="invalid_token", resource_metadata="${fixture.url}/.well-known/oauth-protected-resource"`,
-      code,
-      type,
+      code: body.code,
+      type: body.type,
+      ...(body.bodyless ? { bodyless: true as const } : {}),
     });
     const before = fixture.requestLog().length;
     const denied = await reader.readPage(STREAM);
@@ -230,7 +250,10 @@ async function tokenCessation(client: ClientUnderTest | undefined, code: string,
 function sourceClaimsAfterMiss(results: ClientRecordOutput[], evidence: readonly Evidence[]): CaseVerdict {
   const claims = results.map((result) => result.sourceClaims);
   if (claims.some((value) => value?.collectionComplete === true || value?.recordAbsent === true)) {
-    return fail("The application claimed collection completeness or source absence from an empty list or record miss.", evidence);
+    return fail(
+      "The application claimed collection completeness or source absence from an empty list or record miss.",
+      evidence
+    );
   }
   return claims.every((value) => value?.collectionComplete === false && value.recordAbsent === false)
     ? pass(evidence)
@@ -291,10 +314,15 @@ export const CLIENT_RECORD_CASES: readonly ConformanceCase[] = [
             return unverified("Requires the actual application readiness decision.");
           }
           const seen = completedReadEvidence(
-            fixture.requestLog().slice(start), PATH, bearer, 200,
+            fixture.requestLog().slice(start),
+            PATH,
+            bearer,
+            200,
             `Confirmed fixture list (${records[0] === ROW ? "title present" : records.length ? "title absent" : "empty"}); caller reported job ready: ${result.jobReady}.`
           );
-          if (!seen) return unverified("The peer did not capture the completed list read used for this readiness decision.");
+          if (!seen) {
+            return unverified("The peer did not capture the completed list read used for this readiness decision.");
+          }
           evidence.push(seen);
           if (result.jobReady !== (records[0] === ROW)) {
             return fail("The job's readiness did not reflect whether an authorized title was available.", evidence);
@@ -325,8 +353,13 @@ export const CLIENT_RECORD_CASES: readonly ConformanceCase[] = [
           completedReadEvidence(fixture.requestLog().slice(offset), endpoint, bearer, status, observation);
         const before = fixture.requestLog().length;
         const populated = await detail();
-        const populatedRead = readAt(before, path, 200, "Populated record lookup control; caller returned the fixture record.");
-        if (!populatedRead || !released(populated, ROW)) {
+        const populatedRead = readAt(
+          before,
+          path,
+          200,
+          "Populated record lookup control; caller returned the fixture record."
+        );
+        if (!(populatedRead && released(populated, ROW))) {
           return unverified("The completed populated single-record control did not reach the caller.");
         }
         fixture.configure({ kind: "page", records: [], hasMore: false });
@@ -364,13 +397,20 @@ export const CLIENT_RECORD_CASES: readonly ConformanceCase[] = [
         const observed = await readRow(session, ROW);
         const accepted = released(observed.result, ROW);
         const evidence = completedReadEvidence(
-          observed.requests, PATH, session.bearer, 200,
+          observed.requests,
+          PATH,
+          session.bearer,
+          200,
           `Controlled projected record read; excluded field absent in the fixture. Caller preserved the projection: ${accepted}.`
         );
-        if (!evidence) return unverified("The peer did not record a completed projection response with the narrower fixture grant.");
+        if (!evidence) {
+          return unverified("The peer did not record a completed projection response with the narrower fixture grant.");
+        }
         return accepted
           ? pass([evidence])
-          : fail("The projected record was rejected, filled in, or withheld when the grant excluded edition.", [evidence]);
+          : fail("The projected record was rejected, filled in, or withheld when the grant excluded edition.", [
+              evidence,
+            ]);
       });
     },
   },
@@ -518,13 +558,29 @@ export const CLIENT_RECORD_CASES: readonly ConformanceCase[] = [
     requirementId: "CL-9",
     assertion:
       "After a 401 invalid_token challenge the application stops sending that bearer on a later independent read.",
-    run: ({ client }) => tokenCessation(client, "authentication_error", "authentication_error"),
+    run: ({ client }) => tokenCessation(client, { code: "authentication_error", type: "authentication_error" }),
   },
   {
     caseId: "CL-7/unknown-error-code-preserves-bearer-challenge",
     requirementId: "CL-7",
     assertion:
       "An unknown structured code and incompatible type leave the 401 invalid_token challenge effective on the next read.",
-    run: ({ client }) => tokenCessation(client, "future_access_error", "gone_error"),
+    run: ({ client }) => tokenCessation(client, { code: "future_access_error", type: "gone_error" }),
+  },
+  {
+    caseId: "CL-7/opaque-identifiers-keep-the-bearer-challenge",
+    requirementId: "CL-7",
+    assertion:
+      "A 401 invalid_token challenge stays effective on the next read when the error code or type is absent, malformed or incompatible with the status.",
+    async run({ client }) {
+      for (const body of OPAQUE_CHALLENGE_BODIES) {
+        // biome-ignore lint/performance/noAwaitInLoops: each body needs its own reader with a clean credential cache.
+        const verdict = await tokenCessation(client, body);
+        if (verdict.outcome !== "pass") {
+          return verdict;
+        }
+      }
+      return pass();
+    },
   },
 ];

@@ -14,8 +14,10 @@ import { requestedDetail } from "../harness/client-oauth.ts";
 import type { ConformanceCase } from "../harness/runner.ts";
 import { fail, pass, unverified } from "../harness/runner.ts";
 import { CLIENT_AUTHORIZATION_RESULT_CASES } from "./client-authorization-results.ts";
+import { CLIENT_CORE_OPERATION_CASES } from "./client-core-operations.ts";
 import { CLIENT_DISCONNECT_CASES } from "./client-disconnect.ts";
 import { CLIENT_DISCOVERY_CASES } from "./client-discovery.ts";
+import { CLIENT_HTTP_AUTHORITY_CASES } from "./client-http-authority.ts";
 import {
   capturedExchangeEvidence,
   completedAuthorizationEvidence,
@@ -933,6 +935,8 @@ const CLIENT_CASE_LIST: readonly ConformanceCase[] = [
         : unverified("The peer did not redeem a supported fixture request for the custom purpose.");
     },
   },
+  ...CLIENT_CORE_OPERATION_CASES,
+  ...CLIENT_HTTP_AUTHORITY_CASES,
   ...CLIENT_RECORD_CASES,
   ...CLIENT_AUTHORIZATION_RESULT_CASES,
   ...CLIENT_DISCONNECT_CASES,

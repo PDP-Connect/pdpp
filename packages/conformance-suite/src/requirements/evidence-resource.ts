@@ -349,7 +349,7 @@ export const RESOURCE_PROCEDURES: readonly EvidenceProcedure[] = [
     clauseIds: ["8.16-1", "8.16-3", "8.16-4"],
     method: "executable-coverage",
     setup:
-      "Serve the client the same HTTP error status and authentication or retry headers with absent, unknown, malformed and incompatible structured error codes separately.",
+      "Serve the client the same HTTP error status and authentication, retry or redirect headers with absent, unknown, malformed and incompatible structured error codes separately: a 401 Bearer challenge, a 403 and a 404, a 429 or 503 with Retry-After, and a 302 or 307 with Location.",
     controls: "Use a recognized matching structured error and the plain status/headers as controls.",
     observe: "Capture fallback, parser behavior and next client operation or user-visible outcome.",
     applicabilityEvidence: "Record fixture status, headers and exact error shape actually delivered to the client.",
@@ -394,7 +394,7 @@ export const RESOURCE_PROCEDURES: readonly EvidenceProcedure[] = [
     clauseIds: ["8.17-6", "8.17-15", "8.17-16", "8.17-19", "8.L2442b"],
     method: "executable-coverage",
     setup:
-      "Observe client requests during initial, retried, paged and synchronized reads. Replay valid 0.1, absent, duplicate, malformed and mismatched PDPP-Version response fields on otherwise valid data.",
+      "Observe client requests during initial, retried, paged and synchronized reads and on each Core read operation the client offers (stream list, stream metadata, one record, a blob and its size check). Replay valid 0.1, absent, duplicate, malformed and mismatched PDPP-Version response fields on otherwise valid data.",
     controls:
       "Confirm successful use with an exact single value. Publish a conflicting version-like base path and profile version independently.",
     observe:
@@ -420,13 +420,13 @@ export const RESOURCE_PROCEDURES: readonly EvidenceProcedure[] = [
     clauseIds: ["8.L2402a"],
     method: "executable-coverage",
     setup:
-      "Answer the client's reads with an unknown error code, an error code that disagrees with the status, and a Bearer challenge that names a token problem.",
+      "Answer the client's reads with an unknown error code, an error code that disagrees with the status, a Bearer challenge that names a token problem, a 302 or 307 redirect with Location, and a 429 or 503 with Retry-After, the last two each with the body forms of the opaque-client-errors procedure.",
     controls:
       "Answer an ordinary read with a valid page and confirm the client uses it, so a refusal to proceed is the client's own.",
     observe:
-      "Capture the status and error code the client surfaces and the access token it sends in any later request.",
+      "Capture the status and error code the client surfaces, the access token it sends in any later request, where its next request goes after a redirect, and how long after the response any request follows a Retry-After.",
     applicabilityEvidence:
-      "Record whether the client surfaces the peer's status, and whether the peer serves a redirect or a Retry-After on a read.",
+      "Record whether the client surfaces the peer's status, and which redirect statuses and Retry-After values the peer served on a read.",
   },
   {
     id: "client-required-fields-from-grant",

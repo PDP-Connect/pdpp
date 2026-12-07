@@ -49,7 +49,7 @@ Clauses enumerated: **785**.
 | Without a case · deployment-review | **31** |
 | Without a case · mixed-evidence | **1** |
 
-These counts partition the MUST inventory. Of the clauses with deployment cases, **490** have explicit limits on what those cases establish. Source and publisher checks produce separate receipts. Each implementation result also depends on its role, scope, observed behavior and applicable review.
+These counts partition the MUST inventory. Of the clauses with deployment cases, **487** have explicit limits on what those cases establish. Source and publisher checks produce separate receipts. Each implementation result also depends on its role, scope, observed behavior and applicable review.
 
 ### What each role can demonstrate
 
@@ -59,7 +59,7 @@ These are plan counts before a target runs. Each row includes conditional clause
 | --- | ---: | ---: | ---: | ---: |
 | authorization-server | 371 | 93 | 256 | 22 |
 | resource-server | 201 | 22 | 174 | 5 |
-| client | 128 | 36 | 89 | 3 |
+| client | 128 | 39 | 86 | 3 |
 
 | Level | Clauses |
 | --- | --- |
@@ -1154,7 +1154,7 @@ Implements API versioning: supports the exact `0.1` contract, selects it for an 
 | `8.12-23` | 2247 | MUST | black-box-http | `RS-1/list-has-more-carries-next-cursor-across-instances`<br>`RS-6/order-mismatched-cursor-rejected`<br>`RS-21/client-page-cursor-binds-grant-stream-fields-and-order`<br>`RS-21/owner-page-cursor-binds-subject-stream-fields-view-and-order`<br>`RS-21/owner-page-cursor-binds-exact-filter` | Checks continuing a multi-instance walk and ordinary client and owner cursor binding, including a supported owner exact filter and adding a sync opening input. Same-subject owner scope, changing or removing filters, range or combined filters, filtered pages within sync, expansion, replacing an issued opening checkpoint, and changing the HTTP contract are unobserved. | [page-and-sync-context](#page-and-sync-context) |
 | `8.17-1` | 2438 | MUST | black-box-http | `8.5-5/advertised-default-resolves-at-query-base` | — | — |
 | `8.17-2` | 2440 | MUST | adapter-observed | Profile publisher: `companion-core-contract` | The separate publisher check compares in-scope projection and outside-grant denial with direct Core controls under one frozen grant. Other Core operations, contracts and bindings require their own evidence. | [versioned-enforcement](#versioned-enforcement) |
-| `8.17-3` | 2442 | MUST | black-box-http | `RS-11/implicit-and-explicit-contract-preserve-granted-projection`<br>`CL-32/pins-http-version-on-record-read`<br>`CL-32/pins-http-version-through-sync-pagination` | Captures individual response header lines and the trailer section for two ordinary RS list reads. The client cases require the received PDPP-Version value to equal 0.1 exactly, which refuses a request that repeated the field because the HTTP server joins repeated lines. Client request trailers are not observed: list reads carry no body. Other response forms and routes remain unobserved. | [http-version-selection](#http-version-selection) |
+| `8.17-3` | 2442 | MUST | black-box-http | `RS-11/implicit-and-explicit-contract-preserve-granted-projection`<br>`CL-32/pins-http-version-on-record-read`<br>`CL-32/pins-http-version-through-sync-pagination`<br>`CL-32/sends-one-version-field-line-and-none-in-a-trailer`<br>`CL-32/pins-http-version-on-every-core-read-operation`<br>`CL-32/pins-http-version-on-a-retry-after-a-failure` | For the resource server: captures individual response header lines and the trailer section for two ordinary RS list reads; other response forms and routes remain unobserved. For a client the cases are complete: the peer counts the field lines and trailers of every request, on the list read, a sync continuation, the stream list, stream metadata, one record, a blob and its size check, a retry after Retry-After and a read after a failure. The refused repeat is also seen at the HTTP server, which joins repeated lines. | [http-version-selection](#http-version-selection) |
 | `8.17-4` | 2442 | MUST | black-box-http | `RS-11/exact-version-and-response-confirmation-variants`<br>`CL-32/confirms-only-the-exact-http-version-identifier` | Sends the padded value using Fetch, whose HTTP header processing removes surrounding whitespace before transmission. A raw HTTP binding receipt must show padding at the receiver. The client case compares near-miss identifiers exactly; its HTTP stack removes padding before the application sees the value, so the client's own whitespace handling is unobserved. | [http-version-selection](#http-version-selection) |
 | `8.17-5` | 2442 | MUST | black-box-http | `RS-11/exact-version-and-response-confirmation-variants`<br>`CL-32/confirms-only-the-exact-http-version-identifier` | Exercises numeric-looking and date-looking identifiers and permits an independently negotiated exact identifier. The client case refuses a response confirmed with a number, a semantic-version range or a date that parses to the requested identifier. Additional advertised contracts and operations require separate fixtures. | [http-version-selection](#http-version-selection) |
 | `8.17-7` | 2482 | MUST | black-box-http | `RS-11/unsupported-version-rejected`<br>`RS-11/http-contract-confirmation-on-read` | Observes absent, exact, and unsupported contract identifiers on list-records reads. Other operations are unobserved. | [http-version-selection](#http-version-selection) |
@@ -1461,10 +1461,10 @@ Treats unrecognized error codes as opaque, falling back to the exact HTTP status
 | --- | --- | --- | --- | --- | --- | --- |
 | `8.16-1` | 2398 | MUST | client-capture | `CL-7/unknown-error-code-keeps-http-status-authoritative`<br>`CL-7/unknown-error-code-preserves-bearer-challenge` | Observes status fallback and a subsequent read after an invalid_token challenge. Other applicable headers, including retry timing, remain unobserved. | [opaque-client-errors](#opaque-client-errors) |
 | `8.16-2` | 2403 | MAY | client-capture | — | — | — |
-| `8.16-3` | 2404 | MUST | client-capture | `CL-7/status-incompatible-code-does-not-override-status`<br>`CL-7/unknown-error-code-preserves-bearer-challenge` | Observes an incompatible category and an unknown code with a 401 Bearer challenge. Other combinations of absent, malformed or incompatible identifiers and headers remain unobserved. | [opaque-client-errors](#opaque-client-errors) |
+| `8.16-3` | 2404 | MUST | client-capture | `CL-7/status-incompatible-code-does-not-override-status`<br>`CL-7/unknown-error-code-preserves-bearer-challenge`<br>`CL-7/opaque-identifiers-keep-the-bearer-challenge`<br>`CL-7/opaque-identifiers-do-not-override-a-final-status`<br>`CL-7/retry-after-stays-authoritative`<br>`CL-7/redirect-status-and-location-stay-authoritative` | Each form the clause lists (an absent code or type, no body, an unknown pair, an object or numeric code, and a recognized code whose status is another) is served against each status and header the duty names: a 401 invalid_token challenge, a 403 and a 404, a 429 or 503 with Retry-After, and a 302 or 307 redirect with Location. A client's own envelope hides the status it reports, so the 403 and 404 case reads Not verified for a client that does not declare surfacesPeerOutcome; the retry and redirect cases judge what the client sends next. | — |
 | `8.16-4` | 2405 | MUST | client-capture | `CL-7/unknown-error-identifiers-do-not-break-parser` | — | — |
 | `8.16-5` | 2407 | MAY | client-capture | — | — | — |
-| `8.L2402a` | 2402 | MUST | client-capture | `CL-7/unknown-error-code-keeps-http-status-authoritative`<br>`CL-7/status-incompatible-code-does-not-override-status`<br>`CL-7/unknown-error-code-preserves-bearer-challenge` | A response whose error code disagrees with its status, and one whose Bearer challenge names a token problem, are exercised. Redirection and a Retry-After on a record read are not: the peer serves neither to the client. | [client-http-status-authority](#client-http-status-authority) |
+| `8.L2402a` | 2402 | MUST | client-capture | `CL-7/unknown-error-code-keeps-http-status-authoritative`<br>`CL-7/status-incompatible-code-does-not-override-status`<br>`CL-7/unknown-error-code-preserves-bearer-challenge`<br>`CL-7/redirect-status-and-location-stay-authoritative`<br>`CL-7/retry-after-stays-authoritative` | Success or failure, an authentication challenge, redirection and retry timing are each served to a record read with a body that points elsewhere: a 403 with an unknown code, a 401 invalid_token challenge, a 302 or 307 with Location, and a 429 or 503 with Retry-After. The redirect and retry cases judge what the client sends next and when, from the peer's own request log. | — |
 
 ### CL-8 (client, MUST)
 
@@ -1864,7 +1864,7 @@ Pins a supported HTTP contract with `PDPP-Version` on each Core RS operation, in
 | --- | --- | --- | --- | --- | --- | --- |
 | `8.5-7` | 2050 | MUST | client-capture | `CL-32/version-looking-query-base-does-not-select-the-http-contract` | Observes the PDPP-Version value on reads under two version-looking published bases against a plain base. Other version-looking forms (query parameters, host labels) and a client with no PDPP-Version header at all are compared only for equality. | [protected-resource-discovery](#protected-resource-discovery) |
 | `8.12-12` | 2247 | MUST | black-box-http | `RS-6/order-mismatched-cursor-rejected`<br>`RS-21/client-page-cursor-binds-grant-stream-fields-and-order`<br>`RS-21/owner-page-cursor-binds-subject-stream-fields-view-and-order`<br>`RS-21/owner-page-cursor-binds-exact-filter`<br>`CL-32/pins-http-version-through-sync-pagination` | Resource-server cases vary grant or owner subject, stream, fields, owner view, order, a supported owner exact filter, and adding a sync opening input. Same-subject owner scope, changing or removing filters, range or combined filters, filtered pages within sync, expansion, replacing an issued opening checkpoint, and changing the HTTP contract are unobserved. Client-role evidence checks the HTTP contract on continuation. The client hooks do not observe a deliberate query change followed by a cursor-free restart. | [page-and-sync-context](#page-and-sync-context) |
-| `8.17-6` | 2444 | MUST | client-capture | `CL-32/pins-http-version-on-record-read`<br>`CL-32/pins-http-version-through-sync-pagination` | Observes an ordinary list read, an initial sync request, and its continuation. Other operations are unobserved. | [client-http-version-pinning](#client-http-version-pinning) |
+| `8.17-6` | 2444 | MUST | client-capture | `CL-32/pins-http-version-on-record-read`<br>`CL-32/pins-http-version-through-sync-pagination`<br>`CL-32/pins-http-version-on-every-core-read-operation`<br>`CL-32/pins-http-version-on-a-retry-after-a-failure` | Observes the list read, an initial sync request and its continuation, then the stream list, stream metadata, one record, a blob and its size check, a retry after Retry-After and a read after a failure. A client that does not offer one of those operations to its application reads Not verified naming it. The owner-authenticated record deletion is not a client operation. | — |
 | `8.17-15` | 2488 | MUST | client-capture | `CL-32/rejects-unconfirmed-http-version-on-record-read`<br>`CL-32/refuses-data-from-unconfirmed-http-version` | Observes missing, mismatched, and duplicate version confirmation on list reads and sync responses. Other Core operations are unobserved. | [client-http-version-pinning](#client-http-version-pinning) |
 | `8.17-16` | 2488 | MUST | client-capture | `CL-32/rejects-unconfirmed-http-version-on-record-read`<br>`CL-32/refuses-data-from-unconfirmed-http-version` | Checks whether version confirmation failures produce a protocol failure on list reads and whether sync rejects the response and preserves the stored copy. Other response consumers are unobserved. | [client-http-version-pinning](#client-http-version-pinning) |
 | `8.17-19` | 2492 | MUST | client-capture | `CL-32/pins-http-version-through-sync-pagination` | — | — |
@@ -4664,7 +4664,7 @@ own evidence record and leaves the automated result unchanged.
 
 **Method.** executable-coverage. **Profile scope.** Core 0.1.
 
-**Setup.** Serve the client the same HTTP error status and authentication or retry headers with absent, unknown, malformed and incompatible structured error codes separately.
+**Setup.** Serve the client the same HTTP error status and authentication, retry or redirect headers with absent, unknown, malformed and incompatible structured error codes separately: a 401 Bearer challenge, a 403 and a 404, a 429 or 503 with Retry-After, and a 302 or 307 with Location.
 
 **Controls.** Use a recognized matching structured error and the plain status/headers as controls.
 
@@ -4673,7 +4673,6 @@ own evidence record and leaves the automated result unchanged.
 **Applicability evidence.** Record fixture status, headers and exact error shape actually delivered to the client.
 
 - [`8.16-1` (line 2398)](../../packages/conformance-suite/spec/spec-core.md#errors) — client
-- [`8.16-3` (line 2404)](../../packages/conformance-suite/spec/spec-core.md#errors) — client
 
 ### resource-access-errors
 
@@ -4718,7 +4717,7 @@ own evidence record and leaves the automated result unchanged.
 
 **Method.** executable-coverage. **Profile scope.** Core 0.1.
 
-**Setup.** Observe client requests during initial, retried, paged and synchronized reads. Replay valid 0.1, absent, duplicate, malformed and mismatched PDPP-Version response fields on otherwise valid data.
+**Setup.** Observe client requests during initial, retried, paged and synchronized reads and on each Core read operation the client offers (stream list, stream metadata, one record, a blob and its size check). Replay valid 0.1, absent, duplicate, malformed and mismatched PDPP-Version response fields on otherwise valid data.
 
 **Controls.** Confirm successful use with an exact single value. Publish a conflicting version-like base path and profile version independently.
 
@@ -4726,7 +4725,6 @@ own evidence record and leaves the automated result unchanged.
 
 **Applicability evidence.** Record which HTTP contract the client implements and what metadata, header forms and continuation tokens the fixture returned.
 
-- [`8.17-6` (line 2444)](../../packages/conformance-suite/spec/spec-core.md#api-versioning) — client
 - [`8.17-15` (line 2488)](../../packages/conformance-suite/spec/spec-core.md#api-versioning) — client (the condition the clause states holds)
 - [`8.17-16` (line 2488)](../../packages/conformance-suite/spec/spec-core.md#api-versioning) — client (the condition the clause states holds)
 
@@ -4743,20 +4741,6 @@ own evidence record and leaves the automated result unchanged.
 **Applicability evidence.** Record which context members the client sends (stream, changes_since, filters, sort, limit) and which of them the client contract lets the test change.
 
 - [`8.L2247d` (line 2247)](../../packages/conformance-suite/spec/spec-core.md#list-records) — client
-
-### client-http-status-authority
-
-**Method.** executable-coverage. **Profile scope.** Core 0.1.
-
-**Setup.** Answer the client's reads with an unknown error code, an error code that disagrees with the status, and a Bearer challenge that names a token problem.
-
-**Controls.** Answer an ordinary read with a valid page and confirm the client uses it, so a refusal to proceed is the client's own.
-
-**Observe.** Capture the status and error code the client surfaces and the access token it sends in any later request.
-
-**Applicability evidence.** Record whether the client surfaces the peer's status, and whether the peer serves a redirect or a Retry-After on a read.
-
-- [`8.L2402a` (line 2402)](../../packages/conformance-suite/spec/spec-core.md#errors) — client
 
 ### client-required-fields-from-grant
 

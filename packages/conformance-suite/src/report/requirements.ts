@@ -28,7 +28,7 @@ import {
   evidenceProcedureFor,
 } from "../requirements/evidence-plans.ts";
 import type { ClauseEntry, ClauseRole, ExternalClauseActor, Observable } from "../requirements/matrix.ts";
-import { CLAUSE_MATRIX, clauseById, clauseSection } from "../requirements/matrix.ts";
+import { CLAUSE_MATRIX, clauseById, clauseSection, isPartialFor } from "../requirements/matrix.ts";
 import { makeSpecLocator } from "../requirements/spec-scan.ts";
 import { sourceDeclarationCheckId } from "../source/declaration-evidence.ts";
 import type { CaseObservation, CaseResult, ConformanceReport, Outcome } from "./result.ts";
@@ -199,6 +199,7 @@ export type ReviewFindings = ReadonlyMap<string, string>;
 function closeSlots(
   rollUp: ClauseRollUp,
   clause: ClauseEntry,
+  role: Role,
   review: string | undefined,
   gapNote: string | undefined
 ): ClauseRollUp {
@@ -227,7 +228,7 @@ function closeSlots(
           reason: gap ?? "A scoped review of the part the cases cannot observe is missing.",
         };
   }
-  return clause.partial
+  return isPartialFor(clause, role)
     ? { result: "not-verified", reason: gap ?? "The cases exercise only part of this clause." }
     : rollUp;
 }
@@ -263,7 +264,7 @@ export function assessClause(
       observable: clause.observable,
       ...(gapNote ? { gapNote } : {}),
     });
-    const rollUp = closeSlots(executable, clause, reviews.get(`${clause.clauseId}/${role}`), gapNote);
+    const rollUp = closeSlots(executable, clause, role, reviews.get(`${clause.clauseId}/${role}`), gapNote);
     const reason = decidingDetail(rollUp.result, roleCases, results) ?? rollUp.reason;
     return { role, result: rollUp.result, ...(reason ? { reason } : {}) };
   });

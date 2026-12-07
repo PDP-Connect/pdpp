@@ -6,7 +6,7 @@
 
 import type { ClauseRole, ExternalClauseActor, RequirementRecord } from "../requirements/catalog.ts";
 import { CORE_ROLES } from "../requirements/catalog.ts";
-import { clauseById } from "../requirements/matrix.ts";
+import { clauseById, isPartialFor } from "../requirements/matrix.ts";
 import type { NotTestedRecord } from "../requirements/not-tested.ts";
 import { NOT_TESTED_DIRECTLY, statesRequirement } from "../requirements/not-tested.ts";
 import { CORE_RECORDS } from "../requirements/records/index.ts";
@@ -83,7 +83,7 @@ function legacyPlanItems(record: RequirementRecord): readonly AssertionPlanItem[
       requirement: record,
       legacy: {
         caseId,
-        partial: clause.partial === true,
+        partial: isPartialFor(clause, record.role),
         ...(clause.gapNote && { gapNote: clause.gapNote }),
         ...(role !== record.role && { otherRole: role ?? "unresolved" }),
       },

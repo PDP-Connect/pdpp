@@ -143,6 +143,8 @@ stand-in passes every probe and one that trusts any handoff fails every refusal 
 - The seeded grant carries a token and grant the peer issued through its own authorization endpoint, so the peer's lifecycle
   endpoint answers about them. The first live run seeded the peer's plain read token, which that endpoint did not know.
 
+The cases added for records 8.L2402a, 8.16-3, 8.17-3 and 8.17-6 need nothing UU API does not already do, except where named here. The suite itself serves a redirect, a `Retry-After`, and an error with no code, type or body, so `CL-7/redirect-status-and-location-stay-authoritative` and `CL-7/retry-after-stays-authoritative` judge what UU API sends the peer next and when. `CL-7/opaque-identifiers-do-not-override-a-final-status` names UU API's surfaced outcome (its own envelope), and `CL-7/opaque-identifiers-keep-the-bearer-challenge` needs an isolated reader that takes fixture token responses. `CL-32/pins-http-version-on-every-core-read-operation` needs an app-facing operation for each of: the stream list, one stream's metadata, one record by identifier, a blob, and a blob size check. UU API's wire client has the list and get reads, but the app-facing surface above offers only `GET .../records/:stream`, so each missing operation is named as a missing UU API input.
+
 ## Run from a fresh clone
 
 Use a Linux host with Bash 5, Git, curl, the PostgreSQL 18 `psql` client,

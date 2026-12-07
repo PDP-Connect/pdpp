@@ -74,6 +74,11 @@ export interface ClauseEntry {
    * not do this, because the machine-readable result ignores prose.
    */
   readonly partial?: boolean;
+  /**
+   * The roles `partial` applies to, for a clause whose roles are not covered to the same extent. Absent means every
+   * role the clause binds. A role not listed here has full coverage from the cases it links.
+   */
+  readonly partialRoles?: readonly ClauseRole[];
   /** Report-artifact taxonomy checks; not evidence for all of a clause or a target deployment. */
   readonly publisherCheckIds?: readonly ("9.4-1" | "9.5-1")[];
   readonly requirementIds: readonly string[];
@@ -83,6 +88,11 @@ export interface ClauseEntry {
   /** Atomic signed-statement slots; these are not executable checks or score credit. */
   readonly statementSlotIds?: readonly string[];
   readonly text: string;
+}
+
+/** Whether the clause's linked cases cover only part of the duty for this role. */
+export function isPartialFor(clause: ClauseEntry, role: ClauseRole): boolean {
+  return clause.partial === true && (clause.partialRoles === undefined || clause.partialRoles.includes(role));
 }
 
 const NUMBERED_CLAUSE = /^(?<section>\d+)[.-]/u;
@@ -9864,13 +9874,16 @@ const SECTION_8: readonly ClauseEntry[] = [
     specAnchor: "#errors",
     applicability: "always",
     observable: "client-capture",
-    partial: true,
     caseIds: [
       "CL-7/status-incompatible-code-does-not-override-status",
       "CL-7/unknown-error-code-preserves-bearer-challenge",
+      "CL-7/opaque-identifiers-keep-the-bearer-challenge",
+      "CL-7/opaque-identifiers-do-not-override-a-final-status",
+      "CL-7/retry-after-stays-authoritative",
+      "CL-7/redirect-status-and-location-stay-authoritative",
     ],
     gapNote:
-      "Observes an incompatible category and an unknown code with a 401 Bearer challenge. Other combinations of absent, malformed or incompatible identifiers and headers remain unobserved.",
+      "Each form the clause lists (an absent code or type, no body, an unknown pair, an object or numeric code, and a recognized code whose status is another) is served against each status and header the duty names: a 401 invalid_token challenge, a 403 and a 404, a 429 or 503 with Retry-After, and a 302 or 307 redirect with Location. A client's own envelope hides the status it reports, so the 403 and 404 case reads Not verified for a client that does not declare surfacesPeerOutcome; the retry and redirect cases judge what the client sends next.",
   },
   {
     clauseId: "8.16-4",
@@ -9991,13 +10004,17 @@ const SECTION_8: readonly ClauseEntry[] = [
     applicability: "always",
     observable: "black-box-http",
     partial: true,
+    partialRoles: ["resource-server"],
     caseIds: [
       "RS-11/implicit-and-explicit-contract-preserve-granted-projection",
       "CL-32/pins-http-version-on-record-read",
       "CL-32/pins-http-version-through-sync-pagination",
+      "CL-32/sends-one-version-field-line-and-none-in-a-trailer",
+      "CL-32/pins-http-version-on-every-core-read-operation",
+      "CL-32/pins-http-version-on-a-retry-after-a-failure",
     ],
     gapNote:
-      "Captures individual response header lines and the trailer section for two ordinary RS list reads. The client cases require the received PDPP-Version value to equal 0.1 exactly, which refuses a request that repeated the field because the HTTP server joins repeated lines. Client request trailers are not observed: list reads carry no body. Other response forms and routes remain unobserved.",
+      "For the resource server: captures individual response header lines and the trailer section for two ordinary RS list reads; other response forms and routes remain unobserved. For a client the cases are complete: the peer counts the field lines and trailers of every request, on the list read, a sync continuation, the stream list, stream metadata, one record, a blob and its size check, a retry after Retry-After and a read after a failure. The refused repeat is also seen at the HTTP server, which joins repeated lines.",
   },
   {
     clauseId: "8.17-4",
@@ -10042,10 +10059,14 @@ const SECTION_8: readonly ClauseEntry[] = [
     specAnchor: "#api-versioning",
     applicability: "always",
     observable: "client-capture",
-    partial: true,
-    caseIds: ["CL-32/pins-http-version-on-record-read", "CL-32/pins-http-version-through-sync-pagination"],
+    caseIds: [
+      "CL-32/pins-http-version-on-record-read",
+      "CL-32/pins-http-version-through-sync-pagination",
+      "CL-32/pins-http-version-on-every-core-read-operation",
+      "CL-32/pins-http-version-on-a-retry-after-a-failure",
+    ],
     gapNote:
-      "Observes an ordinary list read, an initial sync request, and its continuation. Other operations are unobserved.",
+      "Observes the list read, an initial sync request and its continuation, then the stream list, stream metadata, one record, a blob and its size check, a retry after Retry-After and a read after a failure. A client that does not offer one of those operations to its application reads Not verified naming it. The owner-authenticated record deletion is not a client operation.",
   },
   {
     clauseId: "8.17-7",
@@ -10296,10 +10317,11 @@ const SECTION_8: readonly ClauseEntry[] = [
       "CL-7/unknown-error-code-keeps-http-status-authoritative",
       "CL-7/status-incompatible-code-does-not-override-status",
       "CL-7/unknown-error-code-preserves-bearer-challenge",
+      "CL-7/redirect-status-and-location-stay-authoritative",
+      "CL-7/retry-after-stays-authoritative",
     ],
-    partial: true,
     gapNote:
-      "A response whose error code disagrees with its status, and one whose Bearer challenge names a token problem, are exercised. Redirection and a Retry-After on a record read are not: the peer serves neither to the client.",
+      "Success or failure, an authentication challenge, redirection and retry timing are each served to a record read with a body that points elsewhere: a 403 with an unknown code, a 401 invalid_token challenge, a 302 or 307 with Location, and a 429 or 503 with Retry-After. The redirect and retry cases judge what the client sends next and when, from the peer's own request log.",
   },
   {
     clauseId: "CL-20b",
