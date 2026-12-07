@@ -12,7 +12,7 @@ import { test } from "node:test";
 import { renderAssessmentMarkdown } from "../src/report/assessment-markdown.ts";
 import { renderAssessmentText } from "../src/report/assessment-text.ts";
 import { assessPlan, buildAssessmentPlan } from "../src/report/plan.ts";
-import type { AssertionResult } from "../src/report/result.ts";
+import type { AssertionEvidence, AssertionResult } from "../src/report/result.ts";
 import type { RequirementRecord } from "../src/requirements/catalog.ts";
 import type { TargetDeclarations } from "../src/requirements/declared-outcomes.ts";
 import { inapplicabilityProblem } from "../src/requirements/declared-outcomes.ts";
@@ -34,7 +34,9 @@ const HOLDER = "the app that uses the service";
 const hosted: TargetDeclarations = {
   hostedClientService: { dataHolder: HOLDER, holdsRecordPayload: false, source: "the maker's declaration, test" },
 };
-const evidence = [{ source: "stand-in", observation: "observed" }] as const;
+const evidence: readonly [AssertionEvidence, ...AssertionEvidence[]] = [
+  { source: "stand-in", observation: "observed" },
+];
 const pass = (caseId: string): AssertionResult => ({ caseId, outcome: "pass", evidence });
 const fail = (caseId: string): AssertionResult => ({
   caseId,
