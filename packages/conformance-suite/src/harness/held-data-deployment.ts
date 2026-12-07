@@ -309,11 +309,20 @@ export interface HeldDataFixture {
 }
 
 export interface HeldDataDeployment extends DeploymentObservation {
-  /** Explicit capability statements with their source labels. An absent entry is unverified. */
+  /**
+   * Explicit sourced capabilities; an absent entry is unverified. A negative
+   * disconnect-or-end-access claim covers both ways an owner can end access.
+   */
   readonly capabilities?: Readonly<
     Partial<
       Record<
-        DisclosureSurface | "processor" | "backup" | "packages" | "learned-parameters" | "client-disconnect",
+        | DisclosureSurface
+        | "processor"
+        | "backup"
+        | "packages"
+        | "learned-parameters"
+        | "client-disconnect"
+        | "disconnect-or-end-access",
         {
           readonly supported: boolean;
           readonly source: string;

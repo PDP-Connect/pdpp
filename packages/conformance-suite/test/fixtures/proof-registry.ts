@@ -822,6 +822,14 @@ export const CLIENT_AUTHORIZATION_RESULT_PROOFS = [
  */
 export const BESPOKE_PROOFS: readonly { readonly caseId: string; readonly proof: string }[] = [
   {
+    caseId: "CL-25/disconnect-states-held-data-consequences",
+    proof: "client-disconnect-hook.test.ts: missing consequence in an observed flow",
+  },
+  {
+    caseId: "CL-25/disconnect-offers-unselected-choices",
+    proof: "client-disconnect-hook.test.ts: preselection and refused owner choice",
+  },
+  {
     caseId: "RS-23/client-detail-refuses-instance-outside-grant",
     proof:
       "oracle-discrimination.test.ts: detail read naming an uncovered instance passes on the reference and fails when the target serves the record under any instance",
@@ -1270,6 +1278,10 @@ export const BESPOKE_PROOFS: readonly { readonly caseId: string; readonly proof:
   {
     caseId: "AS-8/revoked-token-introspects-inactive",
     proof: "as8-colocated-introspect.test.ts: stays-active-after-revoke stub",
+  },
+  {
+    caseId: "AS-8/inactive-introspection-withholds-token-details",
+    proof: "as8-colocated-introspect.test.ts: discloses-extra-fields-when-inactive stub",
   },
   {
     caseId: "AS-3/issued-grant-artifact-matches-section-7-schema",
