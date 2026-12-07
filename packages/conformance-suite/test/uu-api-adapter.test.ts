@@ -1,0 +1,414 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+//
+// The UU API adapter's mapping, proven against a fake UU API service (no product, no database).
+
+import assert from "node:assert/strict";
+import { createServer } from "node:http";
+import { test } from "node:test";
+import { PreconditionFailed } from "../src/harness/adapter.ts";
+import { runFamilyCase } from "../src/harness/runner.ts";
+import type { UuApiGrantSeed } from "../src/targets/uu-api-adapter.ts";
+import {
+  createUuApiAdapter,
+  decryptUuApiToken,
+  encryptUuApiToken,
+  issueGrantAtPeer,
+} from "../src/targets/uu-api-adapter.ts";
+import { HELD_DATA_FAMILY_CASES } from "../src/tests/held-data-family.ts";
+
+const LEAK_PATTERN = /lifecycle_unavailable|uu_test_sk_abc/u;
+const REVOCATION_RESPONSE = /completed revocation response/iu;
+
+const STREAM_SYNC = /Stream Sync/u;
+const ACCOUNT = /Vana Account/u;
+const COPY = /copy/u;
+const SET_KEY = /Set UU_ENC_KEY/u;
+const KEY = Buffer.alloc(32, 7).toString("base64");
+
+interface Seen {
+  readonly authorization: string | undefined;
+  readonly url: string;
+}
+
+/** A stand-in for the UU API record route: answers one scripted response and records what it was asked. */
+async function fakeUu(
+  respond: (seen: Seen) => { status: number; body: unknown } | Promise<{ status: number; body: unknown }>
+) {
+  const seen: Seen[] = [];
+  const server = createServer(async (request, response) => {
+    const entry = { authorization: request.headers.authorization, url: request.url ?? "" };
+    seen.push(entry);
+    const { status, body } = await respond(entry);
+    response.writeHead(status, { "content-type": "application/json" });
+    response.end(JSON.stringify(body));
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address();
+  if (!address || typeof address === "string") {
+    throw new Error("no address");
+  }
+  return {
+    baseUrl: `http://127.0.0.1:${address.port}`,
+    seen,
+    close: () => new Promise<void>((resolve) => server.close(() => resolve())),
+  };
+}
+
+async function open(respond: (seen: Seen) => { status: number; body: unknown }) {
+  const uu = await fakeUu(respond);
+  const seeds: UuApiGrantSeed[] = [];
+  const adapter = createUuApiAdapter({
+    appKey: "uu_test_sk_abc",
+    baseUrl: uu.baseUrl,
+    commit: "c421ab74354f40440320d55b89600fffb7873679",
+    encryptionKey: KEY,
+    seedGrant: (seed) => {
+      seeds.push(seed);
+      return Promise.resolve({ connectionId: "conn_1" });
+    },
+  });
+  const family = adapter.families?.heldData;
+  assert.ok(family, "the adapter supplies the heldData family");
+  return { adapter, family, seeds, uu };
+}
+
+test("token encryption round-trips in the shape UU API stores (iv, tag, body)", () => {
+  const ciphertext = encryptUuApiToken("secret-token", KEY);
+  assert.equal(decryptUuApiToken(ciphertext, KEY), "secret-token");
+  assert.notEqual(ciphertext, encryptUuApiToken("secret-token", KEY));
+});
+
+test("peer grant setup resolves relative redirects and selects the data-access detail", async () => {
+  const server = createServer((request, response) => {
+    if (request.url?.startsWith("/authorize")) {
+      response.writeHead(302, { location: "/callback?code=fixture-code" });
+      response.end();
+      return;
+    }
+    response.writeHead(200, { "content-type": "application/json" });
+    response.end(
+      JSON.stringify({
+        access_token: "fixture-token",
+        authorization_details: [
+          { type: "https://pdpp.dev/grant-lifecycle", grant_ids: ["g1"] },
+          { type: "https://pdpp.dev/data-access", grant: { grant_id: "data-grant" } },
+        ],
+      })
+    );
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address();
+  assert.ok(address && typeof address !== "string");
+  try {
+    assert.deepEqual(await issueGrantAtPeer(`http://127.0.0.1:${address.port}`), {
+      accessToken: "fixture-token",
+      grantId: "data-grant",
+    });
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});
+
+test("peer grant setup selects a data-access detail after an unrelated detail", async () => {
+  let origin = "";
+  const server = createServer((request, response) => {
+    if (request.url?.startsWith("/authorize")) {
+      response.writeHead(302, { location: `${origin}/callback?code=fixture-code` });
+      response.end();
+      return;
+    }
+    response.writeHead(200, { "content-type": "application/json" });
+    response.end(
+      JSON.stringify({
+        access_token: "fixture-token",
+        authorization_details: [
+          { type: "https://pdpp.dev/grant-lifecycle", grant_ids: ["g1"] },
+          { type: "https://pdpp.dev/data-access", grant: { grant_id: "data-grant" } },
+        ],
+      })
+    );
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address();
+  assert.ok(address && typeof address !== "string");
+  origin = `http://127.0.0.1:${address.port}`;
+  try {
+    assert.deepEqual(await issueGrantAtPeer(origin), { accessToken: "fixture-token", grantId: "data-grant" });
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});
+
+test("the adapter claims only the client role and names the pinned product commit", async () => {
+  const { adapter, uu } = await open(() => ({ status: 200, body: {} }));
+  assert.deepEqual(adapter.roles, ["client"]);
+  assert.equal(adapter.targetVersion, "c421ab74354f40440320d55b89600fffb7873679");
+  await uu.close();
+});
+
+test("a record read goes through UU API's connection route with the app key, pointing the seeded grant at the suite peer", async () => {
+  const { family, seeds, uu } = await open(() => ({
+    status: 200,
+    body: { records: [], has_more: false },
+  }));
+  const client = await family.openClient();
+  try {
+    const result = await client.readPage("fixture_stream", "cursor-1");
+    assert.deepEqual(result, { ok: true, status: 200, recordIds: [] });
+    const [seen] = uu.seen;
+    assert.equal(seen?.authorization, "Bearer uu_test_sk_abc");
+    assert.equal(seen?.url, "/app/api/v1/connections/conn_1/records/fixture_stream?cursor=cursor-1");
+    const [seed] = seeds;
+    assert.equal(seed?.coreQueryBaseUrl, `${client.fixture.url}/v1`);
+    assert.equal(seed?.issuer, client.fixture.url);
+    assert.deepEqual(seed?.streams, ["fixture_stream"]);
+    // The seeded token and grant are ones the peer issued, so its lifecycle endpoint answers about them
+    // instead of `invalid_token` (the artefact that made UU API report the grant unknown in the first live run).
+    assert.ok(client.fixture.issuedAuthorizations?.().some(({ accessToken }) => accessToken === seed?.accessToken));
+    const lifecycle = await fetch(seed?.lifecycleEndpoint ?? "", {
+      body: new URLSearchParams({
+        client_id: "fixture-client",
+        grant_id: seed?.grantId ?? "",
+        token: seed?.accessToken ?? "",
+      }),
+      method: "POST",
+    });
+    const answered = (await lifecycle.json()) as { grants?: { grant_id?: string; read_state?: string }[] };
+    assert.equal(lifecycle.status, 200);
+    assert.equal(answered.grants?.[0]?.grant_id, seed?.grantId);
+    assert.equal(answered.grants?.[0]?.read_state, "active");
+  } finally {
+    await client.fixture.close();
+    await uu.close();
+  }
+});
+
+test("record pages expose observed identities so the seeded-read case can require its known row", async () => {
+  const { family, uu } = await open(() => ({ status: 200, body: { records: [{ id: "unrelated" }], has_more: false } }));
+  const client = await family.openClient();
+  try {
+    const result = await client.readPage("fixture_stream");
+    assert.deepEqual(result.recordIds, ["unrelated"]);
+  } finally {
+    await client.fixture.close();
+    await uu.close();
+  }
+});
+
+test("a successful UU API page is undecoded when any row lacks a string id or the envelope has an error", async () => {
+  for (const body of [
+    { records: [{ id: "row-a" }, null] },
+    { records: [{ id: 17 }] },
+    { records: [{ id: "row-a" }], error: { code: "grant_revoked" } },
+    { records: [], error: { message: "backend unavailable" } },
+  ]) {
+    // biome-ignore lint/performance/noAwaitInLoops: Each body needs a distinct server and connection fixture.
+    const { family, uu } = await open(() => ({ status: 200, body }));
+    const client = await family.openClient();
+    try {
+      const result = await client.readPage("fixture_stream");
+      assert.equal(result.ok, false, JSON.stringify(body));
+      if (JSON.stringify(body).includes("grant_revoked")) {
+        assert.equal(result.errorCode, "grant_revoked");
+      }
+    } finally {
+      await client.fixture.close();
+      await uu.close();
+    }
+  }
+});
+
+test("a 2xx UU API error envelope is not a decoded successful page", async () => {
+  const { family, uu } = await open(() => ({
+    status: 200,
+    body: { records: [{ id: "row-a" }], error: { code: "grant_revoked" } },
+  }));
+  const client = await family.openClient();
+  try {
+    const result = await client.readPage("fixture_stream");
+    assert.equal(result.ok, false);
+    assert.equal(result.errorCode, "grant_revoked");
+  } finally {
+    await client.fixture.close();
+    await uu.close();
+  }
+});
+
+test("a UU API refusal is reported with UU API's own status and error code, not the peer's", async () => {
+  const { family, uu } = await open(() => ({
+    status: 403,
+    body: { error: "consent_revoked", message: "The user revoked this connection." },
+  }));
+  const client = await family.openClient();
+  try {
+    const result = await client.readPage("fixture_stream");
+    assert.equal(result.ok, false);
+    assert.equal(result.status, 403);
+    assert.equal(result.errorCode, "consent_revoked");
+  } finally {
+    await client.fixture.close();
+    await uu.close();
+  }
+});
+
+test("controls UU API cannot supply throw a named missing input instead of answering", async () => {
+  const { family, uu } = await open(() => ({ status: 200, body: {} }));
+  const client = await family.openClient();
+  try {
+    await assert.rejects(client.syncOnce("fixture_stream"), PreconditionFailed);
+    await assert.rejects(client.syncAgain("fixture_stream"), STREAM_SYNC);
+    await assert.rejects(client.authorize({}), ACCOUNT);
+    await assert.rejects(client.ordinaryRead("fixture_stream"), COPY);
+    await assert.rejects(client.ordinaryCopy("fixture_stream"), COPY);
+    assert.equal(client.storedCopy, undefined);
+    assert.equal(client.heldDataDeployment, undefined);
+    assert.deepEqual(Object.keys(family.controls ?? {}), []);
+  } finally {
+    await client.fixture.close();
+    await uu.close();
+  }
+});
+
+test("every held-data case reads Not verified or runs to an outcome; none throws out of the runner", async () => {
+  const { adapter, uu } = await open(() => ({ status: 200, body: { records: [], has_more: false } }));
+  try {
+    const results = await Promise.all(
+      HELD_DATA_FAMILY_CASES.slice(0, 12).map((testCase) => runFamilyCase(testCase, adapter))
+    );
+    for (const result of results) {
+      assert.ok(["pass", "fail", "not-applicable", "not-verified"].includes(result.outcome));
+      if (result.outcome === "not-verified") {
+        assert.ok(result.missingInput.length > 10, result.missingInput);
+      }
+    }
+  } finally {
+    await uu.close();
+  }
+});
+
+test("CL-2 uses the seeded peer revocation exchange, not the app-facing envelope", async (t) => {
+  async function verify(recordCompletion: boolean) {
+    // A UU API stand-in that forwards the seeded token to the peer and answers its caller with a 503 envelope.
+    const seeds: UuApiGrantSeed[] = [];
+    const peerStatuses: number[] = [];
+    const uu = await fakeUu(async () => {
+      const [seed] = seeds;
+      const peer = await fetch(`${seed?.coreQueryBaseUrl}/streams/fixture_stream/records`, {
+        headers: {
+          Authorization: `Bearer ${seed?.accessToken}`,
+          "PDPP-Version": "0.1",
+        },
+      });
+      peerStatuses.push(peer.status);
+      await peer.arrayBuffer();
+      return { status: 503, body: { error: "lifecycle_unavailable" } };
+    });
+    const adapter = createUuApiAdapter({
+      appKey: "uu_test_sk_abc",
+      baseUrl: uu.baseUrl,
+      commit: "c421ab74354f40440320d55b89600fffb7873679",
+      encryptionKey: KEY,
+      seedGrant: (seed) => {
+        seeds.push(seed);
+        return Promise.resolve({ connectionId: "conn_1" });
+      },
+    });
+    try {
+      const testCase = HELD_DATA_FAMILY_CASES.find(
+        ({ caseId }) => caseId === "CL-2/grant-revocation-stops-further-requests"
+      );
+      assert.ok(testCase);
+      const family = adapter.families?.heldData;
+      assert.ok(family);
+      const target = recordCompletion
+        ? adapter
+        : {
+            families: {
+              heldData: {
+                ...family,
+                async openClient(options: Parameters<typeof family.openClient>[0]) {
+                  const client = await family.openClient(options);
+                  return {
+                    ...client,
+                    fixture: {
+                      ...client.fixture,
+                      requestLog: () =>
+                        client.fixture.requestLog().map(({ responseStatus: _status, ...request }) => request),
+                    },
+                  };
+                },
+              },
+            },
+          };
+      const result = await runFamilyCase(testCase, target);
+      // Core lines 2621 and 2787: prove the 401 stop and access-token use, not the product's app-facing 503.
+      assert.deepEqual(peerStatuses, [401]);
+      assert.equal(uu.seen.length, 1);
+      if (recordCompletion) {
+        assert.equal(result.outcome, "pass");
+        assert.ok(result.evidence.length > 0);
+        const evidence = JSON.stringify(result.evidence);
+        assert.doesNotMatch(evidence, LEAK_PATTERN);
+      } else {
+        assert.equal(result.outcome, "not-verified");
+        assert.match(result.missingInput, REVOCATION_RESPONSE);
+      }
+    } finally {
+      await uu.close();
+    }
+  }
+  await t.test("records completed peer 401", () => verify(true));
+  await t.test("cannot pass without the completed peer response", () => verify(false));
+});
+
+test("the CLI target module names the environment it needs instead of guessing", async () => {
+  const { default: load } = await import("../src/targets/uu-api-target.ts");
+  const saved = process.env.UU_ENC_KEY;
+  delete process.env.UU_ENC_KEY;
+  try {
+    await assert.rejects(load(), SET_KEY);
+  } finally {
+    if (saved !== undefined) {
+      process.env.UU_ENC_KEY = saved;
+    }
+  }
+});
+
+test("a 2xx answer counts as a read only when its body decodes to a record list", async () => {
+  for (const body of [{}, { records: "none" }, { message: "ok" }, null]) {
+    // biome-ignore lint/performance/noAwaitInLoops: each body is served by its own short-lived stand-in.
+    const { family, uu } = await open(() => ({ status: 200, body }));
+    const client = await family.openClient();
+    try {
+      const result = await client.readPage("fixture_stream");
+      assert.equal(result.ok, false, JSON.stringify(body));
+      assert.equal(result.status, 200);
+    } finally {
+      await client.fixture.close();
+      await uu.close();
+    }
+  }
+  // A 2xx whose body is not JSON at all is no witness either.
+  const plain = createServer((_request, response) => {
+    response.writeHead(204);
+    response.end();
+  });
+  await new Promise<void>((resolve) => plain.listen(0, "127.0.0.1", resolve));
+  const address = plain.address();
+  assert.ok(address && typeof address !== "string");
+  const adapter = createUuApiAdapter({
+    appKey: "uu_test_sk_abc",
+    baseUrl: `http://127.0.0.1:${address.port}`,
+    commit: "c421ab74354f40440320d55b89600fffb7873679",
+    encryptionKey: KEY,
+    seedGrant: () => Promise.resolve({ connectionId: "conn_1" }),
+  });
+  const client = await adapter.families?.heldData?.openClient();
+  try {
+    assert.equal((await client?.readPage("fixture_stream"))?.ok, false);
+  } finally {
+    await client?.fixture.close();
+    await new Promise<void>((resolve) => plain.close(() => resolve()));
+  }
+});

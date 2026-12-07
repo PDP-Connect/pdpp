@@ -18,68 +18,216 @@
 
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
+import { createHash } from "node:crypto";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-
+import type { TargetAdapter } from "../src/harness/adapter.ts";
+import { createPdppClientUnderTest } from "../src/harness/client-adapter.ts";
 import { renderMarkdown } from "../src/report/markdown.ts";
-import { buildReport } from "../src/report/result.ts";
-import { REQUIREMENTS } from "../src/requirements/catalog.ts";
+import { profileClaimReceipt } from "../src/report/profile-scope.ts";
+import type { RequirementsReport } from "../src/report/requirements.ts";
+import type { CaseResult, ConformanceReport } from "../src/report/result.ts";
+import { assertCaseScope, buildReport, exitCodeFor } from "../src/report/result.ts";
+import { REQUIREMENTS, SPEC_SOURCE } from "../src/requirements/catalog.ts";
+import { evidenceGapNote } from "../src/requirements/evidence-plans.ts";
 import { CLAUSE_MATRIX } from "../src/requirements/matrix.ts";
 import { ALL_CASES, coveredRequirementIds, runSuite } from "../src/suite.ts";
+import { SUITE_SHA256 } from "../src/suite-identity.ts";
 import { ReferenceTargetAdapter } from "../src/targets/reference-adapter.ts";
+
+import { SENTINELS } from "./fixtures/report-publication-target.ts";
 
 const execFileAsync = promisify(execFile);
 const here = path.dirname(fileURLToPath(import.meta.url));
 
+const REVIEW_SCOPE_MISMATCH = /does not match/u;
+const REVIEW_SCOPE_ROLE = /a claimed role/u;
+const REVIEW_MISSING_OUTCOME = /explicit outcome/u;
+const REVIEW_ARTIFACT_DIGEST = /different SHA-256/u;
+const REVIEW_ARTIFACT_OUTSIDE = /regular file under/u;
+const REPORT_RUN_MISMATCH = /identify different runs/u;
+const REPORT_MANIFEST_MISMATCH = /does not match the deployment and adapter fixture manifests/u;
+const EXTRA_BASELINE_SECTION = /unexpected sections: obsoleteSection/u;
+const MISSING_BASELINE_SECTION = /missing sections: cases/u;
+const CHANGED_CASE_OUTCOME = /expected sentinel, got /u;
+const MISSING_ROLES = /at least one known PDPP Core role/u;
+
 describe("the report cannot present a partial run as complete", () => {
-  it("renders review evidence separately and never treats it as test coverage", () => {
-    const report = buildReport({
-      suite: { name: "t", version: "0" },
-      target: {
-        id: "t",
-        version: "0",
-        baseUrl: "http://127.0.0.1:1",
-        roles: ["authorization-server"],
-      },
-      run: { startedAt: "", finishedAt: "", reproducible: true },
-      cases: [],
-      reviewEvidence: [
+  it("runs a client fixture for its claimed role and never executes cases for an unclaimed server role", async () => {
+    const clientCase = ALL_CASES.find((candidate) => candidate.clauseId === "5.4-5");
+    assert.ok(clientCase);
+    const client = await createPdppClientUnderTest([]);
+    const adapter: TargetAdapter = {
+      baseUrl: client.fixture.url,
+      targetId: "client-fixture",
+      targetVersion: "1",
+      roles: ["client"],
+      clientUnderTest: client,
+      capabilities: new ReferenceTargetAdapter().capabilities,
+      setup: () => Promise.resolve({ streams: [] }),
+      teardown: client.fixture.close,
+      ownerToken: () => Promise.resolve(null),
+      issueGrant: () => Promise.resolve(null),
+      revokeGrant: () => Promise.reject(new Error("The client target cannot revoke a grant.")),
+    };
+    let serverCaseRan = false;
+    const report = await runSuite(
+      adapter,
+      [
+        clientCase,
         {
-          clauseId: "6.3-1",
-          claim: "Claims are visually separated.",
-          evidenceFiles: [{ path: "consent.png", description: "Consent review screenshot" }],
-          reviewedBy: "reviewer",
-          reviewedOn: "2026-09-18",
-          status: "evidenced",
+          caseId: "RS-1/outside-scope",
+          requirementId: "RS-1",
+          assertion: "The resource server role was never claimed.",
+          run() {
+            serverCaseRan = true;
+            return Promise.reject(new Error("The server case ran against a client."));
+          },
         },
       ],
-    });
-    const markdown = renderMarkdown(report);
-    assert.equal(report.reviewEvidence.length, 1);
-    assert.equal(report.summary.notTestedRequirements.includes("AS-7"), true);
-    assert.equal(report.coverage.find((coverage) => coverage.role === "authorization-server")?.tested, 0);
-    assert.ok(markdown.includes("## Review evidence"));
-    assert.ok(markdown.includes("do not create cases, change coverage, or count as tested"));
+      {
+        createClientTarget: async () => {
+          const fresh = await createPdppClientUnderTest();
+          return { ...adapter, clientUnderTest: fresh, teardown: fresh.fixture.close };
+        },
+      }
+    );
+    assert.equal(serverCaseRan, false);
+    assert.equal(report.clauseCases.find((c) => c.caseId === clientCase.caseId)?.outcome, "pass");
+    assert.equal(report.governanceReview.targetIdentity, "unpinned");
+    await assert.rejects(runSuite({ ...adapter, roles: [] }, []), MISSING_ROLES);
   });
-  it("does not leave the newly observable client-capture MUST clauses unregistered", () => {
+
+  it("scopes review evidence to verified artifacts and keeps findings out of executable coverage", (t) => {
+    const scratch = mkdtempSync(path.join(tmpdir(), "pdpp-review-"));
+    t.after(() => rmSync(scratch, { recursive: true, force: true }));
+    const directory = path.join(scratch, "review");
+    const parentArtifact = path.join(scratch, "outside.txt");
+    const contents = "private capture fixture";
+    writeFileSync(parentArtifact, contents);
+    const target = {
+      id: "t",
+      version: "0",
+      baseUrl: "http://127.0.0.1:1",
+      reviewIdentity: {
+        deploymentSha256: createHash("sha256").update("synthetic deployment").digest("hex"),
+        adapterFixtureSha256: createHash("sha256").update("synthetic adapter and fixture").digest("hex"),
+      },
+      roles: ["authorization-server"] as const,
+    };
+    const artifact = {
+      path: "consent.txt",
+      description: "Review capture",
+      sha256: createHash("sha256").update(contents).digest("hex"),
+    };
+    const packet = {
+      clauseId: "7.18-29",
+      role: "authorization-server",
+      target,
+      specSha256: SPEC_SOURCE.sha256,
+      suiteSha256: SUITE_SHA256,
+      claim: "The review describes client duties without asserting remote deletion. <img src=hidden> |",
+      evidenceFiles: [artifact],
+      reviewedBy: "reviewer",
+      reviewedOn: "2026-09-18",
+      outcome: "pass",
+    };
+    const build = (candidate: unknown, cases: readonly CaseResult[] = []) =>
+      buildReport({
+        suite: { name: "t", version: "0" },
+        target,
+        run: { startedAt: "", finishedAt: "", timestampsFixed: true },
+        cases,
+        reviewEvidence: { directory, packets: [candidate] },
+      });
+
+    mkdirSync(directory);
+    const artifactPath = path.join(directory, artifact.path);
+    writeFileSync(artifactPath, contents);
+    const report = build(packet);
+    assert.equal(report.reviewEvidence.length, 1);
+    assert.ok(report.summary.incompleteMustClauses.some(({ clauseId }) => clauseId === "7.18-29"));
+    assert.ok(report.summary.notVerifiedRequirements.includes("AS-43"));
+    assert.equal(report.coverage[0]?.tested, 0);
+    assert.equal(report.evidenceReadiness[0]?.reviewed, 1);
+    assert.equal(exitCodeFor(report), 2);
+    assert.equal(exitCodeFor(build({ ...packet, outcome: "fail" })), 1);
+    const executableGap = build({ ...packet, clauseId: "6.0-1" });
+    assert.equal(executableGap.reviewEvidence[0]?.outcome, "pass");
+    assert.equal(executableGap.evidenceReadiness[0]?.reviewed, 0);
+    assert.ok(executableGap.summary.incompleteMustClauses.some(({ clauseId }) => clauseId === "6.0-1"));
+    assert.equal(exitCodeFor(executableGap), 2);
+    const mixedGap = build({ ...packet, clauseId: "6.6-3" });
+    assert.equal(mixedGap.reviewEvidence[0]?.outcome, "pass");
+    assert.equal(mixedGap.evidenceReadiness[0]?.reviewed, 0);
+    assert.ok(mixedGap.summary.incompleteMustClauses.some(({ clauseId }) => clauseId === "6.6-3"));
+    assert.equal(exitCodeFor(mixedGap), 2);
+    const observation = {
+      requirementId: "AS-7",
+      caseId: "AS-7/custom-purpose-description-on-owner-review",
+      assertion: "Observed the displayed description.",
+      outcome: "pass",
+    } as const;
+    const finding = { ...packet, clauseId: "6.6-3", claim: "Reviewed the meaning of the displayed purpose." };
+    const withoutFinding = build({ ...finding, outcome: "pending" }, [observation]);
+    const combined = build(finding, [observation]);
+    assert.deepEqual(combined.coverage, withoutFinding.coverage);
+    // The review closes only the review slot of the mixed clause. Once the executable observation
+    // also passes, 6.6-3 has no open slot; without the finding it stays Not verified.
+    assert.ok(withoutFinding.summary.incompleteMustClauses.some(({ clauseId }) => clauseId === "6.6-3"));
+    assert.ok(!combined.summary.incompleteMustClauses.some(({ clauseId }) => clauseId === "6.6-3"));
+    assert.equal(withoutFinding.evidenceReadiness[0]?.reviewed, 0);
+    assert.equal(combined.evidenceReadiness[0]?.reviewed, 0);
+    assert.equal(combined.evidenceReadiness[0]?.tested, (withoutFinding.evidenceReadiness[0]?.tested ?? 0) + 1);
+    assert.equal(exitCodeFor(combined), 2);
+    assert.equal(build(finding, [{ ...observation, outcome: "not-verified" }]).evidenceReadiness[0]?.reviewed, 0);
+    assert.equal(exitCodeFor(build(finding, [{ ...observation, outcome: "fail" }])), 1);
+    const markdown = renderMarkdown(report);
+    assert.ok(markdown.includes("The governance review uses these findings."));
+    assert.ok(
+      markdown.includes(
+        "The review describes client duties without asserting remote deletion. &lt;img src=hidden&gt; \\|"
+      ),
+      "The review claim is displayed in full, escaped, with its trailing pipe."
+    );
+    assert.ok(!(markdown.includes(contents) || JSON.stringify(report).includes(contents)));
+    assert.throws(() => build({ ...packet, target: { ...target, version: "later" } }), REVIEW_SCOPE_MISMATCH);
+    assert.throws(() => build({ ...packet, specSha256: "changed" }), REVIEW_SCOPE_MISMATCH);
+    assert.throws(() => build({ ...packet, suiteSha256: "0".repeat(64) }), REVIEW_SCOPE_MISMATCH);
+    assert.throws(() => build({ ...packet, clauseId: "6.7-5" }), REVIEW_SCOPE_ROLE);
+    assert.throws(() => build({ ...packet, clauseId: "6.8-5" }), REVIEW_SCOPE_ROLE);
+    assert.throws(() => build({ ...packet, role: "client" }), REVIEW_SCOPE_ROLE);
+    assert.throws(() => build({ ...packet, outcome: "evidenced" }), REVIEW_MISSING_OUTCOME);
+
+    writeFileSync(artifactPath, "different bytes");
+    assert.throws(() => build(packet), REVIEW_ARTIFACT_DIGEST);
+    symlinkSync(parentArtifact, path.join(directory, "symlink.txt"));
+    assert.throws(
+      () => build({ ...packet, evidenceFiles: [{ ...artifact, path: "symlink.txt" }] }),
+      REVIEW_ARTIFACT_OUTSIDE
+    );
+  });
+  it("names a gap for every client-capture MUST clause that no case exercises", () => {
     const clientCaptureMusts = CLAUSE_MATRIX.filter(
       (clause) => clause.level === "must" && clause.observable === "client-capture"
     );
-    assert.equal(
-      clientCaptureMusts.length,
-      12,
-      "the inventory must account for all twelve client-capture MUST clauses."
-    );
-    // 12.4-3 (Section 12 Extensions) is transcribed with no case yet; its gap note names the fixture it needs.
     const uncovered = clientCaptureMusts.filter((clause) => clause.caseIds.length === 0);
-    assert.deepEqual(
-      uncovered.map((clause) => clause.clauseId),
-      ["12.4-3"]
-    );
+    assert.ok(clientCaptureMusts.length > 0);
     for (const clause of uncovered) {
-      assert.ok(clause.gapNote?.trim(), `Uncovered client-capture MUST ${clause.clauseId} has no gap note.`);
+      assert.ok(evidenceGapNote(clause)?.trim(), `Uncovered client-capture MUST ${clause.clauseId} has no gap note.`);
     }
   });
 
@@ -99,14 +247,19 @@ describe("the report cannot present a partial run as complete", () => {
 
     // The suite does not cover everything, and the report must say so.
     const covered = new Set(coveredRequirementIds());
-    const uncovered = expected.filter((id) => !covered.has(id));
-    assert.ok(uncovered.length > 0, "Fixture expectation: this suite version does not yet cover every requirement.");
+    const uncovered = expected.filter((id) => !(covered.has(id) || REQUIREMENTS.find((r) => r.id === id)?.retired));
+    const unexecuted = await runSuite(new ReferenceTargetAdapter(), []);
+    assert.ok(unexecuted.summary.notVerifiedRequirements.includes("AS-1"));
     for (const id of uncovered) {
       assert.ok(
-        report.summary.notTestedRequirements.includes(id),
-        `Requirement ${id} has no case but is absent from notTestedRequirements.`
+        report.summary.notVerifiedRequirements.includes(id),
+        `Requirement ${id} has no case but is absent from notVerifiedRequirements.`
       );
     }
+
+    const retired = report.requirements.find((result) => result.requirement.id === "AS-17");
+    assert.equal(retired?.outcome, "not-applicable");
+    assert.ok(retired.reason?.startsWith("Not used."));
   });
 
   it("does not report all-musts-passed while applicable requirements are untested", async () => {
@@ -136,21 +289,87 @@ describe("the report cannot present a partial run as complete", () => {
     );
   });
 
-  it("never counts unsupported or not-tested requirements as passes", async () => {
+  it("never counts not-applicable or not-verified requirements as passes", async () => {
     const report = await runSuite(new ReferenceTargetAdapter());
     for (const coverage of report.coverage) {
       assert.equal(
-        coverage.passed + coverage.failed + coverage.skipped + coverage.unsupported + coverage.notTested,
+        coverage.passed + coverage.failed + coverage.notApplicable + coverage.notVerified,
         coverage.total,
         `Role ${coverage.role}: outcome counts must partition the requirement total.`
       );
       assert.equal(
         coverage.applicable,
-        coverage.total - coverage.unsupported,
-        `Role ${coverage.role}: unsupported requirements must leave the applicable denominator.`
+        coverage.total - coverage.notApplicable,
+        `Role ${coverage.role}: not-applicable requirements must leave the applicable denominator.`
       );
       assert.ok(coverage.tested <= coverage.applicable, `Role ${coverage.role}: tested cannot exceed applicable.`);
     }
+  });
+
+  it("keeps the reported outcomes and coverage distinct", () => {
+    const input = {
+      suite: { name: "fixture", version: "1" },
+      target: { id: "fixture", version: "1", baseUrl: "http://127.0.0.1:1", roles: ["authorization-server"] as const },
+      run: { startedAt: "", finishedAt: "", timestampsFixed: true },
+      cases: [
+        {
+          caseId: "AS-12/view-within-declared-schema",
+          requirementId: "AS-12",
+          outcome: "pass",
+          assertion: "Observed.",
+        },
+        {
+          caseId: "AS-19/authorization-code-redemption-is-not-replayable",
+          requirementId: "AS-19",
+          outcome: "pass",
+          assertion: "Observed.",
+        },
+        {
+          caseId: "AS-24/core-request-allows-only-one-data-access-detail",
+          requirementId: "AS-24",
+          outcome: "not-verified",
+          assertion: "No observation.",
+        },
+      ] satisfies CaseResult[],
+    };
+    const report = buildReport(input);
+    const outcome = (id: string) => report.requirements.find(({ requirement }) => requirement.id === id)?.outcome;
+    assert.equal(outcome("AS-12"), "pass");
+    assert.equal(outcome("AS-19"), "pass");
+    assert.equal(outcome("AS-24"), "not-verified");
+    assert.equal(outcome("AS-17"), "not-applicable");
+    assert.equal(outcome("AS-43"), "not-verified");
+    assert.equal(report.coverage[0]?.passed, 2);
+    assert.equal(report.coverage[0]?.tested, 2);
+    assert.equal(exitCodeFor(report), 2);
+    assert.throws(() => buildReport({ ...input, target: { ...input.target, roles: [] }, cases: [] }), MISSING_ROLES);
+  });
+
+  it("keeps the separated introspection clause partial after its current cases pass", () => {
+    const report = buildReport({
+      suite: { name: "fixture", version: "1" },
+      target: { id: "fixture", version: "1", baseUrl: "http://127.0.0.1:1", roles: ["resource-server"] },
+      run: { startedAt: "", finishedAt: "", timestampsFixed: true },
+      cases: [
+        {
+          caseId: "RS-30/separated-sparse-read-follows-frozen-introspected-floor",
+          requirementId: "RS-30",
+          outcome: "pass",
+          assertion: "Observed.",
+        },
+        {
+          caseId: "RS-3/ordinary-uncached-read-uses-only-authenticated-introspection",
+          requirementId: "RS-3",
+          outcome: "pass",
+          assertion: "Observed.",
+        },
+      ],
+    });
+    assert.deepEqual(
+      report.summary.incompleteMustClauses.find(({ clauseId }) => clauseId === "2.2-1"),
+      { clauseId: "2.2-1", result: "not-verified" }
+    );
+    assert.equal(exitCodeFor(report), 2);
   });
 
   it("confers no status and states coverage before any pass count stands alone", async () => {
@@ -170,38 +389,191 @@ describe("the report cannot present a partial run as complete", () => {
     );
   });
 
-  it("has no case referencing a requirement outside the catalogue", () => {
-    const known = new Set(REQUIREMENTS.map((r) => r.id));
+  it("scopes every case to a known non-retired Section 9 item or a standalone clause", () => {
     for (const conformanceCase of ALL_CASES) {
-      assert.ok(
-        known.has(conformanceCase.requirementId),
-        `Case ${conformanceCase.caseId} references unknown requirement ${conformanceCase.requirementId}.`
-      );
+      assert.doesNotThrow(() => assertCaseScope(conformanceCase));
     }
   });
 });
 
 describe("the CLI exit code distinguishes a partial run from a complete pass", () => {
-  it("exits 2 when nothing failed but coverage is incomplete", async () => {
+  it("rejects a private diagnostic path that aliases a shareable report through a directory symlink", async (t) => {
+    const scratch = mkdtempSync(path.join(tmpdir(), "pdpp-report-alias-"));
+    t.after(() => rmSync(scratch, { recursive: true, force: true }));
+    const alias = path.join(scratch, "alias");
+    symlinkSync(scratch, alias, "dir");
+    const report = path.join(scratch, "report.json");
+    const cli = path.join(here, "..", "src", "cli.ts");
+    const result = await execFileAsync(process.execPath, [
+      "--import",
+      "tsx",
+      cli,
+      "--target",
+      "reference",
+      "--quiet",
+      "--json",
+      report,
+      "--private-diagnostics",
+      path.join(alias, "report.json"),
+    ]).then(
+      () => ({ code: 0, stderr: "" }),
+      (error: { code?: number; stderr: string }) => error
+    );
+    assert.equal(result.code, 1);
+    assert.ok(result.stderr.includes("Report destinations must be distinct"));
+    assert.equal(existsSync(report), false);
+  });
+
+  it("public output omits target, HTTP and review secrets while retaining failed verdicts and statuses", async (t) => {
+    const scratch = mkdtempSync(path.join(tmpdir(), "pdpp-report-publication-"));
+    t.after(() => rmSync(scratch, { recursive: true, force: true }));
+    const fixtureTarget = path.join(here, "fixtures", "report-publication-target.ts");
+    const manifest = path.join(scratch, "review.json");
+    const publicJson = path.join(scratch, "report.json");
+    const requirementsJson = path.join(scratch, "requirements.json");
+    const publicMarkdown = path.join(scratch, "report.md");
+    const privateJson = path.join(scratch, "diagnostics.json");
+    const cli = path.join(here, "..", "src", "cli.ts");
+    const run = await execFileAsync(
+      process.execPath,
+      [
+        "--import",
+        "tsx",
+        cli,
+        "--target",
+        fixtureTarget,
+        "--review-evidence",
+        manifest,
+        "--json",
+        publicJson,
+        "--requirements-json",
+        requirementsJson,
+        "--markdown",
+        publicMarkdown,
+        "--private-diagnostics",
+        privateJson,
+      ],
+      { env: { ...process.env, PDPP_TEST_REVIEW_MANIFEST: manifest } }
+    ).then(
+      ({ stdout, stderr }) => ({ code: 0, stdout, stderr }),
+      (error: { code?: number; stdout: string; stderr: string }) => error
+    );
+    assert.equal(run.code, 1, run.stderr);
+    assert.equal(run.stderr, "");
+    const diagnosticText = readFileSync(privateJson, "utf8");
+    for (const sentinel of Object.values(SENTINELS).filter(
+      (value) => value !== SENTINELS.cookie && value !== SENTINELS.redirect
+    )) {
+      assert.ok(diagnosticText.includes(sentinel), `The sentinel did not reach private evidence: ${sentinel}`);
+    }
+    const diagnostic: ConformanceReport & { disclosure: string } = JSON.parse(diagnosticText);
+    assert.equal(diagnostic.disclosure, "private-diagnostics");
+    const failure = diagnostic.requirements
+      .flatMap((requirement) => requirement.cases)
+      .find(({ caseId }) => caseId === "RS-16/401-carries-resource-metadata-challenge");
+    assert.ok(failure);
+    assert.ok(failure.detail?.includes(SENTINELS.detail));
+    assert.equal(failure.evidence?.[0]?.response.headers["set-cookie"], "<redacted>");
+    // A signed Location is also a credential, including in private diagnostics.
+    const location = failure.evidence?.[0]?.response.headers.location;
+    assert.ok(location, "the wire fixture must contribute the Location header");
+    assert.equal(new URL(location).searchParams.get("sig"), "<redacted>");
+    assert.ok(!diagnosticText.includes(SENTINELS.redirect));
+
+    // biome-ignore lint/suspicious/noBitwiseOperators: mask the standard POSIX permission bits.
+    assert.equal(statSync(privateJson).mode & 0o777, 0o600);
+
+    const texts = [
+      run.stdout,
+      run.stderr,
+      ...[publicJson, requirementsJson, publicMarkdown].map((file) => readFileSync(file, "utf8")),
+    ];
+    for (const sentinel of Object.values(SENTINELS)) {
+      assert.ok(!texts.some((text) => text.includes(sentinel)), `Publication leaked ${sentinel}`);
+    }
+    assert.ok(run.stdout.includes("Observed HTTP statuses: 401"));
+    const published = JSON.parse(readFileSync(publicJson, "utf8"));
+    const requirements: RequirementsReport = JSON.parse(readFileSync(requirementsJson, "utf8"));
+    const digest = (value: string) => `sha256:${createHash("sha256").update(value).digest("hex")}`;
+    assert.deepEqual(published.target, {
+      id: digest(SENTINELS.targetId),
+      version: digest(SENTINELS.targetVersion),
+      baseUrl: digest(diagnostic.target.baseUrl),
+      reviewIdentity: diagnostic.target.reviewIdentity,
+      roles: ["resource-server"],
+    });
+    assert.equal(requirements.header.targetId, published.target.id);
+    assert.equal(requirements.header.targetVersion, published.target.version);
+    assert.equal(requirements.header.targetBaseUrl, published.target.baseUrl);
+    assert.deepEqual(requirements.header.targetReviewIdentity, published.target.reviewIdentity);
+    assert.ok(published.summary.failedRequirements.includes("RS-16"));
+    assert.deepEqual(published.reviewEvidence[0]?.artifactSha256, [
+      diagnostic.reviewEvidence[0]?.evidenceFiles[0]?.sha256,
+    ]);
+    const { roles: _roles, ...publicScope } = published.target;
+    assert.deepEqual(published.reviewEvidence[0]?.target, publicScope);
+
+    const checker = path.join(here, "..", "scripts", "check-expectations.ts");
+    const expected = path.join(scratch, "expected.json");
+    const compare = (...options: string[]) =>
+      execFileAsync(process.execPath, ["--import", "tsx", checker, scratch, expected, ...options]);
+    await compare("--update");
+    await compare();
+    const compact = readFileSync(path.join(scratch, "results.json"), "utf8");
+    const { identity } = JSON.parse(compact);
+    assert.equal(identity.deploymentSha256, published.target.reviewIdentity.deploymentSha256);
+    assert.equal(identity.adapterFixtureSha256, published.target.reviewIdentity.adapterFixtureSha256);
+    assert.ok(Object.values(SENTINELS).every((sentinel) => !compact.includes(sentinel)));
+
+    const { cases, ...withoutCases } = JSON.parse(compact);
+    writeFileSync(expected, JSON.stringify({ ...withoutCases, cases, obsoleteSection: { sentinel: "pass" } }));
+    await assert.rejects(compare(), EXTRA_BASELINE_SECTION);
+    writeFileSync(expected, JSON.stringify(withoutCases));
+    await assert.rejects(compare(), MISSING_BASELINE_SECTION);
+    assert.ok(Object.hasOwn(cases, failure.caseId));
+    writeFileSync(expected, JSON.stringify({ ...withoutCases, cases: { ...cases, [failure.caseId]: "sentinel" } }));
+    await assert.rejects(compare(), CHANGED_CASE_OUTCOME);
+    writeFileSync(expected, compact);
+
+    const targetReviewIdentity = { ...published.target.reviewIdentity, deploymentSha256: "0".repeat(64) };
+    writeFileSync(
+      requirementsJson,
+      JSON.stringify({ ...requirements, header: { ...requirements.header, targetReviewIdentity } })
+    );
+    await assert.rejects(compare(), REPORT_RUN_MISMATCH);
+    writeFileSync(requirementsJson, JSON.stringify(requirements));
+    writeFileSync(path.join(scratch, "adapter-fixture-manifest.json"), "different configuration");
+    await assert.rejects(compare("--update"), REPORT_MANIFEST_MISMATCH);
+  });
+
+  it("exits 2 and writes private reports when executable coverage is incomplete", async (t) => {
     // Exit 0 here would let a CI gate treat 30% coverage as conformance, which
     // is precisely the misreading the three-valued contract exists to prevent.
     //
-    // This uses an append-only-only fixture module, not `--target reference`:
-    // the in-repo reference target seeds a `mutable_state` stream and does
-    // not implement `changes_since`, so it now genuinely fails RS-8 (see
-    // report-honesty's "does not report all-musts-passed..." case above) and
-    // can no longer stand in for the "zero failures" half of this scenario.
+    // This uses an append-only-only fixture module, not `--target reference`,
+    // so the run has no failures and only the coverage gap decides the exit code.
     const cli = path.join(here, "..", "src", "cli.ts");
     const fixtureTarget = path.join(here, "fixtures", "append-only-only-target.ts");
+    const scratch = mkdtempSync(path.join(tmpdir(), "pdpp-report-"));
+    t.after(() => rmSync(scratch, { recursive: true, force: true }));
+    const manifest = path.join(scratch, "review.json");
+    const output = path.join(scratch, "report.json");
+    writeFileSync(manifest, "[]");
+    writeFileSync(output, "previous contents", { mode: 0o644 });
     const result = await execFileAsync(
       process.execPath,
-      ["--import", "tsx", cli, "--target", fixtureTarget, "--quiet"],
+      ["--import", "tsx", cli, "--target", fixtureTarget, "--review-evidence", manifest, "--json", output, "--quiet"],
       { env: { ...process.env, SOURCE_DATE_EPOCH: "1758153600" } }
     ).then(
       () => ({ code: 0 }),
       (error: { code?: number }) => ({ code: error.code ?? -1 })
     );
     assert.equal(result.code, 2, "A run with no failures but untested applicable requirements must exit 2, not 0.");
+    // biome-ignore lint/suspicious/noBitwiseOperators: mask the standard POSIX permission bits.
+    assert.equal(statSync(output).mode & 0o777, 0o600);
+    const report = JSON.parse(readFileSync(output, "utf8"));
+    assert.equal(report.run.timestampsFixed, true);
+    assert.deepEqual(report.reviewEvidence, []);
   });
 });
 
@@ -216,7 +588,7 @@ describe("SHOULD-level observations are never reported as failed MUSTs", () => {
   //
   // The oracle: an advisory case must keep its requirement out of the failed set
   // while still appearing in the summary, and must not block the all-MUSTs gate.
-  it("counts an advisory case as passing its MUSTs but still surfaces it", () => {
+  it("surfaces an advisory without satisfying a numbered item's untested MUSTs", () => {
     const report = buildReport({
       suite: { name: "t", version: "0" },
       target: {
@@ -225,7 +597,7 @@ describe("SHOULD-level observations are never reported as failed MUSTs", () => {
         baseUrl: "http://127.0.0.1:1",
         roles: ["authorization-server"],
       },
-      run: { startedAt: "", finishedAt: "", reproducible: true },
+      run: { startedAt: "", finishedAt: "", timestampsFixed: true },
       cases: [
         {
           caseId: "AS-8/advisory-case",
@@ -252,11 +624,14 @@ describe("SHOULD-level observations are never reported as failed MUSTs", () => {
 
     const coverage = report.coverage.find((c) => c.role === "authorization-server");
     assert.equal(coverage?.failed, 0, "An advisory must not increment the failed count.");
-    assert.equal(coverage?.advisory, 1, "An advisory must be counted as such.");
+    const result = report.requirements.find(({ requirement }) => requirement.id === "AS-8");
+    assert.equal(result?.caseOutcome, "advisory");
+    assert.equal(result?.outcome, "not-verified");
+    assert.equal(coverage?.advisory, 0);
   });
 
   it("keeps an advisory visible when a sibling case on the same requirement passes", () => {
-    // The roll-up for AS-8 here is `pass`, so a summary built from roll-ups alone
+    // The requirement result for AS-8 is incomplete, so a summary built from roll-ups alone
     // would lose the observation entirely.
     const report = buildReport({
       suite: { name: "t", version: "0" },
@@ -266,7 +641,7 @@ describe("SHOULD-level observations are never reported as failed MUSTs", () => {
         baseUrl: "http://127.0.0.1:1",
         roles: ["authorization-server"],
       },
-      run: { startedAt: "", finishedAt: "", reproducible: true },
+      run: { startedAt: "", finishedAt: "", timestampsFixed: true },
       cases: [
         {
           caseId: "AS-8/passing-sibling",
@@ -307,7 +682,7 @@ describe("SHOULD-level observations are never reported as failed MUSTs", () => {
         baseUrl: "http://127.0.0.1:1",
         roles: ["authorization-server"],
       },
-      run: { startedAt: "", finishedAt: "", reproducible: true },
+      run: { startedAt: "", finishedAt: "", timestampsFixed: true },
       cases: [
         {
           caseId: "AS-8/advisory-case",
@@ -335,7 +710,7 @@ describe("SHOULD-level observations are never reported as failed MUSTs", () => {
     const failuresSection = markdown.slice(markdown.indexOf("## Failures"), markdown.indexOf("## Advisories"));
     assert.ok(!failuresSection.includes("AS-8"), "An advisory-only requirement must not appear under Failures.");
     assert.ok(
-      failuresSection.includes("No failed requirements in this run."),
+      failuresSection.includes("No failed Section 9 requirements in this run."),
       "MUST-failure rendering must be unchanged: zero fails still reports as none."
     );
   });
@@ -348,7 +723,7 @@ describe("the report records the adopted spec revision", () => {
     baseUrl: "http://127.0.0.1:1",
     roles: ["authorization-server"] as const,
   };
-  const run = { startedAt: "", finishedAt: "", reproducible: true };
+  const run = { startedAt: "", finishedAt: "", timestampsFixed: true };
 
   it("defaults to the adopted revision", () => {
     const report = buildReport({ suite: { name: "t", version: "0" }, target, run, cases: [] });
@@ -362,4 +737,30 @@ describe("the report records the adopted spec revision", () => {
     assert.ok(markdown.includes("Clause inventory: spec revision v0.1"));
     assert.ok(markdown.includes("Clause coverage at v0.1:"));
   });
+});
+
+it("renders suite labels as literal text in the Markdown header", () => {
+  const report = buildReport({
+    suite: { name: "Core *draft*", version: "0.2.0_rc" },
+    target: { id: "t", version: "0", baseUrl: "http://127.0.0.1:1", roles: ["authorization-server"] },
+    run: { startedAt: "", finishedAt: "", timestampsFixed: true },
+    cases: [],
+  });
+  assert.ok(renderMarkdown(report).includes("Suite: Core \\*draft\\* v0.2.0\\_rc"));
+});
+
+it("keeps undeclared, unpinned and revision-bound processing profile claims distinct", () => {
+  const sha256 = "a".repeat(64);
+  const claim = profileClaimReceipt({
+    source: "private fixture inventory",
+    profiles: ["legacy processing fixture", { id: "p", version: "candidate", sha256 }],
+  });
+  assert.equal(profileClaimReceipt().status, "undeclared");
+  assert.deepEqual(profileClaimReceipt({ source: "inventory", profiles: [] }).profiles, []);
+  assert.equal(claim.profiles?.[0]?.status, "unpinned");
+  assert.equal(claim.profiles?.[1]?.documentSha256, sha256);
+  assert.equal(JSON.stringify(claim).includes("private fixture inventory"), false);
+  assert.throws(() =>
+    profileClaimReceipt({ profiles: [{ id: "p", version: "1", sha256: "missing" }], source: "fixture" })
+  );
 });

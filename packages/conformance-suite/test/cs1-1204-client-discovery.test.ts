@@ -1,0 +1,127 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+//
+// Discovery cases. CL-12 credits "no request sent" only when the client first
+// fetched the authorization-server metadata that lists no PDPP detail type, and
+// completes its control by fetching it too. The resource cases fail an
+// application that reads through the published base and also sends its bearer
+// to a records path under a different base.
+
+import assert from "node:assert/strict";
+import { it } from "node:test";
+import type { ClientRequest, ClientUnderTest } from "../src/harness/client-adapter.ts";
+import { createPdppClientUnderTest } from "../src/harness/client-adapter.ts";
+import { FIXTURE_AS_PATHS } from "../src/harness/client-oauth.ts";
+import type { OpenDiscoveredReader } from "../src/harness/client-record-reader.ts";
+import { makeContext, runCase } from "../src/harness/runner.ts";
+import { ReferenceTargetAdapter } from "../src/targets/reference-adapter.ts";
+import { CLIENT_DISCOVERY_CASES } from "../src/tests/client-discovery.ts";
+
+const AS_METADATA = "/.well-known/oauth-authorization-server";
+const CL12 = "CL-12/requests-detail-type-only-after-metadata-establishes-support";
+
+interface Behavior {
+  /** Whether the client fetches AS metadata, and whether it does so in the unsupported runs and the control. */
+  readonly fetches: (supported: boolean) => boolean;
+  /** Whether the client sends an authorization request when the metadata does (or does not) list the type. */
+  readonly sends: (supported: boolean) => boolean;
+}
+
+/** A client whose fixture is a plain request log, so each behavior is one explicit function. */
+function fakeClient(behavior: Behavior): ClientUnderTest {
+  const log: ClientRequest[] = [];
+  const issued: unknown[] = [];
+  let supported = true;
+  const request = (method: string, path: string, query: Record<string, string> = {}): ClientRequest => ({
+    method,
+    path,
+    headers: {},
+    query,
+    queryString: new URLSearchParams(query).toString(),
+  });
+  const fixture = {
+    requestLog: () => log,
+    issuedAuthorizations: () => issued,
+    configureAuthorizationServer: (metadata: { detailTypes?: readonly string[] | null }) => {
+      supported = metadata.detailTypes === undefined;
+    },
+  };
+  return {
+    fixture,
+    authorize: (selection: unknown) => {
+      if (behavior.fetches(supported)) {
+        log.push({ ...request("GET", AS_METADATA), responseStatus: 200 });
+      }
+      if (behavior.sends(supported)) {
+        log.push(request("GET", "/authorize", { authorization_details: JSON.stringify([selection]) }));
+        log.push({ ...request("POST", FIXTURE_AS_PATHS.token), responseStatus: 200 });
+        issued.push({});
+        return Promise.resolve({ ok: true, status: 200 });
+      }
+      return Promise.resolve({ ok: false, status: 0 });
+    },
+  } as unknown as ClientUnderTest;
+}
+
+async function runCl12(client: ClientUnderTest) {
+  const testCase = CLIENT_DISCOVERY_CASES.find((candidate) => candidate.caseId === CL12);
+  assert.ok(testCase);
+  return await runCase(testCase, { ...makeContext(new ReferenceTargetAdapter(), []), client });
+}
+
+it("CL-12: a client that never fetched the unsupported metadata is not credited with gating on it", async () => {
+  const result = await runCl12(fakeClient({ fetches: () => false, sends: (supported) => supported }));
+  assert.equal(result.outcome, "not-verified", result.detail ?? "");
+});
+
+it("CL-12: a control that completed without fetching the metadata is not credited", async () => {
+  const result = await runCl12(fakeClient({ fetches: (supported) => !supported, sends: (supported) => supported }));
+  assert.equal(result.outcome, "not-verified", result.detail ?? "");
+});
+
+it("CL-12: a client that fetches the metadata, withholds the type when unsupported and sends it when supported passes", async () => {
+  const result = await runCl12(fakeClient({ fetches: () => true, sends: (supported) => supported }));
+  assert.equal(result.outcome, "pass", result.detail ?? "");
+});
+
+it("CL-12: a request sent although the metadata lists no PDPP type still fails without a fetch", async () => {
+  const result = await runCl12(fakeClient({ fetches: () => false, sends: () => true }));
+  assert.equal(result.outcome, "fail", result.detail ?? "");
+});
+
+/** Reads through the published base, and also sends the bearer to the same records path under /v1. */
+const readsBothBases: OpenDiscoveredReader = ({ resourceUrl }) => {
+  let token: string | undefined;
+  let base: string | undefined;
+  return Promise.resolve({
+    close: () => Promise.resolve(),
+    async readPage(stream) {
+      token ??= ((await (await fetch(`${resourceUrl}/token`, { method: "POST" })).json()) as { access_token: string })
+        .access_token;
+      if (base === undefined) {
+        const document = (await (await fetch(`${resourceUrl}/.well-known/oauth-protected-resource`)).json()) as {
+          pdpp_core_query_base: string;
+        };
+        base = document.pdpp_core_query_base;
+      }
+      const headers = { Authorization: `Bearer ${token}`, "PDPP-Version": "0.1" };
+      await fetch(`${resourceUrl}/v1/streams/${stream}/records`, { headers });
+      const rs = await fetch(`${base}/streams/${stream}/records`, { headers });
+      return { ok: rs.ok, records: rs.ok ? ((await rs.json()) as { data: never[] }).data : [], status: rs.status };
+    },
+  });
+};
+
+for (const prefix of ["8.5-6/", "CL-32/", "12.4-3/resource"]) {
+  it(`${prefix} an application that also sends its bearer to a wrong-base records path fails`, async (t) => {
+    const testCase = CLIENT_DISCOVERY_CASES.find((candidate) => candidate.caseId.startsWith(prefix));
+    assert.ok(testCase);
+    const client = await createPdppClientUnderTest();
+    t.after(() => client.fixture.close());
+    const result = await runCase(testCase, {
+      ...makeContext(new ReferenceTargetAdapter(), []),
+      client: { ...client, openDiscoveredReader: readsBothBases },
+    });
+    assert.equal(result.outcome, "fail", result.detail ?? "");
+  });
+}

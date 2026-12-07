@@ -9,12 +9,46 @@
 
 import type { ClientDefect } from "../../src/harness/client-adapter.ts";
 import type { Defect } from "../../src/targets/reference-server.ts";
+import { AUTHORIZATION_REVIEW_PRIVACY_CASES } from "../../src/tests/authorization-review-privacy.ts";
+import { CONSENT_IDENTITY_CASES } from "../../src/tests/consent-identity-evidence.ts";
+import { CONSENT_LANGUAGE_CASES } from "../../src/tests/consent-language-evidence.ts";
+import { DECLARATION_ADMISSION_CASES } from "../../src/tests/declaration-admission.ts";
+import { HELD_DATA_CASES } from "../../src/tests/held-data.ts";
+import { HELD_DATA_CLOCK_CASES } from "../../src/tests/held-data-clock.ts";
+import { HELD_DATA_RECONCILIATION_CASES } from "../../src/tests/held-data-reconciliation.ts";
+import { HELD_DATA_RECORD_CASES } from "../../src/tests/held-data-records.ts";
+import { INDEPENDENT_RECIPIENT_CASES } from "../../src/tests/independent-recipient.ts";
+import { LIFECYCLE_CACHE_CASES } from "../../src/tests/lifecycle-cache.ts";
+import { LIFECYCLE_DURABILITY_CASES } from "../../src/tests/lifecycle-durability.ts";
+import { LIFECYCLE_ELECTION_CASES } from "../../src/tests/lifecycle-election.ts";
+import { LIFECYCLE_ERASURE_EVIDENCE_CASES } from "../../src/tests/lifecycle-erasure-evidence.ts";
+import { LIFECYCLE_ISSUANCE_CASES } from "../../src/tests/lifecycle-issuance.ts";
+import { LIFECYCLE_ORDERING_CASES } from "../../src/tests/lifecycle-ordering.ts";
+import { LIFECYCLE_RECORDED_EVENT_CASES } from "../../src/tests/lifecycle-recorded-events.ts";
+import { LIFECYCLE_RECOVERY_EVIDENCE_CASES } from "../../src/tests/lifecycle-recovery.ts";
+import { LIFECYCLE_RETENTION_REPORT_CASES } from "../../src/tests/lifecycle-retention-reports.ts";
+import { LIFECYCLE_REVOCATION_CASES } from "../../src/tests/lifecycle-revocation.ts";
+import { LIFECYCLE_WIRE_OBSERVATION_CASES } from "../../src/tests/lifecycle-wire-observation.ts";
+import { OPERATOR_HTTP_CASES } from "../../src/tests/operator-http.ts";
+import { PASSIVE_OPERATOR_EVIDENCE_CASES } from "../../src/tests/passive-operator-evidence.ts";
+import { PROCESSING_PROFILE_CASES } from "../../src/tests/processing-profiles.ts";
+import { SELECTION_REQUEST_SHAPE_CASES } from "../../src/tests/selection-request-shape.ts";
+import { SELECTION_RESOLUTION_CASES } from "../../src/tests/selection-resolution.ts";
+import { SEPARATED_INTROSPECTION_CASES } from "../../src/tests/separated-introspection.ts";
+import { TOKEN_LIFECYCLE_CASES } from "../../src/tests/token-lifecycle.ts";
+import { HELD_DATA_PROOFS } from "./held-data-deployment-proofs.ts";
+import { LIFECYCLE_PROOFS } from "./lifecycle-deployment-proofs.ts";
 
 export const TARGET_DISCRIMINATION_MATRIX: readonly {
   readonly caseId: string;
   readonly defect: Defect;
 }[] = [
+  { caseId: "RS-11/http-contract-confirmation-on-read", defect: "omit-implicit-http-version" },
+  { caseId: "RS-11/http-contract-confirmation-on-read", defect: "accept-quoted-http-version" },
+  { caseId: "RS-8/no-sync-token-before-terminal-page", defect: "publish-sync-token-before-terminal-page" },
   { caseId: "RS-2/ungranted-stream-refused", defect: "ignore-grant-streams" },
+  { caseId: "RS-2/ungranted-stream-refused", defect: "refuse-bare-granted-read" },
+  { caseId: "RS-2/ungranted-stream-refused", defect: "misclassify-stream-denial" },
   {
     caseId: "RS-2/field-projection-not-exceeded",
     defect: "ignore-field-projection",
@@ -30,6 +64,22 @@ export const TARGET_DISCRIMINATION_MATRIX: readonly {
   {
     caseId: "RS-9/client-token-exact-filter-rejected",
     defect: "accept-client-filters",
+  },
+  {
+    caseId: "RS-9/client-token-filter-rejected-whether-or-not-declared",
+    defect: "client-filter-reports-unknown-field",
+  },
+  {
+    caseId: "RS-9/client-token-filter-rejected-whether-or-not-declared",
+    defect: "client-filter-reports-unsupported-operator",
+  },
+  {
+    caseId: "RS-9/client-token-filter-rejected-whether-or-not-declared",
+    defect: "accept-client-range-filter",
+  },
+  {
+    caseId: "RS-9/owner-view-and-fields-are-mutually-exclusive",
+    defect: "accept-owner-view-and-fields-together",
   },
   // The `view` and `expand_limit[...]` rows of Section 8's client-token
   // parameter table are separate clauses (8.9-3 and 8.9-5) from the filter row
@@ -127,7 +177,7 @@ export const TARGET_DISCRIMINATION_MATRIX: readonly {
     caseId: "RS-16/401-carries-resource-metadata-challenge",
     defect: "weak-401-challenge",
   },
-  { caseId: "AS-8/revoked-grant-refused", defect: "ignore-revocation" },
+  { caseId: "RS-19/revoked-grant-refused", defect: "ignore-revocation" },
   // Added after independent review: these three are negative-shaped oracles
   // (they exist to catch a cross-subject leak, a fake self-export declaration,
   // and syntax-derived token kind) and previously had only a passes-clean
@@ -149,6 +199,14 @@ export const TARGET_DISCRIMINATION_MATRIX: readonly {
   {
     caseId: "RS-13/self-export-supported",
     defect: "declare-self-export-but-refuse",
+  },
+  {
+    caseId: "AS-14/reserved-ai-training-permission-refused",
+    defect: "accept-unsupported-training-permission",
+  },
+  {
+    caseId: "AS-14/reserved-ai-training-permission-not-advertised",
+    defect: "advertise-unsupported-training-permission",
   },
   // Selection-time validation. Each defect models the server taking the
   // client's word for something the retained declaration is supposed to settle.
@@ -210,6 +268,7 @@ export const TARGET_DISCRIMINATION_MATRIX: readonly {
     caseId: "AS-13/unrecognized-view-uri-treated-as-opaque",
     defect: "resolve-view-uri-by-substring",
   },
+  { caseId: "RS-14/owner-view-uri-is-opaque", defect: "resolve-owner-view-by-substring" },
   // Clause 6.8-1. Both halves of the request are individually valid (a real
   // view, real declared fields), so only a server checking the COMBINATION
   // refuses it; no existing field- or name-validation defect produces this.
@@ -290,10 +349,6 @@ export const TARGET_DISCRIMINATION_MATRIX: readonly {
     caseId: "AS-6/unregistered-purpose-not-rejected",
     defect: "reject-unregistered-purpose",
   },
-  {
-    caseId: "AS-17/unsupported-version-rejected",
-    defect: "accept-unsupported-version",
-  },
   // AS-2 field-selection validation reuses accept-undeclared-selection: the
   // reference server's exact-match field check (firstUndeclaredReason) is the
   // one path both a nonexistent field name and a dotted nested-field selector
@@ -347,14 +402,14 @@ export const TARGET_DISCRIMINATION_MATRIX: readonly {
   // clause 6.1-3 expressly permits and which the case reports as `skip`: an
   // oracle that failed on any refusal would call a conforming server broken.
   {
-    caseId: "AS-7/valid-url-hosted-client-identity-accepted",
+    caseId: "AS-50/valid-url-hosted-client-identity-accepted",
     defect: "reject-unregistered-url-hosted-client",
   },
   // The mirror. Without this row, "accept unregistered clients" could be
   // satisfied by an AS that validates nothing — which replaces a closed door
   // with an open one rather than fixing the interoperability failure.
   {
-    caseId: "AS-7/malformed-url-hosted-client-identity-refused",
+    caseId: "AS-50/malformed-url-hosted-client-identity-refused",
     defect: "accept-unbound-url-hosted-client-document",
   },
   // Clause 8.9-15. The reference target now implements `changes_since`, so
@@ -401,13 +456,10 @@ export const TARGET_DISCRIMINATION_MATRIX: readonly {
     caseId: "RS-7/expired-sync-cursor-reported-as-gone",
     defect: "misclassify-expired-sync-cursor",
   },
-  // Clause 4.5-1. The defect drops only the stringification, so the id is still
-  // a well-formed minified JSON array and every other case passes against it.
-  // An oracle checking "the id looks like an array" would not catch it.
-  {
-    caseId: "RS-1/compound-primary-key-canonically-encoded",
-    defect: "unstringified-compound-key",
-  },
+  { caseId: "RS-1/compound-primary-key-canonically-encoded", defect: "noncanonical-compound-key" },
+  { caseId: "RS-1/compound-primary-key-canonically-encoded", defect: "decode-record-path-twice" },
+  { caseId: "RS-14/compound-key-schema-requires-each-string-component", defect: "corrupt-owner-schema-field-type" },
+  { caseId: "RS-14/compound-key-schema-requires-each-string-component", defect: "omit-owner-schema-required-field" },
   // Clause 6.9-1. The defect ACCEPTS the duplicate-bearing declaration, which
   // is the deferral Core forecloses ("They are not deferred to grant
   // issuance"). Not paired with `accept-undeclared-selection`: the preset here
@@ -452,7 +504,7 @@ export const TARGET_DISCRIMINATION_MATRIX: readonly {
   // field from the token response while leaving the token, the grant and
   // introspection all correct, which is the whole shape of the violation.
   {
-    caseId: "AS-9/token-response-carries-granted-authorization-details",
+    caseId: "AS-32/token-response-carries-granted-authorization-details",
     defect: "omit-token-response-authorization-details",
   },
   // ---- Regression cases for known reference-implementation divergences ----
@@ -473,7 +525,7 @@ export const TARGET_DISCRIMINATION_MATRIX: readonly {
     defect: "per-instance-limit-concatenated",
   },
   {
-    caseId: "RS-1/list-sort-order-across-instances",
+    caseId: "RS-33/list-sort-order-across-instances",
     defect: "concatenate-instances-unsorted",
   },
   {
@@ -506,13 +558,135 @@ export const TARGET_DISCRIMINATION_MATRIX: readonly {
   { caseId: "RS-16/unauthenticated-request-refused", defect: "serve-without-authentication" },
   { caseId: "RS-9/client-token-expand-rejected", defect: "accept-client-filters" },
   { caseId: "RS-11/unsupported-version-rejected", defect: "ignore-pdpp-version-header" },
+  { caseId: "RS-11/exact-version-and-response-confirmation-variants", defect: "accept-combined-http-version" },
+  { caseId: "RS-11/exact-version-and-response-confirmation-variants", defect: "omit-http-version-on-selected-error" },
+  { caseId: "8.5-5/advertised-default-resolves-at-query-base", defect: "advertise-version-at-missing-base" },
+  {
+    caseId: "RS-16/metadata-issuer-list-matches-deployment-topology",
+    defect: "omit-enumerable-authorization-server-list",
+  },
+  { caseId: "4.6-10/emission-time-stays-in-owner-envelope", defect: "publish-emission-time-to-client" },
+  { caseId: "RS-23/single-record-needs-explicit-instance-for-fan-in", defect: "allow-fan-in-detail-without-instance" },
+  {
+    caseId: "RS-23/owner-single-instance-read-allows-omitted-selector",
+    defect: "require-owner-detail-instance-unconditionally",
+  },
+  {
+    caseId: "RS-23/client-single-instance-read-allows-omitted-selector",
+    defect: "require-client-detail-instance-for-single-grant-instance",
+  },
+  {
+    caseId: "RS-23/owner-single-record-read-and-delete-need-explicit-instance-for-fan-in",
+    defect: "allow-owner-fan-in-detail-without-instance",
+  },
+  {
+    caseId: "RS-23/owner-single-record-read-and-delete-need-explicit-instance-for-fan-in",
+    defect: "allow-owner-fan-in-delete-without-instance",
+  },
+  {
+    caseId: "RS-23/owner-single-record-read-and-delete-need-explicit-instance-for-fan-in",
+    defect: "owner-delete-ignores-selected-instance",
+  },
+  { caseId: "RS-20/time-window-tombstones-only-for-visible-records", defect: "emit-outside-window-tombstone" },
+  { caseId: "RS-20/time-window-tombstones-only-for-visible-records", defect: "owner-delete-returns-200" },
+  { caseId: "RS-7/deletion-surfaces-as-a-tombstone", defect: "owner-delete-returns-200" },
+  { caseId: "RS-7/tombstone-envelope-survives-sparse-fields", defect: "owner-delete-returns-200" },
+  {
+    caseId: "RS-21/sync-checkpoint-binds-grant-and-requested-fields",
+    defect: "accept-sync-checkpoint-under-another-grant",
+  },
+  {
+    caseId: "RS-21/sync-checkpoint-binds-grant-and-requested-fields",
+    defect: "accept-sync-checkpoint-under-another-query",
+  },
+  {
+    caseId: "RS-21/client-page-cursor-binds-grant-stream-fields-and-order",
+    defect: "accept-page-cursor-under-another-grant",
+  },
+  {
+    caseId: "RS-21/client-page-cursor-binds-grant-stream-fields-and-order",
+    defect: "accept-page-cursor-under-another-stream",
+  },
+  {
+    caseId: "RS-21/client-page-cursor-binds-grant-stream-fields-and-order",
+    defect: "accept-page-cursor-under-another-fields",
+  },
+  { caseId: "RS-21/client-page-cursor-binds-grant-stream-fields-and-order", defect: "accept-order-mismatched-cursor" },
+  {
+    caseId: "RS-21/client-page-cursor-binds-grant-stream-fields-and-order",
+    defect: "accept-page-cursor-with-another-opening-checkpoint",
+  },
+  {
+    caseId: "RS-21/owner-page-cursor-binds-subject-stream-fields-view-and-order",
+    defect: "accept-page-cursor-under-another-owner-subject",
+  },
+  {
+    caseId: "RS-21/owner-page-cursor-binds-subject-stream-fields-view-and-order",
+    defect: "accept-page-cursor-under-another-stream",
+  },
+  {
+    caseId: "RS-21/owner-page-cursor-binds-subject-stream-fields-view-and-order",
+    defect: "accept-page-cursor-under-another-fields",
+  },
+  {
+    caseId: "RS-21/owner-page-cursor-binds-subject-stream-fields-view-and-order",
+    defect: "accept-page-cursor-under-another-view",
+  },
+  {
+    caseId: "RS-21/owner-page-cursor-binds-subject-stream-fields-view-and-order",
+    defect: "accept-order-mismatched-cursor",
+  },
+  {
+    caseId: "RS-21/owner-page-cursor-binds-subject-stream-fields-view-and-order",
+    defect: "accept-page-cursor-with-another-opening-checkpoint",
+  },
+  {
+    caseId: "RS-21/owner-sync-checkpoint-binds-subject-stream-fields-view-and-order",
+    defect: "accept-sync-checkpoint-under-another-owner-subject",
+  },
+  {
+    caseId: "RS-21/owner-sync-checkpoint-binds-subject-stream-fields-view-and-order",
+    defect: "accept-sync-checkpoint-under-another-stream",
+  },
+  {
+    caseId: "RS-21/owner-sync-checkpoint-binds-subject-stream-fields-view-and-order",
+    defect: "accept-sync-checkpoint-under-another-fields",
+  },
+  {
+    caseId: "RS-21/owner-sync-checkpoint-binds-subject-stream-fields-view-and-order",
+    defect: "accept-sync-checkpoint-under-another-view",
+  },
+  {
+    caseId: "RS-21/owner-sync-checkpoint-binds-subject-stream-fields-view-and-order",
+    defect: "accept-sync-checkpoint-under-another-order",
+  },
+  {
+    caseId: "RS-21/sync-checkpoint-binds-grant-and-requested-fields",
+    defect: "accept-sync-checkpoint-under-another-stream",
+  },
+  {
+    caseId: "RS-21/sync-checkpoint-binds-grant-and-requested-fields",
+    defect: "accept-sync-checkpoint-under-another-fields",
+  },
+  {
+    caseId: "RS-21/sync-checkpoint-binds-grant-and-requested-fields",
+    defect: "accept-sync-checkpoint-under-another-order",
+  },
+  {
+    caseId: "RS-7/owner-sync-eligibility-follows-session-fields-and-view",
+    defect: "ignore-owner-session-projection-for-sync-eligibility",
+  },
+  {
+    caseId: "RS-7/owner-sync-eligibility-follows-session-fields-and-view",
+    defect: "ignore-projection-for-sync-eligibility",
+  },
   { caseId: "RS-16/protected-resource-metadata-published", defect: "omit-pdpp-resource-metadata" },
   {
     caseId: "AS-3/resolved-grant-matches-observable-schema-fields",
     defect: "invalid-access-mode-in-authorization-details",
   },
   { caseId: "AS-15/approval-requires-the-issued-revision", defect: "accept-forged-review-revision" },
-  { caseId: "AS-8/expired-grant-refused", defect: "serve-expired-grant" },
+  { caseId: "RS-19/expired-grant-refused", defect: "serve-expired-grant" },
   { caseId: "AS-2/declared-field-accepted", defect: "refuse-field-selection" },
   { caseId: "RS-6/cursor-not-accepted-as-changes-since", defect: "accept-page-cursor-as-changes-since" },
   { caseId: "RS-1/single-record-read", defect: "serve-unknown-record-id" },
@@ -520,18 +694,126 @@ export const TARGET_DISCRIMINATION_MATRIX: readonly {
 ];
 
 export const CLIENT_DISCRIMINATION_MATRIX: readonly { caseId: string; defect: ClientDefect }[] = [
+  { caseId: "CL-15/ignores-list-and-record-response-extensions", defect: "reject-extended-list" },
+  { caseId: "CL-15/ignores-list-and-record-response-extensions", defect: "reject-extended-record" },
   { caseId: "CL-2/grant-revocation-stops-further-requests", defect: "retry-revoked-grant" },
   { caseId: "CL-3/changes-since-does-not-reuse-next-cursor", defect: "reuse-next-cursor-as-changes-since" },
   { caseId: "CL-4/stores-terminal-next-changes-since", defect: "reuse-next-cursor-as-changes-since" },
+  { caseId: "CL-4/stores-terminal-next-changes-since", defect: "omit-sync-context-on-continuation" },
   { caseId: "CL-5/full-resync-after-cursor-expired", defect: "retry-expired-cursor" },
+  { caseId: "CL-5/full-resync-after-cursor-expired", defect: "omit-beginning-on-recovery" },
   { caseId: "CL-5/endpoint-cursor-expiry-also-full-resyncs", defect: "retry-expired-cursor" },
-  { caseId: "AS-7/client-does-not-override-display-descriptions", defect: "add-selection-display" },
+  { caseId: "CL-5/beginning-session-replaces-the-stored-copy", defect: "retain-old-baseline" },
+  { caseId: "CL-5/sync-record-replaces-fields-and-preserves-null", defect: "merge-sync-records" },
+  { caseId: "CL-10/tombstone-matches-instance-and-record", defect: "ignore-tombstone-instance" },
+  { caseId: "CL-32/pins-http-version-through-sync-pagination", defect: "omit-version-on-continuation" },
+  { caseId: "CL-32/pins-http-version-on-record-read", defect: "omit-http-version" },
+  { caseId: "CL-32/rejects-unconfirmed-http-version-on-record-read", defect: "accept-unconfirmed-version" },
+  { caseId: "CL-32/refuses-data-from-unconfirmed-http-version", defect: "accept-unconfirmed-version" },
+  { caseId: "CL-27/custom-purpose-request-includes-owner-description", defect: "omit-purpose-description" },
+  { caseId: "5.4-5/client-does-not-override-display-descriptions", defect: "add-selection-display" },
+  {
+    caseId: "CL-1/authorization-request-names-only-the-accepted-source",
+    defect: "introduce-declaration-authority",
+  },
   { caseId: "CL-3/forwards-cursors-as-opaque-values", defect: "construct-cursor" },
+  { caseId: "CL-1/selected-view-uri-is-sent-as-an-opaque-identifier", defect: "normalize-view-uri" },
+  { caseId: "CL-1/selected-view-uri-is-sent-as-an-opaque-identifier", defect: "resolve-view-identifier" },
+  { caseId: "CL-32/confirms-only-the-exact-http-version-identifier", defect: "parse-version-as-number" },
   { caseId: "CL-7/unknown-error-code-keeps-http-status-authoritative", defect: "throw-on-unknown-error" },
   { caseId: "CL-7/status-incompatible-code-does-not-override-status", defect: "override-status-with-error-code" },
   { caseId: "CL-7/unknown-error-identifiers-do-not-break-parser", defect: "parse-unknown-identifier" },
   { caseId: "CL-8/reads-source-kind-from-grant", defect: "assume-source-kind" },
+  { caseId: "CL-12/requests-detail-type-only-after-metadata-establishes-support", defect: "skip-detail-type-check" },
+  {
+    caseId: "12.4-3/authorization-server-metadata-unknown-capability-is-ignored",
+    defect: "reject-unknown-authorization-metadata",
+  },
 ];
+
+export const CLIENT_RECORD_PROOFS = [
+  { caseId: "CL-33/mandatory-fields-follow-the-issued-grant-before-disclosure", defects: ["field-floor-from-schema"] },
+  { caseId: "6.15-15/job-sufficiency-depends-on-returned-records", defects: ["grant-means-ready"] },
+  {
+    caseId: "CL-11/empty-results-and-record-misses-stay-query-local",
+    defects: ["miss-means-source-absent", "empty-means-complete"],
+  },
+  { caseId: "CL-14/accepts-projected-record-against-full-schema", defects: ["require-full-schema"] },
+  {
+    caseId: "4.11-3/accepts-redacted-reference-in-place",
+    defects: ["drop-redacted-reference", "follow-redacted-reference"],
+  },
+  { caseId: "CL-16/ignores-unknown-evidence-type-and-role", defects: ["trust-unknown-type", "trust-unknown-role"] },
+  { caseId: "CL-8/unknown-source-kind-does-not-satisfy-known-kind-policy", defects: ["fallback-to-known-kind"] },
+  {
+    caseId: "CL-13/uninterpretable-grant-prevents-disclosure-request",
+    defects: ["read-without-grant", "read-malformed-grant", "assume-continuous-mode"],
+  },
+  { caseId: "CL-9/later-read-stops-using-invalid-token", defects: ["reuse-invalid-token"] },
+  { caseId: "CL-7/unknown-error-code-preserves-bearer-challenge", defects: ["body-overrides-challenge"] },
+  { caseId: "CL-13/disclosure-requests-follow-the-issued-result", defects: ["read-ungranted-stream"] },
+  { caseId: "CL-13/authorization-is-not-inferred-from-token-syntax", defects: ["trust-token-claims"] },
+  { caseId: "4.7-9/unverifiable-binding-supplies-no-provenance", defects: ["infer-provenance-from-unverified"] },
+  { caseId: "4.7-10/delivered-evidence-is-not-verification", defects: ["trust-verified-member"] },
+  { caseId: "4.7-12/evidence-uri-is-not-retrieved-without-a-profile-definition", defects: ["retrieve-evidence-uri"] },
+] as const;
+
+export const CLIENT_DISCOVERY_PROOFS = [
+  {
+    caseId: "CL-28/refresh-goes-to-the-issuer-that-delivered-the-grant",
+    defects: ["issuer-from-grant-id", "issuer-from-token-claim"],
+  },
+  {
+    caseId: "CL-28/lifecycle-query-goes-to-the-issuer-that-delivered-the-grant",
+    defects: [
+      "lifecycle-issuer-from-source-id",
+      "lifecycle-issuer-from-token-claim",
+      "lifecycle-issuer-lost-on-restart",
+    ],
+  },
+  {
+    caseId: "CL-28/lifecycle-report-goes-to-the-issuer-that-delivered-the-grant",
+    defects: [
+      "report-issuer-from-grant-id",
+      "report-issuer-from-source-id",
+      "report-issuer-from-token-claim",
+      "report-issuer-lost-on-restart",
+    ],
+  },
+  { caseId: "8.5-6/metadata-is-obtained-without-version-negotiation", defects: ["require-metadata-version"] },
+  { caseId: "CL-32/version-looking-query-base-does-not-select-the-http-contract", defects: ["version-from-base"] },
+  {
+    caseId: "12.4-3/resource-metadata-unknown-capability-is-ignored",
+    defects: ["reject-unknown-metadata-member"],
+  },
+] as const;
+
+export const CLIENT_AUTHORIZATION_RESULT_PROOFS = [
+  {
+    caseId: "CL-13/refresh-disclosure-requires-an-interpretable-result",
+    defects: ["ignore-missing-refresh-result", "ignore-malformed-refresh-result"],
+    allowed: ["keep-original-credential"],
+    incomplete: ["refresh-reports-ok-without-wire", "initial-issuance-only"],
+  },
+  {
+    caseId: "CL-13/multi-grant-disclosure-requires-an-interpretable-grant",
+    defects: ["request-omitted-stream", "ignore-malformed-sibling"],
+    allowed: ["refuse-whole-mixed-result"],
+    incomplete: ["only-supports-one-grant", "claim-read-without-wire"],
+  },
+  {
+    caseId: "CL-13/multi-grant-refresh-disclosure-requires-an-interpretable-grant",
+    defects: ["ignore-malformed-sibling", "reuse-initial-grants-on-mixed-refresh"],
+    allowed: ["refuse-whole-mixed-result", "keep-original-on-mixed-refresh"],
+    incomplete: [
+      "only-supports-one-grant",
+      "refresh-reports-ok-without-wire",
+      "initial-issuance-only",
+      "keep-original-after-valid-refresh",
+      "misroute-refreshed-list",
+    ],
+  },
+] as const;
 
 /**
  * Cases whose proof of failure is a bespoke test (a hook-driven adapter wrapper
@@ -539,6 +821,455 @@ export const CLIENT_DISCRIMINATION_MATRIX: readonly { caseId: string; defect: Cl
  * server. `proof` names where the failing run lives.
  */
 export const BESPOKE_PROOFS: readonly { readonly caseId: string; readonly proof: string }[] = [
+  {
+    caseId: "CL-25/disconnect-states-held-data-consequences",
+    proof: "client-disconnect-hook.test.ts: missing consequence in an observed flow",
+  },
+  {
+    caseId: "CL-25/disconnect-offers-unselected-choices",
+    proof: "client-disconnect-hook.test.ts: preselection and refused owner choice",
+  },
+  {
+    caseId: "RS-23/client-detail-refuses-instance-outside-grant",
+    proof:
+      "oracle-discrimination.test.ts: detail read naming an uncovered instance passes on the reference and fails when the target serves the record under any instance",
+  },
+  {
+    caseId: "RS-25/record-list-freshness-entries-carry-no-staleness-verdict",
+    proof:
+      "oracle-discrimination.test.ts: freshness entry with a staleness member fails and a Core-only entry passes, on stubbed list responses",
+  },
+  {
+    caseId: "RS-21/owner-page-cursor-binds-exact-filter",
+    proof: "owner-filter-context.test.ts: owner page distinguishes unbound filter evidence",
+  },
+  {
+    caseId: "RS-21/owner-sync-checkpoint-binds-exact-filter",
+    proof: "owner-filter-context.test.ts: owner sync distinguishes unbound filter evidence",
+  },
+  {
+    caseId: "AS-4/approval-grant-freezes-expanded-wildcard-fields",
+    proof: "adapter-hook-proofs.test.ts: only approval grant omits a field",
+  },
+  {
+    caseId: "AS-32/wildcard-token-response-carries-one-result",
+    proof: "adapter-hook-proofs.test.ts: OAuth response with no authorization details",
+  },
+  {
+    caseId: "AS-32/wildcard-token-grant-preserves-approved-fields",
+    proof: "adapter-hook-proofs.test.ts: only OAuth grant omits a field",
+  },
+  {
+    caseId: "AS-3/wildcard-grant-stream-names-are-unique",
+    proof: "adapter-hook-proofs.test.ts: duplicate stream in each issued grant",
+  },
+  {
+    caseId: "RS-7/beginning-sync-returns-known-visible-records",
+    proof: "incremental-sync-applicability.test.ts: RS-8 ordinary sync reports page two falsely claims to be terminal",
+  },
+  {
+    caseId: "RS-33/list-orders-exact-instants",
+    proof: "record-list-order.test.ts: a millisecond tie uses key order too early",
+  },
+  {
+    caseId: "AS-23/each-listed-grantor-approves-the-same-final-revision-before-issuance",
+    proof: "section9-representative-expiry-erasure.test.ts: AS-23: a listed grantor never approved",
+  },
+  {
+    caseId: "AS-23/authority-is-verified-before-subject-information-and-approval",
+    proof:
+      "section9-representative-expiry-erasure.test.ts: AS-23: private information is shown before authority is verified",
+  },
+  {
+    caseId: "AS-23/artifact-and-retained-evidence-bind-each-grantor-and-capacity",
+    proof: "section9-representative-expiry-erasure.test.ts: AS-23: the artifact drops a grantor",
+  },
+  {
+    caseId: "AS-23/approval-surface-states-the-subject-and-capacity",
+    proof: "section9-representative-expiry-erasure.test.ts: AS-23: an approval surface carries no statement",
+  },
+  {
+    caseId: "AS-23/grantor-identity-never-becomes-the-subject",
+    proof: "section9-representative-expiry-erasure.test.ts: AS-23: a grantor's identifier becomes the subject",
+  },
+  {
+    caseId: "AS-23/unauthorized-grantor-sees-no-subject-information-and-cannot-approve",
+    proof:
+      "section9-representative-expiry-erasure.test.ts: AS-23: an unauthorized grantor must see nothing, be refused and cause no grant",
+  },
+  {
+    caseId: "AS-35/continuous-access-token-has-a-finite-expiration",
+    proof:
+      "section9-representative-expiry-erasure.test.ts: AS-35: a missing or non-finite expiration is advisory, never a failure",
+  },
+  {
+    caseId: "AS-35/continuous-grant-token-is-issued-from-a-refresh-family",
+    proof:
+      "section9-representative-expiry-erasure.test.ts: AS-35: a refresh token passes; its absence is advisory only where metadata shows what the AS offers",
+  },
+  {
+    caseId: "CL-26/C4-instruction-record-holds-times-parties-and-no-data",
+    proof: "section9-representative-expiry-erasure.test.ts: CL-26: no record at all fails",
+  },
+  {
+    caseId: "RS-23/missing-reference-history-expires-the-original-checkpoint",
+    proof: "oracle-discrimination.test.ts: silently resets a checkpoint with removed reference dependency history",
+  },
+  {
+    caseId: "RS-23/owner-scope-controls-target-resolution-without-client-grant",
+    proof: "oracle-discrimination.test.ts: over-redacts an allowed owner reference or resolves a restricted one",
+  },
+  {
+    caseId: "4.2-1/append-only-retry-preserves-record-and-history",
+    proof: "oracle-discrimination.test.ts: restamps the retry and separately changes durable history",
+  },
+  {
+    caseId: "4.2-2/conflicting-append-only-write-reports-producer-conflict",
+    proof: "oracle-discrimination.test.ts: returns duplicate for a differing producer record",
+  },
+  {
+    caseId: "4.6-6/invalid-producer-key-cannot-enter-storage",
+    proof: "oracle-discrimination.test.ts: accepts an invalid producer key",
+  },
+  {
+    caseId: "RS-20/append_only-delta-compares-horizons-in-key-order",
+    proof: "oracle-discrimination.test.ts: emits a transient record tombstone",
+  },
+  {
+    caseId: "RS-20/mutable_state-delta-compares-horizons-in-key-order",
+    proof: "oracle-discrimination.test.ts: reverses delta order or rejects an ordinary key-only delete",
+  },
+  {
+    caseId: "RS-7/consent-time-update-outside-window-emits-tombstone",
+    proof:
+      "oracle-discrimination.test.ts: omits the scope-exit tombstone, tombstones the always-outside key, or substitutes an instance",
+  },
+  {
+    caseId: "4.4-7/unavailable-history-refuses-the-original-checkpoint",
+    proof: "oracle-discrimination.test.ts: silently resets an unavailable horizon",
+  },
+  {
+    caseId: "RS-30/mutable-update-omits-removed-optional-field-and-keeps-key",
+    proof: "oracle-discrimination.test.ts: merges an omitted optional member into the replacement",
+  },
+  {
+    caseId: "4.4-1/next-changes-since-tokens-reveal-no-seeded-key-time-or-value",
+    proof: "record-continuation.test.ts: issues sync tokens that carry a seeded key, an instant or an epoch integer",
+  },
+  {
+    caseId: "RS-21/page-cursors-reveal-no-seeded-key-time-or-value",
+    proof: "record-continuation.test.ts: issues page cursors that carry a seeded key or field value",
+  },
+  {
+    caseId: "RS-21/owner-page-cursor-binds-exact-filter",
+    proof: "owner-filter-context.test.ts: accepts a page cursor after an exact filter is added",
+  },
+  {
+    caseId: "RS-21/owner-sync-checkpoint-binds-exact-filter",
+    proof: "owner-filter-context.test.ts: accepts a sync checkpoint after an exact filter is added",
+  },
+  {
+    caseId: "4.4-2/hidden-only-change-keeps-the-sync-token-equality-relation",
+    proof: "record-continuation.test.ts: derives the sync token from a field outside the grant",
+  },
+  {
+    caseId: "4.6-12/schema-invalid-instruction-leaves-no-partial-record",
+    proof: "record-continuation.test.ts: accepts an invalid update, or applies one and then refuses it",
+  },
+  {
+    caseId: "8.12-17/append_only-record-deleted-after-page-one-is-not-served-later",
+    proof: "record-continuation.test.ts: serves a frozen copy of a record deleted after page one",
+  },
+  {
+    caseId: "8.12-17/mutable_state-record-deleted-after-page-one-is-not-served-later",
+    proof: "record-continuation.test.ts: serves a frozen copy of a record deleted after page one",
+  },
+  {
+    caseId: "RS-7/next-owner-session-returns-withheld-tombstone",
+    proof:
+      "passive-operator-evidence.test.ts: fails when the next owner sync omits the tombstone or returns a stale reinserted record",
+  },
+  {
+    caseId: "RS-7/next-owner-session-returns-withheld-reinserted-record",
+    proof:
+      "passive-operator-evidence.test.ts: fails when the next owner sync omits the tombstone or returns a stale reinserted record",
+  },
+  {
+    caseId: "8.3-11/co-located-sparse-read-follows-the-local-required-field-set",
+    proof: "record-continuation.test.ts: drops the required fields or adds a later-declared field to a sparse read",
+  },
+  {
+    caseId: "4.3-5/owner-review-explains-envelope-identity-outside-fields",
+    proof: "oracle-discrimination.test.ts: omits the owner warning about identifiers outside the projection",
+  },
+  {
+    caseId: "4.3-6/declined-envelope-omits-optional-stream-or-blocks-required-stream",
+    proof: "oracle-discrimination.test.ts: issues optional and required declined streams in independent runs",
+  },
+  {
+    caseId: "RS-26/refuses-projection-whose-meaning-needs-withheld-unit",
+    proof: "oracle-discrimination.test.ts: strips or discloses a unit essential to the amount",
+  },
+  {
+    caseId: "RS-28/evidence-disclosure-is-stable-across-hidden-only-change",
+    proof:
+      "oracle-discrimination.test.ts: exposes a withheld identifier or changes claim type or count after a hidden edit",
+  },
+  {
+    caseId: "4.7-3/proof-covers-refs",
+    proof:
+      "evidence-binding.test.ts: a profile whose proof omits refs fails, and an unpinned, unconvincing or absent verifier is skipped",
+  },
+  {
+    caseId: "4.7-8/mapping-proof-authenticates-referenced-item-and-identifier",
+    proof:
+      "evidence-binding.test.ts: a mapping proof over only the referenced item's id, or without the attester record identifier, fails",
+  },
+  {
+    caseId: "RS-17/unrecognized-source-kind-is-not-routed-as-known",
+    proof:
+      "provenance-policy.test.ts: an RS that routes an unrecognized kind down the known-only path fails; treating it as unknown or refusing passes; absent or unevidenced policy is skipped",
+  },
+  {
+    caseId: "4.2-4/unrecognized-semantics-gets-neither-known-write-behavior",
+    proof:
+      "unrecognized-semantics.test.ts: an unrecognized stream that conflicts like append_only or replaces like mutable_state fails",
+  },
+  ...OPERATOR_HTTP_CASES.map(({ caseId }) => ({
+    caseId,
+    proof: "operator-http.test.ts: independent setup and observed response fault fixtures",
+  })),
+  {
+    caseId: "RS-27/independent-read-and-action-rights",
+    proof: "provider-action.test.ts: read/action substitution, canceled read, widened fields and derived facts",
+  },
+  {
+    caseId: "RS-27/action-only-receipt",
+    proof: "provider-action.test.ts: source lookup using a receipt, private status and receipt extensions",
+  },
+  {
+    caseId: "RS-27/disclosure-failure-order",
+    proof: "provider-action.test.ts: late redaction, refusal after effect and disclosure on recovery",
+  },
+  {
+    caseId: "RS-2/lookup-under-independent-stream-grants",
+    proof:
+      "oracle-discrimination.test.ts: pooled grants, disclosed reference, unprojected target and incorrect empty/missing results",
+  },
+  ...["cache", "introspection", "token", "grant"].map((kind) => ({
+    caseId: `RS-18/loopback-signed-url-expires-by-${kind}-deadline`,
+    proof:
+      "oracle-discrimination.test.ts: original and too-long valid HMACs against an independent clocked storage authority",
+  })),
+  ...DECLARATION_ADMISSION_CASES.map(({ caseId }) => ({
+    caseId,
+    proof:
+      "source-suite.test.ts: accepts each declared invalid mutation independently, no exact hook, and transport failure",
+  })),
+  {
+    caseId: "AS-2/time-range-refused-where-only-a-cursor-field-is-declared",
+    proof: "selection-conformance.test.ts: captured cursor-only requests and acceptance of time_range via cursor_field",
+  },
+  ...SEPARATED_INTROSPECTION_CASES.map(({ caseId }) => ({
+    caseId,
+    proof: "separated-introspection.test.ts: independent observations and mutated target outcomes",
+  })),
+  {
+    caseId: "RS-31/mixed-fieldset-refuses-the-whole-read",
+    proof: "oracle-discrimination.test.ts: serves a mixed read and names an allowed field in separate fixtures",
+  },
+  {
+    caseId: "RS-32/staged-current-schema-does-not-affect-denial",
+    proof: "oracle-discrimination.test.ts: changes the denial after publishing a staged field",
+  },
+  {
+    caseId: "RS-32/field-denial-precedes-source-schema-and-record-reads",
+    proof: "oracle-discrimination.test.ts: independently traces schema and record lookups and premature comparison",
+  },
+  {
+    caseId: "RS-30/sparse-sync-eligibility-uses-frozen-granted-fields",
+    proof:
+      "oracle-discrimination.test.ts: emits a hidden edit, ignores a granted omitted edit and widens the projection",
+  },
+  {
+    caseId: "RS-23/redacted-reference-redelivered-after-target-deletion",
+    proof:
+      "oracle-discrimination.test.ts: retains the stale reference, omits target-only changes and forgets the redaction",
+  },
+  {
+    caseId: "AS-32/refresh-result-preserves-immutable-grant",
+    proof: "grant-delivery-retention.test.ts: omits the grant or rewrites it identically in refresh and introspection",
+  },
+  {
+    caseId: "AS-32/package-token-result-contains-distinct-immutable-grants",
+    proof: "grant-delivery-retention.test.ts: merges fields, instances and resources across covered grants",
+  },
+  {
+    caseId: "AS-32/package-refresh-preserves-distinct-immutable-grants",
+    proof: "grant-delivery-retention.test.ts: drops a covered child only on refresh",
+  },
+  {
+    caseId: "AS-47/recovery-token-result-contains-only-the-approved-recovery-detail",
+    proof: "grant-delivery-retention.test.ts: adds an unrelated data grant to an otherwise valid recovery result",
+  },
+  {
+    caseId: "AS-31/retention-selection-rejects-non-day-duration",
+    proof: "grant-delivery-retention.test.ts: accepts a calendar-month duration",
+  },
+  {
+    caseId: "CL-23/invalid-retention-duration-is-already-due",
+    proof: "grant-delivery-retention.test.ts: substitutes a valid retention period for a malformed value",
+  },
+  {
+    caseId: "AS-14/unregistered-permission-not-advertised",
+    proof: "processing-negatives.test.ts: serves an unregistered non-training permission in captured AS metadata",
+  },
+  {
+    caseId: "CL-18/unadvertised-permission-not-requested",
+    proof: "processing-negatives.test.ts: sends an unadvertised processing permission through ordinary authorization",
+  },
+  {
+    caseId: "CL-17/legacy-purpose-confers-no-training-authority",
+    proof:
+      "processing-negatives.test.ts: dispatches a legacy-purpose input to the inert sink with a working non-PDPP control",
+  },
+  ...PROCESSING_PROFILE_CASES.map(({ caseId }) => ({
+    caseId,
+    proof: "processing-profiles.test.ts: case-oracle-only observations, isolated contradictions and registration gate",
+  })),
+  {
+    caseId: "AS-14/malformed-permissions-no-fallback",
+    proof: "processing-profiles.test.ts: null permission falls back to ordinary issuance",
+  },
+  ...[...CLIENT_RECORD_PROOFS, ...CLIENT_AUTHORIZATION_RESULT_PROOFS].map(({ caseId, defects }) => ({
+    caseId,
+    proof: `client-records.test.ts: ${defects.join(", ")}`,
+  })),
+  ...CLIENT_DISCOVERY_PROOFS.map(({ caseId, defects }) => ({
+    caseId,
+    proof: `client-discovery.test.ts: ${defects.join(", ")}`,
+  })),
+  {
+    caseId: "RS-30/missing-frozen-field-remains-absent-and-stored-null-remains-null",
+    proof: "oracle-discrimination.test.ts: fabricates missing required data and drops stored null in separate runs",
+  },
+  {
+    caseId: "RS-30/sparse-sync-keeps-missing-frozen-field-absent-and-stored-null-remains-null",
+    proof:
+      "oracle-discrimination.test.ts: fabricates missing required data or drops stored null in opening and resumed sparse sync rows",
+  },
+  {
+    caseId: "RS-23/blob-fetch-url-selects-and-requires-instance",
+    proof: "oracle-discrimination.test.ts: mutates blob URL and endpoint separately",
+  },
+  {
+    caseId: "RS-23/client-resource-ref-resolves-or-redacts-in-place",
+    proof: "oracle-discrimination.test.ts: reveals the withheld record_id or drops the reference",
+  },
+  {
+    caseId: "RS-25/client-freshness-uses-closed-intervals",
+    proof: "oracle-discrimination.test.ts: compares aligned timestamps from closed and open intervals over HTTP",
+  },
+  {
+    caseId: "RS-25/client-freshness-granularity-is-advertised",
+    proof: "operator-http.test.ts: omits the metadata member and checks the isolated report failure",
+  },
+  {
+    caseId: "RS-25/client-freshness-omits-failure-time",
+    proof: "operator-http.test.ts: serves last_failure_at with otherwise valid client freshness over HTTP",
+  },
+  {
+    caseId: "RS-25/client-freshness-granularity-is-at-least-an-hour",
+    proof: "operator-http.test.ts: advertises 1800 seconds with aligned, closed freshness",
+  },
+  {
+    caseId: "RS-25/client-freshness-aligns-with-declared-granularity",
+    proof: "operator-http.test.ts: serves a 02:01 timestamp at hourly granularity over HTTP",
+  },
+  {
+    caseId: "RS-25/client-freshness-matches-frozen-instance-membership",
+    proof: "operator-http.test.ts: duplicates a handle over HTTP and rolls up the failure against the frozen grant",
+  },
+  {
+    caseId: "RS-28/served-evidence-stays-inside-record-envelope",
+    proof: "oracle-discrimination.test.ts: varies evidence id, closure, coverage, and local references over HTTP",
+  },
+  ...[...AUTHORIZATION_REVIEW_PRIVACY_CASES, ...SELECTION_REQUEST_SHAPE_CASES, ...SELECTION_RESOLUTION_CASES].map(
+    ({ caseId }) => ({ caseId, proof: "selection-conformance.test.ts: conforming and mutated adapter observations" })
+  ),
+  ...CONSENT_LANGUAGE_CASES.map(({ caseId }) => ({
+    caseId,
+    proof:
+      "consent-language-evidence.test.ts: mutated renders, omitted inline disclosures, and missing or inaccurate explanation text",
+  })),
+  ...CONSENT_IDENTITY_CASES.map(({ caseId }) => ({
+    caseId,
+    proof: "consent-identity-evidence.test.ts: conforming and mutated audit, renderer and approval observations",
+  })),
+  {
+    caseId: "AS-54/private-ineligibility-looks-like-owner-decline",
+    proof: "adapter-hook-proofs.test.ts: seeds a private diagnostic in transaction state",
+  },
+  {
+    caseId: "AS-32/client-result-contains-only-approved-inventory",
+    proof: "adapter-hook-proofs.test.ts: seeds unapproved inventory outside the grant",
+  },
+  ...[
+    ...HELD_DATA_CASES,
+    ...HELD_DATA_CLOCK_CASES,
+    ...HELD_DATA_RECORD_CASES,
+    ...HELD_DATA_RECONCILIATION_CASES,
+    ...INDEPENDENT_RECIPIENT_CASES,
+  ].flatMap(({ caseId }) =>
+    HELD_DATA_PROOFS.filter(([suffix]) => caseId.endsWith(`/${suffix}`)).map(([, defect]) => ({
+      caseId,
+      proof: `held-data-conformance.test.ts: ${defect}`,
+    }))
+  ),
+  ...[
+    ...LIFECYCLE_DURABILITY_CASES,
+    ...LIFECYCLE_CACHE_CASES,
+    ...LIFECYCLE_ISSUANCE_CASES,
+    ...TOKEN_LIFECYCLE_CASES,
+    ...LIFECYCLE_REVOCATION_CASES,
+    ...LIFECYCLE_RETENTION_REPORT_CASES,
+    ...LIFECYCLE_ELECTION_CASES,
+    ...LIFECYCLE_ERASURE_EVIDENCE_CASES,
+    ...LIFECYCLE_ORDERING_CASES,
+    ...LIFECYCLE_RECOVERY_EVIDENCE_CASES,
+    ...LIFECYCLE_RECORDED_EVENT_CASES,
+  ].flatMap(({ caseId }) =>
+    LIFECYCLE_PROOFS.filter(([suffix]) => caseId.endsWith(`/${suffix}`)).map(([, defect]) => ({
+      caseId,
+      proof: `lifecycle-durability.test.ts: ${defect}`,
+    }))
+  ),
+  ...PASSIVE_OPERATOR_EVIDENCE_CASES.map(({ caseId }) => ({
+    caseId,
+    proof:
+      "passive-operator-evidence.test.ts: injected wrong status, scope and reply outcomes, missing controls and out-of-contract fields",
+  })),
+  ...LIFECYCLE_WIRE_OBSERVATION_CASES.map(({ caseId }) => ({
+    caseId,
+    proof:
+      "lifecycle-wire-observation.test.ts: fails each case when the operator's own records show the departure the case guards",
+  })),
+  {
+    caseId: "RS-30/sparse-fieldset-preserves-frozen-required-data",
+    proof: "adapter-hook-proofs.test.ts: drops only the single-record required field",
+  },
+  {
+    caseId: "RS-2/client-claims-do-not-change-enforcement",
+    proof: "client-claims-enforcement.test.ts: issues a claims-bearing grant for a wider field set",
+  },
+  {
+    caseId: "AS-34/localized-consent-selects-owner-request-or-default-language",
+    proof: "adapter-hook-proofs.test.ts: changes the rendered label under owner preference or a malformed tag",
+  },
+  {
+    caseId: "AS-34/chosen-declaration-label-bound-and-retained",
+    proof: "adapter-hook-proofs.test.ts: changes the retained label while preserving review evidence",
+  },
   {
     caseId: "AS-9/introspection-carries-pdpp-extensions",
     proof:
@@ -558,11 +1289,7 @@ export const BESPOKE_PROOFS: readonly { readonly caseId: string; readonly proof:
   },
   {
     caseId: "AS-10/single-use-grant-consumed",
-    proof: "oracle-discrimination.test.ts: AS-10 cannot be satisfied by an unrelated new grant",
-  },
-  {
-    caseId: "AS-14/explicit-consent-required-for-ai-training",
-    proof: "oracle-discrimination.test.ts: AS-14 silent issuance",
+    proof: "oracle-discrimination.test.ts: AS-10 observes the issuance decision for the same consumed grant",
   },
   {
     caseId: "AS-19/authorization-code-redemption-is-not-replayable",
@@ -581,6 +1308,22 @@ export const BESPOKE_PROOFS: readonly { readonly caseId: string; readonly proof:
     proof: "oracle-discrimination.test.ts: records-invalid-mime",
   },
   { caseId: "RS-1/blob-outside-grant-refused", proof: "oracle-discrimination.test.ts: leaks-out-of-grant-blob" },
+  {
+    caseId: "RS-1/blob-range-support-is-advertised",
+    proof: "blob-boundary.test.ts: honours Range with stored bytes but omits Accept-Ranges, or returns other bytes",
+  },
+  {
+    caseId: "RS-1/blob-referenced-outside-projection-refused",
+    proof: "blob-boundary.test.ts: serves the projection-excluded blob, answers 403, or denies the control blob",
+  },
+  {
+    caseId: "RS-1/blob-referencing-record-outside-window-refused",
+    proof: "blob-boundary.test.ts: serves the window-excluded blob, answers 403, or denies the control blob",
+  },
+  {
+    caseId: "RS-5/owner-filter-narrows-and-never-widens",
+    proof: "blob-boundary.test.ts: ignores an owner filter or widens an empty match to the whole read",
+  },
   { caseId: "RS-1/blob-unauthenticated-refused", proof: "oracle-discrimination.test.ts: leaks-unauthenticated" },
 ];
 
@@ -595,7 +1338,7 @@ export const HOOKED_DISCRIMINATION_MATRIX: readonly {
   readonly adapter: "review-reading" | "refreshable";
 }[] = [
   {
-    caseId: "AS-4/omitted-fields-expanded-before-issuance",
+    caseId: "AS-4/wildcard-fields-expanded-before-issuance",
     defect: "carry-unexpanded-selection-into-review",
     adapter: "review-reading",
   },

@@ -39,8 +39,12 @@
 
 import type { DeclarationOutcome, SourceDeclarationSubmission, TargetAdapter } from "../harness/adapter.ts";
 import type { ConformanceCase } from "../harness/runner.ts";
-import { fail, pass, skip } from "../harness/runner.ts";
+import { fail, pass, unverified } from "../harness/runner.ts";
 import type { Evidence } from "../report/result.ts";
+import { hasDecision } from "./declaration-admission.ts";
+
+const NOT_A_DECISION =
+  "The target did not return a structured admission decision (an infrastructure failure or redirect is not a refusal), so the refusal this case asserts was not observed.";
 
 const NO_HOOK =
   "The adapter has no submitDeclaration hook, so what this AS accepts as a source declaration cannot be observed. Closing this needs a target that can be offered a candidate declaration without approving anything.";
@@ -48,18 +52,21 @@ const NO_HOOK =
 /** The dialect clause 5.2-5 fixes. */
 const SCHEMA_DIALECT = "https://json-schema.org/draft/2020-12/schema";
 
-function outcomeEvidence(label: string, outcome: DeclarationOutcome): Evidence {
-  return {
-    request: { method: "POST", url: label, headers: {} },
-    response: {
-      status: outcome.status ?? (outcome.accepted ? 200 : 400),
-      headers: {},
-      body:
-        typeof outcome.body === "string"
-          ? outcome.body
-          : JSON.stringify(outcome.body ?? { accepted: outcome.accepted, retained: outcome.retainedContent }),
+function outcomeEvidence(label: string, outcome: DeclarationOutcome): Evidence[] {
+  if (outcome.status === undefined) {
+    return [];
+  }
+  const decisionLabel = outcome.accepted ? "<decoded admission>" : "<decoded refusal>";
+  return [
+    {
+      request: { method: "POST", url: label, headers: {} },
+      response: {
+        status: outcome.status,
+        headers: {},
+        body: hasDecision(outcome) ? decisionLabel : "<admission decision unobserved>",
+      },
     },
-  };
+  ];
 }
 
 /**
@@ -68,11 +75,13 @@ function outcomeEvidence(label: string, outcome: DeclarationOutcome): Evidence {
  * Every case's control carries one, so a refusal can never be attributed to the
  * target simply not accepting embedded schemas.
  */
-function schemaFor(fields: readonly string[]): Record<string, unknown> {
+function schemaFor(fields: readonly string[], temporalField?: string): Record<string, unknown> {
   return {
     $schema: SCHEMA_DIALECT,
     type: "object",
-    properties: Object.fromEntries(fields.map((field) => [field, { type: "string" }])),
+    properties: Object.fromEntries(
+      fields.map((field) => [field, { type: "string", ...(field === temporalField ? { format: "date-time" } : {}) }])
+    ),
     additionalProperties: false,
   };
 }
@@ -92,7 +101,7 @@ function validDeclaration(streamName: string, fields: readonly string[], version
       {
         name: streamName,
         fields: [...fields],
-        schema: schemaFor(fields),
+        schema: schemaFor(fields, first),
         ...(first === undefined ? {} : { primaryKey: [first], cursorField: first, consentTimeField: first }),
       },
     ],
@@ -113,10 +122,8 @@ async function acceptedControl(
   if (!outcome) {
     return { reason: NO_HOOK };
   }
-  if (!outcome.accepted) {
-    return {
-      reason: `The positive control was refused (${outcome.errorCode ?? outcome.status ?? "no code"}), so this target refuses even a well-formed declaration under its own accepted authority and the negatives below cannot distinguish correct validation from blanket refusal.`,
-    };
+  if (!(hasDecision(outcome) && outcome.accepted)) {
+    return { reason: "The positive control did not produce a corroborated acceptance of a well-formed declaration." };
   }
   return { outcome };
 }
@@ -131,22 +138,22 @@ export const DECLARATION_VALIDITY_CASES: readonly ConformanceCase[] = [
     async run({ adapter, streams }) {
       const [seeded] = streams;
       if (!seeded) {
-        return skip("No seeded stream to build a declaration from.");
+        return unverified("No seeded stream to build a declaration from.");
       }
       const [firstField] = seeded.fields;
       if (firstField === undefined) {
-        return skip(`Stream '${seeded.name}' declares no fields, so no key reference can be built.`);
+        return unverified(`Stream '${seeded.name}' declares no fields, so no key reference can be built.`);
       }
       const version = `key-ref-${Date.now()}`;
       const base = validDeclaration(seeded.name, seeded.fields, version);
       const [stream] = base.streams;
       if (!stream) {
-        return skip("The baseline declaration carries no stream.");
+        return unverified("The baseline declaration carries no stream.");
       }
 
       const control = await acceptedControl(adapter, base);
       if ("reason" in control) {
-        return skip(control.reason);
+        return unverified(control.reason);
       }
 
       // Identical to the control except that cursor_field names a field the
@@ -158,12 +165,15 @@ export const DECLARATION_VALIDITY_CASES: readonly ConformanceCase[] = [
         streams: [{ ...stream, cursorField: "field_the_schema_does_not_declare" }],
       });
       if (!outcome) {
-        return skip(NO_HOOK);
+        return unverified(NO_HOOK);
       }
       const evidence = [
-        outcomeEvidence(`declaration: cursor_field '${firstField}' (control)`, control.outcome),
-        outcomeEvidence("declaration: cursor_field names an undeclared field", outcome),
+        ...outcomeEvidence(`declaration: cursor_field '${firstField}' (control)`, control.outcome),
+        ...outcomeEvidence("declaration: cursor_field names an undeclared field", outcome),
       ];
+      if (!hasDecision(outcome)) {
+        return unverified(NOT_A_DECISION);
+      }
       if (outcome.accepted) {
         return fail(
           "A declaration whose cursor_field names 'field_the_schema_does_not_declare' — a field its own stream schema does not declare — was accepted. Core Section 5: \"`primary_key` and `cursor_field` MUST reference fields declared here\". Retaining it means the record ordering the declaration promises is defined over a field that does not exist, which no resource server can honour; the contradiction surfaces at read time, long after the owner consented to the document.",
@@ -184,27 +194,26 @@ export const DECLARATION_VALIDITY_CASES: readonly ConformanceCase[] = [
   {
     caseId: "AS-16/consent-time-field-not-declared-in-schema-refused",
     requirementId: "AS-16",
-    assertion:
-      "A declaration whose consent_time_field names a field its stream schema does not declare is refused, while the same declaration naming a declared field is accepted.",
+    assertion: "A declaration refuses a consent_time_field absent from the schema or without date or date-time format.",
     async run({ adapter, streams }) {
       const [seeded] = streams;
       if (!seeded) {
-        return skip("No seeded stream to build a declaration from.");
+        return unverified("No seeded stream to build a declaration from.");
       }
       const [firstField] = seeded.fields;
       if (firstField === undefined) {
-        return skip(`Stream '${seeded.name}' declares no fields, so no consent boundary can be named.`);
+        return unverified(`Stream '${seeded.name}' declares no fields, so no consent boundary can be named.`);
       }
       const version = `consent-time-ref-${Date.now()}`;
       const base = validDeclaration(seeded.name, seeded.fields, version);
       const [stream] = base.streams;
       if (!stream) {
-        return skip("The baseline declaration carries no stream.");
+        return unverified("The baseline declaration carries no stream.");
       }
 
       const control = await acceptedControl(adapter, base);
       if ("reason" in control) {
-        return skip(control.reason);
+        return unverified(control.reason);
       }
 
       const outcome = await adapter.submitDeclaration?.({
@@ -213,17 +222,35 @@ export const DECLARATION_VALIDITY_CASES: readonly ConformanceCase[] = [
         streams: [{ ...stream, consentTimeField: "consent_field_the_schema_does_not_declare" }],
       });
       if (!outcome) {
-        return skip(NO_HOOK);
+        return unverified(NO_HOOK);
       }
       const evidence = [
-        outcomeEvidence(`declaration: consent_time_field '${firstField}' (control)`, control.outcome),
-        outcomeEvidence("declaration: consent_time_field names an undeclared field", outcome),
+        ...outcomeEvidence(`declaration: consent_time_field '${firstField}' (control)`, control.outcome),
+        ...outcomeEvidence("declaration: consent_time_field names an undeclared field", outcome),
       ];
+      if (!hasDecision(outcome)) {
+        return unverified(NOT_A_DECISION);
+      }
       if (outcome.accepted) {
         return fail(
           'A declaration whose consent_time_field names \'consent_field_the_schema_does_not_declare\' — a field its own stream schema does not declare — was accepted. Core Section 5 requires consent_time_field to "reference a field declared in the schema". This is the field a time_range grant is evaluated against, so retaining a declaration that names a nonexistent one means an owner who consents to "the last six months" has their boundary applied to nothing: either every record passes the filter or none does, and which one is an implementation accident.',
           evidence
         );
+      }
+      const ineligible = await adapter.submitDeclaration?.({
+        ...base,
+        declarationVersion: `${version}-ineligible-format`,
+        streams: [{ ...stream, schema: schemaFor(seeded.fields) }],
+      });
+      if (!ineligible) {
+        return unverified("The adapter did not observe a declaration with an ineligible consent_time_field format.");
+      }
+      evidence.push(...outcomeEvidence("declaration: consent_time_field lacks an eligible format", ineligible));
+      if (!hasDecision(ineligible)) {
+        return unverified(NOT_A_DECISION);
+      }
+      if (ineligible.accepted) {
+        return fail("A consent_time_field must have the date or date-time format in its stream schema.", evidence);
       }
       return pass(evidence);
     },
@@ -245,18 +272,18 @@ export const DECLARATION_VALIDITY_CASES: readonly ConformanceCase[] = [
     async run({ adapter, streams }) {
       const [seeded] = streams;
       if (!seeded) {
-        return skip("No seeded stream to build a declaration from.");
+        return unverified("No seeded stream to build a declaration from.");
       }
       const version = `embedded-schema-${Date.now()}`;
       const base = validDeclaration(seeded.name, seeded.fields, version);
       const [stream] = base.streams;
       if (!stream) {
-        return skip("The baseline declaration carries no stream.");
+        return unverified("The baseline declaration carries no stream.");
       }
 
       const control = await acceptedControl(adapter, base);
       if ("reason" in control) {
-        return skip(control.reason);
+        return unverified(control.reason);
       }
 
       // The schema is otherwise identical and still declares the right dialect;
@@ -268,7 +295,15 @@ export const DECLARATION_VALIDITY_CASES: readonly ConformanceCase[] = [
         type: "object",
         properties: {
           ...Object.fromEntries(seeded.fields.map((field) => [field, { type: "string" }])),
-          ...(firstField === undefined ? {} : { [firstField]: { $ref: "https://schemas.example/mutable/field.json" } }),
+          ...(firstField === undefined
+            ? {}
+            : {
+                [firstField]: {
+                  type: "string",
+                  format: "date-time",
+                  $ref: "https://schemas.example/mutable/field.json",
+                },
+              }),
         },
         additionalProperties: false,
       };
@@ -278,12 +313,15 @@ export const DECLARATION_VALIDITY_CASES: readonly ConformanceCase[] = [
         streams: [{ ...stream, schema: remoteRefSchema }],
       });
       if (!outcome) {
-        return skip(NO_HOOK);
+        return unverified(NO_HOOK);
       }
       const evidence = [
-        outcomeEvidence("declaration: purely local embedded schema (control)", control.outcome),
-        outcomeEvidence("declaration: embedded schema with a remote $ref", outcome),
+        ...outcomeEvidence("declaration: purely local embedded schema (control)", control.outcome),
+        ...outcomeEvidence("declaration: embedded schema with a remote $ref", outcome),
       ];
+      if (!hasDecision(outcome)) {
+        return unverified(NOT_A_DECISION);
+      }
       if (outcome.accepted) {
         return fail(
           'A declaration whose embedded stream schema resolves a field through `$ref: https://schemas.example/mutable/field.json` was accepted. Core Section 5: "Embedded `$ref` and `$dynamicRef` values MUST be local fragment references. A declaration MUST NOT make consent interpretation depend on a mutable remote schema." Retaining it means the meaning of the data the owner consented to is held at a URL the AS never fetched, never froze, and does not control — a third party can change what the consent covers without the declaration changing at all.',

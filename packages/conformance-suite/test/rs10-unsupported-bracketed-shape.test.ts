@@ -61,13 +61,13 @@ describe("RS-10/unsupported-bracketed-shape-rejected", () => {
     }
   });
 
-  it("reports incomplete (skip) rather than pass when owner tokens are declared but the adapter produces none", async () => {
+  it("reports not-verified rather than pass when owner tokens are declared but the adapter produces none", async () => {
     const adapter = new ReferenceTargetAdapter();
     adapter.ownerToken = async () => null;
     const { streams } = await adapter.setup();
     try {
       const result = await runCase(theCase, makeContext(adapter, streams));
-      assert.equal(result.outcome, "skip", `expected skip, got ${result.outcome}`);
+      assert.equal(result.outcome, "not-verified", `expected not-verified, got ${result.outcome}`);
     } finally {
       await adapter.teardown();
     }

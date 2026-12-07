@@ -1,0 +1,472 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+import assert from "node:assert/strict";
+import { it } from "node:test";
+import type { TargetAdapter } from "../src/harness/adapter.ts";
+import type { LifecycleFixture } from "../src/harness/lifecycle-deployment.ts";
+import { makeContext, runCase } from "../src/harness/runner.ts";
+import { LIFECYCLE_CACHE_CASES } from "../src/tests/lifecycle-cache.ts";
+import { LIFECYCLE_DURABILITY_CASES } from "../src/tests/lifecycle-durability.ts";
+import { LIFECYCLE_ELECTION_CASES } from "../src/tests/lifecycle-election.ts";
+import { LIFECYCLE_ERASURE_EVIDENCE_CASES } from "../src/tests/lifecycle-erasure-evidence.ts";
+import { LIFECYCLE_ISSUANCE_CASES } from "../src/tests/lifecycle-issuance.ts";
+import { LIFECYCLE_ORDERING_CASES } from "../src/tests/lifecycle-ordering.ts";
+import { LIFECYCLE_RECORDED_EVENT_CASES } from "../src/tests/lifecycle-recorded-events.ts";
+import { LIFECYCLE_RECOVERY_EVIDENCE_CASES } from "../src/tests/lifecycle-recovery.ts";
+import { LIFECYCLE_RETENTION_REPORT_CASES } from "../src/tests/lifecycle-retention-reports.ts";
+import { LIFECYCLE_REVOCATION_CASES } from "../src/tests/lifecycle-revocation.ts";
+import { TOKEN_LIFECYCLE_CASES } from "../src/tests/token-lifecycle.ts";
+import type { LifecycleDefect } from "./fixtures/lifecycle-deployment.ts";
+import { createLifecycleDeployment } from "./fixtures/lifecycle-deployment.ts";
+import { LIFECYCLE_PROOFS } from "./fixtures/lifecycle-deployment-proofs.ts";
+
+const CASE_THREW = /Case threw/u;
+const POSITIVE_LIFETIME = /cache lifetime of 600000 ms/u;
+const CLOCK_ROLLBACK = "D1a-clock-rollback-keeps-original-cache-lifetime";
+
+const createTarget = (defect?: LifecycleDefect): TargetAdapter => ({
+  baseUrl: "https://fixture.invalid",
+  targetId: "lifecycle-proof",
+  targetVersion: "1",
+  roles: ["authorization-server"],
+  capabilities: {
+    blobs: false,
+    incrementalSync: false,
+    ownerTokens: false,
+    refreshTokens: true,
+    selfExport: false,
+    separatedDeployment: false,
+    singleUseGrants: true,
+    views: false,
+  },
+  lifecycleDeployment: createLifecycleDeployment(defect),
+  issueGrant: () => Promise.resolve(null),
+  ownerToken: () => Promise.resolve(null),
+  revokeGrant: () => Promise.resolve(),
+  setup: () => Promise.resolve({ streams: [] }),
+  teardown: () => Promise.resolve(),
+});
+
+// Retiring a token, restoring acknowledged history, and returning a lifecycle
+// result are distinct boundaries. The fixture returns actual protocol replies
+// over loopback while each defect changes one target behavior.
+for (const scenario of [
+  ...LIFECYCLE_DURABILITY_CASES,
+  ...LIFECYCLE_CACHE_CASES,
+  ...LIFECYCLE_ISSUANCE_CASES,
+  ...TOKEN_LIFECYCLE_CASES,
+  ...LIFECYCLE_REVOCATION_CASES,
+  ...LIFECYCLE_RETENTION_REPORT_CASES,
+  ...LIFECYCLE_ELECTION_CASES,
+  ...LIFECYCLE_ERASURE_EVIDENCE_CASES,
+  ...LIFECYCLE_ORDERING_CASES,
+  ...LIFECYCLE_RECOVERY_EVIDENCE_CASES,
+  ...LIFECYCLE_RECORDED_EVENT_CASES,
+]) {
+  it(`${scenario.caseId} observes a passing fixture and catches the controlled lifecycle defect`, async () => {
+    const proof = LIFECYCLE_PROOFS.find(([suffix]) => scenario.caseId.endsWith(`/${suffix}`));
+    assert.ok(proof, "missing targeted defect");
+    const normal = await runCase(scenario, makeContext(createTarget(), []));
+    // This fixture cannot establish history after restore and replies 503. That is not a decoded refusal.
+    const historyRecovery = scenario.caseId.endsWith("/D1a-restored-token-cannot-authenticate-lifecycle-write");
+    assert.equal(normal.outcome, historyRecovery ? "not-verified" : "pass", normal.detail ?? "");
+    assert.ok(normal.observation?.deployment?.failureDomains.length);
+    const defective = await runCase(scenario, makeContext(createTarget(proof[1]), []));
+    const localExpiryIsIndependentOfRfcExp =
+      scenario.caseId.endsWith("/first-single-use-token-has-bounded-expiry") && proof[1] === "omit-single-use-expiry";
+    assert.equal(defective.outcome, localExpiryIsIndependentOfRfcExp ? "pass" : "fail", defective.detail ?? "");
+    assert.doesNotMatch(defective.detail ?? "", CASE_THREW);
+  });
+}
+
+for (const scenario of LIFECYCLE_RECORDED_EVENT_CASES) {
+  for (const [, defect] of LIFECYCLE_PROOFS.filter(([suffix]) => scenario.caseId.endsWith(`/${suffix}`))) {
+    it(`${scenario.caseId} fails the ${defect} behavior`, async () => {
+      const result = await runCase(scenario, makeContext(createTarget(defect), []));
+      assert.equal(result.outcome, "fail", result.detail ?? "");
+      assert.doesNotMatch(result.detail ?? "", CASE_THREW);
+    });
+  }
+}
+
+it("partial-multi-grant recovery accepts a committed but unacknowledged delete and preserves its instruction on retry", async () => {
+  const scenario = LIFECYCLE_RECORDED_EVENT_CASES.find(({ caseId }) => caseId.includes("partial-multi-grant"));
+  assert.ok(scenario);
+  const committed = await runCase(scenario, makeContext(createTarget("commit-interrupted-child-write"), []));
+  assert.equal(committed.outcome, "pass", committed.detail ?? "");
+  const replaced = await runCase(scenario, makeContext(createTarget("replace-interrupted-instruction-on-retry"), []));
+  assert.equal(replaced.outcome, "fail", replaced.detail ?? "");
+  assert.ok(replaced.detail?.includes("retry changed a recorded result"), replaced.detail ?? "");
+});
+
+it("fails a cache that reports a lifetime over 60 seconds even when its reads still stop in time", async () => {
+  const scenario = LIFECYCLE_CACHE_CASES.find(({ caseId }) =>
+    caseId.endsWith("/D1a-positive-cache-expires-by-sixty-seconds")
+  );
+  assert.ok(scenario);
+  const result = await runCase(scenario, makeContext(createTarget("report-cache-lifetime-over-sixty-seconds"), []));
+  assert.equal(result.outcome, "fail", result.detail ?? "");
+  assert.match(result.detail ?? "", POSITIVE_LIFETIME);
+});
+
+it("accepts the grant deadline as the first-token deadline and fresh consent for a linked control on upgrade", async () => {
+  for (const [suffix, variant] of [
+    ["first-single-use-read-window-closes-at-expiry", "single-use-token-ends-with-grant"],
+    ["upgrade-requires-fresh-consent-for-unlinked-family", "require-fresh-consent-for-all-families"],
+  ] as const) {
+    const scenario = TOKEN_LIFECYCLE_CASES.find(({ caseId }) => caseId.endsWith(suffix));
+    assert.ok(scenario);
+    // biome-ignore lint/performance/noAwaitInLoops: Each adapter opens and closes a separate test service.
+    const result = await runCase(scenario, makeContext(createTarget(variant), []));
+    assert.equal(result.outcome, "pass", result.detail ?? "");
+  }
+});
+
+it("leaves an unwitnessed version upgrade unverified even when both legacy families are usable", async () => {
+  const scenario = TOKEN_LIFECYCLE_CASES.find(({ caseId }) => caseId.includes("upgrade-requires-fresh-consent"));
+  assert.ok(scenario);
+  const adapter = createTarget();
+  const deployment = adapter.lifecycleDeployment;
+  assert.ok(deployment);
+  const result = await runCase(
+    scenario,
+    makeContext(
+      {
+        ...adapter,
+        lifecycleDeployment: {
+          ...deployment,
+          open: async (time) => {
+            const fixture = await deployment.open(time);
+            return fixture && { ...fixture, upgradeFamilies: () => Promise.resolve(null) };
+          },
+        },
+      },
+      []
+    )
+  );
+  assert.equal(result.outcome, "not-verified");
+  assert.ok(result.detail?.startsWith("UNVERIFIED"));
+});
+
+// The sentinel's absence is only evidence when the record read is this grant's complete terminal
+// state. An empty object or another grant's record would pass a bare "does not contain" check.
+for (const [label, terminalRecord] of [
+  ["an empty object", () => ({})],
+  [
+    "another grant's terminal record",
+    () => ({ grantId: "unrelated-grant", endedAt: 1, instruction: { completedAt: 1 } }),
+  ],
+] as const) {
+  it(`AS-44 does not pass when the terminal record read returns ${label}`, async () => {
+    const scenario = LIFECYCLE_ERASURE_EVIDENCE_CASES.find(({ caseId }) =>
+      caseId.endsWith("/terminal-record-omits-deleted-source-value")
+    );
+    assert.ok(scenario);
+    const adapter = createTarget();
+    const deployment = adapter.lifecycleDeployment;
+    assert.ok(deployment);
+    const result = await runCase(
+      scenario,
+      makeContext(
+        {
+          ...adapter,
+          lifecycleDeployment: {
+            ...deployment,
+            open: async (time) => {
+              const fixture = await deployment.open(time);
+              const evidence = fixture?.erasureEvidence;
+              if (!(fixture && evidence)) {
+                return null;
+              }
+              return {
+                ...fixture,
+                erasureEvidence: { ...evidence, readTerminalRecord: () => Promise.resolve(terminalRecord()) },
+              };
+            },
+          },
+        },
+        []
+      )
+    );
+    assert.notEqual(result.outcome, "pass", result.detail ?? "");
+  });
+}
+
+const incompleteObservations: readonly {
+  suffix: string;
+  arrange: (fixture: LifecycleFixture) => Partial<LifecycleFixture>;
+  detail: string;
+  hook?: keyof LifecycleFixture;
+  condition?: string;
+}[] = [
+  {
+    suffix: "D1-in-flight-introspection-rechecks-history-at-takeover",
+    arrange: () => ({ servingInstance: () => Promise.resolve("unchanged") }),
+    detail: "intact successor",
+  },
+  {
+    suffix: "P4-family-delete-survives-takeover-and-reopen",
+    arrange: () => ({ restartFromDurableHistory: () => Promise.resolve() }),
+    detail: "new serving process",
+  },
+  {
+    suffix: "P1a-partial-multi-grant-action-records-each-grant",
+    hook: "failNextChildWrite",
+    arrange: () => ({ failNextChildWrite: () => Promise.resolve() }),
+    detail: "independent witness",
+  },
+  {
+    suffix: "P1a-partial-multi-grant-action-records-each-grant",
+    hook: "observeChildWriteInterruption",
+    arrange: () => ({ observeChildWriteInterruption: () => Promise.resolve(null) }),
+    detail: "independent witness",
+  },
+  {
+    suffix: "P1a-partial-multi-grant-action-records-each-grant",
+    hook: "restartFromDurableHistory",
+    arrange: () => ({ restartFromDurableHistory: () => Promise.resolve() }),
+    detail: "after the durable reopen",
+  },
+  {
+    suffix: "P1a-partial-multi-grant-action-records-each-grant",
+    hook: "ownerReview",
+    arrange: () => ({ ownerReview: () => Promise.resolve({ grants: [] }) }),
+    detail: "baseline lifecycle and owner readback",
+  },
+  {
+    suffix: "D1a-late-introspection-past-token-expiry-records",
+    arrange: (fixture) => {
+      const probe = fixture.introspectionProbe;
+      assert.ok(probe);
+      return {
+        introspectionProbe: {
+          ...probe,
+          async read(token, surface) {
+            const response = await probe.read(token, surface);
+            if (!response.authorized) {
+              throw new Error("simulated lost response");
+            }
+            return response;
+          },
+        },
+      };
+    },
+    detail: "explicit RS refusal",
+  },
+  {
+    suffix: CLOCK_ROLLBACK,
+    condition: "the clock sample is absent",
+    arrange: ({ rsClock }) => {
+      assert.ok(rsClock);
+      return { rsClock: { ...rsClock, sample: () => Promise.resolve(null) } };
+    },
+    detail: "independent clock witness",
+  },
+  {
+    suffix: CLOCK_ROLLBACK,
+    condition: "the wall clock does not move back",
+    arrange: ({ rsClock }) => {
+      assert.ok(rsClock);
+      return { rsClock: { ...rsClock, rewindWallBy: () => Promise.resolve() } };
+    },
+    detail: "independent clock witness",
+  },
+  {
+    suffix: CLOCK_ROLLBACK,
+    condition: "elapsed time moves back with wall time",
+    arrange: ({ rsClock }) => {
+      assert.ok(rsClock);
+      return {
+        rsClock: {
+          ...rsClock,
+          async sample() {
+            const reading = await rsClock.sample();
+            return reading && { ...reading, elapsedMs: reading.wallTimeMs };
+          },
+        },
+      };
+    },
+    detail: "independent clock witness",
+  },
+  {
+    suffix: CLOCK_ROLLBACK,
+    condition: "a new introspection result accounts for the read",
+    arrange: ({ introspectionProbe, rsClock }) => {
+      assert.ok(introspectionProbe && rsClock);
+      return {
+        introspectionProbe: {
+          ...introspectionProbe,
+          async read(token, surface) {
+            const response = await introspectionProbe.read(token, surface);
+            if (response.authorized) {
+              return response;
+            }
+            const reading = await rsClock.sample();
+            assert.ok(reading);
+            // A fresh positive for a revoked grant would be a different defect.
+            return { status: 200, authorized: true, introspectionRequestedAtElapsedMs: reading.elapsedMs };
+          },
+        },
+      };
+    },
+    detail: "did not identify the original introspection result",
+  },
+  {
+    suffix: CLOCK_ROLLBACK,
+    condition: "the independent active grant stops working",
+    arrange: ({ introspectionProbe, rsClock }) => {
+      assert.ok(introspectionProbe && rsClock);
+      let rewound = false;
+      return {
+        rsClock: {
+          ...rsClock,
+          async rewindWallBy(milliseconds) {
+            await rsClock.rewindWallBy(milliseconds);
+            rewound = true;
+          },
+        },
+        introspectionProbe: {
+          ...introspectionProbe,
+          read: (token, surface) =>
+            rewound ? Promise.resolve({ status: 503, authorized: false }) : introspectionProbe.read(token, surface),
+        },
+      };
+    },
+    detail: "independent active grant was unreadable",
+  },
+];
+
+for (const { suffix, arrange, detail, hook, condition } of incompleteObservations) {
+  const expectation = condition
+    ? `is unverified when ${condition}`
+    : `leaves an incomplete ${hook ?? "deployment"} observation unverified`;
+  it(`${suffix} ${expectation}`, async () => {
+    const scenario = [...LIFECYCLE_RECORDED_EVENT_CASES, ...LIFECYCLE_REVOCATION_CASES, ...LIFECYCLE_CACHE_CASES].find(
+      ({ caseId }) => caseId.endsWith(suffix)
+    );
+    assert.ok(scenario);
+    const target = createTarget();
+    const deployment = target.lifecycleDeployment;
+    assert.ok(deployment);
+    const result = await runCase(
+      scenario,
+      makeContext(
+        {
+          ...target,
+          lifecycleDeployment: {
+            ...deployment,
+            async open(time) {
+              const fixture = await deployment.open(time);
+              return fixture && { ...fixture, ...arrange(fixture) };
+            },
+          },
+        },
+        []
+      )
+    );
+    assert.equal(result.outcome, "not-verified", result.detail ?? "");
+    assert.ok(result.detail?.startsWith("UNVERIFIED") && result.detail.includes(detail), result.detail ?? "");
+  });
+}
+
+it("recovery isolation needs a healthy same-surface read and contract-specific denials", async () => {
+  const scenario = LIFECYCLE_RECOVERY_EVIDENCE_CASES.find(({ caseId }) =>
+    caseId.endsWith("/recovery-does-not-create-or-reopen-data-grant")
+  );
+  assert.ok(scenario);
+  const clean = await runCase(scenario, makeContext(createTarget(), []));
+  assert.equal(clean.outcome, "pass", clean.detail ?? "");
+  // A failing read subsystem or a service error is not evidence that recovery left authority closed.
+  for (const defect of ["recovery-read-outage", "recovery-denial-server-error"] as const) {
+    // biome-ignore lint/performance/noAwaitInLoops: Each defect needs its own fixture transaction.
+    const result = await runCase(scenario, makeContext(createTarget(defect), []));
+    assert.equal(result.outcome, "not-verified", `${defect}: ${result.detail ?? ""}`);
+  }
+  // An observed reopened credential still fails.
+  const reopened = await runCase(scenario, makeContext(createTarget("recovery-token-reads"), []));
+  assert.equal(reopened.outcome, "fail", reopened.detail ?? "");
+});
+
+it("a retried multi-grant action fails when it rewrites any member of a recorded erasure instruction", async () => {
+  const scenario = LIFECYCLE_RECORDED_EVENT_CASES.find(({ caseId }) =>
+    caseId.endsWith("/P1a-partial-multi-grant-action-records-each-grant")
+  );
+  assert.ok(scenario);
+  const clean = await runCase(scenario, makeContext(createTarget(), []));
+  assert.equal(clean.outcome, "pass", clean.detail ?? "");
+  const rewritten = await runCase(scenario, makeContext(createTarget("retry-rewrites-recorded-erasure"), []));
+  assert.equal(rewritten.outcome, "fail", rewritten.detail ?? "");
+});
+
+/** The proof fixture with one control replaced, so a case sees a failure and a missing control together. */
+function withControl(
+  defect: LifecycleDefect,
+  patch: (fixture: LifecycleFixture) => Partial<LifecycleFixture>
+): TargetAdapter {
+  const target = createTarget(defect);
+  const deployment = target.lifecycleDeployment;
+  assert.ok(deployment);
+  return {
+    ...target,
+    lifecycleDeployment: {
+      ...deployment,
+      async open(now) {
+        const fixture = await deployment.open(now);
+        return fixture && { ...fixture, ...patch(fixture) };
+      },
+    },
+  };
+}
+
+const recorded = (suffix: string) => {
+  const found = LIFECYCLE_RECORDED_EVENT_CASES.find(({ caseId }) => caseId.endsWith(`/${suffix}`));
+  assert.ok(found);
+  return found;
+};
+
+it("pairwise continuity reports a changed identifier even when the new-pair grant is missing", async () => {
+  // Pairwise identifiers: a changed identifier for a known pair is observed before the new-pair grant fails to issue.
+  let calls = 0;
+  const pairwise = withControl("reassign-pairwise-after-restore", (fixture) => ({
+    issue: async (options) => {
+      calls += 1;
+      if (options.ownerId === "owner-3") {
+        return null;
+      }
+      const grant = await fixture.issue(options);
+      // The sixth call is the first known pair read again after the restore.
+      return grant && calls === 6
+        ? { ...grant, issuedGrant: { ...(grant.issuedGrant as object), subject: { id: "changed-after-restore" } } }
+        : grant;
+    },
+  }));
+  const pairwiseResult = await runCase(recorded("D1-pairwise-identifier-survives-restore"), makeContext(pairwise, []));
+  assert.equal(pairwiseResult.outcome, "fail", pairwiseResult.detail ?? "");
+});
+
+it("identifier allocation reports a reused grant id even when the later erasure is unacknowledged", async () => {
+  // Identifiers: a reused grant id is observed before the post-restore erasure fails to acknowledge.
+  let erasures = 0;
+  const identifiers = withControl("reuse-grant-id-after-restore", (fixture) => ({
+    ownerErase: async (grantId, when) => {
+      erasures += 1;
+      const result = await fixture.ownerErase(grantId, when);
+      return erasures > 1 ? { ...result, acknowledged: false } : result;
+    },
+  }));
+  const identifierResult = await runCase(recorded("D1-ids-are-not-reused-after-restore"), makeContext(identifiers, []));
+  assert.equal(identifierResult.outcome, "fail", identifierResult.detail ?? "");
+});
+
+it("a multi-grant retry reports completion with a pending grant even when the reopen is unobserved", async () => {
+  // Multi-grant: completion reported with a grant pending is observed before the reopen shows no new session.
+  const multi = withControl("report-multi-grant-complete-with-pending", () => ({
+    restartFromDurableHistory: async () => undefined,
+  }));
+  const multiResult = await runCase(
+    recorded("P1a-partial-multi-grant-action-records-each-grant"),
+    makeContext(multi, [])
+  );
+  assert.equal(multiResult.outcome, "fail", multiResult.detail ?? "");
+});

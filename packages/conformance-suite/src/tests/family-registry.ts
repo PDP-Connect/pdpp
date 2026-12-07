@@ -1,0 +1,55 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+import type { FamilyAdapters } from "../harness/family.ts";
+import type { FamilyCase } from "../harness/runner.ts";
+import { familyPlanItems } from "../harness/runner.ts";
+import type { AssertionPlanItem } from "../report/result.ts";
+import { SOURCE_ARTIFACT_CASES } from "../source/family.ts";
+import { AUTHORIZATION_CASES } from "./authorization-family.ts";
+import { HELD_DATA_FAMILY_CASES } from "./held-data-family.ts";
+import { RESOURCE_CASES } from "./resource-family.ts";
+import { TOKEN_LIFECYCLE_CASES } from "./token-family.ts";
+
+/**
+ * Every registered family's cases. A family joins the assessment plan by adding
+ * its case list here; a family the target does not supply still plans its cases,
+ * and each reports the missing family adapter as a named input.
+ */
+export const FAMILY_CASES: { readonly [Kind in keyof FamilyAdapters]?: readonly FamilyCase<Kind>[] } = {
+  authorization: AUTHORIZATION_CASES,
+  heldData: HELD_DATA_FAMILY_CASES,
+  resources: RESOURCE_CASES,
+  sourceArtifacts: SOURCE_ARTIFACT_CASES,
+  tokens: TOKEN_LIFECYCLE_CASES,
+};
+
+/**
+ * The families' cases as one list. A case listed twice, in one family or two, would be planned and run
+ * twice and counted twice in the report, so the registry refuses it instead of repeating it.
+ */
+export function flattenFamilyCases(
+  families: {
+    readonly [Kind in keyof FamilyAdapters]?: readonly FamilyCase<Kind>[];
+  }
+): readonly FamilyCase<keyof FamilyAdapters>[] {
+  const cases = Object.values(families).flat() as readonly FamilyCase<keyof FamilyAdapters>[];
+  const seen = new Set<string>();
+  for (const { caseId } of cases) {
+    if (seen.has(caseId)) {
+      throw new Error(`Case ${caseId} is registered more than once.`);
+    }
+    seen.add(caseId);
+  }
+  return cases;
+}
+
+/** Every registered case, once. A case that cites several records is still one case to run. */
+export function registeredFamilyCaseList(): readonly FamilyCase<keyof FamilyAdapters>[] {
+  return flattenFamilyCases(FAMILY_CASES);
+}
+
+/** The plan's assertions: one per record each registered case cites. */
+export function registeredFamilyCases(): readonly AssertionPlanItem[] {
+  return registeredFamilyCaseList().flatMap(familyPlanItems);
+}

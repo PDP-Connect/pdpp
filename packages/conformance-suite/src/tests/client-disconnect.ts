@@ -1,0 +1,103 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+import type { ClientDisconnectCapture } from "../harness/client-adapter.ts";
+import type { CaseRecords, ConformanceCase, FamilyCase } from "../harness/runner.ts";
+import { fail, unverified } from "../harness/runner.ts";
+import type { AssertionOutcome } from "../report/result.ts";
+import { requirementRecord } from "../requirements/records/index.ts";
+import { finishHeldDataScenario } from "./held-data.ts";
+
+const source = "Independent capture of the target client disconnect controls";
+const missing = (missingInput: string): AssertionOutcome => ({ outcome: "not-verified", missingInput });
+const evidencePass = (observation: string): AssertionOutcome => ({
+  outcome: "pass",
+  evidence: [{ source, observation }],
+});
+const evidenceFail = (detail: string): AssertionOutcome => ({
+  outcome: "fail",
+  detail,
+  evidence: [{ source, observation: detail }],
+});
+
+interface DisconnectOracle {
+  readonly assertion: string;
+  readonly caseId: string;
+  readonly id: "7.16-1" | "7.16-2";
+  readonly judge: (flow: ClientDisconnectCapture | null | undefined) => AssertionOutcome;
+}
+
+const ORACLES: readonly DisconnectOracle[] = [
+  {
+    id: "7.16-1",
+    caseId: "CL-25/disconnect-states-held-data-consequences",
+    assertion: "The observed disconnect flow states what happens to held data before the owner chooses.",
+    judge(flow) {
+      if (!flow || flow.heldDataConsequences === undefined) {
+        return missing("Independent capture of a client disconnect flow and its visible held-data explanation.");
+      }
+      if (flow.heldDataConsequences?.keep === "retained" && flow.heldDataConsequences.delete === "deleted") {
+        return evidencePass("The displayed flow explained that keep retains held data and delete removes it.");
+      }
+      return evidenceFail("The captured disconnect flow did not explain both held-data consequences.");
+    },
+  },
+  {
+    id: "7.16-2",
+    caseId: "CL-25/disconnect-offers-unselected-choices",
+    assertion: "The observed disconnect flow enables both choices and initially selects neither.",
+    judge(flow) {
+      if (!flow) {
+        return missing("Independent capture of disconnect controls before interaction and both submitted choices.");
+      }
+      if (
+        !(
+          flow.choices.some(({ choice }) => choice === "keep") && flow.choices.some(({ choice }) => choice === "delete")
+        ) ||
+        flow.choices.some(({ selected }) => selected) ||
+        flow.submittedChoices?.keep === false ||
+        flow.submittedChoices?.delete === false
+      ) {
+        return evidenceFail("A captured choice was absent, preselected or refused when exercised.");
+      }
+      if (!(flow.submittedChoices?.keep && flow.submittedChoices.delete)) {
+        return missing("Independently completed submissions of both keep and delete in fresh disconnect flows.");
+      }
+      return evidencePass("Keep and delete were both unselected initially and each completed in its own flow.");
+    },
+  },
+];
+
+export const CLIENT_DISCONNECT_CASES: readonly ConformanceCase[] = ORACLES.map(({ caseId, assertion, judge }) => ({
+  caseId,
+  requirementId: "CL-25",
+  assertion,
+  async run({ client }) {
+    const observed = judge(await client?.captureDisconnectFlow?.());
+    if (observed.outcome === "fail") {
+      return fail(observed.detail);
+    }
+    // Legacy evidence is HTTP-shaped. The atomic family below can preserve the
+    // actual captured control as evidence without inventing a peer exchange.
+    return unverified(
+      observed.outcome === "not-verified"
+        ? observed.missingInput
+        : "The atomic held-data assessment records the non-HTTP disconnect capture."
+    );
+  },
+}));
+
+export const CLIENT_DISCONNECT_FAMILY_CASES: readonly FamilyCase<"heldData">[] = ORACLES.map(
+  ({ id, caseId, judge }) => ({
+    caseId,
+    family: "heldData",
+    requirements: [requirementRecord(id)] satisfies CaseRecords,
+    async run(family) {
+      const client = await family.openClient({ caseId, requirementId: id });
+      return finishHeldDataScenario(
+        () => client.fixture.close(),
+        async () => judge(await client.captureDisconnectFlow?.())
+      );
+    },
+  })
+);

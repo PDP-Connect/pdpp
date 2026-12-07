@@ -1,0 +1,116 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+import { isDeepStrictEqual } from "node:util";
+import type { AssertionEvidence } from "../../report/result.ts";
+import type { ConformanceFamily } from "../family.ts";
+
+interface DeclarationArtifact {
+  readonly declaration: unknown;
+  /** The exact pre-parse bytes as decoded JSON text, not a reserialization of downloaded JSON. */
+  readonly declarationText?: string;
+  readonly textOrigin?: "fixture";
+}
+
+/** The parsed declaration under assessment, supplied by its publisher or reviewer. */
+export interface SourceArtifactsFamily extends ConformanceFamily<"sourceArtifacts">, DeclarationArtifact {
+  /** Read both forms from a single snapshot, when the adapter can supply one. */
+  captureArtifact?: (includeText: boolean) => DeclarationArtifact;
+}
+
+type TextCapture =
+  | { readonly kind: "matched"; readonly text: string; readonly origin?: "fixture" }
+  | { readonly kind: "missing" | "invalid-json" | "different-declaration" | "not-requested" };
+
+/** Capture only the inputs a check can consume. This family has no HTTP exchange. */
+export function captureSourceArtifact(family: SourceArtifactsFamily, includeText: boolean) {
+  const artifact = family.captureArtifact?.(includeText) ?? family;
+  const { declaration } = artifact;
+  const text = includeText ? artifact.declarationText : undefined;
+  let textCapture: TextCapture = { kind: includeText ? "missing" : "not-requested" };
+  if (text !== undefined) {
+    try {
+      textCapture = isDeepStrictEqual(JSON.parse(text), declaration)
+        ? { kind: "matched", text, ...(artifact.textOrigin === undefined ? {} : { origin: artifact.textOrigin }) }
+        : { kind: "different-declaration" };
+    } catch {
+      textCapture = { kind: "invalid-json" };
+    }
+  }
+  return { declaration, text: textCapture };
+}
+
+export function declarationTextMissingInput(text: TextCapture): string {
+  switch (text.kind) {
+    case "different-declaration":
+      return "The declaration text as published: the supplied text decodes to a different declaration";
+    case "invalid-json":
+      return "The declaration text as published: the supplied text does not decode as JSON";
+    default:
+      return "The declaration text as published: a parsed declaration cannot show a key repeated exactly";
+  }
+}
+
+const FINDINGS = {
+  violation: "violation present",
+  inapplicable: "governed member absent",
+  ok: "no violation observed",
+} as const;
+
+/** Evidence for an actual semantic read; never serialize the artifact or any of its keys or values. */
+export function sourceArtifactEvidence(
+  recordId: SourceArtifactFault,
+  finding: keyof typeof FINDINGS,
+  textFinding?: { readonly repeated: boolean; readonly origin?: "fixture" }
+): readonly [AssertionEvidence] {
+  const description = FINDINGS[finding];
+  return [
+    textFinding === undefined
+      ? { source: "Captured declaration object", observation: `${recordId}: ${description}.` }
+      : {
+          source:
+            textFinding.origin === "fixture"
+              ? "Captured declaration object and matching fixture JSON text"
+              : "Captured declaration object and matching supplied JSON text",
+          observation: `${recordId}: ${description}; exact repeated language key present: ${textFinding.repeated}.`,
+        },
+  ];
+}
+
+/** One requirement id per calibrated declaration check. */
+export const SOURCE_ARTIFACT_FAULTS = [
+  "4.6-3",
+  "4.6-4",
+  "5.3-3",
+  "5.R798-1",
+  "5.R798-3",
+  "5.R798-4",
+  "5.3-2",
+  "5.3-5",
+  "5.4-1",
+  "5.4-4-sd",
+  "5.5-1",
+  "5.5-2",
+  "5.5-3",
+  "5.5-6",
+  "5.L856-1",
+  "5.R875-1",
+  "5.R875-2",
+  "5.8-1",
+] as const;
+export type SourceArtifactFault = (typeof SOURCE_ARTIFACT_FAULTS)[number];
+export type SourceArtifactStandIn = SourceArtifactsFamily & { fault: (id?: SourceArtifactFault) => void };
+
+/**
+ * Faults whose single edit also breaks a second clause because Core states the
+ * second clause over the same field. The listed ids fail together with the
+ * fault's own id; no other case may fail.
+ */
+export const SOURCE_ARTIFACT_ALSO_FAILS: Readonly<
+  Partial<Record<SourceArtifactFault, readonly SourceArtifactFault[]>>
+> = {
+  "5.R798-4": ["5.R798-3"],
+  "5.3-2": ["5.5-6"],
+  "5.3-5": ["5.R875-1"],
+  "5.R875-2": ["5.R875-1"],
+};

@@ -1,0 +1,355 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+import assert from "node:assert/strict";
+import { createServer } from "node:http";
+import { test } from "node:test";
+import type { SeededStream, TargetAdapter } from "../src/harness/adapter.ts";
+import type { AuthorizationFamily } from "../src/harness/families/authorization.ts";
+import { makeContext, runCase, runFamilyAssertions, runFamilyCase } from "../src/harness/runner.ts";
+import { createAuthorizationStandIn } from "../src/harness/standins/authorization.ts";
+import { ReferenceTargetAdapter } from "../src/targets/reference-adapter.ts";
+import { AUTHORIZATION_CASES } from "../src/tests/authorization-family.ts";
+import { AUTHORIZATION_SERVER_CASES } from "../src/tests/authorization-server.ts";
+
+const found = (id: string) => {
+  const testCase = AUTHORIZATION_CASES.find(({ requirements }) => requirements[0]?.id === id);
+  assert.ok(testCase, id);
+  return testCase;
+};
+
+/**
+ * The stand-in behind a front that, while the persisted state it was last given is unsupported, answers every
+ * request to the authorization routes with `status` instead of the stand-in's own refusal.
+ */
+function blockedWith(status: number, leaks = false, error = "server_error"): AuthorizationFamily {
+  const stand = createAuthorizationStandIn();
+  let blocked = false;
+  const controls = {
+    ...stand.controls,
+    loadAuthorizationState: async (state: unknown) => {
+      const loaded = (await stand.controls?.loadAuthorizationState?.(state)) === true;
+      blocked = !loaded;
+      return loaded;
+    },
+  };
+  return {
+    ...stand,
+    controls,
+    introspect: async (token: string) => {
+      const result = await stand.introspect?.(token);
+      return leaks && blocked ? { ...(result as object), active: true } : result;
+    },
+    request: async (request: Request) => {
+      const response = await stand.request(request);
+      const { pathname } = new URL(request.url);
+      return blocked && request.method !== "GET" && pathname !== "/token" && pathname !== "/introspect"
+        ? new Response(JSON.stringify({ error }), { status })
+        : response;
+    },
+  };
+}
+
+test("AS-21 does not take a server error as a refusal of the route", async () => {
+  const result = await runFamilyCase(found("AS-21a"), { families: { authorization: blockedWith(503) } });
+  assert.equal(result.outcome, "not-verified", JSON.stringify(result));
+});
+
+test("AS-21 does not treat a temporary outage as a route decision", async () => {
+  const result = await runFamilyCase(found("AS-21a"), {
+    families: { authorization: blockedWith(503, false, "temporarily_unavailable") },
+  });
+  assert.equal(result.outcome, "not-verified", JSON.stringify(result));
+});
+
+test("AS-21 still passes when the route refuses with a client-error decision", async () => {
+  const result = await runFamilyCase(found("AS-21a"), {
+    families: { authorization: blockedWith(400, false, "invalid_request") },
+  });
+  assert.equal(result.outcome, "pass", JSON.stringify(result));
+});
+
+test("AS-21 fails an observed reconstruction of authority even when the route answered with a server error", async () => {
+  const result = await runFamilyCase(found("AS-21a"), { families: { authorization: blockedWith(503, true) } });
+  assert.equal(result.outcome, "fail", JSON.stringify(result));
+});
+
+// ---- AS-36d: only a structured terminal OAuth denial is the allowed refusal of a supported permission.
+
+const processingCase = () => found("AS-36d");
+const verdicts = async (family: AuthorizationFamily) =>
+  Object.fromEntries(
+    (await runFamilyAssertions(processingCase(), { families: { authorization: family } })).map((result) => [
+      result.caseId.split("@")[1],
+      result,
+    ])
+  );
+
+/** A target that supports a permission; `answer` replaces what its authorization endpoint says to a permission request. */
+function permissionRequest(
+  answer: (request: Request) => Response | undefined,
+  finish?: (response: Response) => Response
+): AuthorizationFamily {
+  const stand = createAuthorizationStandIn(undefined, { supportsProcessingPermission: true });
+  let permissionPending = false;
+  return {
+    ...stand,
+    request: async (request: Request) => {
+      const asked =
+        request.method === "GET" &&
+        new URL(request.url).searchParams.get("authorization_details")?.includes("processing_permissions");
+      if (asked) {
+        permissionPending = true;
+        const replaced = answer(request);
+        if (replaced) {
+          return replaced;
+        }
+      }
+      return await stand.request(request);
+    },
+    review:
+      stand.review &&
+      (async (location, choice) => {
+        const review = await stand.review?.(location, choice);
+        return review && finish && permissionPending
+          ? {
+              ...review,
+              finish: async (...args: Parameters<typeof review.finish>) => finish(await review.finish(...args)),
+            }
+          : review;
+      }),
+  } as AuthorizationFamily;
+}
+
+const callbackTo = (query: string) =>
+  new Response(null, {
+    status: 302,
+    headers: {
+      location: `${createAuthorizationStandIn().client.redirectUri}?state=synthetic-authorization-state${query}`,
+    },
+  });
+
+for (const [name, answer, finish] of [
+  ["a 503 from the authorization endpoint", () => new Response("down", { status: 503 }), undefined],
+  ["a callback with neither a code nor an OAuth error", () => undefined, () => callbackTo("")],
+] as const) {
+  test(`AS-36d does not count ${name} as a refusal`, async () => {
+    const results = await verdicts(permissionRequest(answer, finish));
+    assert.equal(results["AS-36d"]?.outcome, "not-verified", JSON.stringify(results["AS-36d"]));
+    assert.equal(results["6.8-24b"]?.outcome, "pass", JSON.stringify(results["6.8-24b"]));
+  });
+}
+
+for (const [name, answer, finish] of [
+  [
+    "a structured 400 OAuth error",
+    () => Response.json({ error: "invalid_authorization_details" }, { status: 400 }),
+    undefined,
+  ],
+  ["a callback carrying an OAuth error", () => undefined, () => callbackTo("&error=access_denied")],
+] as const) {
+  test(`AS-36d still accepts ${name} as the allowed refusal`, async () => {
+    const results = await verdicts(permissionRequest(answer, finish));
+    assert.equal(results["AS-36d"]?.outcome, "pass", JSON.stringify(results["AS-36d"]));
+  });
+}
+
+test("AS-36d fails an observed surplus permission even when the token or the introspection is missing", async () => {
+  const stand = createAuthorizationStandIn(undefined, { supportsProcessingPermission: true });
+  const family: AuthorizationFamily = {
+    ...stand,
+    request: async (request: Request) => {
+      const response = await stand.request(request);
+      if (!(request.method === "POST" && new URL(request.url).pathname === "/token" && response.status === 200)) {
+        return response;
+      }
+      const body = (await response.clone().json()) as {
+        access_token?: string;
+        authorization_details?: { grant?: Record<string, unknown> }[];
+      };
+      const [first] = body.authorization_details ?? [];
+      if (first?.grant?.processing_permissions !== undefined) {
+        first.grant.processing_permissions = [
+          ...(first.grant.processing_permissions as string[]),
+          "urn:conformance:processing:extra",
+        ];
+      }
+      const { access_token: _withheld, ...withoutToken } = body;
+      return new Response(JSON.stringify(first?.grant?.processing_permissions === undefined ? body : withoutToken), {
+        status: response.status,
+        headers: response.headers,
+      });
+    },
+  };
+  const results = await verdicts(family);
+  assert.equal(results["AS-36d"]?.outcome, "fail", JSON.stringify(results["AS-36d"]));
+});
+
+test("7.4-4 compares issued identifiers with an independent owner-election witness", async () => {
+  const stand = createAuthorizationStandIn();
+  const family: AuthorizationFamily = {
+    ...stand,
+    controls: {
+      ...stand.controls,
+      identifierForElection: async () => "did:example:independently-elected",
+    },
+  };
+  const result = await runFamilyCase(found("7.4-4"), { families: { authorization: family } });
+  assert.equal(result.outcome, "fail", JSON.stringify(result));
+});
+
+test("7.4-4 remains not-verified when the owner-election identifier witness is missing", async () => {
+  const stand = createAuthorizationStandIn();
+  const { identifierForElection: _witness, ...controls } = stand.controls;
+  const family = { ...stand, controls } as AuthorizationFamily;
+  const result = await runFamilyCase(found("7.4-4"), { families: { authorization: family } });
+  assert.equal(result.outcome, "not-verified", JSON.stringify(result));
+});
+
+test("AS-14 allows a supported registered permission while refusing Core-reserved values", async () => {
+  const stand = createAuthorizationStandIn(undefined, { supportsProcessingPermission: true });
+  const result = await runFamilyCase(found("AS-14a"), { families: { authorization: stand } });
+  assert.equal(result.outcome, "pass", JSON.stringify(result));
+});
+
+test("AS-14 leaves a rate-limited reserved-permission probe not-verified", async () => {
+  const stand = createAuthorizationStandIn(undefined, { supportsProcessingPermission: true });
+  const family: AuthorizationFamily = {
+    ...stand,
+    request: async (request) => {
+      const queryDetails = new URL(request.url).searchParams.get("authorization_details") ?? "";
+      const form = request.method === "POST" ? await request.clone().formData() : undefined;
+      const details = `${queryDetails} ${form?.get("authorization_details") ?? ""}`;
+      if (details.includes("pdpp.dev/processing/ai_training")) {
+        return new Response("rate limited", { status: 429 });
+      }
+      return stand.request(request);
+    },
+  };
+  const result = await runFamilyCase(found("AS-14a"), { families: { authorization: family } });
+  assert.equal(result.outcome, "not-verified", JSON.stringify(result));
+});
+
+for (const status of [400, 429]) {
+  test(`AS-14 leaves an undecoded reserved permission HTTP ${status} not-verified after a decoded control`, async () => {
+    const adapter = new ReferenceTargetAdapter();
+    adapter.submitSelection = async (request) =>
+      request.processingPermissions?.includes("https://pdpp.dev/processing/ai_training")
+        ? { status }
+        : { status: 201, body: { request_uri: "urn:fixture:review" } };
+    const testCase = AUTHORIZATION_SERVER_CASES.find(
+      ({ caseId }) => caseId === "AS-14/reserved-ai-training-permission-refused"
+    );
+    assert.ok(testCase);
+    const stream: SeededStream = {
+      name: "fixture-stream",
+      fields: ["id"],
+      primaryKey: ["id"],
+      recordCount: 1,
+      semantics: "append_only",
+    };
+    const result = await runCase(testCase, makeContext(adapter, [stream]));
+    assert.equal(result.outcome, "not-verified", result.detail ?? "");
+  });
+}
+
+for (const status of [401, 503]) {
+  test(`AS-18 leaves an undecoded introspection HTTP ${status} reply not-verified`, async (context) => {
+    let port = 0;
+    const server = createServer((request, response) => {
+      if (request.url?.startsWith("/.well-known/oauth-authorization-server")) {
+        response.writeHead(200, { "content-type": "application/json" });
+        response.end(JSON.stringify({ introspection_endpoint: `http://127.0.0.1:${port}/introspect` }));
+        return;
+      }
+      if (request.url === "/introspect" && request.headers.authorization?.startsWith("Basic ")) {
+        response.writeHead(200, { "content-type": "application/json" });
+        response.end(JSON.stringify({ active: true }));
+        return;
+      }
+      response.writeHead(status);
+      response.end();
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const address = server.address();
+    if (!address || typeof address === "string") {
+      throw new Error("The introspection fixture did not bind a TCP port.");
+    }
+    ({ port } = address);
+    context.after(
+      async () =>
+        await new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve())))
+    );
+    const base = new ReferenceTargetAdapter();
+    const overrides = {
+      authorizationServerUrl: `http://127.0.0.1:${port}`,
+      introspectionCredentials: { clientId: "fixture-rs", clientSecret: "fixture-secret" },
+      capabilities: { ...base.capabilities, separatedDeployment: true },
+      applicability: {
+        topology: {
+          state: "separated" as const,
+          evidence: [
+            {
+              kind: "verified-metadata" as const,
+              source: "fixture",
+              observedState: "separated" as const,
+              sha256: "4".repeat(64),
+            },
+          ],
+        },
+      },
+      issueGrant: async () => ({ accessToken: "synthetic-access-token" }),
+    };
+    const adapter = new Proxy(base, {
+      get(target, property) {
+        return property in overrides
+          ? overrides[property as keyof typeof overrides]
+          : Reflect.get(target, property, target);
+      },
+    }) as TargetAdapter;
+    const testCase = AUTHORIZATION_SERVER_CASES.find(
+      ({ caseId }) => caseId === "AS-18/introspection-requires-authentication"
+    );
+    assert.ok(testCase);
+    const stream: SeededStream = {
+      name: "fixture-stream",
+      fields: ["id"],
+      primaryKey: ["id"],
+      recordCount: 1,
+      semantics: "append_only",
+    };
+    const result = await runCase(testCase, makeContext(adapter, [stream]));
+    assert.equal(result.outcome, "not-verified", result.detail ?? "");
+  });
+}
+
+for (const [status, error] of [
+  [401, ""],
+  [429, "temporarily_unavailable"],
+  [302, ""],
+] as const) {
+  test(`AS-21 leaves the route unverified from HTTP ${status} without a decisive response`, async () => {
+    const result = await runFamilyCase(found("AS-21a"), {
+      families: { authorization: blockedWith(status, false, error) },
+    });
+    assert.equal(result.outcome, "not-verified");
+  });
+}
+
+test("AS-21 observes the fixture's structured persisted-state rejection with and without PAR", async () => {
+  await Promise.all(
+    [true, false].map(async (pushedRequests) => {
+      const family = createAuthorizationStandIn(undefined, { pushedRequests });
+      const result = await runFamilyCase(found("AS-21a"), { families: { authorization: family } });
+      assert.equal(result.outcome, "pass", JSON.stringify(result));
+    })
+  );
+});
+
+test("historical narrowing injection witnesses AS-46c, not unexercised security revocation", async () => {
+  const family = createAuthorizationStandIn();
+  family.fault("AS-46a");
+  const results = await runFamilyAssertions(found("AS-46a"), { families: { authorization: family } });
+  assert.equal(results.find(({ caseId }) => caseId.endsWith("@AS-46a"))?.outcome, "not-verified");
+  assert.equal(results.find(({ caseId }) => caseId.endsWith("@AS-46c"))?.outcome, "fail");
+});

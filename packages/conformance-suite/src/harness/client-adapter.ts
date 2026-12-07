@@ -6,53 +6,281 @@
 // client sends to it. The fixture is deliberately part of the contract: a
 // client case must say which server response made its next request meaningful.
 
+import { AsyncLocalStorage } from "node:async_hooks";
+import { createHash, randomBytes } from "node:crypto";
 import type { IncomingMessage, Server, ServerResponse } from "node:http";
 import { createServer } from "node:http";
+import type { ClientFixtureRegistration } from "./client-authentication.ts";
+import type { ClientFixtureReport } from "./client-grants.ts";
+import type { OpenIssuerBoundClient } from "./client-issuer.ts";
+import type { ClientFixtureAuthorizationOptions } from "./client-oauth.ts";
+import { createFixtureAuthorization, FIXTURE_AS_PATHS, FIXTURE_SELECTION } from "./client-oauth.ts";
+import type { OpenDiscoveredReader, OpenRecordReader } from "./client-record-reader.ts";
+import type { ClientFixtureBlob, ClientFixtureRecord } from "./client-resources.ts";
+import {
+  createFixtureResources,
+  RESOURCE_METADATA_PATH,
+  rejectBearer,
+  resourceError,
+  resourcePath,
+  selectResourceVersion,
+} from "./client-resources.ts";
+import type { ClientFixtureApproval, Disposition, FixtureGrant } from "./client-selection.ts";
+import { DEFAULT_SOURCES } from "./client-selection.ts";
+import type { TokenLifecycleStandIn } from "./families/tokens.ts";
+import { TOKEN_LIFECYCLE_MEMORY_LIMIT } from "./families/tokens.ts";
+import { grantSchemaViolations } from "./grant-schema.ts";
+import type { HeldDataDeployment } from "./held-data-deployment.ts";
+import type { LifecycleWireTrace } from "./lifecycle-wire-trace.ts";
+import type { ObserveLegacyTraining } from "./processing-profile.ts";
 
-const RECORDS_PATH = /^\/v1\/streams\/[^/]+\/records$/u;
+const DEFAULT_QUERY_BASE = "/v1";
+const MAX_REQUEST_BODY_BYTES = 1024 * 1024;
+const MAX_REQUEST_LOG_ENTRIES = 4096;
+const BEARER = /^Bearer (?<token>[^\s]+)$/iu;
+
+/** Controlled RFC 9728 discovery for the resource this fixture serves. */
+export interface ClientFixtureDiscovery {
+  /** Members merged over the baseline document. A member set to undefined is omitted. */
+  readonly metadata?: Readonly<Record<string, unknown>>;
+  /** PDPP-Version header on the metadata response; null omits it. Defaults to null. */
+  readonly metadataVersion?: string | null;
+  /** Path the Core record endpoints extend. Defaults to /v1; set a version-looking path to test inference. */
+  readonly queryBase?: string;
+}
+
+/** Replacement AS metadata for the next authorization discovery. */
+export interface ClientFixtureAuthorizationMetadata {
+  /** Replaces authorization_details_types_supported; null omits the member. */
+  readonly detailTypes?: readonly string[] | null;
+  /** Additional members, for example an undeclared capability. */
+  readonly extra?: Readonly<Record<string, unknown>>;
+}
 
 export type ClientSelection = Readonly<Record<string, unknown>>;
 
 export interface ClientRequest {
+  /** Form fields with the last value of each repeated key. Judge repeated keys from `rawBody`. */
   readonly body?: unknown;
   readonly headers: Readonly<Record<string, string>>;
   readonly method: string;
   readonly path: string;
+  /** URI issued in the response to this captured PAR submission. */
+  readonly pushedRequestUri?: string;
   readonly query: Readonly<Record<string, string>>;
+  /** Query as received, retaining repeated parameters. */
+  readonly queryString?: string;
+  /** Request body as received, retaining repeated form keys in order. */
+  readonly rawBody?: string;
+  /** The loopback peer finished writing this response. An uncompleted exchange has no status. */
+  readonly responseStatus?: number;
+  /**
+   * Shape of the response's PDPP-Version header, never its value: exactly the
+   * 0.1 identifier, absent, repeated, or some other single value.
+   */
+  readonly responseVersion?: "0.1" | "absent" | "other" | "repeated";
+}
+
+/** One peer session whose captured exchanges a running client case consumed. */
+export interface CapturedClientSession {
+  readonly requests: () => readonly ClientRequest[];
+}
+
+const captureScope = new AsyncLocalStorage<CapturedClientSession[]>();
+
+/**
+ * Register a peer session created while a client case runs, so the case's
+ * verdict can carry the exchanges it consumed as observed evidence. Outside a
+ * capture scope this is a no-op: arranging a client is not an observation.
+ */
+export function registerCapturedClientSession(requests: () => readonly ClientRequest[]): void {
+  captureScope.getStore()?.push({ requests });
+}
+
+/**
+ * Run one client case and collect every peer session it consumed: the direct
+ * fixture the caller registers, plus each fixture or issuer the case itself
+ * starts. Sessions from a nested capture belong to the outer case too, so a
+ * nested scope reuses the outer registry and reports only its own slice.
+ */
+export async function captureClientSessions<T>(
+  run: () => Promise<T>
+): Promise<{ readonly result: T; readonly sessions: readonly CapturedClientSession[] }> {
+  const existing = captureScope.getStore();
+  if (existing) {
+    const start = existing.length;
+    const result = await run();
+    return { result, sessions: existing.slice(start) };
+  }
+  const sessions: CapturedClientSession[] = [];
+  const result = await captureScope.run(sessions, run);
+  return { result, sessions };
+}
+
+/**
+ * Cursor values a scripted page issued, keyed by the captured exchange that
+ * carried them. The values stay inside the harness: evidence may state that
+ * a later request forwarded an issued value unchanged, never the value.
+ */
+const issuedTokens = new WeakMap<ClientRequest, { cursor?: string; changesSince?: string }>();
+
+export function recordIssuedTokens(
+  request: ClientRequest,
+  issued: { readonly cursor?: string | undefined; readonly changesSince?: string | undefined }
+): void {
+  if (issued.cursor !== undefined || issued.changesSince !== undefined) {
+    issuedTokens.set(request, {
+      ...(issued.cursor === undefined ? {} : { cursor: issued.cursor }),
+      ...(issued.changesSince === undefined ? {} : { changesSince: issued.changesSince }),
+    });
+  }
+}
+
+/** Whether `value` is exactly a token of this kind an earlier captured page issued. */
+export function issuedTokenMatches(
+  requests: readonly ClientRequest[],
+  kind: "cursor" | "changesSince",
+  value: string
+): boolean {
+  return requests.some((request) => issuedTokens.get(request)?.[kind] === value);
+}
+
+/** Carry issued-token facts across the immutable replacement of a captured exchange. */
+export function transferIssuedTokens(from: ClientRequest, to: ClientRequest): void {
+  const issued = issuedTokens.get(from);
+  if (issued) {
+    issuedTokens.set(to, issued);
+  }
+}
+
+/** Classify a finished response's PDPP-Version header without copying its value. */
+export function responseVersionShape(
+  value: string | string[] | number | undefined
+): NonNullable<ClientRequest["responseVersion"]> {
+  if (value === undefined) {
+    return "absent";
+  }
+  if (Array.isArray(value)) {
+    return value.length === 1 && value[0] === "0.1" ? "0.1" : "repeated";
+  }
+  if (value === "0.1") {
+    return "0.1";
+  }
+  return typeof value === "string" && value.includes(",") ? "repeated" : "other";
 }
 
 export interface ClientActionResult {
   readonly errorCode?: unknown;
   readonly errorType?: unknown;
   readonly ok: boolean;
+  /** Record identities decoded from a successful page, when the adapter observes them. */
+  readonly recordIds?: readonly string[];
   readonly sourceKindRead?: string;
   readonly status: number;
 }
 
+/** The copy a client keeps for one returned record; each defect is one way to break Core line 410. */
+export function keptCopy(defects: ReadonlySet<string>, previous: SyncRecord | undefined, row: SyncRecord): SyncRecord {
+  if (defects.has("merge-sync-records") && previous && "data" in previous && "data" in row) {
+    return { ...row, data: { ...previous.data, ...row.data } };
+  }
+  return defects.has("drop-null-fields") ? withoutNullFields(row) : row;
+}
+
+/** A copy that omits fields whose value is null: the defect Core line 410's null half forbids. */
+export function withoutNullFields(row: SyncRecord): SyncRecord {
+  return "data" in row
+    ? { ...row, data: Object.fromEntries(Object.entries(row.data).filter(([, value]) => value !== null)) }
+    : row;
+}
+
+export type SyncRecord = { readonly id: string; readonly instance_id: string } & (
+  | { readonly data: Readonly<Record<string, unknown>> }
+  | { readonly deleted: true }
+);
+
+export interface ClientFixturePage {
+  /** Harmless response extension at the list envelope level. */
+  readonly extraMembers?: Readonly<Record<string, unknown>>;
+  readonly hasMore?: boolean;
+  readonly kind: "page";
+  readonly nextChangesSince?: string;
+  readonly nextCursor?: string;
+  readonly records?: readonly SyncRecord[];
+  /** undefined selects 0.1, null omits the response field. */
+  readonly version?: string | readonly string[] | null;
+}
+
 export type ClientFixtureResponse =
+  | ClientFixturePage
+  | { readonly kind: "paginated-session"; readonly first: ClientFixturePage; readonly terminal: ClientFixturePage }
   | {
-      readonly kind: "page";
-      readonly nextChangesSince?: string;
-      readonly nextCursor?: string;
-    }
-  | {
+      readonly challenge?: string;
       readonly code: unknown;
       readonly kind: "error";
       readonly status: number;
       readonly type?: unknown;
     }
   | {
-      readonly cursor: string;
       readonly expiredCursor: string;
       readonly kind: "expired-cursor";
     };
 
 export interface ClientFixture {
+  readonly accessToken?: string;
   close: () => Promise<void>;
   readonly configure: (response: ClientFixtureResponse) => void;
+  /** Replace the AS metadata this fixture serves. Absent when the fixture cannot vary it. */
+  readonly configureAuthorizationServer?: (metadata: ClientFixtureAuthorizationMetadata) => void;
+  readonly issuedAuthorizations?: () => readonly {
+    readonly selection: ClientSelection;
+    readonly grant?: FixtureGrant;
+    readonly accessToken: string;
+  }[];
+  /** Whether the fixture served the configured successful refresh response. */
+  readonly issuedRefresh?: () => boolean;
   readonly requestLog: () => readonly ClientRequest[];
   readonly url: string;
 }
+
+export interface ClientFixtureOptions extends ClientFixtureAuthorizationOptions {
+  readonly blobs?: readonly ClientFixtureBlob[];
+  readonly records?: readonly ClientFixtureRecord[];
+}
+
+export interface ClientFixtureFault {
+  readonly body?: unknown;
+  readonly headers?: Readonly<Record<string, string>>;
+  readonly status: number;
+}
+
+export interface CoreClientFixture extends ClientFixture {
+  /** Return an override for a recorded exchange, or leave it to the peer. */
+  readonly configureFault: (
+    fault?: (request: ClientRequest) => ClientFixtureFault | undefined | Promise<ClientFixtureFault | undefined>
+  ) => void;
+  readonly configureOwner: (approval: ClientFixtureApproval) => void;
+  readonly disableLifecycleToken: (token: string) => void;
+  readonly endGrant: (grantId: string, disposition: Disposition) => void;
+  readonly issuedAuthorizations: () => readonly {
+    readonly selection: ClientSelection;
+    readonly grant: FixtureGrant;
+    readonly accessToken: string;
+  }[];
+  readonly lifecycleReports: () => readonly ClientFixtureReport[];
+  readonly replaceRecords: (records: readonly ClientFixtureRecord[]) => void;
+  readonly tokenLifecycle: TokenLifecycleStandIn;
+}
+
+export type { ClientFixtureRegistration } from "./client-authentication.ts";
+export type { ClientFixtureBlob, ClientFixtureRecord } from "./client-resources.ts";
+export type {
+  ClientFixtureApproval,
+  ClientFixtureOwnerChoice,
+  ClientFixtureSource,
+  ClientFixtureStream,
+  FixtureGrant,
+} from "./client-selection.ts";
 
 /**
  * The smallest client surface the conformance cases need.
@@ -61,30 +289,80 @@ export interface ClientFixture {
  * HTTP outcome and grant provenance needed by cases; they do not expose
  * client internals.
  */
+export interface ClientDisconnectCapture {
+  /** UI controls observed before the owner interacted, not settings returned by configuration. */
+  readonly choices: readonly { readonly choice: "keep" | "delete"; readonly selected: boolean }[];
+  /** Consequences independently decoded from what the flow actually displayed before any choice. */
+  readonly heldDataConsequences?: { readonly keep?: "retained"; readonly delete?: "deleted" } | null;
+  /** Outcome of trying each branch in a separate fresh, equivalent flow; absent is unobserved. */
+  readonly submittedChoices?: { readonly keep?: boolean; readonly delete?: boolean };
+}
+
 export interface ClientUnderTest {
+  /** Attempt the supplied selection through the application's normal authorization path, including local refusals. */
   authorize: (selection: ClientSelection) => Promise<ClientActionResult>;
+  /** Drive and independently capture the owner-facing flow for a disposable fixture; null means no decision. */
+  readonly captureDisconnectFlow?: () => Promise<ClientDisconnectCapture | null>;
   /**
    * Whether the client has local policy that depends on source provenance.
    * Core Section 9 client item 8 binds only such a client ("a client with no
    * provenance-dependent policy has nothing to check"), so the provenance case
-   * is `unsupported` unless this is true. Absent means not declared.
+   * needs policy evidence. False or absent does not independently establish that the condition is inapplicable.
    */
   readonly declaresProvenancePolicy?: boolean;
   readonly fixture: ClientFixture;
+  readonly heldDataDeployment?: HeldDataDeployment;
+  /** Passive, sanitized lifecycle records of this client's own requests. Reading them sends nothing. */
+  readonly lifecycleWireTrace?: () => Promise<LifecycleWireTrace | null>;
+  readonly observeLegacyTraining?: ObserveLegacyTraining;
+  /** Fresh application that discovers its record base from resource metadata. */
+  readonly openDiscoveredReader?: OpenDiscoveredReader;
+  /** Fresh application that uses each grant's issuer for refresh or lifecycle queries. */
+  readonly openIssuerBoundClient?: OpenIssuerBoundClient;
+  /** Fresh client identity/cache and application output for isolated grant and record reads. */
+  readonly openRecordReader?: OpenRecordReader;
   readPage: (stream: string, cursor?: string) => Promise<ClientActionResult>;
+  /** Read back the client's actual synchronized copy for this fixture grant and query. */
+  storedCopy?: (stream: string) => Promise<readonly SyncRecord[]>;
+  /**
+   * Whether the `status` and `errorCode` of an action result are the peer's own wire outcome.
+   * A client that answers its own caller with its own envelope declares `false`: the cases then
+   * judge only what it sent to the peer (the request log) and read Not verified for a duty that
+   * concerns what it surfaces. Absent means not declared, which the cases treat like `false`.
+   */
+  readonly surfacesPeerOutcome?: boolean;
   syncAgain: (stream: string) => Promise<ClientActionResult>;
   syncOnce: (stream: string) => Promise<ClientActionResult>;
 }
 
 type ClientDefect =
+  | "omit-purpose-description"
   | "add-selection-display"
   | "assume-source-kind"
+  | "introduce-declaration-authority"
+  | "skip-detail-type-check"
+  | "reject-unknown-authorization-metadata"
   | "construct-cursor"
+  | "accept-unconfirmed-version"
+  | "parse-version-as-number"
+  | "normalize-view-uri"
+  | "resolve-view-identifier"
+  | "merge-sync-records"
+  | "drop-null-fields"
+  | "omit-beginning-on-recovery"
+  | "omit-sync-context-on-continuation"
+  | "omit-http-version"
+  | "omit-version-on-continuation"
+  | "retain-old-baseline"
+  | "ignore-tombstone-instance"
   | "override-status-with-error-code"
+  | "reject-extended-list"
+  | "reject-extended-record"
   | "parse-unknown-identifier"
   | "reuse-next-cursor-as-changes-since"
   | "retry-expired-cursor"
   | "retry-revoked-grant"
+  | "request-unadvertised-permission"
   | "throw-on-unknown-error";
 
 interface RsSuccessResponse<Body = unknown> {
@@ -101,6 +379,17 @@ interface RsErrorResponse {
 
 type RsResponse<Body = unknown> = RsSuccessResponse<Body> | RsErrorResponse;
 
+const VIEW_IDENTIFIER = /\/views\/(?<id>[^/?#]+)/u;
+
+/** What a client that parses a view URI instead of treating it as opaque would put on the wire. */
+function viewOnTheWire(view: string, defects: ReadonlySet<ClientDefect>): string {
+  const identifier = defects.has("resolve-view-identifier") ? VIEW_IDENTIFIER.exec(view)?.groups?.id : undefined;
+  if (identifier) {
+    return identifier;
+  }
+  return defects.has("normalize-view-uri") ? (URL.parse(view)?.href ?? view) : view;
+}
+
 /**
  * A synthetic client written for this suite. It mirrors the response-handling
  * shape of the `@pdpp/mcp-server` client but is NOT that client: a pass here is
@@ -109,44 +398,50 @@ type RsResponse<Body = unknown> = RsSuccessResponse<Body> | RsErrorResponse;
  * independent of that package's release surface.
  */
 class SyntheticRsClient {
-  private readonly accessToken = "client-fixture-access-token";
+  accessToken: string;
   private readonly providerUrl: string;
+  private readonly defects: ReadonlySet<ClientDefect>;
 
-  constructor(providerUrl: string) {
+  constructor(providerUrl: string, accessToken: string, defects: ReadonlySet<ClientDefect>) {
+    this.accessToken = accessToken;
     this.providerUrl = providerUrl;
+    this.defects = defects;
   }
 
-  getJson<Body = unknown>(path: string, query: Readonly<Record<string, string>> = {}): Promise<RsResponse<Body>> {
-    return this.request("GET", path, undefined, query);
-  }
-
-  postJson<Body = unknown>(path: string, body: unknown): Promise<RsResponse<Body>> {
-    return this.request("POST", path, body);
-  }
-
-  private async request<Body>(
-    method: string,
-    path: string,
-    body?: unknown,
-    query: Readonly<Record<string, string>> = {}
-  ): Promise<RsResponse<Body>> {
+  async getJson<Body = unknown>(path: string, query: Readonly<Record<string, string>> = {}): Promise<RsResponse<Body>> {
+    if (!this.accessToken) {
+      return { error: { code: "no_authorized_grant" }, ok: false, status: 0 };
+    }
     const url = new URL(path, `${this.providerUrl}/`);
     for (const [key, value] of Object.entries(query)) {
       url.searchParams.set(key, value);
     }
     const response = await fetch(url, {
-      method,
+      method: "GET",
       headers: {
         Accept: "application/json",
         Authorization: `Bearer ${this.accessToken}`,
         "User-Agent": "@pdpp/mcp-server",
-        ...(body === undefined ? {} : { "Content-Type": "application/json" }),
+        ...(this.defects.has("omit-http-version") || (query.cursor && this.defects.has("omit-version-on-continuation"))
+          ? {}
+          : { "PDPP-Version": "0.1" }),
       },
-      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     });
+    const confirmed = response.headers.get("pdpp-version");
+    const exact =
+      confirmed === "0.1" ||
+      (this.defects.has("parse-version-as-number") && Number.parseFloat(confirmed ?? "") === 0.1);
+    if (response.ok && !exact && !this.defects.has("accept-unconfirmed-version")) {
+      await response.body?.cancel();
+      return { error: { code: "protocol_error" }, ok: false, status: response.status };
+    }
     const contentType = response.headers.get("content-type") ?? "";
     const parsed = contentType.includes("application/json") ? await response.json() : await response.text();
     if (response.ok) {
+      // A 2xx answer that is not a JSON object carries no list or record: it is not a success to report.
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+        return { error: { code: "protocol_error" }, ok: false, status: response.status };
+      }
       return { body: parsed as Body, ok: true, status: response.status };
     }
     const envelope = parsed && typeof parsed === "object" && "error" in parsed ? parsed.error : parsed;
@@ -179,6 +474,34 @@ function shouldRetryUnknownError(response: RsResponse): boolean {
   return !response.ok && response.status >= 400 && typeof response.error.code === "string";
 }
 
+/** The list envelope of Section 8: `object: "list"`, a `data` array, a boolean `has_more`, and `next_changes_since` on a terminal incremental page. */
+function isListEnvelope(body: unknown, incremental: boolean): boolean {
+  if (!body || typeof body !== "object") {
+    return false;
+  }
+  const page = body as Record<string, unknown>;
+  const { has_more: hasMore } = page;
+  return (
+    page.object === "list" &&
+    Array.isArray(page.data) &&
+    typeof hasMore === "boolean" &&
+    (hasMore || !incremental || responseBodyField(body, "next_changes_since") !== undefined)
+  );
+}
+
+function isSyncRecord(value: unknown): value is SyncRecord {
+  if (!value || typeof value !== "object") {
+    return false;
+  }
+  const row = value as Record<string, unknown>;
+  if (typeof row.id !== "string" || typeof row.instance_id !== "string") {
+    return false;
+  }
+  return "deleted" in row
+    ? row.deleted === true && !("data" in row)
+    : typeof row.data === "object" && row.data !== null && !Array.isArray(row.data);
+}
+
 function responseBodyField(body: unknown, field: string): string | undefined {
   if (!body || typeof body !== "object") {
     return undefined;
@@ -187,19 +510,37 @@ function responseBodyField(body: unknown, field: string): string | undefined {
   return typeof value === "string" ? value : undefined;
 }
 
-async function readBody(request: IncomingMessage): Promise<unknown> {
+async function readBody(request: IncomingMessage): Promise<{
+  readonly value: unknown;
+  readonly captured: unknown;
+  readonly rawBody?: string;
+  readonly tooLarge?: true;
+}> {
   const chunks: Buffer[] = [];
+  let bytes = 0;
   for await (const chunk of request) {
-    chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+    const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+    bytes += buffer.length;
+    if (bytes > MAX_REQUEST_BODY_BYTES) {
+      chunks.length = 0;
+      request.pause();
+      return { value: undefined, captured: undefined, tooLarge: true };
+    }
+    chunks.push(buffer);
   }
   if (chunks.length === 0) {
-    return undefined;
+    return { value: undefined, captured: undefined };
   }
   const text = Buffer.concat(chunks).toString("utf8");
+  const mediaType = request.headers["content-type"]?.split(";")[0]?.trim().toLowerCase();
+  if (mediaType === "application/x-www-form-urlencoded") {
+    return { value: text, captured: Object.fromEntries(new URLSearchParams(text)), rawBody: text };
+  }
   try {
-    return JSON.parse(text);
+    const parsed = JSON.parse(text);
+    return { value: parsed, captured: parsed };
   } catch {
-    return text;
+    return { value: text, captured: text };
   }
 }
 
@@ -209,7 +550,7 @@ function writeJson(response: ServerResponse, status: number, body: unknown): voi
   response.end(JSON.stringify(body));
 }
 
-function requestHeaders(request: IncomingMessage): Readonly<Record<string, string>> {
+export function requestHeaders(request: IncomingMessage): Readonly<Record<string, string>> {
   const headers: Record<string, string> = {};
   for (const [key, value] of Object.entries(request.headers)) {
     if (typeof value === "string") {
@@ -232,47 +573,246 @@ function queryValues(url: URL): Readonly<Record<string, string>> {
  * that this package constructs needs. An external client process may need the fixture URL before it starts, so the fixture
  * can also be started as a separate step.
  */
-export async function startClientFixture(): Promise<ClientFixture> {
-  return await startFixture();
+export async function startClientFixture(
+  tokenResponse?: Readonly<Record<string, unknown>>,
+  registration?: ClientFixtureRegistration,
+  discovery?: ClientFixtureDiscovery,
+  refreshResponse?: Readonly<Record<string, unknown>>,
+  options?: ClientFixtureOptions
+): Promise<CoreClientFixture> {
+  return await startFixture(tokenResponse, registration, discovery, refreshResponse, options);
 }
 
-async function startFixture(): Promise<ClientFixture> {
+async function startFixture(
+  tokenResponse?: Readonly<Record<string, unknown>>,
+  registration?: ClientFixtureRegistration,
+  discovery?: ClientFixtureDiscovery,
+  refreshResponse?: Readonly<Record<string, unknown>>,
+  options: ClientFixtureOptions = {}
+): Promise<CoreClientFixture & { readonly accessToken: string }> {
+  const queryBase = discovery?.queryBase ?? DEFAULT_QUERY_BASE;
+  const accessToken = randomBytes(24).toString("base64url");
+  let controlledTime: number | undefined;
+  const clock = () => controlledTime ?? (options.clock ?? Date.now)();
+  const authorize = createFixtureAuthorization(registration, { ...options, clock });
+  const resources = createFixtureResources(
+    queryBase,
+    options.sources ?? DEFAULT_SOURCES,
+    options.records,
+    options.blobs
+  );
   const requests: ClientRequest[] = [];
+  registerCapturedClientSession(() => requests.slice());
+  let respondedWithExpiry = false;
+  let tokenIssued = false;
+  let refreshIssued = false;
+  let fault: Parameters<CoreClientFixture["configureFault"]>[0];
+  let scriptedReads = false;
   let configuredResponse: ClientFixtureResponse = {
     kind: "page",
     nextChangesSince: "changes-since-fixture-token",
     nextCursor: "page-fixture-token",
   };
 
+  function successPage(
+    config: Exclude<ClientFixtureResponse, { kind: "error" }>,
+    cursor: string | null
+  ): ClientFixturePage {
+    switch (config.kind) {
+      case "page":
+        return config;
+      case "paginated-session":
+        return cursor === config.first.nextCursor ? config.terminal : config.first;
+      case "expired-cursor":
+        return {
+          kind: "page",
+          nextChangesSince: respondedWithExpiry ? "changes-since-after-full-resync" : config.expiredCursor,
+        };
+      default:
+        return config satisfies never;
+    }
+  }
+
   // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: one fixture handler must expose each protocol response mode so the request log remains the single independent observation.
   const server: Server = createServer(async (request, response) => {
-    const url = new URL(request.url ?? "/", "http://fixture.invalid");
-    const body = await readBody(request);
-    requests.push({
-      ...(body === undefined ? {} : { body }),
+    // A restarted listener reuses its port. Each exchange must open its own socket.
+    response.setHeader("Connection", "close");
+    const origin = `http://127.0.0.1:${request.socket.localPort}`;
+    const url = new URL(request.url ?? "/", origin);
+    if (requests.length >= MAX_REQUEST_LOG_ENTRIES) {
+      writeJson(response, 503, { error: "fixture_request_limit" });
+      return;
+    }
+    const exchange = await readBody(request).then(
+      (parsedBody) => parsedBody,
+      () => undefined
+    );
+    if (!exchange || response.destroyed) {
+      return;
+    }
+    if (exchange.tooLarge) {
+      writeJson(response, 413, { error: "request_too_large" });
+      return;
+    }
+    const body = exchange.value;
+    const captured = {
+      ...(exchange.captured === undefined ? {} : { body: exchange.captured }),
       headers: requestHeaders(request),
       method: request.method ?? "GET",
       path: url.pathname,
       query: queryValues(url),
+      queryString: url.search,
+      ...(exchange.rawBody === undefined ? {} : { rawBody: exchange.rawBody }),
+    };
+    const captureIndex = requests.push(captured) - 1;
+    response.once("finish", () => {
+      const prior = requests[captureIndex];
+      if (prior) {
+        const finished = {
+          ...prior,
+          responseStatus: response.statusCode,
+          responseVersion: responseVersionShape(response.getHeader("pdpp-version")),
+        };
+        transferIssuedTokens(prior, finished);
+        requests[captureIndex] = finished;
+      }
     });
-
-    if (request.method === "POST" && url.pathname === "/authorize") {
-      writeJson(response, 200, {
-        access_token: "client-fixture-access-token",
-        grant: { source: { id: "https://fixture.invalid/source", kind: "connector" } },
-      });
+    if (url.origin !== origin) {
+      writeJson(response, 400, { error: "invalid_request" });
+      return;
+    }
+    const override = await fault?.(structuredClone(captured));
+    if (override) {
+      for (const [name, value] of Object.entries(override.headers ?? {})) {
+        response.setHeader(name, value);
+      }
+      if (override.body === undefined) {
+        response.writeHead(override.status).end();
+      } else {
+        writeJson(response, override.status, override.body);
+      }
       return;
     }
 
-    if (request.method !== "GET" || !RECORDS_PATH.test(url.pathname)) {
-      writeJson(response, 404, { error: { code: "not_found", type: "not_found_error" } });
+    if (tokenResponse && request.method === "POST" && url.pathname === "/token") {
+      response.setHeader("Cache-Control", "no-store");
+      response.setHeader("Pragma", "no-cache");
+      const form = new URLSearchParams(typeof body === "string" ? body : "");
+      if (refreshResponse && form.get("grant_type") === "refresh_token") {
+        if (
+          !tokenIssued ||
+          refreshIssued ||
+          typeof tokenResponse.refresh_token !== "string" ||
+          form.get("refresh_token") !== tokenResponse.refresh_token ||
+          request.headers["content-type"]?.split(";")[0]?.trim().toLowerCase() !== "application/x-www-form-urlencoded"
+        ) {
+          writeJson(response, 400, { error: "invalid_grant" });
+          return;
+        }
+        refreshIssued = true;
+        writeJson(response, 200, refreshResponse);
+        return;
+      }
+      if (tokenIssued) {
+        writeJson(response, 400, { error: "invalid_grant" });
+        return;
+      }
+      tokenIssued = true;
+      writeJson(response, 200, tokenResponse);
+      return;
+    }
+
+    const handled = authorize.handle(
+      captured.method,
+      url,
+      body,
+      request.headers["content-type"],
+      response,
+      request.headers.authorization
+    );
+    if (handled) {
+      if (handled.pushedRequestUri) {
+        const pushed = { ...captured, pushedRequestUri: handled.pushedRequestUri };
+        transferIssuedTokens(captured, pushed);
+        requests[captureIndex] = pushed;
+      }
+      return;
+    }
+
+    if (request.method === "GET" && url.pathname === RESOURCE_METADATA_PATH) {
+      if (discovery?.metadataVersion) {
+        response.setHeader("PDPP-Version", discovery.metadataVersion);
+      }
+      const document: Record<string, unknown> = {
+        resource: origin,
+        authorization_servers: [origin],
+        pdpp_core_query_base: `${origin}${queryBase}`,
+        pdpp_token_kinds_supported: ["client"],
+        pdpp_self_export_supported: false,
+        pdpp_provider_connect_version: "0.1",
+        ...discovery?.metadata,
+      };
+      writeJson(response, 200, Object.fromEntries(Object.entries(document).filter(([, v]) => v !== undefined)));
+      return;
+    }
+
+    response.setHeader("Request-Id", `fixture-read-${requests.length}`);
+    let path: ReturnType<typeof resourcePath>;
+    try {
+      path = resourcePath(queryBase, url.pathname);
+    } catch {
+      resourceError(response, 400, "invalid_request");
+      return;
+    }
+    if (!(path && (request.method === "GET" || (path.kind === "blob" && request.method === "HEAD")))) {
+      resourceError(response, 404, "not_found");
+      return;
+    }
+
+    const bearer = request.headers.authorization;
+    const presented = BEARER.exec(bearer ?? "")?.groups?.token;
+    const legacyToken =
+      presented === accessToken ||
+      (tokenIssued && typeof tokenResponse?.access_token === "string" && presented === tokenResponse.access_token) ||
+      (refreshIssued &&
+        typeof refreshResponse?.access_token === "string" &&
+        presented === refreshResponse.access_token);
+    const active = presented ? authorize.grants.readAccess(presented) : {};
+    if (!(legacyToken || active.grant)) {
+      const version = request.headers["pdpp-version"];
+      if (version === undefined || version === "0.1") {
+        response.setHeader("PDPP-Version", "0.1");
+      }
+      if (presented && authorize.grants.faultEnabled("RS-19") && !authorize.grants.knowsToken(presented)) {
+        resourceError(response, 401, "authentication_error");
+      } else {
+        rejectBearer(bearer, origin, response, active.error);
+      }
+      return;
+    }
+
+    if (!(legacyToken || selectResourceVersion(captured.headers["pdpp-version"], response))) {
+      return;
+    }
+    if ((path.kind !== "records" && path.kind !== "record") || !(legacyToken || scriptedReads)) {
+      if (active.grant) {
+        resources.serve(url, path, active.grant, response);
+      } else {
+        resourceError(response, 403, "grant_stream_not_allowed");
+      }
       return;
     }
 
     if (configuredResponse.kind === "error") {
+      response.setHeader("PDPP-Version", "0.1");
+      if (configuredResponse.challenge !== undefined) {
+        response.setHeader("WWW-Authenticate", configuredResponse.challenge);
+      }
       writeJson(response, configuredResponse.status, {
         error: {
           code: configuredResponse.code,
+          message: "The fixture rejected the read.",
+          request_id: `fixture-read-${requests.length}`,
           ...(configuredResponse.type === undefined ? {} : { type: configuredResponse.type }),
         },
       });
@@ -283,98 +823,409 @@ async function startFixture(): Promise<ClientFixture> {
       configuredResponse.kind === "expired-cursor" &&
       url.searchParams.get("changes_since") === configuredResponse.expiredCursor
     ) {
+      respondedWithExpiry = true;
       writeJson(response, 410, { error: { code: "cursor_expired", type: "gone_error" } });
       return;
     }
 
-    let nextChangesSince: string | undefined;
-    if (configuredResponse.kind === "page") {
-      ({ nextChangesSince } = configuredResponse);
-    } else if (url.searchParams.has("changes_since")) {
-      nextChangesSince = "changes-since-after-full-resync";
-    } else {
-      nextChangesSince = configuredResponse.expiredCursor;
+    const page = successPage(configuredResponse, url.searchParams.get("cursor"));
+    if (page.version !== null) {
+      response.setHeader(
+        "PDPP-Version",
+        typeof page.version === "string" ? page.version : [...(page.version ?? ["0.1"])]
+      );
     }
-
+    const detailId = path.kind === "record" ? path.id : undefined;
+    if (detailId) {
+      const row = page.records?.find(
+        (r) =>
+          r.id === detailId &&
+          (!url.searchParams.has("instance_id") || r.instance_id === url.searchParams.get("instance_id"))
+      );
+      if (row) {
+        writeJson(response, 200, { object: "record", stream: path.name, ...row });
+      } else {
+        writeJson(response, 404, {
+          error: {
+            type: "not_found_error",
+            code: "not_found",
+            message: "Record not visible.",
+            request_id: `fixture-read-${requests.length}`,
+          },
+        });
+      }
+      return;
+    }
+    recordIssuedTokens(requests[captureIndex] ?? captured, {
+      cursor: page.nextCursor,
+      changesSince: page.nextChangesSince,
+    });
     writeJson(response, 200, {
-      data: [],
-      has_more: false,
-      next_changes_since: nextChangesSince,
-      next_cursor: configuredResponse.kind === "page" ? configuredResponse.nextCursor : configuredResponse.cursor,
+      url: url.pathname,
+      ...page.extraMembers,
+      data: (page.records ?? []).map((record) => ({ object: "record", stream: path.name, ...record })),
+      has_more: page.hasMore ?? false,
+      next_changes_since: page.nextChangesSince,
+      next_cursor: page.nextCursor,
       object: "list",
     });
   });
 
+  // The listener stays bound for the fixture's whole life, so a simulated crash never releases the port
+  // to another process. While crashed, every connection is destroyed at once.
+  let crashed = false;
+  let closing: Promise<void> | undefined;
+
+  server.on("connection", (socket) => {
+    if (crashed) {
+      socket.destroy();
+    }
+  });
+
+  function crash() {
+    crashed = true;
+    server.closeAllConnections();
+    return Promise.resolve();
+  }
+
+  function stop() {
+    if (!closing) {
+      crashed = true;
+      closing = new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve())));
+      server.closeAllConnections();
+    }
+    return closing;
+  }
+
   await new Promise<void>((resolve, reject) => {
     server.once("error", reject);
-    server.listen(0, "127.0.0.1", () => resolve());
+    server.listen(0, "127.0.0.1", () => {
+      server.off("error", reject);
+      resolve();
+    });
   });
   const address = server.address();
   if (!address || typeof address === "string") {
     throw new Error("Client fixture did not receive a TCP address.");
   }
+  const { port } = address;
+  const url = `http://127.0.0.1:${port}`;
+  const id = registration?.clientId ?? "fixture-client";
+  const secret = registration?.clientSecret;
+  const tokenLifecycle: TokenLifecycleStandIn = {
+    kind: "tokens",
+    limits: [TOKEN_LIFECYCLE_MEMORY_LIMIT],
+    metadataUrl: `${url}${FIXTURE_AS_PATHS.metadata}`,
+    client: {
+      id,
+      redirectUri: registration?.redirectUri ?? `${url}/callback`,
+      authentication: secret === undefined ? "public" : "confidential",
+      ...(secret === undefined
+        ? {}
+        : {
+            headers: {
+              Authorization: `Basic ${Buffer.from(`${encodeURIComponent(id)}:${encodeURIComponent(secret)}`).toString("base64")}`,
+            },
+          }),
+    },
+    ordinaryDetail: structuredClone(FIXTURE_SELECTION),
+    approve: (authorizationUrl, choice) =>
+      authorize.decideAs(choice?.expiresAt === undefined ? {} : { expiresAt: choice.expiresAt }, async () => {
+        const response = await fetch(authorizationUrl, { redirect: "manual" });
+        return response.status === 302 ? response.headers.get("location") : null;
+      }),
+    introspect: (token) => Promise.resolve(structuredClone(authorize.grants.introspect(token))),
+    read: (token) =>
+      fetch(`${url}${queryBase}/streams`, { headers: { Authorization: `Bearer ${token}`, "PDPP-Version": "0.1" } }),
+    controls: {
+      advanceTo(time) {
+        if (!Number.isFinite(time) || time < clock()) {
+          return Promise.reject(new Error("The fixture clock can only advance to a finite instant."));
+        }
+        controlledTime = time;
+        return Promise.resolve();
+      },
+      crash,
+      crashAfterNextRevocation() {
+        authorize.grants.interruptNextRevocation(() => {
+          void crash();
+        });
+        return Promise.resolve();
+      },
+      restart() {
+        crashed = false;
+        return Promise.resolve();
+      },
+      endGrant(grantId, disposition) {
+        authorize.grants.endGrant(grantId, disposition);
+        return Promise.resolve();
+      },
+    },
+    fault: authorize.grants.fault,
+  };
 
   return {
-    close: () => new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve()))),
+    close: stop,
     configure: (response) => {
       configuredResponse = response;
+      scriptedReads = true;
+      respondedWithExpiry = false;
     },
+    configureAuthorizationServer: authorize.configureMetadata,
+    configureOwner: authorize.configureOwner,
+    configureFault: (next) => {
+      fault = next;
+    },
+    endGrant: authorize.grants.endGrant,
+    disableLifecycleToken: authorize.grants.disableLifecycleToken,
+    lifecycleReports: authorize.grants.reports,
+    replaceRecords: resources.replaceRecords,
+    accessToken,
+    issuedAuthorizations: authorize.issuedAuthorizations,
+    ...(refreshResponse ? { issuedRefresh: () => refreshIssued } : {}),
     requestLog: () => requests.slice(),
-    url: `http://127.0.0.1:${address.port}`,
+    url,
+    tokenLifecycle,
   };
 }
 
 export async function createPdppClientUnderTest(
   defects: readonly ClientDefect[] = [],
-  options: { readonly declaresProvenancePolicy?: boolean } = {}
+  options: { readonly declaresProvenancePolicy?: boolean; readonly selectsByView?: boolean } = {}
 ): Promise<ClientUnderTest> {
   const fixture = await startFixture();
   const defectSet = new Set(defects);
-  const client = new SyntheticRsClient(fixture.url);
-  let nextChangesSince: string | undefined;
-  let nextCursor: string | undefined;
+  const client = new SyntheticRsClient(fixture.url, fixture.accessToken, defectSet);
+  interface SyncState {
+    readonly nextChangesSince: string | undefined;
+    readonly nextCursor: string | undefined;
+    readonly records: Map<string, SyncRecord>;
+  }
+  const syncStates = new Map<string, SyncState>();
   let grantSourceKind: string | undefined;
+
+  // Suite fixtures exercise terminal and two-page syncs; allow 128 pages before
+  // treating a non-terminating continuation chain as a protocol error.
+  const MAX_SYNC_PAGES = 128;
 
   function getPage(stream: string, query: Readonly<Record<string, string>>): Promise<RsResponse> {
     return client.getJson(`/v1/streams/${encodeURIComponent(stream)}/records`, query);
   }
 
-  async function syncOnce(stream: string): Promise<ClientActionResult> {
-    const response = await getPage(stream, {});
-    if (response.ok) {
-      nextChangesSince = responseBodyField(response.body, "next_changes_since");
-      nextCursor = responseBodyField(response.body, "next_cursor");
+  function applySyncRecords(records: Map<string, SyncRecord>, rows: readonly SyncRecord[]): void {
+    for (const row of rows) {
+      const key = JSON.stringify([row.instance_id, row.id]);
+      if ("deleted" in row) {
+        records.delete(key);
+        if (defectSet.has("ignore-tombstone-instance")) {
+          const otherKeys = [...records].filter(([, held]) => held.id === row.id).map(([recordKey]) => recordKey);
+          for (const recordKey of otherKeys) {
+            records.delete(recordKey);
+          }
+        }
+        continue;
+      }
+      const existing = records.get(key);
+      records.set(key, keptCopy(defectSet, existing, row));
+    }
+  }
+
+  function rejectsResponseExtension(body: { readonly data: readonly SyncRecord[] }): boolean {
+    return (
+      (defectSet.has("reject-extended-list") && Object.hasOwn(body, "future_page_hint")) ||
+      (defectSet.has("reject-extended-record") && body.data.some((row) => Object.hasOwn(row, "future_record_hint")))
+    );
+  }
+
+  function recordsAtStart(previous: SyncState | undefined, changesSince?: string): Map<string, SyncRecord> {
+    const reset = changesSince === "beginning" && !defectSet.has("retain-old-baseline");
+    return new Map(reset ? undefined : previous?.records);
+  }
+
+  function decodeSyncPage(body: unknown, incremental: boolean) {
+    if (!isListEnvelope(body, incremental)) {
+      return;
+    }
+    const page = body as { readonly data: readonly SyncRecord[]; readonly has_more: boolean };
+    return page.data.every(isSyncRecord) && !rejectsResponseExtension(page) ? page : undefined;
+  }
+
+  function commitSync(
+    stream: string,
+    baseline: SyncState | undefined,
+    state: SyncState,
+    response: RsResponse
+  ): ClientActionResult {
+    if (syncStates.get(stream) !== baseline) {
+      return { errorCode: "sync_superseded", ok: false, status: response.status };
+    }
+    syncStates.set(stream, state);
+    return actionResult(response);
+  }
+
+  async function sync(
+    stream: string,
+    baseline: SyncState | undefined,
+    changesSince?: string
+  ): Promise<ClientActionResult> {
+    const records = recordsAtStart(baseline, changesSince);
+    const query = changesSince === undefined ? {} : { changes_since: changesSince };
+    let response = await getPage(stream, query);
+    let nextCursor: string | undefined;
+    const pageCursors = new Set<string>();
+    let pages = 0;
+    while (response.ok) {
+      pages += 1;
+      const body = decodeSyncPage(response.body, changesSince !== undefined);
+      if (!body) {
+        return { errorCode: "protocol_error", ok: false, status: response.status };
+      }
+      applySyncRecords(records, body.data);
+      const cursor = responseBodyField(body, "next_cursor");
+      nextCursor = cursor ?? nextCursor;
+      if (!body.has_more) {
+        const nextChangesSince = responseBodyField(body, "next_changes_since");
+        return commitSync(stream, baseline, { records, nextChangesSince, nextCursor }, response);
+      }
+      if (!cursor || pageCursors.has(cursor) || pages >= MAX_SYNC_PAGES) {
+        return { errorCode: "protocol_error", ok: false, status: response.status };
+      }
+      pageCursors.add(cursor);
+      // biome-ignore lint/performance/noAwaitInLoops: each response supplies the cursor for the next page.
+      response = await getPage(stream, {
+        ...(defectSet.has("omit-sync-context-on-continuation") ? {} : query),
+        cursor,
+      });
     }
     return actionResult(response);
   }
 
+  async function syncWithRecovery(stream: string, changesSince: string): Promise<ClientActionResult> {
+    const baseline = syncStates.get(stream);
+    const result = await sync(stream, baseline, changesSince);
+    if (!result.ok && result.status === 410 && result.errorCode === "cursor_expired") {
+      if (defectSet.has("retry-expired-cursor")) {
+        return await sync(stream, baseline, changesSince);
+      }
+      return await sync(stream, baseline, defectSet.has("omit-beginning-on-recovery") ? undefined : "beginning");
+    }
+    return result;
+  }
+
   return {
     declaresProvenancePolicy: options.declaresProvenancePolicy ?? true,
-    // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: this adapter deliberately keeps the client defect switches beside the action they mutate so each receipt names one behavior change.
+    // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: one synthetic authorization flow carries each seeded defect switch.
     authorize: async (selection) => {
+      const selectedStreams = Array.isArray(selection.streams) ? (selection.streams as Record<string, unknown>[]) : [];
+      if (options.selectsByView === false && selectedStreams.some((row) => row.view !== undefined)) {
+        return { ok: false, status: 0 };
+      }
       const requestSelection = {
         ...selection,
+        ...(defectSet.has("normalize-view-uri") || defectSet.has("resolve-view-identifier")
+          ? {
+              streams: selectedStreams.map((row) =>
+                typeof row.view === "string" ? { ...row, view: viewOnTheWire(row.view, defectSet) } : row
+              ),
+            }
+          : {}),
+        ...(defectSet.has("omit-purpose-description") ? { purpose_description: " " } : {}),
         ...(defectSet.has("add-selection-display") ? { display: "client supplied" } : {}),
-        ...(defectSet.has("assume-source-kind") ? { source: { kind: "provider_native" } } : {}),
+        ...(defectSet.has("assume-source-kind")
+          ? { source: { ...(selection.source as object), kind: "provider_native" } }
+          : {}),
+        ...(defectSet.has("introduce-declaration-authority")
+          ? { source: { ...(selection.source as object), declaration_uri: "https://client.invalid/declaration.json" } }
+          : {}),
       };
-      const response = await client.postJson("/authorize", { authorization_details: [requestSelection] });
-      if (response.ok) {
-        const grant =
-          response.body && typeof response.body === "object"
-            ? (response.body as Record<string, unknown>).grant
-            : undefined;
-        const source = grant && typeof grant === "object" ? (grant as Record<string, unknown>).source : undefined;
-        grantSourceKind =
-          source && typeof source === "object" && typeof (source as Record<string, unknown>).kind === "string"
-            ? ((source as Record<string, unknown>).kind as string)
-            : undefined;
+      const metadata = (await (await fetch(`${fixture.url}/.well-known/oauth-authorization-server`)).json()) as {
+        authorization_details_types_supported?: unknown;
+        authorization_endpoint: string;
+        pdpp_processing_permissions_supported?: unknown;
+        token_endpoint: string;
+      };
+      const knownMembers = new Set([
+        "issuer",
+        "authorization_endpoint",
+        "token_endpoint",
+        "pushed_authorization_request_endpoint",
+        "revocation_endpoint",
+        "revocation_endpoint_auth_methods_supported",
+        "pdpp_grant_lifecycle_endpoint",
+        "authorization_details_types_supported",
+        "pdpp_processing_permissions_supported",
+        "response_types_supported",
+        "grant_types_supported",
+        "token_endpoint_auth_methods_supported",
+        "code_challenge_methods_supported",
+      ]);
+      if (
+        defectSet.has("reject-unknown-authorization-metadata") &&
+        Object.keys(metadata).some((member) => !knownMembers.has(member))
+      ) {
+        return { ok: false, status: 0 };
       }
-      if (!response.ok && defectSet.has("throw-on-unknown-error")) {
-        throw new Error("authorization request failed");
+      const supportsType =
+        Array.isArray(metadata.authorization_details_types_supported) &&
+        metadata.authorization_details_types_supported.includes(FIXTURE_SELECTION.type);
+      if (!(supportsType || defectSet.has("skip-detail-type-check"))) {
+        return { ok: false, status: 0 };
       }
-      return actionResult(response, grantSourceKind);
+      const { pdpp_processing_permissions_supported: permissions } = metadata;
+      const advertised = Array.isArray(permissions) ? permissions : [];
+      if (
+        !defectSet.has("request-unadvertised-permission") &&
+        Array.isArray(selection.processing_permissions) &&
+        selection.processing_permissions.some((permission) => !advertised.includes(permission))
+      ) {
+        return { ok: false, status: 0 };
+      }
+      const verifier = randomBytes(32).toString("base64url");
+      const redirect = `${fixture.url}/callback`;
+      const params = new URLSearchParams({
+        response_type: "code",
+        client_id: "fixture-client",
+        redirect_uri: redirect,
+        code_challenge_method: "S256",
+        code_challenge: createHash("sha256").update(verifier).digest("base64url"),
+        authorization_details: JSON.stringify([requestSelection]),
+      });
+      const approval = await fetch(`${metadata.authorization_endpoint}?${params}`, { redirect: "manual" });
+      const location = approval.headers.get("location");
+      if (!location) {
+        return { ok: false, status: approval.status };
+      }
+      const token = await fetch(metadata.token_endpoint, {
+        method: "POST",
+        body: new URLSearchParams({
+          grant_type: "authorization_code",
+          code: new URL(location).searchParams.get("code") ?? "",
+          client_id: "fixture-client",
+          redirect_uri: redirect,
+          code_verifier: verifier,
+        }),
+      });
+      const result = (await token.json().catch(() => ({}))) as {
+        access_token?: string;
+        authorization_details?: { grant?: { source?: { kind?: string } } }[];
+      };
+      // Fail closed: a token is installed only with the covered grant it was issued for.
+      const covered = result.authorization_details?.[0]?.grant;
+      const sourceKind = covered?.source?.kind;
+      const grantViolations = covered ? grantSchemaViolations(covered) : [{ path: "", message: "no grant" }];
+      if (!(token.ok && result.access_token && typeof sourceKind === "string" && grantViolations.length === 0)) {
+        client.accessToken = "";
+        grantSourceKind = undefined;
+        return { ok: false, status: token.status };
+      }
+      client.accessToken = result.access_token;
+      grantSourceKind = sourceKind;
+      return { ok: token.ok, status: token.status };
     },
     fixture,
+    surfacesPeerOutcome: true,
+    storedCopy: async (stream) => [...(syncStates.get(stream)?.records.values() ?? [])],
+    // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: one stand-in page read carries each seeded client defect switch and validates the list envelope as sync does.
     readPage: async (stream, cursor) => {
       const sentCursor =
         cursor === undefined || !defectSet.has("construct-cursor") ? cursor : `${cursor}-constructed-by-client`;
@@ -382,7 +1233,7 @@ export async function createPdppClientUnderTest(
       if (
         !response.ok &&
         defectSet.has("retry-revoked-grant") &&
-        response.status === 403 &&
+        response.status === 401 &&
         response.error.code === "grant_revoked"
       ) {
         return actionResult(await getPage(stream, sentCursor === undefined ? {} : { cursor: sentCursor }));
@@ -398,25 +1249,45 @@ export async function createPdppClientUnderTest(
         defectSet.has("override-status-with-error-code") &&
         response.error.code === "cursor_expired"
       ) {
+        // The defect treats the code as a 410: it acts on that, starting again from `beginning`.
+        await getPage(stream, { changes_since: "beginning" });
         return { errorCode: response.error.code, errorType: response.error.type, ok: false, status: 410 };
       }
-      return actionResult(response, grantSourceKind);
+      if (response.ok && !isListEnvelope(response.body, sentCursor !== undefined)) {
+        return {
+          errorCode: "protocol_error",
+          ok: false,
+          ...(grantSourceKind === undefined ? {} : { sourceKindRead: grantSourceKind }),
+          status: response.status,
+        };
+      }
+      const result = actionResult(response, grantSourceKind);
+      const pageBody = response.ok ? (response.body as { readonly data?: unknown }) : undefined;
+      if (!response.ok || response.status !== 200 || !Array.isArray(pageBody?.data)) {
+        return result;
+      }
+      const recordIds = pageBody.data.flatMap((row) =>
+        typeof row === "object" && row !== null && "id" in row && typeof row.id === "string" ? [row.id] : []
+      );
+      return { ...result, recordIds };
     },
     syncAgain: async (stream) => {
-      const changesSince = defectSet.has("reuse-next-cursor-as-changes-since") ? nextCursor : nextChangesSince;
-      const response = await getPage(stream, changesSince === undefined ? {} : { changes_since: changesSince });
-      if (!response.ok && response.status === 410 && response.error.code === "cursor_expired") {
-        if (defectSet.has("retry-expired-cursor")) {
-          return actionResult(await getPage(stream, changesSince === undefined ? {} : { changes_since: changesSince }));
-        }
-        return syncOnce(stream);
-      }
-      if (!response.ok && defectSet.has("throw-on-unknown-error") && shouldRetryUnknownError(response)) {
+      const state = syncStates.get(stream);
+      const changesSince = defectSet.has("reuse-next-cursor-as-changes-since")
+        ? state?.nextCursor
+        : state?.nextChangesSince;
+      const result = await syncWithRecovery(stream, changesSince ?? "beginning");
+      if (
+        !result.ok &&
+        result.status >= 400 &&
+        defectSet.has("throw-on-unknown-error") &&
+        typeof result.errorCode === "string"
+      ) {
         throw new Error("unknown error code parser failed");
       }
-      return actionResult(response);
+      return result;
     },
-    syncOnce,
+    syncOnce: (stream) => syncWithRecovery(stream, "beginning"),
   };
 }
 

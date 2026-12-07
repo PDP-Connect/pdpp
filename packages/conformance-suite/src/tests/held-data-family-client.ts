@@ -1,0 +1,143 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+//
+// Client duties of Core Section 9 (lines 2616-2653) as held-data family cases.
+
+import { isDeepStrictEqual } from "node:util";
+import type { SyncRecord } from "../harness/client-adapter.ts";
+import type { HeldDataFamily } from "../harness/families/held-data.ts";
+import type { ConformanceCase, FamilyCase } from "../harness/runner.ts";
+import { CLIENT_CASES } from "./client.ts";
+import { CLIENT_DISCONNECT_FAMILY_CASES } from "./client-disconnect.ts";
+import { finishHeldDataScenario } from "./held-data.ts";
+import { legacyFamilyCase, PEER_LOG } from "./held-data-family-legacy.ts";
+import type { HeldDataLabel } from "./held-data-family-records.ts";
+import { heldDataRecords } from "./held-data-family-records.ts";
+
+const STREAM = "fixture_stream";
+const legacy = (caseId: string): ConformanceCase => {
+  const found = CLIENT_CASES.find((candidate) => candidate.caseId === caseId);
+  if (!found) {
+    throw new Error(`No client case ${caseId}`);
+  }
+  return found;
+};
+
+/** Legacy client oracle → the Section 9 client item it observes. */
+const BINDINGS: readonly (readonly [HeldDataLabel, string, { reader?: "authorization-result" }?])[] = [
+  ["CL-1", "CL-1/authorization-request-names-only-the-accepted-source"],
+  ["5.8-4-cl", "CL-1/selected-view-uri-is-sent-as-an-opaque-identifier"],
+  ["CL-2", "CL-2/grant-revocation-stops-further-requests"],
+  ["CL-3a", "CL-3/forwards-cursors-as-opaque-values"],
+  ["CL-3b", "CL-3/changes-since-does-not-reuse-next-cursor"],
+  ["CL-4", "CL-4/stores-terminal-next-changes-since"],
+  ["CL-5a", "CL-5/full-resync-after-cursor-expired"],
+  ["CL-5a", "CL-5/endpoint-cursor-expiry-also-full-resyncs"],
+  ["CL-5b", "CL-5/beginning-session-replaces-the-stored-copy"],
+  ["CL-5c", "CL-5/sync-record-replaces-fields-and-preserves-null"],
+  ["CL-7a", "CL-7/unknown-error-code-keeps-http-status-authoritative"],
+  ["CL-7b", "CL-7/status-incompatible-code-does-not-override-status"],
+  ["CL-7b", "CL-7/unknown-error-code-preserves-bearer-challenge"],
+  ["CL-7d", "CL-7/unknown-error-identifiers-do-not-break-parser"],
+  ["CL-8a", "CL-8/reads-source-kind-from-grant"],
+  ["CL-8b", "CL-8/unknown-source-kind-does-not-satisfy-known-kind-policy"],
+  ["CL-9a", "CL-9/later-read-stops-using-invalid-token"],
+  ["CL-10b", "CL-10/tombstone-matches-instance-and-record"],
+  ["CL-11a", "CL-11/empty-results-and-record-misses-stay-query-local"],
+  ["CL-12", "CL-12/requests-detail-type-only-after-metadata-establishes-support"],
+  ["CL-13a", "CL-13/uninterpretable-grant-prevents-disclosure-request"],
+  ["CL-13a", "CL-13/refresh-disclosure-requires-an-interpretable-result", { reader: "authorization-result" }],
+  ["CL-13a", "CL-13/multi-grant-disclosure-requires-an-interpretable-grant", { reader: "authorization-result" }],
+  [
+    "CL-13a",
+    "CL-13/multi-grant-refresh-disclosure-requires-an-interpretable-grant",
+    { reader: "authorization-result" },
+  ],
+  ["CL-13a", "CL-13/disclosure-requests-follow-the-issued-result"],
+  ["CL-13b", "CL-13/authorization-is-not-inferred-from-token-syntax"],
+  ["CL-14", "CL-14/accepts-projected-record-against-full-schema"],
+  ["CL-15b", "CL-15/ignores-list-and-record-response-extensions"],
+  ["CL-16b", "CL-16/ignores-unknown-evidence-type-and-role"],
+  ["CL-16c", "4.7-12/evidence-uri-is-not-retrieved-without-a-profile-definition"],
+  ["CL-16d", "4.7-9/unverifiable-binding-supplies-no-provenance"],
+  ["CL-16f", "4.7-10/delivered-evidence-is-not-verification"],
+  ["CL-18", "CL-18/unadvertised-permission-not-requested"],
+  ["CL-27", "CL-27/custom-purpose-request-includes-owner-description"],
+  ["CL-28", "CL-28/refresh-goes-to-the-issuer-that-delivered-the-grant"],
+  ["CL-28", "CL-28/lifecycle-query-goes-to-the-issuer-that-delivered-the-grant"],
+  ["CL-28", "CL-28/lifecycle-report-goes-to-the-issuer-that-delivered-the-grant"],
+  ["CL-32a", "CL-32/pins-http-version-on-record-read"],
+  ["CL-32a", "CL-32/rejects-unconfirmed-http-version-on-record-read"],
+  ["CL-32a", "CL-32/confirms-only-the-exact-http-version-identifier"],
+  ["CL-32a", "CL-32/pins-http-version-through-sync-pagination"],
+  ["CL-32a", "CL-32/refuses-data-from-unconfirmed-http-version"],
+  ["CL-32b", "CL-32/version-looking-query-base-does-not-select-the-http-contract"],
+  ["CL-33a", "CL-33/mandatory-fields-follow-the-issued-grant-before-disclosure"],
+  ["5.4-5", "5.4-5/client-does-not-override-display-descriptions"],
+  ["6.15-15", "6.15-15/job-sufficiency-depends-on-returned-records"],
+  ["4.11-3", "4.11-3/accepts-redacted-reference-in-place"],
+  ["8.5-6", "8.5-6/metadata-is-obtained-without-version-negotiation"],
+  ["S12-extensions-3", "12.4-3/resource-metadata-unknown-capability-is-ignored"],
+  ["S12-extensions-3", "12.4-3/authorization-server-metadata-unknown-capability-is-ignored"],
+];
+
+const copyData = (rows: readonly SyncRecord[], id: string) => {
+  const row = rows.find((candidate) => candidate.id === id);
+  return row && "data" in row ? row.data : undefined;
+};
+
+/** CL-5c for every returned record from any read (Core line 410): an ordinary page read replaces, never merges. */
+const ordinaryReadReplaces: FamilyCase<"heldData"> = {
+  caseId: "CL-5/ordinary-read-record-replaces-fields-and-preserves-null",
+  family: "heldData",
+  requirements: heldDataRecords("CL-5c"),
+  async run(family: HeldDataFamily) {
+    const client = await family.openClient({ caseId: ordinaryReadReplaces.caseId, requirementId: "CL-5c" });
+    return finishHeldDataScenario(
+      () => client.fixture.close(),
+      async () => {
+        const reads: readonly Record<string, unknown>[] = [
+          { title: "First", note: "Old" },
+          { title: "Second", note: null },
+          { title: "Third" },
+        ];
+        const copies: (Record<string, unknown> | undefined)[] = [];
+        let unread = false;
+        for (const data of reads) {
+          client.fixture.configure({
+            kind: "page",
+            records: [{ id: "row-a", instance_id: "instance-a", data }],
+          });
+          // biome-ignore lint/performance/noAwaitInLoops: each read must complete before the next page is configured.
+          const read = await client.ordinaryRead(STREAM);
+          if (!read.ok) {
+            unread = true;
+            break;
+          }
+          copies.push(copyData(await client.ordinaryCopy(STREAM), "row-a"));
+        }
+        // An observed mismatch fails even if a later read could not be answered.
+        const replaced = copies.every((copy, index) => isDeepStrictEqual(copy, reads[index]));
+        const observation = `Copy after each ordinary read: ${JSON.stringify(copies)}.`;
+        if (replaced && unread) {
+          return { outcome: "not-verified", missingInput: "An ordinary record read the fixture answered" };
+        }
+        return replaced
+          ? { outcome: "pass", evidence: [{ source: PEER_LOG, observation }] }
+          : {
+              outcome: "fail",
+              detail: `An ordinary read must replace the copy: an omitted field is removed and a present null is stored. ${observation}`,
+              evidence: [{ source: PEER_LOG, observation }],
+            };
+      }
+    );
+  },
+};
+
+export const HELD_DATA_CLIENT_CASES: readonly FamilyCase<"heldData">[] = [
+  ...BINDINGS.map(([id, caseId, client]) =>
+    legacyFamilyCase({ client, legacy: legacy(caseId), requirements: heldDataRecords(id) })
+  ),
+  ...CLIENT_DISCONNECT_FAMILY_CASES,
+  ordinaryReadReplaces,
+];

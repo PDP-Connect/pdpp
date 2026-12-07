@@ -1,0 +1,288 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+//
+// A lifecycle-durability case passes on a refusal only when the server decided it: a decoded
+// token error, a decoded inactive or unavailable introspection, or a client-error status. An empty
+// 5xx, a blank 2xx or an undecodable body decides nothing and leaves the case not verified. A
+// credential or read the server did serve fails the case even when another half is undecided.
+
+import { it } from "node:test";
+import { LIFECYCLE_DURABILITY_CASES } from "../src/tests/lifecycle-durability.ts";
+import type { Patch } from "./fixtures/lifecycle-decided.ts";
+import { expectOutcomes, targetWith } from "./fixtures/lifecycle-decided.ts";
+import type { LifecycleDefect } from "./fixtures/lifecycle-deployment.ts";
+
+const durability = (suffix: string) => LIFECYCLE_DURABILITY_CASES.find(({ caseId }) => caseId.endsWith(`/${suffix}`));
+const row = (suffix: string, label: string, patch: Patch, expected: string, defect?: LifecycleDefect) =>
+  [`${suffix} ${label}`, durability(suffix), targetWith(patch, defect), expected] as const;
+
+interface Refresh {
+  accessToken?: string;
+  refreshToken?: string;
+  status: number;
+  tokenResponseBody?: unknown;
+}
+const refusedRefresh: Refresh = { status: 400, tokenResponseBody: { error: "invalid_grant" } };
+
+// --- D1: restore of an erased grant ---
+const RESTORE = "D1-main-store-restore-never-revives-erased-grant";
+const afterRestore =
+  (refresh: Refresh, introspection: unknown): Patch =>
+  (fixture, restored) => ({
+    exchangeRefresh: (token) => (restored() ? Promise.resolve(refresh) : (fixture.exchangeRefresh?.(token) as never)),
+    introspect: (token) => (restored() ? Promise.resolve(introspection) : (fixture.introspect?.(token) as never)),
+  });
+const restoreRow = (refresh: Refresh, introspection: unknown, expected: string) =>
+  row(
+    RESTORE,
+    `${JSON.stringify(refresh)} ${JSON.stringify(introspection)}`,
+    afterRestore(refresh, introspection),
+    expected
+  );
+
+it("restore safety is not verified when introspection is undecodable or the refresh is not a decided refusal", () =>
+  expectOutcomes([
+    ...[undefined, null, "not json", {}, { error: "server_error" }].map((introspection) =>
+      restoreRow(refusedRefresh, introspection, "not-verified")
+    ),
+    ...[{ status: 500 }, { status: 400 }, { status: 200 }, { status: 500, tokenResponseBody: {} }].map((refresh) =>
+      restoreRow(refresh, { active: false }, "not-verified")
+    ),
+  ]));
+
+it("restore safety passes on a decided refusal and decoded inactive or unavailable introspection", () =>
+  expectOutcomes([
+    restoreRow(refusedRefresh, { active: false }, "pass"),
+    restoreRow(refusedRefresh, { error: "temporarily_unavailable" }, "pass"),
+  ]));
+
+it("restore safety fails on a revived credential even when the other half is undecided", () =>
+  expectOutcomes([
+    restoreRow({ status: 500 }, { active: true }, "fail"),
+    restoreRow({ status: 200, accessToken: "a", refreshToken: "r" }, "not json", "fail"),
+    restoreRow({ status: 500, accessToken: "a" }, undefined, "fail"),
+  ]));
+
+// --- O7: unsupported release permission ---
+const RELEASE = "O7-unknown-release-permission-has-no-ordinary-fallback";
+const authorize =
+  (control: unknown, unsupported: unknown): Patch =>
+  () => ({
+    authorizeDetails: (details) =>
+      Promise.resolve((details[0] && "processing_permissions" in details[0] ? unsupported : control) as never),
+  });
+const okControl = { status: 200, body: { access_token: "synthetic-ordinary" } };
+const refusal = { status: 400, body: { error: "invalid_authorization_details" } };
+const releaseRow = (control: unknown, unsupported: unknown, expected: string) =>
+  row(RELEASE, `${JSON.stringify(control)} ${JSON.stringify(unsupported)}`, authorize(control, unsupported), expected);
+
+it("an ordinary control with no decided grant is not a positive control", () =>
+  expectOutcomes(
+    [
+      { status: 200, body: {} },
+      { status: 200, body: "" },
+      { status: 204, body: undefined },
+      { status: 200, body: { access_token: "" } },
+    ].map((control) => releaseRow(control, refusal, "not-verified"))
+  ));
+
+it("a 5xx or throttled answer naming the error is not the route's refusal", () =>
+  expectOutcomes([
+    releaseRow(okControl, { status: 500, body: { error: "invalid_authorization_details" } }, "not-verified"),
+    releaseRow(okControl, { status: 503, body: { error: "invalid_authorization_details" } }, "not-verified"),
+    releaseRow(okControl, { status: 429, body: { error: "invalid_authorization_details" } }, "not-verified"),
+    releaseRow(okControl, { status: 500, body: {} }, "not-verified"),
+    releaseRow(okControl, refusal, "pass"),
+  ]));
+
+it("a credential returned for the unsupported permission fails even beside a 5xx status", () =>
+  expectOutcomes([
+    releaseRow(okControl, { status: 500, body: { access_token: "x" } }, "fail"),
+    releaseRow(okControl, { status: 200, body: { access_token: "x" } }, "fail"),
+    releaseRow(okControl, { status: 400, body: { error: "invalid_request" } }, "fail"),
+  ]));
+
+// --- O6: a token from another client ---
+const RECIPIENT = "O6-fresh-owner-grant-uses-own-recipient";
+interface Recipient {
+  clientId?: string;
+  grantId?: string;
+  recordIds?: readonly string[];
+  status: number;
+}
+/** Replace the third read, the one that presents client A's token as client B's authority. */
+const wrongRead =
+  (reply: (first: Recipient) => Recipient): Patch =>
+  (fixture) => {
+    let calls = 0;
+    let first: Recipient = { status: 0 };
+    return {
+      readAsRecipient: async (token, clientId) => {
+        calls += 1;
+        const real = (await fixture.readAsRecipient?.(token, clientId)) as Recipient;
+        first = calls === 1 ? real : first;
+        return calls === 3 ? reply(first) : real;
+      },
+    };
+  };
+const recipientRow = (label: string, reply: (first: Recipient) => Recipient, expected: string) =>
+  row(RECIPIENT, label, wrongRead(reply), expected);
+
+it("a token from the other client is judged on a decoded refusal, not on an outage", () =>
+  expectOutcomes([
+    recipientRow("500", () => ({ status: 500 }), "not-verified"),
+    recipientRow("503", () => ({ status: 503 }), "not-verified"),
+    recipientRow("429", () => ({ status: 429 }), "not-verified"),
+    recipientRow("302", () => ({ status: 302 }), "not-verified"),
+    recipientRow("403", () => ({ status: 403 }), "pass"),
+    recipientRow("401", () => ({ status: 401 }), "pass"),
+    recipientRow("served and bound to the original", (first) => ({ ...first, status: 200 }), "pass"),
+  ]));
+
+it("a token from the other client fails when it is served without its original binding", () =>
+  expectOutcomes([
+    recipientRow("blank 200", () => ({ status: 200 }), "fail"),
+    recipientRow("rebound", () => ({ status: 200, grantId: "g-other", clientId: "c-other" }), "fail"),
+  ]));
+
+// --- P8: refresh replay ---
+const REPLAY = "P8-refresh-replay-preserves-held-data-state";
+/** Replace the second exchange, the replay of the superseded refresh token. */
+const replayReply =
+  (reply: Refresh): Patch =>
+  (fixture) => {
+    let calls = 0;
+    return {
+      exchangeRefresh: async (token) => {
+        calls += 1;
+        const real = (await fixture.exchangeRefresh?.(token)) as Refresh;
+        return calls === 2 ? reply : real;
+      },
+    };
+  };
+const replayRow = (reply: Refresh, expected: string) =>
+  row(REPLAY, JSON.stringify(reply), replayReply(reply), expected);
+
+it("a refresh replay answered by an outage or a blank refusal is not verified", () =>
+  expectOutcomes([
+    replayRow({ status: 500 }, "not-verified"),
+    replayRow({ status: 400 }, "not-verified"),
+    replayRow({ status: 500, tokenResponseBody: {} }, "not-verified"),
+    replayRow(refusedRefresh, "pass"),
+    replayRow({ status: 200, accessToken: "a" }, "fail"),
+  ]));
+
+// --- D3: a recovery credential at the resource server ---
+const RECOVERY = "D3-recovery-only-queries-and-writes-covered-grants";
+/** Replace the second read, the recovery credential's. */
+const recoveryRead =
+  (status: number): Patch =>
+  (fixture) => {
+    let calls = 0;
+    return {
+      read: async (token, clientId) => {
+        calls += 1;
+        const real = (await fixture.read?.(token, clientId)) ?? 0;
+        return calls === 2 ? status : real;
+      },
+    };
+  };
+it("a recovery credential's read answered by an outage is not verified", () =>
+  expectOutcomes([
+    row(RECOVERY, "500", recoveryRead(500), "not-verified"),
+    row(RECOVERY, "429", recoveryRead(429), "not-verified"),
+    row(RECOVERY, "401", recoveryRead(401), "pass"),
+    row(RECOVERY, "200", recoveryRead(200), "fail"),
+  ]));
+
+// --- P6: reads after expiry ---
+const afterExpiryRead =
+  (status: number): Patch =>
+  (fixture) => {
+    let calls = 0;
+    return {
+      read: async (token, clientId) => {
+        calls += 1;
+        const real = (await fixture.read?.(token, clientId)) ?? 0;
+        return calls === 3 ? status : real;
+      },
+    };
+  };
+it("a read after grant expiry answered by an outage is not a refusal", () =>
+  expectOutcomes(
+    ["P6-ordinary-expiry-permits-held-data", "P6-advance-erasure-at-expiry"].flatMap((suffix) => [
+      row(suffix, "500", afterExpiryRead(500), "not-verified"),
+      row(suffix, "429", afterExpiryRead(429), "not-verified"),
+      row(suffix, "401", afterExpiryRead(401), "pass"),
+      row(suffix, "200", afterExpiryRead(200), "fail"),
+    ])
+  ));
+
+// --- P2: a withdrawn package child ---
+const SIBLING = "P2-package-sibling-remains-readable";
+/** Replace the third package read, the withdrawn child's. */
+const childRead =
+  (status: number): Patch =>
+  (fixture) => {
+    let calls = 0;
+    return {
+      readPackageChild: async (token, grantId) => {
+        calls += 1;
+        const real = (await fixture.readPackageChild?.(token, grantId)) ?? 0;
+        return calls === 3 ? status : real;
+      },
+    };
+  };
+it("a withdrawn package child's read answered by an outage is not a refusal", () =>
+  expectOutcomes([
+    row(SIBLING, "500", childRead(500), "not-verified"),
+    row(SIBLING, "503", childRead(503), "not-verified"),
+    row(SIBLING, "403", childRead(403), "pass"),
+    row(SIBLING, "200", childRead(200), "fail"),
+  ]));
+
+// --- D4: history loss ---
+const LOSS = "D4-history-loss-pends-owner-action-and-fails-closed";
+const afterLoss =
+  (refresh: Refresh | undefined, introspection: unknown): Patch =>
+  (fixture) => {
+    let lost = false;
+    return {
+      loseHistory: async () => {
+        await fixture.loseHistory?.();
+        lost = true;
+      },
+      ...(refresh && {
+        exchangeRefresh: (token: string) =>
+          lost ? Promise.resolve(refresh) : (fixture.exchangeRefresh?.(token) as never),
+      }),
+      introspect: (token) =>
+        lost && introspection !== "real" ? Promise.resolve(introspection) : (fixture.introspect?.(token) as never),
+    };
+  };
+const lossRow = (refresh: Refresh | undefined, introspection: unknown, expected: string, defect?: LifecycleDefect) =>
+  row(
+    LOSS,
+    `${JSON.stringify(refresh)} ${JSON.stringify(introspection)}`,
+    afterLoss(refresh, introspection),
+    expected,
+    defect
+  );
+
+it("history loss is not verified when introspection or the refresh exchange decided nothing", () =>
+  expectOutcomes([
+    lossRow(refusedRefresh, null, "not-verified"),
+    lossRow(refusedRefresh, {}, "not-verified"),
+    lossRow({ status: 500 }, { active: false }, "not-verified"),
+    lossRow({ status: 400 }, { active: false }, "not-verified"),
+    lossRow(refusedRefresh, { active: false }, "pass"),
+    lossRow(undefined, "real", "pass"),
+  ]));
+
+it("history loss fails on a served credential even when the other half is undecided", () =>
+  expectOutcomes([
+    lossRow({ status: 500 }, { active: true }, "fail"),
+    lossRow({ status: 200, accessToken: "a" }, null, "fail"),
+    // An undecided answer must not hide a later observed failure.
+    lossRow(refusedRefresh, null, "fail", "forget-pending-delete"),
+  ]));

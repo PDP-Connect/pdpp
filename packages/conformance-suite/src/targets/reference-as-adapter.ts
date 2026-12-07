@@ -6,7 +6,7 @@
 // This is the adapter that makes the grant-enforcement oracles executable. The
 // HTTP adapter can only reuse grants an operator minted by hand, so every case
 // needing a *specific* grant shape — a narrowed field projection, a stream held
-// out, a grant to revoke mid-run — reports `skip` against it. Those are the
+// out, a grant to revoke mid-run — reports Not verified against it. Those are the
 // cases that decide whether enforcement is real, so skipping them leaves the
 // most important half of the suite unexercised.
 //
@@ -28,6 +28,7 @@ import type {
   GrantRequest,
   IssuedGrant,
   MultiInstanceFixture,
+  RefreshableGrant,
   SeededStream,
   SelectionOutcome,
   SelectionRequest,
@@ -36,21 +37,21 @@ import type {
   StagedApproval,
   TargetAdapter,
   TargetCapabilities,
+  TargetReviewIdentity,
 } from "../harness/adapter.ts";
 import { describeRefusedStep, PreconditionFailed } from "../harness/adapter.ts";
+import { frozenWindowMatches, returnedGrantStreams } from "../harness/grant-readback.ts";
+import { requestCore } from "../harness/http.ts";
 import type { Role } from "../requirements/catalog.ts";
 
 export interface ReferenceAsConfig {
   /** Authorization server base URL, e.g. "http://127.0.0.1:4401". */
   readonly asUrl: string;
   readonly capabilities: TargetCapabilities;
-  /**
-   * The `changes_since` value that opens a fresh sync session. The reference
-   * implementation requires `beginning` and treats an empty value as absent.
-   */
-  readonly changesSinceBootstrap?: string;
   /** RFC 7591 initial access token the AS requires for client registration. */
   readonly dcrInitialAccessToken: string;
+  /** Issuer inventory provisioned independently of protected resource metadata. */
+  readonly expectedAuthorizationServers?: readonly string[] | null;
   /** A second subject, so cross-subject isolation (RS-12) is demonstrable. */
   readonly foreignSubjectId?: string;
   /**
@@ -63,6 +64,7 @@ export interface ReferenceAsConfig {
   readonly introspectionCredentials?: { readonly clientId: string; readonly clientSecret: string };
   /** Query parameters this deployment requires on owner-token reads. */
   readonly ownerReadParams?: Readonly<Record<string, string>>;
+  readonly reviewIdentity?: TargetReviewIdentity;
   readonly roles: readonly Role[];
   /** Resource server base URL, e.g. "http://127.0.0.1:4402". */
   readonly rsUrl: string;
@@ -78,7 +80,7 @@ export interface ReferenceAsConfig {
 /**
  * One HTTP step of an arrangement. A refusal or an unreachable server throws
  * `PreconditionFailed` naming the step, status and body excerpt: the runner
- * reports the case as `skip`, so a step that did not happen can never be read
+ * reports the case as Not verified, so a step that did not happen can never be read
  * as a verdict on the target.
  */
 async function step(name: string, send: () => Promise<Response>): Promise<Response> {
@@ -86,12 +88,9 @@ async function step(name: string, send: () => Promise<Response>): Promise<Respon
   try {
     response = await send();
   } catch (error) {
-    throw new PreconditionFailed(
-      `${name} could not reach the target: ${error instanceof Error ? error.message : error}`,
-      {
-        cause: error,
-      }
-    );
+    throw new PreconditionFailed(`${name} could not reach the target.`, {
+      cause: error,
+    });
   }
   if (!response.ok) {
     throw new PreconditionFailed(await describeRefusedStep(name, response));
@@ -111,6 +110,7 @@ async function stepJson<T>(name: string, send: () => Promise<Response>): Promise
 function postForm(url: string, body: Record<string, string>): Promise<Response> {
   return fetch(url, {
     method: "POST",
+    redirect: "manual",
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
     body: new URLSearchParams(body).toString(),
   });
@@ -127,21 +127,12 @@ function postJson(url: string, body: unknown, token?: string): Promise<Response>
   return fetch(url, { method: "POST", headers, body: JSON.stringify(body), redirect: "manual" });
 }
 
-/** A stream's field selection: by view name, else by explicit fields, else left to the AS. */
+/** A stream uses either a view or an explicit field selector. */
 function selectionTerms(s: GrantRequest["streams"][number]): { view?: string; fields?: string[] } {
   if (s.view) {
     return { view: s.view };
   }
-  return s.fields.length > 0 ? { fields: [...s.fields] } : {};
-}
-
-/**
- * Request fields the reference AS's PAR path has no standard slot for. Refusing
- * them is the honest answer: issuing a plain grant instead would let the case
- * judge a grant that is not the one it asked for.
- */
-function unsupportedRequestFields(wanted: GrantRequest): string[] {
-  return wanted.explicitAiTrainingConsent === undefined ? [] : ["explicitAiTrainingConsent"];
+  return { fields: s.fields.length > 0 ? [...s.fields] : ["*"] };
 }
 
 const CALLBACK_URI = "http://127.0.0.1/conformance-callback";
@@ -185,7 +176,6 @@ function isPlainRequest(wanted: GrantRequest): boolean {
     wanted.purposeCode === undefined &&
     wanted.retention === undefined &&
     wanted.timeConstraint === undefined &&
-    wanted.explicitAiTrainingConsent === undefined &&
     wanted.streams.every((s) => s.view === undefined)
   );
 }
@@ -199,7 +189,20 @@ interface OAuthStaged {
 
 interface ApprovalRefusal {
   readonly errorCode?: string;
+  readonly phase?: "approval";
+  readonly revisionField?: true;
   readonly status: number;
+}
+
+async function approvalRefusalOf(response: Response): Promise<ApprovalRefusal | undefined> {
+  const refusalBody = parseJson(await response.text()) as { error?: { param?: unknown } | string | null } | null;
+  const errorCode = errorCodeOf(refusalBody);
+  if (response.status < 400 || response.status >= 500 || errorCode === undefined) {
+    return undefined;
+  }
+  const detail = refusalBody?.error;
+  const revisionField = typeof detail === "object" && detail !== null && detail.param === "approval_review_revision";
+  return { status: response.status, errorCode, phase: "approval", ...(revisionField && { revisionField: true }) };
 }
 
 export class ReferenceAsAdapter implements TargetAdapter {
@@ -207,14 +210,14 @@ export class ReferenceAsAdapter implements TargetAdapter {
   readonly targetVersion: string;
   readonly roles: readonly Role[];
   readonly capabilities: TargetCapabilities;
+  readonly expectedAuthorizationServers?: readonly string[] | null;
+  readonly reviewIdentity?: TargetReviewIdentity;
   private readonly config: ReferenceAsConfig;
   private clientId: string | null = null;
   /** One device-flow client per subject: the AS binds a dynamic client to its first owner subject. */
   private readonly ownerClients = new Map<string, Promise<string>>();
   /** Streams each staged request resolved to, keyed by the handle `stageApproval` returned. */
   private readonly reviewedByHandle = new Map<string, unknown[]>();
-  /** The approval each JSON-route grant came from, so a consumed grant can be approved a second time. */
-  private readonly approvalsByGrant = new Map<string, { requestUri: string; revision: string | undefined }>();
   private ownerBearer: Promise<string> | null = null;
   private blobFixtureOnce: Promise<BlobFixture> | null = null;
   private multiInstanceOnce: Promise<MultiInstanceFixture> | null = null;
@@ -225,6 +228,12 @@ export class ReferenceAsAdapter implements TargetAdapter {
     this.targetVersion = config.targetVersion;
     this.roles = config.roles;
     this.capabilities = config.capabilities;
+    if (config.expectedAuthorizationServers !== undefined) {
+      this.expectedAuthorizationServers = config.expectedAuthorizationServers;
+    }
+    if (config.reviewIdentity !== undefined) {
+      this.reviewIdentity = config.reviewIdentity;
+    }
   }
 
   /** Cases query the resource server; the AS is reached only by this adapter. */
@@ -242,10 +251,6 @@ export class ReferenceAsAdapter implements TargetAdapter {
 
   get introspectionCredentials(): { readonly clientId: string; readonly clientSecret: string } | undefined {
     return this.config.introspectionCredentials;
-  }
-
-  get changesSinceBootstrap(): string | undefined {
-    return this.config.changesSinceBootstrap;
   }
 
   /** RFC 7591 registration with the initial access token; returns the new client_id. */
@@ -334,14 +339,14 @@ export class ReferenceAsAdapter implements TargetAdapter {
   private authorizationDetail(wanted: GrantRequest): Record<string, unknown> {
     return {
       type: DATA_ACCESS_TYPE,
-      source: { id: this.config.source.id, kind: this.config.source.kind },
-      purpose_code: wanted.purposeCode ?? "https://pdpp.dev/purpose/personal_analytics",
+      source: { id: this.config.source.id },
+      purpose_code: wanted.purposeCode ?? "https://pdpp.dev/purpose/analytics",
       access_mode: wanted.accessMode ?? "continuous",
       ...(wanted.retention
         ? { retention: { max_duration: wanted.retention.maxDuration, on_expiry: wanted.retention.onExpiry } }
         : {}),
       ...(wanted.clientClaims ? { client_claims: wanted.clientClaims } : {}),
-      streams: wanted.streams.map((s, index) => ({
+      streams: wanted.streams.map((s) => ({
         name: s.name,
         // Only pin fields when the case asked to narrow the projection;
         // otherwise let the AS resolve the full declared set, which is what
@@ -350,7 +355,7 @@ export class ReferenceAsAdapter implements TargetAdapter {
         ...selectionTerms(s),
         // The AS resolves the window against the stream's consent_time_field
         // (Core Section 5); the request carries only the bounds.
-        ...(index === 0 && wanted.timeConstraint
+        ...(wanted.timeConstraint
           ? {
               time_range: {
                 ...(wanted.timeConstraint.from ? { since: wanted.timeConstraint.from } : {}),
@@ -367,15 +372,31 @@ export class ReferenceAsAdapter implements TargetAdapter {
    * approving it. The AS classifies refusals itself; this method only carries
    * the request and reads back the status and OAuth error code.
    */
-  async submitSelection(request: SelectionRequest): Promise<SelectionOutcome | null> {
+  submitSelection(request: SelectionRequest): Promise<SelectionOutcome | null> {
+    return this.sendSelection(request);
+  }
+
+  submitRetentionSelection(request: SelectionRequest, maxDuration: unknown): Promise<SelectionOutcome | null> {
+    return this.sendSelection(request, { max_duration: maxDuration, on_expiry: "delete" });
+  }
+
+  private async sendSelection(
+    request: SelectionRequest,
+    retention?: Readonly<Record<string, unknown>>
+  ): Promise<SelectionOutcome> {
     if (!this.clientId) {
       throw new PreconditionFailed("submitSelection called before setup() registered a client");
     }
     const detail: Record<string, unknown> = {
       type: DATA_ACCESS_TYPE,
-      source: { id: this.config.source.id, kind: this.config.source.kind },
-      purpose_code: request.purposeCode ?? "https://pdpp.dev/purpose/personal_analytics",
+      source: { id: this.config.source.id },
+      purpose_code: request.purposeCode ?? "https://pdpp.dev/purpose/analytics",
+      ...(request.purposeDescription === undefined ? {} : { purpose_description: request.purposeDescription }),
+      ...(request.processingPermissions === undefined
+        ? {}
+        : { processing_permissions: [...request.processingPermissions] }),
       access_mode: "continuous",
+      ...(retention === undefined ? {} : { retention }),
       ...(request.selectionPreset === undefined ? {} : { selection_preset: request.selectionPreset }),
       ...(request.streams === undefined
         ? {}
@@ -392,10 +413,10 @@ export class ReferenceAsAdapter implements TargetAdapter {
     try {
       response = await fetch(`${this.config.asUrl}/oauth/par`, {
         method: "POST",
+        redirect: "manual",
         headers: {
           "Content-Type": "application/json",
           Accept: "application/json",
-          ...(request.pdppVersion === undefined ? {} : { "PDPP-Version": request.pdppVersion }),
         },
         body: JSON.stringify({
           client_id: this.clientId,
@@ -413,6 +434,52 @@ export class ReferenceAsAdapter implements TargetAdapter {
     const body = parseJson(text);
     const errorCode = errorCodeOf(body);
     return { status: response.status, body: text, ...(errorCode === undefined ? {} : { errorCode }) };
+  }
+
+  private refreshableResult(clientId: string, body: Record<string, unknown> | null): RefreshableGrant | null {
+    const accessToken = body?.access_token;
+    const refreshToken = body?.refresh_token;
+    if (typeof accessToken !== "string" || typeof refreshToken !== "string") {
+      return null;
+    }
+    return {
+      accessToken,
+      refreshToken,
+      tokenResponseBody: body,
+      refresh: async (token) => {
+        const response = await postForm(`${this.config.asUrl}/oauth/token`, {
+          client_id: clientId,
+          grant_type: "refresh_token",
+          refresh_token: token,
+        });
+        const raw = parseJson(await response.text());
+        if (!response.ok) {
+          const errorCode = errorCodeOf(raw);
+          return { refused: true, status: response.status, ...(errorCode && { errorCode }) };
+        }
+        // Keep the raw response for AS-32. When no replacement is returned,
+        // preserve the presented token so AS-20 can detect a rotation failure.
+        const next = this.refreshableResult(clientId, {
+          ...raw,
+          refresh_token: raw?.refresh_token ?? token,
+        });
+        return next && { ...next, tokenResponseBody: raw };
+      },
+    };
+  }
+
+  async issueRefreshableGrant(request: GrantRequest): Promise<RefreshableGrant | null> {
+    const { clientId } = this;
+    if (!(this.capabilities.refreshTokens && clientId)) {
+      return null;
+    }
+    const staged = await this.stageApproval(request);
+    const issued = staged ? await staged.approve(staged.reviewRevision) : null;
+    const body = issued?.tokenResponseBody;
+    return this.refreshableResult(
+      clientId,
+      body && typeof body === "object" && !Array.isArray(body) ? (body as Record<string, unknown>) : null
+    );
   }
 
   /**
@@ -459,18 +526,44 @@ export class ReferenceAsAdapter implements TargetAdapter {
   /** Finalize the owner's review of a pending consent; the body is the AS's own review artifact. */
   private async reviewPending(
     requestUri: string,
-    aiTrainingConsented?: boolean,
     subjectId: string = this.config.subjectId
   ): Promise<{ readonly body: Record<string, unknown>; readonly revision: string | undefined } | ApprovalRefusal> {
     const response = await postJson(`${this.config.asUrl}/consent/review`, {
       request_uri: requestUri,
       subject_id: subjectId,
-      ...(aiTrainingConsented === undefined ? {} : { ai_training_consented: aiTrainingConsented }),
     });
     const body = parseJson(await response.text());
-    if (!(response.ok && body)) {
+    if (response.status >= 400 && response.status < 500 && response.status !== 429 && body) {
       const errorCode = errorCodeOf(body);
-      return { status: response.status, ...(errorCode === undefined ? {} : { errorCode }) };
+      if (errorCode !== undefined) {
+        return { status: response.status, errorCode };
+      }
+    }
+    const artifact = body?.approval_review;
+    const review = typeof artifact === "object" && artifact !== null ? (artifact as Record<string, unknown>) : null;
+    const client = review?.client;
+    const subject = review?.subject;
+    const hasReviewArtifact =
+      review?.version === "reference.approval-review.v1" &&
+      typeof client === "object" &&
+      client !== null &&
+      typeof (client as Record<string, unknown>).client_id === "string" &&
+      (client as Record<string, unknown>).client_id !== "" &&
+      typeof subject === "object" &&
+      subject !== null &&
+      typeof (subject as Record<string, unknown>).id === "string" &&
+      (subject as Record<string, unknown>).id !== "" &&
+      Array.isArray(review.resolved_streams) &&
+      review.resolved_streams.length > 0 &&
+      review.resolved_streams.every(
+        (stream) =>
+          typeof stream === "object" &&
+          stream !== null &&
+          typeof (stream as Record<string, unknown>).name === "string" &&
+          (stream as Record<string, unknown>).name !== ""
+      );
+    if (!(response.ok && body && typeof body.approval_review_revision === "string" && hasReviewArtifact)) {
+      throw new PreconditionFailed(`consent review answered ${response.status} without a decoded decision`);
     }
     const revision = body.approval_review_revision;
     return { body, revision: typeof revision === "string" ? revision : undefined };
@@ -500,13 +593,15 @@ export class ReferenceAsAdapter implements TargetAdapter {
   }
 
   /**
-   * Approve a pending consent and redeem the resulting code. Returns the grant
-   * with the token endpoint's own response, plus the code for a later replay.
+   * Approve a pending consent and redeem the resulting code. Keep the HTTP 200
+   * response even when its body cannot supply a grant for later requests.
    */
   private async approveAndRedeem(
     staged: OAuthStaged,
     revision: string | undefined
-  ): Promise<{ readonly code: string; readonly grant: IssuedGrant } | ApprovalRefusal> {
+  ): Promise<
+    { readonly code: string; readonly grant: IssuedGrant | null; readonly tokenResponseBody: unknown } | ApprovalRefusal
+  > {
     const response = await postJson(`${this.config.asUrl}/consent/approve`, {
       request_uri: staged.requestUri,
       ...(revision ? { approval_review_revision: revision } : {}),
@@ -514,27 +609,45 @@ export class ReferenceAsAdapter implements TargetAdapter {
     const location = response.headers.get("location");
     const code = location ? new URL(location, this.config.asUrl).searchParams.get("code") : null;
     if (response.status !== 302 || !code) {
-      const errorCode = errorCodeOf(parseJson(await response.text()));
-      return { status: response.status, ...(errorCode === undefined ? {} : { errorCode }) };
+      const refusal = await approvalRefusalOf(response);
+      if (refusal) {
+        return refusal;
+      }
+      throw new PreconditionFailed(`consent approval answered ${response.status} without an authorization code`);
     }
     const redeemed = await this.redeemCode(staged, code);
-    const accessToken = redeemed.body?.access_token;
-    const grantId = redeemed.body?.grant_id;
-    if (redeemed.status !== 200 || typeof accessToken !== "string" || typeof grantId !== "string") {
+    if (redeemed.status !== 200) {
       const errorCode = errorCodeOf(redeemed.body);
-      return { status: redeemed.status, ...(errorCode === undefined ? {} : { errorCode }) };
+      if (redeemed.status >= 400 && redeemed.status < 500 && errorCode !== undefined) {
+        return { status: redeemed.status, errorCode };
+      }
+      throw new PreconditionFailed(
+        `authorization-code redemption answered ${redeemed.status} without a decoded decision`
+      );
     }
-    const details = Array.isArray(redeemed.body?.authorization_details) ? redeemed.body.authorization_details : [];
-    const resolved = (details as { streams?: { name?: string; fields?: string[] }[] }[]).flatMap(
-      (d) => d.streams ?? []
-    );
+    if (redeemed.body === null) {
+      throw new PreconditionFailed("authorization-code redemption answered 200 without a decoded response");
+    }
+    const tokenResponseBody = redeemed.body;
+    const accessToken = redeemed.body.access_token;
+    const details = Array.isArray(redeemed.body.authorization_details) ? redeemed.body.authorization_details : [];
+    const [detail] = details as { type?: unknown; grant?: { grant_id?: unknown } }[];
+    const resolvedGrant = detail?.type === DATA_ACCESS_TYPE ? detail.grant : undefined;
+    // The legacy endpoint's separate grant_id remains usable for arranging
+    // unrelated cases. The conformance cases still inspect the actual body.
+    const nestedId = resolvedGrant?.grant_id;
+    const grantId = typeof nestedId === "string" && nestedId.length > 0 ? nestedId : redeemed.body.grant_id;
+    if (typeof accessToken !== "string" || !accessToken || typeof grantId !== "string" || !grantId) {
+      return { code, grant: null, tokenResponseBody };
+    }
     return {
       code,
+      tokenResponseBody,
       grant: {
         grantId,
         accessToken,
-        streams: resolved.flatMap((r) => (r.name ? [{ name: r.name, fields: [...(r.fields ?? [])] }] : [])),
-        tokenResponseBody: redeemed.body,
+        streams: returnedGrantStreams(resolvedGrant, grantId) ?? [],
+        tokenResponseBody,
         tokenResponseHeaders: redeemed.headers,
       },
     };
@@ -550,51 +663,48 @@ export class ReferenceAsAdapter implements TargetAdapter {
     if ("status" in started) {
       return null;
     }
-    // A review the AS refuses (the ai_training purpose needs explicit consent
-    // while the review is finalized) leaves the request pending but unreviewed:
-    // there is no artifact or revision yet, and approving without consent
-    // reports the AS's own refusal.
-    const firstReview = await this.reviewPending(started.requestUri);
-    const reviewed = "status" in firstReview ? null : firstReview;
-    const initialRefusal: ApprovalRefusal | null = "status" in firstReview ? firstReview : null;
-    const resolvedStreams = (reviewed?.body.approval_review as { resolved_streams?: unknown } | undefined)
+    const reviewed = await this.reviewPending(started.requestUri);
+    if ("status" in reviewed) {
+      return null;
+    }
+    const resolvedStreams = (reviewed.body.approval_review as { resolved_streams?: unknown } | undefined)
       ?.resolved_streams;
     this.reviewedByHandle.set(started.requestUri, Array.isArray(resolvedStreams) ? resolvedStreams : []);
 
     let lastCode: string | null = null;
-    let lastRefusal: ApprovalRefusal | null = initialRefusal;
+    let approvalConsumed = false;
+    const approveWithTokenResponse = async (revision?: string) => {
+      if (approvalConsumed) {
+        return { grant: null };
+      }
+      approvalConsumed = true;
+      const outcome = await this.approveAndRedeem(started, revision);
+      if ("status" in outcome) {
+        return {
+          grant: null,
+          ...(outcome.phase === "approval" &&
+            outcome.errorCode && {
+              approvalRefusal: {
+                status: outcome.status,
+                code: outcome.errorCode,
+                ...(outcome.revisionField && { revisionField: true as const }),
+              },
+            }),
+        };
+      }
+      if (outcome.grant) {
+        lastCode = outcome.code;
+      }
+      return { grant: outcome.grant, tokenResponseBody: outcome.tokenResponseBody };
+    };
     const base = {
       handle: started.requestUri,
-      ...(reviewed ? { approvalArtifact: () => Promise.resolve(reviewed.body) } : {}),
-      approve: async (revision?: string, explicitAiTrainingConsent?: boolean) => {
-        // `ai_training_consented` is accepted only while the review is
-        // finalized, so a consent given at approval time is carried by
-        // re-reviewing; the revision it produces replaces the staged one.
-        let useRevision = revision;
-        if (initialRefusal && explicitAiTrainingConsent === undefined) {
-          lastRefusal = initialRefusal;
-          return null;
-        }
-        if (explicitAiTrainingConsent !== undefined) {
-          const rereviewed = await this.reviewPending(started.requestUri, explicitAiTrainingConsent);
-          if ("status" in rereviewed) {
-            lastRefusal = rereviewed;
-            return null;
-          }
-          if (revision === undefined || revision === reviewed?.revision) {
-            useRevision = rereviewed.revision;
-          }
-        }
-        const outcome = await this.approveAndRedeem(started, useRevision);
-        if ("status" in outcome) {
-          lastRefusal = outcome;
-          return null;
-        }
-        lastRefusal = null;
-        lastCode = outcome.code;
-        return outcome.grant;
-      },
-      lastApproveError: () => lastRefusal,
+      issuanceBinding: "oauth-rar" as const,
+      approvalArtifact: () => Promise.resolve(reviewed.body),
+      approvalArtifactFormat: "reference-approval-review-v1" as const,
+      requestClientId: started.clientId,
+      approve: async (revision?: string) => (await approveWithTokenResponse(revision)).grant,
+      approveWithTokenResponse,
       replayLastCode: async () => {
         if (lastCode === null) {
           return null;
@@ -609,7 +719,7 @@ export class ReferenceAsAdapter implements TargetAdapter {
         };
       },
     };
-    return reviewed?.revision === undefined ? base : { ...base, reviewRevision: reviewed.revision };
+    return reviewed.revision === undefined ? base : { ...base, reviewRevision: reviewed.revision };
   }
 
   /** The streams and fields the AS resolved for a staged request, from its own review. */
@@ -633,7 +743,7 @@ export class ReferenceAsAdapter implements TargetAdapter {
    * PAR stages the selection request, the owner approves it, and the AS returns
    * the resolved grant with a bound token. Every refusal, and every requested
    * term the journey cannot carry or the AS did not resolve, throws
-   * `PreconditionFailed`: the case then reports `skip` naming the step, and a
+   * `PreconditionFailed`: the case then reports Not verified naming the step, and a
    * grant of a different shape never becomes a silent pass or fail.
    */
   async issueGrant(wanted: GrantRequest): Promise<IssuedGrant | null> {
@@ -645,13 +755,6 @@ export class ReferenceAsAdapter implements TargetAdapter {
     if (!stream) {
       return null;
     }
-    const unsupported = unsupportedRequestFields(wanted);
-    if (unsupported.length > 0) {
-      throw new PreconditionFailed(
-        `this adapter cannot request ${unsupported.join(", ")} through PAR, so the grant would not have the shape the case asked for`
-      );
-    }
-
     const par = await stepJson<{ request_uri?: string }>("PAR (stage selection request)", () =>
       postJson(`${this.config.asUrl}/oauth/par`, {
         client_id: clientId,
@@ -688,28 +791,39 @@ export class ReferenceAsAdapter implements TargetAdapter {
     if (!(approval.token && approval.grant_id)) {
       throw new PreconditionFailed("consent approval returned no token/grant_id");
     }
-    this.approvalsByGrant.set(approval.grant_id, { requestUri, revision });
+    if (approval.grant === undefined) {
+      throw new PreconditionFailed("consent approval returned no resolved grant evidence");
+    }
 
     // Report the fields the AS actually resolved, not the ones requested. A case
     // checking for projection leakage must compare against what was granted, or
     // it would measure its own request and never detect over-granting.
-    const resolved = approval.grant?.streams ?? [];
-    if (wanted.timeConstraint && !resolved.some((r) => r.name === stream.name && r.time_constraint)) {
-      // Never hand back an unconstrained grant for a time-bound request: the case
-      // would read the records the constraint was meant to hide as an RS defect.
+    if (
+      wanted.timeConstraint &&
+      wanted.streams.some(({ name }) => {
+        const format = this.config.streams.find((configured) => configured.name === name)?.consentTimeFieldFormat;
+        return (
+          format === undefined ||
+          !frozenWindowMatches(
+            approval.grant,
+            approval.grant_id as string,
+            name,
+            format,
+            wanted.timeConstraint as NonNullable<GrantRequest["timeConstraint"]>
+          )
+        );
+      })
+    ) {
       throw new PreconditionFailed(
-        `consent approval resolved the grant for "${stream.name}" without the requested time_constraint, so frozen-window enforcement cannot be isolated`
+        "Consent approval resolved the grant without the requested time_constraint field, type and bounds."
       );
     }
     return {
       grantId: approval.grant_id,
       accessToken: approval.token,
-      streams: wanted.streams.map((s) => {
-        const got = resolved.find((r) => r.name === s.name);
-        return { name: s.name, fields: got?.fields ? [...got.fields] : [...s.fields] };
-      }),
+      streams: returnedGrantStreams(approval.grant, approval.grant_id) ?? [],
       // Passed through only when the approval response carried a grant body.
-      ...(approval.grant === undefined ? {} : { rawGrant: approval.grant }),
+      rawGrant: approval.grant,
       ...(isPlainRequest(wanted) ? await this.tokenEndpointObservation(wanted) : {}),
     };
   }
@@ -724,7 +838,7 @@ export class ReferenceAsAdapter implements TargetAdapter {
    * reports that route's token response. It is evidence about the token
    * endpoint's behavior for this request shape, not about this grant's own
    * token; the grant it creates is discarded. Any step that does not complete
-   * yields nothing, and the cases then `skip` rather than judge.
+   * yields nothing, and the cases then Not verified rather than judge.
    */
   private async tokenEndpointObservation(
     wanted: GrantRequest
@@ -739,7 +853,7 @@ export class ReferenceAsAdapter implements TargetAdapter {
         return {};
       }
       const approved = await this.approveAndRedeem(started, reviewed.revision);
-      if ("status" in approved) {
+      if ("status" in approved || !approved.grant) {
         return {};
       }
       return {
@@ -789,21 +903,21 @@ export class ReferenceAsAdapter implements TargetAdapter {
   /**
    * Change one field of one record: read the record with the owner token, then
    * upsert it with that field replaced. Returns false when the target will not
-   * take the write, so the dependent cases `skip`.
+   * take the write, so the dependent cases Not verified.
    */
   async writeRecordField(stream: string, recordId: string, field: string, value: unknown): Promise<boolean> {
     try {
       const token = await this.arrangementToken();
-      const current = await stepJson<{ data?: Record<string, unknown> }>(`read of ${stream}/${recordId}`, () =>
-        fetch(
-          `${this.config.rsUrl}/v1/streams/${encodeURIComponent(stream)}/records/${encodeURIComponent(recordId)}?${this.connectorQuery()}`,
-          { headers: { Authorization: `Bearer ${token}` } }
-        )
+      const current = await requestCore(
+        this.config.rsUrl,
+        `/v1/streams/${encodeURIComponent(stream)}/records/${encodeURIComponent(recordId)}?${this.connectorQuery()}`,
+        { token }
       );
-      if (!current.data) {
+      const data = (current.json as { data?: Record<string, unknown> } | undefined)?.data;
+      if (current.status !== 200 || !data) {
         return false;
       }
-      await this.ingestRecord(stream, recordId, { ...current.data, [field]: value });
+      await this.ingestRecord(stream, recordId, { ...data, [field]: value });
       return true;
     } catch (error) {
       if (error instanceof PreconditionFailed) {
@@ -876,39 +990,13 @@ export class ReferenceAsAdapter implements TargetAdapter {
     };
   }
 
-  /**
-   * Approve the pending consent a consumed single_use grant came from, a second
-   * time. Null is the conformant answer (the AS refused); a grant is returned
-   * only if the AS issued one. A transport failure or a 5xx throws instead, so
-   * a broken run is never read as a refusal.
-   */
-  async reissueAgainstConsumedGrant(grantId: string): Promise<IssuedGrant | null> {
-    const approval = this.approvalsByGrant.get(grantId);
-    if (!approval) {
-      throw new PreconditionFailed(
-        `grant ${grantId} was not issued by this adapter, so its consent cannot be repeated`
-      );
-    }
-    let response: Response;
-    try {
-      response = await postJson(`${this.config.asUrl}/consent/approve`, {
-        request_uri: approval.requestUri,
-        ...(approval.revision ? { approval_review_revision: approval.revision } : {}),
-      });
-    } catch (error) {
-      throw new PreconditionFailed(
-        `repeating the approval could not reach the target: ${error instanceof Error ? error.message : error}`,
-        { cause: error }
-      );
-    }
-    if (response.status >= 500) {
-      throw new PreconditionFailed(await describeRefusedStep(`repeated approval of grant ${grantId}`, response));
-    }
-    const body = parseJson(await response.text());
-    if (response.ok && typeof body?.token === "string" && typeof body.grant_id === "string") {
-      return { grantId: body.grant_id, accessToken: body.token, streams: [] };
-    }
-    return null;
+  reissueAgainstConsumedGrant(): ReturnType<NonNullable<TargetAdapter["reissueAgainstConsumedGrant"]>> {
+    // The pinned deployment tests consumption inside issueToken. Its consent
+    // HTTP API replays the approval transaction, which may stop before issuance.
+    return Promise.resolve({
+      kind: "inconclusive",
+      detail: "The pinned reference HTTP API cannot isolate another access-token issuance against an existing grant.",
+    });
   }
 
   /**
@@ -941,7 +1029,11 @@ export class ReferenceAsAdapter implements TargetAdapter {
       instanceIds.map((instanceId, index) => this.seedFanInInstance(connectorId, stream, instanceId, index, token))
     );
     const grant = await this.approveFanInGrant(connectorId, stream, instanceIds);
-    return { stream, cursorField: "seen_at", instanceIds, records: seeded.flat(), grant };
+    const sortField =
+      (grant.rawGrant as { streams?: { name?: string; sort_field?: string }[] } | undefined)?.streams?.find(
+        (entry) => entry.name === stream
+      )?.sort_field ?? null;
+    return { stream, cursorField: "seen_at", sortField, instanceIds, records: seeded.flat(), grant };
   }
 
   private async openDraft(connectorId: string, token: string): Promise<string> {
@@ -1013,8 +1105,8 @@ export class ReferenceAsAdapter implements TargetAdapter {
         authorization_details: [
           {
             type: DATA_ACCESS_TYPE,
-            source: { id: `https://registry.pdpp.dev/connectors/${connectorId}`, kind: "connector" },
-            purpose_code: "https://pdpp.dev/purpose/personal_analytics",
+            source: { id: `https://registry.pdpp.dev/connectors/${connectorId}` },
+            purpose_code: "https://pdpp.dev/purpose/analytics",
             access_mode: "continuous",
             streams: [{ name: stream, instance_ids: instanceIds }],
           },
@@ -1025,7 +1117,7 @@ export class ReferenceAsAdapter implements TargetAdapter {
       throw new PreconditionFailed("PAR (fan-in selection request) returned no request_uri");
     }
     const requestUri = par.request_uri;
-    const reviewed = await this.reviewPending(requestUri, undefined, FANIN_OWNER_SUBJECT);
+    const reviewed = await this.reviewPending(requestUri, FANIN_OWNER_SUBJECT);
     if ("status" in reviewed) {
       throw new PreconditionFailed(
         `fan-in consent review was refused: HTTP ${reviewed.status} ${reviewed.errorCode ?? ""}`
@@ -1053,6 +1145,7 @@ export class ReferenceAsAdapter implements TargetAdapter {
     return {
       grantId: approval.grant_id,
       accessToken: approval.token,
+      rawGrant: approval.grant,
       streams: [{ name: stream, fields: [...(granted?.fields ?? [])] }],
     };
   }
@@ -1065,13 +1158,13 @@ export class ReferenceAsAdapter implements TargetAdapter {
    * What the manifest language cannot express is not simulated: a
    * `provider_native` source (the manifest has no source kind) and per-field
    * blob `mime_type` values (the manifest declares no media type) return null,
-   * so the cases that need them report `skip` naming this hook.
+   * so the cases that need them report Not verified naming this hook.
    */
   async submitDeclaration(declaration: SourceDeclarationSubmission): Promise<DeclarationOutcome | null> {
     if (declaration.source.kind !== "connector") {
       return null;
     }
-    const connectorKey = declaration.source.id.split("/").filter(Boolean).at(-1) ?? "conformance";
+    const connectorKey = `conformance-${createHash("sha256").update(declaration.source.id).digest("hex").slice(0, 16)}`;
     const manifest = {
       protocol_version: "0.1.0",
       connector_id: connectorKey,
@@ -1087,7 +1180,7 @@ export class ReferenceAsAdapter implements TargetAdapter {
             profiles: declaration.selectionPresets.map((preset) => ({
               id: preset.name,
               label: preset.name,
-              streams: preset.streams.map((name) => ({ name })),
+              streams: preset.streams.map((name) => ({ name, fields: ["*"] })),
             })),
           }
         : {}),
@@ -1106,13 +1199,20 @@ export class ReferenceAsAdapter implements TargetAdapter {
     // A 5xx that names a declaration defect is still the AS's decision about the
     // document; one with no structured code is a broken run, not a refusal.
     if (response.status >= 500 && errorCode === undefined) {
-      throw new PreconditionFailed(`declaration registration answered ${response.status}: ${text.slice(0, 200)}`);
+      throw new PreconditionFailed(`declaration registration answered HTTP ${response.status} without a decision`);
     }
     // Read back what the AS holds after the call, refused or not: a refused
     // equivocation must leave the earlier content in place (clause 5.8-4).
     const retained = await this.retainedDeclaration(connectorKey);
+    // The reference endpoint's positive registration envelope names the
+    // registered connector. Its operator readback only lists stream names and
+    // cannot prove that this submitted document was retained.
+    const body = parseJson(text);
+    const positive = body?.connector_id === connectorKey && body?.connector_key === connectorKey;
+    const accepted = response.status === 201 && positive && errorCode === undefined;
     return {
-      accepted: response.ok,
+      accepted,
+      ...(accepted && { decisionSource: "decoded-admission" as const }),
       status: response.status,
       body: text,
       ...(errorCode === undefined ? {} : { errorCode }),
@@ -1166,7 +1266,7 @@ export class ReferenceAsAdapter implements TargetAdapter {
 
   /**
    * Revoke with an owner bearer (the route accepts the owner, or the client
-   * whose grant it is). A refused revoke throws, so the revocation cases skip
+   * whose grant it is). A refused revoke throws, so the revocation cases read Not verified
    * instead of judging a grant that was never revoked.
    */
   async revokeGrant(grantId: string): Promise<void> {
@@ -1174,6 +1274,7 @@ export class ReferenceAsAdapter implements TargetAdapter {
     await step(`revoke grant ${grantId}`, () =>
       fetch(`${this.config.asUrl}/grants/${encodeURIComponent(grantId)}/revoke`, {
         method: "POST",
+        redirect: "manual",
         headers: { Authorization: `Bearer ${ownerToken}` },
       })
     );

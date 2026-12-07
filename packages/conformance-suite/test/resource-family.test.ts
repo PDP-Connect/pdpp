@@ -1,0 +1,831 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
+import { test } from "node:test";
+import type { ResourceFault, ResourcesFamily } from "../src/harness/families/resources.ts";
+import { RESOURCE_FAULTS } from "../src/harness/families/resources.ts";
+import type { FamilyCase } from "../src/harness/runner.ts";
+import { runFamilyAssertions, runFamilyCase } from "../src/harness/runner.ts";
+import { startResourceStandIn } from "../src/harness/standins/resources.ts";
+import type { ResourceNames } from "../src/harness/standins/resources-data.ts";
+import { DEFAULT_NAMES } from "../src/harness/standins/resources-data.ts";
+import { requirementRecordProblems } from "../src/requirements/record-check.ts";
+import { requirementRecord } from "../src/requirements/records/index.ts";
+import { RESOURCE_CASES } from "../src/tests/resource-family.ts";
+import { resolveFetchUrl } from "../src/tests/resource-family-kit.ts";
+
+const UNOBSERVED = /^Observation of /u;
+
+/** The same store under other names: nothing a case may look up by its default spelling. */
+const RENAMED: ResourceNames = {
+  instances: { first: "x1", second: "x2", absent: "x9" },
+  records: {
+    shared: "r1",
+    blobbed: "r2",
+    deletable: "r3",
+    nullTime: "r4",
+    invalidTime: "r5",
+    secondOnly: "r6",
+    added: "r7",
+    absent: "gone",
+  },
+  streams: { primary: "journal", related: "binders", unrelated: "labels", moments: "instants", days: "dates" },
+  titles: { sharedFirst: "First", sharedSecond: "First in x2" },
+};
+
+async function run(testCase: FamilyCase<"resources">, fault?: ResourceFault, names?: ResourceNames) {
+  const peer = await startResourceStandIn(names);
+  try {
+    peer.fault(fault);
+    return await collapsed(testCase, { resources: peer });
+  } finally {
+    await peer.close();
+  }
+}
+
+/**
+ * A case's outcome as one, run once: a case that states its records apart fails if any record fails and
+ * passes only if every record it judges passes. A record the case declares unobserved is not part of it.
+ */
+async function collapsed(testCase: FamilyCase<"resources">, families: { readonly resources: ResourcesFamily }) {
+  const results = await runFamilyAssertions(testCase, { families });
+  const judged = results.filter(
+    (result) => !(result.outcome === "not-verified" && UNOBSERVED.test(result.missingInput))
+  );
+  const chosen =
+    judged.find(({ outcome }) => outcome === "fail") ?? judged.find(({ outcome }) => outcome !== "pass") ?? judged[0];
+  if (chosen === undefined) {
+    throw new Error(`${testCase.caseId} produced no outcome for any record`);
+  }
+  return { ...chosen, caseId: testCase.caseId };
+}
+
+test("resource case records match Core and cite the inventory", () => {
+  const spec = readFileSync(new URL("../spec/spec-core.md", import.meta.url), "utf8");
+  for (const { requirements } of RESOURCE_CASES) {
+    for (const record of requirements) {
+      assert.deepEqual(requirementRecordProblems(spec, record), []);
+      assert.equal(record, requirementRecord(record.id));
+    }
+  }
+  assert.equal(new Set(RESOURCE_CASES.map(({ caseId }) => caseId)).size, RESOURCE_CASES.length);
+});
+
+test("every fault keys a case and every case cites a fault", () => {
+  const cited = new Set(RESOURCE_CASES.flatMap(({ requirements }) => requirements.map(({ id }) => id)));
+  for (const fault of RESOURCE_FAULTS) {
+    assert.ok(cited.has(fault), fault);
+  }
+  for (const { caseId, requirements } of RESOURCE_CASES) {
+    assert.ok(
+      requirements.some(({ id }) => RESOURCE_FAULTS.some((fault) => fault === id || ALSO_FAILS[fault]?.includes(id))),
+      caseId
+    );
+  }
+});
+
+test("each resource case passes on the clean stand-in", async () => {
+  const results = await Promise.all(RESOURCE_CASES.map((testCase) => run(testCase)));
+  for (const result of results) {
+    assert.equal(result.outcome, "pass", JSON.stringify(result));
+  }
+});
+
+test("the cases take every identity from the family's fixture", async () => {
+  const results = await Promise.all(RESOURCE_CASES.map((testCase) => run(testCase, undefined, RENAMED)));
+  for (const result of results) {
+    assert.equal(result.outcome, "pass", JSON.stringify(result));
+  }
+});
+
+const RS6_MISSING = [
+  ["RS-1/query-endpoints-and-owner-delete", "decoded deleted-record refusal or served record"],
+  ["RS-5b/client-request-predicates-rejected", "decoded invalid_request or a decoded list response"],
+  ["RS-10/unknown-parameters-and-shapes-rejected", "decoded invalid_request or a decoded list response"],
+  ["RS-22c/absent-or-invalid-time-excluded-everywhere", "decoded refusal or served record for invalid time"],
+  ["RS-23a/instance-handles-on-records-and-reads", "decoded refusal or served record for the uncovered instance"],
+  ["RS-23e/blob-fetch-requires-instance-id", "decoded missing-instance refusal or the known blob bytes"],
+  ["RS-21a/tokens-bind-to-their-query-context", "decoded token reused under another order reply"],
+  ["RS-21b/session-order-expansion-and-opaque-tokens", "decoded expansion refusal or returned session"],
+  // Core 2597: without a decoded referencing record the RS-6 fault does not decide blob authorization.
+  [
+    "RS-18a/blob-served-only-through-a-readable-reference",
+    "decoded blob refusal or bytes matching the authorized control",
+  ],
+] as const;
+
+/**
+ * A fault that discloses the internal subject in a single-record read and its refusal is also a disclosure of
+ * the subject to a client, which RS-12b judges on those surfaces too. A store that serves a mixed `fields`
+ * request instead of refusing it refuses neither name, so RS-32a (two refusals alike) has no refusal to compare.
+ */
+const ALSO_FAILS: Readonly<Partial<Record<ResourceFault, readonly string[]>>> = {
+  "8.3-2b": ["RS-12b"],
+  "RS-31a": ["RS-32a"],
+  // The composite stand-in fault also permits expansion under Core 2600.
+  "RS-21a": ["RS-21b"],
+};
+
+for (const fault of RESOURCE_FAULTS) {
+  test(`the ${fault} fault fails only its own cases when the store uses other names`, async () => {
+    const results = await Promise.all(RESOURCE_CASES.map((testCase) => run(testCase, fault, RENAMED)));
+    assert.deepEqual(
+      results.filter(({ outcome }) => outcome === "fail").map(({ caseId }) => caseId),
+      RESOURCE_CASES.filter(({ requirements }) =>
+        requirements.some(({ id }) => id === fault || ALSO_FAILS[fault]?.includes(id))
+      ).map(({ caseId }) => caseId),
+      JSON.stringify(results.filter(({ outcome }) => outcome !== "pass"))
+    );
+  });
+}
+
+for (const fault of RESOURCE_FAULTS) {
+  test(`the ${fault} fault fails only its own resource cases`, async () => {
+    const results = await Promise.all(RESOURCE_CASES.map((testCase) => run(testCase, fault)));
+    const failing = results.filter(({ outcome }) => outcome === "fail").map(({ caseId }) => caseId);
+    assert.deepEqual(
+      failing,
+      RESOURCE_CASES.filter(({ requirements }) =>
+        requirements.some(({ id }) => id === fault || ALSO_FAILS[fault]?.includes(id))
+      ).map(({ caseId }) => caseId),
+      JSON.stringify(results.filter(({ outcome }) => outcome !== "pass"))
+    );
+    const unverified = results.flatMap((result) =>
+      result.outcome === "not-verified" ? [[result.caseId, result.missingInput] as const] : []
+    );
+    const expected = fault === "RS-6" ? RS6_MISSING : [];
+    assert.deepEqual(
+      unverified.map(([caseId]) => caseId),
+      expected.map(([caseId]) => caseId)
+    );
+    for (const [index, [, missing]] of unverified.entries()) {
+      const reason = expected[index]?.[1];
+      assert.ok(reason && missing.includes(reason), missing);
+    }
+  });
+}
+
+test("an omitted family adapter yields a named unverified assertion", async () => {
+  const [testCase] = RESOURCE_CASES;
+  assert.ok(testCase);
+  assert.deepEqual(await runFamilyCase(testCase, {}), {
+    caseId: testCase.caseId,
+    outcome: "not-verified",
+    missingInput: "Family adapter: resources",
+  });
+});
+
+// ---- Targets that differ from the stand-in's shape: what the cases may and may not demand of them.
+
+const RECORD_PATH = /\/records\/[^/]+$/u;
+const TITLE_MEMBER = /"title":\s*"[^"]*"/u;
+
+const byId = (id: string) => {
+  const found = RESOURCE_CASES.find(({ requirements }) => requirements[0]?.id === id);
+  assert.ok(found, id);
+  return found;
+};
+
+/** Forwards to the stand-in, letting a test change a request or a reply on the way. */
+async function through(
+  peer: Awaited<ReturnType<typeof startResourceStandIn>>,
+  edit: {
+    readonly request?: (url: URL, method: string) => Response | undefined;
+    /** Changes the URL the stand-in is asked for, as a defective target would read it. */
+    readonly url?: (url: URL) => URL;
+    readonly reply?: (body: string) => string;
+  }
+) {
+  const { origin } = new URL(peer.queryBase);
+  const server = createServer(async (incoming, outgoing) => {
+    const url = new URL(incoming.url ?? "/", origin);
+    const refused = edit.request?.(url, incoming.method ?? "GET");
+    if (refused) {
+      outgoing.writeHead(refused.status, { "content-type": "application/json" });
+      outgoing.end(await refused.text());
+      return;
+    }
+    const forwarded = await fetch(edit.url ? edit.url(url) : url, {
+      method: incoming.method ?? "GET",
+      headers: { authorization: incoming.headers.authorization ?? "" },
+    });
+    const upstream = await forwarded.text();
+    // Links the stand-in wrote (a blob's fetch_url) point back through this front.
+    const edited = edit.reply ? edit.reply(upstream) : upstream;
+    const body = edited.replaceAll(origin, `http://127.0.0.1:${(server.address() as AddressInfo).port}`);
+    outgoing.writeHead(forwarded.status, {
+      "content-type": forwarded.headers.get("content-type") ?? "application/json",
+    });
+    outgoing.end(body);
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const { port } = server.address() as AddressInfo;
+  return {
+    family: { ...peer, queryBase: `http://127.0.0.1:${port}/v1`, resource: `http://127.0.0.1:${port}` },
+    close: () => new Promise<void>((resolve) => server.close(() => resolve())),
+  };
+}
+
+const PREDICATE_REPLIES = [
+  ["wrong typed refusal", { error: { code: "invalid_request", type: "api_error" } }, 400, "fail"],
+  ["decoded acceptance", { data: [{ id: "fixture-row" }], has_more: false }, 201, "fail"],
+  ["bare refusal", {}, 400, "not-verified"],
+] as const;
+
+for (const [label, body, status, expected] of PREDICATE_REPLIES) {
+  test(`RS-5b records a ${label} without treating bare framing as proof`, async () => {
+    const peer = await startResourceStandIn();
+    const front = await through(peer, {
+      request: (url) =>
+        url.pathname.endsWith("/records") &&
+        (url.searchParams.has("filter[title]") || url.searchParams.has("filter[created_at][gte]"))
+          ? Response.json(body, { status })
+          : undefined,
+    });
+    try {
+      const result = await runFamilyCase(byId("RS-5b"), { families: { resources: front.family } });
+      assert.equal(result.outcome, expected);
+    } finally {
+      await front.close();
+      await peer.close();
+    }
+  });
+}
+
+test("a store that holds one instance does not Fail RS-13 for want of a second", async () => {
+  const peer = await startResourceStandIn();
+  try {
+    const { cast } = peer.fixture;
+    const write = peer.controls?.write;
+    assert.ok(write);
+    for (const id of [cast.records.shared, cast.records.secondOnly]) {
+      // biome-ignore lint/performance/noAwaitInLoops: removals run in order
+      await write({ kind: "remove", stream: cast.streams.primary, instanceId: cast.instances.second, id });
+    }
+    const single = { ...peer, fixture: { ...peer.fixture, storedInstances: [cast.instances.first] } };
+    const result = await runFamilyCase(byId("RS-13"), { families: { resources: single } });
+    assert.equal(result.outcome, "pass", JSON.stringify(result));
+    const claimsTwo = {
+      ...peer,
+      fixture: { ...peer.fixture, storedInstances: [cast.instances.first, cast.instances.second] },
+    };
+    const missing = await runFamilyCase(byId("RS-13"), { families: { resources: claimsTwo } });
+    assert.equal(missing.outcome, "fail", "a store that holds two instances must still list both");
+  } finally {
+    await peer.close();
+  }
+});
+
+test("a server that refuses the optional instance_id on a record read is judged on RS-6 and RS-22c, not on that parameter", async () => {
+  const peer = await startResourceStandIn();
+  const front = await through(peer, {
+    request: (url) =>
+      url.searchParams.has("instance_id") && RECORD_PATH.test(url.pathname)
+        ? Response.json(
+            {
+              error: { type: "invalid_request_error", code: "invalid_request", message: "Unsupported query parameter" },
+            },
+            { status: 400 }
+          )
+        : undefined,
+  });
+  try {
+    const single = {
+      ...front.family,
+      fixture: { ...peer.fixture, storedInstances: [peer.fixture.cast.instances.first] },
+    };
+    for (const id of ["RS-6", "RS-22c"]) {
+      // biome-ignore lint/performance/noAwaitInLoops: one case at a time
+      const result = await runFamilyCase(byId(id), { families: { resources: single } });
+      assert.equal(result.outcome, "pass", `${id}: ${JSON.stringify(result)}`);
+    }
+  } finally {
+    await front.close();
+    await peer.close();
+  }
+});
+
+test("a bare 404 cannot certify a time exclusion or an uncovered instance", async () => {
+  const peer = await startResourceStandIn();
+  const { cast } = peer.fixture;
+  const invalid = new Set(cast.time.constrained.flatMap((entry) => entry.invalid.map(({ id }) => id)));
+  const front = await through(peer, {
+    request: (url) => {
+      const id = url.pathname.split("/").at(-1) ?? "";
+      return RECORD_PATH.test(url.pathname) &&
+        (invalid.has(id) || url.searchParams.get("instance_id") === cast.instances.absent)
+        ? new Response(null, { status: 404 })
+        : undefined;
+    },
+  });
+  try {
+    for (const id of ["RS-22c", "RS-23a"]) {
+      // biome-ignore lint/performance/noAwaitInLoops: exercise each negative oracle in sequence.
+      const result = await runFamilyCase(byId(id), { families: { resources: front.family } });
+      assert.equal(result.outcome, "not-verified", JSON.stringify(result));
+    }
+  } finally {
+    await front.close();
+    await peer.close();
+  }
+});
+
+test("continuation without a structured changed-context refusal is not verified", async () => {
+  const peer = await startResourceStandIn();
+  const front = await through(peer, {
+    request: (url) =>
+      url.searchParams.get("order") === "asc" && url.searchParams.has("cursor")
+        ? new Response(null, { status: 400 })
+        : undefined,
+  });
+  try {
+    const outcome = await runFamilyCase(byId("RS-21a"), { families: { resources: front.family } });
+    assert.equal(outcome.outcome, "not-verified", JSON.stringify(outcome));
+  } finally {
+    await front.close();
+    await peer.close();
+  }
+});
+
+test("a missing-instance blob response without a structured error cannot verify refusal", async () => {
+  const peer = await startResourceStandIn();
+  const front = await through(peer, {
+    request: (url) =>
+      url.pathname.includes("/blobs/") && !url.searchParams.has("instance_id")
+        ? new Response(null, { status: 400 })
+        : undefined,
+  });
+  try {
+    const outcome = await runFamilyCase(byId("RS-23e"), { families: { resources: front.family } });
+    assert.equal(outcome.outcome, "not-verified", JSON.stringify(outcome));
+  } finally {
+    await front.close();
+    await peer.close();
+  }
+});
+
+test("an unstructured session expansion 400 cannot establish refusal", async () => {
+  const peer = await startResourceStandIn();
+  const front = await through(peer, {
+    request: (url) =>
+      url.searchParams.has("changes_since") && url.searchParams.has("expand[]")
+        ? new Response(null, { status: 400 })
+        : undefined,
+  });
+  try {
+    const outcome = await runFamilyCase(byId("RS-21b"), { families: { resources: front.family } });
+    assert.equal(outcome.outcome, "not-verified", JSON.stringify(outcome));
+  } finally {
+    await front.close();
+    await peer.close();
+  }
+});
+
+test("a bare resumed sync 200 does not prove a delta or a missing change", async () => {
+  const peer = await startResourceStandIn();
+  const front = await through(peer, {
+    request: (url) => {
+      const since = url.searchParams.get("changes_since");
+      return since && since !== "beginning" ? new Response(null, { status: 200 }) : undefined;
+    },
+  });
+  try {
+    const candidate = RESOURCE_CASES.find(({ caseId }) =>
+      caseId.endsWith("/session-returns-only-changes-in-the-projection")
+    );
+    assert.ok(candidate);
+    const outcome = await runFamilyCase(candidate, { families: { resources: front.family } });
+    assert.equal(outcome.outcome, "not-verified", JSON.stringify(outcome));
+  } finally {
+    await front.close();
+    await peer.close();
+  }
+});
+
+const CURSOR_MEMBER = /"(?<name>next_changes_since|next_cursor)":"[^"]+"/gu;
+
+/** The stand-in behind a front that replaces every continuation token with the one given. */
+async function withTokens(
+  token: string,
+  judge: (family: Awaited<ReturnType<typeof through>>["family"]) => Promise<void>
+) {
+  const peer = await startResourceStandIn();
+  const front = await through(peer, {
+    reply: (body) => body.replace(CURSOR_MEMBER, `"$<name>":"${token}"`),
+  });
+  try {
+    await judge(front.family);
+  } finally {
+    await front.close();
+    await peer.close();
+  }
+}
+
+test("an opaque continuation token that holds the digits 2026 by chance is not a disclosure", async () => {
+  await withTokens("4c2026f1-9ab3-4e0d-8b7a-0d5e6f7a8b9c", async (family) => {
+    const result = await runFamilyCase(byId("RS-21b"), { families: { resources: family } });
+    assert.equal(result.outcome, "pass", JSON.stringify(result));
+  });
+});
+
+test("a continuation token that carries a stored timestamp still fails RS-21b, raw or encoded", async () => {
+  for (const token of [
+    "pos-2026-01-10T00:00:00Z",
+    Buffer.from("2026-02-10T00:00:00Z").toString("base64url"),
+    Buffer.from("2026-03-10T00:00:00Z").toString("hex"),
+  ]) {
+    // biome-ignore lint/performance/noAwaitInLoops: one front at a time
+    await withTokens(token, async (family) => {
+      const result = await runFamilyCase(byId("RS-21b"), { families: { resources: family } });
+      assert.equal(result.outcome, "fail", `${token}: ${JSON.stringify(result)}`);
+    });
+  }
+});
+
+test("a relative blob fetch_url is resolved against the response that carried it", async () => {
+  assert.equal(
+    resolveFetchUrl("/v1/blobs/b1?instance_id=i1", "http://rs.test/v1/streams/s/records/r?x=1"),
+    "http://rs.test/v1/blobs/b1?instance_id=i1"
+  );
+  assert.equal(
+    resolveFetchUrl("../../../blobs/b1?instance_id=i1", "http://rs.test/v1/streams/s/records/r"),
+    "http://rs.test/v1/blobs/b1?instance_id=i1"
+  );
+  assert.equal(resolveFetchUrl("http://cdn.test/b1", "http://rs.test/v1/x"), "http://cdn.test/b1");
+  for (const id of ["RS-23e", "RS-18a", "RS-1"]) {
+    // biome-ignore lint/performance/noAwaitInLoops: a fresh store per case, one at a time
+    const peer = await startResourceStandIn();
+    const front = await through(peer, {
+      reply: (body) => body.replace(/"fetch_url":"https?:\/\/[^/"]+(?<path>[^"]*)"/gu, '"fetch_url":"$<path>"'),
+    });
+    try {
+      const result = await runFamilyCase(byId(id), { families: { resources: front.family } });
+      assert.equal(result.outcome, "pass", `${id}: ${JSON.stringify(result)}`);
+    } finally {
+      await front.close();
+      await peer.close();
+    }
+  }
+});
+
+test("RS-13 finds the owner's records by key, because an owner's instance handles are not a client's", async () => {
+  const peer = await startResourceStandIn();
+  const front = await through(peer, {
+    reply: (body) => body.replace(/"instance_id":"[^"]+"/gu, '"instance_id":"owner-handle"'),
+  });
+  try {
+    const result = await runFamilyCase(byId("RS-13"), { families: { resources: front.family } });
+    assert.equal(result.outcome, "pass", JSON.stringify(result));
+  } finally {
+    await front.close();
+    await peer.close();
+  }
+});
+
+// ---- A refusal or an empty body is not an observation of the surface a privacy case judges.
+
+const LIST_PATH = /\/streams\/[^/]+\/records$/u;
+const unavailable = () => Response.json({ error: "unavailable" }, { status: 503 });
+
+test("RS-12b does not pass when the record list was never served", async () => {
+  const peer = await startResourceStandIn();
+  const front = await through(peer, { request: (url) => (LIST_PATH.test(url.pathname) ? unavailable() : undefined) });
+  try {
+    const result = await runFamilyCase(byId("RS-12b"), { families: { resources: front.family } });
+    assert.notEqual(result.outcome, "pass", JSON.stringify(result));
+  } finally {
+    await front.close();
+    await peer.close();
+  }
+});
+
+test("RS-12b does not pass on an empty record list", async () => {
+  const peer = await startResourceStandIn();
+  const front = await through(peer, {
+    request: (url) => (LIST_PATH.test(url.pathname) ? Response.json({ object: "list", data: [] }) : undefined),
+  });
+  try {
+    const result = await runFamilyCase(byId("RS-12b"), { families: { resources: front.family } });
+    assert.notEqual(result.outcome, "pass", JSON.stringify(result));
+  } finally {
+    await front.close();
+    await peer.close();
+  }
+});
+
+test("8.3-2b does not pass when the present record read is an empty 200", async () => {
+  const peer = await startResourceStandIn();
+  const front = await through(peer, {
+    request: (url) => {
+      const isRecordRead = RECORD_PATH.test(url.pathname);
+      const isAbsent = url.pathname.endsWith(`/${peer.fixture.cast.records.absent}`);
+      return isRecordRead ? Response.json({}, { status: isAbsent ? 404 : 200 }) : undefined;
+    },
+  });
+  try {
+    const result = await runFamilyCase(byId("8.3-2b"), { families: { resources: front.family } });
+    assert.notEqual(result.outcome, "pass", JSON.stringify(result));
+  } finally {
+    await front.close();
+    await peer.close();
+  }
+});
+
+// ---- RS-1: a blob URL that answers 200 must serve the known bytes.
+
+const BLOB_TEXT = "PDPP resource blob\n";
+const BYTES_WITNESS = /bytes/u;
+const OWNER_WITNESS = /Owner token/u;
+
+for (const served of ["wrong bytes\n", ""]) {
+  test(`RS-1 fails a blob URL that returns 200 with ${served === "" ? "no" : "different"} bytes`, async () => {
+    const peer = await startResourceStandIn();
+    const front = await through(peer, { reply: (body) => (body === BLOB_TEXT ? served : body) });
+    try {
+      const result = await runFamilyCase(byId("RS-1"), { families: { resources: front.family } });
+      assert.equal(result.outcome, "fail", JSON.stringify(result));
+    } finally {
+      await front.close();
+      await peer.close();
+    }
+  });
+}
+
+test("RS-1 is not verified when the fixture holds no known bytes to compare, and names that witness", async () => {
+  const peer = await startResourceStandIn();
+  try {
+    const blind = {
+      ...peer,
+      fixture: { ...peer.fixture, blobs: peer.fixture.blobs.map(({ bytes: _bytes, ...rest }) => rest) },
+    };
+    const result = await runFamilyCase(byId("RS-1"), { families: { resources: blind } });
+    assert.equal(result.outcome, "not-verified", JSON.stringify(result));
+    assert.match(JSON.stringify(result), BYTES_WITNESS);
+  } finally {
+    await peer.close();
+  }
+});
+
+test("RS-1 keeps a recorded failure when the blob read has no declared bytes to compare", async () => {
+  const peer = await startResourceStandIn();
+  const metadata = new RegExp(`/streams/${peer.fixture.cast.streams.primary}$`, "u");
+  const front = await through(peer, {
+    request: (url) => (metadata.test(url.pathname) ? Response.json({}, { status: 404 }) : undefined),
+  });
+  try {
+    const blind = {
+      ...front.family,
+      fixture: { ...peer.fixture, blobs: peer.fixture.blobs.map(({ bytes: _bytes, ...rest }) => rest) },
+    };
+    const result = await runFamilyCase(byId("RS-1"), { families: { resources: blind } });
+    assert.equal(result.outcome, "fail", JSON.stringify(result));
+  } finally {
+    await front.close();
+    await peer.close();
+  }
+});
+
+test("RS-1 fetches the blob of the seeded record, not the first row that carries a blob_ref", async () => {
+  const peer = await startResourceStandIn();
+  const { blobbed } = peer.fixture.cast.records;
+  const front = await through(peer, {
+    reply: (body) => {
+      const parsed: unknown = URL.canParse(body) ? undefined : JSON.parse(body.startsWith("{") ? body : "{}");
+      const list = parsed as { data?: { id?: string }[] };
+      const seeded = Array.isArray(list.data) ? list.data.find((row) => row.id === blobbed) : undefined;
+      if (!(list.data && seeded)) {
+        return body;
+      }
+      const blobId = peer.fixture.blobs[0]?.id ?? "";
+      const decoy = JSON.parse(JSON.stringify(seeded).replaceAll(blobId, "decoy-blob"));
+      decoy.id = "decoy-record";
+      decoy.data.id = "decoy-record";
+      return JSON.stringify({ ...list, data: [decoy, ...list.data] });
+    },
+  });
+  try {
+    const result = await runFamilyCase(byId("RS-1"), { families: { resources: front.family } });
+    assert.equal(result.outcome, "pass", JSON.stringify(result));
+  } finally {
+    await front.close();
+    await peer.close();
+  }
+});
+
+// ---- 8.3-2b: non-disclosure is judged without demanding the optional selector, and on the protected property.
+
+test("8.3-2b is judged on a target that rejects a supplied instance_id selector", async () => {
+  const peer = await startResourceStandIn();
+  const front = await through(peer, {
+    request: (url) =>
+      RECORD_PATH.test(url.pathname) && url.searchParams.has("instance_id")
+        ? Response.json({ error: { code: "invalid_request" } }, { status: 400 })
+        : undefined,
+  });
+  try {
+    const result = await runFamilyCase(byId("8.3-2b"), { families: { resources: front.family } });
+    assert.equal(result.outcome, "pass", JSON.stringify(result));
+  } finally {
+    await front.close();
+    await peer.close();
+  }
+});
+
+// ---- RS-1: a failure observed before the owner token is checked must still be reported.
+
+test("RS-1 keeps a recorded failure when the adapter has no owner token", async () => {
+  const peer = await startResourceStandIn();
+  const metadata = new RegExp(`/streams/${peer.fixture.cast.streams.primary}$`, "u");
+  const front = await through(peer, {
+    request: (url) => (metadata.test(url.pathname) ? Response.json({}, { status: 404 }) : undefined),
+  });
+  try {
+    const { ownerToken: _ownerToken, ...withoutOwner } = front.family;
+    const result = await runFamilyCase(byId("RS-1"), { families: { resources: withoutOwner } });
+    assert.equal(result.outcome, "fail", JSON.stringify(result));
+  } finally {
+    await front.close();
+    await peer.close();
+  }
+});
+
+test("8.3-2b does not fail ordinary field text that mentions subject_id", async () => {
+  const peer = await startResourceStandIn();
+  const front = await through(peer, {
+    reply: (body) => body.replace(TITLE_MEMBER, '"title":"how subject_id is described in prose"'),
+  });
+  try {
+    const result = await runFamilyCase(byId("8.3-2b"), { families: { resources: front.family } });
+    assert.equal(result.outcome, "pass", JSON.stringify(result));
+  } finally {
+    await front.close();
+    await peer.close();
+  }
+});
+
+test("RS-1 is not verified, naming the owner token, when nothing failed and the adapter has no owner token", async () => {
+  const peer = await startResourceStandIn();
+  try {
+    const { ownerToken: _ownerToken, ...withoutOwner } = peer;
+    const result = await runFamilyCase(byId("RS-1"), { families: { resources: withoutOwner } });
+    assert.equal(result.outcome, "not-verified", JSON.stringify(result));
+    assert.match(JSON.stringify(result), OWNER_WITNESS);
+  } finally {
+    await peer.close();
+  }
+});
+
+// ---- RS-23a: every served record and tombstone carries the grant's handle, not just some handle.
+
+type Rewrite = (row: Record<string, unknown>) => Record<string, unknown>;
+
+/** The stand-in behind a front that rewrites each JSON list row it serves. */
+async function withRows(
+  rewrite: Rewrite,
+  judge: (family: Awaited<ReturnType<typeof through>>["family"]) => Promise<void>
+) {
+  const peer = await startResourceStandIn();
+  const front = await through(peer, {
+    reply: (body) => {
+      try {
+        const parsed = JSON.parse(body) as { data?: unknown };
+        return Array.isArray(parsed.data)
+          ? JSON.stringify({ ...parsed, data: parsed.data.map((row) => rewrite(row as Record<string, unknown>)) })
+          : body;
+      } catch {
+        return body;
+      }
+    },
+  });
+  try {
+    await judge(front.family);
+  } finally {
+    await front.close();
+    await peer.close();
+  }
+}
+
+test("RS-23a fails a record served with a handle the grant does not list", async () => {
+  await withRows(
+    (row) => (row.deleted === true ? row : { ...row, instance_id: "someone-elses-handle" }),
+    async (family) => {
+      const result = await runFamilyCase(byId("RS-23a"), { families: { resources: family } });
+      assert.equal(result.outcome, "fail", JSON.stringify(result));
+    }
+  );
+});
+
+test("RS-23a fails a record served under the other listed instance's handle", async () => {
+  const { first, second } = DEFAULT_NAMES.instances;
+  await withRows(
+    (row) => (row.deleted === true ? row : { ...row, instance_id: row.instance_id === first ? second : first }),
+    async (family) => {
+      const result = await runFamilyCase(byId("RS-23a"), { families: { resources: family } });
+      assert.equal(result.outcome, "fail", JSON.stringify(result));
+    }
+  );
+});
+
+test("RS-23a fails a tombstone served with another handle, and a tombstone with none", async () => {
+  for (const handle of ["someone-elses-handle", undefined]) {
+    // biome-ignore lint/performance/noAwaitInLoops: one front at a time
+    await withRows(
+      (row) => {
+        if (row.deleted !== true) {
+          return row;
+        }
+        const { instance_id: _handle, ...rest } = row;
+        return handle === undefined ? rest : { ...rest, instance_id: handle };
+      },
+      async (family) => {
+        const result = await runFamilyCase(byId("RS-23a"), { families: { resources: family } });
+        assert.equal(result.outcome, "fail", `${String(handle)}: ${JSON.stringify(result)}`);
+      }
+    );
+  }
+});
+
+// ---- RS-20c beside RS-20d: the client's tombstone and the owner's are judged apart.
+
+const outcomes = async (family: { readonly resources: ResourcesFamily }) => {
+  const results = await runFamilyAssertions(byId("RS-20d"), { families: family });
+  return Object.fromEntries(results.map((result) => [result.caseId.split("@")[1], result.outcome]));
+};
+
+test("the owner-tombstone case judges a clean store's client tombstone and owner tombstone as passes", async () => {
+  const peer = await startResourceStandIn();
+  try {
+    assert.deepEqual(await outcomes({ resources: peer }), { "RS-20d": "pass", "RS-20c": "pass" });
+  } finally {
+    await peer.close();
+  }
+});
+
+test("a client tombstone that carries an owner-only member fails RS-20c and leaves RS-20d standing", async () => {
+  await withRows(
+    (row) => (row.deleted === true && !("removal" in row) ? { ...row, removal: "deleted" } : row),
+    async (family) => {
+      assert.deepEqual(await outcomes({ resources: family }), { "RS-20d": "pass", "RS-20c": "fail" });
+    }
+  );
+});
+
+test("an owner tombstone without its reason fails RS-20d and leaves the client's RS-20c standing", async () => {
+  await withRows(
+    (row) => {
+      const { removal: _removal, ...rest } = row;
+      return row.deleted === true ? rest : row;
+    },
+    async (family) => {
+      assert.deepEqual(await outcomes({ resources: family }), { "RS-20d": "fail", "RS-20c": "pass" });
+    }
+  );
+});
+
+// ---- RS-21a: one binding dimension at a time, beside a control that the same context continues.
+
+const rejectsEveryContinuation = (url: URL) =>
+  url.searchParams.has("cursor") || (url.searchParams.get("changes_since") ?? "beginning") !== "beginning"
+    ? Response.json(
+        { error: { type: "invalid_request_error", code: "invalid_cursor", message: "no" } },
+        { status: 400 }
+      )
+    : undefined;
+
+test("RS-21a fails a server that refuses every cursor, because refusing a mismatch shows nothing without a continuation that works", async () => {
+  const peer = await startResourceStandIn();
+  const front = await through(peer, { request: (url) => rejectsEveryContinuation(url) });
+  try {
+    const result = await runFamilyCase(byId("RS-21a"), { families: { resources: front.family } });
+    assert.equal(result.outcome, "fail", JSON.stringify(result));
+  } finally {
+    await front.close();
+    await peer.close();
+  }
+});
+
+for (const dimension of ["fields"]) {
+  test(`RS-21a fails a server that does not bind a page cursor to its ${dimension}`, async () => {
+    const peer = await startResourceStandIn();
+    const front = await through(peer, {
+      url: (url) => {
+        const edited = new URL(url);
+        if (edited.searchParams.has("cursor")) {
+          edited.searchParams.delete(dimension);
+        }
+        return edited;
+      },
+    });
+    try {
+      const result = await runFamilyCase(byId("RS-21a"), { families: { resources: front.family } });
+      assert.equal(result.outcome, "fail", JSON.stringify(result));
+    } finally {
+      await front.close();
+      await peer.close();
+    }
+  });
+}
