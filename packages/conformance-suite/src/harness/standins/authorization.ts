@@ -283,6 +283,48 @@ function omitPublicCheck(detail: Detail, fault: AuthorizationFault | undefined):
   return detail;
 }
 
+/** The stream-request shape faults: each accepts one invalid `streams` shape that the Core text refuses. */
+const STREAM_SHAPE_FAULTS: ReadonlySet<string> = new Set(["6.R1206-1", "6.R1206-2", "6.R1210-1", "6.R1187-1"]);
+
+/** Applies a stream-request shape fault to a request's `streams`; any other request, or no fault, is unchanged. */
+function withStreamShapeFault(detail: Detail, fault: AuthorizationFault | undefined): Detail {
+  const { streams } = detail;
+  if (!(Array.isArray(streams) && STREAM_SHAPE_FAULTS.has(fault ?? ""))) {
+    return detail;
+  }
+  return { ...detail, streams: tolerateStreamShape(streams, fault) };
+}
+
+/** Rewrites a `streams` array the way a defective server would accept it, so the record's probe is accepted. */
+function tolerateStreamShape(streams: readonly unknown[], fault: AuthorizationFault | undefined): unknown[] {
+  const names = (row: unknown) => object(row)?.name;
+  if (fault === "6.R1206-1") {
+    // A wildcard next to other entries is accepted as the wildcard alone.
+    const wildcard = streams.find((row) => names(row) === "*");
+    return wildcard !== undefined && streams.length > 1 ? [wildcard] : [...streams];
+  }
+  if (fault === "6.R1206-2") {
+    // A repeated stream name is accepted; the first request for that name is kept.
+    return streams.filter((row, index) => streams.findIndex((other) => names(other) === names(row)) === index);
+  }
+  if (fault === "6.R1210-1") {
+    // A stream request with neither fields nor view takes every permitted field, as an implicit default.
+    return streams.map((row) => {
+      const stream = object(row);
+      return stream && stream.fields === undefined && stream.view === undefined ? { ...stream, fields: ["*"] } : row;
+    });
+  }
+  // 6.R1187-1: a stream request with both fields and view is accepted, and the view is ignored.
+  return streams.map((row) => {
+    const stream = object(row);
+    if (stream && stream.fields !== undefined && stream.view !== undefined) {
+      const { view: _view, ...rest } = stream;
+      return rest;
+    }
+    return row;
+  });
+}
+
 function json(status: number, value: unknown): Response {
   return Response.json(value, { status, headers: { "Cache-Control": "no-store" } });
 }
@@ -469,7 +511,7 @@ export function createAuthorizationStandIn(
       }
       return;
     }
-    const omitted = omitPublicCheck(detail, fault);
+    const omitted = withStreamShapeFault(omitPublicCheck(detail, fault), fault);
     // The AS-27b fault stores a time_range that the public check would refuse, and leaves a valid one alone.
     const checked =
       fault === "AS-27b" &&

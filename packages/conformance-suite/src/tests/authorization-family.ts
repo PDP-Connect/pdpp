@@ -84,6 +84,20 @@ export const AUTHORIZATION_CASES: readonly FamilyCase<"authorization">[] = [
       "AS-5c": [0, 1, 2, 3],
     }
   ),
+  // One pushed transcript: a valid control, then one invalid stream list per record. Each record is judged by its own
+  // probe, so a server that accepts one invalid shape fails only the record that shape contradicts.
+  shapeCase(
+    ["6.R1206-1", "6.R1206-2", "6.R1210-1", "6.R1187-1"],
+    "stream-request-shape",
+    [ordinary, preset],
+    [
+      [selection({ streams: [{ name: "*", fields: ["*"] }, plain] })],
+      [selection({ streams: [plain, plain] })],
+      [selection({ streams: [{ name: FIXTURE.stream }] })],
+      [selection({ streams: [{ ...plain, view: "default" }] })],
+    ],
+    { "6.R1206-1": [0], "6.R1206-2": [1], "6.R1210-1": [2], "6.R1187-1": [3] }
+  ),
   {
     ...defineAuthorizationCase(
       ["AS-6a", "AS-6b", "AS-6c", "6.R1090-4", "6.R1090-5a", "6.R1090-5b", "6.R1090-6", "SA-1", "SA-1b"],

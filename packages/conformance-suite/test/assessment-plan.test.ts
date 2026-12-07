@@ -333,9 +333,10 @@ for (const { role, full, partial } of SERVER_ROWS) {
 test("server legacy links and family cases leave 280 authorization-server and 271 resource-server records as suite gaps", () => {
   // Before the bridge: 635 and 424. The bridge took them to 370 and 305; the family cases that
   // decide records directly took them to 325 and 294. Reporting a MAY record with no case as optional took them to 280
-  // and 271.
+  // and 271. The stream-request case judges four more authorization-server records (6.R1206-1, 6.R1206-2, 6.R1210-1,
+  // 6.R1187-1), taking the authorization count to 276.
   const gaps = (role: "authorization-server" | "resource-server") =>
     buildAssessmentPlan({ roles: [role] }).entries.filter((entry) => entry.kind === "gap").length;
-  assert.equal(gaps("authorization-server"), 280);
+  assert.equal(gaps("authorization-server"), 276);
   assert.equal(gaps("resource-server"), 271);
 });
