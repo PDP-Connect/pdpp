@@ -12,7 +12,7 @@ const labels = { en: "Fixture library", es: "Biblioteca de prueba", FR: "Bibliot
 const defaultTag = "FR";
 const SPACE = /\s+/u;
 
-function declarationLabel(hints: string): DeclarationLabel {
+function declarationLabel(hints: string, fallback: keyof typeof labels = defaultTag): DeclarationLabel {
   for (const tag of hints.split(SPACE)) {
     if (!(tag && parse(tag).language)) {
       continue;
@@ -31,7 +31,7 @@ function declarationLabel(hints: string): DeclarationLabel {
       }
     }
   }
-  return { member: "display.name", language: defaultTag, text: labels[defaultTag] };
+  return { member: "display.name", language: fallback, text: labels[fallback] };
 }
 
 function inlineDisplay(params: URLSearchParams): Detail | undefined {
@@ -162,6 +162,42 @@ function timeDisclosure(streams: readonly FixtureStreamGrant[], showCrossing: bo
     .join(" ");
 }
 
+/** Core 6.R1030: the resolved display name is shown, otherwise the client_id. The fault shows nothing when no name resolves. */
+function requesterFor(resolvedName: string | undefined, clientId: string, fault?: AuthorizationFault): string {
+  if (fault === "6.R1030-2") {
+    return resolvedName ?? "";
+  }
+  return resolvedName ?? clientId;
+}
+
+/** Core 6.R1079 and 6.R1081: the owner's language first, then ui_locales in request order; no match uses default_language. */
+function localizedLabel(language: string | undefined, requested: string, fault?: AuthorizationFault): DeclarationLabel {
+  if (fault === "AS-34a") {
+    return declarationLabel("");
+  }
+  const ordered = fault === "6.R1079-1" ? requested.split(SPACE).reverse().join(" ") : requested;
+  return declarationLabel(`${language ?? ""} ${ordered}`, fault === "6.R1081-1" ? "en" : defaultTag);
+}
+
+/** Core 6.R1077: one version of the language map is rendered. The fault renders every version. */
+function chosenLabel(localized: DeclarationLabel, fault?: AuthorizationFault): DeclarationLabel {
+  return fault === "6.R1077-1" ? { ...localized, text: Object.values(labels).join(" | ") } : localized;
+}
+
+/** Core 6.16-11, 6.16-21 and 7.2-6: the final review shows each term the fault names, wrongly. */
+function omitSeededTerm(shown: AuthorizationReviewTerms, fault?: AuthorizationFault): AuthorizationReviewTerms {
+  switch (fault) {
+    case "6.16-11":
+      return { ...shown, retention: null };
+    case "6.16-21":
+      return { ...shown, expiresAt: null };
+    case "7.2-6":
+      return { ...shown, streams: shown.streams.map((stream) => ({ ...stream, instance_ids: [] })) };
+    default:
+      return shown;
+  }
+}
+
 export function renderReview(
   params: URLSearchParams,
   clientId: string,
@@ -181,8 +217,10 @@ export function renderReview(
   const display = inlineDisplay(params);
   const inlineName = typeof display?.name === "string" && display.name.trim() ? display.name : undefined;
   const { names, trusted } = identity;
-  const resolvedName = names.registration ?? names.statement ?? names.binding ?? inlineName;
-  const requester = resolvedName ?? clientId;
+  // Core 6.R1030-1: the fault drops the validated names, so only the client-supplied name can show.
+  const validatedName = fault === "6.R1030-1" ? undefined : (names.registration ?? names.statement ?? names.binding);
+  const resolvedName = validatedName ?? inlineName;
+  const requester = requesterFor(resolvedName, clientId, fault);
   const trustLabel = trusted ? "Trust registry member" : null;
   const links = displayLinks(display);
   const claims = object(detail.client_claims)?.commitments;
@@ -190,42 +228,46 @@ export function renderReview(
     ? claims.filter((value): value is string => typeof value === "string").map((value) => value.normalize("NFC"))
     : [];
   const [claim] = normalized;
-  const localized = declarationLabel(
-    fault === "AS-34a" ? "" : `${options.language ?? ""} ${params.get("ui_locales") ?? ""}`
-  );
+  const localized = localizedLabel(options.language, params.get("ui_locales") ?? "", fault);
   const shownLabel =
-    declarationText === undefined ? localized : { member: "display.name", language: null, text: declarationText };
+    declarationText === undefined
+      ? chosenLabel(localized, fault)
+      : { member: "display.name", language: null, text: declarationText };
   const statements = disclosure(terms.retention, fault);
   const timeExplanation = timeDisclosure(terms.streams, terms.access_mode === "continuous" && fault !== "AS-28a");
-  const shown: AuthorizationReviewTerms = {
-    accessMode: terms.access_mode,
-    clientId,
-    clientDisplay: { name: requester, ...links },
-    requesterLabel: requester,
-    positiveTrustIndicator: trustLabel,
-    purposeCode: terms.purpose_code,
-    ...(terms.purpose_description === undefined ? {} : { purposeDescription: terms.purpose_description }),
-    expiresAt: options.expiresAt ?? null,
-    streams: terms.streams,
-    retention: terms.retention ?? null,
-    declarationLabel: shownLabel,
-    earlierDeclarationLabels: [],
-    disclosureStatements: statements,
-    ...(timeExplanation ? { timeExplanation, timeExplanationLanguage: "en" } : {}),
-    ...(claim === undefined
-      ? {}
-      : {
-          claimPresentation: {
-            claim,
-            attributedTo: fault === "AS-7a" ? null : clientId,
-            claimTreatment: "client assertion",
-            declarationTreatment: "publisher description",
-            fieldTreatment: "enforced access",
-            purposeTreatment: "structured policy",
-          },
-          clientClaims: normalized,
-        }),
-  };
+  const shown = omitSeededTerm(
+    {
+      accessMode: terms.access_mode,
+      clientId,
+      clientDisplay: { name: requester, ...links },
+      requesterLabel: requester,
+      positiveTrustIndicator: trustLabel,
+      purposeCode: terms.purpose_code,
+      ...(terms.purpose_description === undefined ? {} : { purposeDescription: terms.purpose_description }),
+      expiresAt: options.expiresAt ?? null,
+      streams: terms.streams,
+      retention: terms.retention ?? null,
+      declarationLabel: shownLabel,
+      earlierDeclarationLabels: [],
+      disclosureStatements: statements,
+      ...(timeExplanation ? { timeExplanation, timeExplanationLanguage: "en" } : {}),
+      ...(claim === undefined
+        ? {}
+        : {
+            claimPresentation: {
+              claim,
+              attributedTo: fault === "AS-7a" ? null : clientId,
+              // Core 6.R1069: the claim keeps its own treatment, distinct from the enforced and policy categories.
+              claimTreatment: fault === "6.R1069-2" ? "enforced access" : "client assertion",
+              declarationTreatment: "publisher description",
+              fieldTreatment: "enforced access",
+              purposeTreatment: "structured policy",
+            },
+            clientClaims: normalized,
+          }),
+    },
+    fault
+  );
   return { shown, renderedHtml: renderReviewHtml(shown, links, !resolvedName, fault) };
 }
 

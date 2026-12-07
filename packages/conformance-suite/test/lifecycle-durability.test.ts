@@ -68,7 +68,9 @@ for (const scenario of [
     const proof = LIFECYCLE_PROOFS.find(([suffix]) => scenario.caseId.endsWith(`/${suffix}`));
     assert.ok(proof, "missing targeted defect");
     const normal = await runCase(scenario, makeContext(createTarget(), []));
-    assert.equal(normal.outcome, "pass", normal.detail ?? "");
+    // This fixture cannot establish history after restore and replies 503. That is not a decoded refusal.
+    const historyRecovery = scenario.caseId.endsWith("/D1a-restored-token-cannot-authenticate-lifecycle-write");
+    assert.equal(normal.outcome, historyRecovery ? "not-verified" : "pass", normal.detail ?? "");
     assert.ok(normal.observation?.deployment?.failureDomains.length);
     const defective = await runCase(scenario, makeContext(createTarget(proof[1]), []));
     const localExpiryIsIndependentOfRfcExp =

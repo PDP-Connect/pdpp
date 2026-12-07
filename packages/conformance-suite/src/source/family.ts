@@ -1,11 +1,14 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { isDeepStrictEqual } from "node:util";
 import type { SourceArtifactFault } from "../harness/families/source-artifacts.ts";
+import {
+  captureSourceArtifact,
+  declarationTextMissingInput,
+  sourceArtifactEvidence,
+} from "../harness/families/source-artifacts.ts";
 import type { FamilyCase } from "../harness/runner.ts";
 import { requirementRecord } from "../requirements/records/index.ts";
-import type { Verdict } from "./family-oracles.ts";
 import { isObject, SOURCE_ARTIFACT_ORACLES } from "./family-oracles.ts";
 import { repeatedLanguageKeyPointers } from "./raw-language-keys.ts";
 
@@ -37,35 +40,15 @@ export const SOURCE_ARTIFACT_CHECKS: readonly CheckDefinition[] = [
   { id: "5.8-1", slug: "suggested-views-shape" },
 ];
 
-/**
- * Checks whose violation JSON.parse erases, so the parsed declaration cannot show them. Each reads the
- * published text, and the case cannot pass without it.
- */
-const TEXT_CHECKS: Readonly<Partial<Record<SourceArtifactFault, (text: string) => boolean>>> = {
-  "5.5-2": (text) => repeatedLanguageKeyPointers(text).length > 0,
-};
-
-/** True when `text` is valid JSON that parses to exactly the declaration under assessment. */
-function textIsTheDeclaration(text: string, declaration: unknown): boolean {
-  try {
-    return isDeepStrictEqual(JSON.parse(text), declaration);
-  } catch {
-    return false;
-  }
-}
-
-function observationFor(id: string, verdict: Verdict): string {
-  if (verdict === "violation") {
-    return `${id} violation found.`;
-  }
-  return verdict === "inapplicable"
-    ? `No declaration member that ${id} governs is present.`
-    : `No ${id} violation found.`;
-}
-
-function evidenceFor(id: string, verdict: Verdict) {
-  const observation = observationFor(id, verdict);
-  return [{ source: "Parsed source declaration", observation }] as const;
+function observeExactRepeat(
+  text: ReturnType<typeof captureSourceArtifact>["text"]
+): { repeated: boolean; origin?: "fixture" } | undefined {
+  return text.kind === "matched"
+    ? {
+        repeated: repeatedLanguageKeyPointers(text.text).length > 0,
+        ...(text.origin === undefined ? {} : { origin: text.origin }),
+      }
+    : undefined;
 }
 
 export const SOURCE_ARTIFACT_CASES: readonly FamilyCase<"sourceArtifacts">[] = SOURCE_ARTIFACT_CHECKS.map(
@@ -77,52 +60,63 @@ export const SOURCE_ARTIFACT_CASES: readonly FamilyCase<"sourceArtifacts">[] = S
       family: "sourceArtifacts",
       requirements: [requirement],
       // biome-ignore lint/suspicious/useAwait: the family case interface types `run` as returning a Promise.
-      async run({ declaration, declarationText }) {
-        const readable = declarationText !== undefined && textIsTheDeclaration(declarationText, declaration);
-        // A repeated key is visible only in the published text, and only if that text parses to this declaration.
-        const verdict: Verdict = isObject(declaration)
-          ? oracle(declaration, readable ? declarationText : undefined)
-          : "unreadable";
-        const inText = TEXT_CHECKS[definition.id];
-        if (inText !== undefined && verdict !== "violation" && readable && inText(declarationText)) {
-          // Keep the observed textual violation even if another parsed member is unreadable.
+      async run(family) {
+        const { id } = definition;
+        const needsText = id === "5.5-2";
+        const { declaration, text } = captureSourceArtifact(family, needsText);
+        if (!isObject(declaration)) {
+          return { outcome: "not-verified", missingInput: `A captured declaration object to evaluate ${id}` };
+        }
+
+        const parsed = oracle(declaration);
+        // A parsed violation already has sufficient evidence and needs no textual corroboration.
+        if (parsed === "violation") {
           return {
             outcome: "fail",
-            detail: `Declaration violates ${definition.id}.`,
-            evidence: evidenceFor(definition.id, "violation"),
+            detail: `Declaration violates ${id}.`,
+            evidence: sourceArtifactEvidence(id, parsed),
           };
         }
-        if (
-          inText !== undefined &&
-          !readable &&
-          isObject(declaration) &&
-          verdict !== "violation" &&
-          verdict !== "inapplicable"
-        ) {
+
+        // Exact repeats can disappear when JSON is decoded. Preserve a textual violation even when
+        // another member makes the parsed observation unreadable or seemingly inapplicable.
+        const textFinding = observeExactRepeat(text);
+        if (textFinding?.repeated) {
           return {
-            outcome: "not-verified",
-            missingInput: `The declaration text as published, to check ${definition.id} (a parsed declaration cannot show a key repeated exactly)`,
+            outcome: "fail",
+            detail: `Declaration violates ${id}.`,
+            evidence: sourceArtifactEvidence(id, "violation", textFinding),
           };
         }
-        const evidence = evidenceFor(definition.id, verdict);
+        if (needsText && text.kind !== "matched" && parsed !== "inapplicable") {
+          return { outcome: "not-verified", missingInput: `${declarationTextMissingInput(text)} (Core ${id})` };
+        }
+
+        const verdict = textFinding === undefined ? parsed : oracle(declaration, textFinding.repeated);
         switch (verdict) {
           case "violation":
-            return { outcome: "fail", detail: `Declaration violates ${definition.id}.`, evidence };
+            return {
+              outcome: "fail",
+              detail: `Declaration violates ${id}.`,
+              evidence: sourceArtifactEvidence(id, verdict, textFinding),
+            };
           case "unreadable":
-            return { outcome: "not-verified", missingInput: `Declaration valid enough to evaluate ${definition.id}` };
+            return { outcome: "not-verified", missingInput: `A captured declaration with readable members for ${id}` };
           case "inapplicable":
             if (requirement.trigger.kind !== "unconditional") {
               const { condition, coreLine } = requirement.trigger;
-              return { outcome: "not-applicable", condition: { condition, coreLine }, evidence };
+              return {
+                outcome: "not-applicable",
+                condition: { condition, coreLine },
+                evidence: sourceArtifactEvidence(id, verdict, textFinding),
+              };
             }
-            // An unconditional duty is never Not applicable, and no oracle sees its non-occurrence:
-            // an "inapplicable" verdict here means nothing was there to read.
             return {
               outcome: "not-verified",
-              missingInput: `A declaration with members that ${definition.id} governs`,
+              missingInput: `A captured declaration with members that ${id} governs`,
             };
           default:
-            return { outcome: "pass", evidence };
+            return { outcome: "pass", evidence: sourceArtifactEvidence(id, verdict, textFinding) };
         }
       },
     };

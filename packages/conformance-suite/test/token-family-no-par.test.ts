@@ -44,6 +44,14 @@ test("each token and lifecycle case passes on the clean stand-in without PAR", a
   }
 });
 
+/** The records a seeded fault fails, where its case cites more than the record the fault is named for. */
+const FAULT_FAILS: Partial<Record<TokenLifecycleFault, readonly string[]>> = {
+  "AS-20": ["AS-20", "S10-token-security-18"],
+  "S10-token-security-10": ["S10-token-security-10"],
+  "S10-token-security-16": ["AS-20", "S10-token-security-16", "S10-token-security-17"],
+  "S10-token-security-17": ["AS-20", "S10-token-security-16", "S10-token-security-17"],
+};
+
 for (const fault of TOKEN_LIFECYCLE_FAULTS) {
   test(`without PAR the ${fault} fault fails only its own token or lifecycle cases`, async () => {
     const results = await Promise.all(TOKEN_LIFECYCLE_CASES.map((testCase) => run(testCase, fault)));
@@ -54,9 +62,11 @@ for (const fault of TOKEN_LIFECYCLE_FAULTS) {
       for (const [assertionIndex, result] of resultSet.entries()) {
         const record: RequirementRecord | undefined = testCase.requirements[assertionIndex];
         // The AS-44i fault also changes the retained instruction covered by 7.23-35.
+        const named = FAULT_FAILS[fault];
         const appliesToRecord: boolean =
           testCase.verdict === "per-record"
-            ? record?.id === fault || (fault === "AS-44i" && record?.id === "7.23-35")
+            ? (named ? named.includes(record?.id ?? "") : record?.id === fault) ||
+              (fault === "AS-44i" && record?.id === "7.23-35")
             : cites;
         const dutyNeedsAnUnobservedProbe = ["AS-9/", "AS-10/", "AS-39/"].some((prefix) =>
           testCase.caseId.startsWith(prefix)
@@ -66,6 +76,13 @@ for (const fault of TOKEN_LIFECYCLE_FAULTS) {
           expectedOutcome = appliesToRecord && result.outcome === "fail" ? "fail" : "not-verified";
         } else if ((fault === "AS-10" || fault === "AS-35") && cites) {
           expectedOutcome = "not-verified";
+        } else if (
+          fault === "AS-20" &&
+          testCase.caseId.startsWith("AS-20/") &&
+          record?.id !== "S10-token-security-10"
+        ) {
+          // The single-use violation ends the exchange before the replay and the family probes run.
+          expectedOutcome = appliesToRecord ? "fail" : "not-verified";
         }
         assert.equal(result.outcome, expectedOutcome, `${testCase.caseId}: ${JSON.stringify(result)}`);
       }

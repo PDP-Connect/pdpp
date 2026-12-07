@@ -7,7 +7,10 @@ import { isDeepStrictEqual } from "node:util";
 import type { SyncRecord } from "../harness/client-adapter.ts";
 import type { HeldDataFamily } from "../harness/families/held-data.ts";
 import type { ConformanceCase, FamilyCase } from "../harness/runner.ts";
+import type { AssertionEvidence } from "../report/result.ts";
 import { CLIENT_CASES } from "./client.ts";
+import { CLIENT_DISCONNECT_FAMILY_CASES } from "./client-disconnect.ts";
+import { requestAfter } from "./client-observation.ts";
 import { finishHeldDataScenario } from "./held-data.ts";
 import { legacyFamilyCase, PEER_LOG } from "./held-data-family-legacy.ts";
 import type { HeldDataLabel } from "./held-data-family-records.ts";
@@ -22,29 +25,47 @@ const legacy = (caseId: string): ConformanceCase => {
   return found;
 };
 
-/** Legacy client oracle → the Section 9 client item it observes. */
+/**
+ * Legacy client oracle → the Section 9 client item it observes.
+ *
+ * A label may name several records with `A+B`: the case on that row then cites every named record,
+ * and because its one scripted verdict judges each of them (`CASE_JUDGEMENTS`), that verdict decides
+ * each one. Adding a record this way changes no case logic — it links a duty an existing case already
+ * judges on observed wire evidence to the record that states it.
+ */
 const BINDINGS: readonly (readonly [HeldDataLabel, string, { reader?: "authorization-result" }?])[] = [
   ["CL-1", "CL-1/authorization-request-names-only-the-accepted-source"],
   ["5.8-4-cl", "CL-1/selected-view-uri-is-sent-as-an-opaque-identifier"],
   ["CL-2", "CL-2/grant-revocation-stops-further-requests"],
   ["CL-3a", "CL-3/forwards-cursors-as-opaque-values"],
-  ["CL-3b", "CL-3/changes-since-does-not-reuse-next-cursor"],
+  // 4.4-13: next_cursor and changes_since are different token spaces.
+  ["CL-3b+4.4-13", "CL-3/changes-since-does-not-reuse-next-cursor"],
   ["CL-4", "CL-4/stores-terminal-next-changes-since"],
-  ["CL-5a", "CL-5/full-resync-after-cursor-expired"],
+  // 8.12-13: a 410 `cursor_expired` restarts from `beginning`. 4.4-12: after the cursor expires the client starts again from `beginning`.
+  ["CL-5a+8.12-13+4.4-12", "CL-5/full-resync-after-cursor-expired"],
   ["CL-5a", "CL-5/endpoint-cursor-expiry-also-full-resyncs"],
-  ["CL-5b", "CL-5/beginning-session-replaces-the-stored-copy"],
+  // 4.4-9: a completed beginning session replaces the copy synchronized under that context.
+  ["CL-5b+4.4-9", "CL-5/beginning-session-replaces-the-stored-copy"],
   ["CL-5c", "CL-5/sync-record-replaces-fields-and-preserves-null"],
-  ["CL-7a", "CL-7/unknown-error-code-keeps-http-status-authoritative"],
+  // 8.16-1: an unrecognized error code stays opaque behind the actual HTTP status.
+  ["CL-7a+8.16-1", "CL-7/unknown-error-code-keeps-http-status-authoritative"],
   ["CL-7b", "CL-7/status-incompatible-code-does-not-override-status"],
   ["CL-7b", "CL-7/unknown-error-code-preserves-bearer-challenge"],
-  ["CL-7d", "CL-7/unknown-error-identifiers-do-not-break-parser"],
+  // 8.16-4: unknown error identifiers do not cause a parse failure.
+  ["CL-7d+8.16-4", "CL-7/unknown-error-identifiers-do-not-break-parser"],
   ["CL-8a", "CL-8/reads-source-kind-from-grant"],
   ["CL-8b", "CL-8/unknown-source-kind-does-not-satisfy-known-kind-policy"],
   ["CL-9a", "CL-9/later-read-stops-using-invalid-token"],
-  ["CL-10b", "CL-10/tombstone-matches-instance-and-record"],
+  // CL-10a: a record is identified by its `instance_id` and `id` together.
+  // 4.4-8: a tombstone for a record it does not hold is a no-op. 4.6-11: a record is identified by
+  // its instance_id and id together. The case serves a tombstone for an unheld pair and checks the
+  // copy is untouched, then removes exactly the held pair, so it observes both records.
+  ["CL-10b+CL-10a+4.4-8+4.6-11", "CL-10/tombstone-matches-instance-and-record"],
   ["CL-11a", "CL-11/empty-results-and-record-misses-stay-query-local"],
-  ["CL-12", "CL-12/requests-detail-type-only-after-metadata-establishes-support"],
-  ["CL-13a", "CL-13/uninterpretable-grant-prevents-disclosure-request"],
+  // 8.4-2: support for a type is established before the client requests it.
+  ["CL-12+8.4-2", "CL-12/requests-detail-type-only-after-metadata-establishes-support"],
+  // 7.3-8: unable to obtain or interpret the result, the client does not request disclosure.
+  ["CL-13a+7.3-8", "CL-13/uninterpretable-grant-prevents-disclosure-request"],
   ["CL-13a", "CL-13/refresh-disclosure-requires-an-interpretable-result", { reader: "authorization-result" }],
   ["CL-13a", "CL-13/multi-grant-disclosure-requires-an-interpretable-grant", { reader: "authorization-result" }],
   [
@@ -52,24 +73,34 @@ const BINDINGS: readonly (readonly [HeldDataLabel, string, { reader?: "authoriza
     "CL-13/multi-grant-refresh-disclosure-requires-an-interpretable-grant",
     { reader: "authorization-result" },
   ],
-  ["CL-13a", "CL-13/disclosure-requests-follow-the-issued-result"],
+  // 7.3-6: the client inspects the issued result before it requests record disclosure.
+  ["CL-13a+7.3-6", "CL-13/disclosure-requests-follow-the-issued-result"],
   ["CL-13b", "CL-13/authorization-is-not-inferred-from-token-syntax"],
-  ["CL-14", "CL-14/accepts-projected-record-against-full-schema"],
-  ["CL-15b", "CL-15/ignores-list-and-record-response-extensions"],
-  ["CL-16b", "CL-16/ignores-unknown-evidence-type-and-role"],
-  ["CL-16c", "4.7-12/evidence-uri-is-not-retrieved-without-a-profile-definition"],
-  ["CL-16d", "4.7-9/unverifiable-binding-supplies-no-provenance"],
-  ["CL-16f", "4.7-10/delivered-evidence-is-not-verification"],
+  // 4.3-4: a projected data object is not validated as though it were the full stream record.
+  ["CL-14+4.3-4", "CL-14/accepts-projected-record-against-full-schema"],
+  // CL-15a: unrecognized members of a Core-defined object are ignored. 8.6-1: the same for a Section 8 endpoint's reply.
+  ["CL-15b+CL-15a+8.6-1", "CL-15/ignores-list-and-record-response-extensions"],
+  // 4.7-31: an item whose type is not implemented or whose attester.role is not recognised is ignored.
+  ["CL-16b+4.7-31", "CL-16/ignores-unknown-evidence-type-and-role"],
+  // 4.7-12: the evidence URI is not retrieved unless the profile defines retrieval for it.
+  ["CL-16c+4.7-12", "4.7-12/evidence-uri-is-not-retrieved-without-a-profile-definition"],
+  // 4.7-9: an unverifiable binding attests only detached field values, not where the record came from.
+  ["CL-16d+4.7-9", "4.7-9/unverifiable-binding-supplies-no-provenance"],
+  // 4.7-10: delivery is not verification, and no Core member asserts that an item is verified.
+  ["CL-16f+4.7-10", "4.7-10/delivered-evidence-is-not-verification"],
   ["CL-18", "CL-18/unadvertised-permission-not-requested"],
   ["CL-27", "CL-27/custom-purpose-request-includes-owner-description"],
   ["CL-28", "CL-28/refresh-goes-to-the-issuer-that-delivered-the-grant"],
   ["CL-28", "CL-28/lifecycle-query-goes-to-the-issuer-that-delivered-the-grant"],
   ["CL-28", "CL-28/lifecycle-report-goes-to-the-issuer-that-delivered-the-grant"],
   ["CL-32a", "CL-32/pins-http-version-on-record-read"],
-  ["CL-32a", "CL-32/rejects-unconfirmed-http-version-on-record-read"],
+  // 8.17-15: a success is used only when it carries exactly one matching `PDPP-Version`.
+  ["CL-32a+8.17-15", "CL-32/rejects-unconfirmed-http-version-on-record-read"],
   ["CL-32a", "CL-32/confirms-only-the-exact-http-version-identifier"],
-  ["CL-32a", "CL-32/pins-http-version-through-sync-pagination"],
-  ["CL-32a", "CL-32/refuses-data-from-unconfirmed-http-version"],
+  // 8.17-19: one identifier throughout a pagination or synchronization session.
+  ["CL-32a+8.17-19", "CL-32/pins-http-version-through-sync-pagination"],
+  // 8.17-16 and 8.L2488c: a failed version check is a protocol failure whose data is not used.
+  ["CL-32a+8.17-16+8.L2488c", "CL-32/refuses-data-from-unconfirmed-http-version"],
   ["CL-32b", "CL-32/version-looking-query-base-does-not-select-the-http-contract"],
   ["CL-33a", "CL-33/mandatory-fields-follow-the-issued-grant-before-disclosure"],
   ["5.4-5", "5.4-5/client-does-not-override-display-descriptions"],
@@ -101,32 +132,53 @@ const ordinaryReadReplaces: FamilyCase<"heldData"> = {
           { title: "Third" },
         ];
         const copies: (Record<string, unknown> | undefined)[] = [];
+        const exchanges: AssertionEvidence[] = [];
         let unread = false;
         for (const data of reads) {
           client.fixture.configure({
             kind: "page",
             records: [{ id: "row-a", instance_id: "instance-a", data }],
           });
+          const start = client.fixture.requestLog().length;
           // biome-ignore lint/performance/noAwaitInLoops: each read must complete before the next page is configured.
           const read = await client.ordinaryRead(STREAM);
           if (!read.ok) {
             unread = true;
             break;
           }
+          const pages = requestAfter(client, start).filter(
+            ({ method, path }) => method === "GET" && path.endsWith(`/streams/${STREAM}/records`)
+          );
+          const status = pages[0]?.responseStatus;
+          if (pages.length === 1 && status === 200 && status === read.status) {
+            exchanges.push({
+              source: "Captured peer exchange",
+              observation: `Ordinary read ${copies.length + 1}: GET /(query-base)/streams/(stream)/records returned HTTP ${status}.`,
+            });
+          }
           copies.push(copyData(await client.ordinaryCopy(STREAM), "row-a"));
         }
         // An observed mismatch fails even if a later read could not be answered.
         const replaced = copies.every((copy, index) => isDeepStrictEqual(copy, reads[index]));
-        const observation = `Copy after each ordinary read: ${JSON.stringify(copies)}.`;
+        const observation = replaced
+          ? `The stored copy matched the configured record after ${copies.length} ordinary read(s).`
+          : "At least one stored copy differed from its configured record after an ordinary read.";
+        const readback = { source: PEER_LOG, observation };
         if (replaced && unread) {
           return { outcome: "not-verified", missingInput: "An ordinary record read the fixture answered" };
         }
+        if (replaced && exchanges.length !== copies.length) {
+          return {
+            outcome: "not-verified",
+            missingInput: "One completed, matching peer page exchange for each successful ordinary read",
+          };
+        }
         return replaced
-          ? { outcome: "pass", evidence: [{ source: PEER_LOG, observation }] }
+          ? { outcome: "pass", evidence: [readback, ...exchanges] }
           : {
               outcome: "fail",
               detail: `An ordinary read must replace the copy: an omitted field is removed and a present null is stored. ${observation}`,
-              evidence: [{ source: PEER_LOG, observation }],
+              evidence: [readback, ...exchanges],
             };
       }
     );
@@ -137,5 +189,6 @@ export const HELD_DATA_CLIENT_CASES: readonly FamilyCase<"heldData">[] = [
   ...BINDINGS.map(([id, caseId, client]) =>
     legacyFamilyCase({ client, legacy: legacy(caseId), requirements: heldDataRecords(id) })
   ),
+  ...CLIENT_DISCONNECT_FAMILY_CASES,
   ordinaryReadReplaces,
 ];

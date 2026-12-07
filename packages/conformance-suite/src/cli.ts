@@ -39,7 +39,7 @@ import type { AssessmentReport, ConformanceReport } from "./report/result.ts";
 import { assertCaseScope, exitCodeFor, validateTargetRoles } from "./report/result.ts";
 import type { ReviewEvidenceInput } from "./report/review-evidence.ts";
 import { ReviewEvidenceError } from "./report/review-evidence.ts";
-import { assertRerunTarget, shareableReport } from "./report/shareable.ts";
+import { assertRerunTarget, SuitePublicationIdentityError, shareableReport } from "./report/shareable.ts";
 import { parseApplicabilityDeclarations } from "./requirements/applicability.ts";
 import { isCoreRole, SPEC_SOURCE } from "./requirements/catalog.ts";
 import { ALL_CASES, runAssessedSuite } from "./suite.ts";
@@ -607,7 +607,10 @@ main().then(
   },
   (error: unknown) => {
     const reason =
-      error instanceof CliError || error instanceof ReviewEvidenceError || error instanceof ReportPathError
+      error instanceof CliError ||
+      error instanceof ReviewEvidenceError ||
+      error instanceof ReportPathError ||
+      error instanceof SuitePublicationIdentityError
         ? error.message
         : "Conformance run failed. Check the command options, locked Core snapshot, and output paths.";
     process.stderr.write(`${reason}\n`);

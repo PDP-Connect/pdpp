@@ -208,8 +208,17 @@ test("7.4-4 remains not-verified when the owner-election identifier witness is m
 
 test("AS-14 allows a supported registered permission while refusing Core-reserved values", async () => {
   const stand = createAuthorizationStandIn(undefined, { supportsProcessingPermission: true });
-  const result = await runFamilyCase(found("AS-14a"), { families: { authorization: stand } });
-  assert.equal(result.outcome, "pass", JSON.stringify(result));
+  // AS-14a is one of five per-record outcomes, so each is read as its own result.
+  const results = await runFamilyAssertions(found("AS-14a"), { families: { authorization: stand } });
+  assert.deepEqual(
+    results.map(({ outcome }) => outcome),
+    results.map(() => "pass"),
+    JSON.stringify(results)
+  );
+  assert.ok(
+    results.some(({ caseId }) => caseId.endsWith("@AS-14a")),
+    JSON.stringify(results)
+  );
 });
 
 test("AS-14 leaves a rate-limited reserved-permission probe not-verified", async () => {
@@ -226,8 +235,8 @@ test("AS-14 leaves a rate-limited reserved-permission probe not-verified", async
       return stand.request(request);
     },
   };
-  const result = await runFamilyCase(found("AS-14a"), { families: { authorization: family } });
-  assert.equal(result.outcome, "not-verified", JSON.stringify(result));
+  const results = await runFamilyAssertions(found("AS-14a"), { families: { authorization: family } });
+  assert.ok(results.length > 0 && results.every(({ outcome }) => outcome === "not-verified"), JSON.stringify(results));
 });
 
 for (const status of [400, 429]) {
@@ -335,3 +344,21 @@ for (const [status, error] of [
     assert.equal(result.outcome, "not-verified");
   });
 }
+
+test("AS-21 observes the fixture's structured persisted-state rejection with and without PAR", async () => {
+  await Promise.all(
+    [true, false].map(async (pushedRequests) => {
+      const family = createAuthorizationStandIn(undefined, { pushedRequests });
+      const result = await runFamilyCase(found("AS-21a"), { families: { authorization: family } });
+      assert.equal(result.outcome, "pass", JSON.stringify(result));
+    })
+  );
+});
+
+test("historical narrowing injection witnesses AS-46c, not unexercised security revocation", async () => {
+  const family = createAuthorizationStandIn();
+  family.fault("AS-46a");
+  const results = await runFamilyAssertions(found("AS-46a"), { families: { authorization: family } });
+  assert.equal(results.find(({ caseId }) => caseId.endsWith("@AS-46a"))?.outcome, "not-verified");
+  assert.equal(results.find(({ caseId }) => caseId.endsWith("@AS-46c"))?.outcome, "fail");
+});

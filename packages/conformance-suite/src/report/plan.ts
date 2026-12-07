@@ -6,14 +6,20 @@
 
 import type { ClauseRole, ExternalClauseActor, RequirementRecord } from "../requirements/catalog.ts";
 import { CORE_ROLES } from "../requirements/catalog.ts";
+import { clauseById } from "../requirements/matrix.ts";
+import type { NotTestedRecord } from "../requirements/not-tested.ts";
+import { NOT_TESTED_DIRECTLY, REQUIREMENT_WORD } from "../requirements/not-tested.ts";
 import { CORE_RECORDS } from "../requirements/records/index.ts";
 import { registeredFamilyCases } from "../tests/family-registry.ts";
+import { caseRole } from "./requirements.ts";
 import type {
+  AssertionEvidence,
   AssertionPlanItem,
   AssertionResult,
   AssessmentReport,
   AssessmentSubject,
   AssessmentSuite,
+  CaseResult,
   SignedStatement,
 } from "./result.ts";
 import { buildAssessmentReport } from "./result.ts";
@@ -24,6 +30,8 @@ export type PlannedRecord =
   | { readonly kind: "cases"; readonly record: RequirementRecord; readonly cases: readonly AssertionPlanItem[] }
   /** A duty only the accountable entity can establish; it waits for a signed statement and its review. */
   | { readonly kind: "statement-slot"; readonly record: RequirementRecord }
+  /** A Core record that states no duty of its own. Reported with its reason; never Pass or Fail, never a suite gap. */
+  | { readonly kind: "not-tested"; readonly record: RequirementRecord; readonly reason: string }
   /** Not verified before anything runs. `suite` means this suite has no case; `target` means an input is missing. */
   | {
       readonly kind: "gap";
@@ -43,23 +51,82 @@ export interface AssessmentPlan {
 
 const isCoreRole = (role: ClauseRole) => CORE_ROLES.some((core) => core === role);
 
+/** The roles whose records the legacy runner's results can decide. The same run's legacy cases are their result path. */
+const LEGACY_ROLES: readonly ClauseRole[] = ["client", "authorization-server", "resource-server"];
+
+/**
+ * The legacy cases the clause matrix links to this record, as plan items keyed
+ * by the record id (`<legacy caseId>@<record id>`), so one legacy case linked
+ * from several records is one assertion per record and never a repeated case
+ * id. Only a client, authorization-server or resource-server record with no
+ * family case takes this path: a family case already decides its record. A
+ * linked case filed under another role stays in the plan as an explicit row; it
+ * earns the record no credit either way.
+ */
+function legacyPlanItems(record: RequirementRecord): readonly AssertionPlanItem[] {
+  if (!LEGACY_ROLES.includes(record.role) || record.evidenceMethod === "signed-statement") {
+    return [];
+  }
+  const clause = clauseById(record.id);
+  if (!clause || clause.caseIds.length === 0 || !clause.role.includes(record.role)) {
+    return [];
+  }
+  return clause.caseIds.map((caseId) => {
+    const role = caseRole(caseId);
+    return {
+      caseId: `${caseId}@${record.id}`,
+      requirement: record,
+      legacy: {
+        caseId,
+        partial: clause.partial === true,
+        ...(clause.gapNote && { gapNote: clause.gapNote }),
+        ...(role !== record.role && { otherRole: role ?? "unresolved" }),
+      },
+    };
+  });
+}
+
+/**
+ * A record no family case asserts: the reason its duty is not tested directly, else the legacy cases its clause-matrix
+ * row links, else a suite gap.
+ */
+function uncoveredEntry(record: RequirementRecord, reasons: ReadonlyMap<string, string>): PlannedRecord {
+  const reason = reasons.get(record.id);
+  if (reason !== undefined) {
+    return { kind: "not-tested", record, reason };
+  }
+  const legacy = legacyPlanItems(record);
+  if (legacy.length > 0) {
+    return { kind: "cases", record, cases: legacy };
+  }
+  return {
+    kind: "gap",
+    record,
+    cause: "suite",
+    missingInput: `Suite case for ${record.id} (${record.evidenceMethod}); no case asserts this record yet`,
+  };
+}
+
 /**
  * Plan every Core duty for the claimed roles.
  *
- * A record gets each case that asserts its id. A signed-statement record without a case gets a
- * statement slot. Any other record without a case is Not verified for a suite gap. An external
- * actor's records are assessed only when that actor's artifact is supplied.
+ * A signed-statement record always gets a statement slot. Other records get each case that asserts the id. A record in
+ * `notTested` with no case gets its reason. A client, authorization-server or resource-server record no family case
+ * asserts gets the legacy cases its clause-matrix row links, partial rows included. Any other record without a case is
+ * Not verified for a suite gap. An external actor's records are assessed only when that actor's artifact is supplied.
  */
 export function buildAssessmentPlan({
   roles,
   artifacts = [],
   cases = registeredFamilyCases(),
   records = CORE_RECORDS,
+  notTested = NOT_TESTED_DIRECTLY,
 }: {
   readonly roles: readonly ClauseRole[];
   readonly artifacts?: readonly ExternalClauseActor[];
   readonly cases?: readonly AssertionPlanItem[];
   readonly records?: readonly RequirementRecord[];
+  readonly notTested?: readonly NotTestedRecord[];
 }): AssessmentPlan {
   const claimed = new Set<ClauseRole>(roles);
   const supplied = new Set<ClauseRole>(artifacts);
@@ -71,6 +138,7 @@ export function buildAssessmentPlan({
     }
     byRecord.set(item.requirement.id, [...(byRecord.get(item.requirement.id) ?? []), item]);
   }
+  const reasons = notTestedReasons(notTested, records, byRecord);
   const entries: PlannedRecord[] = [];
   const outOfScope: RequirementRecord[] = [];
   for (const record of records) {
@@ -88,21 +156,218 @@ export function buildAssessmentPlan({
       continue;
     }
     const found = byRecord.get(record.id);
-    if (found?.length) {
-      entries.push({ kind: "cases", record, cases: found });
-    } else if (record.evidenceMethod === "signed-statement") {
+    if (record.evidenceMethod === "signed-statement") {
       entries.push({ kind: "statement-slot", record });
+    } else if (found?.length) {
+      entries.push({ kind: "cases", record, cases: found });
     } else {
-      entries.push({
-        kind: "gap",
-        record,
-        cause: "suite",
-        missingInput: `Suite case for ${record.id} (${record.evidenceMethod}); no case asserts this record yet`,
-      });
+      entries.push(uncoveredEntry(record, reasons));
     }
   }
-  const planned = new Set(entries.flatMap((entry) => (entry.kind === "cases" ? entry.cases : [])));
-  return { entries, outOfScope, cases: cases.filter((item) => planned.has(item)) };
+  const plannedCases = entries.flatMap((entry) => (entry.kind === "cases" ? entry.cases : []));
+  const planned = new Set(plannedCases);
+  return {
+    entries,
+    outOfScope,
+    cases: [...cases.filter((item) => planned.has(item)), ...plannedCases.filter((item) => item.legacy)],
+  };
+}
+
+/**
+ * A legacy result under the plan's rules, whatever path produced it: a case
+ * filed under another role decides nothing here, and a partial row's passing
+ * case is Not verified naming the uncovered part. An observed failure always
+ * stands; a non-partial row passes only through `caseRecord`'s worst-outcome
+ * roll-up, which needs every linked case present and passing.
+ */
+function legacyOutcome(item: AssertionPlanItem, result: AssertionResult): AssertionResult {
+  const { legacy } = item;
+  if (!legacy) {
+    return result;
+  }
+  if (legacy.otherRole) {
+    return {
+      caseId: result.caseId,
+      outcome: "not-verified",
+      cause: "suite",
+      missingInput: `A ${item.requirement.role} case for ${item.requirement.id}; ${legacy.caseId} is filed under ${legacy.otherRole} and earns no ${item.requirement.role} credit`,
+    };
+  }
+  if (legacy.partial && result.outcome === "pass") {
+    return {
+      caseId: result.caseId,
+      outcome: "not-verified",
+      cause: "suite",
+      missingInput: legacy.gapNote ?? `The part of ${item.requirement.id} the linked legacy cases do not exercise`,
+    };
+  }
+  return result;
+}
+
+/** A server verdict rests on what the target answered, so a pass with no recorded exchange has no deciding evidence. */
+const serverNeedsExchange = (item: AssertionPlanItem, statuses: readonly number[]) =>
+  item.requirement.role !== "client" && statuses.length === 0;
+
+/** The client role's bridge predates the exchange rule and is unchanged; only server passes take it. */
+function withoutExchange(item: AssertionPlanItem, legacyCaseId: string): AssertionResult {
+  return {
+    caseId: item.caseId,
+    outcome: "not-verified",
+    cause: "suite",
+    missingInput: `A recorded exchange from the same run that decides ${item.requirement.id}; ${legacyCaseId} passed without recording one`,
+  };
+}
+
+const passOf = (
+  item: AssertionPlanItem,
+  evidence: readonly [AssertionEvidence, ...AssertionEvidence[]]
+): AssertionResult => ({
+  caseId: item.caseId,
+  outcome: "pass",
+  evidence,
+});
+
+/** The suite-owned text that crosses from a legacy result: its assertion and the HTTP statuses it captured. */
+function capturedEvidence(legacyCaseId: string, result: CaseResult) {
+  const statuses = [
+    ...new Set(
+      (result.evidence ?? [])
+        .map(({ response }) => response.status)
+        .filter((status) => Number.isInteger(status) && status >= 100 && status < 600)
+    ),
+  ];
+  const evidence = [
+    { source: legacyCaseId, observation: result.assertion },
+    ...statuses.map((status) => ({
+      source: "Captured exchange",
+      observation: `The case captured HTTP ${status}.`,
+    })),
+  ] as const;
+  return { statuses, evidence };
+}
+
+/**
+ * The same-run legacy results as assertion results for the plan's legacy items.
+ * Only suite-owned text crosses: the case's assertion and the HTTP statuses it
+ * captured, never request URLs, bodies, or the target's words in a detail. An
+ * authorization-server or resource-server pass needs at least one captured exchange. A
+ * planned legacy case with no same-run result is Not verified naming it, so an
+ * assessment built without the legacy run says what is missing instead of
+ * reading as a suite gap with no case.
+ */
+export function legacyAssertionResults(
+  plan: AssessmentPlan,
+  legacyResults: readonly CaseResult[]
+): readonly AssertionResult[] {
+  const byCaseId = new Map(legacyResults.map((result) => [result.caseId, result]));
+  return plan.cases.flatMap((item): AssertionResult[] => {
+    const { legacy } = item;
+    if (!legacy) {
+      return [];
+    }
+    if (legacy.otherRole) {
+      return [legacyOutcome(item, { caseId: item.caseId, outcome: "not-verified", missingInput: legacy.caseId })];
+    }
+    const result = byCaseId.get(legacy.caseId);
+    if (!result) {
+      return [
+        {
+          caseId: item.caseId,
+          outcome: "not-verified",
+          cause: "suite",
+          missingInput: `Same-run legacy case result for ${legacy.caseId} deciding ${item.requirement.id}`,
+        },
+      ];
+    }
+    const { statuses, evidence } = capturedEvidence(legacy.caseId, result);
+    switch (result.outcome) {
+      case "pass":
+        return [serverNeedsExchange(item, statuses) ? withoutExchange(item, legacy.caseId) : passOf(item, evidence)];
+      case "fail":
+        return [
+          {
+            caseId: item.caseId,
+            outcome: "fail",
+            detail: `The observed behavior failed this assertion: ${result.assertion}`,
+            evidence,
+          },
+        ];
+      case "not-applicable": {
+        const { condition } = result.applicability ?? {};
+        const [first, ...rest] = result.applicability?.evidence ?? [];
+        const { trigger } = item.requirement;
+        const applies =
+          condition &&
+          first &&
+          trigger.kind !== "unconditional" &&
+          condition.coreLine === trigger.coreLine &&
+          condition.condition === trigger.condition;
+        return applies
+          ? [{ caseId: item.caseId, outcome: "not-applicable", condition, evidence: [first, ...rest] }]
+          : [
+              {
+                caseId: item.caseId,
+                outcome: "not-verified",
+                cause: "suite",
+                missingInput: `Evidence for the planned Core condition of ${item.requirement.id}; ${legacy.caseId} reported not applicable without it`,
+              },
+            ];
+      }
+      case "advisory":
+        return [
+          {
+            caseId: item.caseId,
+            outcome: "not-verified",
+            cause: "suite",
+            missingInput: `A pass/fail verdict for ${item.requirement.id}; ${legacy.caseId} reported only an advisory`,
+          },
+        ];
+      default:
+        return [
+          {
+            caseId: item.caseId,
+            outcome: "not-verified",
+            missingInput: result.detail ?? `A completed observation from ${legacy.caseId}`,
+            ...(result.blockedBy && { blockedBy: result.blockedBy }),
+            ...(result.cause && { cause: result.cause }),
+          },
+        ];
+    }
+  });
+}
+
+/**
+ * Check the not-tested table against the Core records and the cases. A listed record must state no
+ * requirement, must have no case, and must give a reason. A violation fails the build, not the report.
+ */
+function notTestedReasons(
+  notTested: readonly NotTestedRecord[],
+  records: readonly RequirementRecord[],
+  byRecord: ReadonlyMap<string, readonly AssertionPlanItem[]>
+): ReadonlyMap<string, string> {
+  const byId = new Map(records.map((record) => [record.id, record]));
+  const reasons = new Map<string, string>();
+  for (const { id, reason } of notTested) {
+    const record = byId.get(id);
+    if (!record) {
+      // A caller may plan over a subset of the Core records; an entry outside that subset is unchecked here.
+      if (CORE_RECORDS.some((core) => core.id === id)) {
+        continue;
+      }
+      throw new Error(`Not-tested entry ${id} names no Core record.`);
+    }
+    if (record.level !== "normative-statement" || REQUIREMENT_WORD.test(record.text)) {
+      throw new Error(`Not-tested record ${id} states a requirement; it must have a test or stay a suite gap.`);
+    }
+    if (byRecord.has(id)) {
+      throw new Error(`Not-tested record ${id} is asserted by a case; a record is either tested or not tested.`);
+    }
+    if (reason.trim().length === 0) {
+      throw new Error(`Not-tested record ${id} has no reason.`);
+    }
+    reasons.set(id, reason);
+  }
+  return reasons;
 }
 
 /** Assess a plan from the results of its cases. Every in-scope record gets one outcome. */
@@ -119,10 +384,14 @@ export function assessPlan({
   readonly results: readonly AssertionResult[];
   readonly signedStatements?: readonly SignedStatement[];
 }): AssessmentReport {
+  const byCaseId = new Map(plan.cases.map((item) => [item.caseId, item]));
   return buildAssessmentReport({
     subject,
     plan: plan.cases,
-    results,
+    results: results.map((result) => {
+      const item = byCaseId.get(result.caseId);
+      return item ? legacyOutcome(item, result) : result;
+    }),
     inventory: plan,
     ...(suite && { suite }),
     ...(signedStatements && { signedStatements }),

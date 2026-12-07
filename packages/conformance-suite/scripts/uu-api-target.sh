@@ -20,7 +20,7 @@ PIN=c421ab74354f40440320d55b89600fffb7873679
 here=$(cd "$(dirname "$0")/.." && pwd)
 
 if [[ "${1:-}" == inner ]]; then
-  : "${UU_API_REF:?}" "${UU_OUT:?}" "${UU_TARGET_COMMIT:?}"
+  : "${UU_API_REF:?}" "${UU_OUT:?}" "${UU_TARGET_COMMIT:?}" "${UU_DIAGNOSTICS:?}" "${DATABASE_URL:?}"
   # UU API's pin runs on Node 24.22.1 (the earlier assessment's runtime); set UU_NODE_BIN to use another.
   if [[ -n "${UU_NODE_BIN:-}" ]]; then export PATH="$UU_NODE_BIN:$PATH"; fi
   export NEXT_TELEMETRY_DISABLED=1 NODE_ENV=development
@@ -39,8 +39,8 @@ if [[ "${1:-}" == inner ]]; then
   node --input-type=module -e '
     import pg from "pg"; import { drizzle } from "drizzle-orm/node-postgres"; import { migrate } from "drizzle-orm/node-postgres/migrator";
     const client = new pg.Client({ connectionString: process.env.DATABASE_URL }); await client.connect();
-    await migrate(drizzle(client), { migrationsFolder: "drizzle" }); await client.end();' > "$UU_OUT/migrate.log" 2>&1
-  ./node_modules/.bin/next dev --webpack --hostname 127.0.0.1 --port "$port" > "$UU_OUT/uu-api.log" 2>&1 &
+    await migrate(drizzle(client), { migrationsFolder: "drizzle" }); await client.end();' > "$UU_DIAGNOSTICS/migrate.log" 2>&1
+  ./node_modules/.bin/next dev --webpack --hostname 127.0.0.1 --port "$port" > "$UU_DIAGNOSTICS/uu-api.log" 2>&1 &
   uu_pid=$!
   for _ in $(seq 1 120); do
     if curl --silent --fail --max-time 5 "http://127.0.0.1:$port/app/api/health" > /dev/null; then break; fi
@@ -55,7 +55,7 @@ if [[ "${1:-}" == inner ]]; then
   # One run assesses and writes the four-outcome report; a Fail or an unverified duty is a result, not a script error.
   rc=0
   UU_BASE_URL="http://127.0.0.1:$port" UU_COMMIT=$UU_TARGET_COMMIT UU_ENC_KEY=$APP_KEY_ENCRYPTION_KEY \
-    node --import tsx src/cli.ts --target src/targets/uu-api-target.ts --quiet \
+    UU_SYNTHETIC_PG_OBSERVER=1 node --import tsx src/cli.ts --target src/targets/uu-api-target.ts --quiet \
       --assessment-json "$UU_OUT/uu-api.report.json" --assessment-markdown "$UU_OUT/uu-api.report.md" || rc=$?
   [[ -s "$UU_OUT/uu-api.report.json" ]] || exit 70
   case "$rc" in 0|1|2) exit "$rc" ;; *) exit 70 ;; esac
@@ -97,8 +97,7 @@ elif [[ "$allow_unpinned" != true ]]; then
   exit 64
 fi
 mkdir -p "$out"
-export UU_API_REF UU_OUT=$(cd "$out" && pwd)
-export UU_TARGET_COMMIT=$target_commit
+UU_OUT=$(cd "$out" && pwd)
 if [[ -n "$(ls -A "$UU_OUT")" ]]; then printf 'Output directory must be empty.\n' >&2; exit 64; fi
 cd "$here"
 suite_commit=$(git rev-parse --verify HEAD)
@@ -106,10 +105,34 @@ if [[ -n "$(git status --porcelain)" ]]; then
   printf 'Expected a clean PDPP suite checkout for reproducible provenance.\n' >&2
   exit 64
 fi
-printf '{"schema_version":1,"target":"vana-com/uu-api","target_role":"client","target_commit":"%s","reference_commit":"%s","reference_pin":%s,"suite_commit":"%s","target_dirty":false,"suite_dirty":false,"command":"uu-api-target.sh run"}\n' \
-  "$target_commit" "$PIN" "$is_reference" "$suite_commit" > "$UU_OUT/uu-api.provenance.json"
+# Treat provenance as the completion marker. A process error or partial report
+# must not leave handoff files looking ready. Leave diagnostic logs/receipt private.
+committed=false
+marker=
+cleanup_handoff() {
+  if [[ "$committed" != true ]]; then
+    rm -f -- "$UU_OUT/uu-api.report.json" "$UU_OUT/uu-api.report.md" "$UU_OUT/uu-api.provenance.json"
+    [[ -z "$marker" ]] || rm -f -- "$marker"
+  fi
+}
+trap cleanup_handoff EXIT
+# Raw logs and the receipt are not part of the report handoff.
+diagnostics=$(mktemp -d "$(dirname -- "$UU_OUT")/.uu-api-diagnostics.XXXXXX") || exit 70
+mkdir -- "$diagnostics/home"
+printf 'Private UU API diagnostics (not part of the handoff): %s\n' "$diagnostics" >&2
+sandbox=$(command -v test-sandbox) || exit 70
 rc=0
-test-sandbox --net none --pg 18 --mem 16G --timeout 1500 --receipt "$UU_OUT/sandbox-receipt.json" -- bash "$0" inner || rc=$?
-[[ "$rc" != 64 ]] || exit 64
-[[ -s "$UU_OUT/uu-api.report.json" ]] || exit 70
-case "$rc" in 0|1|2) exit "$rc" ;; *) exit 70 ;; esac
+env -i PATH="$PATH" HOME="$diagnostics/home" LANG=C \
+  XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-}" DBUS_SESSION_BUS_ADDRESS="${DBUS_SESSION_BUS_ADDRESS:-}" \
+  TEST_SANDBOX_REQUIRE=1 UU_API_REF="$UU_API_REF" UU_OUT="$UU_OUT" UU_TARGET_COMMIT="$target_commit" \
+  UU_DIAGNOSTICS="$diagnostics" UU_NODE_BIN="${UU_NODE_BIN:-}" \
+  "$sandbox" --net none --pg 18 --mem 16G --timeout 1500 --receipt "$diagnostics/sandbox-receipt.json" -- \
+  bash -c 'unset XDG_RUNTIME_DIR DBUS_SESSION_BUS_ADDRESS; exec bash "$1" inner' _ "$here/scripts/uu-api-target.sh" || rc=$?
+case "$rc" in 0|1|2) ;; 64) exit 64 ;; *) exit 70 ;; esac
+[[ -s "$UU_OUT/uu-api.report.json" && -s "$UU_OUT/uu-api.report.md" ]] || exit 70
+marker=$(mktemp "$UU_OUT/.uu-api.provenance.XXXXXX") || exit 70
+printf '{"schema_version":1,"target":"vana-com/uu-api","target_role":"client","target_commit":"%s","reference_commit":"%s","reference_pin":%s,"suite_commit":"%s","target_dirty":false,"suite_dirty":false,"command":"uu-api-target.sh run","assessment_exit_code":%s}\n' \
+  "$target_commit" "$PIN" "$is_reference" "$suite_commit" "$rc" > "$marker" || exit 70
+mv -- "$marker" "$UU_OUT/uu-api.provenance.json" || exit 70
+committed=true
+exit "$rc"

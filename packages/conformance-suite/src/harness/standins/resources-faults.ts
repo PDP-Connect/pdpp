@@ -78,7 +78,6 @@ const withJson = (reply: Reply, body: unknown): Reply => jsonReply(reply.status,
 const RECORDS_LIST = /^\/v1\/streams\/[^/]+\/records$/u;
 const RECORDS_READ = /^\/v1\/streams\/[^/]+\/records(?:\/[^/]+)?$/u;
 const STREAM_METADATA = /^\/v1\/streams\/[^/]+$/u;
-const SINGLE_RECORD_OR_BLOB = /^\/v1\/(?:streams\/[^/]+\/records\/[^/]+|blobs\/[^/]+)$/u;
 const BLOB_PATH = /^\/v1\/blobs\//u;
 const MESSAGE_PREFIX = /^.*:\s*/u;
 const TRAILING_DOT = /\.$/u;
@@ -190,10 +189,20 @@ export const FAULTS: Readonly<Record<ResourceFault, Fault>> = {
       ? forward({ token: await widen(token, "time") })
       : undefined,
 
-  // A missing instance_id on a single read or blob fetch is filled in instead of rejected.
+  // A missing instance_id on a single read is filled in instead of rejected.
   "RS-23a": ({ defaultInstance, exchange, forward, reply }) => {
-    const read = SINGLE_RECORD_OR_BLOB.test(exchange.path);
+    const read = SINGLE_RECORD.test(exchange.path);
     if (!read || reply.status !== 400 || exchange.query.has("instance_id")) {
+      return;
+    }
+    const query = new URLSearchParams(exchange.query);
+    query.set("instance_id", defaultInstance);
+    return forward({ query });
+  },
+
+  // Independently exercise Core 2602's unconditional blob selector requirement.
+  "RS-23e": ({ defaultInstance, exchange, forward, reply }) => {
+    if (!BLOB_PATH.test(exchange.path) || reply.status !== 400 || exchange.query.has("instance_id")) {
       return;
     }
     const query = new URLSearchParams(exchange.query);
@@ -289,6 +298,24 @@ export const FAULTS: Readonly<Record<ResourceFault, Fault>> = {
     return withJson(reply, { ...body, data });
   },
 
+  // A list with the cursor field granted is ordered by key, not by the frozen sort field.
+  "8.L2245b": ({ exchange, reply }) => {
+    const body = parsed(reply);
+    if (
+      !(
+        isRecordsList(exchange.path) &&
+        reply.status === 200 &&
+        Array.isArray(body.data) &&
+        !exchange.query.has("changes_since") &&
+        body.data.some((row) => object(object(row).data).created_at !== undefined)
+      )
+    ) {
+      return;
+    }
+    const key = (entry: unknown) => `${object(entry).instance_id}\u0000${object(entry).id}`;
+    return withJson(reply, { ...body, data: [...body.data].sort((a, b) => (key(a) < key(b) ? 1 : -1)) });
+  },
+
   // Unchanged records are returned again, as if hidden fields had changed.
   "RS-7b": async ({ exchange, forward, reply }) => {
     const since = exchange.query.get("changes_since");
@@ -313,6 +340,25 @@ export const FAULTS: Readonly<Record<ResourceFault, Fault>> = {
     const extra = (Array.isArray(everything.data) ? everything.data : []).filter((entry) => !present.has(key(entry)));
     const data = [...body.data, ...extra].sort((a, b) => (key(a) < key(b) ? 1 : -1));
     return withJson(reply, { ...body, data });
+  },
+
+  // The terminal page of a paged session loses its synchronization token.
+  "4.4-14": ({ exchange, reply }) => {
+    const body = parsed(reply);
+    if (
+      !(
+        isRecordsList(exchange.path) &&
+        exchange.query.has("changes_since") &&
+        exchange.query.has("cursor") &&
+        reply.status === 200 &&
+        body.has_more === false &&
+        "next_changes_since" in body
+      )
+    ) {
+      return;
+    }
+    const { next_changes_since: _token, ...rest } = body;
+    return withJson(reply, rest);
   },
 
   // A non-terminal page carries a synchronization token.
