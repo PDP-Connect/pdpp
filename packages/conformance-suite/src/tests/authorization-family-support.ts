@@ -12,7 +12,7 @@ import type {
 import type { FamilyCase } from "../harness/runner.ts";
 import { MissingFamilyInput } from "../harness/runner.ts";
 import { SELECTION_FIXTURE as FIXTURE } from "../harness/selection-fixture.ts";
-import type { AssertionOutcome } from "../report/result.ts";
+import type { AssertionEvidence, AssertionOutcome } from "../report/result.ts";
 import { requirementRecords } from "../requirements/records/index.ts";
 import { PURPOSE_CODE } from "./selection-request-shape.ts";
 
@@ -49,6 +49,127 @@ export function observed(source: string, matches: boolean, success: string, fail
     : { outcome: "fail", detail: failure, evidence: [{ source, observation: failure }] };
 }
 
+type OAuthRoute = "authorization" | "pushed authorization request" | "token" | "owner decision";
+interface CapturedAuthorizationExchange extends AssertionEvidence {
+  readonly decisive: boolean;
+}
+
+const exchanges = new WeakMap<Response, Promise<CapturedAuthorizationExchange>>();
+
+function redirectFacts(response: Response, client: AuthorizationFamily["client"]): string[] {
+  const location = response.headers.get("location");
+  if (location === null) {
+    return ["Location absent"];
+  }
+  try {
+    const expected = new URL(client.redirectUri);
+    const redirect = new URL(location, expected);
+    if (redirect.protocol !== "http:" && redirect.protocol !== "https:") {
+      return ["non-HTTP Location"];
+    }
+    if (redirect.origin !== expected.origin || redirect.pathname !== expected.pathname) {
+      return ["non-callback redirect"];
+    }
+    return [
+      "registered callback",
+      `callback code ${redirect.searchParams.has("code") ? "present" : "absent"}`,
+      `callback error ${redirect.searchParams.has("error") ? "present" : "absent"}`,
+      ...(redirect.searchParams.get("error") === "invalid_authorization_details"
+        ? ["callback error classified as invalid_authorization_details"]
+        : []),
+    ];
+  } catch {
+    return ["unparseable Location"];
+  }
+}
+
+async function jsonFacts(response: Response): Promise<string[]> {
+  let value: unknown;
+  try {
+    value = await response.clone().json();
+  } catch {
+    return ["no decoded JSON object"];
+  }
+  const body = object(value);
+  if (!body) {
+    return ["no decoded JSON object"];
+  }
+  const members = ["access_token", "refresh_token", "id_token", "code", "error", "request_uri"];
+  return [
+    "decoded JSON object",
+    ...(body.error === "invalid_authorization_details"
+      ? ["body error classified as invalid_authorization_details"]
+      : []),
+    ...members.map((member) => `${member} ${Object.hasOwn(body, member) ? "present" : "absent"}`),
+  ];
+}
+
+function observeExchange(
+  response: Response,
+  route: OAuthRoute,
+  method: "GET" | "POST" | undefined,
+  client: AuthorizationFamily["client"]
+): Response {
+  const source = method ? `OAuth ${route} endpoint (${method})` : "Authenticated owner decision response";
+  const facts = [`HTTP ${response.status}`, ...redirectFacts(response, client)];
+  const body = route === "owner decision" ? Promise.resolve([]) : jsonFacts(response);
+  exchanges.set(
+    response,
+    body.then((decoded) => ({
+      source,
+      observation: [...facts, ...decoded].join("; "),
+      decisive:
+        response.status === 302
+          ? (route === "authorization" && facts.includes("non-callback redirect")) ||
+            (facts.includes("registered callback") &&
+              (facts.includes("callback code present") || facts.includes("callback error present")))
+          : response.status >= 200 &&
+            response.status < 500 &&
+            response.status !== 408 &&
+            response.status !== 429 &&
+            (decoded.includes("error present") ||
+              (route === "pushed authorization request" && decoded.includes("request_uri present")) ||
+              (route === "token" && decoded.includes("access_token present"))),
+    }))
+  );
+  return response;
+}
+
+export function exchangeEvidence(
+  ...responses: readonly (Response | undefined)[]
+): Promise<CapturedAuthorizationExchange[]> {
+  return Promise.all(
+    responses.map(
+      (response) =>
+        (response && exchanges.get(response)) ?? {
+          source: "Authorization exchange",
+          observation: "No captured response.",
+          decisive: false,
+        }
+    )
+  );
+}
+
+export function withExchangeEvidence(
+  verdict: AssertionOutcome,
+  evidence: readonly CapturedAuthorizationExchange[]
+): AssertionOutcome {
+  if (verdict.outcome !== "pass" && verdict.outcome !== "fail") {
+    return verdict;
+  }
+  if (verdict.outcome === "pass" && (evidence.length === 0 || !evidence.every(({ decisive }) => decisive))) {
+    return {
+      outcome: "not-verified",
+      missingInput: "Decoded authorization exchange bound to this record",
+      cause: "suite",
+    };
+  }
+  return {
+    ...verdict,
+    evidence: [...verdict.evidence, ...evidence.map(({ source, observation }) => ({ source, observation }))],
+  };
+}
+
 export const record = (value: unknown): Detail => object(value) ?? {};
 
 export async function discovery(family: AuthorizationFamily) {
@@ -81,18 +202,28 @@ export async function oauth(family: AuthorizationFamily, client = family.client)
       ...changes,
     });
   const advertisesPar = typeof metadata.pushed_authorization_request_endpoint === "string";
-  const post = (name: string, body: URLSearchParams) =>
-    family.request(
-      new Request(endpoint(name), {
-        method: "POST",
-        body,
-        redirect: "manual",
-      })
+  const post = async (name: "pushed_authorization_request_endpoint" | "token_endpoint", body: URLSearchParams) =>
+    observeExchange(
+      await family.request(
+        new Request(endpoint(name), {
+          method: "POST",
+          body,
+          redirect: "manual",
+        })
+      ),
+      name === "token_endpoint" ? "token" : "pushed authorization request",
+      "POST",
+      client
     );
-  const authorize = (query: URLSearchParams) => {
+  const authorize = async (query: URLSearchParams) => {
     const location = endpoint("authorization_endpoint");
     location.search = query.toString();
-    return family.request(new Request(location, { redirect: "manual" }));
+    return observeExchange(
+      await family.request(new Request(location, { redirect: "manual" })),
+      "authorization",
+      "GET",
+      client
+    );
   };
   const push = (details: readonly unknown[], changes: Readonly<Record<string, string>> = {}) =>
     post("pushed_authorization_request_endpoint", fields(details, changes));
@@ -114,7 +245,12 @@ export async function oauth(family: AuthorizationFamily, client = family.client)
       return { response, open: () => follow(input(uri, "PAR request URI")) };
     }
     const response = await direct(details, changes);
-    return { response: pushedShape(response, client), open: async () => response };
+    const shaped = pushedShape(response, client);
+    const capture = exchanges.get(response);
+    if (capture) {
+      exchanges.set(shaped, capture);
+    }
+    return { response: shaped, open: async () => response };
   };
   return {
     pushedRequests: advertisesPar,
@@ -179,7 +315,12 @@ export function text(value: unknown): string | undefined {
 export async function reviewFrom(family: AuthorizationFamily, response: Response, choice?: AuthorizationOwnerChoice) {
   const review = input(family.review, "Authenticated owner review control");
   const location = input(response.headers.get("location"), "Owner interaction location");
-  return input(await review(location, choice), "Authenticated owner review observation");
+  const result = input(await review(location, choice), "Authenticated owner review observation");
+  return {
+    ...result,
+    finish: async (decision: "approve" | "decline", revision: string) =>
+      observeExchange(await result.finish(decision, revision), "owner decision", undefined, family.client),
+  };
 }
 
 export function callback(response: Response, client: AuthorizationFamily["client"]) {
@@ -218,17 +359,55 @@ export function shapeCase(
   ids: readonly [AuthorizationFault, ...string[]],
   slug: string,
   controls: readonly (readonly unknown[])[],
-  invalid: readonly (readonly unknown[])[]
+  invalid: readonly (readonly unknown[])[],
+  bindings?: Readonly<Record<string, readonly number[] | string>>
 ) {
-  return defineAuthorizationCase(ids, slug, async (family) => {
+  const testCase = defineAuthorizationCase(ids, slug, async (family) => {
     const client = await oauth(family);
-    const positive = await Promise.all(controls.map(async (value) => accepted(await client.submit(value))));
-    const negative = await Promise.all(invalid.map(async (value) => publicRefusal(await client.submit(value))));
-    return observed(
+    const controlResponses = await Promise.all(controls.map((value) => client.submit(value)));
+    const invalidResponses = await Promise.all(invalid.map((value) => client.submit(value)));
+    const positive = await Promise.all(controlResponses.map(accepted));
+    const negative = await Promise.all(invalidResponses.map(publicRefusal));
+    const verdict = observed(
       "OAuth pushed authorization requests",
       positive.every(Boolean) && negative.every(Boolean),
       `Accepted ${positive.length} valid selections and classified ${negative.length} invalid selections.`,
       `Unexpected PAR decisions. Valid accepted: ${positive.join(", ")}. Invalid classified: ${negative.join(", ")}.`
     );
+    if (!bindings) {
+      return withExchangeEvidence(verdict, await exchangeEvidence(...controlResponses, ...invalidResponses));
+    }
+    const entries = await Promise.all(
+      Object.entries(bindings).map(async ([id, binding]): Promise<[string, AssertionOutcome]> => {
+        if (typeof binding === "string") {
+          return [id, { outcome: "not-verified", missingInput: binding, cause: "suite" }];
+        }
+        const ok = positive.every(Boolean) && binding.every((index) => negative[index]);
+        const boundVerdict = observed(
+          "Matched authorization request decisions",
+          ok,
+          "The valid controls were accepted and the selected invalid requests were refused.",
+          "A valid control was refused or a selected invalid request was not classified as public invalidity."
+        );
+        return [
+          id,
+          withExchangeEvidence(
+            boundVerdict,
+            await exchangeEvidence(...controlResponses, ...binding.map((index) => invalidResponses[index]))
+          ),
+        ];
+      })
+    );
+    const byRecord = Object.fromEntries(entries);
+    return { byRecord };
   });
+  return bindings
+    ? {
+        ...testCase,
+        verdict: "per-record" as const,
+        unjudged: Object.fromEntries(
+          Object.entries(bindings).flatMap(([id, binding]) => (typeof binding === "string" ? [[id, binding]] : []))
+        ),
+      }
+    : testCase;
 }

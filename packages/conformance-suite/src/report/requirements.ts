@@ -176,8 +176,7 @@ interface ClauseAssessment extends ClauseRollUp {
 
 const RESULT_PRECEDENCE: readonly ClauseResult[] = ["fail", "not-verified", "advisory", "pass", "not-applicable"];
 
-type CaseFinding = Pick<CaseResult, "detail" | "httpStatuses" | "observation" | "outcome">;
-
+type CaseFinding = Pick<CaseResult, "detail" | "evidence" | "httpStatuses" | "observation" | "outcome">;
 export function caseRole(caseId: string): Role | undefined {
   const scope = caseId.split("/")[0] ?? "";
   const roles = clauseById(scope)?.role.filter(isCoreRole);

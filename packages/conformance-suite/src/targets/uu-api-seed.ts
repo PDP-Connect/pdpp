@@ -76,6 +76,7 @@ COMMIT;
 export function grantSeeder(run: RunSql, appId: string) {
   return async (seed: UuApiGrantSeed, ciphertext: string) => {
     const connectionId = `conn_${randomUUID().replaceAll("-", "")}`;
+    const rowId = `pg_${randomUUID().replaceAll("-", "")}`;
     await run(GRANT_SQL, {
       app: appId,
       artifact: JSON.stringify(seed.artifact),
@@ -88,13 +89,13 @@ export function grantSeeder(run: RunSql, appId: string) {
       owner: `synthetic-owner-${randomUUID()}`,
       query_base: seed.coreQueryBaseUrl,
       revocation_endpoint: seed.revocationEndpoint,
-      row: `pg_${randomUUID().replaceAll("-", "")}`,
+      row: rowId,
       scope: `pdpp.${seed.source}.${seed.streams[0] ?? ""}`,
       source: seed.source,
       source_id: seed.sourceId,
       source_kind: seed.sourceKind,
       token_endpoint: seed.tokenEndpoint,
     });
-    return { connectionId };
+    return { connectionId, localScope: { rowId, appId, connectionId } };
   };
 }

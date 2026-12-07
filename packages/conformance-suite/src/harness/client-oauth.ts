@@ -20,6 +20,8 @@ import {
   validDataAccessDetail,
 } from "./client-selection.ts";
 
+import { FIXTURE_AS_PATHS } from "./evidence-routes.ts";
+
 export const FIXTURE_SELECTION = {
   type: DATA_ACCESS,
   purpose_code: "https://pdpp.dev/purpose/export",
@@ -28,14 +30,8 @@ export const FIXTURE_SELECTION = {
   streams: [{ name: "fixture_stream", fields: ["id", "title"] }],
 };
 
-export const FIXTURE_AS_PATHS = {
-  metadata: "/.well-known/oauth-authorization-server",
-  par: "/par",
-  authorization: "/authorize",
-  token: "/token",
-  revocation: "/revoke",
-  lifecycle: "/grant-lifecycle",
-};
+export { FIXTURE_AS_PATHS } from "./evidence-routes.ts";
+
 const PAR_SECONDS = 60;
 const CODE_MS = 60_000;
 const PKCE_CHALLENGE = /^[A-Za-z0-9_-]{43}$/u;

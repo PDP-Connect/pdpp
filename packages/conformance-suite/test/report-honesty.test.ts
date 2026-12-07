@@ -461,8 +461,19 @@ describe("the CLI exit code distinguishes a partial run from a complete pass", (
     assert.equal(run.code, 1, run.stderr);
     assert.equal(run.stderr, "");
     const diagnosticText = readFileSync(privateJson, "utf8");
-    for (const sentinel of Object.values(SENTINELS).filter((value) => value !== SENTINELS.cookie)) {
-      assert.ok(diagnosticText.includes(sentinel), `The sentinel did not reach private evidence: ${sentinel}`);
+    const wireOnly = new Set<string>([
+      SENTINELS.body,
+      SENTINELS.header,
+      SENTINELS.cookie,
+      SENTINELS.redirect,
+      SENTINELS.query,
+    ]);
+    for (const sentinel of Object.values(SENTINELS)) {
+      assert.equal(
+        diagnosticText.includes(sentinel),
+        !wireOnly.has(sentinel),
+        `Unexpected private evidence treatment: ${sentinel}`
+      );
     }
     const diagnostic: ConformanceReport & { disclosure: string } = JSON.parse(diagnosticText);
     assert.equal(diagnostic.disclosure, "private-diagnostics");
@@ -472,6 +483,28 @@ describe("the CLI exit code distinguishes a partial run from a complete pass", (
     assert.ok(failure);
     assert.ok(failure.detail?.includes(SENTINELS.detail));
     assert.equal(failure.evidence?.[0]?.response.headers["set-cookie"], "<redacted>");
+    assert.equal(failure.evidence?.[0]?.response.headers["x-private-header"], "<redacted>");
+    assert.ok(failure.evidence?.[0]?.response.body.includes("<string>"), "the captured body still records value type");
+    // A signed Location is also a credential, including in private diagnostics.
+    const location = failure.evidence?.[0]?.response.headers.location;
+    assert.ok(location, "the wire fixture must contribute the Location header");
+    assert.equal(location, "<redacted>");
+    assert.ok(!diagnosticText.includes(SENTINELS.redirect));
+    assert.ok(!diagnosticText.includes(SENTINELS.query), "ordinary query values must not reach private reports either");
+    // "attachment" is not suite query vocabulary, so captured evidence keeps neither its name nor its value.
+    const capturedQueries = [
+      ...diagnostic.requirements.flatMap((requirement) => requirement.cases),
+      ...diagnostic.clauseCases,
+    ]
+      .flatMap((entry) => entry.evidence ?? [])
+      .flatMap(({ request }) => {
+        const params = URL.parse(request.url)?.searchParams;
+        return params && [...params.keys()].length > 0 ? [params] : [];
+      });
+    assert.ok(capturedQueries.length > 0, "the wire fixture must contribute a captured query");
+    assert.ok(capturedQueries.every((params) => !params.has("attachment")));
+    assert.ok(capturedQueries.every((params) => [...params.values()].every((value) => value === "<redacted>")));
+
     // biome-ignore lint/suspicious/noBitwiseOperators: mask the standard POSIX permission bits.
     assert.equal(statSync(privateJson).mode & 0o777, 0o600);
 

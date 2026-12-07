@@ -41,6 +41,7 @@ import type {
   StagedApproval,
   TargetAdapter,
 } from "../src/harness/adapter.ts";
+import { requestUrlOnWire } from "../src/harness/http.ts";
 import type {
   EnvelopeConsentFixture,
   EvidenceDisclosureFixture,
@@ -1374,7 +1375,7 @@ describe("the single-instance client read needs independent scope and a working 
       const [exchange] = result.evidence ?? [];
       assert.ok(exchange);
       assert.equal(exchange.request.method, "GET");
-      assert.equal(new URL(exchange.request.url).searchParams.get("instance_id"), fixture.instanceId);
+      assert.equal(new URL(requestUrlOnWire(exchange) ?? "").searchParams.get("instance_id"), fixture.instanceId);
     } finally {
       await adapter.teardown();
     }
@@ -1469,9 +1470,9 @@ describe("single-instance read payload", () => {
         assert.equal(result.outcome, scenario.outcome, result.detail ?? "");
         assert.equal(fetchSpy.mock.callCount(), scenario.selectors.length);
         assert.deepEqual(
-          (result.evidence ?? []).map(({ request }) => [
-            request.method,
-            new URL(request.url).searchParams.get("instance_id"),
+          (result.evidence ?? []).map((exchange) => [
+            exchange.request.method,
+            new URL(requestUrlOnWire(exchange) ?? "").searchParams.get("instance_id"),
           ]),
           scenario.selectors.map((selector) => ["GET", selector])
         );
@@ -3153,7 +3154,7 @@ describe("ordinary disposable Section 4 operator cases", () => {
         const resumedEvidence = result.evidence?.at(-1);
         assert.ok(resumedEvidence);
         const opening = result.evidence?.find(
-          ({ request }) => new URL(request.url).searchParams.get("changes_since") === "beginning"
+          (exchange) => new URL(requestUrlOnWire(exchange) ?? "").searchParams.get("changes_since") === "beginning"
         );
         assert.ok(opening);
         const sameContext = (url: string) => {
@@ -3161,8 +3162,11 @@ describe("ordinary disposable Section 4 operator cases", () => {
           parsed.searchParams.delete("changes_since");
           return parsed.href;
         };
-        assert.equal(sameContext(opening.request.url), sameContext(resumedEvidence.request.url));
-        assert.equal(new URL(resumedEvidence.request.url).searchParams.get("changes_since"), "opening");
+        assert.equal(
+          sameContext(requestUrlOnWire(opening) ?? ""),
+          sameContext(requestUrlOnWire(resumedEvidence) ?? "")
+        );
+        assert.equal(new URL(requestUrlOnWire(resumedEvidence) ?? "").searchParams.get("changes_since"), "opening");
         assert.equal(resumedEvidence.response.status, expectedStatus[variant]);
       }
     });

@@ -176,6 +176,7 @@ export interface AssessmentSuite {
 }
 
 export interface AssessmentReport {
+  readonly attestationScreenedAt?: string;
   readonly counts: AssessmentCounts;
   readonly exitCode: 0 | 1 | 2;
   readonly may: readonly AssessedAssertion[];
@@ -328,10 +329,6 @@ export function countRecords(
   };
 }
 
-/** Sourced evidence: at least one nonblank observation with a named source. */
-const hasSourcedEvidence = (evidence: readonly AssertionEvidence[] | undefined) =>
-  Boolean(evidence?.some(({ observation, source }) => observation?.trim() && source?.trim()));
-
 function nonblankText(value: unknown): value is string {
   return typeof value === "string" && value.trim().length > 0;
 }
@@ -352,9 +349,28 @@ function vetPlannedOutcome(item: AssertionPlanItem, result: AssertionResult): As
   if (problem) {
     return { caseId: result.caseId, outcome: "not-verified", missingInput: problem, cause: "suite" };
   }
-  const needsEvidence = result.outcome === "pass" || result.outcome === "fail" || result.outcome === "not-applicable";
-  if (!needsEvidence || hasSourcedEvidence(result.evidence)) {
-    return result;
+  if (result.outcome === "not-verified") {
+    return {
+      ...result,
+      missingInput: redactCredentials(result.missingInput),
+      ...(result.blockedBy && { blockedBy: redactCredentials(result.blockedBy) }),
+    };
+  }
+  const [first, ...rest] = (result.evidence ?? [])
+    .filter(({ source, observation }) => nonblankText(source) && nonblankText(observation))
+    .map(({ source, observation }) => ({
+      source: redactCredentials(source),
+      observation: redactCredentials(observation),
+    }));
+  if (first) {
+    const evidence: EvidenceOfCondition = [first, ...rest];
+    return result.outcome === "fail"
+      ? {
+          ...result,
+          detail: nonblankText(result.detail) ? redactCredentials(result.detail) : "Case reported a failure.",
+          evidence,
+        }
+      : { ...result, evidence };
   }
   if (result.outcome === "fail" && nonblankText(result.detail)) {
     const detail = redactCredentials(result.detail.trim());

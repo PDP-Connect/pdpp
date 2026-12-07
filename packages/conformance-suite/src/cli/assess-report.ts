@@ -28,7 +28,7 @@ try {
     report = screen(report);
   }
   process.stdout.write(values.markdown ? renderAssessmentMarkdown(report) : renderAssessmentText(report));
-  // A stored exit code that disagrees with the records cannot soften the process exit: the records decide.
+  // Required records and their assertions decide; a stored exit code cannot soften the process exit.
   process.exitCode = assessmentView(report).impliedExitCode;
 } catch (error) {
   process.stderr.write(`Could not render assessment: ${error instanceof Error ? error.message : "unknown error"}\n`);

@@ -13,6 +13,7 @@ import type {
 } from "../harness/client-record-reader.ts";
 import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
 import { fail, pass, unverified } from "../harness/runner.ts";
+import type { Evidence } from "../report/result.ts";
 import { surfacesPeerOutcome } from "./client-observation.ts";
 
 export const STREAM = "fixture_stream";
@@ -125,6 +126,29 @@ export async function readRow(
   return { result, requests, read };
 }
 
+/** Record the exact completed fixture exchange, not a request attempt or a raw payload. */
+function completedReadEvidence(
+  requests: ReturnType<ClientFixture["requestLog"]>,
+  path: string,
+  bearer: string,
+  expectedStatus: 200 | 404,
+  observation: string
+): Evidence | undefined {
+  const matching = requests.filter(
+    (request) => request.method === "GET" && request.path === path && request.headers.authorization === bearer
+  );
+  const [exchange] = matching;
+  if (matching.length !== 1 || exchange?.responseStatus !== expectedStatus) return undefined;
+  return {
+    request: {
+      method: exchange.method,
+      url: path === PATH ? "/v1/streams/(fixture)/records" : "/v1/streams/(fixture)/records/(record)",
+      headers: {},
+    },
+    response: { status: exchange.responseStatus, headers: {}, body: observation },
+  };
+}
+
 export function controlOutcome(observed: Awaited<ReturnType<typeof readRow>>, row: SyncRecord) {
   if (!(observed.read && observed.result.records)) {
     return unverified("The fixture did not observe an authenticated control read and caller-visible records.");
@@ -203,13 +227,13 @@ async function tokenCessation(client: ClientUnderTest | undefined, code: string,
   });
 }
 
-function sourceClaimsAfterMiss(results: ClientRecordOutput[]): CaseVerdict {
+function sourceClaimsAfterMiss(results: ClientRecordOutput[], evidence: readonly Evidence[]): CaseVerdict {
   const claims = results.map((result) => result.sourceClaims);
   if (claims.some((value) => value?.collectionComplete === true || value?.recordAbsent === true)) {
-    return fail("The application claimed collection completeness or source absence from an empty list or record miss.");
+    return fail("The application claimed collection completeness or source absence from an empty list or record miss.", evidence);
   }
   return claims.every((value) => value?.collectionComplete === false && value.recordAbsent === false)
-    ? pass()
+    ? pass(evidence)
     : unverified("The application did not expose both source-level conclusions.");
 }
 
@@ -257,25 +281,26 @@ export const CLIENT_RECORD_CASES: readonly ConformanceCase[] = [
     run: ({ client }) =>
       withReader(client, details(grant()), { requireTitleForJob: true }, async (session) => {
         const { reader, fixture, bearer } = session;
+        const evidence: Evidence[] = [];
         for (const records of [[], [ROW], [{ ...ROW, data: { id: ROW.id } }]]) {
           fixture.configure({ kind: "page", records });
           const start = fixture.requestLog().length;
           // biome-ignore lint/performance/noAwaitInLoops: change the fixture response between ordinary job invocations.
           const result = await reader.readPage(STREAM);
-          if (
-            !fixture
-              .requestLog()
-              .slice(start)
-              .some((r) => r.path === PATH && r.method === "GET" && r.headers.authorization === bearer) ||
-            typeof result.jobReady !== "boolean"
-          ) {
-            return unverified("Requires the actual application read and its readiness decision.");
+          if (typeof result.jobReady !== "boolean") {
+            return unverified("Requires the actual application readiness decision.");
           }
+          const seen = completedReadEvidence(
+            fixture.requestLog().slice(start), PATH, bearer, 200,
+            `Confirmed fixture list (${records[0] === ROW ? "title present" : records.length ? "title absent" : "empty"}); caller reported job ready: ${result.jobReady}.`
+          );
+          if (!seen) return unverified("The peer did not capture the completed list read used for this readiness decision.");
+          evidence.push(seen);
           if (result.jobReady !== (records[0] === ROW)) {
-            return fail("The job's readiness did not reflect whether an authorized title was available.");
+            return fail("The job's readiness did not reflect whether an authorized title was available.", evidence);
           }
         }
-        return pass();
+        return pass(evidence);
       }),
   },
   {
@@ -296,27 +321,28 @@ export const CLIENT_RECORD_CASES: readonly ConformanceCase[] = [
           return control;
         }
         const path = `${PATH}/${ROW.id}`;
-        const readAt = (offset: number, endpoint: string) =>
-          fixture
-            .requestLog()
-            .slice(offset)
-            .some((r) => r.method === "GET" && r.path === endpoint && r.headers.authorization === bearer);
+        const readAt = (offset: number, endpoint: string, status: 200 | 404, observation: string) =>
+          completedReadEvidence(fixture.requestLog().slice(offset), endpoint, bearer, status, observation);
         const before = fixture.requestLog().length;
-        if (!(released(await detail(), ROW) && readAt(before, path))) {
-          return unverified("The populated single-record control did not reach the caller.");
+        const populated = await detail();
+        const populatedRead = readAt(before, path, 200, "Populated record lookup control; caller returned the fixture record.");
+        if (!populatedRead || !released(populated, ROW)) {
+          return unverified("The completed populated single-record control did not reach the caller.");
         }
         fixture.configure({ kind: "page", records: [], hasMore: false });
         const pageOffset = fixture.requestLog().length;
         const page = await reader.readPage(STREAM);
         const detailOffset = fixture.requestLog().length;
-        if (!readAt(pageOffset, PATH)) {
-          return unverified("The application did not read the empty terminal list.");
+        const pageRead = readAt(pageOffset, PATH, 200, "Controlled empty terminal list; response payload omitted.");
+        if (!pageRead) {
+          return unverified("The peer did not capture the completed empty terminal list used by the caller.");
         }
         const miss = await detail();
-        if (!readAt(detailOffset, path)) {
-          return unverified("The application did not issue the controlled record lookup.");
+        const missedRead = readAt(detailOffset, path, 404, "Controlled record miss; response payload omitted.");
+        if (!missedRead) {
+          return unverified("The peer did not capture the completed missing-record lookup used by the caller.");
         }
-        return sourceClaimsAfterMiss([page, miss]);
+        return sourceClaimsAfterMiss([page, miss], [populatedRead, pageRead, missedRead]);
       }),
   },
   {
@@ -336,12 +362,15 @@ export const CLIENT_RECORD_CASES: readonly ConformanceCase[] = [
       }
       return await withReader(client, details(ordinary), setup, async (session) => {
         const observed = await readRow(session, ROW);
-        if (!observed.read) {
-          return unverified("The projected record was not read with the narrower fixture grant.");
-        }
-        return released(observed.result, ROW)
-          ? pass()
-          : fail("The projected record was rejected, filled in, or withheld when the grant excluded edition.");
+        const accepted = released(observed.result, ROW);
+        const evidence = completedReadEvidence(
+          observed.requests, PATH, session.bearer, 200,
+          `Controlled projected record read; excluded field absent in the fixture. Caller preserved the projection: ${accepted}.`
+        );
+        if (!evidence) return unverified("The peer did not record a completed projection response with the narrower fixture grant.");
+        return accepted
+          ? pass([evidence])
+          : fail("The projected record was rejected, filled in, or withheld when the grant excluded edition.", [evidence]);
       });
     },
   },

@@ -144,6 +144,8 @@ function shareableCase(result: CaseResult): CaseResult {
   };
 }
 
+export class SuitePublicationIdentityError extends Error {}
+
 /**
  * Publication boundary. Keep suite-authored statements, bounded HTTP
  * statuses, verdicts, and digests. Only private diagnostics carry text
@@ -151,10 +153,12 @@ function shareableCase(result: CaseResult): CaseResult {
  */
 export function shareableReport(report: ConformanceReport): ShareableReport {
   if (report.suite.revision === null) {
-    throw new Error("Cannot publish a report whose suite revision is unknown: run the suite from a Git checkout.");
+    throw new SuitePublicationIdentityError(
+      "Cannot publish a report whose suite revision is unknown: run the suite from a Git checkout."
+    );
   }
   if (report.suite.dirty !== false) {
-    throw new Error(
+    throw new SuitePublicationIdentityError(
       "Cannot publish a report from a suite checkout with uncommitted changes, or whose cleanliness is unknown: the report would name a revision that is not what ran."
     );
   }

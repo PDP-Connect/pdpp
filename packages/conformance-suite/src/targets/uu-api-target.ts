@@ -12,6 +12,7 @@
 
 import type { TargetAdapter } from "../harness/adapter.ts";
 import { createUuApiAdapter } from "./uu-api-adapter.ts";
+import { createUuLocalObserver } from "./uu-api-observer.ts";
 import { grantSeeder, runPsql, seedApp } from "./uu-api-seed.ts";
 
 const need = (name: string): string => {
@@ -25,11 +26,23 @@ const need = (name: string): string => {
 export default async function uuApiTarget(): Promise<TargetAdapter> {
   const encryptionKey = need("UU_ENC_KEY");
   const { appId, appKey } = await seedApp(runPsql, encryptionKey);
+  // The launcher alone opts in, using the same isolated database as the synthetic seed.
+  const host = process.env.PGHOST ?? "";
+  const localHost = host === "127.0.0.1" || host === "::1" || /^\/[a-zA-Z0-9/_.-]+$/.test(host);
+  const observerEnabled =
+    process.env.UU_SYNTHETIC_PG_OBSERVER === "1" &&
+    localHost &&
+    !process.env.PGHOSTADDR &&
+    !process.env.PGSERVICE &&
+    !process.env.PGSERVICEFILE &&
+    /^\d{1,5}$/.test(process.env.PGPORT ?? "") &&
+    /^[a-z0-9_][a-z0-9_-]{0,62}$/i.test(process.env.PGDATABASE ?? "");
   return createUuApiAdapter({
     appKey,
     baseUrl: need("UU_BASE_URL"),
     commit: need("UU_COMMIT"),
     encryptionKey,
     seedGrant: grantSeeder(runPsql, appId),
+    ...(observerEnabled ? { observer: createUuLocalObserver(runPsql) } : {}),
   });
 }

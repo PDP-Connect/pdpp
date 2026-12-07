@@ -11,9 +11,10 @@ import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:
 import type { TargetAdapter } from "../harness/adapter.ts";
 import { PreconditionFailed } from "../harness/adapter.ts";
 import type { ClientActionResult } from "../harness/client-adapter.ts";
-import { startClientFixture } from "../harness/client-adapter.ts";
+import { registerClientLocalReadback, startClientFixture } from "../harness/client-adapter.ts";
 import { FIXTURE_AS_PATHS, FIXTURE_SELECTION } from "../harness/client-oauth.ts";
 import type { HeldDataClient, HeldDataFamily } from "../harness/families/held-data.ts";
+import type { createUuLocalObserver, UuSeededGrantScope } from "./uu-api-observer.ts";
 
 const IV_BYTES = 12;
 const TAG_BYTES = 16;
@@ -63,7 +64,11 @@ export interface UuApiEnvironment {
   /** Base64 `APP_KEY_ENCRYPTION_KEY` of the running service, for the stored token ciphertext. */
   readonly encryptionKey: string;
   /** Store the grant and return the connection that reads it. Seeding is a test hook, not a UU API route. */
-  readonly seedGrant: (seed: UuApiGrantSeed, ciphertext: string) => Promise<{ readonly connectionId: string }>;
+  readonly seedGrant: (
+    seed: UuApiGrantSeed,
+    ciphertext: string,
+  ) => Promise<{ readonly connectionId: string; readonly localScope?: UuSeededGrantScope }>;
+  readonly observer?: ReturnType<typeof createUuLocalObserver>;
 }
 
 const missing = (input: string) => new PreconditionFailed(input);
@@ -95,7 +100,7 @@ function decodeRecordPage(body: unknown): ClientActionResult {
   const decoded =
     Array.isArray(records) &&
     records.every(
-      (record) => typeof record === "object" && record !== null && typeof (record as { id?: unknown }).id === "string"
+      (record) => typeof record === "object" && record !== null && typeof (record as { id?: unknown }).id === "string",
     );
   const recordIds = decoded ? (records as { id: string }[]).map(({ id }) => id) : undefined;
   const errorCode = errorCodeOf(body);
@@ -130,7 +135,7 @@ export async function issueGrantAtPeer(fixtureUrl: string): Promise<PeerIssuedGr
       redirect_uri: redirect,
       response_type: "code",
     })}`,
-    { redirect: "manual" }
+    { redirect: "manual" },
   );
   const code = new URL(approval.headers.get("location") ?? redirect, fixtureUrl).searchParams.get("code");
   if (!code) {
@@ -196,30 +201,48 @@ export function createUuApiAdapter(environment: UuApiEnvironment): TargetAdapter
     controls: {},
     async openClient(): Promise<HeldDataClient> {
       const fixture = await startClientFixture(undefined, { clientId: "fixture-client" });
-      let connection: Promise<string> | undefined;
+      let connection: ReturnType<UuApiEnvironment["seedGrant"]> | undefined;
       const seeded = () => {
         connection ??= (async () => {
           const issued = await issueGrantAtPeer(fixture.url);
           const seed = grantSeed(fixture.url, issued, FIXTURE_STREAM);
-          const { connectionId } = await environment.seedGrant(
-            seed,
-            encryptUuApiToken(issued.accessToken, environment.encryptionKey)
-          );
-          return connectionId;
+          return await environment.seedGrant(seed, encryptUuApiToken(issued.accessToken, environment.encryptionKey));
         })();
         return connection;
       };
       const readPage = async (stream: string, cursor?: string): Promise<ClientActionResult> => {
-        const connectionId = await seeded();
+        const { connectionId, localScope } = await seeded();
+        const before =
+          localScope && localScope.connectionId === connectionId
+            ? await environment.observer?.grant(localScope)
+            : undefined;
         const url = new URL(
           `/app/api/v1/connections/${encodeURIComponent(connectionId)}/records/${encodeURIComponent(stream)}`,
-          environment.baseUrl
+          environment.baseUrl,
         );
         if (cursor !== undefined) {
           url.searchParams.set("cursor", cursor);
         }
         const response = await fetch(url, { headers: { Authorization: `Bearer ${environment.appKey}` } });
         const body: unknown = await response.json().catch(() => undefined);
+        if (before && localScope) {
+          const after = await environment.observer?.grant(localScope);
+          if (after) {
+            const present = (fact: { kind: "present" | "absent" }) => fact.kind;
+            const reported = after.kind === "present" && after.times.erasure_completed_at != null;
+            const deadline = after.kind === "present" && after.times.erasure_deadline_at != null;
+            const transition =
+              before.kind === "present" && after.kind === "present"
+                ? `Local status changed: ${before.status === after.status ? "no" : "yes"}; disposition changed: ${before.disposition === after.disposition ? "no" : "yes"}. `
+                : "";
+            registerClientLocalReadback(
+              `Scoped local grant before/after the ordinary record request: ${present(before)}/${present(after)}. ` +
+                transition +
+                `Local erasure deadline recorded: ${deadline ? "yes" : "no"}; local completion report recorded: ${reported ? "yes" : "no"}. ` +
+                "This is not peer revocation or witnessed deletion.",
+            );
+          }
+        }
         if (response.ok) {
           return { ...decodeRecordPage(body), status: response.status };
         }
