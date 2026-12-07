@@ -391,7 +391,7 @@ export const RESOURCE_PROCEDURES: readonly EvidenceProcedure[] = [
   },
   {
     id: "client-http-version-pinning",
-    clauseIds: ["8.17-6", "8.17-15", "8.17-16", "8.17-19"],
+    clauseIds: ["8.17-6", "8.17-15", "8.17-16", "8.17-19", "8.L2442b"],
     method: "executable-coverage",
     setup:
       "Observe client requests during initial, retried, paged and synchronized reads. Replay valid 0.1, absent, duplicate, malformed and mismatched PDPP-Version response fields on otherwise valid data.",
@@ -401,6 +401,44 @@ export const RESOURCE_PROCEDURES: readonly EvidenceProcedure[] = [
       "Capture each outbound version field and any client parse error, storage use, fallback request or version change.",
     applicabilityEvidence:
       "Record which HTTP contract the client implements and what metadata, header forms and continuation tokens the fixture returned.",
+  },
+  {
+    id: "client-pagination-context",
+    clauseIds: ["8.L2247c", "8.L2247d"],
+    method: "executable-coverage",
+    setup:
+      "Serve a list-records session whose first page issues a next_cursor, then a terminal page. After it completes, ask the client for a read in a new changes_since context.",
+    controls:
+      "Confirm the client's first page carries a context (a changes_since member) and that the continuation carries the cursor the peer issued.",
+    observe:
+      "Capture each request's path and query as received: the continuation's context against the first page's, and the new context's first request for a cursor.",
+    applicabilityEvidence:
+      "Record which context members the client sends (stream, changes_since, filters, sort, limit) and which of them the client contract lets the test change.",
+  },
+  {
+    id: "client-http-status-authority",
+    clauseIds: ["8.L2402a"],
+    method: "executable-coverage",
+    setup:
+      "Answer the client's reads with an unknown error code, an error code that disagrees with the status, and a Bearer challenge that names a token problem.",
+    controls:
+      "Answer an ordinary read with a valid page and confirm the client uses it, so a refusal to proceed is the client's own.",
+    observe:
+      "Capture the status and error code the client surfaces and the access token it sends in any later request.",
+    applicabilityEvidence:
+      "Record whether the client surfaces the peer's status, and whether the peer serves a redirect or a Retry-After on a read.",
+  },
+  {
+    id: "client-required-fields-from-grant",
+    clauseIds: ["CL-33b"],
+    method: "executable-coverage",
+    setup:
+      "Issue a grant whose stream names required fields while the source schema declares more. Ask the client for its effective required fields before it requests disclosure.",
+    controls:
+      "Vary the grant's required fields (one, then two) and confirm the client's set follows the grant each time.",
+    observe: "Capture the client's own required-field decision and the disclosure request that follows it.",
+    applicabilityEvidence:
+      "Record whether the client exposes its required-field decision and the stored record version the fixture returns.",
   },
   {
     id: "versioned-enforcement",

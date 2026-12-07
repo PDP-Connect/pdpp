@@ -5,7 +5,7 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { readSpecText } from "../src/report/requirements.ts";
 import { SPEC_SOURCE } from "../src/requirements/catalog.ts";
-import { CLAUSE_MATRIX } from "../src/requirements/matrix.ts";
+import { CLAUSE_MATRIX, clauseSection } from "../src/requirements/matrix.ts";
 import { checkNormativeCompleteness } from "../src/requirements/spec-completeness.ts";
 import type { Section9Entry } from "../src/requirements/spec-scan.ts";
 import {
@@ -112,7 +112,7 @@ function missingCitations(frozen: string, proposed: string) {
   const locateProposed = makeSpecLocator(proposed);
   let locate: ReturnType<typeof makeSpecLocator> | undefined;
   return CLAUSE_MATRIX.flatMap((clause) => {
-    const [section = ""] = clause.clauseId.split(".");
+    const section = clauseSection(clause.clauseId);
     if (
       citationMatches(clause.text, section, clause.specAnchor) &&
       locateProposed(clause.text, section, clause.specAnchor) !== undefined

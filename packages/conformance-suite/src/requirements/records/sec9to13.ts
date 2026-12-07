@@ -2694,8 +2694,7 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     leadInLine: 2618,
     level: "normative-statement",
     role: "client",
-    // Slot: A statement about the client's internal policy; no exchange the suite runs shows that policy.
-    evidenceMethod: "signed-statement",
+    evidenceMethod: "isolated-control",
     trigger: { kind: "unconditional" },
     text: "A client with no provenance-dependent policy has nothing to check.",
   },
@@ -2755,7 +2754,8 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     leadInLine: 2618,
     level: "normative-statement",
     role: "client",
-    evidenceMethod: "isolated-control",
+    // Slot: The client's own reconciliation of records obtained outside sync sessions is internal practice; no exchange the suite runs shows when or whether it reconciles them.
+    evidenceMethod: "signed-statement",
     trigger: { kind: "unconditional" },
     text: "Reconciles records it obtained outside sync sessions itself, because the sync guarantee covers only a copy built from sync sessions.",
   },
@@ -2775,7 +2775,8 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     leadInLine: 2618,
     level: "normative-statement",
     role: "client",
-    evidenceMethod: "isolated-control",
+    // Slot: How a client reads a null `last_success_at` is internal; the record reader exposes only the absence and completeness claims of CL-11a, and no caller-visible output of a freshness conclusion.
+    evidenceMethod: "signed-statement",
     trigger: { kind: "unconditional" },
     text: "Treats a null `last_success_at` only as the absence of a reportable timestamp.",
   },
@@ -2895,7 +2896,8 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     leadInLine: 2618,
     level: "normative-statement",
     role: "client",
-    evidenceMethod: "isolated-control",
+    // Slot: No evidence vector with a composed binding exists; the reader's evidence examples carry a known item, an unknown type, an unknown role and one unbound item, so no exchange shows whether the client verifies a chain or trusts a mapping attester.
+    evidenceMethod: "signed-statement",
     trigger: { kind: "core-condition", coreLine: 2635, condition: "For a composed binding" },
     text: "For a composed binding, it also verifies the whole chain and trusts the mapping attester.",
   },
@@ -2957,7 +2959,8 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     leadInLine: 2618,
     level: "normative-statement",
     role: "client",
-    evidenceMethod: "isolated-control",
+    // Slot: The same duty as the Section 7 surviving-use records 7.13-1, 7-1542-0 and 7.13-2, which are slots: no exchange the suite runs ends a grant and then observes use within its surviving-use terms.
+    evidenceMethod: "signed-statement",
     trigger: { kind: "core-condition", coreLine: 2638, condition: "After a grant ends" },
     text: "After a grant ends, uses its held data only within the grant's surviving-use terms, including only the limited continuation of already-issued processing authority permitted by the defining profile.",
   },
@@ -2967,7 +2970,8 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     leadInLine: 2618,
     level: "normative-statement",
     role: "client",
-    evidenceMethod: "isolated-control",
+    // Slot: The same duty as Section 7 record 7.13-2, a slot: no exchange the suite runs ends a grant that carries a processing permission, and no processing permission profile is registered.
+    evidenceMethod: "signed-statement",
     trigger: { kind: "unconditional" },
     text: "Otherwise keeps, but does not use, data held only under a grant that carries a processing permission.",
   },
@@ -3136,7 +3140,8 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     leadInLine: 2618,
     level: "normative-statement",
     role: "client",
-    evidenceMethod: "isolated-control",
+    // Slot: Already-issued processing authority exists only under a registered processing permission profile, and none is registered; the suite runs no exchange that issues such authority, so use of it after erasure is unobservable.
+    evidenceMethod: "signed-statement",
     trigger: { kind: "unconditional" },
     text: "Exercises already-issued processing authority after effective erasure only within that section's limited continuation and the defining profile's stop requirements.",
   },
@@ -3206,8 +3211,7 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     leadInLine: 2618,
     level: "normative-statement",
     role: "client",
-    // Slot: The client's internal inference of disclosure authority; no exchange the suite runs shows the inference.
-    evidenceMethod: "signed-statement",
+    evidenceMethod: "isolated-control",
     trigger: { kind: "unconditional" },
     text: "Does not infer independent-recipient disclosure authority from purpose, an owner action instruction, a claim, a positive assessment, an erasure exception, or read-token activity.",
   },
@@ -4629,8 +4633,7 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     leadInLine: 2656,
     level: "normative-statement",
     role: "client",
-    // Slot: The client's internal classification of an arrangement; no exchange the suite runs shows it.
-    evidenceMethod: "signed-statement",
+    evidenceMethod: "isolated-control",
     trigger: { kind: "unconditional" },
     text: "The client's classification does not treat that arrangement alone as independent disclosure.",
   },
@@ -4640,8 +4643,7 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     leadInLine: 2656,
     level: "normative-statement",
     role: "client",
-    // Slot: The client applies erasure deadlines to a party inside the client; no exchange the suite runs shows it.
-    evidenceMethod: "signed-statement",
+    evidenceMethod: "isolated-control",
     trigger: { kind: "unconditional" },
     text: "The client applies the same erasure deadlines to the party.",
   },

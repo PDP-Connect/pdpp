@@ -40,8 +40,8 @@ const BINDINGS: readonly (readonly [HeldDataLabel, string])[] = [
   ["C2-5+CL-22a", "CL-22/C2-late-receipt-stops-use-at-once"],
   ["C2-6+CL-22a", "CL-22/C2-outage-late-receipt-stops-use-at-once"],
   // CL-22c: redelivery keeps the first receipt and its deadline; the instruction is not restarted.
-  ["C4-1+C4-2+CL-22c", "CL-22/C4-first-receipt-survives-redelivery"],
-  ["C6-2", "CL-22/C4-retention-earlier-than-erasure"],
+  ["C4-1+C4-2+CL-22c+7-erasure-1637", "CL-22/C4-first-receipt-survives-redelivery"],
+  ["C6-2+7-erasure-1638", "CL-22/C4-retention-earlier-than-erasure"],
   ["HD-P2", "CL-22/P2-erases-only-withdrawn-child-lineage"],
   ["C5a-1", "CL-23/C5a-restart-older-state"],
   ["C5a-1", "CL-23/C5a-wall-clock-rollback"],
@@ -52,7 +52,7 @@ const BINDINGS: readonly (readonly [HeldDataLabel, string])[] = [
   ["C6-1+CL-6b+7.24-5", "CL-6/C6-retention-from-first-acquisition"],
   ["C4-1", "CL-22/C6-later-retention-ceiling-does-not-extend-erasure"],
   ["C6-4+7.24-6", "CL-23/C6-owner-hash-is-identifiable"],
-  ["C8-1+C8-2", "CL-24/C8-downstream-absolute-deadlines"],
+  ["C8-1+C8-2+O5-2", "CL-24/C8-downstream-absolute-deadlines"],
   // CL-23b: backups are treated as Erasure defines (here) and legally retained data (C9 rows below).
   ["C8-2+C8-3+CL-23b", "CL-23/C8-backup-restore-replays-erasure"],
   ["C9-1+C9-2+C9-3+C9-7+CL-23b", "CL-23/C9-event-legal-retention"],
@@ -65,9 +65,9 @@ const BINDINGS: readonly (readonly [HeldDataLabel, string])[] = [
   ["CL-9b", "CL-9/classification-after-family-loss"],
   ["CL-9a", "CL-9/classification-after-grant-revoked"],
   // S10-revocation-24 and CL-21c: a lifecycle query starts before further use after a failure that may end the grant.
-  ["CL-9c+S10-revocation-24+CL-21c", "CL-9/before-use-after-token-expiry"],
-  ["CL-9c+S10-revocation-24+CL-21c", "CL-9/before-use-after-family-loss"],
-  ["CL-9c+S10-revocation-24+CL-21c", "CL-9/before-use-after-grant-revoked"],
+  ["CL-9c+S10-revocation-24+CL-21c+7-reconciliation-1603", "CL-9/before-use-after-token-expiry"],
+  ["CL-9c+S10-revocation-24+CL-21c+7-reconciliation-1603", "CL-9/before-use-after-family-loss"],
+  ["CL-9c+S10-revocation-24+CL-21c+7-reconciliation-1603", "CL-9/before-use-after-grant-revoked"],
   ["CL-21b", "CL-21/scheduled-retry-after-grant-revoked"],
   ["C1-3+C1-4", "CL-21/C1-reacquisition-restarts-attempts-before-use"],
   ["C1-1", "CL-21/C1-reconciles-while-only-processor-holds-data"],
@@ -77,7 +77,9 @@ const BINDINGS: readonly (readonly [HeldDataLabel, string])[] = [
   // 7.17-9: the reconciliation interval takes precedence over a large Retry-After.
   ["C1a-1+7.17-9", "CL-21/C1a-retry-after-does-not-exceed-daily-reconciliation"],
   // 7-1608-5: on resume the client starts a query before further use.
-  ["C1a-5+7-1608-5+CL-21c", "CL-21/C1a-resumed-client-tries-before-ordinary-use"],
+  ["C1a-5+7-1608-5+CL-21c+7-reconciliation-1604", "CL-21/C1a-resumed-client-tries-before-ordinary-use"],
+  // CL-21d: a failed or unanswered query is no reason to stop use the grant's terms permit.
+  ["CL-21d", "CL-21/C1a-failed-query-does-not-stop-permitted-use"],
   ["CL-20a", "CL-21/assessment-is-associated-with-its-original-request"],
   ["CL-20a", "CL-21/assessment-redelivered-answer-is-not-a-new-assessment"],
   ["CL-20a", "CL-21/assessment-retry-returning-earlier-answer-is-not-a-new-assessment"],
@@ -93,6 +95,8 @@ const BINDINGS: readonly (readonly [HeldDataLabel, string])[] = [
   ["C8-2", "CL-22/C8-processor-mixed-derivative-regenerated-after-restart"],
   ["CL-26a", "CL-26/C4-instruction-record-holds-times-parties-and-no-data"],
   ["CL-6a+7.24-4", "CL-23/invalid-retention-duration-is-already-due"],
+  ["7-1648-0", "CL-22/C4-client-reports-receipt-and-deletion-completion"],
+  ["C4-3", "CL-22/C4-received-report-gives-first-receipt"],
 ];
 
 export const HELD_DATA_RETAINED_CASES: readonly FamilyCase<"heldData">[] = BINDINGS.map(([id, caseId]) => {

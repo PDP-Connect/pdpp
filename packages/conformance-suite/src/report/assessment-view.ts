@@ -131,6 +131,16 @@ function notTestedView({ record, reason }: RecordAssessment) {
   };
 }
 
+/** A MAY record no case judged: a permission, listed so it is shown and never counted as a gap. */
+function optionalView({ record }: RecordAssessment) {
+  return {
+    requirementId: assessmentText(record.id),
+    role: assessmentText(record.role),
+    coreLine: record.coreLine,
+    coreText: assessmentText(record.text),
+  };
+}
+
 /** A planned duty no case judged: it has no assertion to list, so the record names what is missing. */
 function gapView({ record, basis, cause, missingInputs, blockedBy }: RecordAssessment) {
   return {
@@ -223,6 +233,7 @@ export function assessmentView(report: AssessmentReport) {
     mayGaps: report.records
       .filter(({ record, basis, outcome }) => record.level === "may" && basis !== "cases" && outcome === "not-verified")
       .map(gapView),
+    optional: report.records.filter(({ outcome }) => outcome === "optional").map(optionalView),
     screened: report.slots !== undefined,
     signedStatements: report.signedStatements.map((s) => ({
       label: signedStatementLabel(report.slots !== undefined, s.kind),

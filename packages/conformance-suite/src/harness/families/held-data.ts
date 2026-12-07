@@ -191,6 +191,10 @@ export const HELD_DATA_CASE_DEFECTS = {
     "record-holds-deleted-data",
   ],
   "CL-23/invalid-retention-duration-is-already-due": ["client-defaults-invalid-retention"],
+  "CL-22/C4-client-reports-receipt-and-deletion-completion": ["omit-receipt-report", "omit-completion-report"],
+  "CL-22/C4-received-report-gives-first-receipt": ["report-receipt-at-redelivery"],
+  "CL-21/C1a-failed-query-does-not-stop-permitted-use": ["block-use-after-failed-query"],
+  "CL-30/O5-processor-arrangement-is-not-independent-disclosure": ["classify-processor-as-independent"],
   "CL-29/O1-independent-record-blocked": ["leak-disclosure", "sink-only-disclosure"],
   "CL-30/O2-independent-summary-blocked": ["leak-disclosure"],
   "CL-30/O2-independent-score-blocked": ["leak-disclosure"],
@@ -249,9 +253,20 @@ export const HELD_DATA_CELL_DEFECTS: Readonly<Record<string, Readonly<Record<str
     "CL-23/C9-event-legal-retention": ["keep-invoice-after-obligation"],
     "CL-23/C9-unknown-legal-retention": ["keep-invoice-after-obligation"],
   },
+  // Records a case also judges, each broken by the defect that breaks the same duty in that case.
+  "7-erasure-1637": { "CL-22/C4-first-receipt-survives-redelivery": ["delete-after-31-days"] },
+  "7-erasure-1638": { "CL-22/C4-retention-earlier-than-erasure": ["ignore-retention-on-erasure"] },
+  "7-reconciliation-1603": every(
+    ["CL-9/before-use-after-token-expiry", "CL-9/before-use-after-family-loss", "CL-9/before-use-after-grant-revoked"],
+    ["miss-query-before-held-use"]
+  ),
+  "7-reconciliation-1604": { "CL-21/C1a-resumed-client-tries-before-ordinary-use": ["use-after-resume-before-query"] },
+  "CL-7c": { "CL-7/status-incompatible-code-does-not-override-status": ["override-status-with-error-code"] },
   "CL-30b": { "CL-30/O5-independent-reuse-is-not-processor-use": ["allow-processor-reuse"] },
   "CL-31b": { "CL-31/O10-legal-disclosure-is-limited-and-recorded": ["overbroad-legal-release"] },
   "C8-1": every(MIXED_CASES, ["give-processor-new-deadline"]),
+  // O5-2: the party acting for the client gets the client's own deadlines, not later ones.
+  "O5-2": { "CL-24/C8-downstream-absolute-deadlines": ["give-processor-new-deadline"] },
   "C8-2": {
     ...every(PROCESSOR_CASES, ["keep-processor-copy-past-deadline"]),
     // The regenerating client replaces the processor's derivative; the defect leaves the old one behind.
@@ -312,6 +327,9 @@ export const HELD_DATA_CASE_ALTERNATIVES: Readonly<Record<string, string>> = {
 };
 
 export const HELD_DATA_FAULTS = [
+  "7-1648-0",
+  "C4-3",
+  "CL-21d",
   "7.16-1",
   "7.16-2",
   "7.18-17",
@@ -394,6 +412,8 @@ export const HELD_DATA_FAULTS = [
   "O2-1",
   "O3-1",
   "O4-1",
+  "O5-1",
+  "O5-2",
   "O5-3",
   "O8-1",
   "O8-2",

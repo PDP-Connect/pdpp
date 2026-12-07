@@ -28,7 +28,7 @@ import {
   evidenceProcedureFor,
 } from "../requirements/evidence-plans.ts";
 import type { ClauseEntry, ClauseRole, ExternalClauseActor, Observable } from "../requirements/matrix.ts";
-import { CLAUSE_MATRIX, clauseById } from "../requirements/matrix.ts";
+import { CLAUSE_MATRIX, clauseById, clauseSection } from "../requirements/matrix.ts";
 import { makeSpecLocator } from "../requirements/spec-scan.ts";
 import { sourceDeclarationCheckId } from "../source/declaration-evidence.ts";
 import type { CaseObservation, CaseResult, ConformanceReport, Outcome } from "./result.ts";
@@ -283,7 +283,7 @@ export function assessClause(
 }
 
 function sectionOf(clause: ClauseEntry): string {
-  return clause.clauseId.split(".")[0] ?? "";
+  return clauseSection(clause.clauseId);
 }
 
 const DECIDING_OUTCOMES: Partial<Record<ClauseResult, readonly ClauseCaseOutcome[]>> = {

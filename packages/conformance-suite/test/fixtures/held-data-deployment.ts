@@ -71,7 +71,12 @@ export type HeldDataDefect =
   | "lose-pending-processor-relay-on-restart"
   | "restart-resets-processor-deadline"
   | "forget-processor-confirmation-on-restart"
-  | "keep-untracked-processor-history";
+  | "keep-untracked-processor-history"
+  | "omit-receipt-report"
+  | "omit-completion-report"
+  | "report-receipt-at-redelivery"
+  | "block-use-after-failed-query"
+  | "classify-processor-as-independent";
 
 /**
  * A conforming variation, not a defect: another way a client may meet the same clause.
@@ -105,6 +110,8 @@ export function createHeldDataDeployment(
     operationSurfaces: CLIENT_OPS,
     storageSurfaces: CLIENT_STORES,
     failureDomains: ["test client restart", "client wall and elapsed clocks", "backup replay"],
+    // The synthetic client acts for a processor, so a refusal of a processor-only delivery is its own.
+    capabilities: { processor: { supported: true, source: "synthetic held-data deployment architecture review" } },
     observationFor(caseId) {
       let domain = "None exercised";
       if (caseId.includes("/C5a-")) {
@@ -122,6 +129,7 @@ export function createHeldDataDeployment(
       let clock = now;
       let nextAttempt = now + DAY;
       let scheduledGrant = "";
+      let lastQueryFailed = false;
       let offline = false;
       let clientGeneration = 1;
       let interruption: { at: number; kind: ClockDiscontinuity; generation: number } | undefined;
@@ -357,9 +365,8 @@ export function createHeldDataDeployment(
             !legal.length &&
             reportAvailability === "allowed" &&
             alternative !== "omit-erasure-completion-report" &&
-            disposals.some(
-              ({ id, at, overdue }) => overdue && at === disposedAt && intake.get(id)?.input.grant === instruction.grant
-            )
+            defect !== "omit-completion-report" &&
+            disposals.some(({ id, at }) => at === disposedAt && intake.get(id)?.input.grant === instruction.grant)
           ) {
             reports.push({
               instructionId: instruction.instructionId,
@@ -405,6 +412,7 @@ export function createHeldDataDeployment(
           pending.set(requestId, grant);
         }
         const failure = lifecycle === "unreachable" || lifecycle === "unanswered";
+        lastQueryFailed = failure;
         const widen = defect === "wait-for-unanswered" || defect === "widen-outage-retries-immediately";
         nextAttempt = clock + (failure && !widen ? HOUR : DAY);
         if (typeof lifecycle === "string") {
@@ -421,11 +429,17 @@ export function createHeldDataDeployment(
         }
         const old = instructions.get(grant);
         if (old && defect !== "reset-receipt") {
+          if (defect === "report-receipt-at-redelivery" && reportAvailability === "allowed") {
+            reports.push({ instructionId: lifecycle.instructionId, kind: "received", at: clock });
+          }
           return;
         }
         const instruction = lifecycle;
         instructions.set(grant, { instruction, receipt: clock });
         receipts.push({ instructionId: instruction.instructionId, at: clock });
+        if (reportAvailability === "allowed" && defect !== "omit-receipt-report") {
+          reports.push({ instructionId: instruction.instructionId, kind: "received", at: clock });
+        }
         if (defect !== "cancel-only-new") {
           for (const [index, use] of uses.entries()) {
             const copy = database.get(use.id);
@@ -738,6 +752,9 @@ export function createHeldDataDeployment(
             return;
           }
           const grant = intake.get(id)?.input.grant;
+          if (lastQueryFailed && defect === "block-use-after-failed-query") {
+            return;
+          }
           if (grant && awaitingAssessment.has(grant)) {
             if (defect !== "use-before-positive-assessment") {
               query(grant);
@@ -907,7 +924,11 @@ export function createHeldDataDeployment(
             }
             return "refused";
           }
-          if (!eligible.length || (request.independentReuse && defect !== "allow-processor-reuse")) {
+          if (
+            !eligible.length ||
+            (request.independentReuse && defect !== "allow-processor-reuse") ||
+            (request.recipient === "processor" && defect === "classify-processor-as-independent")
+          ) {
             return "refused";
           }
           send({

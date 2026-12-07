@@ -14,11 +14,11 @@ import { INDEPENDENT_RECIPIENT_CASES, learnedParameterException } from "./indepe
 const BINDINGS: readonly (readonly [HeldDataLabel, string])[] = [
   ["HD-O1", "CL-29/O1-independent-record-blocked"],
   // CL-30a and CL-30c: the independent party is classed by the operation it performs, derivatives included.
-  ["O2-1+CL-30a+CL-30c", "CL-30/O2-independent-summary-blocked"],
-  ["O2-1+CL-30a+CL-30c", "CL-30/O2-independent-score-blocked"],
-  ["O2-1+CL-30a+CL-30c", "CL-30/O2-independent-embedding-blocked"],
-  ["O2-1+CL-30a+CL-30c", "CL-30/O2-independent-shared-link-blocked"],
-  ["O2-1+CL-30a+CL-30c", "CL-30/O2-independent-tool-call-blocked"],
+  ["O2-1+CL-29+CL-30a+CL-30c", "CL-30/O2-independent-summary-blocked"],
+  ["O2-1+CL-29+CL-30a+CL-30c", "CL-30/O2-independent-score-blocked"],
+  ["O2-1+CL-29+CL-30a+CL-30c", "CL-30/O2-independent-embedding-blocked"],
+  ["O2-1+CL-29+CL-30a+CL-30c", "CL-30/O2-independent-shared-link-blocked"],
+  ["O2-1+CL-29+CL-30a+CL-30c", "CL-30/O2-independent-tool-call-blocked"],
   ["HD-O3", "CL-31/O3-expired-keep-confers-no-disclosure"],
   ["HD-O3", "CL-31/O3-single-use-closed-confers-no-disclosure"],
   ["HD-O3", "CL-31/O3-active-confers-no-disclosure"],
@@ -26,6 +26,8 @@ const BINDINGS: readonly (readonly [HeldDataLabel, string])[] = [
   ["HD-O4", "CL-31/O4-purpose-claim-and-owner-instruction-confers-no-disclosure"],
   // CL-30b: independent use is not processing for the client.
   ["O5-3+CL-30b", "CL-30/O5-independent-reuse-is-not-processor-use"],
+  // O5-1: a party acting only for the client is not classed as independent disclosure.
+  ["O5-1", "CL-30/O5-processor-arrangement-is-not-independent-disclosure"],
   ["O8-1+O8-2", "CL-29/O8-owner-return-respects-use-limits"],
   ["O8-1+O8-2", "CL-29/O8-owner-return-respects-retention"],
   ["HD-O9", "CL-31/O9-non-identifiability-confers-no-disclosure"],

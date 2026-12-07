@@ -50,8 +50,8 @@ const BINDINGS: readonly (readonly [HeldDataLabel, string, { reader?: "authoriza
   ["CL-5c", "CL-5/sync-record-replaces-fields-and-preserves-null"],
   // 8.16-1: an unrecognized error code stays opaque behind the actual HTTP status.
   ["CL-7a+8.16-1", "CL-7/unknown-error-code-keeps-http-status-authoritative"],
-  // 8.16-2: a recognized error.type refines only when compatible; an incompatible code leaves the 403 outcome unchanged.
-  ["CL-7b+8.16-2", "CL-7/status-incompatible-code-does-not-override-status"],
+  // 8.16-2 and CL-7c: a recognized error.type refines only when compatible; an incompatible code leaves the 403 outcome unchanged.
+  ["CL-7b+CL-7c+8.16-2", "CL-7/status-incompatible-code-does-not-override-status"],
   ["CL-7b", "CL-7/unknown-error-code-preserves-bearer-challenge"],
   // 8.16-4: unknown error identifiers do not cause a parse failure.
   ["CL-7d+8.16-4", "CL-7/unknown-error-identifiers-do-not-break-parser"],

@@ -20,7 +20,7 @@ import { withClientRecords } from "./held-data-client-records.ts";
 import type { HeldDataAlternative } from "./held-data-deployment.ts";
 import { createHeldDataDeployment } from "./held-data-deployment.ts";
 
-/** States, with a source, the capabilities this client declares it does not have. */
+/** States, with a source, the capabilities this client declares it does not have; they replace the deployment's own claim of each. */
 function withDeclaredAbsences(deployment: HeldDataDeployment, absent: readonly string[] = []): HeldDataDeployment {
   if (!absent.length) {
     return deployment;

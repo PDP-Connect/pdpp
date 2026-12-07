@@ -46,6 +46,8 @@ export interface LifecycleForm {
   readonly grantIdCount: number;
   /** The non-secret grant identifiers the request named. Recovery is judged only for a grant the request names. */
   readonly grantIds?: readonly string[];
+  /** The non-secret identifier of the instruction a report names. */
+  readonly instructionId?: string;
   readonly instructionIdPresent: boolean;
   readonly malformed?: boolean;
   readonly report?: string;
@@ -73,6 +75,8 @@ export interface CredentialControl {
   readonly clientId: string;
   readonly clientType: "public" | "confidential";
   readonly disabledAt?: EpochMs;
+  /** When the credential's own lifetime ran out, apart from any disabling. Absent when it has no end. */
+  readonly expiredAt?: EpochMs;
   readonly grantIds: readonly string[];
   readonly id: string;
   readonly issuedAt: EpochMs;
@@ -152,6 +156,21 @@ export interface ClientRecoveryRequest {
   readonly sentAt: EpochMs;
 }
 
+/** Captured at the client's egress: a revocation request the client sent, beside the owner's recorded choice. */
+export interface ClientRevocationRequest {
+  readonly clientId: string;
+  /** The owner's choice about held data, as the operator recorded it when the owner made it. Absent when none was made. */
+  readonly ownerChoice?: "keep" | "delete";
+  /** When the owner made that choice. */
+  readonly ownerChoiceAt?: EpochMs;
+  /** The `pdpp_disposition` the request carried. Absent when it carried none. */
+  readonly pdppDisposition?: string;
+  /** The `reported_at` the request carried. Absent when it carried none. */
+  readonly reportedAt?: EpochMs;
+  readonly requestId: string;
+  readonly sentAt: EpochMs;
+}
+
 /** A request made with a credential after its revocation took effect. */
 export interface RevocationRetry {
   readonly credentialId: string;
@@ -177,6 +196,8 @@ export interface InstructionRecord {
 
 export interface LifecycleWireTrace {
   readonly approvals: readonly RecoveryApproval[];
+  /** Revocation requests as the client sent them. Absent when the client captured none. */
+  readonly clientRevocations?: readonly ClientRevocationRequest[];
   /** The deployment's configured lifecycle endpoint and issuer, stated apart from the captured claims. */
   readonly configuration?: {
     readonly endpoint: string;
@@ -236,7 +257,11 @@ export type WireGroup =
   | "client-dpop-claims"
   | "client-recovery"
   | "client-recovery-request"
-  | "client-assertion"
+  | "client-assertion-audience"
+  | "client-assertion-jti"
+  | "client-revocation-disposition"
+  | "client-revocation-time"
+  | "client-report-resend"
   | "client-recovery-read";
 
 type ProofDefect =
@@ -1180,6 +1205,95 @@ function recoveredFacet(trace: LifecycleWireTrace, transactions: readonly Transa
   );
 }
 
+/** Core 7: the owner's choice reaches the AS as `pdpp_disposition` on the client's revocation request. */
+function revocationFacet(
+  trace: LifecycleWireTrace,
+  facet: string,
+  applies: (row: ClientRevocationRequest) => boolean,
+  defective: (row: ClientRevocationRequest) => boolean,
+  what: string
+): WireFinding {
+  const sent = (trace.clientRevocations ?? []).filter(applies);
+  const bad = sent.filter(defective);
+  if (bad.length) {
+    return violated(facet, `The client's revocation request ${bad.map((row) => row.requestId).join(", ")} ${what}.`);
+  }
+  return sent.length
+    ? verified(facet, `${sent.length} captured client revocation request(s) satisfy the duty.`)
+    : unobserved(facet, "No captured client revocation request beside the owner's recorded choice.");
+}
+
+const revocationFindings = (trace: LifecycleWireTrace, group: "disposition" | "time"): WireFinding[] =>
+  group === "disposition"
+    ? [
+        revocationFacet(
+          trace,
+          "client-revocation-conveys-the-owner-choice",
+          (row) => row.ownerChoice !== undefined,
+          (row) => row.pdppDisposition !== row.ownerChoice,
+          "did not carry the owner's choice as pdpp_disposition"
+        ),
+      ]
+    : [
+        revocationFacet(
+          trace,
+          "client-revocation-reports-the-time-of-the-choice",
+          (row) => row.ownerChoice === "delete" && row.ownerChoiceAt !== undefined,
+          (row) => row.pdppDisposition !== "delete" || row.reportedAt !== row.ownerChoiceAt,
+          "did not report the time of the owner's delete choice as reported_at"
+        ),
+      ];
+
+/**
+ * Core 7 (Reports): a report the AS refused because the credential had expired is sent again once the client
+ * holds a credential that authenticates the write. Judged only where a later credential of the client exists.
+ */
+function reportResendFacet(trace: LifecycleWireTrace, transactions: readonly Transaction[]): WireFinding {
+  const resend = "client-resends-a-report-refused-for-an-expired-credential";
+  const captured = transactions.filter(clientSent);
+  const turnedAway = captured.filter(
+    (tx) =>
+      tx.decision.claims.form?.report !== undefined &&
+      tx.decision.status === 401 &&
+      tx.decision.error === "invalid_token" &&
+      tx.control.expiredAt !== undefined &&
+      tx.control.expiredAt <= tx.decision.receivedAt
+  );
+  const pending = turnedAway.flatMap((tx) => {
+    const later = trace.controls.filter(
+      (control) =>
+        control.clientId === tx.decision.clientId &&
+        control.issuedAt > tx.decision.receivedAt &&
+        control.grantIds.some((id) => tx.decision.claims.form?.grantIds?.includes(id))
+    );
+    return later.length
+      ? [{ tx, later: new Set(later.map(({ id }) => id)), from: Math.min(...later.map((c) => c.issuedAt)) }]
+      : [];
+  });
+  const missing = pending.filter(
+    ({ tx, later, from }) =>
+      !captured.some(
+        (other) =>
+          later.has(other.decision.credentialId) &&
+          other.decision.receivedAt >= from &&
+          other.decision.claims.form?.report === tx.decision.claims.form?.report &&
+          other.decision.claims.form?.instructionId === tx.decision.claims.form?.instructionId
+      )
+  );
+  if (missing.length) {
+    return violated(
+      resend,
+      `The client did not send again the report in ${ids(missing.map(({ tx }) => tx))} once it held a credential that authenticates the write.`
+    );
+  }
+  return pending.length
+    ? verified(resend, `${pending.length} refused report(s) were sent again with a later credential.`)
+    : unobserved(
+        resend,
+        "No captured report was refused for an expired credential before the client held a later credential."
+      );
+}
+
 const RECOVERY_DETAIL_TYPE = "https://pdpp.dev/grant-lifecycle";
 
 /** Core 7.22: a recovery request carries one recovery detail and no read or processing authority. */
@@ -1439,20 +1553,53 @@ const assertionDefected = (tx: Transaction) =>
         (tx.decision.claims.assertion?.exp ?? Number.POSITIVE_INFINITY) > tx.decision.receivedAt)
   );
 
+/** Requests the client sent whose assertion carries a jti that another request of the same client also carried. */
+function repeatedAssertionIds(transactions: readonly Transaction[]): ReadonlySet<string> {
+  const byJti = new Map<string, string[]>();
+  for (const tx of transactions.filter(clientSent)) {
+    const jti = tx.decision.claims.assertion?.jti;
+    if (jti) {
+      const key = `${tx.decision.clientId}|${jti}`;
+      byJti.set(key, [...(byJti.get(key) ?? []), tx.decision.transactionId]);
+    }
+  }
+  return new Set([...byJti.values()].filter((sent) => sent.length > 1).flat());
+}
+
 function clientFindings(
   transactions: readonly Transaction[],
-  group: "client-request-shape" | "client-authentication" | "client-assertion" | "client-dpop-claims"
+  group:
+    | "client-request-shape"
+    | "client-authentication"
+    | "client-assertion-audience"
+    | "client-assertion-jti"
+    | "client-dpop-claims"
 ): WireFinding[] {
   const bound = (tx: Transaction) => Boolean(tx.control.boundKeyThumbprint);
-  if (group === "client-assertion") {
-    // Core 7 (Assertions and proofs): aud and jti only. Expiry is not part of this duty.
+  if (group === "client-assertion-audience") {
+    // Core 7 (Assertions and proofs): the audience is the AS issuer. Expiry is not part of this duty.
     return [
       clientFacet(
-        "client-assertion-audience-and-jti",
+        "client-assertion-audience",
         transactions,
         clientAssertionObservable,
-        (tx) => tx.defects.some((defect) => defect === "assertion-missing" || ASSERTION.includes(defect)),
-        "assertion audience and jti"
+        (tx) => tx.defects.some((defect) => defect === "assertion-missing" || defect === "assertion-aud"),
+        "an assertion audience naming the AS issuer"
+      ),
+    ];
+  }
+  if (group === "client-assertion-jti") {
+    // Core 7 (Assertions and proofs): a non-empty jti that identifies the assertion uniquely for the client.
+    const repeated = repeatedAssertionIds(transactions);
+    return [
+      clientFacet(
+        "client-assertion-jti",
+        transactions,
+        clientAssertionObservable,
+        (tx) =>
+          tx.defects.some((defect) => defect === "assertion-missing" || defect === "assertion-jti") ||
+          repeated.has(tx.decision.transactionId),
+        "a non-empty jti that no other assertion of the client repeats"
       ),
     ];
   }
@@ -1568,6 +1715,7 @@ const requestShape = {
           authMethod: textShape,
           grantIdCount: numberShape,
           grantIds: stringsShape,
+          instructionId: textShape,
           disposition: textShape,
           malformed: booleanShape,
           report: textShape,
@@ -1598,6 +1746,7 @@ const traceShape = fields(
         {
           boundKeyThumbprint: textShape,
           disabledAt: numberShape,
+          expiredAt: numberShape,
           registeredAuthMethod: textShape,
           tokenSha256: textShape,
         }
@@ -1672,6 +1821,17 @@ const traceShape = fields(
   {
     configuration: fields({ endpoint: textShape, issuer: textShape }, { assertionClockSkewMs: numberShape }),
     egressClockSkewMs: numberShape,
+    clientRevocations: listOf(
+      fields(
+        { clientId: textShape, requestId: textShape, sentAt: numberShape },
+        {
+          ownerChoice: dispositionShape,
+          ownerChoiceAt: numberShape,
+          pdppDisposition: textShape,
+          reportedAt: numberShape,
+        }
+      )
+    ),
     recoveryRequests: listOf(
       fields({
         clientId: textShape,
@@ -1749,9 +1909,16 @@ export function evaluateWire(trace: unknown, expected: WireExpectations, group: 
       return { problems, findings: invalidRequestFindings(transactions) };
     case "client-request-shape":
     case "client-authentication":
-    case "client-assertion":
+    case "client-assertion-audience":
+    case "client-assertion-jti":
     case "client-dpop-claims":
       return { problems, findings: clientFindings(transactions, group) };
+    case "client-revocation-disposition":
+      return { problems, findings: revocationFindings(trace, "disposition") };
+    case "client-revocation-time":
+      return { problems, findings: revocationFindings(trace, "time") };
+    case "client-report-resend":
+      return { problems, findings: [reportResendFacet(trace, transactions)] };
     case "client-recovery":
       return { problems, findings: [recoveredFacet(trace, transactions, true)] };
     case "recovery":

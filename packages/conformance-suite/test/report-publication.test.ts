@@ -182,12 +182,13 @@ const assess = (plan: AssessmentPlan) =>
   assessPlan({ subject: { id: "operator-app", version: "1", limits: ["synthetic data"] }, plan, results: [] });
 
 describe("a statement is screened before the report shows it", () => {
-  const plan = planFor(["client"]);
+  // The client plan has no duty left without a case or a slot, so an unobserved duty comes from another role.
+  const plan = planFor(["client", "authorization-server"]);
   const slot = plan.entries.find((entry) => entry.kind === "statement-slot");
   const uncased = plan.entries.find(
     (entry) => entry.kind === "gap" && entry.record.evidenceMethod !== "signed-statement"
   );
-  assert.ok(slot && uncased, "the client plan has a statement slot and an unobserved duty");
+  assert.ok(slot && uncased, "the plan has a statement slot and an unobserved duty");
   const report = assess(plan);
 
   it("closes a planned statement slot, counts it as attested, and leaves the outcome and exit code alone", () => {
@@ -255,7 +256,8 @@ describe("a statement is screened before the report shows it", () => {
 });
 
 describe("the rendered report names every unverified duty and why", () => {
-  const report = assess(planFor(["client"]));
+  // The client plan has no duty with no case, so the duty with no case comes from the authorization server.
+  const report = assess(planFor(["client", "authorization-server"]));
   const text = renderAssessmentText(report);
 
   it("lists each in-scope duty with no case and says who must supply what is missing", () => {

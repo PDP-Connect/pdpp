@@ -316,7 +316,7 @@ export const LIFECYCLE_PROCEDURES: readonly EvidenceProcedure[] = [
   },
   {
     id: "lifecycle-sender-proof",
-    clauseIds: ["7.21-8", "7.21-9", "7.21-10", "7.21-11", "7.21-12", "7.21-13", "7.21-14"],
+    clauseIds: ["7.21-8", "7.21-9", "7.21-10", "7.21-11", "7.21-12", "7.21-13", "7.21-14", "7-1715-0", "7-1715-0b"],
     method: "executable-coverage",
     setup:
       "Configure a public DPoP-bound token and a confidential JWT-assertion client. Send valid proofs, then separately use incorrect issuer audience, method, endpoint, proof key, ath and absent/empty/replayed assertion or proof jti.",
@@ -326,6 +326,19 @@ export const LIFECYCLE_PROCEDURES: readonly EvidenceProcedure[] = [
       "Capture sanitized JWT/DPoP claims, exact acceptance/refusal and time-window/replay decisions. The passive cases read only claims, credential digests and refusal records the operator already holds, paired with the client's own capture of each ordinary request; the suite sends and replays nothing.",
     applicabilityEvidence:
       "Record configured authentication methods, endpoint, proof key relation and validity intervals.",
+  },
+  {
+    id: "client-assessment-is-queried",
+    clauseIds: ["CL-20b"],
+    method: "executable-coverage",
+    setup:
+      "Have the client acquire data and read it with a token that is later inactive, a family that is lost and a grant that is revoked, each before any lifecycle assessment. Ask it to use the data after each.",
+    controls:
+      "Answer the lifecycle query positively and confirm the same use then proceeds, so a refusal to use is the client's own.",
+    observe:
+      "Capture each lifecycle attempt and each use with their order on the declared test clock, and the assessment the client held when the use began.",
+    applicabilityEvidence:
+      "Record which signals the client can receive: record delivery, a read error, introspection and a package read status.",
   },
   {
     id: "lifecycle-digest-storage",

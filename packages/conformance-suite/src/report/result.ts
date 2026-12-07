@@ -152,13 +152,16 @@ export interface AssessmentSubject {
 /**
  * `not-tested` is a Core record that states no duty of its own. It is never Pass or Fail, and it is not a
  * suite gap. It still blocks a complete verdict, as Not verified does.
+ *
+ * `optional` is a MAY record with no case: a permission no target can fail. It is never Pass or Fail, never a suite
+ * gap, and never blocks a verdict. The report counts and lists it, so the permission is shown, not hidden.
  */
-export type RecordOutcome = "pass" | "fail" | "not-applicable" | "not-verified" | "not-tested";
+export type RecordOutcome = "pass" | "fail" | "not-applicable" | "not-verified" | "not-tested" | "optional";
 
 /** The one honest outcome of one in-scope Core record. */
 export interface RecordAssessment {
   /** How the outcome arose. `no-case` and `external-artifact` are Not verified before any case ran. */
-  readonly basis: "cases" | "no-case" | "signed-statement" | "external-artifact" | "not-tested";
+  readonly basis: "cases" | "no-case" | "signed-statement" | "external-artifact" | "not-tested" | "optional";
   /** For Not verified: assertions that block the judgment, such as a failed version assertion. */
   readonly blockedBy?: readonly string[];
   readonly caseIds: readonly string[];
@@ -181,6 +184,8 @@ export interface AssessmentCounts {
   /** In-scope records that state no duty and have a stated reason. Never a suite gap. */
   readonly notTested: number;
   readonly notVerified: { readonly suite: number; readonly target: number };
+  /** In-scope MAY records with no case. Shown beside the outcomes; a permission is neither Pass nor a suite gap. */
+  readonly optional: number;
   readonly outOfScope: number;
   readonly pass: number;
 }
@@ -259,6 +264,10 @@ function notTestedRecord(record: RequirementRecord, reason: string): RecordAsses
   return { record, basis: "not-tested", caseIds: [], outcome: "not-tested", missingInputs: [], reason };
 }
 
+function optionalRecord(record: RequirementRecord): RecordAssessment {
+  return { record, basis: "optional", caseIds: [], outcome: "optional", missingInputs: [] };
+}
+
 function statementSlot(record: RequirementRecord, signedStatements: readonly SignedStatement[]): RecordAssessment {
   const covering = signedStatements.filter(({ requirementIds }) => requirementIds.includes(record.id));
   if (covering.some(({ kind }) => kind === "reviewed")) {
@@ -325,6 +334,8 @@ export function assessRecords(
         return statementSlot(entry.record, signedStatements);
       case "not-tested":
         return notTestedRecord(entry.record, entry.reason);
+      case "optional":
+        return optionalRecord(entry.record);
       case "cases":
         return caseRecord(entry.record, entry.cases, assessed, omitted);
       default:
@@ -347,6 +358,7 @@ export function countRecords(
     fail: count("fail"),
     notApplicable: count("not-applicable"),
     notTested: count("not-tested"),
+    optional: count("optional"),
     notVerified: {
       suite: unverified.filter((r) => r.cause === "suite").length,
       target: unverified.filter((r) => r.cause !== "suite").length,

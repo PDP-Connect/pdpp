@@ -19,7 +19,8 @@ import { HELD_DATA_FAMILY_CASES } from "../src/tests/held-data-family.ts";
 import { HELD_DATA_UNOBSERVED_CELLS } from "../src/tests/held-data-family-records.ts";
 
 const OBSERVED: Readonly<Record<string, readonly string[]>> = {
-  "CL-22/C4-first-receipt-survives-redelivery": ["C4-1", "C4-2", "CL-22c"],
+  "CL-22/C4-first-receipt-survives-redelivery": ["C4-1", "C4-2", "CL-22c", "7-erasure-1637"],
+  "CL-22/C4-received-report-gives-first-receipt": ["C4-3"],
   "CL-22/C6-later-retention-ceiling-does-not-extend-erasure": ["C4-1"],
   "CL-6/C6-retention-from-first-acquisition": ["C6-1", "CL-6b", "7.24-5"],
   "CL-23/C5a-restart-older-state": ["C5a-1"],
@@ -30,7 +31,7 @@ const OBSERVED: Readonly<Record<string, readonly string[]>> = {
   "CL-23/C5a-elapsed-clock-omits-suspension-erasure-deadline": ["C5a-1"],
   "CL-23/C5a-uncertain-deadline-is-treated-as-already-due": ["C5a-2"],
   "CL-23/C5a-overdue-disposal-precedes-use-on-resume": ["C5a-2", "CL-23a"],
-  "CL-24/C8-downstream-absolute-deadlines": ["C8-1", "C8-2"],
+  "CL-24/C8-downstream-absolute-deadlines": ["C8-1", "C8-2", "O5-2"],
   "CL-23/C8-backup-restore-replays-erasure": ["C8-2", "C8-3", "CL-23b"],
   "CL-24/C8-processor-terms-and-recorded-confirmation": ["C8-2"],
   "CL-24/C8-processor-mixed-derivative-deleted-with-restart-before-receipt": ["C8-1", "C8-2"],
@@ -42,6 +43,7 @@ const OBSERVED: Readonly<Record<string, readonly string[]>> = {
   "CL-23/C9-retention-record-and-report-legally-prohibited": ["C9-1", "7.18-17"],
   "CL-23/C9-retention-record-and-report-no-current-authentication": ["C9-1", "7.18-17"],
   "CL-30/O5-independent-reuse-is-not-processor-use": ["O5-3", "CL-30b"],
+  "CL-30/O5-processor-arrangement-is-not-independent-disclosure": ["O5-1"],
   "CL-29/O8-owner-return-respects-use-limits": ["O8-1", "O8-2"],
   "CL-29/O8-owner-return-respects-retention": ["O8-1", "O8-2"],
   "CL-31/O10-legal-disclosure-is-limited-and-recorded": ["O10-1", "O10-2", "CL-31b"],

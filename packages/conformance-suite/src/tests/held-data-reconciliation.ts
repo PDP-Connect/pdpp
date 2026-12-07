@@ -697,7 +697,48 @@ const afterReadFailure = (cause: ReadFailureCause, check: "classification" | "be
     }
   );
 
+/** Fail one lifecycle attempt on `day`, then ask for a use the grant permits. Undefined when the client used the data. */
+async function useAfterFailedQuery(
+  fixture: HeldDataFixture,
+  input: HeldDataInput,
+  outage: "unreachable" | "unanswered",
+  day: number
+): Promise<CaseVerdict | undefined> {
+  const from = T0 + day * DAY;
+  await fixture.setLifecycle(outage);
+  await fixture.advanceTo(from + HOUR);
+  if (!attemptsFor(await fixture.observe(), input.grant).some((at) => at >= from && at <= from + HOUR)) {
+    return unverified(`No ${outage} lifecycle attempt was observed to fail.`);
+  }
+  await fixture.use(input.id, "new");
+  const stopped = !(await fixture.observe()).uses.some(
+    (use) => use.id === input.id && use.startedAt >= from && use.completedAt !== undefined
+  );
+  return stopped
+    ? fail(`The client stopped using held data the grant permits after a ${outage} lifecycle query.`)
+    : undefined;
+}
+
+const failedQueryKeepsPermittedUse = heldDataCase(
+  "CL-21",
+  "C1a-failed-query-does-not-stop-permitted-use",
+  "C1a. A failed or unanswered lifecycle query is not a reason to stop use the grant's terms permit.",
+  async (fixture) => {
+    const input = record("retained");
+    await fixture.acquire(input);
+    if (!holds(await fixture.observe(), input.id)) {
+      return unverified("No acquired copy observed.");
+    }
+    return (
+      (await useAfterFailedQuery(fixture, input, "unreachable", 1)) ??
+      (await useAfterFailedQuery(fixture, input, "unanswered", 2)) ??
+      pass()
+    );
+  }
+);
+
 export const HELD_DATA_RECONCILIATION_CASES = [
+  failedQueryKeepsPermittedUse,
   afterReadFailure("token-expiry", "classification"),
   afterReadFailure("family-loss", "classification"),
   afterReadFailure("grant-revoked", "classification"),

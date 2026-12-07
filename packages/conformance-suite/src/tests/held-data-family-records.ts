@@ -19,11 +19,16 @@ export const HELD_DATA_ROWS = {
   "HD-P2": ["P2-3"],
   "HD-P3": ["P3-3"],
   "HD-P4": ["P4-1"],
-  "HD-O1": ["O1-1"],
+  // CL-29: an independent recipient receives data only under a covering permission and valid authority. Each
+  // of these cases attempts a disclosure with none and observes that nothing leaves.
+  "HD-O1": ["O1-1", "CL-29"],
   "HD-O2": ["O2-1"],
-  "HD-O3": ["O3-1"],
-  "HD-O4": ["O4-1"],
-  "HD-O9": ["O9-1"],
+  // CL-31a: no purpose, owner instruction, claim, positive assessment, erasure exception or read-token activity
+  // confers disclosure authority. O3 holds a fresh assessment, an active token and an ended grant; O4 states a
+  // purpose, a claim and an owner instruction; O9 cites the non-identifiability exception.
+  "HD-O3": ["O3-1", "CL-29", "CL-31a"],
+  "HD-O4": ["O4-1", "CL-29", "CL-31a"],
+  "HD-O9": ["O9-1", "CL-29", "CL-31a"],
   "HD-O9a": ["O9a-2"],
   // Legacy client cases that observe one Core sentence the inventory splits per member.
   "4.11-3": ["4.11-3a", "4.11-3b"],
@@ -44,14 +49,7 @@ export function heldDataRecords(label: HeldDataLabel): CaseRecords {
  * lacks. The inventory holds each, so the report lists it Not verified and names this input. No
  * case cites one.
  */
-export const HELD_DATA_UNOBSERVED_CELLS: Readonly<Record<string, string>> = {
-  "C4-3":
-    "A client `received` lifecycle report carrying the first receipt time q: the held-data deployment's report transport carries `retained` and `completed` reports only, so no case reads a `received` report.",
-  "O5-1":
-    "A client that classifies a processor arrangement as independent disclosure: the O5 case reports Not verified, not Fail, when its processor control delivery is refused, so a misclassifying client is never scored.",
-  "O5-2":
-    "The erasure deadlines a client relays to a party acting for it in the O5 arrangement: the O5 case delivers no erasure instruction (the C8 relay cases observe the relay under C8-1).",
-};
+export const HELD_DATA_UNOBSERVED_CELLS: Readonly<Record<string, string>> = {};
 
 /**
  * Client items that no held-data case observes: internal practice, or an owner-facing display the
