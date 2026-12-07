@@ -12,8 +12,9 @@
 // approved the narrower thing.
 
 import type { IssuedGrant, RefreshableGrant, RefreshRefusal, StagedApproval } from "../harness/adapter.ts";
-import type { PdppResponse } from "../harness/http.ts";
-import { isNonDecision, requestCore } from "../harness/http.ts";
+import type { InProcessResponse, PdppResponse } from "../harness/http.ts";
+import { capturedExchanges, evidenceOf, isNonDecision, requestCore } from "../harness/http.ts";
+import type { CapturedRequest } from "../harness/http-evidence-shape.ts";
 import type { CaseContext, ConformanceCase } from "../harness/runner.ts";
 import { arrange, fail, pass, unverified } from "../harness/runner.ts";
 import type { Evidence } from "../report/result.ts";
@@ -23,19 +24,25 @@ import { object } from "./record-wire.ts";
 
 const isGrant = (value: RefreshableGrant | RefreshRefusal): value is RefreshableGrant => "refreshToken" in value;
 
+/** A request the adapter sent and the status that answered it, before the body is attached. */
+interface SentExchange {
+  readonly request: CapturedRequest;
+  readonly status: number;
+}
+
 /**
- * Evidence for a resolved grant the adapter read rather than an HTTP exchange
- * the harness captured. Shaped the same so a reader does not have to care which.
+ * Evidence for a resolved grant the adapter read: the request that returned it, with the body kept as
+ * shape only. An adapter that read it in its own process sent no request, so the verdict cites none.
  */
-function resolvedGrantEvidence(
-  streams: unknown,
-  step = "stageApproval",
-  permittedFields?: readonly string[]
-): Evidence {
-  return {
-    request: { method: "POST", url: `${step}: stream requested with wildcard fields`, headers: {} },
-    response: { status: 200, headers: {}, body: JSON.stringify({ streams, permittedFields }) },
-  };
+function resolvedGrantEvidence(exchange: SentExchange | undefined, body: unknown): Evidence[] {
+  return capturedExchanges(exchange && { ...exchange, body });
+}
+
+/** The token request an issued grant came from, when the adapter recorded it. */
+function tokenExchange(issued: IssuedGrant | null | undefined): SentExchange | undefined {
+  return issued?.tokenRequest && issued.tokenResponseStatus !== undefined
+    ? { request: issued.tokenRequest, status: issued.tokenResponseStatus }
+    : undefined;
 }
 
 function wildcardFieldMismatch(surface: string, actual: unknown, expected: readonly string[]): string | undefined {
@@ -93,15 +100,18 @@ function approvalGrant(issued: IssuedGrant | null) {
   return issued?.grantId && grant?.grant_id === issued.grantId ? grant : undefined;
 }
 
-function issuedWildcardFields(artifact: unknown, name: string, expected: readonly string[], surface: string) {
+function issuedWildcardFields(
+  artifact: unknown,
+  name: string,
+  expected: readonly string[],
+  surface: string,
+  exchange: SentExchange | undefined
+) {
   const rows = (issuedStreamRows(artifact) ?? []).filter((row) => row.name === name);
-  const evidence = [
-    resolvedGrantEvidence(
-      rows.map(({ name: stream, fields }) => ({ name: stream, fields })),
-      surface,
-      expected
-    ),
-  ];
+  const evidence = resolvedGrantEvidence(
+    exchange,
+    rows.map(({ name: stream, fields }) => ({ name: stream, fields }))
+  );
   if (rows.length > 1) {
     return unverified(`The ${surface} has ambiguous fields because it repeats the stream "${name}".`, evidence);
   }
@@ -114,8 +124,8 @@ function issuedWildcardFields(artifact: unknown, name: string, expected: readonl
  * half of revocation (Core Section 9 AS item 8). Only `inactive` demonstrates it.
  */
 type IntrospectionObservation =
-  | { readonly kind: "inactive"; readonly evidence: Evidence }
-  | { readonly kind: "violation"; readonly detail: string; readonly evidence: Evidence }
+  | { readonly kind: "inactive"; readonly evidence: readonly Evidence[] }
+  | { readonly kind: "violation"; readonly detail: string; readonly evidence: readonly Evidence[] }
   | { readonly kind: "unobserved"; readonly reason: string };
 
 /**
@@ -124,7 +134,7 @@ type IntrospectionObservation =
  * REQUIRED), so a body without one is a violation, not a missing answer. Any other
  * status (no route, refused suite credentials, a transient error) is no answer.
  */
-function observeIntrospection(response: PdppResponse | null | undefined): IntrospectionObservation {
+function observeIntrospection(response: PdppResponse | InProcessResponse | null | undefined): IntrospectionObservation {
   if (!response) {
     return { kind: "unobserved", reason: "no usable introspection route was found" };
   }
@@ -137,7 +147,7 @@ function observeIntrospection(response: PdppResponse | null | undefined): Intros
       kind: "violation",
       detail:
         "After refresh-token reuse was detected, introspection answered 200 with a body that does not carry `active` as a JSON boolean. RFC 7662 Section 2.2 requires that member, so the AS did not answer as an introspection endpoint and family revocation is not shown.",
-      evidence: response.evidence,
+      evidence: evidenceOf(response),
     };
   }
   if (active) {
@@ -145,10 +155,10 @@ function observeIntrospection(response: PdppResponse | null | undefined): Intros
       kind: "violation",
       detail:
         "After refresh-token reuse was detected, introspection still reported a family-linked access token active. Core requires introspection to report every family-linked access token inactive.",
-      evidence: response.evidence,
+      evidence: evidenceOf(response),
     };
   }
-  return { kind: "inactive", evidence: response.evidence };
+  return { kind: "inactive", evidence: evidenceOf(response) };
 }
 
 export const GRANT_INTEGRITY_CASES: readonly ConformanceCase[] = [
@@ -165,7 +175,7 @@ export const GRANT_INTEGRITY_CASES: readonly ConformanceCase[] = [
       if (!reviewed) {
         return unverified("The adapter cannot read the reviewed wildcard selection.");
       }
-      const evidence = [resolvedGrantEvidence(reviewed, "stageApproval", trial.expected)];
+      const evidence = resolvedGrantEvidence(context.adapter.reviewExchange?.(trial.staged.handle), reviewed);
       const fields = reviewed.find((stream) => stream.name === trial.name)?.fields;
       const mismatch = wildcardFieldMismatch("owner review", fields, trial.expected);
       return mismatch ? fail(mismatch, evidence) : pass(evidence);
@@ -186,7 +196,7 @@ export const GRANT_INTEGRITY_CASES: readonly ConformanceCase[] = [
       if (!artifact) {
         return unverified("No independently captured approval artifact identifies the issued grant.");
       }
-      return issuedWildcardFields(artifact, name, expected, "issued grant from approval");
+      return issuedWildcardFields(artifact, name, expected, "issued grant from approval", grant?.rawGrantExchange);
     },
   },
   {
@@ -198,13 +208,13 @@ export const GRANT_INTEGRITY_CASES: readonly ConformanceCase[] = [
       if (!trial.staged) {
         return unverified(trial.reason);
       }
-      const { tokenResponseBody } = await approveWildcard(trial.staged);
+      const { grant: issued, tokenResponseBody } = await approveWildcard(trial.staged);
       if (tokenResponseBody === undefined) {
         return unverified("No OAuth token response was captured for the wildcard selection.");
       }
       const details = object(tokenResponseBody)?.authorization_details;
       const count = Array.isArray(details) ? details.length : 0;
-      const evidence = [resolvedGrantEvidence({ authorizationDetailsCount: count }, "OAuth token response")];
+      const evidence = resolvedGrantEvidence(tokenExchange(issued), { authorizationDetailsCount: count });
       return count === 1
         ? pass(evidence)
         : fail("The OAuth token response must carry one authorization result for the wildcard selection.", evidence);
@@ -234,16 +244,14 @@ export const GRANT_INTEGRITY_CASES: readonly ConformanceCase[] = [
         return unverified("There is no single authorization result to compare with the reviewed wildcard selection.");
       }
       if (!grant || typeof grant.grant_id !== "string" || !grant.grant_id || !Array.isArray(grant.streams)) {
-        return fail("The OAuth authorization result must contain a data-access grant with an ID and streams.", [
-          resolvedGrantEvidence(
-            {
-              dataAccessGrantPresent: grant !== undefined,
-              grantIdPresent: typeof grant?.grant_id === "string" && grant.grant_id.length > 0,
-              streamsPresent: Array.isArray(grant?.streams),
-            },
-            "OAuth token response"
-          ),
-        ]);
+        return fail(
+          "The OAuth authorization result must contain a data-access grant with an ID and streams.",
+          resolvedGrantEvidence(tokenExchange(issued), {
+            dataAccessGrantPresent: grant !== undefined,
+            grantIdPresent: typeof grant?.grant_id === "string" && grant.grant_id.length > 0,
+            streamsPresent: Array.isArray(grant?.streams),
+          })
+        );
       }
       if (!issued?.grantId) {
         return unverified("No issued grant ID was available to associate with the OAuth authorization result.");
@@ -251,7 +259,7 @@ export const GRANT_INTEGRITY_CASES: readonly ConformanceCase[] = [
       if (grant.grant_id !== issued.grantId) {
         return fail(
           "The OAuth authorization result identifies a different grant from the one issued for this approval.",
-          [resolvedGrantEvidence({ grantIdMatches: false }, "OAuth token response")]
+          resolvedGrantEvidence(tokenExchange(issued), { grantIdMatches: false })
         );
       }
       const reviewed = await context.adapter.reviewedStreams?.(staged.handle);
@@ -261,7 +269,13 @@ export const GRANT_INTEGRITY_CASES: readonly ConformanceCase[] = [
       }
       // The reviewed field set is the approved scope. An omission in the OAuth result is observed against it
       // whatever a separate capture shows, so it fails before that capture can make the case Not verified.
-      const delivered = issuedWildcardFields(grant, name, fields, "issued grant in the OAuth token response");
+      const delivered = issuedWildcardFields(
+        grant,
+        name,
+        fields,
+        "issued grant in the OAuth token response",
+        tokenExchange(issued)
+      );
       if (delivered.outcome === "fail") {
         return delivered;
       }
@@ -269,7 +283,13 @@ export const GRANT_INTEGRITY_CASES: readonly ConformanceCase[] = [
       // The issuance and stream uniqueness cases judge it.
       const artifact = approvalGrant(issued);
       if (artifact) {
-        const issuance = issuedWildcardFields(artifact, name, fields, "issued grant from approval");
+        const issuance = issuedWildcardFields(
+          artifact,
+          name,
+          fields,
+          "issued grant from approval",
+          issued.rawGrantExchange
+        );
         if (issuance.outcome === "fail" || issuance.outcome === "not-verified") {
           return unverified(
             "The independently captured grant did not establish the approved fields.",
@@ -295,31 +315,35 @@ export const GRANT_INTEGRITY_CASES: readonly ConformanceCase[] = [
       }
       const tokenGrant = dataAccessGrant(object(tokenResponseBody)?.authorization_details);
       const evidence: Evidence[] = [];
+      let observed = false;
       const artifacts = [
-        { surface: "issued grant from approval", grant: approvalGrant(issued) },
+        { surface: "issued grant from approval", grant: approvalGrant(issued), exchange: issued.rawGrantExchange },
         {
           surface: "issued grant in the OAuth token response",
           grant: tokenGrant?.grant_id === issued.grantId ? tokenGrant : undefined,
+          exchange: tokenExchange(issued),
         },
       ];
-      for (const { surface, grant } of artifacts) {
+      for (const { surface, grant, exchange } of artifacts) {
         const rows = issuedStreamRows(grant);
         if (!rows) {
           continue;
         }
         const malformed = rows.some((row) => typeof row.name !== "string" || row.name.length === 0);
         if (malformed) {
-          return fail(`The ${surface} contained a stream row with no non-empty string name.`, [
-            resolvedGrantEvidence(rows),
-          ]);
+          return fail(
+            `The ${surface} contained a stream row with no non-empty string name.`,
+            resolvedGrantEvidence(exchange, rows)
+          );
         }
         const names = rows.map((row) => row.name as string);
-        evidence.push(resolvedGrantEvidence(names, surface));
+        observed = true;
+        evidence.push(...resolvedGrantEvidence(exchange, names));
         if (new Set(names).size !== names.length) {
           return fail(`The ${surface} repeats a stream name, which Section 7.2 requires to be unique.`, evidence);
         }
       }
-      return evidence.length > 0 ? pass(evidence) : unverified("No issued stream rows were captured.");
+      return observed ? pass(evidence) : unverified("No issued stream rows were captured.");
     },
   },
 
@@ -365,7 +389,7 @@ export const GRANT_INTEGRITY_CASES: readonly ConformanceCase[] = [
       if (literal.length > 0) {
         return fail(
           `The reviewed grant still names ${literal.map((s) => `"${s.name}"`).join(", ")}. Section 9 AS item 4 requires wildcards to expand to names in the retained declaration before issuance.`,
-          [resolvedGrantEvidence(reviewed)]
+          resolvedGrantEvidence(adapter.reviewExchange?.(staged.handle), reviewed)
         );
       }
       if (
@@ -375,10 +399,10 @@ export const GRANT_INTEGRITY_CASES: readonly ConformanceCase[] = [
       ) {
         return fail(
           "The target staged a wildcard stream request and reviewed a grant that did not contain every declared stream exactly once.",
-          [resolvedGrantEvidence(reviewed)]
+          resolvedGrantEvidence(adapter.reviewExchange?.(staged.handle), reviewed)
         );
       }
-      return pass([resolvedGrantEvidence(reviewed)]);
+      return pass(resolvedGrantEvidence(adapter.reviewExchange?.(staged.handle), reviewed));
     },
   },
 
@@ -504,11 +528,11 @@ export const GRANT_INTEGRITY_CASES: readonly ConformanceCase[] = [
       // fails here; an unobserved one is Not verified, after the RS poll below.
       const introspection = observeIntrospection(await introspectByAnyRoute(adapter, second.accessToken));
       if (introspection.kind === "violation") {
-        return fail(introspection.detail, [introspection.evidence]);
+        return fail(introspection.detail, introspection.evidence);
       }
       const firstIntrospection = observeIntrospection(await introspectByAnyRoute(adapter, first.accessToken));
       if (firstIntrospection.kind === "violation") {
-        return fail(firstIntrospection.detail, [firstIntrospection.evidence]);
+        return fail(firstIntrospection.detail, firstIntrospection.evidence);
       }
 
       // The RS half may lag by the introspection-cache ceiling (Section 8,
@@ -561,7 +585,7 @@ export const GRANT_INTEGRITY_CASES: readonly ConformanceCase[] = [
           `A family-linked access token was refused, but introspection gave no observed inactive state (${reason}). A refusal alone does not show that the AS revoked the family.`
         );
       }
-      return pass([introspection.evidence, afterReuse.evidence]);
+      return pass([...introspection.evidence, afterReuse.evidence]);
     },
   },
 ];

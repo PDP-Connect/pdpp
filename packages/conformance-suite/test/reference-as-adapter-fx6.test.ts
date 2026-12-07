@@ -93,6 +93,11 @@ test("declaration error and empty replies cannot pass from stream-name readback"
       const result = await new ReferenceAsAdapter(config).submitDeclaration(declaration);
       assert.equal(result?.accepted, false);
       assert.equal(result?.errorCode, "invalid_declaration");
+      assert.deepEqual(result?.request, {
+        method: "POST",
+        url: "https://as.example/connectors",
+        headerNames: ["content-type", "accept"],
+      });
     }
   );
 
@@ -276,7 +281,25 @@ test("approval refusal captures the pinned reference stale-review envelope but n
         assert.ok(staged?.approveWithTokenResponse);
         assert.deepEqual(await staged.approveWithTokenResponse("never-issued"), {
           grant: null,
-          approvalRefusal: { status, code: "invalid_request", ...(revision && { revisionField: true }) },
+          approvalRefusal: {
+            status,
+            code: "invalid_request",
+            // The approval request the adapter actually sent, so the case cites it and not a label.
+            request: {
+              method: "POST",
+              url: "https://as.example/consent/approve",
+              headerNames: ["content-type", "accept"],
+            },
+            ...(revision && { revisionField: true }),
+          },
+        });
+        assert.deepEqual(adapter.reviewExchange(staged.handle), {
+          request: {
+            method: "POST",
+            url: "https://as.example/consent/review",
+            headerNames: ["content-type", "accept"],
+          },
+          status: 200,
         });
       }
     );

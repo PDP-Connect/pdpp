@@ -14,7 +14,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import type { Evidence } from "../report/result.ts";
 import { PreconditionFailed } from "./adapter.ts";
 import { CORE_QUERY_ROUTES, isEvidenceQueryName, isEvidenceRouteSegment } from "./evidence-routes.ts";
-import type { CapturedExchange } from "./http-evidence-shape.ts";
+import type { CapturedExchange, CapturedRequest } from "./http-evidence-shape.ts";
 import { captureBodyShape, captureHeaderNames, captureHeaders } from "./http-evidence-shape.ts";
 import { IncompleteExchange } from "./incomplete-exchange.ts";
 
@@ -183,6 +183,19 @@ export function capturedExchangeEvidence(exchange: CapturedExchange | null | und
   };
 }
 
+/**
+ * An adapter outcome read as a capture: the request it made beside the status and body it got.
+ * An outcome with no status, or no request, is not a recorded exchange and cites nothing.
+ */
+export function outcomeExchange(
+  outcome: { readonly body?: unknown; readonly request?: CapturedRequest; readonly status?: number } | null | undefined
+): CapturedExchange | undefined {
+  if (!outcome || outcome.status === undefined) {
+    return;
+  }
+  return { request: outcome.request, status: outcome.status, body: outcome.body };
+}
+
 /** The recorded exchanges among these captures, in order. Captures without a request add none. */
 export function capturedExchanges(...exchanges: readonly (CapturedExchange | null | undefined)[]): Evidence[] {
   return exchanges.flatMap((exchange) => capturedExchangeEvidence(exchange) ?? []);
@@ -197,6 +210,17 @@ export interface PdppResponse {
   readonly json: unknown;
   readonly status: number;
   readonly text: string;
+}
+
+/**
+ * A response the adapter decided in its own process. No request was sent, so there is no exchange to
+ * cite and the verdict that rests on it stays bare rather than naming a request that did not happen.
+ */
+export type InProcessResponse = Omit<PdppResponse, "evidence"> & { readonly evidence?: undefined };
+
+/** The evidence a response carries: its one exchange, or none when it came from the adapter's own process. */
+export function evidenceOf(response: PdppResponse | InProcessResponse | null | undefined): Evidence[] {
+  return response?.evidence ? [response.evidence] : [];
 }
 
 /**

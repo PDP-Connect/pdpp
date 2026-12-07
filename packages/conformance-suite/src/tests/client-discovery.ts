@@ -23,6 +23,7 @@ import type { IssuerBoundClient, IssuerFixture } from "../harness/client-issuer.
 import { startIssuerFixture } from "../harness/client-issuer.ts";
 import { FIXTURE_AS_PATHS, FIXTURE_SELECTION, parseAuthorizationDetails } from "../harness/client-oauth.ts";
 import type { IsolatedRecordReader } from "../harness/client-record-reader.ts";
+import { captureHeaders } from "../harness/http-evidence-shape.ts";
 import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
 import { fail, pass } from "../harness/runner.ts";
 import type { Evidence } from "../report/result.ts";
@@ -48,7 +49,7 @@ function discoveryEvidence(
     return undefined;
   }
   return {
-    request: { method, url: path, headers: {} },
+    request: { method, url: path, headers: captureHeaders(exchange.headers) },
     response: { status: exchange.responseStatus, headers: {}, body: observation },
   };
 }
@@ -212,11 +213,11 @@ function discoveryReadVerdict(observed: DiscoveryRead, recordRoute?: string): Ca
   // Project only the deciding request paths and statuses. Never copy captured headers or bodies.
   return pass([
     {
-      request: { method: "GET", url: RS_METADATA_PATH, headers: {} },
+      request: { method: "GET", url: RS_METADATA_PATH, headers: captureHeaders(metadata.headers) },
       response: { status: metadata.responseStatus, headers: {}, body: "Resource metadata was read." },
     },
     {
-      request: { method: "GET", url: recordRoute ?? read.path, headers: {} },
+      request: { method: "GET", url: recordRoute ?? read.path, headers: captureHeaders(read.headers) },
       response: {
         status: read.responseStatus,
         headers: {},

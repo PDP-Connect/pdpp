@@ -33,7 +33,7 @@ import type {
   UrlHostedClientOffer,
   UrlHostedClientOutcome,
 } from "../harness/adapter.ts";
-import type { PdppResponse } from "../harness/http.ts";
+import type { InProcessResponse, PdppResponse } from "../harness/http.ts";
 import type { CapturedRequest } from "../harness/http-evidence-shape.ts";
 import type { Role } from "../requirements/catalog.ts";
 import { checkDeclaration } from "../source/declaration.ts";
@@ -626,6 +626,8 @@ export class ReferenceTargetAdapter implements TargetAdapter {
    * it as a violation would make the positive control impossible.
    */
   async submitDeclaration(declaration: SourceDeclarationSubmission): Promise<DeclarationOutcome> {
+    // Decided in this process: no request goes to an admission surface, so no `request` is returned and
+    // the cases that rest on this answer pass bare. The HTTP adapters (reference-as, Vana) return theirs.
     const key = `${ACCEPTED_AUTHORITY}\u0000${declaration.source.id}\u0000${declaration.declarationVersion}`;
     const retained = () => {
       const held = this.acceptedDeclarations.get(key);
@@ -692,6 +694,7 @@ export class ReferenceTargetAdapter implements TargetAdapter {
   }
 
   async submitDeclarationDocument(document: Readonly<Record<string, unknown>>): Promise<DeclarationOutcome | null> {
+    // Decided in this process (`in-process-fixture`): there is no request to cite, so the verdict stays bare.
     const checked = checkDeclaration(document);
     if (checked.status !== "pass") {
       // This fixture implements only the two Core provenance classes.
@@ -863,6 +866,8 @@ export class ReferenceTargetAdapter implements TargetAdapter {
    * resolved grant, introspection rights and RS enforcement.
    */
   async stageApproval(request: GrantRequest): Promise<StagedApproval | null> {
+    // The artifact and the approval are built in this process: no review or approval request is sent, so
+    // this adapter defines no `reviewExchange` and returns no `approvalRefusal.request`.
     const resolved = this.resolveStreams(request, !this.defects.has("carry-unexpanded-selection-into-review"));
     if (!resolved) {
       return null;
@@ -942,7 +947,9 @@ export class ReferenceTargetAdapter implements TargetAdapter {
     status: number;
   } | null> {
     try {
-      const response = await fetch(`${this.server.tokenEndpoint}?grant_id=${encodeURIComponent(grantId)}`, {
+      // The address actually called; the suite's URL redaction masks the query value before it is shown.
+      const calledUrl = `${this.server.tokenEndpoint}?grant_id=${encodeURIComponent(grantId)}`;
+      const response = await fetch(calledUrl, {
         headers: {
           Authorization: `Basic ${Buffer.from(`${CLIENT_IDENTITY}:s3cr3t-must-not-be-published`).toString("base64")}`,
         },
@@ -954,8 +961,7 @@ export class ReferenceTargetAdapter implements TargetAdapter {
       return {
         headers: Object.fromEntries([...response.headers].map(([k, v]) => [k.toLowerCase(), v])),
         body,
-        // The endpoint it called, without the grant handle in the query string.
-        request: { method: "GET", url: this.server.tokenEndpoint, headerNames: ["authorization"] },
+        request: { method: "GET", url: calledUrl, headerNames: ["authorization"] },
         status: response.status,
       };
     } catch {
@@ -970,7 +976,7 @@ export class ReferenceTargetAdapter implements TargetAdapter {
    * same grant — which is what the RFC 9396 Section 7 case compares. A target
    * where the two could not be compared would make that case unrunnable.
    */
-  async coLocatedIntrospect(accessToken: string): Promise<PdppResponse | null> {
+  async coLocatedIntrospect(accessToken: string): Promise<PdppResponse | InProcessResponse | null> {
     return await this.server.introspect(accessToken);
   }
 
@@ -1480,6 +1486,9 @@ export class ReferenceTargetAdapter implements TargetAdapter {
    * Loopback is permitted here and ONLY here, because the suite's document
    * server is necessarily on loopback. The explicit exception keeps this from
    * looking like a missing SSRF guard.
+   *
+   * The identity decision is made in this process, so no `request` is returned: the document fetch
+   * is the AS's own call to the suite's server, not the request that decided the identity.
    */
   async offerUrlHostedClientIdentity(offer: UrlHostedClientOffer): Promise<UrlHostedClientOutcome> {
     const refuse = (errorCode: string, message: string): UrlHostedClientOutcome => ({

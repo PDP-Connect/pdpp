@@ -11,6 +11,7 @@ import type {
 } from "../harness/client-adapter.ts";
 import { issuedTokenMatches } from "../harness/client-adapter.ts";
 import { FIXTURE_AS_PATHS, FIXTURE_SELECTION, requestedDetail } from "../harness/client-oauth.ts";
+import { captureHeaders } from "../harness/http-evidence-shape.ts";
 import type { Evidence } from "../report/result.ts";
 
 const STREAM = "fixture_stream";
@@ -27,12 +28,13 @@ export function observedRecordReads(
   if (!requests.length || requests.some(({ responseStatus }) => responseStatus === undefined)) {
     return undefined;
   }
-  return requests.flatMap(({ method, responseStatus }) =>
+  return requests.flatMap(({ method, path, headers, responseStatus }) =>
     responseStatus === undefined
       ? []
       : [
           {
-            request: { method, url: "/v1/streams/(fixture)/records", headers: {} },
+            // The route shape of the path the client actually requested, and the names of the headers it sent.
+            request: { method, url: routeShape(path).shape, headers: captureHeaders(headers) },
             response: { status: responseStatus, headers: {}, body: observation },
           },
         ]
@@ -57,7 +59,7 @@ export function completedAuthorizationEvidence(
     return undefined;
   }
   return {
-    request: { method: "POST", url: FIXTURE_AS_PATHS.token, headers: {} },
+    request: { method: "POST", url: FIXTURE_AS_PATHS.token, headers: captureHeaders(tokenPosts[0]?.headers ?? {}) },
     response: { status: result.status, headers: {}, body: "<observed fixture authorization; credential body omitted>" },
   };
 }
@@ -296,7 +298,7 @@ export function capturedExchangeEvidence(sessions: readonly CapturedClientSessio
         facts.push(sessionSummary(completed));
       }
       evidence.push({
-        request: { method, url: shape, headers: {} },
+        request: { method, url: shape, headers: captureHeaders(request.headers) },
         response: {
           status: request.responseStatus ?? 0,
           headers: {},

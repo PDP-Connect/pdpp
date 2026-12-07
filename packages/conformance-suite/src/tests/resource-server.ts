@@ -1284,15 +1284,10 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
         cacheControlDirectives(response.headers.get("cache-control")).has("no-store") &&
         signedBlobShape(response.headers.get("location"), fixture.blobId)?.namesFixtureBlob === true;
       if (response.status === 200 || signedHandoff || sameFixtureHandoff) {
-        const safeEvidence = (status: number, body: string): Evidence => ({
-          request: { method: "GET", url: "/blobs/(fixture)", headers: {} },
-          response: { status, headers: {}, body },
-        });
+        // Byte evidence records the request, the status, header names and a byte count, never the bytes.
         return fail("Unauthorized access: the known fixture blob was served or handed off without an access token.", [
-          ...positiveEvidence.map(({ response: control }) =>
-            safeEvidence(control.status, "Authorized fixture control.")
-          ),
-          safeEvidence(response.status, "The unauthenticated fixture request returned bytes or a signed handoff."),
+          ...positiveEvidence,
+          response.evidence,
         ]);
       }
       if (isNonDecision(response.status)) {

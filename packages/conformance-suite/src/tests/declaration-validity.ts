@@ -38,6 +38,7 @@
 // nothing.
 
 import type { DeclarationOutcome, SourceDeclarationSubmission, TargetAdapter } from "../harness/adapter.ts";
+import { capturedExchanges, outcomeExchange } from "../harness/http.ts";
 import type { ConformanceCase } from "../harness/runner.ts";
 import { fail, pass, unverified } from "../harness/runner.ts";
 import type { Evidence } from "../report/result.ts";
@@ -52,22 +53,10 @@ const NO_HOOK =
 /** The dialect clause 5.2-5 fixes. */
 const SCHEMA_DIALECT = "https://json-schema.org/draft/2020-12/schema";
 
-function outcomeEvidence(label: string, outcome: DeclarationOutcome): Evidence[] {
-  if (outcome.status === undefined) {
-    return [];
-  }
-  const decisionLabel = outcome.accepted ? "<decoded admission>" : "<decoded refusal>";
-  return [
-    {
-      request: { method: "POST", url: label, headers: {} },
-      response: {
-        status: outcome.status,
-        headers: {},
-        body: hasDecision(outcome) ? decisionLabel : "<admission decision unobserved>",
-      },
-    },
-  ];
-}
+// A request line is cited only where the adapter sent one to the AS's admission surface. A decision made
+// in the adapter's own process has none, and the suite shows none rather than a label.
+const outcomeEvidence = (...outcomes: readonly DeclarationOutcome[]): Evidence[] =>
+  capturedExchanges(...outcomes.map(outcomeExchange));
 
 /**
  * A well-formed embedded stream schema over `fields`, in the dialect Core fixes.
@@ -167,10 +156,7 @@ export const DECLARATION_VALIDITY_CASES: readonly ConformanceCase[] = [
       if (!outcome) {
         return unverified(NO_HOOK);
       }
-      const evidence = [
-        ...outcomeEvidence(`declaration: cursor_field '${firstField}' (control)`, control.outcome),
-        ...outcomeEvidence("declaration: cursor_field names an undeclared field", outcome),
-      ];
+      const evidence = outcomeEvidence(control.outcome, outcome);
       if (!hasDecision(outcome)) {
         return unverified(NOT_A_DECISION);
       }
@@ -224,10 +210,7 @@ export const DECLARATION_VALIDITY_CASES: readonly ConformanceCase[] = [
       if (!outcome) {
         return unverified(NO_HOOK);
       }
-      const evidence = [
-        ...outcomeEvidence(`declaration: consent_time_field '${firstField}' (control)`, control.outcome),
-        ...outcomeEvidence("declaration: consent_time_field names an undeclared field", outcome),
-      ];
+      const evidence = outcomeEvidence(control.outcome, outcome);
       if (!hasDecision(outcome)) {
         return unverified(NOT_A_DECISION);
       }
@@ -245,7 +228,7 @@ export const DECLARATION_VALIDITY_CASES: readonly ConformanceCase[] = [
       if (!ineligible) {
         return unverified("The adapter did not observe a declaration with an ineligible consent_time_field format.");
       }
-      evidence.push(...outcomeEvidence("declaration: consent_time_field lacks an eligible format", ineligible));
+      evidence.push(...outcomeEvidence(ineligible));
       if (!hasDecision(ineligible)) {
         return unverified(NOT_A_DECISION);
       }
@@ -315,10 +298,7 @@ export const DECLARATION_VALIDITY_CASES: readonly ConformanceCase[] = [
       if (!outcome) {
         return unverified(NO_HOOK);
       }
-      const evidence = [
-        ...outcomeEvidence("declaration: purely local embedded schema (control)", control.outcome),
-        ...outcomeEvidence("declaration: embedded schema with a remote $ref", outcome),
-      ];
+      const evidence = outcomeEvidence(control.outcome, outcome);
       if (!hasDecision(outcome)) {
         return unverified(NOT_A_DECISION);
       }

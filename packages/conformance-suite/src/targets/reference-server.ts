@@ -1441,7 +1441,7 @@ export class ReferenceServer {
    * agreeing is the conforming behaviour, and the defect makes exactly one of
    * them stop reporting.
    */
-  introspect(accessToken: string): import("../harness/http.ts").PdppResponse | null {
+  introspect(accessToken: string): import("../harness/http.ts").InProcessResponse | null {
     const principal = this.tokens.get(accessToken);
     if (principal?.kind !== "client") {
       return null;
@@ -1465,16 +1465,13 @@ export class ReferenceServer {
           ...(detail ? { authorization_details: [detail] } : {}),
         }
       : { active: false };
+    // Answered from this process's own grant table: no request is sent, so no request is cited.
     return {
       status: 200,
       headers: new Headers({ "content-type": "application/json" }),
       json: body,
       text: JSON.stringify(body),
       body: new TextEncoder().encode(JSON.stringify(body)),
-      evidence: {
-        request: { method: "POST", url: `${this.baseUrl}/introspect`, headers: {} },
-        response: { status: 200, headers: {}, body: JSON.stringify(body) },
-      },
     };
   }
 

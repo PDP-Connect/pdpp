@@ -23,8 +23,8 @@ import { isDeepStrictEqual } from "node:util";
 import type { TargetAdapter } from "../harness/adapter.ts";
 import { FIXTURE_AS_PATHS } from "../harness/evidence-routes.ts";
 import { grantSchemaViolations } from "../harness/grant-schema.ts";
-import type { PdppResponse } from "../harness/http.ts";
-import { capturedExchanges, isNonDecision, request } from "../harness/http.ts";
+import type { InProcessResponse, PdppResponse } from "../harness/http.ts";
+import { capturedExchanges, evidenceOf, isNonDecision, request } from "../harness/http.ts";
 import type { ConformanceCase } from "../harness/runner.ts";
 import { advisory, arrange, fail, pass, shareObservation } from "../harness/runner.ts";
 import { unverified } from "./held-data.ts";
@@ -129,7 +129,7 @@ async function observeProcessingAdvertisement(asUrl: string) {
 export async function introspectByAnyRoute(
   adapter: TargetAdapter,
   accessToken: string
-): Promise<PdppResponse | null | undefined> {
+): Promise<PdppResponse | InProcessResponse | null | undefined> {
   const endpoint = adapter.authorizationServerUrl
     ? await discoverIntrospectionEndpoint(adapter.authorizationServerUrl)
     : null;
@@ -261,19 +261,19 @@ const observeRevokedIntrospection = shareObservation(async ({ adapter, streams }
     );
   }
   if (after.status !== 200) {
-    return fail(`Expected 200 from introspection after revocation, got ${after.status}.`, [
-      before.evidence,
-      after.evidence,
-    ]);
+    return fail(
+      `Expected 200 from introspection after revocation, got ${after.status}.`,
+      evidenceOf(before).concat(evidenceOf(after))
+    );
   }
   const body = after.json as IntrospectionBody | undefined;
   if (body?.active !== false) {
     return fail(
       "Introspection still reports a revoked token as active. Section 9 item 8 requires revocation to be reflected immediately in introspection responses.",
-      [before.evidence, after.evidence]
+      evidenceOf(before).concat(evidenceOf(after))
     );
   }
-  return { body, evidence: [before.evidence, after.evidence] };
+  return { body, evidence: evidenceOf(before).concat(evidenceOf(after)) };
 });
 
 export const AUTHORIZATION_SERVER_CASES: readonly ConformanceCase[] = [
@@ -308,30 +308,31 @@ export const AUTHORIZATION_SERVER_CASES: readonly ConformanceCase[] = [
         );
       }
       if (response.status !== 200) {
-        return fail(`Expected 200 from the introspection endpoint, got ${response.status}.`, [response.evidence]);
+        return fail(`Expected 200 from the introspection endpoint, got ${response.status}.`, evidenceOf(response));
       }
       const body = response.json as IntrospectionBody | undefined;
       if (body?.active !== true) {
-        return fail("Introspection reported an active token as inactive.", [response.evidence]);
+        return fail("Introspection reported an active token as inactive.", evidenceOf(response));
       }
       if (body.pdpp_token_kind !== "client") {
         return fail(
           `Expected pdpp_token_kind "client", got ${JSON.stringify(body.pdpp_token_kind)}. Section 8 requires the RS to determine token kind solely from this response.`,
-          [response.evidence]
+          evidenceOf(response)
         );
       }
       if (typeof body.subject_id !== "string" || typeof body.client_id !== "string") {
-        return fail("Client token context must include string subject_id and client_id fields (Core Section 8).", [
-          response.evidence,
-        ]);
+        return fail(
+          "Client token context must include string subject_id and client_id fields (Core Section 8).",
+          evidenceOf(response)
+        );
       }
       if (body.grant_id !== grant.grantId) {
         return fail(
           `Introspection reported grant_id ${JSON.stringify(body.grant_id)} for a token bound to grant ${grant.grantId}. Section 9 item 9 requires access tokens to be bound to a specific grant.`,
-          [response.evidence]
+          evidenceOf(response)
         );
       }
-      return pass([response.evidence]);
+      return pass(evidenceOf(response));
     },
   },
 
@@ -358,22 +359,23 @@ export const AUTHORIZATION_SERVER_CASES: readonly ConformanceCase[] = [
         );
       }
       if (response.status !== 200) {
-        return fail(`Expected 200 from the introspection endpoint, got ${response.status}.`, [response.evidence]);
+        return fail(`Expected 200 from the introspection endpoint, got ${response.status}.`, evidenceOf(response));
       }
       const detail = dataAccessGrant((response.json as IntrospectionBody | undefined)?.authorization_details);
       if (detail?.grant_id !== grant.grantId) {
-        return fail("Introspection must return one { type, grant } element containing the bound grant id.", [
-          response.evidence,
-        ]);
+        return fail(
+          "Introspection must return one { type, grant } element containing the bound grant id.",
+          evidenceOf(response)
+        );
       }
       const violations = grantSchemaViolations(detail);
       if (violations.length > 0) {
         return fail(
           `The introspected grant violates Section 7: ${violations.map((violation) => violation.path).join(", ")}.`,
-          [response.evidence]
+          evidenceOf(response)
         );
       }
-      return pass([response.evidence]);
+      return pass(evidenceOf(response));
     },
   },
 
@@ -480,7 +482,10 @@ export const AUTHORIZATION_SERVER_CASES: readonly ConformanceCase[] = [
       ) {
         return unverified("No decoded revision refusal was observed at the approval endpoint.");
       }
-      return pass();
+      // The refusal's own request and status. An adapter that decides in its own process sent no request.
+      return pass(
+        capturedExchanges({ request: refusal.request, status: refusal.status, body: { error: refusal.code } })
+      );
     },
   },
 
@@ -607,7 +612,7 @@ export const AUTHORIZATION_SERVER_CASES: readonly ConformanceCase[] = [
         ((response.status === 401 || response.status === 403) && error === "invalid_client") ||
         structuredReferenceRefusal
       ) {
-        return pass([response.evidence]);
+        return pass(evidenceOf(response));
       }
       return unverified("No decoded introspection authentication result attributable to this endpoint was observed.");
     },
@@ -920,7 +925,7 @@ export const AUTHORIZATION_SERVER_CASES: readonly ConformanceCase[] = [
           "The token result carries the complete grant shape, but authenticated introspection was not available to compare grant facts."
         );
       }
-      evidence.push(introspection.evidence);
+      evidence.push(...evidenceOf(introspection));
       const reported = dataAccessGrant((introspection.json as IntrospectionBody | undefined)?.authorization_details);
       if (reported?.grant_id !== grant.grantId || grantSchemaViolations(reported).length > 0) {
         return fail(

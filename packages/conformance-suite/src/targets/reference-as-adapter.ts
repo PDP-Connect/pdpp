@@ -42,6 +42,7 @@ import type {
 import { describeRefusedStep, PreconditionFailed } from "../harness/adapter.ts";
 import { frozenWindowMatches, returnedGrantStreams } from "../harness/grant-readback.ts";
 import { requestCore } from "../harness/http.ts";
+import type { CapturedRequest } from "../harness/http-evidence-shape.ts";
 import type { Role } from "../requirements/catalog.ts";
 
 export interface ReferenceAsConfig {
@@ -190,11 +191,13 @@ interface OAuthStaged {
 interface ApprovalRefusal {
   readonly errorCode?: string;
   readonly phase?: "approval";
+  /** The approval request that drew this refusal, for the case that cites it. */
+  readonly request?: CapturedRequest;
   readonly revisionField?: true;
   readonly status: number;
 }
 
-async function approvalRefusalOf(response: Response): Promise<ApprovalRefusal | undefined> {
+async function approvalRefusalOf(response: Response, request: CapturedRequest): Promise<ApprovalRefusal | undefined> {
   const refusalBody = parseJson(await response.text()) as {
     error?: { param?: unknown; message?: unknown } | string | null;
   } | null;
@@ -212,7 +215,13 @@ async function approvalRefusalOf(response: Response): Promise<ApprovalRefusal | 
       (response.status === 400 &&
         errorCode === "invalid_request" &&
         detail.message === "Pending consent review is stale"));
-  return { status: response.status, errorCode, phase: "approval", ...(revisionField && { revisionField: true }) };
+  return {
+    status: response.status,
+    errorCode,
+    phase: "approval",
+    request,
+    ...(revisionField && { revisionField: true }),
+  };
 }
 
 export class ReferenceAsAdapter implements TargetAdapter {
@@ -228,6 +237,8 @@ export class ReferenceAsAdapter implements TargetAdapter {
   private readonly ownerClients = new Map<string, Promise<string>>();
   /** Streams each staged request resolved to, keyed by the handle `stageApproval` returned. */
   private readonly reviewedByHandle = new Map<string, unknown[]>();
+  /** The review request sent for each staged request, and the status that answered it. */
+  private readonly reviewExchanges = new Map<string, { readonly request: CapturedRequest; readonly status: number }>();
   private ownerBearer: Promise<string> | null = null;
   private blobFixtureOnce: Promise<BlobFixture> | null = null;
   private multiInstanceOnce: Promise<MultiInstanceFixture> | null = null;
@@ -542,7 +553,14 @@ export class ReferenceAsAdapter implements TargetAdapter {
   private async reviewPending(
     requestUri: string,
     subjectId: string = this.config.subjectId
-  ): Promise<{ readonly body: Record<string, unknown>; readonly revision: string | undefined } | ApprovalRefusal> {
+  ): Promise<
+    | {
+        readonly body: Record<string, unknown>;
+        readonly revision: string | undefined;
+        readonly exchange: { readonly request: CapturedRequest; readonly status: number };
+      }
+    | ApprovalRefusal
+  > {
     const response = await postJson(`${this.config.asUrl}/consent/review`, {
       request_uri: requestUri,
       subject_id: subjectId,
@@ -581,7 +599,18 @@ export class ReferenceAsAdapter implements TargetAdapter {
       throw new PreconditionFailed(`consent review answered ${response.status} without a decoded decision`);
     }
     const revision = body.approval_review_revision;
-    return { body, revision: typeof revision === "string" ? revision : undefined };
+    return {
+      body,
+      revision: typeof revision === "string" ? revision : undefined,
+      exchange: {
+        request: {
+          method: "POST",
+          url: `${this.config.asUrl}/consent/review`,
+          headerNames: ["content-type", "accept"],
+        },
+        status: response.status,
+      },
+    };
   }
 
   /** Redeem an authorization code at the token endpoint, keeping the whole response. */
@@ -624,7 +653,11 @@ export class ReferenceAsAdapter implements TargetAdapter {
     const location = response.headers.get("location");
     const code = location ? new URL(location, this.config.asUrl).searchParams.get("code") : null;
     if (response.status !== 302 || !code) {
-      const refusal = await approvalRefusalOf(response);
+      const refusal = await approvalRefusalOf(response, {
+        method: "POST",
+        url: `${this.config.asUrl}/consent/approve`,
+        headerNames: ["content-type", "accept"],
+      });
       if (refusal) {
         return refusal;
       }
@@ -691,6 +724,7 @@ export class ReferenceAsAdapter implements TargetAdapter {
     const resolvedStreams = (reviewed.body.approval_review as { resolved_streams?: unknown } | undefined)
       ?.resolved_streams;
     this.reviewedByHandle.set(started.requestUri, Array.isArray(resolvedStreams) ? resolvedStreams : []);
+    this.reviewExchanges.set(started.requestUri, reviewed.exchange);
 
     let lastCode: string | null = null;
     let approvalConsumed = false;
@@ -708,6 +742,7 @@ export class ReferenceAsAdapter implements TargetAdapter {
               approvalRefusal: {
                 status: outcome.status,
                 code: outcome.errorCode,
+                ...(outcome.request && { request: outcome.request }),
                 ...(outcome.revisionField && { revisionField: true as const }),
               },
             }),
@@ -741,6 +776,11 @@ export class ReferenceAsAdapter implements TargetAdapter {
       },
     };
     return reviewed.revision === undefined ? base : { ...base, reviewRevision: reviewed.revision };
+  }
+
+  /** The review request this adapter sent for a staged request, and the status that answered it. */
+  reviewExchange(handle: string): { readonly request: CapturedRequest; readonly status: number } | undefined {
+    return this.reviewExchanges.get(handle);
   }
 
   /** The streams and fields the AS resolved for a staged request, from its own review. */
@@ -1236,6 +1276,7 @@ export class ReferenceAsAdapter implements TargetAdapter {
       ...(accepted && { decisionSource: "decoded-admission" as const }),
       status: response.status,
       body: text,
+      request: { method: "POST", url: `${this.config.asUrl}/connectors`, headerNames: ["content-type", "accept"] },
       ...(errorCode === undefined ? {} : { errorCode }),
       ...(retained === null ? {} : { retainedContent: retained }),
     };

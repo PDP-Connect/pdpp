@@ -3,7 +3,7 @@
 
 import { isDeepStrictEqual } from "node:util";
 import { grantSchemaViolations } from "../harness/grant-schema.ts";
-import { capturedExchanges, isNonDecision } from "../harness/http.ts";
+import { capturedExchanges, evidenceOf, isNonDecision } from "../harness/http.ts";
 import type { LifecycleFixture, LifecyclePackageFixture } from "../harness/lifecycle-deployment.ts";
 import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
 import { fail, pass } from "../harness/runner.ts";
@@ -100,7 +100,7 @@ const refresh: ConformanceCase = {
         : unverified("Authenticated introspection returned no decoded active decision for the refreshed access token.");
     }
     return sameGrants(expected, grantsFrom(observed.json))
-      ? pass([observed.evidence])
+      ? pass(evidenceOf(observed))
       : fail("Authenticated introspection disagreed with the immutable grant returned during refresh.");
   },
 };
