@@ -55,7 +55,7 @@ if [[ "${1:-}" == inner ]]; then
   # One run assesses and writes the four-outcome report; a Fail or an unverified duty is a result, not a script error.
   rc=0
   UU_BASE_URL="http://127.0.0.1:$port" UU_COMMIT=$UU_TARGET_COMMIT UU_ENC_KEY=$APP_KEY_ENCRYPTION_KEY \
-    node --import tsx src/cli.ts --target src/targets/uu-api-target.ts --quiet \
+    UU_SYNTHETIC_PG_OBSERVER=1 node --import tsx src/cli.ts --target src/targets/uu-api-target.ts --quiet \
       --assessment-json "$UU_OUT/uu-api.report.json" --assessment-markdown "$UU_OUT/uu-api.report.md" || rc=$?
   [[ -s "$UU_OUT/uu-api.report.json" ]] || exit 70
   case "$rc" in 0|1|2) exit "$rc" ;; *) exit 70 ;; esac

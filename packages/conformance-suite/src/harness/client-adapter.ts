@@ -87,6 +87,18 @@ export interface CapturedClientSession {
 }
 
 const captureScope = new AsyncLocalStorage<CapturedClientSession[]>();
+const localReadbacks = new AsyncLocalStorage<string[]>();
+
+export async function captureClientLocalReadbacks<T>(run: () => Promise<T>) {
+  const observations: string[] = [];
+  const result = await localReadbacks.run(observations, run);
+  return { result, observations };
+}
+
+/** Adapter-authored, sanitized local evidence; does not participate in a case oracle. */
+export function registerClientLocalReadback(observation: string): void {
+  localReadbacks.getStore()?.push(observation);
+}
 
 /**
  * Register a peer session created while a client case runs, so the case's

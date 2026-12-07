@@ -3,7 +3,7 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { projectUuFixtureEvidence } from "../src/targets/uu-api-observer.ts";
+import { createUuLocalObserver, projectUuFixtureEvidence } from "../src/targets/uu-api-observer.ts";
 
 const expected = {
   grantId: "fixture-grant",
@@ -73,4 +73,63 @@ test("an empty audit remains an empty observation, not a nonuse verdict", () => 
   const out = projectUuFixtureEvidence(expected, before, after, { ...audit, rows: [] });
   assert.equal(out.kind, "observed-local-facts");
   if (out.kind === "observed-local-facts") assert.deepEqual(out.firstPageAudit, []);
+});
+
+const seeded = {
+  rowId: `pg_${"a".repeat(32)}`,
+  appId: `app_${"b".repeat(32)}`,
+  connectionId: `conn_${"c".repeat(32)}`,
+};
+
+test("grant observation binds the exact synthetic row, connection and app inside a read-only transaction", async () => {
+  let calls = 0;
+  const observer = createUuLocalObserver(async (sql, bindings) => {
+    calls += 1;
+    assert.match(sql, /BEGIN READ ONLY/);
+    assert.match(sql, /WHERE id = :'row' AND connection_id = :'connection' AND app_id = :'app'/);
+    assert.match(sql, /AND mode = 'test'/);
+    assert.doesNotMatch(sql, /ciphertext|grant_artifact|SELECT\s+\*/i);
+    assert.deepEqual(bindings, { row: seeded.rowId, connection: seeded.connectionId, app: seeded.appId });
+    return calls === 1 ? "[]" : JSON.stringify([{ ...grant, updated_at: "2026-09-01T00:00:02.123456+00:00" }]);
+  });
+  assert.equal(await observer.grant({ ...seeded, rowId: "unbound-row" }), undefined);
+  assert.deepEqual(await observer.grant(seeded), { kind: "absent" });
+  const observed = await observer.grant(seeded);
+  assert.equal(observed?.kind, "present");
+  if (observed?.kind !== "present") return;
+  assert.equal(observed.times.updated_at, "2026-09-01T00:00:02.123Z");
+  assert.equal(observed.times.erasure_completed_at, null);
+});
+
+test("audit SQL binds a witnessed session, scope and both timestamps and masks query errors", async () => {
+  const start = "2026-09-01T00:00:01.000Z";
+  const end = "2026-09-01T00:00:03.000Z";
+  let calls = 0;
+  const observer = createUuLocalObserver(async (sql, bindings) => {
+    calls += 1;
+    assert.match(sql, /BEGIN READ ONLY/);
+    assert.match(sql, /SELECT record_count, created_at/);
+    assert.match(sql, /LIMIT 101/);
+    assert.deepEqual(bindings, {
+      connection: seeded.connectionId,
+      session: "synthetic-session",
+      scope: "pdpp.fixture.fixture_stream",
+      boundary: start,
+      until: end,
+    });
+    if (calls === 2) throw new Error("fixture has a diagnostic which must not escape");
+    return JSON.stringify([
+      { record_count: 2, created_at: "2026-09-01T00:00:02+00:00", fixture_noise: "not projected" },
+    ]);
+  });
+  assert.equal(await observer.firstPageAudit(seeded, "", "pdpp.fixture.fixture_stream", start, end), undefined);
+  assert.deepEqual(
+    await observer.firstPageAudit(seeded, "synthetic-session", "pdpp.fixture.fixture_stream", start, end),
+    [{ record_count: 2, created_at: "2026-09-01T00:00:02.000Z" }],
+  );
+  assert.equal(
+    await observer.firstPageAudit(seeded, "synthetic-session", "pdpp.fixture.fixture_stream", start, end),
+    undefined,
+  );
+  assert.equal(calls, 2);
 });

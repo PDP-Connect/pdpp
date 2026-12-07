@@ -1,8 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-// Passive projection only: these are already captured synthetic fixture facts.
-// This module never loads a database, opens a client, or supplies a verdict.
+// Local facts from synthetic fixtures only. This module owns no connection or verdict.
 export interface UuFixtureEvidenceBoundary {
   readonly grantId: string;
   readonly appId: string;
@@ -129,4 +128,135 @@ export function projectUuFixtureEvidence(
     after: after.observation,
     firstPageAudit: reads,
   } as const;
+}
+
+type ObserverSql = (sql: string, bindings: Readonly<Record<string, string>>) => Promise<string>;
+
+export interface UuSeededGrantScope {
+  readonly rowId: string;
+  readonly appId: string;
+  readonly connectionId: string;
+}
+
+const GRANT_READ_SQL = `
+BEGIN READ ONLY;
+SET LOCAL TIME ZONE 'UTC';
+SET LOCAL statement_timeout = '3s';
+SELECT COALESCE(json_agg(observed), '[]'::json)
+FROM (
+  SELECT status, disposition, erasure_deadline_at, erasure_receipt_sent_at,
+    erasure_completed_at, last_lifecycle_checked_at, updated_at, source_kind,
+    token_expires_at, (superseded_by IS NOT NULL) AS superseded
+  FROM pdpp_grants
+  WHERE id = :'row' AND connection_id = :'connection' AND app_id = :'app'
+    AND mode = 'test'
+) observed;
+COMMIT;
+`;
+
+const AUDIT_READ_SQL = `
+BEGIN READ ONLY;
+SET LOCAL TIME ZONE 'UTC';
+SET LOCAL statement_timeout = '3s';
+SELECT COALESCE(json_agg(observed), '[]'::json)
+FROM (
+  SELECT record_count, created_at
+  FROM reads
+  WHERE connection_id = :'connection' AND session_id = :'session' AND scope = :'scope'
+    AND created_at >= :'boundary' AND created_at <= :'until'
+  ORDER BY created_at, id
+  LIMIT 101
+) observed;
+COMMIT;
+`;
+
+function observerTimestamp(value: unknown) {
+  if (typeof value !== "string" || !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,6})?(?:Z|\+00:00)$/.test(value))
+    return undefined;
+  const time = Date.parse(value);
+  return Number.isFinite(time) ? new Date(time).toISOString() : undefined;
+}
+
+/** The caller supplies the existing sandbox query seam; raw process errors never escape into evidence. */
+export function createUuLocalObserver(run: ObserverSql) {
+  async function selected(
+    sql: string,
+    bindings: Readonly<Record<string, string>>,
+  ): Promise<readonly unknown[] | undefined> {
+    try {
+      const value: unknown = JSON.parse(await run(sql, bindings));
+      return Array.isArray(value) ? value : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
+  const seeded = (scope: UuSeededGrantScope) =>
+    /^pg_[0-9a-f]{32}$/.test(scope.rowId) &&
+    /^conn_[0-9a-f]{32}$/.test(scope.connectionId) &&
+    /^app_[0-9a-f]{32}$/.test(scope.appId);
+  return {
+    async grant(scope: UuSeededGrantScope) {
+      if (!seeded(scope)) return undefined;
+      const rows = await selected(GRANT_READ_SQL, {
+        row: scope.rowId,
+        app: scope.appId,
+        connection: scope.connectionId,
+      });
+      if (!rows || rows.length > 1) return undefined;
+      if (rows.length === 0) return grant(null);
+      const fields = row(rows[0]);
+      if (!fields) return undefined;
+      const times = Object.fromEntries(
+        keys.map((key) => [key, fields[key] === null ? null : observerTimestamp(fields[key])]),
+      );
+      return grant({ ...fields, ...times });
+    },
+    async firstPageAudit(
+      scope: UuSeededGrantScope,
+      sessionId: string,
+      readScope: string,
+      boundary: string,
+      until: string,
+    ) {
+      const start = instant(boundary);
+      const end = instant(until);
+      if (
+        !seeded(scope) ||
+        start === undefined ||
+        end === undefined ||
+        end < start ||
+        !/^[a-z0-9_-]{1,96}$/i.test(sessionId) ||
+        !/^pdpp\.fixture\.[a-z0-9_-]+$/i.test(readScope)
+      )
+        return undefined;
+      const rows = await selected(AUDIT_READ_SQL, {
+        connection: scope.connectionId,
+        session: sessionId,
+        scope: readScope,
+        boundary,
+        until,
+      });
+      if (!rows || rows.length > 100) return undefined;
+      const result: { record_count: number; created_at: string }[] = [];
+      for (const value of rows) {
+        const fact = row(value);
+        const created = observerTimestamp(fact?.created_at);
+        const at = instant(created);
+        const count = fact?.record_count;
+        if (
+          created === undefined ||
+          at === undefined ||
+          at < start ||
+          at > end ||
+          typeof count !== "number" ||
+          !Number.isSafeInteger(count) ||
+          count < 0
+        )
+          return undefined;
+        result.push({ record_count: count, created_at: created });
+      }
+      return result;
+    },
+  };
 }

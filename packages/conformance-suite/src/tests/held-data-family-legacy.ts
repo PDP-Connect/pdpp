@@ -6,7 +6,11 @@
 // not a TargetAdapter) and the vocabulary (a skip names the missing input, an unsupported
 // declaration becomes a Core-conditioned not-applicable).
 
-import { captureClientSessions, registerCapturedClientSession } from "../harness/client-adapter.ts";
+import {
+  captureClientLocalReadbacks,
+  captureClientSessions,
+  registerCapturedClientSession,
+} from "../harness/client-adapter.ts";
 import type { HeldDataClientOptions, HeldDataFamily } from "../harness/families/held-data.ts";
 import type { CaseRecords, ConformanceCase, FamilyCase } from "../harness/runner.ts";
 import { makeContext, runCase } from "../harness/runner.ts";
@@ -36,7 +40,7 @@ export function outcomeOf(
     readonly evidence?: readonly Evidence[] | undefined;
     readonly applicability?: CaseApplicability;
   },
-  observed: readonly AssertionEvidence[] = []
+  observed: readonly AssertionEvidence[] = [],
 ): AssertionOutcome {
   const detail = result.detail ?? "";
   // Use only status from legacy exchanges, not request URLs or peer text.
@@ -96,18 +100,30 @@ export function legacyFamilyCase({ client: options, legacy, requirements }: Lega
         () => client.fixture.close(),
         async () => {
           const start = client.fixture.requestLog().length;
-          const { result: captured, evidence: readbacks } = await captureHeldDataReadbacks(() =>
-            captureClientSessions(async () => {
-              registerCapturedClientSession(() => client.fixture.requestLog().slice(start));
-              return await runCase(legacy, { ...makeContext(new ReferenceTargetAdapter(), []), client });
-            })
+          const { result, observations: local } = await captureClientLocalReadbacks(() =>
+            captureHeldDataReadbacks(() =>
+              captureClientSessions(async () => {
+                registerCapturedClientSession(() => client.fixture.requestLog().slice(start));
+                return await runCase(legacy, { ...makeContext(new ReferenceTargetAdapter(), []), client });
+              }),
+            ),
           );
+          const { result: captured, evidence: readbacks } = result;
           const wire = capturedExchangeEvidence(captured.sessions).map(({ response }) => ({
             source: "Captured peer exchange",
             observation: `The peer fixture recorded HTTP ${response.status}.`,
           }));
-          return outcomeOf(requirements, legacy.assertion, captured.result, [...readbacks, ...wire]);
-        }
+          const verdict = outcomeOf(requirements, legacy.assertion, captured.result, [...readbacks, ...wire]);
+          if ((verdict.outcome !== "pass" && verdict.outcome !== "fail") || !local.length) return verdict;
+          return {
+            ...verdict,
+            evidence: [
+              verdict.evidence[0],
+              ...verdict.evidence.slice(1),
+              ...local.map((observation) => ({ source: "UU API synthetic local grant readback", observation })),
+            ],
+          };
+        },
       );
     },
   };
