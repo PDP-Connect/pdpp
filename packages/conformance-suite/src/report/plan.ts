@@ -11,6 +11,7 @@ import { CORE_RECORDS } from "../requirements/records/index.ts";
 import { registeredFamilyCases } from "../tests/family-registry.ts";
 import { caseRole } from "./requirements.ts";
 import type {
+  AssertionEvidence,
   AssertionPlanItem,
   AssertionResult,
   AssessmentReport,
@@ -46,21 +47,24 @@ export interface AssessmentPlan {
 
 const isCoreRole = (role: ClauseRole) => CORE_ROLES.some((core) => core === role);
 
+/** The roles whose records the legacy runner's results can decide. The same run's legacy cases are their result path. */
+const LEGACY_ROLES: readonly ClauseRole[] = ["client", "authorization-server", "resource-server"];
+
 /**
- * The legacy client cases the clause matrix links to this record, as plan items
- * keyed by the record id (`<legacy caseId>@<record id>`), so one legacy case
- * linked from several records is one assertion per record and never a repeated
- * case id. Only a client record with no family case takes this path: the legacy
- * runner is the client role's existing result path, and a family case already
- * decides its record. A linked case filed under another role stays in the plan
- * as an explicit row; it earns the client record no credit either way.
+ * The legacy cases the clause matrix links to this record, as plan items keyed
+ * by the record id (`<legacy caseId>@<record id>`), so one legacy case linked
+ * from several records is one assertion per record and never a repeated case
+ * id. Only a client, authorization-server or resource-server record with no
+ * family case takes this path: a family case already decides its record. A
+ * linked case filed under another role stays in the plan as an explicit row; it
+ * earns the record no credit either way.
  */
 function legacyPlanItems(record: RequirementRecord): readonly AssertionPlanItem[] {
-  if (record.role !== "client" || record.evidenceMethod === "signed-statement") {
+  if (!LEGACY_ROLES.includes(record.role) || record.evidenceMethod === "signed-statement") {
     return [];
   }
   const clause = clauseById(record.id);
-  if (!clause || clause.caseIds.length === 0 || !clause.role.includes("client")) {
+  if (!clause || clause.caseIds.length === 0 || !clause.role.includes(record.role)) {
     return [];
   }
   return clause.caseIds.map((caseId) => {
@@ -72,7 +76,7 @@ function legacyPlanItems(record: RequirementRecord): readonly AssertionPlanItem[
         caseId,
         partial: clause.partial === true,
         ...(clause.gapNote && { gapNote: clause.gapNote }),
-        ...(role !== "client" && { otherRole: role ?? "unresolved" }),
+        ...(role !== record.role && { otherRole: role ?? "unresolved" }),
       },
     };
   });
@@ -81,8 +85,9 @@ function legacyPlanItems(record: RequirementRecord): readonly AssertionPlanItem[
 /**
  * Plan every Core duty for the claimed roles.
  *
- * A signed-statement record always gets a statement slot. Other records get each case that asserts the id. A client
- * record no family case asserts gets the legacy cases its clause-matrix row links, partial rows included. Any other
+ * A signed-statement record always gets a statement slot. Other records get each case that asserts the id. A client,
+ * authorization-server or resource-server record no family case asserts gets the legacy cases its clause-matrix row
+ * links, partial rows included. Any other
  * record without a case is Not verified for a suite gap. An external actor's records are assessed only when that
  * actor's artifact is supplied.
  */
@@ -168,7 +173,7 @@ function legacyOutcome(item: AssertionPlanItem, result: AssertionResult): Assert
       caseId: result.caseId,
       outcome: "not-verified",
       cause: "suite",
-      missingInput: `A client-role case for ${item.requirement.id}; ${legacy.caseId} is filed under ${legacy.otherRole} and earns no client credit`,
+      missingInput: `A ${item.requirement.role} case for ${item.requirement.id}; ${legacy.caseId} is filed under ${legacy.otherRole} and earns no ${item.requirement.role} credit`,
     };
   }
   if (legacy.partial && result.outcome === "pass") {
@@ -182,10 +187,53 @@ function legacyOutcome(item: AssertionPlanItem, result: AssertionResult): Assert
   return result;
 }
 
+/** A server verdict rests on what the target answered, so a pass with no recorded exchange has no deciding evidence. */
+const serverNeedsExchange = (item: AssertionPlanItem, statuses: readonly number[]) =>
+  item.requirement.role !== "client" && statuses.length === 0;
+
+/** The client role's bridge predates the exchange rule and is unchanged; only server passes take it. */
+function withoutExchange(item: AssertionPlanItem, legacyCaseId: string): AssertionResult {
+  return {
+    caseId: item.caseId,
+    outcome: "not-verified",
+    cause: "suite",
+    missingInput: `A recorded exchange from the same run that decides ${item.requirement.id}; ${legacyCaseId} passed without recording one`,
+  };
+}
+
+const passOf = (
+  item: AssertionPlanItem,
+  evidence: readonly [AssertionEvidence, ...AssertionEvidence[]]
+): AssertionResult => ({
+  caseId: item.caseId,
+  outcome: "pass",
+  evidence,
+});
+
+/** The suite-owned text that crosses from a legacy result: its assertion and the HTTP statuses it captured. */
+function capturedEvidence(legacyCaseId: string, result: CaseResult) {
+  const statuses = [
+    ...new Set(
+      (result.evidence ?? [])
+        .map(({ response }) => response.status)
+        .filter((status) => Number.isInteger(status) && status >= 100 && status < 600)
+    ),
+  ];
+  const evidence = [
+    { source: legacyCaseId, observation: result.assertion },
+    ...statuses.map((status) => ({
+      source: "Captured exchange",
+      observation: `The case captured HTTP ${status}.`,
+    })),
+  ] as const;
+  return { statuses, evidence };
+}
+
 /**
  * The same-run legacy results as assertion results for the plan's legacy items.
  * Only suite-owned text crosses: the case's assertion and the HTTP statuses it
- * captured, never request URLs, bodies, or the target's words in a detail. A
+ * captured, never request URLs, bodies, or the target's words in a detail. An
+ * authorization-server or resource-server pass needs at least one captured exchange. A
  * planned legacy case with no same-run result is Not verified naming it, so an
  * assessment built without the legacy run says what is missing instead of
  * reading as a suite gap with no case.
@@ -214,23 +262,10 @@ export function legacyAssertionResults(
         },
       ];
     }
-    const statuses = [
-      ...new Set(
-        (result.evidence ?? [])
-          .map(({ response }) => response.status)
-          .filter((status) => Number.isInteger(status) && status >= 100 && status < 600)
-      ),
-    ];
-    const evidence = [
-      { source: legacy.caseId, observation: result.assertion },
-      ...statuses.map((status) => ({
-        source: "Captured exchange",
-        observation: `The case captured HTTP ${status}.`,
-      })),
-    ] as const;
+    const { statuses, evidence } = capturedEvidence(legacy.caseId, result);
     switch (result.outcome) {
       case "pass":
-        return [{ caseId: item.caseId, outcome: "pass", evidence }];
+        return [serverNeedsExchange(item, statuses) ? withoutExchange(item, legacy.caseId) : passOf(item, evidence)];
       case "fail":
         return [
           {
