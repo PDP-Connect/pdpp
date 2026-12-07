@@ -1333,7 +1333,12 @@ const bindingsKept = defineCase(
       "An ended grant with a recorded erasure instruction"
     );
     await advance(endedAt + 400 * DAY);
-    const after = lifecycleObservation(await as.lifecycle(granted.id), granted.id);
+    // The owner's later disposition for the same ended grant, sent as a confidential lifecycle write. Its entry is
+    // the lifecycle answer after the write, which the late query must then agree with.
+    const write = await as.lifecycle(granted.id, undefined, { pdpp_disposition: "delete" });
+    const writeAnswer = assessment(write, granted.id);
+    const late = await as.lifecycle(granted.id);
+    const after = lifecycleObservation(late, granted.id);
     const { capture } = family;
     if (!after.decoded) {
       const missing = unresolved(
@@ -1351,13 +1356,39 @@ const bindingsKept = defineCase(
             "lifecycle"
           )
         : missing;
-      return { byRecord: { "AS-44i": retention, "7.23-34": missing, "7.23-35": missing } };
+      return {
+        byRecord: {
+          "AS-44i": retention,
+          "7.23-34": missing,
+          "7.23-35": missing,
+          "7-1731-0": missing,
+          "7-1731-3": missing,
+          "7-1720-0": missing,
+          "7-1748-6": missing,
+        },
+      };
     }
     const answer = after.answer ?? {};
     const firstErasure = object(before.erasure);
     const lateErasure = object(answer.erasure);
     const sameInstant = epoch(answer.ended_at) === epoch(before.ended_at);
     const retentionCommon = after.bound && answer.read_state === "revoked" && sameInstant;
+    // A later owner action leaves the first ending's state and instant as they were.
+    const endingKept = after.bound && answer.read_state === before.read_state && sameInstant;
+    const successHeaders =
+      late.status === 200 &&
+      late.headers.get("content-type")?.startsWith("application/json") === true &&
+      late.headers.get("cache-control") === "no-store" &&
+      late.headers.get("pragma") === "no-cache";
+    // The write's entry is the answer a query reads after it: the same refusal when the AS no longer has the grant.
+    const writeIsCurrent =
+      write.status === 200 &&
+      (text(answer.error) === undefined
+        ? writeAnswer.read_state === answer.read_state &&
+          epoch(writeAnswer.ended_at) === epoch(answer.ended_at) &&
+          writeAnswer.held_data === answer.held_data &&
+          text(object(writeAnswer.erasure).instruction_id) === text(lateErasure.instruction_id)
+        : writeAnswer.error === answer.error);
     const sameErasure =
       after.bound &&
       text(lateErasure.instruction_id) === text(firstErasure.instruction_id) &&
@@ -1399,10 +1430,46 @@ const bindingsKept = defineCase(
           ),
           "lifecycle"
         ),
+        "7-1731-0": capture.attach(
+          observed(
+            "Lifecycle ending after the owner's later disposition",
+            endingKept,
+            "The grant kept its first read state and ending instant.",
+            "The grant's first ending was not kept: its read state or ending instant changed, or the AS no longer reports it."
+          ),
+          "late-lifecycle"
+        ),
+        "7-1731-3": capture.attach(
+          observed(
+            "Lifecycle ending after a later owner revocation and erasure request",
+            endingKept,
+            "The later owner action left the grant's read state and ending instant unchanged.",
+            "The later owner action changed the grant's read state or ending instant."
+          ),
+          "late-lifecycle"
+        ),
+        "7-1720-0": capture.attach(
+          observed(
+            "Lifecycle read response headers after a long interval",
+            successHeaders,
+            "The successful lifecycle answer carried the JSON content type and no-store and no-cache headers.",
+            "The successful lifecycle answer lacked a required content type or cache header."
+          ),
+          "late-lifecycle"
+        ),
+        "7-1748-6": capture.attach(
+          observed(
+            "Lifecycle entry returned for the owner's later write",
+            writeIsCurrent,
+            "The write's entry matched the lifecycle answer a query reads after it.",
+            "The write's entry did not match the lifecycle answer a query reads after it."
+          ),
+          "lifecycle"
+        ),
       },
     };
   },
-  ["7.23-34", "7.23-35"],
+  ["7.23-34", "7.23-35", "7-1731-0", "7-1731-3", "7-1720-0", "7-1748-6"],
   "per-record"
 );
 

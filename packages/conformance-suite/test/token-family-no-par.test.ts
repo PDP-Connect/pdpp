@@ -50,6 +50,10 @@ const FAULT_FAILS: Partial<Record<TokenLifecycleFault, readonly string[]>> = {
   "S10-token-security-10": ["S10-token-security-10"],
   "S10-token-security-16": ["AS-20", "S10-token-security-16", "S10-token-security-17"],
   "S10-token-security-17": ["AS-20", "S10-token-security-16", "S10-token-security-17"],
+  // A re-stamped first ending also changes the terminal state the AS-44i retention check reads.
+  "7-1731-3": ["AS-44i", "7-1731-0", "7-1731-3"],
+  // A forgotten grant no longer keeps its first ending, so the two first-ending records fail with it.
+  "AS-44i": ["AS-44i", "7-1731-0", "7-1731-3"],
 };
 
 for (const fault of TOKEN_LIFECYCLE_FAULTS) {
@@ -76,6 +80,9 @@ for (const fault of TOKEN_LIFECYCLE_FAULTS) {
           expectedOutcome = appliesToRecord && result.outcome === "fail" ? "fail" : "not-verified";
         } else if ((fault === "AS-10" || fault === "AS-35") && cites) {
           expectedOutcome = "not-verified";
+        } else if (fault === "7-1731-3" && testCase.caseId.startsWith("AS-25/")) {
+          // The re-stamp also breaks the interrupted-retry case, which reads the original ending after its retry.
+          expectedOutcome = "fail";
         } else if (
           fault === "AS-20" &&
           testCase.caseId.startsWith("AS-20/") &&

@@ -61,7 +61,7 @@ test("each token and lifecycle case passes clean and contributes to a complete s
       JSON.stringify(result)
     );
   }
-  assert.equal(clean.filter(({ outcome }) => outcome === "pass").length, 18);
+  assert.equal(clean.filter(({ outcome }) => outcome === "pass").length, 22);
   assert.equal(clean.filter(({ outcome }) => outcome === "not-verified").length, 3);
   for (const result of clean) {
     if (result.outcome === "pass") {
@@ -84,6 +84,11 @@ const FAULT_FAILS: Partial<Record<TokenLifecycleFault, readonly string[]>> = {
   "S10-token-security-10": ["S10-token-security-10"],
   "S10-token-security-16": ["AS-20", "S10-token-security-16", "S10-token-security-17"],
   "S10-token-security-17": ["AS-20", "S10-token-security-16", "S10-token-security-17"],
+  "7-1720-0": ["7-1720-0"],
+  "7-1731-3": ["AS-25", "AS-44i", "7-1731-0", "7-1731-3"],
+  "7-1748-6": ["7-1748-6"],
+  // The forgotten grant also fails the two first-ending records, and its retention check still names 7.23-35.
+  "AS-44i": ["AS-44i", "7.23-35", "7-1731-0", "7-1731-3"],
 };
 
 for (const fault of TOKEN_LIFECYCLE_FAULTS) {
@@ -94,7 +99,9 @@ for (const fault of TOKEN_LIFECYCLE_FAULTS) {
     const named = FAULT_FAILS[fault];
     assert.deepEqual(
       failures.map(({ caseId }) => caseId).sort((a, b) => a.localeCompare(b)),
-      TOKEN_LIFECYCLE_CASES.filter((testCase) => cites(testCase, fault))
+      TOKEN_LIFECYCLE_CASES.filter(
+        (testCase) => cites(testCase, fault) || (named?.includes(testCase.requirements[0].id) ?? false)
+      )
         .flatMap(familyPlanItems)
         .filter(
           ({ requirement }) =>
@@ -377,7 +384,7 @@ test("lifecycle retention evidence is scoped to each record's observed replies",
   const testCase = TOKEN_LIFECYCLE_CASES.find(({ caseId }) => caseId.startsWith("AS-44i/"));
   assert.ok(testCase);
   const results = await run(testCase);
-  assert.equal(results.length, 3);
+  assert.equal(results.length, 7);
   for (const result of results) {
     assert.equal(result.outcome, "pass", JSON.stringify(result));
     const captures = result.evidence.filter(({ observation }) => observation.includes("Decoded object reply"));
@@ -385,7 +392,9 @@ test("lifecycle retention evidence is scoped to each record's observed replies",
       captures.every(({ source }) => source === "POST lifecycle endpoint"),
       JSON.stringify(result)
     );
-    assert.equal(captures.length, result.caseId.endsWith("7.23-34") ? 1 : 2, JSON.stringify(result));
+    // The late-query records read only the last lifecycle reply; the others also read the owner's write and the first query.
+    const lateOnly = ["7.23-34", "7-1731-0", "7-1731-3", "7-1720-0"].some((id) => result.caseId.endsWith(`@${id}`));
+    assert.equal(captures.length, lateOnly ? 1 : 3, JSON.stringify(result));
   }
 });
 
@@ -396,7 +405,8 @@ test("an undecodable lifecycle HTTP response does not decide a lifecycle refusal
     (url) => {
       if (url.pathname === "/grant-lifecycle") {
         queries += 1;
-        if (queries === 2) {
+        // The third lifecycle request is the late query: the first reads the grant, the second is the owner's write.
+        if (queries === 3) {
           return new Response("sentinel-server-text", { status: 400 });
         }
       }
@@ -405,7 +415,7 @@ test("an undecodable lifecycle HTTP response does not decide a lifecycle refusal
     (family) => family,
     true
   );
-  assert.equal(result.length, 3);
+  assert.equal(result.length, 7);
   for (const record of result) {
     assert.equal(record.outcome, "not-verified", JSON.stringify(record));
     assert.equal(record.missingInput.includes("decoded late terminal answer"), true, JSON.stringify(record));
