@@ -21,10 +21,11 @@ import type {
 import { startClientFixture } from "../harness/client-adapter.ts";
 import type { IssuerBoundClient, IssuerFixture } from "../harness/client-issuer.ts";
 import { startIssuerFixture } from "../harness/client-issuer.ts";
-import { FIXTURE_SELECTION, parseAuthorizationDetails } from "../harness/client-oauth.ts";
+import { FIXTURE_AS_PATHS, FIXTURE_SELECTION, parseAuthorizationDetails } from "../harness/client-oauth.ts";
 import type { IsolatedRecordReader } from "../harness/client-record-reader.ts";
 import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
 import { fail, pass } from "../harness/runner.ts";
+import type { Evidence } from "../report/result.ts";
 import { requestAfter, selectionAttempts } from "./client-observation.ts";
 import { details, grant, ROW, released, STREAM } from "./client-records.ts";
 import { unverified } from "./held-data.ts";
@@ -36,12 +37,30 @@ const CORE_BASE = "/pdpp/core";
 
 // ----------------------------------------------------------------- 8.4-2
 
+function discoveryEvidence(
+  requests: readonly ClientRequest[],
+  method: string,
+  path: string,
+  observation: string
+): Evidence | undefined {
+  const exchange = requests.find((r) => r.method === method && r.path === path && r.responseStatus === 200);
+  if (exchange?.responseStatus !== 200) {
+    return undefined;
+  }
+  return {
+    request: { method, url: path, headers: {} },
+    response: { status: exchange.responseStatus, headers: {}, body: observation },
+  };
+}
+
 async function authorizeUnder(client: ClientUnderTest, metadata: ClientFixtureAuthorizationMetadata) {
   client.fixture.configureAuthorizationServer?.(metadata);
   const start = client.fixture.requestLog().length;
   const issued = client.fixture.issuedAuthorizations?.().length ?? 0;
   const result = await client.authorize(structuredClone(FIXTURE_SELECTION));
+  const requests = requestAfter(client, start);
   return {
+    requests,
     completed:
       result.ok &&
       (client.fixture.issuedAuthorizations?.().length ?? 0) > issued &&
@@ -58,8 +77,8 @@ const UNSUPPORTED_METADATA: readonly [string, ClientFixtureAuthorizationMetadata
 
 function observedPermissionRequests(request: ClientRequest, readablePushedUris: ReadonlySet<string>) {
   const query = new URLSearchParams(request.queryString ?? request.query);
-  // biome-ignore lint/suspicious/noUnnecessaryConditions: The capture's header record omits absent headers.
-  const contentType = request.headers["content-type"]?.split(";")[0]?.trim().toLowerCase();
+  const headers: Partial<Record<string, string>> = request.headers;
+  const contentType = headers["content-type"]?.split(";")[0]?.trim().toLowerCase();
   let body: URLSearchParams | undefined;
   if (typeof request.body === "string") {
     body = new URLSearchParams(request.body);
@@ -360,7 +379,23 @@ export const CLIENT_DISCOVERY_CASES: readonly ConformanceCase[] = [
         return unverified("The processing permission attempt or its authorization details could not be observed.");
       }
       const control = await authorizeUnder(client, {});
-      return control.completed ? pass() : unverified("The separate ordinary authorization control did not complete.");
+      const metadata = discoveryEvidence(
+        captured,
+        "GET",
+        AS_METADATA_PATH,
+        attempts.length
+          ? "The peer saw readable authorization details without a processing permission."
+          : "The peer saw no authorization request in this attempt."
+      );
+      const token = discoveryEvidence(
+        control.requests,
+        "POST",
+        FIXTURE_AS_PATHS.token,
+        "The ordinary control redeemed an authorization."
+      );
+      return control.completed && metadata && token
+        ? pass([metadata, token])
+        : unverified("The separate ordinary authorization or a completed metadata read could not be observed.");
     },
   },
   {
@@ -378,6 +413,7 @@ export const CLIENT_DISCOVERY_CASES: readonly ConformanceCase[] = [
       }
       // Faults first: a client that caches metadata can only have cached an unsupported answer.
       let unfetched: string | undefined;
+      const evidence: Evidence[] = [];
       for (const [label, metadata] of UNSUPPORTED_METADATA) {
         // biome-ignore lint/performance/noAwaitInLoops: each metadata variant is one ordinary client action against the same fixture.
         const observed = await authorizeUnder(client, metadata);
@@ -386,7 +422,15 @@ export const CLIENT_DISCOVERY_CASES: readonly ConformanceCase[] = [
             `The client sent an authorization request with the PDPP detail type although the metadata ${label}${observed.fetchedMetadata ? "" : " (the client never fetched metadata)"}.`
           );
         }
-        if (!observed.fetchedMetadata) {
+        const exchange = discoveryEvidence(
+          observed.requests,
+          "GET",
+          AS_METADATA_PATH,
+          `Served variant that ${label}; no matching detail request followed.`
+        );
+        if (exchange) {
+          evidence.push(exchange);
+        } else {
           unfetched ??= label;
         }
       }
@@ -400,8 +444,20 @@ export const CLIENT_DISCOVERY_CASES: readonly ConformanceCase[] = [
       if (!control.completed) {
         return unverified("The client completed no authorization when the metadata did list the PDPP detail type.");
       }
-      return control.fetchedMetadata
-        ? pass()
+      const metadata = discoveryEvidence(
+        control.requests,
+        "GET",
+        AS_METADATA_PATH,
+        "Served metadata advertising the detail type; the peer then saw a matching request."
+      );
+      const token = discoveryEvidence(
+        control.requests,
+        "POST",
+        FIXTURE_AS_PATHS.token,
+        "The ordinary control redeemed an authorization."
+      );
+      return metadata && token
+        ? pass([...evidence, metadata, token])
         : unverified(
             "The client completed the control without fetching the AS metadata, so it was not shown to send the request because the metadata lists the PDPP detail type."
           );

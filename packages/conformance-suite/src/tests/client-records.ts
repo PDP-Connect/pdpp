@@ -13,7 +13,7 @@ import type {
 } from "../harness/client-record-reader.ts";
 import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
 import { fail, pass, unverified } from "../harness/runner.ts";
-import { surfacesPeerOutcome } from "./client-observation.ts";
+import { observedRecordReads, surfacesPeerOutcome } from "./client-observation.ts";
 
 export const STREAM = "fixture_stream";
 export const SOURCE = "https://fixture.invalid/source";
@@ -339,9 +339,14 @@ export const CLIENT_RECORD_CASES: readonly ConformanceCase[] = [
         if (!observed.read) {
           return unverified("The projected record was not read with the narrower fixture grant.");
         }
-        return released(observed.result, ROW)
-          ? pass()
-          : fail("The projected record was rejected, filled in, or withheld when the grant excluded edition.");
+        if (!released(observed.result, ROW)) {
+          return fail("The projected record was rejected, filled in, or withheld when the grant excluded edition.");
+        }
+        const evidence = observedRecordReads(
+          observed.requests.filter(({ method, path }) => method === "GET" && path === PATH),
+          "The client returned the seeded projection exactly, without the field excluded by the grant."
+        );
+        return evidence ? pass(evidence) : unverified("The peer did not record a completed projection response.");
       });
     },
   },
