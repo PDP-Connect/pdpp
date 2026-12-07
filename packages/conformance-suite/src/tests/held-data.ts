@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
 import type {
   ClockDiscontinuity,
@@ -11,10 +12,9 @@ import type {
   HeldDataState,
   StoredData,
 } from "../harness/held-data-deployment.ts";
-import { AsyncLocalStorage } from "node:async_hooks";
-import type { AssertionEvidence } from "../report/result.ts";
 import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
 import { fail, unverified as notVerified, pass } from "../harness/runner.ts";
+import type { AssertionEvidence } from "../report/result.ts";
 import { absentCapability, DOWNSTREAM_HOLDERS, OWN_DISCONNECT } from "./held-data-absence.ts";
 
 export const HOUR = 60 * 60 * 1000;
@@ -35,7 +35,9 @@ export async function captureHeldDataReadbacks<T>(run: () => Promise<T>) {
 
 function observedHeldDataFixture(fixture: HeldDataFixture): HeldDataFixture {
   const evidence = heldDataReadbacks.getStore();
-  if (!evidence) return fixture;
+  if (!evidence) {
+    return fixture;
+  }
   return new Proxy(fixture, {
     get(target, key) {
       if (key === "observe") {

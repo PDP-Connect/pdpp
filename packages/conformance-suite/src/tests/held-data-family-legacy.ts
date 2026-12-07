@@ -99,7 +99,7 @@ export function legacyFamilyCase({ client: options, legacy, requirements }: Lega
           const { result: captured, evidence: readbacks } = await captureHeldDataReadbacks(() =>
             captureClientSessions(async () => {
               registerCapturedClientSession(() => client.fixture.requestLog().slice(start));
-              return runCase(legacy, { ...makeContext(new ReferenceTargetAdapter(), []), client });
+              return await runCase(legacy, { ...makeContext(new ReferenceTargetAdapter(), []), client });
             })
           );
           const wire = capturedExchangeEvidence(captured.sessions).map(({ request, response }) => ({

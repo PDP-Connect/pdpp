@@ -154,17 +154,19 @@ test("each role bound by a machine-observable MUST with cases has an observation
 
 test("a partial clause names a registered check and the part it leaves out", () => {
   const publisherChecks = new Set<string>(REPORT_CLASSIFICATION_CHECK_IDS);
-  const bad = clauses.filter((clause) => {
-    if (!clause.partial) {
-      return false;
-    }
-    const artifactChecks = clause.publisherCheckIds ?? [];
-    const registeredArtifactCheck =
-      clause.observable === "artifact-static" &&
-      artifactChecks.some((id) => id === clause.clauseId) &&
-      artifactChecks.every((id) => publisherChecks.has(id));
-    return !clause.gapNote?.trim() || (clause.caseIds.length === 0 && !registeredArtifactCheck);
-  }).map((clause) => clause.clauseId);
+  const bad = clauses
+    .filter((clause) => {
+      if (!clause.partial) {
+        return false;
+      }
+      const artifactChecks = clause.publisherCheckIds ?? [];
+      const registeredArtifactCheck =
+        clause.observable === "artifact-static" &&
+        artifactChecks.some((id) => id === clause.clauseId) &&
+        artifactChecks.every((id) => publisherChecks.has(id));
+      return !clause.gapNote?.trim() || (clause.caseIds.length === 0 && !registeredArtifactCheck);
+    })
+    .map((clause) => clause.clauseId);
   assert.deepEqual(bad, [], `Partial clauses need a registered check and a gapNote naming the gap: ${bad.join(", ")}.`);
 });
 
