@@ -288,8 +288,11 @@ for (const [label, swap] of Object.entries(swaps)) {
     };
     const testCase = AUTHORIZATION_CASES.find(({ caseId }) => caseId.startsWith("AS-3a/"));
     assert.ok(testCase);
-    const result = await runFamilyCase(testCase, { families: { authorization } });
-    assert.notEqual(result.outcome, "pass", JSON.stringify(result));
+    // AS-3a states each record's own outcome, so the record this swap breaks is AS-3b's.
+    const results = await runFamilyAssertions(testCase, { families: { authorization } });
+    const own = results.find(({ caseId }) => caseId.endsWith("@AS-3b"));
+    assert.ok(own, JSON.stringify(results));
+    assert.notEqual(own.outcome, "pass", JSON.stringify(own));
   });
 }
 
