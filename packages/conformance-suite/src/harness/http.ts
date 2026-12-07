@@ -13,7 +13,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import type { Evidence } from "../report/result.ts";
 import { PreconditionFailed } from "./adapter.ts";
-import { CORE_QUERY_ROUTES, isEvidenceRouteSegment } from "./evidence-routes.ts";
+import { CORE_QUERY_ROUTES, isEvidenceQueryName, isEvidenceRouteSegment } from "./evidence-routes.ts";
 import { captureBodyShape, captureHeaders } from "./http-evidence-shape.ts";
 import { IncompleteExchange } from "./incomplete-exchange.ts";
 
@@ -40,10 +40,12 @@ export function expansionValidationUnavailable(status: number): boolean {
 }
 
 const REDACTED = "<redacted>";
+const TARGET_ORIGIN = "<target-origin>";
 const TRAILING_SLASH = /\/$/u;
 const MASKED_SEGMENT = encodeURIComponent(REDACTED);
 
 interface EvidenceRoutes {
+  readonly baseOrigins?: ReadonlySet<string> | undefined;
   readonly exact?: URL | undefined;
   readonly queryBase?: URL | undefined;
 }
@@ -55,10 +57,19 @@ export function withEvidenceRoutes<T>(
   baseUrl: string,
   queryBase: string | undefined,
   metadataPath: string | undefined,
-  run: () => T
+  run: () => T,
+  authorizationServerUrl?: string
 ): T {
   return caseRoutes.run(
     {
+      // Only run configuration is trusted. Discovery URLs below may locate path
+      // positions but cannot add an origin to the publication allowlist.
+      baseOrigins: new Set(
+        [baseUrl, authorizationServerUrl].flatMap((configured) => {
+          const url = configured ? URL.parse(configured) : null;
+          return url && (url.protocol === "https:" || url.protocol === "http:") ? [url.origin] : [];
+        })
+      ),
       exact: metadataPath ? (URL.parse(metadataPath, baseUrl) ?? undefined) : undefined,
       queryBase: queryBase ? (URL.parse(queryBase, baseUrl) ?? undefined) : undefined,
     },
@@ -113,17 +124,11 @@ function redactUrl(url: URL, routes: EvidenceRoutes = {}): string {
   if (url.protocol !== "http:" && url.protocol !== "https:") {
     return REDACTED;
   }
-  const safe = new URL(url);
-  safe.hash = ""; // Fragments are not HTTP evidence and may carry credential material.
-  safe.pathname = routePath(url, routes);
-  safe.search = new URLSearchParams([...url.searchParams.keys()].map((key) => [key, REDACTED])).toString();
-  if (safe.username) {
-    safe.username = "";
-  }
-  if (safe.password) {
-    safe.password = "";
-  }
-  return safe.toString();
+  const origin = routes.baseOrigins?.has(url.origin) ? url.origin : TARGET_ORIGIN;
+  const query = new URLSearchParams(
+    [...url.searchParams.keys()].map((key) => [isEvidenceQueryName(key) ? key : REDACTED, REDACTED])
+  ).toString();
+  return origin + routePath(url, routes) + (query ? `?${query}` : "");
 }
 
 export interface PdppResponse {
@@ -240,6 +245,7 @@ async function readExchange(baseUrl: string, path: string, options: RequestOptio
   const method = options.method ?? "GET";
   const scoped = caseRoutes.getStore();
   const routes: EvidenceRoutes = {
+    baseOrigins: scoped?.baseOrigins,
     exact: options.advertisedEvidenceRoute
       ? (URL.parse(options.advertisedEvidenceRoute, baseUrl) ?? undefined)
       : scoped?.exact,

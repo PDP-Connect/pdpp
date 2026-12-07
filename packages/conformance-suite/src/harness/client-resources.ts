@@ -7,7 +7,7 @@ import { isDeepStrictEqual } from "node:util";
 import { compareConsentTimes, isConsentTimeValue } from "../source/consent-time.ts";
 import type { ClientFixtureSource, Detail, FixtureGrant, FixtureStreamGrant } from "./client-selection.ts";
 import { DEFAULT_SOURCE, object } from "./client-selection.ts";
-import { RESOURCE_METADATA_PATH } from "./evidence-routes.ts";
+import { CORE_RESOURCE_QUERY, RESOURCE_METADATA_PATH } from "./evidence-routes.ts";
 import { compareCodePoints, compareRecordSortValues } from "./record-order.ts";
 
 export interface ClientFixtureRecord {
@@ -63,13 +63,6 @@ const ERROR_TYPES = new Map([
   [404, "not_found_error"],
   [410, "gone_error"],
 ]);
-const RESOURCE_QUERY = {
-  streams: [],
-  stream: [],
-  records: ["limit", "cursor", "order", "fields", "changes_since"],
-  record: ["instance_id"],
-};
-
 export function resourceError(response: ServerResponse, status: number, code: string, param?: string, message = code) {
   const type = ERROR_TYPES.get(status) ?? "invalid_request_error";
   resourceJson(response, status, {
@@ -500,7 +493,7 @@ export function createFixtureResources(
       serveBlob(url, path.id, grant, response);
       return;
     }
-    if (!validQuery(url.searchParams, RESOURCE_QUERY[path.kind])) {
+    if (!validQuery(url.searchParams, CORE_RESOURCE_QUERY[path.kind])) {
       resourceError(response, 400, "invalid_request");
       return;
     }

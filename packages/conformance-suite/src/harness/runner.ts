@@ -653,7 +653,8 @@ export async function runCase(conformanceCase: ConformanceCase, rawContext: Case
       context.adapter.baseUrl,
       context.adapter.queryBase,
       context.adapter.wellKnownPath,
-      () => conformanceCase.run(context)
+      () => conformanceCase.run(context),
+      context.adapter.authorizationServerUrl
     );
   } catch (error) {
     // A step that could not arrange the case's precondition is missing evidence,

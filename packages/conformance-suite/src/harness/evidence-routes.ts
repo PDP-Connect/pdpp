@@ -16,6 +16,26 @@ export const RESOURCE_METADATA_PATH = "/.well-known/oauth-protected-resource";
 export const CORE_QUERY_BASE = "/v1";
 export const CORE_QUERY_ROUTES = { streams: "/streams", records: "/records", blobs: "/blobs" };
 
+// Shared with the resource fixture; widening this vocabulary changes the public evidence grammar.
+export const CORE_RESOURCE_QUERY = {
+  streams: [],
+  stream: [],
+  records: ["limit", "cursor", "order", "fields", "changes_since"],
+  record: ["instance_id"],
+} as const;
+
+export const CORE_EXPAND_QUERY = "expand[]";
+const evidenceQueryNames = new Set<string>([
+  ...Object.values(CORE_RESOURCE_QUERY).flat(),
+  CORE_EXPAND_QUERY,
+  // The fixture's standard filter selector; arbitrary bracketed identifiers stay private.
+  "filter[status]",
+]);
+
+export function isEvidenceQueryName(name: string): boolean {
+  return evidenceQueryNames.has(name);
+}
+
 const routeSegments = new Set(
   [
     ...Object.values(FIXTURE_AS_PATHS),

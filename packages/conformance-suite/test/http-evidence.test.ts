@@ -8,8 +8,7 @@ import { test } from "node:test";
 import { request } from "../src/harness/http.ts";
 import { IncompleteExchange } from "../src/harness/incomplete-exchange.ts";
 
-const ACCESS_TOKEN_QUERY = /access_token=%3Credacted%3E/u;
-const PAGE_QUERY = /page=%3Credacted%3E/u;
+const MASK = "%3Credacted%3E";
 
 async function serve(t: { after: (fn: () => Promise<void>) => void }, handler: Parameters<typeof createServer>[1]) {
   const requested: string[] = [];
@@ -82,8 +81,7 @@ test("published HTTP evidence redacts credential query values, headers, and body
     headers: { "X-API-Key": "request-key", DPoP: "request-proof" },
   });
   const { evidence } = response;
-  assert.match(evidence.request.url, ACCESS_TOKEN_QUERY);
-  assert.match(evidence.request.url, PAGE_QUERY);
+  assert.equal(evidence.request.url, `<target-origin>/${MASK}?${MASK}=${MASK}&${MASK}=${MASK}`);
   assert.equal(evidence.request.headers["x-api-key"], "<redacted>");
   assert.equal(evidence.request.headers.dpop, "<redacted>");
   assert.equal(evidence.response.headers["x-api-key"], "<redacted>");
