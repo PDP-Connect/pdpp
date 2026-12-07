@@ -82,32 +82,50 @@ Account, Personal Server, Hydra, billing and paid reads (x402). Production and r
 
 ## Run from a fresh clone
 
-Install the locked dependencies in this PDPP checkout and a second, **clean**
-`vana-com/uu-api` checkout. On PATH provide Git, curl, the supported Node
-runtime, and PDPP's `test-sandbox` with PostgreSQL 18 and its disposable DB
-connection environment. Set `UU_NODE_BIN` to a Node **bin directory** only if
-overriding PATH. No production database or third-party credentials belong here.
+Use a Linux host with Bash 5, Git, curl, the PostgreSQL 18 `psql` client,
+and the prerequisites in [the vendored sandbox's README](../../../../scripts/test-sandbox/README.md).
+PDPP pins Node 24.19.0 in `.nvmrc` and pnpm 12.6.0 in `package.json`.
+The reference UU API run used Node 24.22.1. If keeping separate Node versions,
+set `UU_NODE_BIN` to the absolute Node 24.22.1 **bin directory** for the command
+below. Run `node --version`, `pnpm --version`, and `psql --version` before starting.
 
-From this repository's root:
+Prepare the dependencies **before** the offline run. Use an authorized, clean
+`vana-com/uu-api` checkout; use its lockfile and its declared pnpm version if
+different from the suite's.
 
 ```sh
-pnpm --filter @pdpp/conformance-suite assess:uu-api --uu-checkout /path/to/uu-api --out /path/to/empty-output
+PDPP=/absolute/path/to/pdpp
+UU=/absolute/path/to/uu-api
+OUT=/absolute/path/outside/both/checkouts/uu-conformance
+
+(cd "$PDPP" && pnpm install --frozen-lockfile)
+(cd "$UU" && pnpm install --frozen-lockfile)
+mkdir -p "$OUT" # This directory must be empty.
+export PATH="$PDPP/scripts/test-sandbox:$PATH"
+command -v test-sandbox
+(cd "$PDPP" && pnpm --filter @pdpp/conformance-suite assess:uu-api --uu-checkout "$UU" --out "$OUT")
 ```
 
-This assesses the **client** role only. Without `--allow-unpinned`, the product
+Use absolute paths; keep `OUT` outside both checkouts so neither is dirtied.
+The vendored sandbox provides PostgreSQL 18 and blocks network access during
+assessment. The script generates the inert fake-auth secret, encryption key,
+app credential and disposable database settings; do not export real credentials
+or point it at an existing database.
+
+This assesses the **client** role only. Without `--allow-unpinned` the product
 must match the documented reference commit. Add that flag for another clean
-revision. `uu-api.provenance.json` records both commits and marks that run as
-not the reference when the product commit differs.
+revision. The final provenance records both commits, the reference flag and
+the assessment exit code.
 
 A complete pass exits 0, an observed required failure exits 1, and incomplete
-evidence exits 2. Invalid setup exits 64; inability to produce an assessment
-is an infrastructure failure (70), not a conformance verdict. None of the
-codes constitutes acceptance or permission to publish.
+evidence exits 2. Invalid setup exits 64; inability to produce both reports
+and the provenance marker exits 70. A failed run can leave private diagnostics,
+not a handoff set. No exit code constitutes permission to publish.
 
-For handoff, review and share `uu-api.report.json`, `uu-api.report.md` and
-`uu-api.provenance.json` with the assessment owner, along with the exact
-target, suite/adapter and fixture revisions. Keep `migrate.log`, `uu-api.log`
-and `sandbox-receipt.json` private; do not include credentials or local paths
-in publication. The assessment owner and designated reviewer check the run,
-unverified clauses and audience before approving a public report. Opening a
-viewer is not review or publication.
+**Handoff to the release owner**: `[release owner and approved handoff channel to fill]`.
+Confirm all three files are nonempty: `uu-api.report.json`, `uu-api.report.md` and
+`uu-api.provenance.json`. Open them, verify the expected suite and target pins and
+the recorded exit code, and scan for credentials, local paths and unintended
+private evidence before sharing. Keep `migrate.log`, `uu-api.log` and
+`sandbox-receipt.json` private. The release owner and designated reviewer check
+unverified duties and the audience before approving a public report.

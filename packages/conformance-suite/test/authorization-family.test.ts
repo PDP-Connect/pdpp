@@ -20,26 +20,60 @@ const plan = AUTHORIZATION_CASES.flatMap(familyPlanItems);
 const cites = (testCase: FamilyCase<"authorization">, fault: string) =>
   testCase.requirements.some(({ id }) => id === fault);
 
+// Pin the supported fixture's evidence gaps independently of case-judgements.ts.
+const EXPECTED_UNJUDGED: Readonly<Record<string, readonly string[]>> = {
+  "AS-2a/authorization-family-public-capabilities": ["AS-2c", "AS-2d"],
+  "AS-6a/authorization-family-extension-purpose": ["AS-6c"],
+  "AS-22a/authorization-family-closed-declaration-enums-and-languages": ["AS-22c"],
+  "AS-28a/authorization-family-reviewed-time-meaning-and-bounds": ["AS-28b"],
+  "AS-29a/authorization-family-pairwise-identifiers": ["AS-29c", "AS-29d"],
+  "AS-34a/authorization-family-localized-display-binding": ["AS-34d"],
+  "AS-46a/authorization-family-narrowing-by-revoke-and-reissue": ["AS-46a", "AS-46b", "AS-46d"],
+  "AS-48a/authorization-family-retrieval-policy-audit": ["AS-48b", "AS-48c"],
+  "AS-56a/authorization-family-independent-recipient-disclosure": ["AS-56d"],
+};
+const expectedUnjudged = (testCase: FamilyCase<"authorization">) => EXPECTED_UNJUDGED[testCase.caseId] ?? [];
+
+test("authorization fixture leaves only the independently enumerated duties unjudged", () => {
+  const observed = Object.fromEntries(
+    AUTHORIZATION_CASES.flatMap((testCase) => {
+      const ids = Object.keys(testCase.unjudged ?? {}).sort((left, right) => left.localeCompare(right));
+      return ids.length === 0 ? [] : [[testCase.caseId, ids]];
+    })
+  );
+  assert.deepEqual(observed, EXPECTED_UNJUDGED);
+});
+
 async function run(testCase: FamilyCase<"authorization">, fault?: AuthorizationFault) {
   // Only the case that issues a permission needs a target that supports one; AS-14a assumes none is advertised.
   const authorization = createAuthorizationStandIn(undefined, {
     supportsProcessingPermission: testCase.requirements[0]?.id === "AS-36d",
   });
   authorization.fault(fault);
-  if (testCase.verdict !== "per-record") {
+  if (testCase.verdict !== "per-record" && !testCase.unjudged) {
     return await runFamilyCase(testCase, { families: { authorization } });
   }
   // A case that states its records apart fails when any record fails and passes only when every one passes.
   // A record the case declares it does not judge is Not verified by design; it neither passes nor fails the case.
+  const unjudged = new Set(
+    testCase.requirements
+      .filter(({ id }) => expectedUnjudged(testCase).includes(id))
+      .map((record) => assertionId(testCase, record))
+  );
   const results = (await runFamilyAssertions(testCase, { families: { authorization } })).filter(
-    ({ caseId }) => !Object.keys(testCase.unjudged ?? {}).some((id) => caseId.endsWith(`@${id}`))
+    ({ caseId }) => !unjudged.has(caseId)
   );
   const chosen =
     results.find(({ outcome }) => outcome === "fail") ??
     results.find(({ outcome }) => outcome !== "pass") ??
     results[0];
-  assert.ok(chosen);
-  return { ...chosen, caseId: testCase.caseId };
+  return chosen
+    ? { ...chosen, caseId: testCase.caseId }
+    : {
+        caseId: testCase.caseId,
+        outcome: "not-verified" as const,
+        missingInput: "Every cited duty has a named fixture evidence gap.",
+      };
 }
 
 test("every authorization case passes clean and contributes to the scoped report", async () => {
@@ -73,7 +107,7 @@ test("every authorization case passes clean and contributes to the scoped report
   const unobserved = new Set(
     AUTHORIZATION_CASES.flatMap((testCase) =>
       testCase.requirements
-        .filter(({ id }) => testCase.unjudged?.[id] !== undefined)
+        .filter(({ id }) => expectedUnjudged(testCase).includes(id))
         .map((record) => assertionId(testCase, record))
     )
   );
@@ -100,6 +134,9 @@ const ALSO_OBSERVED_BY: Readonly<Record<string, readonly string[]>> = {
   "AS-30a": ["AS-30d/authorization-family-unmet-minimum-is-access-denied"],
   // Answering the owner-dependent request with the public error is also a client-visible reason for the owner's private state.
   "AS-27c": ["AS-27d/authorization-family-owner-declaration-failure-is-eligibility"],
+  // The fixture's historical AS-46a switch removes the narrowing disposition disclosure
+  // in Core 2562; it is witnessed under AS-46c, not the security-revocation duty AS-46a.
+  "AS-46a": ["AS-46a/authorization-family-narrowing-by-revoke-and-reissue"],
 };
 
 for (const fault of AUTHORIZATION_FAULTS) {
@@ -108,8 +145,15 @@ for (const fault of AUTHORIZATION_FAULTS) {
     for (const [index, result] of results.entries()) {
       const testCase = AUTHORIZATION_CASES[index];
       assert.ok(testCase);
-      const observes = cites(testCase, fault) || ALSO_OBSERVED_BY[fault]?.includes(testCase.caseId) === true;
-      assert.equal(result.outcome, observes ? "fail" : "pass", JSON.stringify(result));
+      // Core 2515 private-capability and Core 2550 earlier-consent evidence (among the
+      // explicitly annotated inputs) are absent in this fixture. A citation alone does not
+      // mean an injected fault at that unobserved duty was decided by this case.
+      const observes =
+        (cites(testCase, fault) && !expectedUnjudged(testCase).includes(fault)) ||
+        ALSO_OBSERVED_BY[fault]?.includes(testCase.caseId) === true;
+      const judgesNone = testCase.requirements.every(({ id }) => expectedUnjudged(testCase).includes(id));
+      const baseline = judgesNone ? "not-verified" : "pass";
+      assert.equal(result.outcome, observes ? "fail" : baseline, JSON.stringify(result));
     }
   });
 }

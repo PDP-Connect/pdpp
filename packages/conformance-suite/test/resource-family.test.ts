@@ -82,7 +82,7 @@ test("every fault keys a case and every case cites a fault", () => {
   }
   for (const { caseId, requirements } of RESOURCE_CASES) {
     assert.ok(
-      requirements.some(({ id }) => (RESOURCE_FAULTS as readonly string[]).includes(id)),
+      requirements.some(({ id }) => RESOURCE_FAULTS.some((fault) => fault === id || ALSO_FAILS[fault]?.includes(id))),
       caseId
     );
   }
@@ -111,6 +111,11 @@ const RS6_MISSING = [
   ["RS-23e/blob-fetch-requires-instance-id", "decoded missing-instance refusal or the known blob bytes"],
   ["RS-21a/tokens-bind-to-their-query-context", "decoded token reused under another order reply"],
   ["RS-21b/session-order-expansion-and-opaque-tokens", "decoded expansion refusal or returned session"],
+  // Core 2597: without a decoded referencing record the RS-6 fault does not decide blob authorization.
+  [
+    "RS-18a/blob-served-only-through-a-readable-reference",
+    "decoded blob refusal or bytes matching the authorized control",
+  ],
 ] as const;
 
 /**
@@ -121,6 +126,8 @@ const RS6_MISSING = [
 const ALSO_FAILS: Readonly<Partial<Record<ResourceFault, readonly string[]>>> = {
   "8.3-2b": ["RS-12b"],
   "RS-31a": ["RS-32a"],
+  // The composite stand-in fault also permits expansion under Core 2600.
+  "RS-21a": ["RS-21b"],
 };
 
 for (const fault of RESOURCE_FAULTS) {

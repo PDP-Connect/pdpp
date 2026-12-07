@@ -6,6 +6,7 @@
 // client sends to it. The fixture is deliberately part of the contract: a
 // client case must say which server response made its next request meaningful.
 
+import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash, randomBytes } from "node:crypto";
 import type { IncomingMessage, Server, ServerResponse } from "node:http";
 import { createServer } from "node:http";
@@ -71,6 +72,101 @@ export interface ClientRequest {
   readonly queryString?: string;
   /** Request body as received, retaining repeated form keys in order. */
   readonly rawBody?: string;
+  /** The loopback peer finished writing this response. An uncompleted exchange has no status. */
+  readonly responseStatus?: number;
+  /**
+   * Shape of the response's PDPP-Version header, never its value: exactly the
+   * 0.1 identifier, absent, repeated, or some other single value.
+   */
+  readonly responseVersion?: "0.1" | "absent" | "other" | "repeated";
+}
+
+/** One peer session whose captured exchanges a running client case consumed. */
+export interface CapturedClientSession {
+  readonly requests: () => readonly ClientRequest[];
+}
+
+const captureScope = new AsyncLocalStorage<CapturedClientSession[]>();
+
+/**
+ * Register a peer session created while a client case runs, so the case's
+ * verdict can carry the exchanges it consumed as observed evidence. Outside a
+ * capture scope this is a no-op: arranging a client is not an observation.
+ */
+export function registerCapturedClientSession(requests: () => readonly ClientRequest[]): void {
+  captureScope.getStore()?.push({ requests });
+}
+
+/**
+ * Run one client case and collect every peer session it consumed: the direct
+ * fixture the caller registers, plus each fixture or issuer the case itself
+ * starts. Sessions from a nested capture belong to the outer case too, so a
+ * nested scope reuses the outer registry and reports only its own slice.
+ */
+export async function captureClientSessions<T>(
+  run: () => Promise<T>
+): Promise<{ readonly result: T; readonly sessions: readonly CapturedClientSession[] }> {
+  const existing = captureScope.getStore();
+  if (existing) {
+    const start = existing.length;
+    const result = await run();
+    return { result, sessions: existing.slice(start) };
+  }
+  const sessions: CapturedClientSession[] = [];
+  const result = await captureScope.run(sessions, run);
+  return { result, sessions };
+}
+
+/**
+ * Cursor values a scripted page issued, keyed by the captured exchange that
+ * carried them. The values stay inside the harness: evidence may state that
+ * a later request forwarded an issued value unchanged, never the value.
+ */
+const issuedTokens = new WeakMap<ClientRequest, { cursor?: string; changesSince?: string }>();
+
+export function recordIssuedTokens(
+  request: ClientRequest,
+  issued: { readonly cursor?: string | undefined; readonly changesSince?: string | undefined }
+): void {
+  if (issued.cursor !== undefined || issued.changesSince !== undefined) {
+    issuedTokens.set(request, {
+      ...(issued.cursor === undefined ? {} : { cursor: issued.cursor }),
+      ...(issued.changesSince === undefined ? {} : { changesSince: issued.changesSince }),
+    });
+  }
+}
+
+/** Whether `value` is exactly a token of this kind an earlier captured page issued. */
+export function issuedTokenMatches(
+  requests: readonly ClientRequest[],
+  kind: "cursor" | "changesSince",
+  value: string
+): boolean {
+  return requests.some((request) => issuedTokens.get(request)?.[kind] === value);
+}
+
+/** Carry issued-token facts across the immutable replacement of a captured exchange. */
+export function transferIssuedTokens(from: ClientRequest, to: ClientRequest): void {
+  const issued = issuedTokens.get(from);
+  if (issued) {
+    issuedTokens.set(to, issued);
+  }
+}
+
+/** Classify a finished response's PDPP-Version header without copying its value. */
+export function responseVersionShape(
+  value: string | string[] | number | undefined
+): NonNullable<ClientRequest["responseVersion"]> {
+  if (value === undefined) {
+    return "absent";
+  }
+  if (Array.isArray(value)) {
+    return value.length === 1 && value[0] === "0.1" ? "0.1" : "repeated";
+  }
+  if (value === "0.1") {
+    return "0.1";
+  }
+  return typeof value === "string" && value.includes(",") ? "repeated" : "other";
 }
 
 export interface ClientActionResult {
@@ -193,14 +289,25 @@ export type {
  * HTTP outcome and grant provenance needed by cases; they do not expose
  * client internals.
  */
+export interface ClientDisconnectCapture {
+  /** UI controls observed before the owner interacted, not settings returned by configuration. */
+  readonly choices: readonly { readonly choice: "keep" | "delete"; readonly selected: boolean }[];
+  /** Consequences independently decoded from what the flow actually displayed before any choice. */
+  readonly heldDataConsequences?: { readonly keep?: "retained"; readonly delete?: "deleted" } | null;
+  /** Outcome of trying each branch in a separate fresh, equivalent flow; absent is unobserved. */
+  readonly submittedChoices?: { readonly keep?: boolean; readonly delete?: boolean };
+}
+
 export interface ClientUnderTest {
   /** Attempt the supplied selection through the application's normal authorization path, including local refusals. */
   authorize: (selection: ClientSelection) => Promise<ClientActionResult>;
+  /** Drive and independently capture the owner-facing flow for a disposable fixture; null means no decision. */
+  readonly captureDisconnectFlow?: () => Promise<ClientDisconnectCapture | null>;
   /**
    * Whether the client has local policy that depends on source provenance.
    * Core Section 9 client item 8 binds only such a client ("a client with no
    * provenance-dependent policy has nothing to check"), so the provenance case
-   * is `unsupported` unless this is true. Absent means not declared.
+   * needs policy evidence. False or absent does not independently establish that the condition is inapplicable.
    */
   readonly declaresProvenancePolicy?: boolean;
   readonly fixture: ClientFixture;
@@ -495,6 +602,7 @@ async function startFixture(
     options.blobs
   );
   const requests: ClientRequest[] = [];
+  registerCapturedClientSession(() => requests.slice());
   let respondedWithExpiry = false;
   let tokenIssued = false;
   let refreshIssued = false;
@@ -557,6 +665,18 @@ async function startFixture(
       ...(exchange.rawBody === undefined ? {} : { rawBody: exchange.rawBody }),
     };
     const captureIndex = requests.push(captured) - 1;
+    response.once("finish", () => {
+      const prior = requests[captureIndex];
+      if (prior) {
+        const finished = {
+          ...prior,
+          responseStatus: response.statusCode,
+          responseVersion: responseVersionShape(response.getHeader("pdpp-version")),
+        };
+        transferIssuedTokens(prior, finished);
+        requests[captureIndex] = finished;
+      }
+    });
     if (url.origin !== origin) {
       writeJson(response, 400, { error: "invalid_request" });
       return;
@@ -612,7 +732,9 @@ async function startFixture(
     );
     if (handled) {
       if (handled.pushedRequestUri) {
-        requests[captureIndex] = { ...captured, pushedRequestUri: handled.pushedRequestUri };
+        const pushed = { ...captured, pushedRequestUri: handled.pushedRequestUri };
+        transferIssuedTokens(captured, pushed);
+        requests[captureIndex] = pushed;
       }
       return;
     }
@@ -734,6 +856,10 @@ async function startFixture(
       }
       return;
     }
+    recordIssuedTokens(requests[captureIndex] ?? captured, {
+      cursor: page.nextCursor,
+      changesSince: page.nextChangesSince,
+    });
     writeJson(response, 200, {
       url: url.pathname,
       ...page.extraMembers,

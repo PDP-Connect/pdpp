@@ -284,14 +284,17 @@ test("every held-data case reads Not verified or runs to an outcome; none throws
   }
 });
 
-test("CL-2 judges the seeded token on the peer's wire, so UU API's own envelope no longer decides it", async () => {
+test("CL-2 stays unverified when the case does not record the seeded-token exchange as evidence", async () => {
   // A UU API stand-in that forwards the seeded token to the peer and answers its caller with a 503 envelope.
   const seeds: UuApiGrantSeed[] = [];
+  const peerStatuses: number[] = [];
   const uu = await fakeUu(async () => {
     const [seed] = seeds;
-    await fetch(`${seed?.coreQueryBaseUrl}/streams/fixture_stream/records`, {
+    const peer = await fetch(`${seed?.coreQueryBaseUrl}/streams/fixture_stream/records`, {
       headers: { Authorization: `Bearer ${seed?.accessToken}`, "PDPP-Version": "0.1" },
     });
+    peerStatuses.push(peer.status);
+    await peer.arrayBuffer();
     return { status: 503, body: { error: "lifecycle_unavailable" } };
   });
   const adapter = createUuApiAdapter({
@@ -309,7 +312,13 @@ test("CL-2 judges the seeded token on the peer's wire, so UU API's own envelope 
       ({ caseId }) => caseId === "CL-2/grant-revocation-stops-further-requests"
     );
     assert.ok(testCase);
-    assert.equal((await runFamilyCase(testCase, adapter)).outcome, "pass");
+    const result = await runFamilyCase(testCase, adapter);
+    // Core lines 2621 and 2787: prove the 401 stop and access-token use, not the product's app-facing 503.
+    assert.deepEqual(peerStatuses, [401]);
+    assert.equal(uu.seen.length, 1);
+    assert.equal(result.outcome, "not-verified");
+    assert.ok(result.outcome === "not-verified");
+    assert.ok(result.missingInput.includes("Observed evidence"));
   } finally {
     await uu.close();
   }

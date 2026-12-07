@@ -106,10 +106,24 @@ if [[ -n "$(git status --porcelain)" ]]; then
   printf 'Expected a clean PDPP suite checkout for reproducible provenance.\n' >&2
   exit 64
 fi
-printf '{"schema_version":1,"target":"vana-com/uu-api","target_role":"client","target_commit":"%s","reference_commit":"%s","reference_pin":%s,"suite_commit":"%s","target_dirty":false,"suite_dirty":false,"command":"uu-api-target.sh run"}\n' \
-  "$target_commit" "$PIN" "$is_reference" "$suite_commit" > "$UU_OUT/uu-api.provenance.json"
+# Treat provenance as the completion marker. A process error or partial report
+# must not leave handoff files looking ready. Leave diagnostic logs/receipt private.
+committed=false
+marker=
+cleanup_handoff() {
+  if [[ "$committed" != true ]]; then
+    rm -f -- "$UU_OUT/uu-api.report.json" "$UU_OUT/uu-api.report.md" "$UU_OUT/uu-api.provenance.json"
+    [[ -z "$marker" ]] || rm -f -- "$marker"
+  fi
+}
+trap cleanup_handoff EXIT
 rc=0
-test-sandbox --net none --pg 18 --mem 16G --timeout 1500 --receipt "$UU_OUT/sandbox-receipt.json" -- bash "$0" inner || rc=$?
-[[ "$rc" != 64 ]] || exit 64
-[[ -s "$UU_OUT/uu-api.report.json" ]] || exit 70
-case "$rc" in 0|1|2) exit "$rc" ;; *) exit 70 ;; esac
+TEST_SANDBOX_REQUIRE=1 test-sandbox --net none --pg 18 --mem 16G --timeout 1500 --receipt "$UU_OUT/sandbox-receipt.json" -- bash "$0" inner || rc=$?
+case "$rc" in 0|1|2) ;; 64) exit 64 ;; *) exit 70 ;; esac
+[[ -s "$UU_OUT/uu-api.report.json" && -s "$UU_OUT/uu-api.report.md" ]] || exit 70
+marker=$(mktemp "$UU_OUT/.uu-api.provenance.XXXXXX") || exit 70
+printf '{"schema_version":1,"target":"vana-com/uu-api","target_role":"client","target_commit":"%s","reference_commit":"%s","reference_pin":%s,"suite_commit":"%s","target_dirty":false,"suite_dirty":false,"command":"uu-api-target.sh run","assessment_exit_code":%s}\n' \
+  "$target_commit" "$PIN" "$is_reference" "$suite_commit" "$rc" > "$marker" || exit 70
+mv -- "$marker" "$UU_OUT/uu-api.provenance.json" || exit 70
+committed=true
+exit "$rc"

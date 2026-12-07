@@ -19,6 +19,8 @@ import { ReferenceTargetAdapter } from "../src/targets/reference-adapter.ts";
 import { CLIENT_CASES } from "../src/tests/client.ts";
 import { CLIENT_DISCRIMINATION_MATRIX } from "./fixtures/proof-registry.ts";
 
+const CURSOR_VALUE = /eyJjdXJzb3IiOi|constructed-by-client/u;
+
 function caseById(caseId: string) {
   const conformanceCase = CLIENT_CASES.find((candidate) => candidate.caseId === caseId);
   assert.ok(conformanceCase, `No client case with id ${caseId}`);
@@ -34,6 +36,18 @@ async function runClientCase(caseId: string, defects: readonly ClientDefect[]) {
     await client.fixture.close();
   }
 }
+
+it("CL-3 records the completed exchange without exposing either cursor", async () => {
+  const id = "CL-3/forwards-cursors-as-opaque-values";
+  const clean = await runClientCase(id, []);
+  assert.equal(clean.outcome, "pass", clean.detail ?? "(no detail)");
+  assert.equal(clean.evidence?.length, 2);
+  assert.ok(JSON.stringify(clean.evidence).includes("issued cursor was forwarded unchanged"));
+  assert.doesNotMatch(JSON.stringify(clean), CURSOR_VALUE);
+  const bad = await runClientCase(id, ["construct-cursor"]);
+  assert.equal(bad.outcome, "fail", bad.detail ?? "(no detail)");
+  assert.doesNotMatch(JSON.stringify(bad), CURSOR_VALUE);
+});
 
 it("CL-32 fails a decoded seeded read missing its known record and leaves an undecoded read unverified", async () => {
   const assertReadOutcome = async (
