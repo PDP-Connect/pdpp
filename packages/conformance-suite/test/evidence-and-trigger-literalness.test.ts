@@ -8,11 +8,14 @@ import { test } from "node:test";
 import type { ResourcesFamily } from "../src/harness/families/resources.ts";
 import { runFamilyAssertions } from "../src/harness/runner.ts";
 import { caseRole } from "../src/report/requirements.ts";
+import { TOPOLOGY_CONDITIONS } from "../src/requirements/applicability.ts";
 import { clauseById } from "../src/requirements/matrix.ts";
-import { requirementRecord } from "../src/requirements/records/index.ts";
+import { CORE_RECORDS, requirementRecord } from "../src/requirements/records/index.ts";
+import { normalizeSpecText } from "../src/requirements/spec-scan.ts";
 import { PROFILE_EVIDENCE_CASE } from "../src/tests/resource-family-evidence-profile.ts";
 
 const CORE = readFileSync(new URL("../spec/spec-core.md", import.meta.url), "utf8").split("\n");
+const REPLY_EQUALITY_NOTE = /reply-equality duty, RS-32a, not the lookup-order duty, RS-32b/u;
 const STORE = "instance-fixture";
 const ORIGIN = "https://fixture.invalid";
 const RECORDS = `${ORIGIN}/streams/items/records`;
@@ -23,7 +26,10 @@ const issue = (result: Awaited<ReturnType<typeof read>>, id: string) => {
   return row;
 };
 
-function fixture(t: TestContext, options: { unknownItem?: boolean; tombstoneEvidence?: boolean } = {}): ResourcesFamily {
+function fixture(
+  t: TestContext,
+  options: { unknownItem?: boolean; tombstoneEvidence?: boolean } = {}
+): ResourcesFamily {
   let current = "";
   let deleted = false;
   const row = (id: string) => ({ object: "record", id, instance_id: STORE, stream: "items" });
@@ -31,10 +37,12 @@ function fixture(t: TestContext, options: { unknownItem?: boolean; tombstoneEvid
     const url = new URL(input);
     assert.equal(url.origin, ORIGIN);
     if (url.href === `${RECORDS}/seed`) {
-      return Promise.resolve(Response.json({
-        ...row("seed"),
-        ...(options.unknownItem && { evidence: [{}] }),
-      }));
+      return Promise.resolve(
+        Response.json({
+          ...row("seed"),
+          ...(options.unknownItem && { evidence: [{}] }),
+        })
+      );
     }
     assert.equal(`${url.origin}${url.pathname}`, RECORDS);
     assert.ok(current);
@@ -44,9 +52,11 @@ function fixture(t: TestContext, options: { unknownItem?: boolean; tombstoneEvid
     }
     assert.equal(url.searchParams.get("changes_since"), "complete-fixture-page");
     assert.equal(deleted, true);
-    return Promise.resolve(Response.json({
-      data: [{ ...row(current), deleted: true, ...(options.tombstoneEvidence && { evidence: [] }) }],
-    }));
+    return Promise.resolve(
+      Response.json({
+        data: [{ ...row(current), deleted: true, ...(options.tombstoneEvidence && { evidence: [] }) }],
+      })
+    );
   });
   return {
     kind: "resources",
@@ -125,16 +135,34 @@ test("a tombstone with an evidence member is still a failure, never a sampled pa
 test("changed triggers are literal Core or unconditional, and the reply comparison cites RS-32a", () => {
   assert.deepEqual(requirementRecord("5.8-4-cl").trigger, { kind: "unconditional" });
   assert.deepEqual(requirementRecord("5.8-4-rs").trigger, { kind: "unconditional" });
-  for (const id of ["CL-19b", "CL-26b", "7.18-21"]) {
-    const { trigger } = requirementRecord(id);
-    assert.ok(trigger.kind === "core-condition", id);
-    assert.ok(CORE[trigger.coreLine - 1]?.includes(trigger.condition), id);
-  }
   const erasure = requirementRecord("7.18-21").trigger;
   assert.ok(erasure.kind === "core-condition");
   assert.equal(erasure.coreLine, 1650);
   const comparison = "RS-32/staged-current-schema-does-not-affect-denial";
   assert.ok(clauseById("4.7-18")?.caseIds.includes(comparison));
-  assert.match(clauseById("4.7-18")?.gapNote ?? "", /reply-equality duty, RS-32a, not the lookup-order duty, RS-32b/u);
+  assert.match(clauseById("4.7-18")?.gapNote ?? "", REPLY_EQUALITY_NOTE);
   assert.equal(caseRole(comparison), "resource-server");
+});
+
+test("every record's trigger condition is a verbatim span of the Core line it cites", () => {
+  // Reports label a trigger "Core condition (line N)", so its words must be Core's, under the same plain-text
+  // normalization as record text. A capability gate and a topology condition cite Core too and are held to the same rule.
+  const cited = [
+    ...CORE_RECORDS.map(({ id, trigger }) => ({ id, trigger })),
+    ...Object.entries(TOPOLOGY_CONDITIONS).map(([id, condition]) => ({
+      id,
+      trigger: { kind: "core-condition" as const, ...condition },
+    })),
+  ];
+  const paraphrased = cited.flatMap(({ id, trigger }) => {
+    if (trigger.kind === "unconditional") {
+      return [];
+    }
+    const line = normalizeSpecText(CORE[trigger.coreLine - 1] ?? "");
+    const { condition } = trigger;
+    return condition.trim() === condition && condition.length > 0 && line.includes(condition)
+      ? []
+      : [`${id} (line ${trigger.coreLine}): ${condition}`];
+  });
+  assert.deepEqual(paraphrased, []);
 });

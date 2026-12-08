@@ -1395,7 +1395,7 @@ export function finiteWireDeadline(seconds: unknown, offsetMs: number, afterMs: 
 
 /** Two seconds covers the whole-second rounding of expires_in and exp plus the time between the two replies. */
 const EXPIRY_TOLERANCE_MS = 2000;
-const EXPIRY_CONDITION = { coreLine: 2736, condition: "The access token has no expiration" } as const;
+const EXPIRY_CONDITION = { coreLine: 2736, condition: "when the access token has no expiration" } as const;
 
 /**
  * S10-token-security-7: expires_in is the lifetime that the introspection exp states, both measured from the grant's
@@ -2650,7 +2650,7 @@ const existingErasureClocks = defineCase(
 const SELF_CONTAINED_SHAPE = /^[\w-]+\.[\w-]+\.[\w-]+$/u;
 const SELF_CONTAINED_CONDITION = {
   coreLine: 2730,
-  condition: "The deployment uses self-contained JWT access tokens",
+  condition: "Self-contained JWTs are allowed as an optimization",
 } as const;
 const isGrantElement = (value: unknown) => {
   const element = object(value);

@@ -15,13 +15,13 @@ const record = (id: string) => {
 // A Core prohibition that applies whenever its situation occurs must never be
 // Not applicable because an implementation does not claim an optional capability.
 const NOT_CAPABILITY_GATED: readonly (readonly [string, "unconditional" | "core-condition"])[] = [
-  ["6.8-24a", "core-condition"],
+  ["6.8-24a", "unconditional"],
   ["6.8-24b", "unconditional"],
   ["6.L1156-1", "core-condition"],
   ["6.R1041-1", "core-condition"],
   ["6.12-2", "core-condition"],
   ["7.5-1b", "core-condition"],
-  ["8.L2193a", "core-condition"],
+  ["8.L2193a", "unconditional"],
   ["8.2-8", "core-condition"],
   ["6.6-4", "core-condition"],
   ["6.8-19", "core-condition"],

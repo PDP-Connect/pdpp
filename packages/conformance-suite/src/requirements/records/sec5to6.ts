@@ -33,11 +33,7 @@ export const SEC5TO6_RECORDS: readonly RequirementRecord[] = [
     level: "must",
     role: "source-declaration",
     text: "It is REQUIRED when any display value is a language map.",
-    trigger: {
-      condition: "Any display value in the declaration is a language map.",
-      coreLine: 781,
-      kind: "core-condition",
-    },
+    trigger: { condition: "when any display value is a language map", coreLine: 781, kind: "core-condition" },
   },
   {
     coreLine: 787,
@@ -56,7 +52,7 @@ export const SEC5TO6_RECORDS: readonly RequirementRecord[] = [
     role: "authorization-server",
     text: "For client reads, the AS MUST freeze it as `sort_field` when its schema format is `date` or `date-time` and the grant includes it.",
     trigger: {
-      condition: "The cursor field's schema format is date or date-time and the grant includes it.",
+      condition: "when its schema format is `date` or `date-time` and the grant includes it",
       coreLine: 789,
       kind: "core-condition",
     },
@@ -68,7 +64,7 @@ export const SEC5TO6_RECORDS: readonly RequirementRecord[] = [
     level: "must",
     role: "source-declaration",
     text: "MUST reference a top-level field declared in the schema with format `date` or `date-time` (see [consent_time_field](#consent-time-field)).",
-    trigger: { condition: "The stream declares `consent_time_field`.", coreLine: 790, kind: "core-condition" },
+    trigger: { condition: "streams that declare a `consent_time_field`", coreLine: 1200, kind: "core-condition" },
   },
   {
     coreLine: 791,
@@ -95,7 +91,7 @@ export const SEC5TO6_RECORDS: readonly RequirementRecord[] = [
     level: "must",
     role: "source-declaration",
     text: "If `$schema` is present, it MUST equal `https://json-schema.org/draft/2020-12/schema`.",
-    trigger: { condition: "A stream schema carries `$schema`.", coreLine: 798, kind: "core-condition" },
+    trigger: { condition: "If `$schema` is present", coreLine: 798, kind: "core-condition" },
   },
   {
     coreLine: 798,
@@ -113,7 +109,7 @@ export const SEC5TO6_RECORDS: readonly RequirementRecord[] = [
     level: "must",
     role: "source-declaration",
     text: "Embedded `$ref` and `$dynamicRef` values MUST be local fragment references.",
-    trigger: { condition: "A stream schema embeds `$ref` or `$dynamicRef`.", coreLine: 798, kind: "core-condition" },
+    trigger: { condition: "Embedded `$ref` and `$dynamicRef` values", coreLine: 798, kind: "core-condition" },
   },
   {
     coreLine: 798,
@@ -149,7 +145,7 @@ export const SEC5TO6_RECORDS: readonly RequirementRecord[] = [
     level: "may",
     role: "source-declaration",
     text: "Streams MAY include a `display` object with human-readable metadata for the consent UI.",
-    trigger: { condition: "A stream includes `display`.", coreLine: 811, kind: "core-condition" },
+    trigger: { condition: "Streams MAY include a `display` object", coreLine: 811, kind: "core-condition" },
   },
   {
     coreLine: 815,
@@ -158,7 +154,7 @@ export const SEC5TO6_RECORDS: readonly RequirementRecord[] = [
     level: "should",
     role: "authorization-server",
     text: "If absent, the AS SHOULD display `streams[].description` or fall back to the stream name.",
-    trigger: { condition: "display.label is absent.", coreLine: 815, kind: "core-condition" },
+    trigger: { condition: "If absent", coreLine: 815, kind: "core-condition" },
   },
   {
     coreLine: 816,
@@ -167,7 +163,7 @@ export const SEC5TO6_RECORDS: readonly RequirementRecord[] = [
     level: "may",
     role: "authorization-server",
     text: "If absent, the AS MAY generate a description from the stream schema, or display no detail.",
-    trigger: { condition: "display.detail is absent.", coreLine: 816, kind: "core-condition" },
+    trigger: { condition: "If absent", coreLine: 816, kind: "core-condition" },
   },
   {
     coreLine: 817,
@@ -185,7 +181,11 @@ export const SEC5TO6_RECORDS: readonly RequirementRecord[] = [
     level: "must",
     role: "source-declaration",
     text: "Each key MUST name a top-level field declared in `streams[].schema`, and the AS MUST reject a declaration with any other key.",
-    trigger: { condition: "A stream declares `display.fields`.", coreLine: 817, kind: "core-condition" },
+    trigger: {
+      condition: "Optional per-field consent text, keyed by top-level field name",
+      coreLine: 817,
+      kind: "core-condition",
+    },
   },
   {
     coreLine: 819,
@@ -203,11 +203,7 @@ export const SEC5TO6_RECORDS: readonly RequirementRecord[] = [
     level: "must",
     role: "source-declaration",
     text: "Each key of a language map MUST be a well-formed BCP 47 language tag.",
-    trigger: {
-      condition: "Any display value in the declaration is a language map.",
-      coreLine: 856,
-      kind: "core-condition",
-    },
+    trigger: { condition: "When any display value is a language map", coreLine: 858, kind: "core-condition" },
   },
   {
     coreLine: 856,
@@ -216,11 +212,7 @@ export const SEC5TO6_RECORDS: readonly RequirementRecord[] = [
     level: "must",
     role: "source-declaration",
     text: "Keys MUST be unique when compared without regard to case.",
-    trigger: {
-      condition: "Any display value in the declaration is a language map.",
-      coreLine: 856,
-      kind: "core-condition",
-    },
+    trigger: { condition: "When any display value is a language map", coreLine: 858, kind: "core-condition" },
   },
   {
     coreLine: 856,
@@ -229,11 +221,7 @@ export const SEC5TO6_RECORDS: readonly RequirementRecord[] = [
     level: "must",
     role: "source-declaration",
     text: "Each value MUST be a non-empty string, and a map MUST have at least one entry.",
-    trigger: {
-      condition: "Any display value in the declaration is a language map.",
-      coreLine: 856,
-      kind: "core-condition",
-    },
+    trigger: { condition: "When any display value is a language map", coreLine: 858, kind: "core-condition" },
   },
   {
     coreLine: 856,
@@ -242,11 +230,7 @@ export const SEC5TO6_RECORDS: readonly RequirementRecord[] = [
     level: "must",
     role: "declaration-publisher",
     text: "The publisher MUST make every version of one value state the same meaning: a language map carries translations, not different descriptions.",
-    trigger: {
-      kind: "core-condition",
-      coreLine: 856,
-      condition: "A display value is a language map with more than one language version.",
-    },
+    trigger: { kind: "core-condition", coreLine: 858, condition: "When any display value is a language map" },
   },
   {
     coreLine: 856,
@@ -255,11 +239,7 @@ export const SEC5TO6_RECORDS: readonly RequirementRecord[] = [
     level: "should",
     role: "source-declaration",
     text: "A publisher SHOULD include a key with only a primary language subtag, such as `es`, so that a regional preference such as `es-MX` finds it.",
-    trigger: {
-      condition: "Any display value in the declaration is a language map.",
-      coreLine: 856,
-      kind: "core-condition",
-    },
+    trigger: { condition: "When any display value is a language map", coreLine: 858, kind: "core-condition" },
   },
   {
     coreLine: 858,
@@ -269,7 +249,7 @@ export const SEC5TO6_RECORDS: readonly RequirementRecord[] = [
     role: "authorization-server",
     text: "Otherwise the declaration does not state its language, and the AS MUST NOT assume one.",
     trigger: {
-      condition: "A plain-string display value in a declaration without display.default_language.",
+      condition: "Otherwise the declaration does not state its language",
       coreLine: 858,
       kind: "core-condition",
     },
@@ -281,11 +261,7 @@ export const SEC5TO6_RECORDS: readonly RequirementRecord[] = [
     level: "must",
     role: "source-declaration",
     text: "When any display value is a language map, `display.default_language` MUST be present, and every language map MUST have a key that matches it without regard to case.",
-    trigger: {
-      condition: "Any display value in the declaration is a language map.",
-      coreLine: 858,
-      kind: "core-condition",
-    },
+    trigger: { condition: "When any display value is a language map", coreLine: 858, kind: "core-condition" },
   },
   {
     coreLine: 858,
@@ -321,7 +297,7 @@ export const SEC5TO6_RECORDS: readonly RequirementRecord[] = [
     level: "must",
     role: "source-declaration",
     text: "Field type: A `consent_time_field` MUST be a top-level field whose schema declares format `date` (RFC 3339 `full-date`) or `date-time` (RFC 3339 `date-time`, which always has an offset).",
-    trigger: { condition: "The stream declares `consent_time_field`.", coreLine: 790, kind: "core-condition" },
+    trigger: { condition: "streams that declare a `consent_time_field`", coreLine: 1200, kind: "core-condition" },
   },
   {
     coreLine: 875,
@@ -330,7 +306,7 @@ export const SEC5TO6_RECORDS: readonly RequirementRecord[] = [
     level: "may",
     role: "source-declaration",
     text: "The schema MAY allow null.",
-    trigger: { condition: "The consent time field's schema allows null.", coreLine: 875, kind: "core-condition" },
+    trigger: { condition: "If the field's schema allows null", coreLine: 885, kind: "core-condition" },
   },
   {
     coreLine: 875,
@@ -349,7 +325,7 @@ export const SEC5TO6_RECORDS: readonly RequirementRecord[] = [
     role: "source-declaration",
     text: "A stream whose records can do this MUST declare `consent_time_content_may_exceed: true`.",
     trigger: {
-      condition: "A stream's records can contain data from outside their own consent_time_field value.",
+      condition: "Some records contain data from outside their own time value",
       coreLine: 877,
       kind: "core-condition",
     },
@@ -361,11 +337,7 @@ export const SEC5TO6_RECORDS: readonly RequirementRecord[] = [
     level: "must",
     role: "authorization-server",
     text: "For a time-bounded grant on such a stream, the AS MUST tell the owner that matched records can contain data from outside the bounds, and say what the matched value is.",
-    trigger: {
-      condition: "A time-bounded grant on a stream that declares consent_time_content_may_exceed.",
-      coreLine: 877,
-      kind: "core-condition",
-    },
+    trigger: { condition: "For a time-bounded grant on such a stream", coreLine: 877, kind: "core-condition" },
   },
   {
     coreLine: 877,
@@ -374,11 +346,7 @@ export const SEC5TO6_RECORDS: readonly RequirementRecord[] = [
     level: "must-not",
     role: "authorization-server",
     text: "The AS MUST NOT present such a grant as limited to data inside the bounds.",
-    trigger: {
-      condition: "A time-bounded grant on a stream that declares consent_time_content_may_exceed.",
-      coreLine: 877,
-      kind: "core-condition",
-    },
+    trigger: { condition: "For a time-bounded grant on such a stream", coreLine: 877, kind: "core-condition" },
   },
   {
     coreLine: 877,
@@ -423,7 +391,7 @@ export const SEC5TO6_RECORDS: readonly RequirementRecord[] = [
     level: "must",
     role: "authorization-server",
     text: 'For a `date` field, the consent text MUST state whose day the value is, as the field\'s declared meaning describes it: for example "the day Oura assigns, in your local time" or "the budget date you entered in YNAB".',
-    trigger: { condition: "The consent_time_field has format date.", coreLine: 882, kind: "core-condition" },
+    trigger: { condition: "For a `date` field", coreLine: 882, kind: "core-condition" },
   },
   {
     coreLine: 883,
@@ -432,7 +400,7 @@ export const SEC5TO6_RECORDS: readonly RequirementRecord[] = [
     level: "must",
     role: "authorization-server",
     text: "A `continuous` grant with `since` and no `until` MUST be described as covering records since that bound, including new records as they arrive.",
-    trigger: { condition: "A continuous grant has since and no until.", coreLine: 883, kind: "core-condition" },
+    trigger: { condition: "A `continuous` grant with `since` and no `until`", coreLine: 883, kind: "core-condition" },
   },
   {
     coreLine: 883,
@@ -441,7 +409,7 @@ export const SEC5TO6_RECORDS: readonly RequirementRecord[] = [
     level: "must-not",
     role: "authorization-server",
     text: "It MUST NOT be described as a rolling window.",
-    trigger: { condition: "A continuous grant has since and no until.", coreLine: 883, kind: "core-condition" },
+    trigger: { condition: "A `continuous` grant with `since` and no `until`", coreLine: 883, kind: "core-condition" },
   },
   {
     coreLine: 884,
@@ -450,7 +418,7 @@ export const SEC5TO6_RECORDS: readonly RequirementRecord[] = [
     level: "must",
     role: "authorization-server",
     text: "For a `continuous` grant, the AS MUST tell the owner that the client can see records leave the window when their time values change (see [Time constraint semantics](#time-constraint-semantics)).",
-    trigger: { condition: "The grant is continuous.", coreLine: 884, kind: "core-condition" },
+    trigger: { condition: "For a `continuous` grant", coreLine: 884, kind: "core-condition" },
   },
   {
     coreLine: 885,
@@ -459,7 +427,7 @@ export const SEC5TO6_RECORDS: readonly RequirementRecord[] = [
     level: "should",
     role: "authorization-server",
     text: "If the field's schema allows null, the AS SHOULD tell the owner that records without a value are not included.",
-    trigger: { condition: "The consent_time_field's schema allows null.", coreLine: 885, kind: "core-condition" },
+    trigger: { condition: "If the field's schema allows null", coreLine: 885, kind: "core-condition" },
   },
   {
     coreLine: 916,
@@ -468,7 +436,7 @@ export const SEC5TO6_RECORDS: readonly RequirementRecord[] = [
     level: "may",
     role: "source-declaration",
     text: "Declaration publishers MAY suggest views.",
-    trigger: { condition: "A stream suggests views.", coreLine: 916, kind: "core-condition" },
+    trigger: { condition: "Declaration publishers MAY suggest views", coreLine: 916, kind: "core-condition" },
   },
   {
     coreLine: 916,
@@ -522,7 +490,7 @@ export const SEC5TO6_RECORDS: readonly RequirementRecord[] = [
     level: "must",
     role: "source-declaration",
     text: "For a `provider_native` source, `source.id` MUST be identical to the protected-resource identifier the authorization server has already accepted for that resource.",
-    trigger: { condition: "The source is provider_native.", coreLine: 936, kind: "core-condition" },
+    trigger: { condition: "For a `provider_native` source", coreLine: 936, kind: "core-condition" },
   },
   {
     coreLine: 936,
@@ -531,7 +499,7 @@ export const SEC5TO6_RECORDS: readonly RequirementRecord[] = [
     level: "must",
     role: "authorization-server",
     text: "The authorization server MUST reject any mismatch before consent or grant issuance.",
-    trigger: { condition: "The source is provider_native.", coreLine: 936, kind: "core-condition" },
+    trigger: { condition: "For a `provider_native` source", coreLine: 936, kind: "core-condition" },
   },
   {
     coreLine: 938,
@@ -567,7 +535,7 @@ export const SEC5TO6_RECORDS: readonly RequirementRecord[] = [
     level: "must",
     role: "authorization-server",
     text: "When retrieving a declaration, the authorization server MUST use HTTPS without ambient credentials.",
-    trigger: { condition: "The AS retrieves a declaration.", coreLine: 942, kind: "core-condition" },
+    trigger: { condition: "When retrieving a declaration", coreLine: 942, kind: "core-condition" },
   },
   {
     coreLine: 942,
@@ -576,7 +544,7 @@ export const SEC5TO6_RECORDS: readonly RequirementRecord[] = [
     level: "must",
     role: "authorization-server",
     text: "It MUST validate every redirect target and the final URL against its accepted declaration pointer and network policy.",
-    trigger: { condition: "The AS retrieves a declaration.", coreLine: 942, kind: "core-condition" },
+    trigger: { condition: "When retrieving a declaration", coreLine: 942, kind: "core-condition" },
   },
   {
     coreLine: 942,
@@ -586,7 +554,7 @@ export const SEC5TO6_RECORDS: readonly RequirementRecord[] = [
     role: "authorization-server",
     text: "It MUST reject a declaration that requires automatic retrieval of a remote schema, and MUST fail closed when any check fails.",
     trigger: {
-      condition: "The AS retrieves a declaration that requires automatic retrieval of a remote schema.",
+      condition: "a declaration that requires automatic retrieval of a remote schema",
       coreLine: 942,
       kind: "core-condition",
     },
@@ -598,7 +566,7 @@ export const SEC5TO6_RECORDS: readonly RequirementRecord[] = [
     level: "must",
     role: "authorization-server",
     text: "It MUST reject a declaration that requires automatic retrieval of a remote schema, and MUST fail closed when any check fails.",
-    trigger: { condition: "A retrieval check fails.", coreLine: 942, kind: "core-condition" },
+    trigger: { condition: "when any check fails", coreLine: 942, kind: "core-condition" },
   },
   {
     coreLine: 944,
@@ -608,7 +576,7 @@ export const SEC5TO6_RECORDS: readonly RequirementRecord[] = [
     role: "authorization-server",
     text: "The authorization server MUST validate the destination address against its network policy immediately before each connection attempt, including each redirect hop.",
     trigger: {
-      condition: "The AS makes a connection attempt to retrieve a declaration.",
+      condition: "immediately before each connection attempt, including each redirect hop",
       coreLine: 944,
       kind: "core-condition",
     },
@@ -621,7 +589,7 @@ export const SEC5TO6_RECORDS: readonly RequirementRecord[] = [
     role: "authorization-server",
     text: "It MUST connect only to an address from that validated result.",
     trigger: {
-      condition: "The AS makes a connection attempt to retrieve a declaration.",
+      condition: "immediately before each connection attempt, including each redirect hop",
       coreLine: 944,
       kind: "core-condition",
     },
@@ -723,7 +691,7 @@ export const SEC5TO6_RECORDS: readonly RequirementRecord[] = [
     level: "must",
     role: "authorization-server",
     text: "If the resolved metadata contains a display name, the AS MUST display it to the user during consent.",
-    trigger: { condition: "The resolved metadata contains a display name.", coreLine: 1030, kind: "core-condition" },
+    trigger: { condition: "If the resolved metadata contains a display name", coreLine: 1030, kind: "core-condition" },
   },
   {
     coreLine: 1030,
@@ -732,7 +700,7 @@ export const SEC5TO6_RECORDS: readonly RequirementRecord[] = [
     level: "must",
     role: "authorization-server",
     text: "If no display name is available, the AS MUST display `client_id` as the requester identity.",
-    trigger: { condition: "No display name is available.", coreLine: 1030, kind: "core-condition" },
+    trigger: { condition: "If no display name is available", coreLine: 1030, kind: "core-condition" },
   },
   {
     coreLine: 1031,
@@ -742,7 +710,7 @@ export const SEC5TO6_RECORDS: readonly RequirementRecord[] = [
     role: "authorization-server",
     text: "If the resolved metadata contains `policy_uri` or `tos_uri`, the AS SHOULD present each during consent.",
     trigger: {
-      condition: "The resolved metadata contains policy_uri or tos_uri.",
+      condition: "If the resolved metadata contains `policy_uri` or `tos_uri`",
       coreLine: 1031,
       kind: "core-condition",
     },
@@ -754,7 +722,7 @@ export const SEC5TO6_RECORDS: readonly RequirementRecord[] = [
     level: "must",
     role: "authorization-server",
     text: "If it issues a grant, the corresponding field in `client.client_display` MUST contain the exact URI presented as text or as a link target; a URI not presented MUST be omitted from that field.",
-    trigger: { condition: "The AS issues a grant.", coreLine: 1031, kind: "core-condition" },
+    trigger: { condition: "If it issues a grant", coreLine: 1031, kind: "core-condition" },
   },
   {
     coreLine: 1032,
@@ -764,7 +732,7 @@ export const SEC5TO6_RECORDS: readonly RequirementRecord[] = [
     role: "authorization-server",
     text: 'If the server has a positive trust signal for the client (e.g., verified domain control, trust registry membership), it MUST render that status distinctly (e.g., a "verified" badge).',
     trigger: {
-      condition: "The AS has a positive trust signal for the client.",
+      condition: "If the server has a positive trust signal for the client",
       coreLine: 1032,
       kind: "core-condition",
     },
@@ -776,11 +744,7 @@ export const SEC5TO6_RECORDS: readonly RequirementRecord[] = [
     level: "must",
     role: "authorization-server",
     text: 'If it has no positive trust signal, it MUST treat the client as unverified and SHOULD display an "unverified app" indicator.',
-    trigger: {
-      condition: "The AS has no positive trust signal for the client.",
-      coreLine: 1032,
-      kind: "core-condition",
-    },
+    trigger: { condition: "If it has no positive trust signal", coreLine: 1032, kind: "core-condition" },
   },
   {
     coreLine: 1032,
@@ -789,11 +753,7 @@ export const SEC5TO6_RECORDS: readonly RequirementRecord[] = [
     level: "should",
     role: "authorization-server",
     text: 'If it has no positive trust signal, it MUST treat the client as unverified and SHOULD display an "unverified app" indicator.',
-    trigger: {
-      condition: "The AS has no positive trust signal for the client.",
-      coreLine: 1032,
-      kind: "core-condition",
-    },
+    trigger: { condition: "If it has no positive trust signal", coreLine: 1032, kind: "core-condition" },
   },
   {
     coreLine: 1033,
@@ -812,7 +772,8 @@ export const SEC5TO6_RECORDS: readonly RequirementRecord[] = [
     role: "authorization-server",
     text: 'The AS MAY treat verified domain control as a positive trust signal under obligation 4, and when it does it MUST name the verified domain rather than assert an unqualified verification (for example "Verified domain: example.com", not "Verified app").',
     trigger: {
-      condition: "The AS treats verified domain control as a positive trust signal.",
+      condition:
+        "The AS MAY treat verified domain control as a positive trust signal under obligation 4, and when it does",
       coreLine: 1033,
       kind: "core-condition",
     },
@@ -825,7 +786,7 @@ export const SEC5TO6_RECORDS: readonly RequirementRecord[] = [
     role: "authorization-server",
     text: "It is not an assertion about the client's conduct, its data practices, or any review by the AS operator, and the AS MUST NOT present it as one.",
     trigger: {
-      condition: "The AS treats verified domain control as a positive trust signal.",
+      condition: "The AS MAY treat verified domain control as a positive trust signal under obligation 4",
       coreLine: 1033,
       kind: "core-condition",
     },
@@ -855,7 +816,7 @@ export const SEC5TO6_RECORDS: readonly RequirementRecord[] = [
     level: "should",
     role: "authorization-server",
     text: "For unverified clients, the AS SHOULD generate a monogram from the resolved display name.",
-    trigger: { condition: "The client is unverified.", coreLine: 1034, kind: "core-condition" },
+    trigger: { condition: "For unverified clients", coreLine: 1034, kind: "core-condition" },
   },
   {
     coreLine: 1035,
@@ -865,7 +826,7 @@ export const SEC5TO6_RECORDS: readonly RequirementRecord[] = [
     role: "authorization-server",
     text: "If neither resolved metadata nor inline `client_display` provides a display name, the consent UI SHOULD clearly indicate that the client has not provided display metadata.",
     trigger: {
-      condition: "Neither resolved metadata nor inline client_display provides a display name.",
+      condition: "If neither resolved metadata nor inline `client_display` provides a display name",
       coreLine: 1035,
       kind: "core-condition",
     },
@@ -886,11 +847,7 @@ export const SEC5TO6_RECORDS: readonly RequirementRecord[] = [
     level: "must-not",
     role: "authorization-server",
     text: "The user grant remains the authorization boundary, and the field MUST NOT contain secrets, access tokens, owner-scoped clients, dynamically registered clients, or private registration state.",
-    trigger: {
-      condition: "The AS publishes the pdpp_pre_registered_public_clients field.",
-      coreLine: 1041,
-      kind: "core-condition",
-    },
+    trigger: { condition: "Each `pdpp_pre_registered_public_clients` entry", coreLine: 1041, kind: "core-condition" },
   },
   {
     coreLine: 1051,
@@ -899,7 +856,11 @@ export const SEC5TO6_RECORDS: readonly RequirementRecord[] = [
     level: "must",
     role: "authorization-server",
     text: 'The AS MUST render `client_claims` content separately from protocol-enforced grant terms and MUST attribute it to the client (e.g., "[client name] says:").',
-    trigger: { condition: "The request carries client_claims.", coreLine: 1045, kind: "core-condition" },
+    trigger: {
+      condition: "The optional `client_claims` object within each `authorization_details` entry",
+      coreLine: 1045,
+      kind: "core-condition",
+    },
   },
   {
     coreLine: 1051,
@@ -908,7 +869,11 @@ export const SEC5TO6_RECORDS: readonly RequirementRecord[] = [
     level: "must-not",
     role: "authorization-server",
     text: "The AS MUST NOT render client claims in the same visual register as protocol-enforced grant terms, structured policy declarations, or declaration-authored data descriptions.",
-    trigger: { condition: "The request carries client_claims.", coreLine: 1045, kind: "core-condition" },
+    trigger: {
+      condition: "The optional `client_claims` object within each `authorization_details` entry",
+      coreLine: 1045,
+      kind: "core-condition",
+    },
   },
   {
     coreLine: 1053,
@@ -917,11 +882,7 @@ export const SEC5TO6_RECORDS: readonly RequirementRecord[] = [
     level: "must",
     role: "authorization-server",
     text: "If rendered on the final owner review surface, `client_claims` MUST be normalized and bound exactly, with client attribution, into the immutable final approval artifact and review revision.",
-    trigger: {
-      condition: "client_claims is rendered on the final owner review surface.",
-      coreLine: 1053,
-      kind: "core-condition",
-    },
+    trigger: { condition: "If rendered on the final owner review surface", coreLine: 1053, kind: "core-condition" },
   },
   {
     coreLine: 1053,
@@ -930,11 +891,7 @@ export const SEC5TO6_RECORDS: readonly RequirementRecord[] = [
     level: "must",
     role: "authorization-server",
     text: "Retained consent evidence MUST preserve that binding.",
-    trigger: {
-      condition: "client_claims is rendered on the final owner review surface.",
-      coreLine: 1053,
-      kind: "core-condition",
-    },
+    trigger: { condition: "If rendered on the final owner review surface", coreLine: 1053, kind: "core-condition" },
   },
   {
     coreLine: 1057,
@@ -990,7 +947,7 @@ export const SEC5TO6_RECORDS: readonly RequirementRecord[] = [
     text: "An AS that supports `ui_locales` SHOULD publish `ui_locales_supported` in its RFC 8414 metadata, listing the languages of its user interface.",
     trigger: {
       capability: "ui_locales",
-      condition: "The AS supports ui_locales.",
+      condition: "An AS that supports `ui_locales`",
       coreLine: 1075,
       kind: "optional-capability",
     },
@@ -1002,7 +959,7 @@ export const SEC5TO6_RECORDS: readonly RequirementRecord[] = [
     level: "must",
     role: "authorization-server",
     text: "For each language map it renders (see [Display text languages](#display-text-languages)), the AS MUST choose one version:",
-    trigger: { condition: "The AS renders a language map.", coreLine: 1077, kind: "core-condition" },
+    trigger: { condition: "For each language map it renders", coreLine: 1077, kind: "core-condition" },
   },
   {
     coreLine: 1079,
@@ -1086,7 +1043,7 @@ export const SEC5TO6_RECORDS: readonly RequirementRecord[] = [
     level: "must",
     role: "client",
     text: "Otherwise it MAY use any absolute URI, for example a DPV purpose, and MUST then send a `purpose_description` that the owner can understand.",
-    trigger: { condition: "The purpose code is outside Appendix A.", coreLine: 1090, kind: "core-condition" },
+    trigger: { condition: "Otherwise it MAY use any absolute URI", coreLine: 1090, kind: "core-condition" },
   },
   {
     coreLine: 1090,
@@ -1107,7 +1064,7 @@ export const SEC5TO6_RECORDS: readonly RequirementRecord[] = [
     trigger: {
       kind: "core-condition",
       coreLine: 1090,
-      condition: "A detail has a purpose code outside Appendix A and lacks a non-empty purpose_description.",
+      condition: "a detail whose code is outside Appendix A and that lacks a non-empty `purpose_description`",
     },
   },
   {
@@ -1117,11 +1074,7 @@ export const SEC5TO6_RECORDS: readonly RequirementRecord[] = [
     level: "must",
     role: "authorization-server",
     text: "The AS MUST reject a detail whose code is outside Appendix A and that lacks a non-empty `purpose_description`, with `invalid_authorization_details` in the OAuth/RAR binding, and MUST display that description.",
-    trigger: {
-      kind: "core-condition",
-      coreLine: 1090,
-      condition: "A purpose_description is supplied and the request reaches owner review.",
-    },
+    trigger: { kind: "core-condition", coreLine: 1090, condition: "a detail whose code is outside Appendix A" },
   },
   {
     coreLine: 1090,
@@ -1148,7 +1101,7 @@ export const SEC5TO6_RECORDS: readonly RequirementRecord[] = [
     level: "must",
     role: "client",
     text: "Clients SHOULD provide this field for Appendix A codes, and MUST provide a non-empty description that the owner can understand for any other code.",
-    trigger: { condition: "The purpose code is outside Appendix A.", coreLine: 1091, kind: "core-condition" },
+    trigger: { condition: "for any other code", coreLine: 1091, kind: "core-condition" },
   },
   {
     coreLine: 1091,
@@ -1157,7 +1110,7 @@ export const SEC5TO6_RECORDS: readonly RequirementRecord[] = [
     level: "must",
     role: "authorization-server",
     text: "When present, the AS MUST display it.",
-    trigger: { condition: "purpose_description is present.", coreLine: 1091, kind: "core-condition" },
+    trigger: { condition: "When present", coreLine: 1091, kind: "core-condition" },
   },
   {
     coreLine: 1091,
@@ -1251,11 +1204,7 @@ export const SEC5TO6_RECORDS: readonly RequirementRecord[] = [
     level: "must",
     role: "profile-publisher",
     text: "Any other profile-defined class MUST be an absolute URI that the profile's publisher controls, so that classes from different profiles do not collide.",
-    trigger: {
-      condition: "A profile defines a source.kind class other than a PDPP-published short name.",
-      coreLine: 1112,
-      kind: "core-condition",
-    },
+    trigger: { condition: "Any other profile-defined class", coreLine: 1112, kind: "core-condition" },
   },
   {
     coreLine: 1126,
@@ -1337,7 +1286,7 @@ export const SEC5TO6_RECORDS: readonly RequirementRecord[] = [
     role: "registry-maintainer",
     text: "Registration test. A registration MUST identify every result of the permitted operation that survives the [erasure](#erasure) duty.",
     trigger: {
-      condition: "A registration identifies results of the permitted operation.",
+      condition: "every result of the permitted operation that survives the [erasure](#erasure) duty",
       coreLine: 1148,
       kind: "core-condition",
     },
@@ -1349,7 +1298,11 @@ export const SEC5TO6_RECORDS: readonly RequirementRecord[] = [
     level: "must",
     role: "profile-publisher",
     text: "Where such a result may retain or reveal an owner's data, the defining profile MUST bound cessation of the operation to at most 1 hour.",
-    trigger: { condition: "A result may retain or reveal an owner's data.", coreLine: 1148, kind: "core-condition" },
+    trigger: {
+      condition: "Where such a result may retain or reveal an owner's data",
+      coreLine: 1148,
+      kind: "core-condition",
+    },
   },
   {
     coreLine: 1148,
@@ -1376,11 +1329,7 @@ export const SEC5TO6_RECORDS: readonly RequirementRecord[] = [
     level: "must",
     role: "profile-publisher",
     text: "To make this check possible, the defining profile MUST make each processing credential name the acquisition grants whose held data it covers, and MUST make the processor refuse an input acquired under any grant the credential does not name.",
-    trigger: {
-      kind: "core-condition",
-      coreLine: 1148,
-      condition: "A defining profile issues a processing credential that covers held data.",
-    },
+    trigger: { kind: "core-condition", coreLine: 1148, condition: "each processing credential" },
   },
   {
     coreLine: 1148,
@@ -1393,7 +1342,7 @@ export const SEC5TO6_RECORDS: readonly RequirementRecord[] = [
     trigger: {
       kind: "core-condition",
       coreLine: 1148,
-      condition: "A processor receives input acquired under a grant not named by the credential.",
+      condition: "an input acquired under any grant the credential does not name",
     },
   },
   {
@@ -1404,7 +1353,7 @@ export const SEC5TO6_RECORDS: readonly RequirementRecord[] = [
     role: "profile-publisher",
     text: "For a permission that covers independent-recipient disclosure, the defining profile MUST specify the recipients or recipient classes the owner approves.",
     trigger: {
-      condition: "The permission covers independent-recipient disclosure.",
+      condition: "For a permission that covers independent-recipient disclosure",
       coreLine: 1150,
       kind: "core-condition",
     },
@@ -1417,7 +1366,7 @@ export const SEC5TO6_RECORDS: readonly RequirementRecord[] = [
     role: "profile-publisher",
     text: "It MUST specify the data and disclosure operations that approval covers.",
     trigger: {
-      condition: "The permission covers independent-recipient disclosure.",
+      condition: "For a permission that covers independent-recipient disclosure",
       coreLine: 1150,
       kind: "core-condition",
     },
@@ -1430,7 +1379,7 @@ export const SEC5TO6_RECORDS: readonly RequirementRecord[] = [
     role: "profile-publisher",
     text: "It MUST define the receiving parties' obligations and the evidence of their acceptance.",
     trigger: {
-      condition: "The permission covers independent-recipient disclosure.",
+      condition: "For a permission that covers independent-recipient disclosure",
       coreLine: 1150,
       kind: "core-condition",
     },
@@ -1443,7 +1392,7 @@ export const SEC5TO6_RECORDS: readonly RequirementRecord[] = [
     role: "profile-publisher",
     text: "It MUST define which effects of withdrawal and erasure reach those parties.",
     trigger: {
-      condition: "The permission covers independent-recipient disclosure.",
+      condition: "For a permission that covers independent-recipient disclosure",
       coreLine: 1150,
       kind: "core-condition",
     },
@@ -1456,7 +1405,7 @@ export const SEC5TO6_RECORDS: readonly RequirementRecord[] = [
     role: "profile-publisher",
     text: "It MUST identify any copy or result that remains usable after those effects.",
     trigger: {
-      condition: "The permission covers independent-recipient disclosure.",
+      condition: "For a permission that covers independent-recipient disclosure",
       coreLine: 1150,
       kind: "core-condition",
     },
@@ -1469,7 +1418,7 @@ export const SEC5TO6_RECORDS: readonly RequirementRecord[] = [
     role: "profile-publisher",
     text: "It MUST require the AS to show the owner those limits before approval.",
     trigger: {
-      condition: "The permission covers independent-recipient disclosure.",
+      condition: "For a permission that covers independent-recipient disclosure",
       coreLine: 1150,
       kind: "core-condition",
     },
@@ -1481,11 +1430,7 @@ export const SEC5TO6_RECORDS: readonly RequirementRecord[] = [
     level: "must",
     role: "client",
     text: "Consent and evidence. A client MUST request a processing permission in its own detail, separate from any detail for ordinary access, even for the same source and purpose.",
-    trigger: {
-      condition: "A client requests a processing permission in its own detail",
-      coreLine: 1154,
-      kind: "core-condition",
-    },
+    trigger: { condition: "request a processing permission", coreLine: 1154, kind: "core-condition" },
   },
   {
     coreLine: 1154,
@@ -1559,11 +1504,7 @@ export const SEC5TO6_RECORDS: readonly RequirementRecord[] = [
     level: "must-not",
     role: "authorization-server",
     text: "The AS MUST NOT issue its grant without its permissions, and MUST NOT add a permission to a detail that did not request it.",
-    trigger: {
-      condition: "A detail requests a processing permission and the owner approves that detail.",
-      coreLine: 1156,
-      kind: "core-condition",
-    },
+    trigger: { kind: "unconditional" },
   },
   {
     coreLine: 1156,
@@ -1595,7 +1536,7 @@ export const SEC5TO6_RECORDS: readonly RequirementRecord[] = [
     role: "authorization-server",
     text: "If the set changes after review, including by removal, the AS MUST reject approval and require a new review.",
     trigger: {
-      condition: "The permission set changes after review, including by removal.",
+      condition: "If the set changes after review, including by removal",
       coreLine: 1156,
       kind: "core-condition",
     },
@@ -1629,7 +1570,11 @@ export const SEC5TO6_RECORDS: readonly RequirementRecord[] = [
     level: "must",
     role: "client",
     text: "The client MUST establish that coverage using authenticated issuer, subject, and client bindings; matching identifier strings alone is insufficient.",
-    trigger: { condition: "The client uses a PDPP input for AI training.", coreLine: 1164, kind: "core-condition" },
+    trigger: {
+      condition: "For data obtained through PDPP, a grant carrying `https://pdpp.dev/processing/ai_training`",
+      coreLine: 1164,
+      kind: "core-condition",
+    },
   },
   {
     coreLine: 1164,
@@ -1647,7 +1592,11 @@ export const SEC5TO6_RECORDS: readonly RequirementRecord[] = [
     level: "must-not",
     role: "client",
     text: "If the client cannot establish coverage and valid authority for every contributing PDPP input, it MUST NOT use the input for AI training.",
-    trigger: { condition: "The client uses a PDPP input for AI training.", coreLine: 1164, kind: "core-condition" },
+    trigger: {
+      condition: "If the client cannot establish coverage and valid authority for every contributing PDPP input",
+      coreLine: 1164,
+      kind: "core-condition",
+    },
   },
   {
     coreLine: 1164,
@@ -1657,7 +1606,7 @@ export const SEC5TO6_RECORDS: readonly RequirementRecord[] = [
     role: "client",
     text: "Every recipient or subprocessor to which a client passes PDPP inputs MUST observe the same restriction, and the client MUST impose it on them.",
     trigger: {
-      condition: "The client passes PDPP inputs to a recipient or subprocessor.",
+      condition: "Every recipient or subprocessor to which a client passes PDPP inputs",
       coreLine: 1164,
       kind: "core-condition",
     },
@@ -1835,7 +1784,7 @@ export const SEC5TO6_RECORDS: readonly RequirementRecord[] = [
     level: "must",
     role: "authorization-server",
     text: "The AS MUST omit a declined optional stream from the grant and MUST retain a `required` stream or refuse issuance.",
-    trigger: { condition: "The owner declines an optional stream.", coreLine: 1183, kind: "core-condition" },
+    trigger: { condition: "a declined optional stream", coreLine: 1183, kind: "core-condition" },
   },
   {
     coreLine: 1183,
@@ -1844,11 +1793,7 @@ export const SEC5TO6_RECORDS: readonly RequirementRecord[] = [
     level: "must",
     role: "authorization-server",
     text: "The AS MUST omit a declined optional stream from the grant and MUST retain a `required` stream or refuse issuance.",
-    trigger: {
-      condition: "The request contains a required stream and grant issuance is attempted.",
-      coreLine: 1183,
-      kind: "core-condition",
-    },
+    trigger: { condition: "a `required` stream", coreLine: 1183, kind: "core-condition" },
   },
   {
     coreLine: 1183,
@@ -1857,7 +1802,7 @@ export const SEC5TO6_RECORDS: readonly RequirementRecord[] = [
     level: "must",
     role: "authorization-server",
     text: "If no stream remains, the AS MUST refuse issuance with `access_denied`.",
-    trigger: { condition: "No stream remains after owner choices.", coreLine: 1183, kind: "core-condition" },
+    trigger: { condition: "If no stream remains", coreLine: 1183, kind: "core-condition" },
   },
   {
     coreLine: 1187,
@@ -2064,11 +2009,7 @@ export const SEC5TO6_RECORDS: readonly RequirementRecord[] = [
     level: "must",
     role: "authorization-server",
     text: "For representative approval, the AS MUST verify the representative's authority before applying owner-dependent resolution or showing subject-specific information, as [Representative approval](#representative-approval) requires.",
-    trigger: {
-      condition: "A representative approves for the subject, whether or not the request is later refused.",
-      coreLine: 1216,
-      kind: "core-condition",
-    },
+    trigger: { condition: "For representative approval", coreLine: 1216, kind: "core-condition" },
   },
   {
     coreLine: 1218,
@@ -2150,7 +2091,7 @@ export const SEC5TO6_RECORDS: readonly RequirementRecord[] = [
     role: "authorization-server",
     text: "An AS that uses public source capabilities for early validation MUST determine those capabilities independently of the owner's private connections and eligibility.",
     trigger: {
-      condition: "The AS uses public source capabilities for early validation.",
+      condition: "An AS that uses public source capabilities for early validation",
       coreLine: 1224,
       kind: "core-condition",
     },
@@ -2163,7 +2104,7 @@ export const SEC5TO6_RECORDS: readonly RequirementRecord[] = [
     role: "authorization-server",
     text: "The AS MUST NOT derive a public capability response from protected owner state.",
     trigger: {
-      condition: "The AS uses public source capabilities for early validation.",
+      condition: "An AS that uses public source capabilities for early validation",
       coreLine: 1224,
       kind: "core-condition",
     },
@@ -2341,7 +2282,7 @@ export const SEC5TO6_RECORDS: readonly RequirementRecord[] = [
     role: "authorization-server",
     text: "When a noninteractive request cannot proceed without owner authentication or review, the AS MUST use an error permitted by that binding for the missing interaction.",
     trigger: {
-      condition: "A noninteractive request cannot proceed without owner authentication or review.",
+      condition: "When a noninteractive request cannot proceed without owner authentication or review",
       coreLine: 1234,
       kind: "core-condition",
     },
@@ -2354,7 +2295,7 @@ export const SEC5TO6_RECORDS: readonly RequirementRecord[] = [
     role: "authorization-server",
     text: "The AS MUST NOT choose that error according to source or instance eligibility.",
     trigger: {
-      condition: "A noninteractive request cannot proceed without owner authentication or review.",
+      condition: "When a noninteractive request cannot proceed without owner authentication or review",
       coreLine: 1234,
       kind: "core-condition",
     },
@@ -2591,7 +2532,7 @@ export const SEC5TO6_RECORDS: readonly RequirementRecord[] = [
     level: "must",
     role: "authorization-server",
     text: "A supplied `minimum.fields` MUST be a non-empty array of declared top-level field names.",
-    trigger: { condition: "A request supplies minimum.fields.", coreLine: 1258, kind: "core-condition" },
+    trigger: { condition: "A supplied `minimum.fields`", coreLine: 1258, kind: "core-condition" },
   },
   {
     coreLine: 1260,
@@ -2618,7 +2559,7 @@ export const SEC5TO6_RECORDS: readonly RequirementRecord[] = [
     level: "must",
     role: "authorization-server",
     text: "A supplied `minimum.time_range` MUST contain both `since` and `until`.",
-    trigger: { condition: "A request supplies minimum.time_range.", coreLine: 1262, kind: "core-condition" },
+    trigger: { condition: "A supplied `minimum.time_range`", coreLine: 1262, kind: "core-condition" },
   },
   {
     coreLine: 1262,
@@ -2627,7 +2568,7 @@ export const SEC5TO6_RECORDS: readonly RequirementRecord[] = [
     level: "must",
     role: "authorization-server",
     text: "Each bound MUST have the type of the stream's retained `consent_time_field` and MUST be valid under [Time constraint semantics](#time-constraint-semantics).",
-    trigger: { condition: "A request supplies minimum.time_range.", coreLine: 1262, kind: "core-condition" },
+    trigger: { condition: "A supplied `minimum.time_range`", coreLine: 1262, kind: "core-condition" },
   },
   {
     coreLine: 1262,
@@ -2636,7 +2577,7 @@ export const SEC5TO6_RECORDS: readonly RequirementRecord[] = [
     level: "must",
     role: "authorization-server",
     text: "`since` MUST be before `until`.",
-    trigger: { condition: "A request supplies minimum.time_range.", coreLine: 1262, kind: "core-condition" },
+    trigger: { condition: "A supplied `minimum.time_range`", coreLine: 1262, kind: "core-condition" },
   },
   {
     coreLine: 1262,
@@ -2781,7 +2722,7 @@ export const SEC5TO6_RECORDS: readonly RequirementRecord[] = [
     role: "authorization-server",
     text: "When an owner condition is not covered by recipient authority, the AS MUST refuse issuance or obtain recipient acceptance before presenting the revised final approval.",
     trigger: {
-      condition: "An owner condition is not covered by recipient authority.",
+      condition: "When an owner condition is not covered by recipient authority",
       coreLine: 1276,
       kind: "core-condition",
     },
@@ -2802,7 +2743,7 @@ export const SEC5TO6_RECORDS: readonly RequirementRecord[] = [
     level: "must",
     role: "profile-publisher",
     text: "A companion that adds recipient obligations MUST define their result representation and acceptance evidence.",
-    trigger: { condition: "A companion adds recipient obligations.", coreLine: 1278, kind: "core-condition" },
+    trigger: { condition: "A companion that adds recipient obligations", coreLine: 1278, kind: "core-condition" },
   },
   {
     coreLine: 1280,
@@ -2847,7 +2788,7 @@ export const SEC5TO6_RECORDS: readonly RequirementRecord[] = [
     level: "must",
     role: "authorization-server",
     text: "If retention is specified, the AS MUST include it in final owner review.",
-    trigger: { condition: "Retention is specified.", coreLine: 1282, kind: "core-condition" },
+    trigger: { condition: "If retention is specified", coreLine: 1282, kind: "core-condition" },
   },
   {
     coreLine: 1282,
@@ -2856,7 +2797,7 @@ export const SEC5TO6_RECORDS: readonly RequirementRecord[] = [
     level: "must",
     role: "authorization-server",
     text: "It MUST include that retention in the grant.",
-    trigger: { condition: "Retention is specified.", coreLine: 1282, kind: "core-condition" },
+    trigger: { condition: "If retention is specified", coreLine: 1282, kind: "core-condition" },
   },
   {
     coreLine: 1282,
@@ -2865,7 +2806,7 @@ export const SEC5TO6_RECORDS: readonly RequirementRecord[] = [
     level: "must",
     role: "authorization-server",
     text: "If grant expiry is specified, the AS MUST include it in final owner review.",
-    trigger: { condition: "Grant expiry is specified.", coreLine: 1282, kind: "core-condition" },
+    trigger: { condition: "If grant expiry is specified", coreLine: 1282, kind: "core-condition" },
   },
   {
     coreLine: 1282,
@@ -2874,7 +2815,7 @@ export const SEC5TO6_RECORDS: readonly RequirementRecord[] = [
     level: "must",
     role: "authorization-server",
     text: "It MUST include that expiry in the grant.",
-    trigger: { condition: "Grant expiry is specified.", coreLine: 1282, kind: "core-condition" },
+    trigger: { condition: "If grant expiry is specified", coreLine: 1282, kind: "core-condition" },
   },
   {
     coreLine: 1282,
@@ -2933,7 +2874,7 @@ export const SEC5TO6_RECORDS: readonly RequirementRecord[] = [
     level: "must",
     role: "authorization-server",
     text: "for a grant without a processing permission, that the client may keep using the data it received for the approved purpose, unless the owner asks for deletion;",
-    trigger: { condition: "The grant carries no processing permission.", coreLine: 1288, kind: "core-condition" },
+    trigger: { condition: "for a grant without a processing permission", coreLine: 1288, kind: "core-condition" },
   },
   {
     coreLine: 1289,
@@ -2943,7 +2884,7 @@ export const SEC5TO6_RECORDS: readonly RequirementRecord[] = [
     level: "must",
     role: "authorization-server",
     text: "for a grant that carries a processing permission, that the client may keep that data but has no ordinary surviving use of it. Continued processing is limited to already-issued processing authority within the defining profile's cessation bound and any earlier applicable deadline;",
-    trigger: { condition: "The grant carries a processing permission.", coreLine: 1289, kind: "core-condition" },
+    trigger: { condition: "for a grant that carries a processing permission", coreLine: 1289, kind: "core-condition" },
   },
   {
     coreLine: 1290,
@@ -3004,7 +2945,8 @@ export const SEC5TO6_RECORDS: readonly RequirementRecord[] = [
     role: "authorization-server",
     text: "that, if the AS stops answering for good, the client of a grant without a processing permission may keep and use the data for the approved purpose indefinitely when the grant states no retention limit;",
     trigger: {
-      condition: "The grant carries no processing permission and states no retention limit.",
+      condition:
+        "the client of a grant without a processing permission may keep and use the data for the approved purpose indefinitely when the grant states no retention limit",
       coreLine: 1295,
       kind: "core-condition",
     },
@@ -3017,7 +2959,7 @@ export const SEC5TO6_RECORDS: readonly RequirementRecord[] = [
     level: "must",
     role: "authorization-server",
     text: "that, for a grant that carries a processing permission, the AS's silence lets the client keep the data but never extends processing authority or permits ordinary use;",
-    trigger: { condition: "The grant carries a processing permission.", coreLine: 1296, kind: "core-condition" },
+    trigger: { condition: "for a grant that carries a processing permission", coreLine: 1296, kind: "core-condition" },
   },
   {
     coreLine: 1297,
@@ -3047,7 +2989,7 @@ export const SEC5TO6_RECORDS: readonly RequirementRecord[] = [
     level: "must",
     role: "authorization-server",
     text: "that, if the client offers deletion, choosing it inside the client binds the client at once as an instruction, but is not instant physical deletion.",
-    trigger: { condition: "The client offers deletion.", coreLine: 1299, kind: "core-condition" },
+    trigger: { condition: "if the client offers deletion", coreLine: 1299, kind: "core-condition" },
   },
   {
     coreLine: 1301,

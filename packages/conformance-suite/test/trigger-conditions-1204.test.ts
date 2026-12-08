@@ -25,11 +25,11 @@ const trigger = (id: string) => {
 };
 const sound = (id: string) => assert.deepEqual(requirementRecordProblems(spec, record(id)), [], id);
 
-test("4.7-12 applies when the profile does not define retrieval, access control and integrity binding", () => {
+test("4.7-12 applies unless the profile defines retrieval, access control and integrity binding", () => {
   assert.deepEqual(trigger("4.7-12"), {
     kind: "core-condition",
     coreLine: 447,
-    condition: "the profile does not define retrieval, access control, and integrity binding for it",
+    condition: "unless the profile defines retrieval, access control, and integrity binding for it",
   });
   sound("4.7-12");
 });
@@ -48,12 +48,11 @@ test("O9a-1 applies while no supported registered profile can yet supply valid p
   assert.deepEqual(trigger("O9a-1"), {
     kind: "core-condition",
     coreLine: 2707,
-    condition:
-      "The client cites the learned-parameter exception and a supported registered profile cannot yet supply valid processing authority",
+    condition: "Not applicable until a supported registered profile can supply valid processing authority",
   });
   sound("O9a-1");
   // O9a-2 is the duty that starts once such a profile exists.
-  assert.equal(trigger("O9a-2").condition, "A supported registered profile can supply valid processing authority");
+  assert.equal(trigger("O9a-2").condition, "Once applicable");
 });
 
 test("8.L2187a applies to an operation confined to data outside the freshness scope", () => {
@@ -84,7 +83,8 @@ test("coarsening and early release bind a client-token response; the 3600-second
     kind: "optional-capability",
     coreLine: 2175,
     capability: "freshness-metadata",
-    condition: "The RS attaches freshness metadata",
+    condition:
+      "A resource server MAY attach a `freshness` array to stream listings, stream metadata, and record-list responses",
   });
 });
 
@@ -95,7 +95,7 @@ test("each signed-URL expiry bound applies under its own Core condition", () => 
     capability: "signed-url-blob-delivery",
     condition,
   });
-  assert.deepEqual(trigger("8.15-7"), bound("A positive status result was cached"));
+  assert.deepEqual(trigger("8.15-7"), bound("the positive-status cache expiry"));
   assert.deepEqual(trigger("8.15-8"), bound("If no result was cached"));
   assert.deepEqual(trigger("8.15-9"), bound("the access token or grant expiration when present"));
   for (const id of ["8.15-7", "8.15-8", "8.15-9"]) {
@@ -108,7 +108,7 @@ test("S10-revocation-6 applies when a client revokes an access token that no ref
     kind: "optional-capability",
     coreLine: 2777,
     capability: "client-initiated revocation",
-    condition: "A client revokes an access token and no refresh-token family covers the token's grants",
+    condition: "only when no refresh-token family covers them",
   });
   sound("S10-revocation-6");
 });
@@ -121,13 +121,11 @@ test("recording a revocation disposition keeps one record per duty, each under i
   );
   assert.deepEqual(trigger("S10-revocation-12a"), {
     ...rfc7009,
-    condition:
-      "The request carries current client authentication, records a disposition, and a grant in its scope had already expired or been revoked",
+    condition: "a grant that had already expired or been revoked",
   });
   assert.deepEqual(trigger("S10-revocation-12b"), {
     ...rfc7009,
-    condition:
-      "The request carries current client authentication and records a disposition while an instruction already exists for a grant in its scope",
+    condition: "any existing instruction",
   });
   assert.equal(record("S10-revocation-12a").text, record("S10-revocation-12b").text);
   for (const id of ["S10-revocation-12a", "S10-revocation-12b"]) {

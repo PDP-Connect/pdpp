@@ -65,7 +65,7 @@ export const SEC3TO4_RECORDS: readonly RequirementRecord[] = [
       kind: "core-condition",
       coreLine: 274,
       condition:
-        "A valid append_only upsert has the same canonical key as a record already stored for the same source, stream and instance",
+        "A valid `op: upsert` RECORD in an `append_only` stream is a duplicate when a record with the same canonical key is already stored for the same source, stream and instance",
     },
   },
   {
@@ -79,7 +79,7 @@ export const SEC3TO4_RECORDS: readonly RequirementRecord[] = [
       kind: "core-condition",
       coreLine: 274,
       condition:
-        "A valid append_only upsert has the same canonical key as a record already stored for the same source, stream and instance",
+        "A valid `op: upsert` RECORD in an `append_only` stream is a duplicate when a record with the same canonical key is already stored for the same source, stream and instance",
     },
   },
   {
@@ -92,8 +92,7 @@ export const SEC3TO4_RECORDS: readonly RequirementRecord[] = [
     trigger: {
       kind: "core-condition",
       coreLine: 274,
-      condition:
-        "A valid duplicate append_only upsert carries differing data and the profile-defined ingest or write interface receives it",
+      condition: "Differing `data` is a conflict: a profile-defined ingest or write interface that receives one",
     },
   },
   {
@@ -106,8 +105,7 @@ export const SEC3TO4_RECORDS: readonly RequirementRecord[] = [
     trigger: {
       kind: "core-condition",
       coreLine: 274,
-      condition:
-        "A valid duplicate append_only upsert carries differing data and the profile-defined ingest or write interface receives it",
+      condition: "Differing `data` is a conflict: a profile-defined ingest or write interface that receives one",
     },
   },
   {
@@ -146,8 +144,7 @@ export const SEC3TO4_RECORDS: readonly RequirementRecord[] = [
     trigger: {
       kind: "core-condition",
       coreLine: 282,
-      condition:
-        "A client-token read returns a record's data and the frozen required_fields list contains the field, whose stored record version has a value",
+      condition: "whenever it returns that record's `data` and the stored record version has a value for them",
     },
   },
   {
@@ -203,11 +200,7 @@ export const SEC3TO4_RECORDS: readonly RequirementRecord[] = [
     level: "must",
     role: "authorization-server",
     text: "If envelope disclosure is unacceptable, the AS MUST omit an optional stream or refuse issuance for a required stream.",
-    trigger: {
-      kind: "core-condition",
-      coreLine: 286,
-      condition: "Envelope disclosure is unacceptable for an optional stream",
-    },
+    trigger: { kind: "core-condition", coreLine: 286, condition: "If envelope disclosure is unacceptable" },
   },
   {
     coreLine: 286,
@@ -216,11 +209,7 @@ export const SEC3TO4_RECORDS: readonly RequirementRecord[] = [
     level: "must",
     role: "authorization-server",
     text: "If envelope disclosure is unacceptable, the AS MUST omit an optional stream or refuse issuance for a required stream.",
-    trigger: {
-      kind: "core-condition",
-      coreLine: 286,
-      condition: "Envelope disclosure is unacceptable for a required stream",
-    },
+    trigger: { kind: "core-condition", coreLine: 286, condition: "If envelope disclosure is unacceptable" },
   },
   {
     coreLine: 288,
@@ -815,7 +804,7 @@ export const SEC3TO4_RECORDS: readonly RequirementRecord[] = [
     trigger: {
       kind: "core-condition",
       coreLine: 447,
-      condition: "the profile does not define retrieval, access control, and integrity binding for it",
+      condition: "unless the profile defines retrieval, access control, and integrity binding for it",
     },
   },
   {
@@ -929,12 +918,7 @@ export const SEC3TO4_RECORDS: readonly RequirementRecord[] = [
     level: "must",
     role: "resource-server",
     text: "For the same well-formed request and grant, the response MUST be identical whether one of those names exists in the current source schema or not.",
-    trigger: {
-      kind: "core-condition",
-      coreLine: 449,
-      condition:
-        "A well-formed request under one grant asks for names outside the granted field set, and only whether those names exist in the current source schema varies",
-    },
+    trigger: { kind: "core-condition", coreLine: 449, condition: "If Q is not a subset of G" },
   },
   {
     coreLine: 449,
@@ -1397,12 +1381,7 @@ export const SEC3TO4_RECORDS: readonly RequirementRecord[] = [
     level: "must",
     role: "resource-server",
     text: "The next session under the same grant and query context MUST return each such record that is visible at its horizon, projected as of that horizon, even if its projection is the same at both horizons.",
-    trigger: {
-      kind: "core-condition",
-      coreLine: 601,
-      condition:
-        "The next session under the same grant and query context follows a first page that redacted a reference to a target deleted after it, and the record is visible at the next horizon",
-    },
+    trigger: { kind: "core-condition", coreLine: 601, condition: "If a target is deleted after the first page" },
   },
   {
     coreLine: 601,
