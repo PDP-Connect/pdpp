@@ -255,10 +255,9 @@ for (const [scenario, pageCount, outcome, observedPages] of [
     assert.equal(result.evidence?.length, observedPages);
     const clause = clauseById("4.4-15");
     assert.ok(clause);
-    assert.equal(
-      assessClause(clause, new Map([[result.caseId, result]]), new Set(["resource-server"])).result,
-      outcome === "pass" ? "not-verified" : outcome
-    );
+    const placementReport = assessClause(clause, new Map([[result.caseId, result]]), new Set(["resource-server"]));
+    assert.equal(placementReport.result, outcome);
+    assert.equal(placementReport.testedOn?.[0]?.exchanges.length, outcome === "pass" ? observedPages : undefined);
     if (
       scenario === "complete three-page walk" ||
       scenario === "page two falsely claims to be terminal" ||
@@ -274,11 +273,13 @@ for (const [scenario, pageCount, outcome, observedPages] of [
       assert.equal(enumeration.evidence?.length, observedPages);
       const enumerationClause = clauseById("4.4-17");
       assert.ok(enumerationClause);
-      assert.equal(
-        assessClause(enumerationClause, new Map([[enumeration.caseId, enumeration]]), new Set(["resource-server"]))
-          .result,
-        complete ? "not-verified" : "fail"
+      const enumerationReport = assessClause(
+        enumerationClause,
+        new Map([[enumeration.caseId, enumeration]]),
+        new Set(["resource-server"])
       );
+      assert.equal(enumerationReport.result, complete ? "pass" : "fail");
+      assert.equal(enumerationReport.testedOn?.[0]?.exchanges.length, complete ? observedPages : undefined);
       if (!complete) {
         assert.ok(enumeration.detail?.includes("1 of 3 independently known visible records still missing"));
         assert.equal(
@@ -414,10 +415,9 @@ for (const [order, missing, omitInventory, expected] of [
     }
     const clause = clauseById("4.4-17");
     assert.ok(clause);
-    assert.equal(
-      assessClause(clause, new Map([[result.caseId, result]]), new Set(["resource-server"])).result,
-      expected === "pass" ? "not-verified" : expected
-    );
+    const enumerationReport = assessClause(clause, new Map([[result.caseId, result]]), new Set(["resource-server"]));
+    assert.equal(enumerationReport.result, expected);
+    assert.equal(enumerationReport.testedOn?.[0]?.exchanges.length, expected === "pass" ? reads.length : undefined);
     if (expected === "pass") {
       grants.length = 0;
       reads.length = 0;

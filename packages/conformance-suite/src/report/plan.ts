@@ -12,7 +12,7 @@ import type {
   TargetDeclarations,
 } from "../requirements/declared-outcomes.ts";
 import { declarationFor } from "../requirements/declared-outcomes.ts";
-import { clauseById, isPartialFor } from "../requirements/matrix.ts";
+import { clauseById } from "../requirements/matrix.ts";
 import type { NotTestedRecord } from "../requirements/not-tested.ts";
 import { NOT_TESTED_DIRECTLY, statesRequirement } from "../requirements/not-tested.ts";
 import type { OtherPartyDuty } from "../requirements/other-party.ts";
@@ -30,6 +30,7 @@ import type {
   SignedStatement,
 } from "./result.ts";
 import { buildAssessmentReport } from "./result.ts";
+import { recordedExample, sampledPass } from "./tested-example.ts";
 
 /** One in-scope record and what will decide it. */
 export type PlannedRecord =
@@ -129,7 +130,7 @@ function legacyPlanItems(record: RequirementRecord): readonly AssertionPlanItem[
       requirement: record,
       legacy: {
         caseId,
-        partial: isPartialFor(clause, record.role),
+        ...(clause.partial?.[record.role] && { partial: clause.partial[record.role] }),
         ...(clause.gapNote && { gapNote: clause.gapNote }),
         ...(role !== record.role && { otherRole: role ?? "unresolved" }),
       },
@@ -276,10 +277,9 @@ export function buildAssessmentPlan({
 
 /**
  * A legacy result under the plan's rules, whatever path produced it: a case
- * filed under another role decides nothing here, and a partial row's passing
- * case is Not verified naming the uncovered part. An observed failure always
- * stands; a non-partial row passes only through `caseRecord`'s worst-outcome
- * roll-up, which needs every linked case present and passing.
+ * filed under another role decides nothing here. A passing case with a distinct
+ * gap stays Not verified. A sampled pass needs a record of what the case observed.
+ * An observed failure always stands.
  */
 function legacyOutcome(item: AssertionPlanItem, result: AssertionResult): AssertionResult {
   const { legacy } = item;
@@ -294,12 +294,12 @@ function legacyOutcome(item: AssertionPlanItem, result: AssertionResult): Assert
       missingInput: `A ${item.requirement.role} case for ${item.requirement.id}; ${legacy.caseId} is filed under ${legacy.otherRole} and earns no ${item.requirement.role} credit`,
     };
   }
-  if (legacy.partial && result.outcome === "pass") {
+  if (legacy.partial && legacy.partial.scope !== "sample" && result.outcome === "pass") {
     return {
       caseId: result.caseId,
       outcome: "not-verified",
       cause: "suite",
-      missingInput: legacy.gapNote ?? `The part of ${item.requirement.id} the linked legacy cases do not exercise`,
+      missingInput: legacy.gapNote ?? legacy.partial.reason,
     };
   }
   return result;
@@ -321,12 +321,17 @@ function withoutExchange(item: AssertionPlanItem, legacyCaseId: string): Asserti
 
 const passOf = (
   item: AssertionPlanItem,
-  evidence: readonly [AssertionEvidence, ...AssertionEvidence[]]
-): AssertionResult => ({
-  caseId: item.caseId,
-  outcome: "pass",
-  evidence,
-});
+  evidence: readonly [AssertionEvidence, ...AssertionEvidence[]],
+  result: CaseResult
+): AssertionResult => {
+  const example = item.legacy?.partial?.scope === "sample" ? recordedExample(result) : undefined;
+  return {
+    caseId: item.caseId,
+    outcome: "pass",
+    evidence,
+    ...(example && sampledPass([example])),
+  };
+};
 
 /** The suite-owned text that crosses from a legacy result: its assertion and the HTTP statuses it captured. */
 function capturedEvidence(legacyCaseId: string, result: CaseResult) {
@@ -349,8 +354,7 @@ function capturedEvidence(legacyCaseId: string, result: CaseResult) {
 
 /**
  * The same-run legacy results as assertion results for the plan's legacy items.
- * Only suite-owned text crosses: the case's assertion and the HTTP statuses it
- * captured, never request URLs, bodies, or the target's words in a detail. An
+ * Only suite-authored text and bounded exchange summaries cross. An
  * authorization-server or resource-server pass needs at least one captured exchange. A
  * planned legacy case with no same-run result is Not verified naming it, so an
  * assessment built without the legacy run says what is missing instead of
@@ -383,7 +387,9 @@ export function legacyAssertionResults(
     const { statuses, evidence } = capturedEvidence(legacy.caseId, result);
     switch (result.outcome) {
       case "pass":
-        return [serverNeedsExchange(item, statuses) ? withoutExchange(item, legacy.caseId) : passOf(item, evidence)];
+        return [
+          serverNeedsExchange(item, statuses) ? withoutExchange(item, legacy.caseId) : passOf(item, evidence, result),
+        ];
       case "fail":
         return [
           {

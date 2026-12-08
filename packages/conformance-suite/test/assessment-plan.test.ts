@@ -156,7 +156,7 @@ test("a signed statement is counted as attested but does not score a record", ()
   assert.equal(claimed("client").length > 0, true);
 });
 
-test("matrix-linked legacy cases decide client records: partial never passes, full needs every case", () => {
+test("matrix-linked legacy cases decide client records for the role the case observes", () => {
   const plan = buildAssessmentPlan({ roles: ["client"] });
   const legacyEntries = plan.entries.filter(
     (entry) => entry.kind === "cases" && entry.cases.some((item) => item.legacy)
@@ -183,7 +183,7 @@ test("matrix-linked legacy cases decide client records: partial never passes, fu
   // uncovered part; a failing one fails the record.
   const partialPass = recordFor(resultsFor("7.3-7", "pass"), "7.3-7");
   assert.equal(partialPass?.outcome, "not-verified");
-  assert.ok(partialPass?.missingInputs.some((input) => input.includes("claim set")));
+  assert.ok(partialPass?.missingInputs.some((input) => input.includes("Recorded examples")));
   assert.equal(recordFor(resultsFor("7.3-7", "fail"), "7.3-7")?.outcome, "fail");
 
   // Full row 7.17-6 links one legacy case: it passes when that case passed, stays Not verified
@@ -280,7 +280,7 @@ for (const { role, full, partial } of SERVER_ROWS) {
     );
   });
 
-  test(`${role}: a partial link never passes and names what it does not exercise`, () => {
+  test(`${role}: a partial link without recorded examples is Not verified and can still fail`, () => {
     const passed = recordFor(resultsFor(partial, "pass"), partial);
     assert.equal(passed?.outcome, "not-verified");
     assert.ok(passed?.missingInputs.some((input) => input.trim().length > 0));
@@ -292,7 +292,7 @@ for (const { role, full, partial } of SERVER_ROWS) {
     const item = {
       caseId: "CL-1/other-role@wrong",
       requirement: record,
-      legacy: { caseId: "CL-1/other-role", partial: false, otherRole: "client" },
+      legacy: { caseId: "CL-1/other-role", otherRole: "client" },
     };
     const wrongRole = { entries: [{ kind: "cases" as const, record, cases: [item] }], outOfScope: [], cases: [item] };
     const results = legacyAssertionResults(wrongRole, [
@@ -337,7 +337,68 @@ for (const { role, full, partial } of SERVER_ROWS) {
   });
 }
 
-test("server legacy links and family cases leave 72 authorization-server and 141 resource-server records as suite gaps", () => {
+test("distinct observations and maker statements cannot be established by cases for only part of a duty", () => {
+  const plan = buildAssessmentPlan({ roles: ["authorization-server"] });
+  for (const [id, scope] of [
+    ["5.3-7", "distinct"],
+    ["5.6-8", "statement"],
+  ] as const) {
+    const entry = plan.entries.find(({ record: planned }) => planned.id === id);
+    assert.ok(entry?.kind === "cases");
+    const cases: CaseResult[] = entry.cases.map(({ legacy }) => {
+      assert.equal(legacy?.partial?.scope, scope);
+      return {
+        caseId: legacy.caseId,
+        requirementId: legacy.caseId.split("/")[0] ?? "",
+        assertion: "This fixture passed the observed part.",
+        outcome: "pass",
+        evidence: [exchange],
+      };
+    });
+    const report = assessPlan({ subject, plan, results: legacyAssertionResults(plan, cases) });
+    const record = report.records.find(({ record: saved }) => saved.id === id);
+    assert.equal(record?.outcome, "not-verified");
+    assert.ok(record.missingInputs.length > 0);
+    assert.equal(record.testedOn, undefined);
+  }
+});
+
+test("a sampled client case with no recorded examples cannot pass the record", () => {
+  const plan = buildAssessmentPlan({ roles: ["client"] });
+  const entry = plan.entries.find(({ record: planned }) => planned.id === "7.3-7");
+  assert.ok(entry?.kind === "cases");
+  const [item] = entry.cases;
+  assert.equal(item?.legacy?.partial?.scope, "sample");
+  const results = legacyAssertionResults(plan, [
+    {
+      caseId: item.legacy.caseId,
+      requirementId: "CL-13",
+      assertion: "The case returned no example evidence.",
+      outcome: "pass",
+    },
+  ]);
+  const report = assessPlan({ subject, plan, results });
+  const record = report.records.find(({ record: saved }) => saved.id === "7.3-7");
+  assert.equal(record?.outcome, "not-verified");
+  assert.ok(record.missingInputs.some((input) => input.includes("Recorded examples")));
+  assert.equal(record.testedOn, undefined);
+
+  const observed = legacyAssertionResults(plan, [
+    {
+      caseId: item.legacy.caseId,
+      requirementId: "CL-13",
+      assertion: "The peer observed the fixture token exchange.",
+      outcome: "pass",
+      evidence: [{ ...exchange, request: { ...exchange.request, url: "/token" } }],
+    },
+  ]);
+  const passing = assessPlan({ subject, plan, results: observed });
+  const verified = passing.records.find(({ record: saved }) => saved.id === "7.3-7");
+  assert.equal(verified?.outcome, "pass");
+  assert.equal(verified.testedOn?.[0]?.exchanges[0]?.operation, "POST /token");
+});
+
+test("the assessment plan leaves 72 authorization-server, 141 resource-server and no client records without cases", () => {
   // Before the bridge: 635 and 424. The bridge took them to 370 and 305; the family cases that
   // decide records directly took them to 325 and 294. Reporting a MAY record with no case as optional took them to 280
   // and 271. The second round of record groups (selection, request validation, metadata, grant shape, consent display,
@@ -352,9 +413,10 @@ test("server legacy links and family cases leave 72 authorization-server and 141
   // code replay and introspection members) then took it to 140. The revocation group (round 3: refresh and access
   // revocation, public superseded revocation, disposition, retry and durability records) closed 65 more, read from
   // buildAssessmentPlan with every group merged: 75. The resource-server count is unchanged at 191.
-  const gaps = (role: "authorization-server" | "resource-server") =>
+  const gaps = (role: (typeof CORE_ROLES)[number]) =>
     buildAssessmentPlan({ roles: [role] }).entries.filter((entry) => entry.kind === "gap").length;
   assert.equal(gaps("authorization-server"), 72);
   // The owner-query family closes seventeen records, including both owner sync arms.
   assert.equal(gaps("resource-server"), 141);
+  assert.equal(gaps("client"), 0);
 });

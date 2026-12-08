@@ -38,7 +38,7 @@ The launcher writes both manifest files to the run output directory for a clean,
 
 The report lists procedures for publishers, registries and other actors under `externalActorEvidence`. Record those results with the relevant publication, registry, conformance report or profile. Deployment packets are scoped to the AS, RS and client roles.
 
-A `mixed-evidence` procedure names both a runtime observation and a review question. Preserve both artifacts for the same clause and role. The role finding becomes reviewed when every mapped case for that role succeeds and the reviewer records a passing finding for the remaining question. The executable clause result stays partial. A missing case or a pending review leaves the finding open.
+A `mixed-evidence` procedure names both a runtime observation and a review question. Preserve both artifacts for the same clause and role. A distinct unchecked part needs its own review finding. When the matrix marks the role's remaining coverage as a sample, the tested examples can earn Pass and the report lists them. See [Read the result](README.md#read-the-result).
 
 For a client assessment, point `--target` at an adapter module that claims `client` and supplies a `clientUnderTest` connected to the fixture. The adapter closes the fixture in `teardown`. For an adapter-observed case, inspect the reported operation surfaces, storage surfaces, and failure domains before using its result for a deployment finding.
 

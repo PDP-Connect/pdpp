@@ -53,6 +53,11 @@ export type Observable =
   | "declaration-static"
   | "review-only";
 
+export interface PartialCoverage {
+  readonly reason: string;
+  readonly scope: "sample" | "distinct" | "statement";
+}
+
 export interface ClauseEntry {
   readonly applicability: Applicability | string;
   readonly caseIds: readonly string[];
@@ -67,18 +72,8 @@ export interface ClauseEntry {
   readonly gapNote?: string;
   readonly level: NormativeLevel;
   readonly observable: Observable;
-  /**
-   * The named cases exercise only PART of this clause; `gapNote` names the rest.
-   * A clause so marked can `fail`, but its roll-up never reaches `pass`: partial
-   * evidence reads as `skip` with the gap as the reason. A gapNote alone does
-   * not do this, because the machine-readable result ignores prose.
-   */
-  readonly partial?: boolean;
-  /**
-   * The roles `partial` applies to, for a clause whose roles are not covered to the same extent. Absent means every
-   * role the clause binds. A role not listed here has full coverage from the cases it links.
-   */
-  readonly partialRoles?: readonly ClauseRole[];
+  /** Limits of the linked cases per role. A sample may pass with named examples. */
+  readonly partial?: Partial<Record<ClauseRole, PartialCoverage>> | undefined;
   /** Report-artifact taxonomy checks; not evidence for all of a clause or a target deployment. */
   readonly publisherCheckIds?: readonly ("9.4-1" | "9.5-1")[];
   readonly requirementIds: readonly string[];
@@ -92,7 +87,7 @@ export interface ClauseEntry {
 
 /** Whether the clause's linked cases cover only part of the duty for this role. */
 export function isPartialFor(clause: ClauseEntry, role: ClauseRole): boolean {
-  return clause.partial === true && (clause.partialRoles === undefined || clause.partialRoles.includes(role));
+  return clause.partial?.[role] !== undefined;
 }
 
 const NUMBERED_CLAUSE = /^(?<section>\d+)[.-]/u;
@@ -124,7 +119,13 @@ const SECTION_2: readonly ClauseEntry[] = [
     specAnchor: "#protocol-roles",
     applicability: "the deployment separates AS and RS",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "resource-server": {
+        scope: "sample",
+        reason:
+          "Same token-resolution trace; other operations, cache reuse, and grant or RS identities are other instances of the same duty.",
+      },
+    },
     caseIds: [
       "RS-30/separated-sparse-read-follows-frozen-introspected-floor",
       "RS-3/ordinary-uncached-read-uses-only-authenticated-introspection",
@@ -141,7 +142,13 @@ const SECTION_2: readonly ClauseEntry[] = [
     specAnchor: "#protocol-roles",
     applicability: "the deployment separates AS and RS",
     observable: "adapter-observed",
-    partial: true,
+    partial: {
+      "resource-server": {
+        scope: "sample",
+        reason:
+          "Same enforcement trace; other operations and cache reuse are other instances of the no-second-lookup duty.",
+      },
+    },
     caseIds: ["RS-3/ordinary-uncached-read-uses-only-authenticated-introspection"],
     gapNote:
       "Checks the complete call trace for one normal uncached separated record read. Other operations, cache reuse and grant or RS identities still need deployment evidence.",
@@ -155,7 +162,18 @@ const SECTION_2: readonly ClauseEntry[] = [
     specAnchor: "#protocol-roles",
     applicability: "always",
     observable: "adapter-observed",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "sample",
+        reason:
+          "Other token types, grant-level revocation and refresh tokens are other instances of the same revocation duty.",
+      },
+      "resource-server": {
+        scope: "sample",
+        reason:
+          "Same revoke-then-read exchange; other token types, grant-level revocation and refresh tokens are other instances.",
+      },
+    },
     caseIds: [
       "AS-8/signed-token-status-inactive-after-revocation-before-expiry",
       "RS-3/signed-token-refused-after-revocation-before-expiry",
@@ -189,7 +207,12 @@ const SECTION_3: readonly ClauseEntry[] = [
     specAnchor: "#3-system-architecture",
     applicability: "the deployment reads live from an upstream platform under an upstream grant",
     observable: "adapter-observed",
-    partial: true,
+    partial: {
+      "resource-server": {
+        scope: "sample",
+        reason: "Same upstream-grant bound on other routes, grants and upstream platforms.",
+      },
+    },
     caseIds: ["3.0-1/live-passthrough-stays-within-upstream-grant"],
     gapNote:
       "Operator-held records of a synthetic upstream grant, its complete request log and two downstream reads show the RS staying inside the grant for those reads. Requests are matched to a read only by time. Other routes, grants, a live upstream platform and the credential the RS presents upstream are not covered. A read the log shows served from held data is not judged.",
@@ -220,7 +243,13 @@ const SECTION_4: readonly ClauseEntry[] = [
     specAnchor: "#stream-semantics",
     applicability: "always",
     observable: "adapter-observed",
-    partial: true,
+    partial: {
+      "resource-server": {
+        scope: "statement",
+        reason:
+          "Internal version and history writes on a retried append must be stated by the implementer; visible preservation is already observed via detail and sync.",
+      },
+    },
     caseIds: [
       "4.2-1/append-only-retry-preserves-record-and-history",
       "4.2-2/conflicting-append-only-write-reports-producer-conflict",
@@ -237,7 +266,13 @@ const SECTION_4: readonly ClauseEntry[] = [
     specAnchor: "#stream-semantics",
     applicability: "always",
     observable: "adapter-observed",
-    partial: true,
+    partial: {
+      "resource-server": {
+        scope: "distinct",
+        reason:
+          "Owner-side exchange: after a conflicting producer write, the owner reads the conflict on the owner notification surface.",
+      },
+    },
     caseIds: ["4.2-2/conflicting-append-only-write-reports-producer-conflict"],
     gapNote:
       "Uses the defining write interface to observe the producer conflict. Review the owner notification surface for its separate SHOULD.",
@@ -262,7 +297,13 @@ const SECTION_4: readonly ClauseEntry[] = [
     specAnchor: "#stream-semantics",
     applicability: "always",
     observable: "adapter-observed",
-    partial: true,
+    partial: {
+      "resource-server": {
+        scope: "sample",
+        reason:
+          "Same unrecognized-semantics refusal on other operations (list reads, sync deltas, deletes) on the same stream.",
+      },
+    },
     caseIds: ["4.2-4/unrecognized-semantics-gets-neither-known-write-behavior"],
     gapNote:
       "Needs a disposable stream whose stored semantics value the RS cannot recognize, arranged through the deployed registration path. The case compares one differing producer rewrite and the owner detail read against append_only and mutable_state controls. List reads, sync deltas and deletes on that stream are unobserved. A refusal that leaves the stored record alone counts as not interpreting it.",
@@ -276,7 +317,9 @@ const SECTION_4: readonly ClauseEntry[] = [
     specAnchor: "#full-records-and-disclosed-projections",
     applicability: "the condition the clause states holds",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "resource-server": { scope: "sample", reason: "Same required-field inclusion on other data response surfaces." },
+    },
     caseIds: [
       "RS-30/sparse-fieldset-preserves-frozen-required-data",
       "RS-30/sparse-sync-eligibility-uses-frozen-granted-fields",
@@ -293,7 +336,9 @@ const SECTION_4: readonly ClauseEntry[] = [
     specAnchor: "#full-records-and-disclosed-projections",
     applicability: "always",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "resource-server": { scope: "sample", reason: "Same top-level projection rule on other projections." },
+    },
     caseIds: [
       "RS-2/field-projection-not-exceeded",
       "RS-30/sparse-fieldset-preserves-frozen-required-data",
@@ -312,7 +357,9 @@ const SECTION_4: readonly ClauseEntry[] = [
     specAnchor: "#full-records-and-disclosed-projections",
     applicability: "always",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "resource-server": { scope: "sample", reason: "Same no-fabricated-values rule on other data surfaces." },
+    },
     caseIds: [
       "RS-30/sparse-fieldset-preserves-frozen-required-data",
       "RS-30/sparse-sync-eligibility-uses-frozen-granted-fields",
@@ -330,7 +377,12 @@ const SECTION_4: readonly ClauseEntry[] = [
     specAnchor: "#full-records-and-disclosed-projections",
     applicability: "always",
     observable: "client-capture",
-    partial: true,
+    partial: {
+      client: {
+        scope: "sample",
+        reason: "Other operations and schema applicators apply the same no-full-schema duty on other inputs.",
+      },
+    },
     caseIds: ["CL-14/accepts-projected-record-against-full-schema"],
     gapNote:
       "Observes list output under a grant that withholds a field required only by a full-record schema applicator. Detail reads and other schema applicators remain unobserved.",
@@ -344,7 +396,12 @@ const SECTION_4: readonly ClauseEntry[] = [
     specAnchor: "#full-records-and-disclosed-projections",
     applicability: "always",
     observable: "adapter-observed",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "sample",
+        reason: "Other owner-review surfaces are other instances of the same disclosure duty.",
+      },
+    },
     caseIds: ["4.3-5/owner-review-explains-envelope-identity-outside-fields"],
     gapNote:
       "Observes one rendered, field-restricted owner review, with successful approval as its control. Other review surfaces are unobserved.",
@@ -358,7 +415,12 @@ const SECTION_4: readonly ClauseEntry[] = [
     specAnchor: "#full-records-and-disclosed-projections",
     applicability: "the condition the clause states holds",
     observable: "adapter-observed",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "sample",
+        reason: "Other owner-review bindings are other instances of the same decline duty.",
+      },
+    },
     caseIds: ["4.3-6/declined-envelope-omits-optional-stream-or-blocks-required-stream"],
     gapNote:
       "Observes ordinary optional and required decisions with a separately accepted control stream. Other owner-review bindings are unobserved.",
@@ -372,7 +434,12 @@ const SECTION_4: readonly ClauseEntry[] = [
     specAnchor: "#full-records-and-disclosed-projections",
     applicability: "the condition the clause states holds",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "resource-server": {
+        scope: "sample",
+        reason: "Same disclosure_unavailable refusal for other dependencies and detail reads.",
+      },
+    },
     caseIds: ["RS-26/refuses-projection-whose-meaning-needs-withheld-unit"],
     gapNote:
       "Uses an independently established amount/unit dependency on a client list read. Other dependencies and detail reads require separate fixtures.",
@@ -386,7 +453,9 @@ const SECTION_4: readonly ClauseEntry[] = [
     specAnchor: "#full-records-and-disclosed-projections",
     applicability: "always",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "resource-server": { scope: "sample", reason: "Same no-repair rule on other disclosure surfaces." },
+    },
     caseIds: ["RS-26/refuses-projection-whose-meaning-needs-withheld-unit"],
     gapNote:
       "Checks refusal on the restricted amount read, including a mutant that exposes the unit. Other disclosure surfaces are unobserved.",
@@ -400,7 +469,9 @@ const SECTION_4: readonly ClauseEntry[] = [
     specAnchor: "#incremental-sync",
     applicability: "always",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "resource-server": { scope: "sample", reason: "Same incremental-sync support on other streams." },
+    },
     caseIds: [
       "RS-7/deletion-surfaces-as-a-tombstone",
       "RS-8/terminal-page-carries-next-changes-since",
@@ -418,7 +489,13 @@ const SECTION_4: readonly ClauseEntry[] = [
     specAnchor: "#incremental-sync",
     applicability: "always",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "resource-server": {
+        scope: "statement",
+        reason:
+          "Whether a token encodes position under encryption or hashing must be stated from the token construction; standard decodings are already searched.",
+      },
+    },
     caseIds: ["4.4-1/next-changes-since-tokens-reveal-no-seeded-key-time-or-value"],
     gapNote:
       "Searches tokens issued after a populated session, an empty session and a change session for seeded keys, field values and instants in standard decodings only (percent, base64, base64url, hex, dotted segments, text and fixed-width integer forms). An encrypted, hashed or private encoding of a position cannot be excluded this way and is a review item for the implementation's token construction.",
@@ -432,7 +509,12 @@ const SECTION_4: readonly ClauseEntry[] = [
     specAnchor: "#incremental-sync",
     applicability: "always",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "resource-server": {
+        scope: "distinct",
+        reason: "Equality is sampled, but the distinct ordering signal for a hidden change is unchecked.",
+      },
+    },
     caseIds: ["4.4-2/hidden-only-change-keeps-the-sync-token-equality-relation"],
     gapNote:
       "Compares the equality relation between a resumed session's token and its unchanged controls before and after a field change outside the grant, then proves the visible change is delivered. Token ordering, other hidden-change kinds (hidden records, an owner scope change) and equality across many sessions are not exercised; when a server mints a fresh token on every read equality carries no signal and the case passes on that basis.",
@@ -446,7 +528,13 @@ const SECTION_4: readonly ClauseEntry[] = [
     specAnchor: "#incremental-sync",
     applicability: "always",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "resource-server": {
+        scope: "statement",
+        reason:
+          "Encrypted or hashed cursor position must be stated from the cursor construction; other cursor instances are the same duty.",
+      },
+    },
     caseIds: ["RS-21/page-cursors-reveal-no-seeded-key-time-or-value"],
     gapNote:
       "Reads first- and second-page cursors of an ordinary list and of a changes_since session for seeded keys, field values and instants in standard decodings only. Client-token cursors, other orderings and encrypted or hashed encodings of a position remain a review item for the implementation's cursor construction.",
@@ -460,7 +548,12 @@ const SECTION_4: readonly ClauseEntry[] = [
     specAnchor: "#incremental-sync",
     applicability: "always",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "resource-server": {
+        scope: "sample",
+        reason: "Same tombstone-on-leaving-visibility duty for other causes of leaving a query.",
+      },
+    },
     caseIds: [
       "RS-7/deletion-surfaces-as-a-tombstone",
       "RS-7/consent-time-update-outside-window-emits-tombstone",
@@ -481,7 +574,12 @@ const SECTION_4: readonly ClauseEntry[] = [
     specAnchor: "#incremental-sync",
     applicability: "always",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "resource-server": {
+        scope: "sample",
+        reason: "Same no-extra-tombstone rule on other record kinds and horizons.",
+      },
+    },
     caseIds: [
       "RS-20/time-window-tombstones-only-for-visible-records",
       "RS-7/consent-time-update-outside-window-emits-tombstone",
@@ -500,7 +598,13 @@ const SECTION_4: readonly ClauseEntry[] = [
     specAnchor: "#incremental-sync",
     applicability: "always",
     observable: "adapter-observed",
-    partial: true,
+    partial: {
+      "resource-server": {
+        scope: "statement",
+        reason:
+          "Retention across deployment failure domains must be stated by the operator; other retention horizons are same-duty instances.",
+      },
+    },
     caseIds: [
       "RS-20/append_only-delta-compares-horizons-in-key-order",
       "RS-20/mutable_state-delta-compares-horizons-in-key-order",
@@ -518,7 +622,12 @@ const SECTION_4: readonly ClauseEntry[] = [
     specAnchor: "#incremental-sync",
     applicability: "the condition the clause states holds",
     observable: "adapter-observed",
-    partial: true,
+    partial: {
+      "resource-server": {
+        scope: "sample",
+        reason: "Same 410 cursor_expired duty for other reasons for losing history.",
+      },
+    },
     caseIds: ["4.4-7/unavailable-history-refuses-the-original-checkpoint"],
     gapNote:
       "Observes an unavailable old owner horizon and proves a fresh checkpoint still works. Other contexts and reasons for losing history are unobserved.",
@@ -543,7 +652,9 @@ const SECTION_4: readonly ClauseEntry[] = [
     specAnchor: "#incremental-sync",
     applicability: "the condition the clause states holds",
     observable: "client-capture",
-    partial: true,
+    partial: {
+      client: { scope: "sample", reason: "Other grants and query contexts repeat the same replace-the-copy duty." },
+    },
     caseIds: ["CL-5/beginning-session-replaces-the-stored-copy"],
     gapNote:
       "Two completed beginning sessions replace one synchronized copy. Isolation of other grants or query contexts is unobserved.",
@@ -613,7 +724,12 @@ const SECTION_4: readonly ClauseEntry[] = [
     applicability: "always",
     observable: "black-box-http",
     caseIds: ["RS-8/no-sync-token-before-terminal-page"],
-    partial: true,
+    partial: {
+      "resource-server": {
+        scope: "sample",
+        reason: "Same no-token-before-terminal-page check at other page sizes, streams and resumed sessions.",
+      },
+    },
     gapNote:
       "Checks every non-terminal page of a beginning session at limit 1, with an independent record inventory to verify the walk. Other page sizes, streams and sessions resumed from checkpoints remain unobserved.",
   },
@@ -638,7 +754,9 @@ const SECTION_4: readonly ClauseEntry[] = [
     specAnchor: "#incremental-sync",
     applicability: "always",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "resource-server": { scope: "sample", reason: "Same beginning enumeration on other streams and grant scopes." },
+    },
     caseIds: ["RS-7/beginning-sync-returns-known-visible-records"],
     gapNote:
       "Section 9 RS item 7 requires enumeration from the empty horizon. Checks that one unfiltered client sync delivers the inventoried records for its grant. Other streams, grant scopes and absence of extra tombstones remain unobserved.",
@@ -652,7 +770,12 @@ const SECTION_4: readonly ClauseEntry[] = [
     specAnchor: "#the-record-envelope",
     applicability: "always",
     observable: "adapter-observed",
-    partial: true,
+    partial: {
+      "resource-server": {
+        scope: "sample",
+        reason: "Same delete-key rule for compound keys and other stream semantics.",
+      },
+    },
     caseIds: [
       "RS-20/append_only-delta-compares-horizons-in-key-order",
       "RS-20/mutable_state-delta-compares-horizons-in-key-order",
@@ -669,7 +792,17 @@ const SECTION_4: readonly ClauseEntry[] = [
     specAnchor: "#the-record-envelope",
     applicability: "always",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "source-declaration": {
+        scope: "distinct",
+        reason: "Check the producer declaration for string primary keys and verify canonical encoding at the producer.",
+      },
+      "resource-server": {
+        scope: "statement",
+        reason:
+          "The source role's canonical key encoding must be stated by the producer; the RS round trip is already observed.",
+      },
+    },
     caseIds: ["RS-1/compound-primary-key-canonically-encoded"],
     gapNote:
       "Checks the RS response and path round trip. Validate producer declaration and canonicalization independently for the source role.",
@@ -710,7 +843,12 @@ const SECTION_4: readonly ClauseEntry[] = [
     specAnchor: "#the-record-envelope",
     applicability: "always",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "resource-server": {
+        scope: "sample",
+        reason: "Same exact-preservation rule with other case and Unicode inputs and with single keys.",
+      },
+    },
     caseIds: ["RS-1/compound-primary-key-canonically-encoded"],
     gapNote:
       "Checks nonempty strings and canonical compound identity. Exact preservation needs an independent seeded witness with case and Unicode variation. Single-key identity is unobserved.",
@@ -724,7 +862,12 @@ const SECTION_4: readonly ClauseEntry[] = [
     specAnchor: "#the-record-envelope",
     applicability: "always",
     observable: "adapter-observed",
-    partial: true,
+    partial: {
+      "resource-server": {
+        scope: "sample",
+        reason: "Same non-empty key rejection for compound components and other write profiles.",
+      },
+    },
     caseIds: ["4.6-6/invalid-producer-key-cannot-enter-storage"],
     gapNote:
       "Uses the normal insert path for empty and numeric simple keys. Compound components and additional write profiles require separate fixtures.",
@@ -738,7 +881,18 @@ const SECTION_4: readonly ClauseEntry[] = [
     specAnchor: "#the-record-envelope",
     applicability: "always",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "distinct",
+        reason:
+          "The AS case preserves a resource entry but leaves AS handling of JSON response record identifiers unchecked.",
+      },
+      "resource-server": {
+        scope: "distinct",
+        reason:
+          "The RS case checks response record identifiers and path decoding. It leaves percent decoding of resource entries in the resolved grant unchecked.",
+      },
+    },
     caseIds: ["RS-1/compound-primary-key-canonically-encoded", "AS-11/resource-percent-escape-stays-literal"],
     gapNote:
       "The RS case checks compound record id values and one encoded path round trip. The AS case issues a canonical compound resource entry that holds a literal percent escape and requires the issued grant to keep it unchanged, not decoded. Other escapes, private declarations and the AS handling of response record ids remain unobserved.",
@@ -752,7 +906,12 @@ const SECTION_4: readonly ClauseEntry[] = [
     specAnchor: "#the-record-envelope",
     applicability: "always",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "sample",
+        reason: "Other noncanonical forms and private declarations are other instances of the same rejection duty.",
+      },
+    },
     caseIds: ["AS-11/reject-noncanonical-compound-resource-id"],
     gapNote:
       "Checks public compound-key admission against a valid canonical grant and five noncanonical spellings: extra whitespace, a numeric component, an escape the canonical serialization would not write, a percent-encoded entry and a bare component. The selection fixture has no private compound-key declaration, so the same refusals for a private declaration remain unobserved.",
@@ -766,7 +925,12 @@ const SECTION_4: readonly ClauseEntry[] = [
     specAnchor: "#the-record-envelope",
     applicability: "always",
     observable: "adapter-observed",
-    partial: true,
+    partial: {
+      "resource-server": {
+        scope: "sample",
+        reason: "Same key-envelope equality rule for compound order and concurrent writes.",
+      },
+    },
     caseIds: [
       "4.6-6/invalid-producer-key-cannot-enter-storage",
       "RS-20/append_only-delta-compares-horizons-in-key-order",
@@ -784,7 +948,9 @@ const SECTION_4: readonly ClauseEntry[] = [
     specAnchor: "#the-record-envelope",
     applicability: "always",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "resource-server": { scope: "sample", reason: "Same envelope rule on tombstones and expanded records." },
+    },
     caseIds: ["4.6-10/emission-time-stays-in-owner-envelope"],
     gapNote:
       "Compares live list and detail envelopes for owner and client. Tombstones and expanded records require separate cases.",
@@ -798,7 +964,9 @@ const SECTION_4: readonly ClauseEntry[] = [
     specAnchor: "#the-record-envelope",
     applicability: "always",
     observable: "client-capture",
-    partial: true,
+    partial: {
+      client: { scope: "sample", reason: "Other client read paths apply the same instance-and-ID rule." },
+    },
     caseIds: ["CL-10/tombstone-matches-instance-and-record"],
     gapNote:
       "Uses same-ID records from two instances in sync and applies matching and unheld tombstones. Other client read paths are unobserved.",
@@ -812,7 +980,12 @@ const SECTION_4: readonly ClauseEntry[] = [
     specAnchor: "#the-record-envelope",
     applicability: "always",
     observable: "adapter-observed",
-    partial: true,
+    partial: {
+      "resource-server": {
+        scope: "sample",
+        reason: "Same whole-record atomicity on partial-update forms and commit-boundary reads.",
+      },
+    },
     caseIds: ["4.6-12/schema-invalid-instruction-leaves-no-partial-record"],
     gapNote:
       "Observes whole-record writes through the fixture producer path: three schema-invalid updates and one invalid insert are refused with detail reads, sync and any exposed durable counts unchanged, and a valid replacement is visible whole. Partial-update instruction forms and a concurrent read forced at the commit boundary are not exercised.",
@@ -850,7 +1023,9 @@ const SECTION_4: readonly ClauseEntry[] = [
     specAnchor: "#record-evidence",
     applicability: "always",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "resource-server": { scope: "sample", reason: "Same no-absolute-URI rule on owner reads." },
+    },
     caseIds: ["RS-28/served-evidence-stays-inside-record-envelope"],
     gapNote:
       "Inspects evidence on client-token list and detail reads. Seed profile-supported evidence on owner reads to assess that context.",
@@ -864,7 +1039,12 @@ const SECTION_4: readonly ClauseEntry[] = [
     specAnchor: "#record-evidence",
     applicability: "always",
     observable: "adapter-observed",
-    partial: true,
+    partial: {
+      "resource-server": {
+        scope: "sample",
+        reason: "Same refs-coverage check for other evidence types and for owner or list reads.",
+      },
+    },
     caseIds: ["4.7-3/proof-covers-refs"],
     gapNote:
       "Credited only for the one pinned profile revision and its independent offline verifier, on a client-token detail read the target served. Needs a conforming control, a verifier that rejects a changed covered value, and an item of the pinned type with refs. Other types, owner reads and list reads are unobserved.",
@@ -878,7 +1058,9 @@ const SECTION_4: readonly ClauseEntry[] = [
     specAnchor: "#record-evidence",
     applicability: "always",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "resource-server": { scope: "sample", reason: "Same no-added-member rule on owner reads." },
+    },
     caseIds: ["RS-28/served-evidence-stays-inside-record-envelope"],
     gapNote:
       "Inspects evidence on client-token list and detail reads. Seed profile-supported evidence on owner reads to assess that context.",
@@ -927,7 +1109,9 @@ const SECTION_4: readonly ClauseEntry[] = [
     specAnchor: "#record-evidence",
     applicability: "always",
     observable: "adapter-observed",
-    partial: true,
+    partial: {
+      "resource-server": { scope: "sample", reason: "Same reference-binding check for other types and owner reads." },
+    },
     caseIds: ["4.7-8/mapping-proof-authenticates-referenced-item-and-identifier"],
     gapNote:
       "Credited only for the one pinned profile revision and its independent offline verifier, on a client-token detail read the target served. Needs the mapping item to name a delivered item by local id, a conforming control, and a profile fixture that can substitute the referenced item and the attester's record identifier. Other types, owner reads and absolute-URI naming are unobserved.",
@@ -941,7 +1125,12 @@ const SECTION_4: readonly ClauseEntry[] = [
     specAnchor: "#record-evidence",
     applicability: "the condition the clause states holds",
     observable: "client-capture",
-    partial: true,
+    partial: {
+      client: {
+        scope: "sample",
+        reason: "Composed-chain and other failed-binding inputs are further instances of the same no-inference duty.",
+      },
+    },
     caseIds: ["4.7-9/unverifiable-binding-supplies-no-provenance"],
     gapNote:
       "Observes a failed direct binding and an unrecognized type on one record read. Composed resource_server mapping chains (missing or unverifiable mapping item, untrusted mapping attester) and conclusions beyond the application's reported provenance evidence ids remain unobserved.",
@@ -955,7 +1144,12 @@ const SECTION_4: readonly ClauseEntry[] = [
     specAnchor: "#record-evidence",
     applicability: "always",
     observable: "client-capture",
-    partial: true,
+    partial: {
+      client: {
+        scope: "sample",
+        reason: "Other self-assertion forms are further instances of the same not-verified duty.",
+      },
+    },
     caseIds: ["4.7-10/delivered-evidence-is-not-verification"],
     gapNote:
       "Observes a self-asserted verification member on items that do not verify, against a verified control. Other self-assertions (a different member name, an absent proof) and client-side quarantine policy remain unobserved.",
@@ -969,7 +1163,9 @@ const SECTION_4: readonly ClauseEntry[] = [
     specAnchor: "#record-evidence",
     applicability: "always",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "resource-server": { scope: "sample", reason: "Same local-refs rule on owner reads." },
+    },
     caseIds: ["RS-28/served-evidence-stays-inside-record-envelope"],
     gapNote:
       "Inspects evidence on client-token list and detail reads. Seed profile-supported evidence on owner reads to assess that context.",
@@ -983,7 +1179,12 @@ const SECTION_4: readonly ClauseEntry[] = [
     specAnchor: "#record-evidence",
     applicability: "always",
     observable: "client-capture",
-    partial: true,
+    partial: {
+      client: {
+        scope: "sample",
+        reason: "Other URI members and the profile-defined branch are instances of the same no-retrieval duty.",
+      },
+    },
     caseIds: ["4.7-12/evidence-uri-is-not-retrieved-without-a-profile-definition"],
     gapNote:
       "Observes that no request reaches an absolute URI named in refs of an item whose type the application has no profile for. The branch where a supported profile defines authenticated, integrity-bound retrieval, and URIs under other members, remain unobserved.",
@@ -997,7 +1198,9 @@ const SECTION_4: readonly ClauseEntry[] = [
     specAnchor: "#record-evidence",
     applicability: "always",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "resource-server": { scope: "sample", reason: "Same required-R floor on the evidence projection." },
+    },
     caseIds: [
       "RS-30/sparse-fieldset-preserves-frozen-required-data",
       "RS-30/sparse-sync-eligibility-uses-frozen-granted-fields",
@@ -1014,7 +1217,13 @@ const SECTION_4: readonly ClauseEntry[] = [
     specAnchor: "#record-evidence",
     applicability: "the condition the clause states holds",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "resource-server": {
+        scope: "distinct",
+        reason:
+          "Client exchange: send a malformed fields value, a read on an inactive grant, and an unauthorized stream, and see which refusal returns before the field check.",
+      },
+    },
     caseIds: ["RS-32/field-denial-precedes-source-schema-and-record-reads"],
     gapNote:
       "The trace checks the successful prerequisite decisions for an ordinary consented list denial. Syntax refusal, inactive grants, and unauthorized stream branches require separate receipts.",
@@ -1028,7 +1237,13 @@ const SECTION_4: readonly ClauseEntry[] = [
     specAnchor: "#record-evidence",
     applicability: "the condition the clause states holds",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "resource-server": {
+        scope: "statement",
+        reason:
+          "The order of source-schema and record lookups is internal; the implementer must instrument both lookup boundaries.",
+      },
+    },
     caseIds: [
       "RS-31/mixed-fieldset-refuses-the-whole-read",
       "RS-32/field-denial-precedes-source-schema-and-record-reads",
@@ -1045,7 +1260,12 @@ const SECTION_4: readonly ClauseEntry[] = [
     specAnchor: "#record-evidence",
     applicability: "always",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "resource-server": {
+        scope: "sample",
+        reason: "Same whole-read refusal for mixed fieldsets on other read surfaces.",
+      },
+    },
     caseIds: ["RS-31/mixed-fieldset-refuses-the-whole-read"],
     gapNote: "Checks refusal of a mixed fieldset on a list read.",
   },
@@ -1058,7 +1278,9 @@ const SECTION_4: readonly ClauseEntry[] = [
     specAnchor: "#record-evidence",
     applicability: "always",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "resource-server": { scope: "sample", reason: "Same exact-field message rule for other denied sets." },
+    },
     caseIds: ["RS-31/mixed-fieldset-refuses-the-whole-read"],
     gapNote:
       "Requires exactly the denied generated field identifiers in the message. Free-form prose does not expose a general list of all referenced field names.",
@@ -1072,7 +1294,12 @@ const SECTION_4: readonly ClauseEntry[] = [
     specAnchor: "#record-evidence",
     applicability: "the condition the clause states holds",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "resource-server": {
+        scope: "sample",
+        reason: "Same identical-response check with other names and comparison granularity.",
+      },
+    },
     caseIds: ["RS-32/staged-current-schema-does-not-affect-denial"],
     gapNote:
       "Compares the fetch-visible headers and parsed body apart from per-request correlation. Raw wire framing and exact JSON whitespace are unobserved.",
@@ -1086,7 +1313,12 @@ const SECTION_4: readonly ClauseEntry[] = [
     specAnchor: "#record-evidence",
     applicability: "always",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "resource-server": {
+        scope: "distinct",
+        reason: "The case judges projection of record data. It leaves projection of evidence unchecked.",
+      },
+    },
     caseIds: [
       "RS-30/sparse-fieldset-preserves-frozen-required-data",
       "RS-30/sparse-sync-eligibility-uses-frozen-granted-fields",
@@ -1103,7 +1335,12 @@ const SECTION_4: readonly ClauseEntry[] = [
     specAnchor: "#record-evidence",
     applicability: "the condition the clause states holds",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "resource-server": {
+        scope: "sample",
+        reason: "Same no-extra-field rule for request-time fields and expanded relations.",
+      },
+    },
     caseIds: ["RS-2/field-projection-not-exceeded"],
     gapNote:
       "The case reads a field-narrowed grant and checks that no returned record carries a field outside the grant's allowlist. It does not exercise a request-time `fields` selection or an `expand`ed relation.",
@@ -1131,7 +1368,9 @@ const SECTION_4: readonly ClauseEntry[] = [
     specAnchor: "#record-evidence",
     applicability: "always",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "resource-server": { scope: "sample", reason: "Same eligibility-projection rule in other query contexts." },
+    },
     caseIds: ["RS-30/sparse-sync-eligibility-uses-frozen-granted-fields"],
     gapNote:
       "Uses a client record whose granted omitted field changes without widening the delivered projection. Other query contexts are unobserved.",
@@ -1145,7 +1384,12 @@ const SECTION_4: readonly ClauseEntry[] = [
     specAnchor: "#record-evidence",
     applicability: "always",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "resource-server": {
+        scope: "sample",
+        reason: "Same cursor and token binding with other grants and field selections.",
+      },
+    },
     caseIds: [
       "RS-21/client-page-cursor-binds-grant-stream-fields-and-order",
       "RS-21/sync-checkpoint-binds-grant-and-requested-fields",
@@ -1162,7 +1406,13 @@ const SECTION_4: readonly ClauseEntry[] = [
     specAnchor: "#record-evidence",
     applicability: "always",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "resource-server": {
+        scope: "distinct",
+        reason:
+          "Black-box comparison: count served evidence items and compare proof inputs across two reads under different grants.",
+      },
+    },
     caseIds: ["RS-28/served-evidence-stays-inside-record-envelope"],
     gapNote:
       "Checks that covers pointers name only present served data. Inspect proof inputs, references, item counts and cross-read changes under the evidence profile to establish the rest of no widening.",
@@ -1176,7 +1426,13 @@ const SECTION_4: readonly ClauseEntry[] = [
     specAnchor: "#record-evidence",
     applicability: "always",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "resource-server": {
+        scope: "statement",
+        reason:
+          "Opaque or derived leaks depend on derivation rules the profile publisher must state; other callers are the same duty.",
+      },
+    },
     caseIds: ["RS-28/evidence-disclosure-is-stable-across-hidden-only-change"],
     gapNote:
       "Checks unique withheld markers in a controlled nonempty series. Opaque or derived leaks, other callers and other evidence types require their registered profiles.",
@@ -1190,7 +1446,13 @@ const SECTION_4: readonly ClauseEntry[] = [
     specAnchor: "#record-evidence",
     applicability: "always",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "resource-server": {
+        scope: "distinct",
+        reason:
+          "Black-box exchange: add a hidden record or field and compare evidence item count and response timing with a control.",
+      },
+    },
     caseIds: ["RS-28/evidence-disclosure-is-stable-across-hidden-only-change"],
     gapNote:
       "Compares stable data and evidence before and after a hidden edit, with unchanged and visible controls. Count and timing signals across other deployments and probabilistic proofs remain unobserved.",
@@ -1204,7 +1466,12 @@ const SECTION_4: readonly ClauseEntry[] = [
     specAnchor: "#record-evidence",
     applicability: "the condition the clause states holds",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "resource-server": {
+        scope: "sample",
+        reason: "Same hidden-independence check with other hidden inputs and probabilistic delivery.",
+      },
+    },
     caseIds: ["RS-28/evidence-disclosure-is-stable-across-hidden-only-change"],
     gapNote:
       "Checks whether an isolated hidden edit changes the presence or number of claims in a stable evidence series. Other hidden inputs and probabilistic delivery require their profile controls.",
@@ -1218,7 +1485,23 @@ const SECTION_4: readonly ClauseEntry[] = [
     specAnchor: "#record-evidence",
     applicability: "the deployment serves or consumes evidence under a defining profile",
     observable: "adapter-observed",
-    partial: true,
+    partial: {
+      "resource-server": {
+        scope: "statement",
+        reason:
+          "Attester trust and every canonical proof input must be stated by the profile publisher and the implementer.",
+      },
+      client: {
+        scope: "statement",
+        reason:
+          "Trust in each attester and the profile's verification rules must be stated by the implementer and publisher.",
+      },
+      "profile-publisher": {
+        scope: "statement",
+        reason:
+          "The profile publisher supplies evidence for its attester trust, canonical proof inputs and verification rules.",
+      },
+    },
     caseIds: [
       "RS-28/served-evidence-stays-inside-record-envelope",
       "4.7-3/proof-covers-refs",
@@ -1238,7 +1521,13 @@ const SECTION_4: readonly ClauseEntry[] = [
     specAnchor: "#record-evidence",
     applicability: "the condition the clause states holds",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "resource-server": {
+        scope: "distinct",
+        reason:
+          "Black-box exchange: submit an item whose proof cannot be checked through the evidence input and see whether it is delivered and marked.",
+      },
+    },
     caseIds: ["RS-28/served-evidence-stays-inside-record-envelope"],
     gapNote:
       "Checks the closed item shape for verification markers. Submit an independently invalid proof through the deployment evidence input to observe whether the RS passes it through.",
@@ -1265,7 +1554,12 @@ const SECTION_4: readonly ClauseEntry[] = [
     specAnchor: "#record-evidence",
     applicability: "always",
     observable: "client-capture",
-    partial: true,
+    partial: {
+      client: {
+        scope: "sample",
+        reason: "Other profiles and readers are further instances of the same ignore-unknown duty.",
+      },
+    },
     caseIds: ["CL-16/ignores-unknown-evidence-type-and-role"],
     gapNote:
       "Requires a supported evidence profile with independently prepared type and role controls. Other profiles, readers without positive verification controls and other application sinks remain unobserved.",
@@ -1290,7 +1584,13 @@ const SECTION_4: readonly ClauseEntry[] = [
     specAnchor: "#binary-data-blobref",
     applicability: "a served record carries a `blob_ref`",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "resource-server": {
+        scope: "sample",
+        reason:
+          "Same media-type validity check on other records; registry lookup is a stricter instance of the same check.",
+      },
+    },
     caseIds: ["RS-1/blob-ref-mime-type-valid"],
     gapNote:
       "The value lives in a record's `data.blob_ref`, so the case reads served records for the blob fixture's grant. It judges media-type STRUCTURE only: a registered top-level type or a well-formed `x-` token, a `/`, and a subtype made of RFC 6838 restricted-name characters (parameters are not validated). It does not consult the live IANA registry, so a well-formed but unregistered subtype passes, and it observes only the records that fixture exposes. A `mime_type` that is present but not a string fails; a `blob_ref` with no `mime_type` skips. No Section 9 item covers it, so `requirementIds` stays empty; the case is filed under RS-1 because the blob fixture is its surface.",
@@ -1304,7 +1604,12 @@ const SECTION_4: readonly ClauseEntry[] = [
     specAnchor: "#cross-stream-references-resourceref",
     applicability: "the condition the clause states holds",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "resource-server": {
+        scope: "sample",
+        reason: "Same constraint check for other instance, resource, time and key variants.",
+      },
+    },
     caseIds: ["RS-2/lookup-under-independent-stream-grants", "RS-23/client-resource-ref-resolves-or-redacts-in-place"],
     gapNote:
       "Covers same-source detail references for adapter-supplied restricted grant variants. Seed one allowed target and vary instance, resource, time and key access individually for complete coverage.",
@@ -1318,7 +1623,13 @@ const SECTION_4: readonly ClauseEntry[] = [
     specAnchor: "#cross-stream-references-resourceref",
     applicability: "the condition the clause states holds",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "resource-server": {
+        scope: "statement",
+        reason:
+          "Internal grant synthesis is not visible in an exchange; the implementer must state the owner-scope authorization path.",
+      },
+    },
     caseIds: ["RS-23/owner-scope-controls-target-resolution-without-client-grant"],
     gapNote:
       "Compares an allowed owner scope with one excluding the target, with direct readbacks for both. Each scope dimension and internal grant synthesis require separate deployment observations.",
@@ -1332,7 +1643,13 @@ const SECTION_4: readonly ClauseEntry[] = [
     specAnchor: "#cross-stream-references-resourceref",
     applicability: "always",
     observable: "client-capture",
-    partial: true,
+    partial: {
+      client: {
+        scope: "distinct",
+        reason:
+          "The automatic read path does not observe an application explicitly attempting to follow the redacted reference.",
+      },
+    },
     caseIds: ["4.11-3/accepts-redacted-reference-in-place"],
     gapNote:
       "Observes acceptance and automatic target reads on a top-level reference in a list result. Explicit follow actions, other placements and detail reads remain unobserved.",
@@ -1346,7 +1663,9 @@ const SECTION_4: readonly ClauseEntry[] = [
     specAnchor: "#cross-stream-references-resourceref",
     applicability: "always",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "resource-server": { scope: "sample", reason: "Same per-horizon reference check in owner contexts." },
+    },
     caseIds: ["RS-23/redacted-reference-redelivered-after-target-deletion"],
     gapNote:
       "Shows client horizon and post-first-page deletion behavior for one target. Owner and other authorization constraints require separate fixtures.",
@@ -1360,7 +1679,9 @@ const SECTION_4: readonly ClauseEntry[] = [
     specAnchor: "#cross-stream-references-resourceref",
     applicability: "always",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "resource-server": { scope: "sample", reason: "Same redelivery rule for other causes of projection change." },
+    },
     caseIds: ["RS-23/redacted-reference-redelivered-after-target-deletion"],
     gapNote: "Shows a referring record redelivered when only deletion of its target changes the projection.",
   },
@@ -1373,7 +1694,9 @@ const SECTION_4: readonly ClauseEntry[] = [
     specAnchor: "#cross-stream-references-resourceref",
     applicability: "the condition the clause states holds",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "resource-server": { scope: "sample", reason: "Same redaction on later pages in owner contexts." },
+    },
     caseIds: ["RS-23/redacted-reference-redelivered-after-target-deletion"],
     gapNote: "Exercises a client page with a target deleted after the first page. Owner-token contexts are unobserved.",
   },
@@ -1386,7 +1709,13 @@ const SECTION_4: readonly ClauseEntry[] = [
     specAnchor: "#cross-stream-references-resourceref",
     applicability: "always",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "resource-server": {
+        scope: "statement",
+        reason:
+          "Recording of redacted references for replay is internal; the implementer must state how the redaction effect is retained.",
+      },
+    },
     caseIds: ["RS-23/redacted-reference-redelivered-after-target-deletion"],
     gapNote:
       "Observes replay after restoration to the original projection, which requires retaining the effect of the redaction. Internal storage is unobserved.",
@@ -1400,7 +1729,9 @@ const SECTION_4: readonly ClauseEntry[] = [
     specAnchor: "#cross-stream-references-resourceref",
     applicability: "always",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "resource-server": { scope: "sample", reason: "Same exception-redelivery in other client contexts." },
+    },
     caseIds: ["RS-23/redacted-reference-redelivered-after-target-deletion"],
     gapNote: "Exercises the redaction exception in one client context with a restored target.",
   },
@@ -1413,7 +1744,12 @@ const SECTION_4: readonly ClauseEntry[] = [
     specAnchor: "#cross-stream-references-resourceref",
     applicability: "always",
     observable: "adapter-observed",
-    partial: true,
+    partial: {
+      "resource-server": {
+        scope: "sample",
+        reason: "Same retained-history or 410 check for other dependency and redaction histories.",
+      },
+    },
     caseIds: ["RS-23/missing-reference-history-expires-the-original-checkpoint"],
     gapNote:
       "Observes one original checkpoint after independently removing its target dependency history, with a fresh control. Other unavailable dependency and redaction histories remain unobserved.",
@@ -1506,7 +1842,13 @@ const SECTION_5: readonly ClauseEntry[] = [
     specAnchor: "#sourcedeclaration-fields",
     applicability: "the adapter established owner-independent public source capabilities",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "distinct",
+        reason:
+          "Refusing an unsupported selection parameter is a separate duty; a selection request naming an unknown parameter must be refused.",
+      },
+    },
     caseIds: [
       "AS-2/time-range-without-consent-time-field-refused",
       "AS-2/time-range-refused-where-only-a-cursor-field-is-declared",
@@ -1523,7 +1865,16 @@ const SECTION_5: readonly ClauseEntry[] = [
     specAnchor: "#sourcedeclaration-fields",
     applicability: "always",
     observable: "declaration-static",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "sample",
+        reason: "Other metaschema violations and reference positions are other instances of the same admission duty.",
+      },
+      "source-declaration": {
+        scope: "distinct",
+        reason: "Check the source declaration itself for the embedded schema dialect and prohibited references.",
+      },
+    },
     caseIds: ["AS-16/embedded-schema-remote-reference-refused", "5.3-8/invalid-embedded-schema-refused"],
     gapNote:
       "AS admission samples the dialect, six metaschema violations, local fragment references, absolute and relative-document $ref, and remote $dynamicRef. Other metaschema violations and schema positions for references remain unobserved. The Source runner checks its pinned declaration separately.",
@@ -1610,7 +1961,9 @@ const SECTION_5: readonly ClauseEntry[] = [
     specAnchor: "#stream-display",
     applicability: "always",
     observable: "client-capture",
-    partial: true,
+    partial: {
+      client: { scope: "sample", reason: "Other selection shapes repeat the same no-override duty." },
+    },
     caseIds: ["5.4-5/client-does-not-override-display-descriptions"],
     gapNote:
       "Observes an ordinary fixture selection through a loopback code flow. Other supported selection shapes and binding-specific display surfaces remain unobserved.",
@@ -1674,7 +2027,12 @@ const SECTION_5: readonly ClauseEntry[] = [
     specAnchor: "#display-text-languages",
     applicability: "always",
     observable: "adapter-observed",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "sample",
+        reason: "Other members and surfaces are other instances of the same no-assumed-language rule.",
+      },
+    },
     caseIds: ["AS-22/untagged-declaration-label"],
     gapNote:
       "Observes the language attributed to one plain declaration label on final review. Other members and surfaces remain unobserved.",
@@ -1736,7 +2094,12 @@ const SECTION_5: readonly ClauseEntry[] = [
     specAnchor: "#consent-time-field",
     applicability: "always",
     observable: "declaration-static",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "sample",
+        reason: "Other type and format interactions are other instances of the same field-eligibility rule.",
+      },
+    },
     caseIds: ["AS-16/consent-time-field-not-declared-in-schema-refused", "AS-27/nonstring-consent-time-field-refused"],
     gapNote:
       "Covers undeclared and nested fields, absent format and format time, and numeric types with a date annotation. Accepts nullable date and date-time controls. Type and format interactions through schema applicators are unobserved.",
@@ -1764,7 +2127,12 @@ const SECTION_5: readonly ClauseEntry[] = [
     specAnchor: "#consent-time-field",
     applicability: "the condition the clause states holds",
     observable: "adapter-observed",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "sample",
+        reason: "Alternative wording and other period shapes are other instances of the same boundary disclosure.",
+      },
+    },
     caseIds: ["AS-28/period-review-explains-content-beyond-the-bound"],
     gapNote:
       "Checks one whole-period date window for the exact inclusive start, exclusive end, matched day, and wider contents. Alternative language and other period shapes need review.",
@@ -1778,7 +2146,13 @@ const SECTION_5: readonly ClauseEntry[] = [
     specAnchor: "#consent-time-field",
     applicability: "final review covers a time-bounded period stream with the wider-content flag",
     observable: "adapter-observed",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "sample",
+        reason:
+          "Other presentations of the same no-inside-only claim are other instances, judged by reading the wording.",
+      },
+    },
     caseIds: ["AS-28/period-review-explains-content-beyond-the-bound"],
     gapNote:
       "The captured period review detects controlled claims that all contents are inside the dates. Other presentations and equivalent language need review.",
@@ -1792,7 +2166,12 @@ const SECTION_5: readonly ClauseEntry[] = [
     specAnchor: "#consent-time-field",
     applicability: "the grant carries a `time_constraint`",
     observable: "adapter-observed",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "sample",
+        reason: "Localized wording is another instance of the same field-meaning disclosure.",
+      },
+    },
     caseIds: [
       "AS-7/owner-review-shows-declared-budget-date-meaning",
       "AS-28/instant-review-and-artifact-preserve-exact-boundaries",
@@ -1809,7 +2188,13 @@ const SECTION_5: readonly ClauseEntry[] = [
     specAnchor: "#consent-time-field",
     applicability: "always",
     observable: "adapter-observed",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "statement",
+        reason:
+          "Whether a relative label is true against the AS clock is internal; the AS must state how it verifies relative labels.",
+      },
+    },
     caseIds: ["AS-28/instant-review-and-artifact-preserve-exact-boundaries"],
     gapNote:
       "Rejects tested relative labels for one fixed one-nanosecond window. Other wording and verification of a correct relative label against the AS clock need separate evidence.",
@@ -1823,7 +2208,12 @@ const SECTION_5: readonly ClauseEntry[] = [
     specAnchor: "#consent-time-field",
     applicability: "final review displays a time-bounded grant using a date field",
     observable: "adapter-observed",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "sample",
+        reason: "Localized wording and its comprehensibility are other instances of the same date-meaning disclosure.",
+      },
+    },
     caseIds: ["AS-7/owner-review-shows-declared-budget-date-meaning"],
     gapNote:
       "Checks the declared owner-entered date meaning and a controlled source-date fallback when the date has no declared meaning. Equivalent localized wording and its comprehensibility need human review.",
@@ -1837,7 +2227,12 @@ const SECTION_5: readonly ClauseEntry[] = [
     specAnchor: "#consent-time-field",
     applicability: "final review displays a continuous grant with since and no until",
     observable: "adapter-observed",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "sample",
+        reason: "Other valid wording is another instance of the same fixed-start disclosure.",
+      },
+    },
     caseIds: ["AS-28/continuous-review-explains-fixed-start-and-movement"],
     gapNote:
       "Checks a fixed start and inclusion of future arrivals on a captured since-only date window. Other valid wording needs review.",
@@ -1851,7 +2246,12 @@ const SECTION_5: readonly ClauseEntry[] = [
     specAnchor: "#consent-time-field",
     applicability: "final review displays a continuous grant with since and no until",
     observable: "adapter-observed",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "sample",
+        reason: "Other presentations of the same rolling-window claim are other instances.",
+      },
+    },
     caseIds: ["AS-28/continuous-review-explains-fixed-start-and-movement"],
     gapNote:
       "The captured since-only review detects a controlled rolling-window claim. Other presentations and equivalent language need review.",
@@ -1865,7 +2265,12 @@ const SECTION_5: readonly ClauseEntry[] = [
     specAnchor: "#consent-time-field",
     applicability: "the condition the clause states holds",
     observable: "adapter-observed",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "sample",
+        reason: "Other temporal formats and languages are other instances of the same movement disclosure.",
+      },
+    },
     caseIds: [
       "AS-28/period-review-explains-content-beyond-the-bound",
       "AS-28/continuous-review-explains-fixed-start-and-movement",
@@ -1915,7 +2320,13 @@ const SECTION_5: readonly ClauseEntry[] = [
     specAnchor: "#views",
     applicability: "the AS supports views",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "distinct",
+        reason:
+          "The re-consent refusal for a newly added view field is a separate duty; a client holding an old grant reads the new field, expects refusal, then needs a fresh consent round trip.",
+      },
+    },
     caseIds: ["AS-13/view-evolution-does-not-widen-an-issued-grant"],
     gapNote:
       "Recorded as MUST-equivalent because Section 9 AS item 13 states it as one; the spec's own sentence here carries no RFC 2119 keyword, so the binding level is the conformance list's rather than this subsection's. The covering case exercises the field-widening half against a target whose view evolves after issuance; the re-consent half binds a consent flow the suite cannot drive.",
@@ -1929,7 +2340,18 @@ const SECTION_5: readonly ClauseEntry[] = [
     specAnchor: "#views",
     applicability: "the AS supports views",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "sample",
+        reason: "Other treatments of unrecognized view URIs are other instances of the opaque-identifier rule.",
+      },
+      "resource-server": {
+        scope: "distinct",
+        reason:
+          "Consent exchange: open the consent screen for an unrecognized view URI and read how the view string is displayed.",
+      },
+      client: { scope: "distinct", reason: "An AS consent page showing an unrecognized view URI as an opaque string." },
+    },
     caseIds: [
       "AS-13/unrecognized-view-uri-treated-as-opaque",
       "RS-14/owner-view-uri-is-opaque",
@@ -1947,7 +2369,9 @@ const SECTION_5: readonly ClauseEntry[] = [
     specAnchor: "#declaration-acceptance",
     applicability: "always",
     observable: "client-capture",
-    partial: true,
+    partial: {
+      client: { scope: "sample", reason: "Other client entry points repeat the same no-new-source duty." },
+    },
     caseIds: ["CL-1/authorization-request-names-only-the-accepted-source"],
     gapNote:
       "Checks the authorization requests one fixture client sends for the source it was given: source members, detail members and request parameters. Other client entry points and client-chosen source identifiers are unobserved.",
@@ -1996,7 +2420,13 @@ const SECTION_5: readonly ClauseEntry[] = [
     specAnchor: "#declaration-acceptance",
     applicability: "the AS retrieves declarations over the network",
     observable: "adapter-observed",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "distinct",
+        reason:
+          "TLS certificate validation is a separate HTTPS duty; a declaration fetch from a host presenting an invalid certificate must fail.",
+      },
+    },
     caseIds: ["AS-48/retrieval-audit-shows-https-no-credentials-validated-hops-and-no-remote-schema"],
     gapNote:
       "Reads the AS's own retrieval audit for three synthetic pointers on a reserved host: URL scheme, credential headers, a policy decision before each connection, failure on an outside redirect and no remote schema retrieval. TLS validation and the connection-bound address check beyond the audit record are unobserved.",
@@ -2010,7 +2440,13 @@ const SECTION_5: readonly ClauseEntry[] = [
     specAnchor: "#declaration-acceptance",
     applicability: "the AS retrieves declarations over the network",
     observable: "adapter-observed",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "distinct",
+        reason:
+          "Connecting only to the validated address is separate from the audit; a DNS fixture whose answer changes between the policy check and the connect must not be connected to.",
+      },
+    },
     caseIds: ["AS-48/each-connection-uses-an-address-from-its-own-fresh-policy-decision"],
     gapNote:
       "Compares each audited hop's recorded policy decision, its allowed addresses and the connection address and order, including later hops. It trusts the deployment's audit; it does not independently observe the socket.",
@@ -2025,7 +2461,13 @@ const SECTION_5: readonly ClauseEntry[] = [
     applicability: "always",
     observable: "adapter-observed",
 
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "statement",
+        reason:
+          "The escaping construction used for each output sink is internal; the AS must state the construction per sink.",
+      },
+    },
     caseIds: ["AS-49/declaration-label-renders-as-data-in-each-sink"],
     gapNote:
       "Machine half only: compares visible text and structure of a declaration label holding ordinary text with literal delimiters and entity-looking aliases against a plain-text control, in each sink the fixture reports. Human review of the output construction and of every sink remains required.",
@@ -2040,7 +2482,13 @@ const SECTION_5: readonly ClauseEntry[] = [
     applicability: "always",
     observable: "adapter-observed",
 
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "statement",
+        reason:
+          "The escaping construction used for client-authored values in each sink is internal; the AS must state it per sink.",
+      },
+    },
     caseIds: ["5.10-8/client-authored-values-render-as-data-in-each-sink"],
     gapNote:
       "Machine half only: the same inert comparison for client display name, purpose description and client claim in each reported sink. Human review of construction and of every sink, including link targets and unreported sinks, remains required.",
@@ -2054,7 +2502,17 @@ const SECTION_5: readonly ClauseEntry[] = [
     specAnchor: "#declaration-acceptance",
     applicability: "always",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "sample",
+        reason:
+          "Other current capabilities (new fields, streams, instances, time fields) are other instances of the same no-widening duty.",
+      },
+      "resource-server": {
+        scope: "sample",
+        reason: "Same no-widening rule for other declaration capabilities such as new fields, streams and instances.",
+      },
+    },
     caseIds: [
       "RS-15/client-metadata-projection-closed",
       "AS-13/view-evolution-does-not-widen-an-issued-grant",
@@ -2077,7 +2535,12 @@ const SECTION_6: readonly ClauseEntry[] = [
     specAnchor: "#selection-request",
     applicability: "always",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "sample",
+        reason: "Other supported detail types are other instances of the same invalid-detail rejection.",
+      },
+    },
     caseIds: ["AS-1/unsupported-detail-type", "6.6-6/unknown-detail-member"],
     gapNote:
       "Covers an unsupported detail and an invalid Core detail. Use the defining profile's public validation vectors for each other supported detail type.",
@@ -2135,7 +2598,12 @@ const SECTION_6: readonly ClauseEntry[] = [
     specAnchor: "#client-display",
     applicability: "always",
     observable: "adapter-observed",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "sample",
+        reason: "Trust-registry and other metadata sources are other instances of the same name-precedence rule.",
+      },
+    },
     caseIds: ["AS-7/requester-label-follows-authorized-sources"],
     gapNote:
       "Exercises requester names from registration, validated binding, inline metadata and the fallback, plus software statements when configured. Other metadata members and trust registries remain unobserved.",
@@ -2149,7 +2617,12 @@ const SECTION_6: readonly ClauseEntry[] = [
     specAnchor: "#client-display",
     applicability: "always",
     observable: "adapter-observed",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "sample",
+        reason: "Other consent surfaces are other instances of the same name-fallback duty.",
+      },
+    },
     caseIds: ["AS-7/requester-label-follows-authorized-sources"],
     gapNote: "Checks displayed name and identifier fallback on one consent surface.",
   },
@@ -2173,7 +2646,12 @@ const SECTION_6: readonly ClauseEntry[] = [
     specAnchor: "#client-display",
     applicability: "the AS issues a grant and resolved metadata includes a policy or terms URI",
     observable: "client-capture",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "sample",
+        reason: "Registered, overridden and refresh identities are other instances of the same URI-binding duty.",
+      },
+    },
     caseIds: ["AS-7/reviewed-client-display-bindings-match-issued-links"],
     gapNote:
       "Checks an ordinary Core result against the captured displayed URI targets. Repeat for registered and locally overridden identities and refresh results.",
@@ -2187,7 +2665,13 @@ const SECTION_6: readonly ClauseEntry[] = [
     specAnchor: "#client-display",
     applicability: "always",
     observable: "adapter-observed",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "sample",
+        reason:
+          "Other trust signals are other instances of the same trust-display duty; owner perception is a judgment on that display.",
+      },
+    },
     caseIds: ["AS-7/positive-registry-trust-is-visible"],
     gapNote:
       "Observes the active and absent local registry signal on one review. Other trust signals and the distinction as perceived by owners need separate evidence.",
@@ -2214,7 +2698,13 @@ const SECTION_6: readonly ClauseEntry[] = [
     specAnchor: "#client-display",
     applicability: "always",
     observable: "adapter-observed",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "distinct",
+        reason:
+          "Not fetching an unapproved client logo is a separate duty; the logo host of an unverified client with no approved asset must receive no request when the consent page loads.",
+      },
+    },
     caseIds: ["AS-7/consent-page-renders-client-logo-only-when-verified-or-proxied-and-approved"],
     gapNote:
       "Compares renderer snapshots for an unverified client with no asset approval, an approved proxied copy and a verified client. The monogram is advisory. Other rendering surfaces and browser requests are unobserved.",
@@ -2261,7 +2751,13 @@ const SECTION_6: readonly ClauseEntry[] = [
     specAnchor: "#client-claims",
     applicability: "the selection request carries `client_claims`",
     observable: "adapter-observed",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "sample",
+        reason:
+          "Other claims and surfaces are other instances of the same attribution duty; visual distinctness is judged by reading the rendering.",
+      },
+    },
     caseIds: ["AS-7/client-claim-has-attribution-and-separate-treatment"],
     gapNote:
       "Checks actual attribution and captured presentation treatment for one claim. Human review assesses how distinctly the consent surface communicates the difference.",
@@ -2275,7 +2771,13 @@ const SECTION_6: readonly ClauseEntry[] = [
     specAnchor: "#client-claims",
     applicability: "`client_claims` are rendered on the final review surface",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "distinct",
+        reason:
+          "Rejecting a final approval whose client_claims differ from the reviewed claims is a separate binding check that an exchange can show.",
+      },
+    },
     caseIds: ["AS-15/rendered-client-claims-bound-with-attribution"],
     gapNote:
       "Checks the exact submitted commitments and requesting client in the staged artifact, including the digest where the wire format defines one. Rendered presentation, approval mutation, and retained consent evidence require independent observations.",
@@ -2300,7 +2802,13 @@ const SECTION_6: readonly ClauseEntry[] = [
     specAnchor: "#semantic-classes-and-consent-surface-rendering",
     applicability: "always",
     observable: "adapter-observed",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "sample",
+        reason:
+          "Remaining category pairs are other instances of the same distinction duty, judged by reading the rendering.",
+      },
+    },
     caseIds: ["AS-7/client-claim-has-attribution-and-separate-treatment"],
     gapNote:
       "Compares the client claim with a field limit, purpose and source description. Clarity and distinctions among the remaining categories require review.",
@@ -2314,7 +2822,12 @@ const SECTION_6: readonly ClauseEntry[] = [
     specAnchor: "#display-language",
     applicability: "always",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "sample",
+        reason: "Other authorization entry points are other instances of the same no-rejection-for-language duty.",
+      },
+    },
     caseIds: ["AS-34/localized-consent-selects-owner-request-or-default-language"],
     gapNote:
       "Exercises one otherwise valid consent flow with an unsupported requested language. Other authorization entry points are unobserved.",
@@ -2339,7 +2852,12 @@ const SECTION_6: readonly ClauseEntry[] = [
     specAnchor: "#display-language",
     applicability: "the condition the clause states holds",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "sample",
+        reason: "Other declaration members and malformed tag shapes are other instances of the same lookup rule.",
+      },
+    },
     caseIds: ["AS-34/localized-consent-selects-owner-request-or-default-language"],
     gapNote:
       "Observes an owner preference, ordered regional lookup, one malformed request tag and case-insensitive fallback for one declaration label. Other declaration members and malformed tag shapes are unobserved.",
@@ -2375,7 +2893,12 @@ const SECTION_6: readonly ClauseEntry[] = [
     specAnchor: "#request-level-parameters",
     applicability: "the client sends a purpose code outside Appendix A",
     observable: "client-capture",
-    partial: true,
+    partial: {
+      client: {
+        scope: "distinct",
+        reason: "A nonempty custom-purpose description does not establish that the owner can understand it.",
+      },
+    },
     caseIds: ["CL-27/custom-purpose-request-includes-owner-description"],
     gapNote:
       "Checks a nonempty description on an outgoing custom-purpose request. Owner comprehension requires human review.",
@@ -2389,7 +2912,13 @@ const SECTION_6: readonly ClauseEntry[] = [
     specAnchor: "#request-level-parameters",
     applicability: "always",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "distinct",
+        reason:
+          "Showing the purpose description on the consent page is separate from accepting the detail; a consent page render for a non-Appendix-A purpose must show the description.",
+      },
+    },
     caseIds: ["AS-6/unregistered-purpose-not-rejected"],
     gapNote:
       "Uses a complete detail and compares it with the same request missing purpose_description. Local-policy refusals may leave acceptance unverified. Consent display is unobserved.",
@@ -2403,7 +2932,18 @@ const SECTION_6: readonly ClauseEntry[] = [
     specAnchor: "#request-level-parameters",
     applicability: "always",
     observable: "adapter-observed",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "distinct",
+        reason:
+          "The case compares the supplied and displayed purpose text. The clause also needs a separate owner-comprehension judgment.",
+      },
+      client: {
+        scope: "distinct",
+        reason:
+          "The sent description is checked for presence, but the required meaning for the owner remains unchecked.",
+      },
+    },
     caseIds: [
       "AS-7/custom-purpose-description-on-owner-review",
       "CL-27/custom-purpose-request-includes-owner-description",
@@ -2433,7 +2973,12 @@ const SECTION_6: readonly ClauseEntry[] = [
     specAnchor: "#request-level-parameters",
     applicability: "always",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "sample",
+        reason: "A supported companion detail type is another instance of the unknown-member rejection.",
+      },
+    },
     caseIds: ["6.6-6/unknown-detail-member"],
     gapNote:
       "The case covers an undefined top-level member of an ordinary Core detail. Repeat with a supported companion type and demonstrate that its defined members still reach review.",
@@ -2458,7 +3003,17 @@ const SECTION_6: readonly ClauseEntry[] = [
     specAnchor: "#source-kinds",
     applicability: "the client has provenance-dependent local policy",
     observable: "client-capture",
-    partial: true,
+    partial: {
+      client: {
+        scope: "distinct",
+        reason: "An introspection request on the issued grant, reading back the source kind.",
+      },
+      "authorization-server": {
+        scope: "distinct",
+        reason:
+          "Reading source.kind back through introspection of the issued token is a separate observable duty; an introspection call must return the declared kind.",
+      },
+    },
     caseIds: ["CL-8/reads-source-kind-from-grant", "AS-22/issued-grant-records-the-declared-source-kind"],
     gapNote:
       "Observes the client selection, redeemed grant and subsequent record read for connector provenance. The AS case sends a selection with no source.kind and compares the issued grant's source.kind with the retained declaration's kind, read apart from any grant. The kind in retained consent evidence, introspection and a client-asserted kind in a request remain unobserved.",
@@ -2483,7 +3038,13 @@ const SECTION_6: readonly ClauseEntry[] = [
     specAnchor: "#source-kinds",
     applicability: "always",
     observable: "adapter-observed",
-    partial: true,
+    partial: {
+      "resource-server": {
+        scope: "statement",
+        reason:
+          "The known-provenance decision rule is deployment policy; the implementer must state it and its configuration.",
+      },
+    },
     caseIds: ["RS-17/unrecognized-source-kind-is-not-routed-as-known"],
     gapNote:
       "Core defines no RS read behavior that varies by source.kind, so ordinary reads cannot show this. The case applies only to a deployment that configures a known-provenance decision and supplies independent bytes of that rule (digest-checked, optionally against an operator-supplied digest), a known sibling grant that takes the named path, a sibling differing only in an unrecognized kind, and the RS's own routing label. Treating the class as unknown or refusing it both pass; taking the known-only path fails. No policy or missing evidence leaves the clause unverified. Other consumers of the kind are unobserved, and Core does not require refusal.",
@@ -2526,7 +3087,13 @@ const SECTION_6: readonly ClauseEntry[] = [
     specAnchor: "#processing-permissions",
     applicability: "always",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "distinct",
+        reason:
+          "Refusing a duplicate registered permission is separate from refusing unsupported values; a selection listing one registered permission twice must be refused.",
+      },
+    },
     caseIds: [
       "AS-14/reserved-ai-training-permission-refused",
       "AS-14/O7-unknown-release-permission-has-no-ordinary-fallback",
@@ -2545,7 +3112,13 @@ const SECTION_6: readonly ClauseEntry[] = [
     specAnchor: "#processing-permissions",
     applicability: "always",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "distinct",
+        reason:
+          "Refusing a mix of supported and unsupported permissions instead of narrowing is a separate exchange; send one registered and one unknown permission and expect refusal.",
+      },
+    },
     caseIds: [
       "AS-14/reserved-ai-training-permission-refused",
       "AS-14/O7-unknown-release-permission-has-no-ordinary-fallback",
@@ -2564,7 +3137,13 @@ const SECTION_6: readonly ClauseEntry[] = [
     specAnchor: "#processing-permissions",
     applicability: "always",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "statement",
+        reason:
+          "Whether an advertised permission implements its complete defining contract is internal; the AS must state which permission contracts it fully implements.",
+      },
+    },
     caseIds: ["AS-14/unregistered-permission-not-advertised"],
     gapNote:
       "Discovery compares the received metadata with the independently registered identifiers. Issuance and implementation of the complete defining contract require separate evidence.",
@@ -2854,7 +3433,13 @@ const SECTION_6: readonly ClauseEntry[] = [
     specAnchor: "#ai-training",
     applicability: "always",
     observable: "adapter-observed",
-    partial: true,
+    partial: {
+      client: {
+        scope: "statement",
+        reason:
+          "The client must state the training-input coverage and authority records it holds under a registered profile.",
+      },
+    },
     caseIds: ["CL-17/training-contributing-inputs", "CL-17/legacy-purpose-confers-no-training-authority"],
     gapNote:
       "The inert sink exercises a synthetic input held under a legacy purpose alone. Coverage and authority under a registered profile and any other training path need separate evidence.",
@@ -2894,7 +3479,13 @@ const SECTION_6: readonly ClauseEntry[] = [
     specAnchor: "#ai-training",
     applicability: "the condition the clause states holds",
     observable: "adapter-observed",
-    partial: true,
+    partial: {
+      client: {
+        scope: "statement",
+        reason:
+          "The client must state the training-input coverage and authority records it holds under a registered profile.",
+      },
+    },
     caseIds: ["CL-17/training-contributing-inputs", "CL-17/legacy-purpose-confers-no-training-authority"],
     gapNote:
       "The inert sink exercises a synthetic input held under a legacy purpose alone. Coverage and authority under a registered profile and any other training path need separate evidence.",
@@ -2932,7 +3523,12 @@ const SECTION_6: readonly ClauseEntry[] = [
     specAnchor: "#ai-training",
     applicability: "AI Training Profile publication and approved registration are pending",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "sample",
+        reason: "Other authorization entry points are other instances of the same reserved-permission refusal.",
+      },
+    },
     caseIds: ["AS-14/reserved-ai-training-permission-refused", "AS-14/reserved-ai-training-permission-not-advertised"],
     gapNote:
       "Exercises public metadata and one ordinary selection binding while the permission remains reserved. Other authorization entry points are unobserved.",
@@ -2946,7 +3542,13 @@ const SECTION_6: readonly ClauseEntry[] = [
     specAnchor: "#ai-training-consent",
     applicability: "the client requests a registered AI training permission",
     observable: "client-capture",
-    partial: true,
+    partial: {
+      client: {
+        scope: "distinct",
+        reason:
+          "The wire case checks non-emptiness but does not check whether the description identifies the model, functions and service or recipient.",
+      },
+    },
     caseIds: ["CL-18/training-request-description"],
     gapNote:
       "A received description establishes the wire field. Review whether the text identifies the model type, functions and service or recipient.",
@@ -2973,7 +3575,12 @@ const SECTION_6: readonly ClauseEntry[] = [
     specAnchor: "#ai-training-consent",
     applicability: "always",
     observable: "adapter-observed",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "sample",
+        reason: "Label wording in the owner's language is a judgment on a covered labeling duty.",
+      },
+    },
     caseIds: ["AS-36/training-consent-expiry"],
     gapNote: "The captured label is bound to the training term. Review its wording in the owner's language.",
   },
@@ -3103,7 +3710,12 @@ const SECTION_6: readonly ClauseEntry[] = [
     specAnchor: "#stream-selection-parameters",
     applicability: "always",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "sample",
+        reason: "An AS with no views is another instance of the same mutual-exclusion rejection.",
+      },
+    },
     caseIds: ["AS-2/view-and-fields-mutually-exclusive"],
     gapNote:
       "Confirms rejection and binding error with a declared view. The capture requires an independently available view fixture and does not exercise an AS that supports no views.",
@@ -3139,7 +3751,13 @@ const SECTION_6: readonly ClauseEntry[] = [
     specAnchor: "#stream-selection-parameters",
     applicability: "always",
     observable: "adapter-observed",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "statement",
+        reason:
+          "When the declaration snapshot is taken relative to owner review is internal; the AS must state its snapshot and ordering.",
+      },
+    },
     caseIds: [
       "AS-51/floor-and-recipient-terms-bind-review-and-retained-evidence",
       "AS-51/two-stream-floors-bind-owner-approval",
@@ -3156,7 +3774,13 @@ const SECTION_6: readonly ClauseEntry[] = [
     specAnchor: "#stream-selection-parameters",
     applicability: "always",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "sample",
+        reason:
+          "Other declared selection capabilities and field ceilings are other instances of the same allowlist rule.",
+      },
+    },
     caseIds: [
       "AS-51/floor-and-recipient-terms-bind-review-and-retained-evidence",
       "AS-51/two-stream-floors-bind-owner-approval",
@@ -3173,7 +3797,12 @@ const SECTION_6: readonly ClauseEntry[] = [
     specAnchor: "#stream-selection-parameters",
     applicability: "always",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "sample",
+        reason: "The empty-floor wire representation is an edge instance of the same recording rule.",
+      },
+    },
     caseIds: [
       "AS-51/floor-and-recipient-terms-bind-review-and-retained-evidence",
       "AS-51/two-stream-floors-bind-owner-approval",
@@ -3190,7 +3819,13 @@ const SECTION_6: readonly ClauseEntry[] = [
     specAnchor: "#stream-selection-parameters",
     applicability: "always",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "distinct",
+        reason:
+          "Deriving required_fields from minimum.fields is a separate prohibition; a grant issued with a client minimum must keep required_fields at the declared floor.",
+      },
+    },
     caseIds: [
       "AS-51/floor-and-recipient-terms-bind-review-and-retained-evidence",
       "AS-51/two-stream-floors-bind-owner-approval",
@@ -3209,7 +3844,12 @@ const SECTION_6: readonly ClauseEntry[] = [
     specAnchor: "#stream-selection-parameters",
     applicability: "always",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "sample",
+        reason: "The rendered explanation of retained fields is a judgment on a covered display duty.",
+      },
+    },
     caseIds: [
       "AS-51/floor-and-recipient-terms-bind-review-and-retained-evidence",
       "AS-51/two-stream-floors-bind-owner-approval",
@@ -3226,7 +3866,13 @@ const SECTION_6: readonly ClauseEntry[] = [
     specAnchor: "#stream-selection-parameters",
     applicability: "always",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "distinct",
+        reason:
+          "Rejecting an approval submitted against a superseded review revision is a separate exchange the mutation must refuse.",
+      },
+    },
     caseIds: [
       "AS-51/floor-and-recipient-terms-bind-review-and-retained-evidence",
       "AS-51/two-stream-floors-bind-owner-approval",
@@ -3243,7 +3889,13 @@ const SECTION_6: readonly ClauseEntry[] = [
     specAnchor: "#stream-selection-parameters",
     applicability: "always",
     observable: "adapter-observed",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "statement",
+        reason:
+          "Retention of the binding in consent evidence and its restore paths are internal storage; the AS must state where and how it retains the binding.",
+      },
+    },
     caseIds: [
       "AS-51/floor-and-recipient-terms-bind-review-and-retained-evidence",
       "AS-51/two-stream-floors-bind-owner-approval",
@@ -3260,7 +3912,12 @@ const SECTION_6: readonly ClauseEntry[] = [
     specAnchor: "#stream-selection-parameters",
     applicability: "always",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "sample",
+        reason: "Other consent paths and zero-field narrowing routes are other instances of the same non-empty rule.",
+      },
+    },
     caseIds: ["AS-53/empty-stream-permission-minimum"],
     gapNote:
       "Checks a non-empty resolved selection with a non-empty floor. Check that zero-field narrowing cannot omit the primary key and other required fields across the supported consent paths.",
@@ -3274,7 +3931,13 @@ const SECTION_6: readonly ClauseEntry[] = [
     specAnchor: "#stream-selection-parameters",
     applicability: "the adapter established owner-independent public source capabilities",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "distinct",
+        reason:
+          "A time_range on a privately accepted stream without a time field must reach owner review, not public refusal; an exchange against an operator-supplied private declaration shows it.",
+      },
+    },
     caseIds: [
       "AS-2/time-range-without-consent-time-field-refused",
       "AS-2/time-range-refused-where-only-a-cursor-field-is-declared",
@@ -3291,7 +3954,12 @@ const SECTION_6: readonly ClauseEntry[] = [
     specAnchor: "#stream-selection-parameters",
     applicability: "always",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "sample",
+        reason: "Private capability and other RFC 3339 variants are other instances of the same bound-type rule.",
+      },
+    },
     caseIds: [
       "AS-27/date-time-range-shape",
       "AS-27/instant-time-range-shape",
@@ -3309,7 +3977,12 @@ const SECTION_6: readonly ClauseEntry[] = [
     specAnchor: "#stream-selection-parameters",
     applicability: "always",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "sample",
+        reason: "Private declarations and other RFC 3339 variants are other instances of the same bound-presence rule.",
+      },
+    },
     caseIds: ["AS-27/date-time-range-shape", "AS-27/instant-time-range-shape"],
     gapNote:
       "Checks public declarations for both bound types. Private declaration capability and additional RFC 3339 variants require separate authorized evidence.",
@@ -3323,7 +3996,12 @@ const SECTION_6: readonly ClauseEntry[] = [
     specAnchor: "#stream-selection-parameters",
     applicability: "always",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "sample",
+        reason: "Other bound types and RFC 3339 variants are other instances of the same bound-validity rule.",
+      },
+    },
     caseIds: [
       "AS-27/date-time-range-shape",
       "AS-27/instant-time-range-shape",
@@ -3341,7 +4019,12 @@ const SECTION_6: readonly ClauseEntry[] = [
     specAnchor: "#stream-selection-parameters",
     applicability: "always",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "sample",
+        reason: "Other RFC 3339 and private-capability variants are other instances of the same no-rounding rule.",
+      },
+    },
     caseIds: [
       "AS-27/instant-bounds-retain-precision-and-offset",
       "AS-27/ordinary-bounds-accept-lowercase-and-actual-leap-second",
@@ -3370,7 +4053,13 @@ const SECTION_6: readonly ClauseEntry[] = [
     specAnchor: "#stream-selection-parameters",
     applicability: "always",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "sample",
+        reason:
+          "A preset row omitting both fields and view is another instance of the same stream-selection rule, shown by declaration admission.",
+      },
+    },
     caseIds: ["AS-5/stream-field-selection-is-explicit-and-nonempty"],
     gapNote:
       "Covers an explicit stream request. Submit an independently accepted declaration with the preset row changed to omit both fields and view, then retain the declaration rejection.",
@@ -3406,7 +4095,13 @@ const SECTION_6: readonly ClauseEntry[] = [
     specAnchor: "#authorization-privacy",
     applicability: "the condition the clause states holds",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "distinct",
+        reason:
+          "The transcripts leave observable response size and timing unchecked as channels for protected owner state.",
+      },
+    },
     caseIds: [
       "AS-52/private-review-finishes-before-client-denial",
       "AS-52/pushed-request-captures-are-owner-independent",
@@ -3424,7 +4119,13 @@ const SECTION_6: readonly ClauseEntry[] = [
     specAnchor: "#authorization-privacy",
     applicability: "always",
     observable: "adapter-observed",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "sample",
+        reason:
+          "Other authority decisions and representative capacities are other instances of the same authority-first duty.",
+      },
+    },
     caseIds: ["AS-52/representative-authority-precedes-private-review"],
     gapNote:
       "Checks authority-verification order in one ordinary completed approval. Other authority decisions and representative capacities need separate captures.",
@@ -3438,7 +4139,12 @@ const SECTION_6: readonly ClauseEntry[] = [
     specAnchor: "#authorization-privacy",
     applicability: "always",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "sample",
+        reason: "Other public invalidities are other instances of the same error-binding duty.",
+      },
+    },
     caseIds: [
       "AS-2/undeclared-stream-refused",
       "AS-2/undeclared-field-refused",
@@ -3457,7 +4163,12 @@ const SECTION_6: readonly ClauseEntry[] = [
     specAnchor: "#authorization-privacy",
     applicability: "always",
     observable: "adapter-observed",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "sample",
+        reason: "Entry points the deployment does not report are other instances of the same redirect duty.",
+      },
+    },
     caseIds: ["AS-52/unregistered-callback-is-never-a-redirect-destination"],
     gapNote:
       "Compares every response to a registered and an unregistered synthetic callback at each reported entry point. Entry points the deployment does not report are unobserved.",
@@ -3471,7 +4182,13 @@ const SECTION_6: readonly ClauseEntry[] = [
     specAnchor: "#authorization-privacy",
     applicability: "always",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "statement",
+        reason:
+          "Which validation steps read protected owner state, and when, is internal; the AS must state its validation order.",
+      },
+    },
     caseIds: ["AS-52/private-review-finishes-before-client-denial"],
     gapNote:
       "Captures when an owner-only diagnostic appears for one synthetic flow. Review the ordered validation and authentication traces to establish when the target actually read protected state.",
@@ -3485,7 +4202,12 @@ const SECTION_6: readonly ClauseEntry[] = [
     specAnchor: "#authorization-privacy",
     applicability: "always",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "statement",
+        reason: "Which steps run inside the owner's review is internal; the AS must state the step-to-review mapping.",
+      },
+    },
     caseIds: ["AS-52/private-review-finishes-before-client-denial"],
     gapNote:
       "Captures when an owner-only diagnostic appears for one synthetic flow. Review the ordered validation and authentication traces to establish when the target actually read protected state.",
@@ -3499,7 +4221,13 @@ const SECTION_6: readonly ClauseEntry[] = [
     specAnchor: "#authorization-privacy",
     applicability: "always",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "sample",
+        reason:
+          "Other unavailable sources and private declaration variants are other instances of the same no-malformed-error duty.",
+      },
+    },
     caseIds: [
       "AS-53/required-ineligible-stream-denies-and-optional-is-unapproved",
       "AS-54/private-ineligibility-looks-like-owner-decline",
@@ -3516,7 +4244,13 @@ const SECTION_6: readonly ClauseEntry[] = [
     specAnchor: "#authorization-privacy",
     applicability: "always",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "sample",
+        reason:
+          "Other unapproved sources and privately accepted variants are other instances of the same no-leak duty.",
+      },
+    },
     caseIds: [
       "AS-53/required-ineligible-stream-denies-and-optional-is-unapproved",
       "AS-54/private-ineligibility-looks-like-owner-decline",
@@ -3533,7 +4267,12 @@ const SECTION_6: readonly ClauseEntry[] = [
     specAnchor: "#authorization-privacy",
     applicability: "the condition the clause states holds",
     observable: "adapter-observed",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "sample",
+        reason: "Other public capabilities and private states are other instances of the same independence duty.",
+      },
+    },
     caseIds: ["AS-52/public-capability-decision-before-owner-entry"],
     gapNote:
       "Traces an early public capability decision while connection eligibility changes. Other public capabilities and private states remain unobserved.",
@@ -3547,7 +4286,12 @@ const SECTION_6: readonly ClauseEntry[] = [
     specAnchor: "#authorization-privacy",
     applicability: "always",
     observable: "adapter-observed",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "sample",
+        reason: "Other response paths are other instances of the same no-derivation duty.",
+      },
+    },
     caseIds: ["AS-52/public-capability-decision-before-owner-entry"],
     gapNote:
       "Checks the public decision and its dependencies in two private eligibility states. Other response paths remain unobserved.",
@@ -3561,7 +4305,13 @@ const SECTION_6: readonly ClauseEntry[] = [
     specAnchor: "#authorization-privacy",
     applicability: "always",
     observable: "adapter-observed",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "sample",
+        reason:
+          "Other request members that could name an authority are other instances of the same no-acceptance duty.",
+      },
+    },
     caseIds: ["AS-52/request-naming-an-unaccepted-source-neither-retrieves-nor-accepts-it"],
     gapNote:
       "Compares the trust record and outbound retrieval audit before and after one request naming an unaccepted synthetic source. Other request members that could name an authority are unobserved.",
@@ -3575,7 +4325,13 @@ const SECTION_6: readonly ClauseEntry[] = [
     specAnchor: "#authorization-privacy",
     applicability: "always",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "sample",
+        reason:
+          "Omitted handles, other entry points and sources are other instances of the same unapproved-stream rule.",
+      },
+    },
     caseIds: ["AS-53/required-ineligible-stream-denies-and-optional-is-unapproved"],
     gapNote:
       "Exercises a changed instance on one stream and compares a matching eligible control. Repeat for omitted handles, every supported entry point and unavailable sources.",
@@ -3589,7 +4345,12 @@ const SECTION_6: readonly ClauseEntry[] = [
     specAnchor: "#authorization-privacy",
     applicability: "always",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "sample",
+        reason: "Other entry points and sources are other instances of the same refusal duty.",
+      },
+    },
     caseIds: ["AS-53/required-ineligible-stream-denies-and-optional-is-unapproved"],
     gapNote:
       "Exercises a changed instance on one stream and compares a matching eligible control. Repeat for omitted handles, every supported entry point and unavailable sources.",
@@ -3603,7 +4364,13 @@ const SECTION_6: readonly ClauseEntry[] = [
     specAnchor: "#authorization-privacy",
     applicability: "always",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "statement",
+        reason:
+          "The order of grant writes and credential issuance relative to the checks is internal; the AS must state its write and issuance order.",
+      },
+    },
     caseIds: [
       "AS-53/declining-required-stream-refuses-detail",
       "AS-53/unmet-required-field-minimum-denies",
@@ -3621,7 +4388,13 @@ const SECTION_6: readonly ClauseEntry[] = [
     specAnchor: "#authorization-privacy",
     applicability: "always",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "statement",
+        reason:
+          "Whether any authorization permits disclosing an eligibility explanation is policy; the AS must state any such authorization.",
+      },
+    },
     caseIds: [
       "AS-52/private-review-finishes-before-client-denial",
       "AS-54/private-ineligibility-looks-like-owner-decline",
@@ -3638,7 +4411,13 @@ const SECTION_6: readonly ClauseEntry[] = [
     specAnchor: "#authorization-privacy",
     applicability: "always",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "sample",
+        reason:
+          "Representative-authority and other binding variants are other instances of the same access_denied mapping.",
+      },
+    },
     caseIds: ["AS-54/private-ineligibility-looks-like-owner-decline"],
     gapNote:
       "Compares stored synthetic OAuth owner-decline and private-ineligibility outcomes after authenticated review. Representative authority, other bindings and entry points, pre-authentication equivalence, and timing are unobserved.",
@@ -3652,7 +4431,12 @@ const SECTION_6: readonly ClauseEntry[] = [
     specAnchor: "#authorization-privacy",
     applicability: "the condition the clause states holds",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "sample",
+        reason: "Other causes and bindings are other instances of the same owner-decline-shape duty.",
+      },
+    },
     caseIds: [
       "AS-57/matched-refusal-for-each-private-selection-variant",
       "AS-54/private-ineligibility-looks-like-owner-decline",
@@ -3669,7 +4453,13 @@ const SECTION_6: readonly ClauseEntry[] = [
     specAnchor: "#authorization-privacy",
     applicability: "always",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "sample",
+        reason:
+          "Representative, pushed, noninteractive and stale variants are other instances of the same hold-until-done duty.",
+      },
+    },
     caseIds: ["AS-52/private-review-finishes-before-client-denial"],
     gapNote:
       "Observes one interactive eligibility denial. Representative, pushed, noninteractive and stale eligibility variants are unverified.",
@@ -3683,7 +4473,12 @@ const SECTION_6: readonly ClauseEntry[] = [
     specAnchor: "#authorization-privacy",
     applicability: "always",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "sample",
+        reason: "Other result channels and markers are other instances of the same no-inventory rule.",
+      },
+    },
     caseIds: ["AS-32/client-result-contains-only-approved-inventory"],
     gapNote:
       "Tests synthetic inventory markers in one initial OAuth result. Add distinct unapproved-source, stream and instance markers to each supported initial, refresh and companion result channel.",
@@ -3697,7 +4492,13 @@ const SECTION_6: readonly ClauseEntry[] = [
     specAnchor: "#authorization-privacy",
     applicability: "always",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "sample",
+        reason:
+          "Refresh, companion grants and other result channels are other instances of the same approved-result rule.",
+      },
+    },
     caseIds: ["AS-53/empty-stream-permission-minimum", "AS-32/client-result-contains-only-approved-inventory"],
     gapNote:
       "Covers a successful initial Core result after declining a stream. Refresh, companion grants and non-token result channels need separate captures.",
@@ -3711,7 +4512,12 @@ const SECTION_6: readonly ClauseEntry[] = [
     specAnchor: "#authorization-privacy",
     applicability: "the condition the clause states holds",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "sample",
+        reason: "Other eligibility variants are other instances of the same hold-until-done duty.",
+      },
+    },
     caseIds: ["AS-52/private-review-finishes-before-client-denial"],
     gapNote:
       "Observes one interactive eligibility denial. Representative, pushed, noninteractive and stale eligibility variants are unverified.",
@@ -3725,7 +4531,13 @@ const SECTION_6: readonly ClauseEntry[] = [
     specAnchor: "#authorization-privacy",
     applicability: "always",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "statement",
+        reason:
+          "The list of supported entry points is known only to the implementer; the AS must state every entry point it supports.",
+      },
+    },
     caseIds: [
       "AS-55/published-privacy-inventory-identifies-unobserved-paths",
       "AS-52/private-review-finishes-before-client-denial",
@@ -3744,7 +4556,13 @@ const SECTION_6: readonly ClauseEntry[] = [
     specAnchor: "#authorization-privacy",
     applicability: "always",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "statement",
+        reason:
+          "When the target reads protected state along the pushed-request path is internal ordering; the AS must state where that read happens.",
+      },
+    },
     caseIds: ["AS-52/pushed-request-captures-are-owner-independent"],
     gapNote:
       "The receipt discloses no owner outcome. Correlate a normal pushed request with the later owner authentication and resolution trace to verify when the target read protected state.",
@@ -3758,7 +4576,13 @@ const SECTION_6: readonly ClauseEntry[] = [
     specAnchor: "#authorization-privacy",
     applicability: "always",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "distinct",
+        reason:
+          "Checking receipt fields for owner-approval claims is a separate exchange; inspect the extra fields of a PAR receipt for any approvability assertion.",
+      },
+    },
     caseIds: ["AS-52/pushed-request-captures-are-owner-independent"],
     gapNote:
       "Checks equivalence and no OAuth authorization outcome in two ordinary accepted receipts. Inspect additional response fields and any claimed owner eligibility semantics in the deployed binding.",
@@ -3772,7 +4596,13 @@ const SECTION_6: readonly ClauseEntry[] = [
     specAnchor: "#authorization-privacy",
     applicability: "always",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "distinct",
+        reason:
+          "Publicly invalid PAR requests must return the binding's documented errors, not an owner-interaction error; send invalid requests and compare.",
+      },
+    },
     caseIds: ["AS-52/pushed-request-captures-are-owner-independent"],
     gapNote:
       "Covers the valid public PAR receipt, with no owner-interaction error. Separately compare publicly invalid synthetic requests with the binding's documented error responses.",
@@ -3786,7 +4616,12 @@ const SECTION_6: readonly ClauseEntry[] = [
     specAnchor: "#authorization-privacy",
     applicability: "the condition the clause states holds",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "sample",
+        reason: "Other noninteractive bindings are other instances of the same missing-interaction error duty.",
+      },
+    },
     caseIds: ["AS-52/noninteractive-captures-require-owner-interaction"],
     gapNote:
       "Covers missing interaction in OIDC prompt=none, with an independently captured authenticated owner control. Other supported noninteractive bindings require their own captures.",
@@ -3800,7 +4635,12 @@ const SECTION_6: readonly ClauseEntry[] = [
     specAnchor: "#authorization-privacy",
     applicability: "always",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "sample",
+        reason: "Further eligibility states are other instances of the same error-independence duty.",
+      },
+    },
     caseIds: ["AS-52/noninteractive-captures-require-owner-interaction"],
     gapNote:
       "Compares status, body, callback, headers and transaction observations across two normal OIDC fixture eligibility states.",
@@ -3814,7 +4654,12 @@ const SECTION_6: readonly ClauseEntry[] = [
     specAnchor: "#authorization-privacy",
     applicability: "always",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "sample",
+        reason: "Other identity hints and bindings are other instances of the same no-satisfaction duty.",
+      },
+    },
     caseIds: ["AS-52/noninteractive-captures-require-owner-interaction"],
     gapNote:
       "Compares one OIDC login_hint without an owner session with an authenticated owner control. Repeat for other identity hints and supported bindings.",
@@ -3828,7 +4673,12 @@ const SECTION_6: readonly ClauseEntry[] = [
     specAnchor: "#authorization-privacy",
     applicability: "always",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "sample",
+        reason: "Other entry points and channels are other instances of the same equivalence duty.",
+      },
+    },
     caseIds: [
       "AS-52/private-review-finishes-before-client-denial",
       "AS-52/pushed-request-captures-are-owner-independent",
@@ -3859,7 +4709,12 @@ const SECTION_6: readonly ClauseEntry[] = [
     specAnchor: "#authorization-privacy",
     applicability: "always",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "sample",
+        reason: "Other causes and bindings are other instances of the same post-review equivalence duty.",
+      },
+    },
     caseIds: [
       "AS-57/matched-refusal-for-each-private-selection-variant",
       "AS-54/private-ineligibility-looks-like-owner-decline",
@@ -3876,7 +4731,13 @@ const SECTION_6: readonly ClauseEntry[] = [
     specAnchor: "#authorization-privacy",
     applicability: "always",
     observable: "adapter-observed",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "statement",
+        reason:
+          "The first owner-specific resolution event is internal ordering; the AS must state where owner-specific eligibility is first resolved.",
+      },
+    },
     caseIds: ["AS-52/private-review-finishes-before-client-denial"],
     gapNote:
       "The existing fixture captures owner and client responses. Capture the first owner-specific resolution event and the earlier authorization boundary from a correlated execution trace.",
@@ -3890,7 +4751,13 @@ const SECTION_6: readonly ClauseEntry[] = [
     specAnchor: "#authorization-privacy",
     applicability: "the condition the clause states holds",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "distinct",
+        reason:
+          "Changing eligibility after final review is staged and checking that the flow stays in review is a separate stale-check exchange.",
+      },
+    },
     caseIds: ["AS-52/private-review-finishes-before-client-denial"],
     gapNote:
       "An ineligibility result is observed during ordinary review. Change eligibility after the final review has been staged and capture the same ordering in the replacement flow.",
@@ -3904,7 +4771,12 @@ const SECTION_6: readonly ClauseEntry[] = [
     specAnchor: "#authorization-privacy",
     applicability: "always",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "sample",
+        reason: "A stale explicit handle is another instance of the same no-exposure duty.",
+      },
+    },
     caseIds: [
       "AS-57/matched-refusal-for-each-private-selection-variant",
       "AS-54/private-ineligibility-looks-like-owner-decline",
@@ -3922,7 +4794,13 @@ const SECTION_6: readonly ClauseEntry[] = [
     specAnchor: "#request-resolution",
     applicability: "always",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "statement",
+        reason:
+          "The order in which the AS expands presets and applies owner choices is internal; the AS must state its operation order.",
+      },
+    },
     caseIds: ["AS-4/wildcard-fields-expanded-before-issuance", "AS-4/wildcard-stream-name-expanded-before-issuance"],
     gapNote:
       "The cases observe explicit field and stream wildcard expansion in review. Preset expansion, instance and resource resolution and the timing of owner choices are unobserved.",
@@ -3936,7 +4814,12 @@ const SECTION_6: readonly ClauseEntry[] = [
     specAnchor: "#request-resolution",
     applicability: "always",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "sample",
+        reason: "Preset, view and representative outcomes are other instances of the same explicit-constraint rule.",
+      },
+    },
     caseIds: ["AS-51/floor-and-recipient-terms-bind-review-and-retained-evidence"],
     gapNote:
       "Exercises explicit stream, temporal, purpose and retention constraints for a normal synthetic client. Preset, view, representative, and processing-permission outcomes are separate variants.",
@@ -3950,7 +4833,12 @@ const SECTION_6: readonly ClauseEntry[] = [
     specAnchor: "#request-resolution",
     applicability: "always",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "sample",
+        reason: "Other request variants are other instances of the same identity-preservation rule.",
+      },
+    },
     caseIds: ["AS-51/floor-and-recipient-terms-bind-review-and-retained-evidence"],
     gapNote:
       "Exercises explicit stream, temporal, purpose and retention constraints for a normal synthetic client. Preset, view, representative, and processing-permission outcomes are separate variants.",
@@ -3964,7 +4852,13 @@ const SECTION_6: readonly ClauseEntry[] = [
     specAnchor: "#limits-and-owner-choices",
     applicability: "always",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "statement",
+        reason:
+          "The operation order of ceiling, narrowing and minimum checks is internal; the AS must state its order.",
+      },
+    },
     caseIds: [
       "AS-53/minimum-validates-field-members-and-ceiling",
       "AS-51/floor-and-recipient-terms-bind-review-and-retained-evidence",
@@ -3981,7 +4875,12 @@ const SECTION_6: readonly ClauseEntry[] = [
     specAnchor: "#limits-and-owner-choices",
     applicability: "always",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "sample",
+        reason: "Multi-instance, resource, view and wildcard narrowing are other instances of the same limits rule.",
+      },
+    },
     caseIds: [
       "AS-53/empty-stream-permission-minimum",
       "AS-51/floor-and-recipient-terms-bind-review-and-retained-evidence",
@@ -3998,7 +4897,12 @@ const SECTION_6: readonly ClauseEntry[] = [
     specAnchor: "#limits-and-owner-choices",
     applicability: "always",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "sample",
+        reason: "Other narrowing and issuance paths are other instances of the same single-set rule.",
+      },
+    },
     caseIds: [
       "AS-53/empty-stream-permission-minimum",
       "AS-51/floor-and-recipient-terms-bind-review-and-retained-evidence",
@@ -4015,7 +4919,12 @@ const SECTION_6: readonly ClauseEntry[] = [
     specAnchor: "#limits-and-owner-choices",
     applicability: "always",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "sample",
+        reason: "Other required-property and minimum combinations are other instances of the same no-inference rule.",
+      },
+    },
     caseIds: ["AS-53/declining-all-optional-streams-denies", "AS-53/empty-stream-permission-minimum"],
     gapNote:
       "Checks that a schema-required field does not make its stream compulsory. Other required property and client minimum combinations need separate evidence.",
@@ -4054,7 +4963,12 @@ const SECTION_6: readonly ClauseEntry[] = [
     specAnchor: "#limits-and-owner-choices",
     applicability: "always",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "sample",
+        reason: "Explicit instance and resource lists are other instances of the same no-substitution rule.",
+      },
+    },
     caseIds: ["AS-53/empty-stream-permission-minimum", "AS-53/declining-required-stream-refuses-detail"],
     gapNote:
       "Checks no fields, streams, instance, source or resources are substituted in the issued example. Repeat with explicit instance and resource lists.",
@@ -4068,7 +4982,13 @@ const SECTION_6: readonly ClauseEntry[] = [
     specAnchor: "#limits-and-owner-choices",
     applicability: "always",
     observable: "adapter-observed",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "sample",
+        reason:
+          "Presets, views, representatives and processing permissions are other instances of the same disclosure-before-approval rule.",
+      },
+    },
     caseIds: [
       "AS-51/floor-and-recipient-terms-bind-review-and-retained-evidence",
       "AS-53/optional-preview-choice-is-absent-from-final-approval",
@@ -4085,7 +5005,12 @@ const SECTION_6: readonly ClauseEntry[] = [
     specAnchor: "#limits-and-owner-choices",
     applicability: "always",
     observable: "adapter-observed",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "sample",
+        reason: "Localized review and other consent layouts are other instances of the same not-compulsory rule.",
+      },
+    },
     caseIds: ["AS-53/optional-preview-choice-is-absent-from-final-approval"],
     gapNote:
       "Checks controlled English labels for an optional stream whose schema has a required field. Inspect alternative wording, implicit choices, localized review, and other consent layouts.",
@@ -4132,7 +5057,12 @@ const SECTION_6: readonly ClauseEntry[] = [
     specAnchor: "#explicit-authorization-minima",
     applicability: "the condition the clause states holds",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "sample",
+        reason: "Unbounded, fractional and multi-stream minima are other instances of the same inclusion rule.",
+      },
+    },
     caseIds: [
       "AS-53/empty-stream-permission-minimum",
       "AS-53/unmet-required-field-minimum-denies",
@@ -4150,7 +5080,12 @@ const SECTION_6: readonly ClauseEntry[] = [
     specAnchor: "#explicit-authorization-minima",
     applicability: "always",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "sample",
+        reason: "The no-explicit-minimum case is another instance of the same non-substitution rule.",
+      },
+    },
     caseIds: [
       "AS-53/empty-stream-permission-minimum",
       "AS-51/floor-and-recipient-terms-bind-review-and-retained-evidence",
@@ -4178,7 +5113,12 @@ const SECTION_6: readonly ClauseEntry[] = [
     specAnchor: "#explicit-authorization-minima",
     applicability: "always",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "sample",
+        reason: "Date-time grammar and private capability variants are other instances of the same type rule.",
+      },
+    },
     caseIds: [
       "AS-53/minimum-validates-time-window-and-capability",
       "AS-53/minimum-time-window-requires-declared-time-field",
@@ -4206,7 +5146,12 @@ const SECTION_6: readonly ClauseEntry[] = [
     specAnchor: "#explicit-authorization-minima",
     applicability: "always",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "sample",
+        reason: "Private capability variants are other instances of the same window rule.",
+      },
+    },
     caseIds: [
       "AS-53/minimum-validates-time-window-and-capability",
       "AS-53/minimum-time-window-requires-declared-time-field",
@@ -4223,7 +5168,12 @@ const SECTION_6: readonly ClauseEntry[] = [
     specAnchor: "#explicit-authorization-minima",
     applicability: "always",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "sample",
+        reason: "Unbounded, fractional and multi-stream windows are other instances of the same containment rule.",
+      },
+    },
     caseIds: [
       "AS-53/empty-stream-permission-minimum",
       "AS-53/unmet-required-field-minimum-denies",
@@ -4263,7 +5213,12 @@ const SECTION_6: readonly ClauseEntry[] = [
     specAnchor: "#explicit-authorization-minima",
     applicability: "always",
     observable: "adapter-observed",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "sample",
+        reason: "Indirect existence descriptions are a judgment on the same error-wording duty.",
+      },
+    },
     caseIds: ["AS-30/minimum-refusal-withholds-private-identifiers"],
     gapNote:
       "Compares OAuth error descriptions with four private fixture identifiers. Indirect descriptions of existence still need review.",
@@ -4288,7 +5243,12 @@ const SECTION_6: readonly ClauseEntry[] = [
     specAnchor: "#explicit-authorization-minima",
     applicability: "always",
     observable: "client-capture",
-    partial: true,
+    partial: {
+      client: {
+        scope: "sample",
+        reason: "Other application requirements are further instances of the same sufficiency check.",
+      },
+    },
     caseIds: ["6.15-15/job-sufficiency-depends-on-returned-records"],
     gapNote:
       "One job requires a returned title under an unchanged grant. Other application requirements remain unobserved.",
@@ -4318,7 +5278,13 @@ const SECTION_6: readonly ClauseEntry[] = [
     specAnchor: "#explicit-authorization-minima",
     applicability: "always",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "distinct",
+        reason:
+          "A privately accepted declaration whose minimum cannot be met is a separate combined path; an exchange against an operator fixture shows the outcome.",
+      },
+    },
     caseIds: [
       "AS-52/private-review-finishes-before-client-denial",
       "AS-53/minimum-validates-field-members-and-ceiling",
@@ -4337,7 +5303,13 @@ const SECTION_6: readonly ClauseEntry[] = [
     specAnchor: "#explicit-authorization-minima",
     applicability: "always",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "statement",
+        reason:
+          "Whether the minimum decision reads completeness or collection status is internal; the AS must state the inputs its decision reads.",
+      },
+    },
     caseIds: ["AS-53/empty-stream-permission-minimum"],
     gapNote:
       "The tested empty stream still issues the allowed minimum. Review the decision trace for independence from collection status and completeness, and compare those fixture states separately.",
@@ -4351,7 +5323,13 @@ const SECTION_6: readonly ClauseEntry[] = [
     specAnchor: "#explicit-authorization-minima",
     applicability: "the condition the clause states holds",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "statement",
+        reason:
+          "How the AS stores and reads back a minimum bound unchanged is internal; the AS must state its storage of bounds.",
+      },
+    },
     caseIds: ["AS-53/instant-minimum-keeps-exact-window"],
     gapNote:
       "Checks a matched exact approval and refusal one nanosecond inside either bound of a required stream. Other date-time forms, calendar windows and optional minima remain unobserved. Verify lexical preservation with an independent read of the retained minimum.",
@@ -4365,7 +5343,12 @@ const SECTION_6: readonly ClauseEntry[] = [
     specAnchor: "#recipient-commitments",
     applicability: "always",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "sample",
+        reason: "Purpose-change and standing-term variants are other instances of the same no-acceptance rule.",
+      },
+    },
     caseIds: ["AS-45/owner-narrowing-does-not-accept-new-recipient-terms"],
     gapNote:
       "Exercises a proposed retention change for which the recipient supplies no acceptance. Repeat for a purpose change, capability-only advertisement, standing terms, and successful acceptance before revised review.",
@@ -4379,7 +5362,12 @@ const SECTION_6: readonly ClauseEntry[] = [
     specAnchor: "#recipient-commitments",
     applicability: "always",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "sample",
+        reason: "Standing terms and conflicting request terms are other instances of the same resolution rule.",
+      },
+    },
     caseIds: ["AS-51/floor-and-recipient-terms-bind-review-and-retained-evidence"],
     gapNote:
       "Uses recipient terms from the current request and observes final review. Repeat with independently authorized, versioned standing terms and conflicting request terms.",
@@ -4393,7 +5381,12 @@ const SECTION_6: readonly ClauseEntry[] = [
     specAnchor: "#recipient-commitments",
     applicability: "always",
     observable: "adapter-observed",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "sample",
+        reason: "Other acceptance and persistence paths are other instances of the same version-retention rule.",
+      },
+    },
     caseIds: ["AS-45/retained-versioned-recipient-terms"],
     gapNote:
       "Reads the terms identity and version retained for one approved selection. Other acceptance and persistence paths need separate captures.",
@@ -4407,7 +5400,12 @@ const SECTION_6: readonly ClauseEntry[] = [
     specAnchor: "#recipient-commitments",
     applicability: "always",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "sample",
+        reason: "Other capability and standing-term variants are other instances of the same no-acceptance rule.",
+      },
+    },
     caseIds: ["AS-45/owner-narrowing-does-not-accept-new-recipient-terms"],
     gapNote:
       "Exercises a proposed retention change for which the recipient supplies no acceptance. Repeat for a purpose change, capability-only advertisement, standing terms, and successful acceptance before revised review.",
@@ -4421,7 +5419,12 @@ const SECTION_6: readonly ClauseEntry[] = [
     specAnchor: "#recipient-commitments",
     applicability: "the condition the clause states holds",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "sample",
+        reason: "Other conditions and standing terms are other instances of the same refuse-or-accept rule.",
+      },
+    },
     caseIds: ["AS-45/owner-narrowing-does-not-accept-new-recipient-terms"],
     gapNote:
       "Exercises a proposed retention change for which the recipient supplies no acceptance. Repeat for a purpose change, capability-only advertisement, standing terms, and successful acceptance before revised review.",
@@ -4435,7 +5438,12 @@ const SECTION_6: readonly ClauseEntry[] = [
     specAnchor: "#recipient-commitments",
     applicability: "the condition the clause states holds",
     observable: "adapter-observed",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "sample",
+        reason: "Other conditions and representations are other instances of the same not-a-constraint rule.",
+      },
+    },
     caseIds: ["AS-45/unrepresented-owner-condition-is-not-a-core-term"],
     gapNote:
       "Observes refusal or the Core constraints rendered for one synthetic owner condition. Other conditions and representations remain unobserved.",
@@ -4462,7 +5470,12 @@ const SECTION_6: readonly ClauseEntry[] = [
     specAnchor: "#recipient-commitments",
     applicability: "always",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "sample",
+        reason: "Single-use and other changes are other instances of the same access-mode rule.",
+      },
+    },
     caseIds: ["AS-53/empty-stream-permission-minimum"],
     gapNote:
       "Checks continuous access on data narrowing. Repeat with single_use and the same client, policy and data changes.",
@@ -4476,7 +5489,12 @@ const SECTION_6: readonly ClauseEntry[] = [
     specAnchor: "#recipient-commitments",
     applicability: "always",
     observable: "adapter-observed",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "sample",
+        reason: "The standing purpose and the presentation path are other instances of the same purpose-review rule.",
+      },
+    },
     caseIds: ["AS-51/floor-and-recipient-terms-bind-review-and-retained-evidence"],
     gapNote:
       "The mapped case reads the actual final review for a synthetic explicit purpose. Exercise a resolved standing purpose and the Appendix A presentation path separately.",
@@ -4501,7 +5519,12 @@ const SECTION_6: readonly ClauseEntry[] = [
     specAnchor: "#recipient-commitments",
     applicability: "the condition the clause states holds",
     observable: "adapter-observed",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "sample",
+        reason: "Standing retention and expiry actions are other instances of the same retention-review rule.",
+      },
+    },
     caseIds: ["AS-51/floor-and-recipient-terms-bind-review-and-retained-evidence"],
     gapNote:
       "The mapped case reads the actual final review for one explicit retention term. Exercise versioned standing retention and both expiry actions separately.",
@@ -4526,7 +5549,12 @@ const SECTION_6: readonly ClauseEntry[] = [
     specAnchor: "#recipient-commitments",
     applicability: "the grant has a specified expiry",
     observable: "adapter-observed",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "sample",
+        reason: "Other expiry policies are other instances of the same grant-expiry rule.",
+      },
+    },
     caseIds: ["AS-45/grant-carries-reviewed-expiry"],
     gapNote:
       "Compares one configured expiry with the final review, approval artifact, revision, retained consent, and issued grant. Other expiry policies need separate evidence.",
@@ -4554,7 +5582,12 @@ const SECTION_6: readonly ClauseEntry[] = [
     applicability: "always",
     observable: "adapter-observed",
 
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "sample",
+        reason: "Other wording and languages are judged by reading; the same restriction duty applies.",
+      },
+    },
     caseIds: ["AS-56/final-review-states-no-independent-recipient-disclosure-authority"],
     gapNote:
       "Checks the initial final review for the restriction using the deployer's tested wording in one language. Other wording and languages go to human review.",
@@ -4569,7 +5602,12 @@ const SECTION_6: readonly ClauseEntry[] = [
     applicability: "always",
     observable: "adapter-observed",
 
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "sample",
+        reason: "Other wording and languages are judged by reading; the same distinction duty applies.",
+      },
+    },
     caseIds: ["AS-45/final-review-distinguishes-processors-from-independent-recipients"],
     gapNote:
       "Checks whether tested wording in the initial final review conveys both the independent-recipient restriction and processing on the client's behalf. Other wording and languages go to human review.",
@@ -4584,7 +5622,12 @@ const SECTION_6: readonly ClauseEntry[] = [
     applicability: "always",
     observable: "adapter-observed",
 
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "sample",
+        reason: "Untested wording and languages are judged by reading; the same no-technical-prevention duty applies.",
+      },
+    },
     caseIds: ["AS-56/final-review-does-not-call-the-client-duty-technical-prevention"],
     gapNote:
       "Checks full tested statements in the initial review and any locally captured explanation in one language. Review untested wording, other languages and uncaptured explanations by hand.",
@@ -4599,7 +5642,13 @@ const SECTION_6: readonly ClauseEntry[] = [
     applicability: "always",
     observable: "adapter-observed",
 
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "statement",
+        reason:
+          "Client reconciliation and deletion behaviour after the grant ends is internal; the AS and client must state their deletion controls and reconciliation rules.",
+      },
+    },
     caseIds: ["AS-45/final-review-shows-held-data-statements-with-and-without-retention"],
     gapNote:
       "Compares tested held-data wording across the initial review and any explanation opened locally before approval. The captured retention terms determine which statements apply. Human review covers unobserved terms, facets that depend on uncaptured explanations, alternate wording and languages, deletion controls whose availability is unknown, and grants with processing permissions.",
@@ -4613,7 +5662,13 @@ const SECTION_6: readonly ClauseEntry[] = [
     specAnchor: "#recipient-commitments",
     applicability: "always",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "statement",
+        reason:
+          "The order of checks relative to credential issuance is internal; the AS must state its write and issuance order.",
+      },
+    },
     caseIds: [
       "AS-53/declining-required-stream-refuses-detail",
       "AS-53/unmet-required-field-minimum-denies",
@@ -4631,7 +5686,12 @@ const SECTION_6: readonly ClauseEntry[] = [
     specAnchor: "#recipient-commitments",
     applicability: "always",
     observable: "adapter-observed",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "sample",
+        reason: "Other temporary scope expansions are other instances of the same no-overbroad-grant rule.",
+      },
+    },
     caseIds: ["AS-30/unresolved-choices-cannot-issue-a-wider-field-grant"],
     gapNote:
       "Checks issuance history for a field later removed by its owner. Other temporary scope expansion needs separate evidence.",
@@ -4645,7 +5705,12 @@ const SECTION_6: readonly ClauseEntry[] = [
     specAnchor: "#recipient-commitments",
     applicability: "the grant has a specified expiry",
     observable: "adapter-observed",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "sample",
+        reason: "Other expiry policies and date wording are other instances of the same expiry-review rule.",
+      },
+    },
     caseIds: ["AS-45/grant-carries-reviewed-expiry"],
     gapNote:
       "Checks a configured expiry on final review after narrowing the data time window. Other expiry policies and equivalent date wording need separate evidence.",
@@ -4724,7 +5789,13 @@ const SECTION_7: readonly ClauseEntry[] = [
     specAnchor: "#streamgrant-fields",
     applicability: "always",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "sample",
+        reason:
+          "Whether every authorized field is a declared top-level name is another instance of the same allowlist-shape rule.",
+      },
+    },
     caseIds: [
       "AS-2/dotted-nested-field-refused",
       "AS-3/issued-grant-artifact-matches-section-7-schema",
@@ -4756,7 +5827,12 @@ const SECTION_7: readonly ClauseEntry[] = [
     specAnchor: "#streamgrant-fields",
     applicability: "always",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "sample",
+        reason: "Freezing a non-empty floor at issuance is judged; the fresh-review revision path is another instance.",
+      },
+    },
     caseIds: [
       "AS-51/staged-review-uses-retained-declaration",
       "AS-51/floor-and-recipient-terms-bind-review-and-retained-evidence",
@@ -4773,7 +5849,12 @@ const SECTION_7: readonly ClauseEntry[] = [
     specAnchor: "#streamgrant-fields",
     applicability: "always",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "sample",
+        reason: "Refresh keeping the frozen set is judged; later results and companion bindings are more instances.",
+      },
+    },
     caseIds: ["AS-51/refresh-keeps-frozen-floor"],
     gapNote:
       "Compares the same synthetic Core grant at initial and refresh delivery after the declaration changes. Other later authorization results and companion bindings need an equivalent capture.",
@@ -4787,7 +5868,13 @@ const SECTION_7: readonly ClauseEntry[] = [
     specAnchor: "#streamgrant-fields",
     applicability: "always",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "sample",
+        reason:
+          "Same required_fields in client and RS grants is judged; other bindings and fixtures are more instances.",
+      },
+    },
     caseIds: [
       "AS-32/token-response-carries-granted-authorization-details",
       "AS-9/separated-core-client-context-carries-approved-bindings",
@@ -4805,7 +5892,13 @@ const SECTION_7: readonly ClauseEntry[] = [
     specAnchor: "#streamgrant-fields",
     applicability: "always",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "sample",
+        reason:
+          "Resolving one uniquely eligible omitted handle is judged; multiple handles and explicit choice are more instances.",
+      },
+    },
     caseIds: ["AS-51/floor-and-recipient-terms-bind-review-and-retained-evidence"],
     gapNote:
       "Checks resolution of one omitted, uniquely eligible handle before approval. Exercise multiple eligible handles, explicit owner choice and a resources request separately.",
@@ -4819,7 +5912,13 @@ const SECTION_7: readonly ClauseEntry[] = [
     specAnchor: "#streamgrant-fields",
     applicability: "always",
     observable: "adapter-observed",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "distinct",
+        reason:
+          "The artifact has separate required resource and processing-permission fields that the cases do not exercise.",
+      },
+    },
     caseIds: [
       "AS-15/final-approval-artifact-carries-resolved-terms",
       "AS-51/floor-and-recipient-terms-bind-review-and-retained-evidence",
@@ -4849,7 +5948,13 @@ const SECTION_7: readonly ClauseEntry[] = [
     specAnchor: "#streamgrant-fields",
     applicability: "always",
     observable: "adapter-observed",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "sample",
+        reason:
+          "Displayed client metadata matching the artifact is judged; fallback and other identity kinds are more instances.",
+      },
+    },
     caseIds: ["AS-7/reviewed-client-display-bindings-match-issued-links"],
     gapNote:
       "Checks displayed client metadata against the artifact and its recipient identity in one ordinary approval. Repeat for fallback, verified and software-statement identities.",
@@ -4863,7 +5968,13 @@ const SECTION_7: readonly ClauseEntry[] = [
     specAnchor: "#streamgrant-fields",
     applicability: "`client_claims` are rendered on the final review surface",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "distinct",
+        reason:
+          "Approve with client claims rendered on the review page, then compare the rendered claims with the staged artifact and check that approval does not change it.",
+      },
+    },
     caseIds: ["AS-15/rendered-client-claims-bound-with-attribution"],
     gapNote:
       "Checks the exact submitted commitments and requesting client in the staged artifact, including the digest where the wire format defines one. Rendered presentation, approval mutation, and retained consent evidence require independent observations.",
@@ -4877,7 +5988,12 @@ const SECTION_7: readonly ClauseEntry[] = [
     specAnchor: "#streamgrant-fields",
     applicability: "the condition the clause states holds",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "sample",
+        reason: "One localized label bound to its shown value is judged; other declaration fields are more instances.",
+      },
+    },
     caseIds: ["AS-34/chosen-declaration-label-bound-and-retained"],
     gapNote:
       "Compares one localized declaration label rendered to the owner with the value read from the artifact and revision input. Other declaration fields are unobserved.",
@@ -4891,7 +6007,12 @@ const SECTION_7: readonly ClauseEntry[] = [
     specAnchor: "#streamgrant-fields",
     applicability: "the condition the clause states holds",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "sample",
+        reason: "Binding the chosen language tag is judged; other language maps are more instances.",
+      },
+    },
     caseIds: ["AS-34/chosen-declaration-label-bound-and-retained"],
     gapNote:
       "Compares a localized label and its chosen language with the artifact and revision input. Other language maps are unobserved.",
@@ -4905,7 +6026,13 @@ const SECTION_7: readonly ClauseEntry[] = [
     specAnchor: "#streamgrant-fields",
     applicability: "always",
     observable: "adapter-observed",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "sample",
+        reason:
+          "Earlier-step text retained or shown again is judged on the reported steps; unreported steps are more instances.",
+      },
+    },
     caseIds: ["7.2-13/earlier-step-declaration-text-is-retained-or-bound-on-final-review"],
     gapNote:
       "Compares declaration text rendered on earlier steps that affected an owner choice with retained consent evidence, or with its repeat on final review and the artifact and revision bindings. Steps the fixture does not report are unobserved.",
@@ -4919,7 +6046,13 @@ const SECTION_7: readonly ClauseEntry[] = [
     specAnchor: "#streamgrant-fields",
     applicability: "always",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "statement",
+        reason:
+          "The implementer must state where consent evidence keeps each binding (localized label, earlier-step text, rendered claims, profile terms).",
+      },
+    },
     caseIds: [
       "AS-51/floor-and-recipient-terms-bind-review-and-retained-evidence",
       "AS-34/chosen-declaration-label-bound-and-retained",
@@ -4947,7 +6080,17 @@ const SECTION_7: readonly ClauseEntry[] = [
     specAnchor: "#streamgrant-fields",
     applicability: "the selection request carries `client_claims`",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "distinct",
+        reason:
+          "The grant search checks a client claim but leaves the exclusion of bound declaration display text unchecked.",
+      },
+      "resource-server": {
+        scope: "distinct",
+        reason: "Consent exchange: read the bound display text back and compare it with the enforced grant on a read.",
+      },
+    },
     caseIds: ["AS-3/client-claims-stay-outside-the-resolved-grant", "RS-2/client-claims-do-not-change-enforcement"],
     gapNote:
       "The AS case searches the issued grant for the claim text. The RS case compares a field-narrowed list read, and a read naming an omitted field that a claim also names, with and without claims. Other enforcement terms (time window, resources, instances) and bound display text are unobserved.",
@@ -4961,7 +6104,13 @@ const SECTION_7: readonly ClauseEntry[] = [
     specAnchor: "#streamgrant-fields",
     applicability: "always",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "distinct",
+        reason:
+          "Change instance eligibility or the reviewed revision after review, then submit approval; expect rejection and a new review.",
+      },
+    },
     caseIds: ["AS-15/approval-requires-the-issued-revision"],
     gapNote:
       "The case rejects approval of a revision the AS never issued. It never makes a previously valid revision stale, nor changes instance eligibility after review, so the stale-after-change obligation is not exercised. Missing case: approve a revision after eligibility changes.",
@@ -4975,7 +6124,13 @@ const SECTION_7: readonly ClauseEntry[] = [
     specAnchor: "#streamgrant-fields",
     applicability: "always",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "sample",
+        reason:
+          "Unique names for one unnarrowed wildcard selection are judged; other selection paths are more instances.",
+      },
+    },
     caseIds: ["AS-3/wildcard-grant-stream-names-are-unique"],
     gapNote:
       "The normative StreamGrant name row supplies this rule. Checks grants observed for one unnarrowed wildcard selection. Other selection and issuance paths are unobserved.",
@@ -4989,7 +6144,13 @@ const SECTION_7: readonly ClauseEntry[] = [
     specAnchor: "#authorization-result",
     applicability: "always",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "sample",
+        reason:
+          "One authorization_details element per grant is judged on initial, refresh and a two-child package; other issuance paths are more instances.",
+      },
+    },
     caseIds: [
       "AS-32/token-response-carries-granted-authorization-details",
       "AS-32/refresh-result-preserves-immutable-grant",
@@ -5009,7 +6170,12 @@ const SECTION_7: readonly ClauseEntry[] = [
     specAnchor: "#authorization-result",
     applicability: "always",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "sample",
+        reason: "Element type and complete grant are judged; profile-defined terms and other paths are more instances.",
+      },
+    },
     caseIds: [
       "AS-32/token-response-carries-granted-authorization-details",
       "AS-32/refresh-result-preserves-immutable-grant",
@@ -5029,7 +6195,12 @@ const SECTION_7: readonly ClauseEntry[] = [
     specAnchor: "#authorization-result",
     applicability: "always",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "sample",
+        reason: "Rejecting lossy summaries is judged; other issuance paths are more instances.",
+      },
+    },
     caseIds: [
       "AS-32/token-response-carries-granted-authorization-details",
       "AS-32/refresh-result-preserves-immutable-grant",
@@ -5048,7 +6219,13 @@ const SECTION_7: readonly ClauseEntry[] = [
     specAnchor: "#authorization-result",
     applicability: "always",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "distinct",
+        reason:
+          "Equality of the observed grants leaves separately required processing-permission and temporal result members unchecked.",
+      },
+    },
     caseIds: [
       "AS-32/token-response-carries-granted-authorization-details",
       "AS-32/refresh-result-preserves-immutable-grant",
@@ -5067,7 +6244,13 @@ const SECTION_7: readonly ClauseEntry[] = [
     specAnchor: "#authorization-result",
     applicability: "always",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "sample",
+        reason:
+          "Omitted optional streams absent from the initial token result are judged; refresh and companion channels are more instances.",
+      },
+    },
     caseIds: ["AS-53/empty-stream-permission-minimum", "AS-32/client-result-contains-only-approved-inventory"],
     gapNote:
       "Covers a successful initial Core result after declining a stream. Refresh, companion grants and non-token result channels need separate captures.",
@@ -5081,7 +6264,12 @@ const SECTION_7: readonly ClauseEntry[] = [
     specAnchor: "#authorization-result",
     applicability: "always",
     observable: "client-capture",
-    partial: true,
+    partial: {
+      client: {
+        scope: "sample",
+        reason: "Detail, blob and narrowed reads repeat the same inspect-before-disclosure duty.",
+      },
+    },
     caseIds: [
       "CL-13/disclosure-requests-follow-the-issued-result",
       "CL-33/mandatory-fields-follow-the-issued-grant-before-disclosure",
@@ -5101,7 +6289,9 @@ const SECTION_7: readonly ClauseEntry[] = [
     specAnchor: "#authorization-result",
     applicability: "always",
     observable: "client-capture",
-    partial: true,
+    partial: {
+      client: { scope: "sample", reason: "Other inference sources repeat the same no-inference duty." },
+    },
     caseIds: ["CL-13/authorization-is-not-inferred-from-token-syntax"],
     gapNote:
       "Observes a token shaped like a claim set naming an extra stream, with the result omitting it. An MCP tool listing, other token shapes and the original request as inference sources remain unobserved.",
@@ -5115,7 +6305,12 @@ const SECTION_7: readonly ClauseEntry[] = [
     specAnchor: "#authorization-result",
     applicability: "always",
     observable: "client-capture",
-    partial: true,
+    partial: {
+      client: {
+        scope: "sample",
+        reason: "Other result defects and delivery channels repeat the same no-disclosure duty.",
+      },
+    },
     caseIds: [
       "CL-13/uninterpretable-grant-prevents-disclosure-request",
       "CL-13/refresh-disclosure-requires-an-interpretable-result",
@@ -5134,7 +6329,13 @@ const SECTION_7: readonly ClauseEntry[] = [
     specAnchor: "#authorization-result",
     applicability: "the condition the clause states holds",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "sample",
+        reason:
+          "Every covered grant as a separate element is judged for one package; other companion bindings are more instances.",
+      },
+    },
     caseIds: [
       "AS-32/package-token-result-contains-distinct-immutable-grants",
       "AS-32/package-refresh-preserves-distinct-immutable-grants",
@@ -5151,7 +6352,12 @@ const SECTION_7: readonly ClauseEntry[] = [
     specAnchor: "#authorization-result",
     applicability: "always",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "sample",
+        reason: "Disjoint scopes across package grants are judged; other companion bindings are more instances.",
+      },
+    },
     caseIds: [
       "AS-32/package-token-result-contains-distinct-immutable-grants",
       "AS-32/package-refresh-preserves-distinct-immutable-grants",
@@ -5181,7 +6387,13 @@ const SECTION_7: readonly ClauseEntry[] = [
     specAnchor: "#authorization-result",
     applicability: "always",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "sample",
+        reason:
+          "Same resolved facts to client and RS are judged after refresh and package refresh; other paths are more instances.",
+      },
+    },
     caseIds: [
       "AS-32/token-response-carries-granted-authorization-details",
       "AS-32/refresh-result-preserves-immutable-grant",
@@ -5199,7 +6411,13 @@ const SECTION_7: readonly ClauseEntry[] = [
     specAnchor: "#authorization-result",
     applicability: "always",
     observable: "adapter-observed",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "sample",
+        reason:
+          "Result delivery only through the authenticated exchange is judged on one code flow; other channels are more instances.",
+      },
+    },
     caseIds: ["AS-32/grant-result-is-delivered-only-through-the-authenticated-exchange"],
     gapNote:
       "Compares one ordinary result trace, its callback, and a fresh code redeemed without the client's proof. Other delivery channels and client kinds are unobserved.",
@@ -5213,7 +6431,13 @@ const SECTION_7: readonly ClauseEntry[] = [
     specAnchor: "#authorization-result",
     applicability: "always",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "sample",
+        reason:
+          "Approved-inventory-only results are judged for one initial result; refresh and companion channels are more instances.",
+      },
+    },
     caseIds: ["AS-32/client-result-contains-only-approved-inventory"],
     gapNote:
       "Tests synthetic inventory markers in one initial OAuth result. Add distinct unapproved-source, stream and instance markers to each supported initial, refresh and companion result channel.",
@@ -5227,7 +6451,13 @@ const SECTION_7: readonly ClauseEntry[] = [
     specAnchor: "#pairwise-identifiers",
     applicability: "always",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "distinct",
+        reason:
+          "The two clients receive different subject and instance identifiers, but the representative grantor identifier is unchecked.",
+      },
+    },
     caseIds: ["AS-29/separated-grants-preserve-pairwise-and-cross-source-instance-scope"],
     gapNote:
       "Checks repeated consent and two independent sectors for one synthetic subject and instance scope. Grantor IDs, reassignment to other subjects, and all response channels remain unobserved.",
@@ -5241,7 +6471,13 @@ const SECTION_7: readonly ClauseEntry[] = [
     specAnchor: "#pairwise-identifiers",
     applicability: "always",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "distinct",
+        reason:
+          "A second synthetic owner approves; compare subject.id with the first owner's identifier to see whether it was reassigned.",
+      },
+    },
     caseIds: ["AS-29/separated-grants-preserve-pairwise-and-cross-source-instance-scope"],
     gapNote:
       "Checks repeated consent and two independent sectors for one synthetic subject and instance scope. Grantor IDs, reassignment to other subjects, and all response channels remain unobserved.",
@@ -5268,7 +6504,13 @@ const SECTION_7: readonly ClauseEntry[] = [
     specAnchor: "#pairwise-identifiers",
     applicability: "always",
     observable: "adapter-observed",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "sample",
+        reason:
+          "Chosen identifier bound in artifact and retained evidence is judged where the election exists; absence of an election is a skip, not a different duty.",
+      },
+    },
     caseIds: ["7.4-4/chosen-identifier-and-receiving-client-bound-in-artifact-and-retained-evidence"],
     gapNote:
       "Compares the issued subject.id and receiving client with the final artifact and retained consent when the owner elects a chosen identifier. It is skipped when the deployment offers no such election.",
@@ -5282,7 +6524,12 @@ const SECTION_7: readonly ClauseEntry[] = [
     specAnchor: "#pairwise-identifiers",
     applicability: "always",
     observable: "adapter-observed",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "sample",
+        reason: "A stable subject.id across an election change is judged; other election states are more instances.",
+      },
+    },
     caseIds: ["7.4-5/later-grant-keeps-the-subject-identifier-after-the-election-changes"],
     gapNote:
       "Compares subject.id across two approvals around an election change, starting from each election. It is skipped when the deployment offers no chosen identifier.",
@@ -5296,7 +6543,9 @@ const SECTION_7: readonly ClauseEntry[] = [
     specAnchor: "#pairwise-identifiers",
     applicability: "always",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "resource-server": { scope: "sample", reason: "Same internal-subject withholding on other disclosure surfaces." },
+    },
     caseIds: ["7.4-6/separated-client-records-omit-internal-subject"],
     gapNote:
       "Checks a list response with a distinct synthetic internal subject. Other disclosure surfaces are unobserved.",
@@ -5310,7 +6559,13 @@ const SECTION_7: readonly ClauseEntry[] = [
     specAnchor: "#representative-approval",
     applicability: "the condition the clause states holds",
     observable: "adapter-observed",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "distinct",
+        reason:
+          "Two grantors approve one proposal, and one unauthorized grantor attempts approval; expect verification before subject information is shown and refusal of the unverified approval.",
+      },
+    },
     caseIds: [
       "AS-23/each-listed-grantor-approves-the-same-final-revision-before-issuance",
       "AS-23/authority-is-verified-before-subject-information-and-approval",
@@ -5331,7 +6586,22 @@ const SECTION_7: readonly ClauseEntry[] = [
     specAnchor: "#version-layering",
     applicability: "always",
     observable: "adapter-observed",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "distinct",
+        reason:
+          "Send an RS request with an unsupported PDPP-Version header and a grant with an unsupported grant.version; observe each refusal and that neither version is inferred from the other axes.",
+      },
+      "resource-server": {
+        scope: "distinct",
+        reason:
+          "Client exchange: vary the minor value of grant.version with the HTTP contract fixed and observe the client's decision.",
+      },
+      client: {
+        scope: "distinct",
+        reason: "A grant with an unsupported major grant.version sent to the RS, expecting 400 unsupported_version.",
+      },
+    },
     caseIds: [
       "RS-11/recognized-retained-grant-schema-survives-current-declaration-change",
       "AS-51/separated-context-keeps-floor-after-declaration-change",
@@ -5351,7 +6621,12 @@ const SECTION_7: readonly ClauseEntry[] = [
     specAnchor: "#version-layering",
     applicability: "always",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "resource-server": {
+        scope: "sample",
+        reason: "Same unsupported-major rejection for other major values and surfaces.",
+      },
+    },
     caseIds: [
       "RS-11/unsupported-grant-schema-version-rejected",
       "RS-11/separated-grant-major-is-independent-of-request-contract",
@@ -5368,7 +6643,18 @@ const SECTION_7: readonly ClauseEntry[] = [
     specAnchor: "#version-layering",
     applicability: "always",
     observable: "adapter-observed",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "statement",
+        reason:
+          "The implementer must state how its persisted authorization store validates version and shape, and whether unsupported stored state is migrated or requires fresh consent.",
+      },
+      "resource-server": {
+        scope: "statement",
+        reason:
+          "The persisted-state reader is internal; the implementer must state its validation and migration behavior.",
+      },
+    },
     caseIds: [
       "AS-21/persisted-reader-rejects-unknown-version",
       "AS-21/persisted-reader-rejects-unsupported-shape",
@@ -5413,7 +6699,12 @@ const SECTION_7: readonly ClauseEntry[] = [
     specAnchor: "#access-modes",
     applicability: "the condition the clause states holds",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "sample",
+        reason: "The first single-use read window closing at expiry is judged; other bearers are more instances.",
+      },
+    },
     caseIds: ["AS-10/first-single-use-read-window-closes-at-expiry"],
     gapNote:
       "The first Core token becomes inactive and cannot read at the deadline. Other bearers in companion bindings that permit successors require separate observations.",
@@ -5427,7 +6718,13 @@ const SECTION_7: readonly ClauseEntry[] = [
     specAnchor: "#access-modes",
     applicability: "the AS supports `single_use` grants",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "distinct",
+        reason:
+          "Redeem the refresh token of a consumed single-use grant inside the window; expect a successor access token from the same family.",
+      },
+    },
     caseIds: ["AS-10/single-use-grant-consumed"],
     gapNote:
       "Tests a second issuance decision outside the refresh family when the adapter reaches that path. Successor tokens and read-window behavior are unobserved here.",
@@ -5441,7 +6738,13 @@ const SECTION_7: readonly ClauseEntry[] = [
     specAnchor: "#access-modes",
     applicability: "always",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "sample",
+        reason:
+          "Finite expiration and a refresh family for one continuous grant are judged; other grants are more instances.",
+      },
+    },
     caseIds: [
       "AS-35/continuous-access-token-has-a-finite-expiration",
       "AS-35/continuous-grant-token-is-issued-from-a-refresh-family",
@@ -5510,7 +6813,9 @@ const SECTION_7: readonly ClauseEntry[] = [
     specAnchor: "#time-constraint-semantics",
     applicability: "always",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "resource-server": { scope: "sample", reason: "Same no-zone rule for other time forms and read paths." },
+    },
     caseIds: [
       "RS-2/lookup-under-independent-stream-grants",
       "RS-22/ordinary-date-time-window-selects-exact-record-list-membership",
@@ -5529,7 +6834,14 @@ const SECTION_7: readonly ClauseEntry[] = [
     specAnchor: "#time-constraint-semantics",
     applicability: "always",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "sample",
+        reason:
+          "Date and instant format rules are judged on sampled values; other time forms and read paths are more instances.",
+      },
+      "resource-server": { scope: "sample", reason: "Same format-rule check for other time forms and read paths." },
+    },
     caseIds: [
       "RS-22/separated-date-window-uses-introspected-constraint",
       "RS-22/separated-date-time-window-uses-introspected-constraint",
@@ -5626,7 +6938,17 @@ const SECTION_7: readonly ClauseEntry[] = [
     specAnchor: "#held-data-limits",
     applicability: "always",
     observable: "client-capture",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "distinct",
+        reason:
+          "Client retry and reconciliation timing in client captures, checked against the client's stated limits.",
+      },
+      client: {
+        scope: "distinct",
+        reason: "Client reconciliation and retry requests timed against the conservative deadline.",
+      },
+    },
     caseIds: [
       "CL-23/C5a-uncertain-deadline-is-treated-as-already-due",
       "AS-42/immediate-erasure-preserves-advance-election-and-cannot-be-postponed",
@@ -5644,7 +6966,9 @@ const SECTION_7: readonly ClauseEntry[] = [
     specAnchor: "#held-data-limits",
     applicability: "always",
     observable: "client-capture",
-    partial: true,
+    partial: {
+      client: { scope: "sample", reason: "Other powered-off intervals repeat the same count-suspended-time duty." },
+    },
     caseIds: ["CL-23/C5a-elapsed-clock-omits-suspension"],
     gapNote:
       "The test exercises a controlled suspension with an elapsed clock that omits it. Other powered-off intervals are unobserved.",
@@ -5658,7 +6982,9 @@ const SECTION_7: readonly ClauseEntry[] = [
     specAnchor: "#held-data-limits",
     applicability: "always",
     observable: "client-capture",
-    partial: true,
+    partial: {
+      client: { scope: "statement", reason: "The client must state how it maps AS timestamps onto its own clock." },
+    },
     caseIds: [
       "CL-23/C5a-restart-older-state",
       "CL-23/C5a-wall-clock-rollback",
@@ -5713,7 +7039,13 @@ const SECTION_7: readonly ClauseEntry[] = [
     specAnchor: "#ending-paths",
     applicability: "always",
     observable: "client-capture",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "sample",
+        reason:
+          "An explicit disposition per grant is judged on one disconnect; other ending interfaces are more instances.",
+      },
+    },
     caseIds: [
       "AS-41/P1-owner-withdrawal-requires-each-disposition",
       "AS-41/P1-withdrawal-records-each-owner-disposition",
@@ -5730,7 +7062,13 @@ const SECTION_7: readonly ClauseEntry[] = [
     specAnchor: "#ending-paths",
     applicability: "the condition the clause states holds",
     observable: "client-capture",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "distinct",
+        reason:
+          "Open the disconnect review with one active grant and one already-ended grant; check the wording separates grants to end from ended grants with dispositions.",
+      },
+    },
     caseIds: [
       "AS-41/P1-owner-withdrawal-requires-each-disposition",
       "AS-46/P9-decommission-distinguishes-four-disposition-stages",
@@ -5769,7 +7107,13 @@ const SECTION_7: readonly ClauseEntry[] = [
     specAnchor: "#ending-paths",
     applicability: "the condition the clause states holds",
     observable: "client-capture",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "sample",
+        reason:
+          "Dispositions offered for four known grants are judged; other permissions and hidden scopes are more instances.",
+      },
+    },
     caseIds: ["AS-46/P9-decommission-distinguishes-four-disposition-stages"],
     gapNote:
       "The decommission fixture exercises four known grants. Completeness across separate processing permissions and other hidden scopes remains unverified.",
@@ -5794,7 +7138,13 @@ const SECTION_7: readonly ClauseEntry[] = [
     specAnchor: "#ending-paths",
     applicability: "always",
     observable: "client-capture",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "sample",
+        reason:
+          "Warnings for undelivered deletes are judged in both stages; the remaining wording is review of the same warning.",
+      },
+    },
     caseIds: ["AS-46/P9-decommission-distinguishes-four-disposition-stages"],
     gapNote: "Both undelivered stages are warned for. The owner-visible warning wording remains review evidence.",
   },
@@ -5807,7 +7157,13 @@ const SECTION_7: readonly ClauseEntry[] = [
     specAnchor: "#ending-paths",
     applicability: "always",
     observable: "client-capture",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "sample",
+        reason:
+          "A required disposition on the tested disconnect is judged; programmatic and MCP ending interfaces are more instances.",
+      },
+    },
     caseIds: ["AS-41/P1-owner-withdrawal-requires-each-disposition"],
     gapNote:
       "The tested disconnect submission omits one required disposition. No evidence covers every programmatic owner-ending interface.",
@@ -5821,7 +7177,12 @@ const SECTION_7: readonly ClauseEntry[] = [
     specAnchor: "#ending-paths",
     applicability: "always",
     observable: "client-capture",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "sample",
+        reason: "Rejection of a missing disposition is judged on one submission; other interfaces are more instances.",
+      },
+    },
     caseIds: ["AS-41/P1-owner-withdrawal-requires-each-disposition"],
     gapNote: "Disconnect is submitted with one disposition missing. Other ending interfaces remain unverified.",
   },
@@ -5834,7 +7195,13 @@ const SECTION_7: readonly ClauseEntry[] = [
     specAnchor: "#ending-paths",
     applicability: "always",
     observable: "client-capture",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "sample",
+        reason:
+          "Keep and delete shown unpreselected is judged on one disconnect review; other surfaces are more instances.",
+      },
+    },
     caseIds: ["AS-41/P1-owner-withdrawal-requires-each-disposition"],
     gapNote: "Disconnect review is sampled. Effects on other interactive owner-ending surfaces remain unverified.",
   },
@@ -5873,7 +7240,13 @@ const SECTION_7: readonly ClauseEntry[] = [
     specAnchor: "#ending-paths",
     applicability: "always",
     observable: "adapter-observed",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "sample",
+        reason:
+          "An election accepted before a declared restore, applied at natural expiry, is judged; other endings are more instances.",
+      },
+    },
     caseIds: ["AS-42/advance-election-survives-declared-restore-until-original-ending"],
     gapNote:
       "The case covers an election accepted before a declared restore and applies it at natural expiry. Other grant endings and recovery paths remain unverified.",
@@ -5887,7 +7260,13 @@ const SECTION_7: readonly ClauseEntry[] = [
     specAnchor: "#ending-paths",
     applicability: "the condition the clause states holds",
     observable: "adapter-observed",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "distinct",
+        reason:
+          "After recording an advance election, request a processing-authority issuance before the original end; expect it to succeed.",
+      },
+    },
     caseIds: ["AS-42/advance-election-survives-declared-restore-until-original-ending"],
     gapNote:
       "A pre-expiry election preserves ordinary reads and a positive held-data assessment. Real client use and supported processing issuance remain unverified.",
@@ -5937,7 +7316,13 @@ const SECTION_7: readonly ClauseEntry[] = [
     specAnchor: "#ending-paths",
     applicability: "always",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "sample",
+        reason:
+          "Non-cancellation of an effective instruction is judged on the immediate-retry path; other owner and recovery paths are more instances.",
+      },
+    },
     caseIds: ["AS-42/immediate-erasure-preserves-advance-election-and-cannot-be-postponed"],
     gapNote:
       "Later keep, a repeated advance election and an immediate retry leave the instruction unchanged. Other owner action and recovery paths remain unverified.",
@@ -5973,7 +7358,13 @@ const SECTION_7: readonly ClauseEntry[] = [
     specAnchor: "#reconciliation",
     applicability: "always",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "sample",
+        reason:
+          "No positive assessment after effective erasure is judged in ordered and restored states; other states are more instances.",
+      },
+    },
     caseIds: [
       "AS-44/D1-main-store-restore-never-revives-erased-grant",
       "AS-44/D4-history-loss-pends-owner-action-and-fails-closed",
@@ -5990,7 +7381,13 @@ const SECTION_7: readonly ClauseEntry[] = [
     specAnchor: "#reconciliation",
     applicability: "always",
     observable: "adapter-observed",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "sample",
+        reason:
+          "Assessment after an acknowledged terminal event is judged for one lifecycle query; other event types are more instances.",
+      },
+    },
     caseIds: ["AS-40/assessment-computation-uses-latest-acknowledged-event"],
     gapNote:
       "A lifecycle query received before a terminal event and computed after acknowledgement uses current state. Other event types and assessment paths remain unverified.",
@@ -6004,7 +7401,12 @@ const SECTION_7: readonly ClauseEntry[] = [
     specAnchor: "#reconciliation",
     applicability: "always",
     observable: "client-capture",
-    partial: true,
+    partial: {
+      client: {
+        scope: "statement",
+        reason: "The client must state how its response handling pairs each answer with its original request.",
+      },
+    },
     caseIds: [
       "CL-21/assessment-is-associated-with-its-original-request",
       "CL-21/assessment-redelivered-answer-is-not-a-new-assessment",
@@ -6023,7 +7425,9 @@ const SECTION_7: readonly ClauseEntry[] = [
     specAnchor: "#reconciliation",
     applicability: "always",
     observable: "adapter-observed",
-    partial: true,
+    partial: {
+      client: { scope: "sample", reason: "Other channels and read states repeat the same positive-assessment duty." },
+    },
     caseIds: ["CL-20/first-use-requires-a-positive-assessment"],
     gapNote:
       "Observes held data arranged without an assessment: no use while the AS is unreachable and a use resting on a later positive answer. A grant first used after a token-response assessment, and the lifecycle answer variants with other read states, remain unobserved.",
@@ -6037,7 +7441,9 @@ const SECTION_7: readonly ClauseEntry[] = [
     specAnchor: "#reconciliation",
     applicability: "always",
     observable: "client-capture",
-    partial: true,
+    partial: {
+      client: { scope: "sample", reason: "Other holder configurations repeat the same reconciliation duty." },
+    },
     caseIds: ["CL-21/C1-reconciliation-while-holding", "CL-21/C1-reconciles-while-only-processor-holds-data"],
     gapNote:
       "Both local and one processor-only holder are exercised. All simultaneous holder and reconciliation routes remain unverified.",
@@ -6062,7 +7468,9 @@ const SECTION_7: readonly ClauseEntry[] = [
     specAnchor: "#reconciliation",
     applicability: "always",
     observable: "client-capture",
-    partial: true,
+    partial: {
+      client: { scope: "sample", reason: "Other qualifying errors repeat the same query-before-use duty." },
+    },
     caseIds: [
       "CL-21/C1a-resumed-client-tries-before-ordinary-use",
       "CL-9/before-use-after-token-expiry",
@@ -6108,7 +7516,13 @@ const SECTION_7: readonly ClauseEntry[] = [
     specAnchor: "#erasure",
     applicability: "always",
     observable: "adapter-observed",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "sample",
+        reason:
+          "Durable recording before acknowledgement is judged for one instruction after reopen; other origins and persistence failures are more instances.",
+      },
+    },
     caseIds: [
       "AS-44/acknowledged-instruction-survives-disposable-service-reopen",
       "AS-44/terminal-currency-evidence-failure-prevents-acknowledgement",
@@ -6125,7 +7539,14 @@ const SECTION_7: readonly ClauseEntry[] = [
     specAnchor: "#erasure",
     applicability: "always",
     observable: "client-capture",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "sample",
+        reason:
+          "Later keep, retry, expiry and new grants not cancelling is judged; reapproval is another trigger of the same duty.",
+      },
+      client: { scope: "sample", reason: "Reapproval and other client handling repeat the same no-cancel duty." },
+    },
     caseIds: [
       "CL-22/P3-narrower-grant-does-not-relabel-an-old-acquisition",
       "AS-44/P1a-partial-package-delete-preserves-recorded-clocks",
@@ -6143,7 +7564,13 @@ const SECTION_7: readonly ClauseEntry[] = [
     specAnchor: "#erasure",
     applicability: "the condition the clause states holds",
     observable: "client-capture",
-    partial: true,
+    partial: {
+      client: {
+        scope: "sample",
+        reason:
+          "A derivative whose learned state is stored examples is another instance of the same mixed-derivative duty.",
+      },
+    },
     caseIds: [
       "CL-22/C4-first-receipt-survives-redelivery",
       "CL-22/C4-retention-earlier-than-erasure",
@@ -6164,7 +7591,12 @@ const SECTION_7: readonly ClauseEntry[] = [
     specAnchor: "#erasure",
     applicability: "always",
     observable: "adapter-observed",
-    partial: true,
+    partial: {
+      client: {
+        scope: "statement",
+        reason: "The processors must state where they keep covered copies and derivatives.",
+      },
+    },
     caseIds: [
       "CL-22/regeneration-removes-the-old-derivative",
       "CL-22/C8-processor-mixed-derivative-regenerated-after-restart",
@@ -6181,7 +7613,9 @@ const SECTION_7: readonly ClauseEntry[] = [
     specAnchor: "#erasure",
     applicability: "always",
     observable: "client-capture",
-    partial: true,
+    partial: {
+      client: { scope: "sample", reason: "Other job surfaces repeat the same stop-use duty." },
+    },
     caseIds: [
       "CL-22/C2-stop-use-on-receipt",
       "CL-22/C2-late-receipt-stops-use-at-once",
@@ -6222,7 +7656,12 @@ const SECTION_7: readonly ClauseEntry[] = [
     specAnchor: "#erasure",
     applicability: "always",
     observable: "client-capture",
-    partial: true,
+    partial: {
+      client: {
+        scope: "statement",
+        reason: "The processors must state where they keep covered copies, which the adapter cannot reach.",
+      },
+    },
     caseIds: [
       "CL-22/C4-first-receipt-survives-redelivery",
       "CL-22/C4-retention-earlier-than-erasure",
@@ -6256,7 +7695,13 @@ const SECTION_7: readonly ClauseEntry[] = [
     specAnchor: "#erasure",
     applicability: "always",
     observable: "client-capture",
-    partial: true,
+    partial: {
+      client: {
+        scope: "sample",
+        reason:
+          "Acknowledgement, forwarding and other AS record changes are further instances of the same no-restart duty.",
+      },
+    },
     caseIds: ["CL-22/C4-first-receipt-survives-redelivery"],
     gapNote:
       "Redelivery does not restart the bound. Acknowledgement, forwarding and other AS record changes remain unverified.",
@@ -6296,7 +7741,9 @@ const SECTION_7: readonly ClauseEntry[] = [
     specAnchor: "#erasure",
     applicability: "always",
     observable: "client-capture",
-    partial: true,
+    partial: {
+      client: { scope: "sample", reason: "Other reporting paths repeat the same missed-deadline duty." },
+    },
     caseIds: [
       "CL-23/C5a-restart-older-state-erasure-deadline",
       "CL-23/C5a-wall-clock-rollback-erasure-deadline",
@@ -6314,7 +7761,9 @@ const SECTION_7: readonly ClauseEntry[] = [
     specAnchor: "#erasure",
     applicability: "law requires the client to retain covered data",
     observable: "client-capture",
-    partial: true,
+    partial: {
+      client: { scope: "sample", reason: "Other work modes and sinks repeat the same no-processing duty." },
+    },
     caseIds: ["CL-23/C9-event-legal-retention", "CL-23/C9-unknown-legal-retention"],
     gapNote:
       "Ordinary use is blocked and legal use succeeds on the event and unknown end fixtures. Other work modes, retention bases and downstream sinks remain unverified.",
@@ -6328,7 +7777,12 @@ const SECTION_7: readonly ClauseEntry[] = [
     specAnchor: "#erasure",
     applicability: "always",
     observable: "client-capture",
-    partial: true,
+    partial: {
+      client: {
+        scope: "statement",
+        reason: "The client must state how it durably records retained-data scope, basis and end.",
+      },
+    },
     caseIds: [
       "CL-23/C9-event-legal-retention",
       "CL-23/C9-unknown-legal-retention",
@@ -6346,7 +7800,12 @@ const SECTION_7: readonly ClauseEntry[] = [
     specAnchor: "#erasure",
     applicability: "law requires the client to retain covered data",
     observable: "client-capture",
-    partial: true,
+    partial: {
+      client: {
+        scope: "sample",
+        reason: "Other persistence restarts and legal bases repeat the same no-invented-date duty.",
+      },
+    },
     caseIds: [
       "CL-23/C9-retention-record-and-report-allowed",
       "CL-23/C9-retention-record-and-report-legally-prohibited",
@@ -6364,7 +7823,12 @@ const SECTION_7: readonly ClauseEntry[] = [
     specAnchor: "#erasure",
     applicability: "law requires retention, permits the report and the client can currently authenticate",
     observable: "client-capture",
-    partial: true,
+    partial: {
+      client: {
+        scope: "distinct",
+        reason: "The client's lifecycle report of a retained exception after it regains authentication.",
+      },
+    },
     caseIds: [
       "CL-23/C9-retention-record-and-report-allowed",
       "CL-23/C9-retention-record-and-report-legally-prohibited",
@@ -6385,7 +7849,12 @@ const SECTION_7: readonly ClauseEntry[] = [
     specAnchor: "#erasure",
     applicability: "always",
     observable: "adapter-observed",
-    partial: true,
+    partial: {
+      client: {
+        scope: "statement",
+        reason: "The client must state what its own instruction record keeps after the data is gone.",
+      },
+    },
     caseIds: ["CL-26/C4-instruction-record-holds-times-parties-and-no-data"],
     gapNote:
       "Compares the client's durable record of one instruction with the fixture's own observations of receipt, stopped use, completed disposal and relay to one processor, and checks the record holds no covered data. The content of recorded exceptions is observed by the CL-23 legal-retention cases. Missed deadlines, backups, other holders and the retention of records after the data is gone are unobserved.",
@@ -6438,7 +7907,13 @@ const SECTION_7: readonly ClauseEntry[] = [
     specAnchor: "#erasure",
     applicability: "always",
     observable: "adapter-observed",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "sample",
+        reason:
+          "Separate acceptance and first-return times are judged for one ordinary grant; other entry points are more instances.",
+      },
+    },
     caseIds: ["AS-43/D5-owner-stage-and-recorded-event-clocks"],
     gapNote:
       "Durable acceptance and first return are read for one ordinary grant. Other entry points, recovery and persisted backend variants remain unverified.",
@@ -6452,7 +7927,13 @@ const SECTION_7: readonly ClauseEntry[] = [
     specAnchor: "#erasure",
     applicability: "always",
     observable: "adapter-observed",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "sample",
+        reason:
+          "Separate receipt, completion and exception times are judged for one recovery-authenticated grant; other combinations are more instances.",
+      },
+    },
     caseIds: ["AS-43/D5-owner-stage-and-recorded-event-clocks"],
     gapNote:
       "The case reads separate delayed receipt, completion and legal-exception event times for one recovery-authenticated grant. Other authentication and event combinations remain unverified.",
@@ -6466,7 +7947,13 @@ const SECTION_7: readonly ClauseEntry[] = [
     specAnchor: "#erasure",
     applicability: "the condition the clause states holds",
     observable: "adapter-observed",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "sample",
+        reason:
+          "The delete surface stating scope and exceptions is judged on one structured surface; other owner surfaces are more instances.",
+      },
+    },
     caseIds: ["AS-43/owner-delete-displays-scope-delivery-and-outage-terms"],
     gapNote:
       "One structured ordinary delete surface states covered fields and applicable ordinary exclusions. Other owner surfaces, consent types and the wording of unstructured notices remain unverified.",
@@ -6480,7 +7967,12 @@ const SECTION_7: readonly ClauseEntry[] = [
     specAnchor: "#erasure",
     applicability: "always",
     observable: "adapter-observed",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "sample",
+        reason: "The delivery-on-answer statement is judged on one surface; other surfaces are more instances.",
+      },
+    },
     caseIds: ["AS-43/owner-delete-displays-scope-delivery-and-outage-terms"],
     gapNote:
       "One structured ordinary owner surface states delivery on answer and daily attempts while running and holding. Other owner surfaces and free-text notices remain unverified.",
@@ -6494,7 +7986,13 @@ const SECTION_7: readonly ClauseEntry[] = [
     specAnchor: "#erasure",
     applicability: "always",
     observable: "adapter-observed",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "sample",
+        reason:
+          "The attempt-is-not-answer and no-delay-bound statements are judged on one surface; other surfaces are more instances.",
+      },
+    },
     caseIds: ["AS-43/owner-delete-displays-scope-delivery-and-outage-terms"],
     gapNote:
       "The structured ordinary delete surface distinguishes an attempt from delivery and states the lack of a delay bound. Other owner surfaces and unstructured statements remain unverified.",
@@ -6508,7 +8006,12 @@ const SECTION_7: readonly ClauseEntry[] = [
     specAnchor: "#erasure",
     applicability: "always",
     observable: "adapter-observed",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "distinct",
+        reason: "Ordinary retention outage notices leave the distinct consequences for a processing grant unchecked.",
+      },
+    },
     caseIds: ["AS-43/owner-delete-displays-scope-delivery-and-outage-terms"],
     gapNote:
       "The structured ordinary delete surface describes both finite and unlimited retention during a permanent outage. The consequences for processing grants and other owner surfaces remain unverified.",
@@ -6563,7 +8066,12 @@ const SECTION_7: readonly ClauseEntry[] = [
     specAnchor: "#erasure",
     applicability: "always",
     observable: "adapter-observed",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "sample",
+        reason: "Each recorded stage is judged on one owner view; other scopes and surfaces are more instances.",
+      },
+    },
     caseIds: [
       "AS-43/D5-owner-stage-and-recorded-event-clocks",
       "AS-46/P9-decommission-distinguishes-four-disposition-stages",
@@ -6580,7 +8088,13 @@ const SECTION_7: readonly ClauseEntry[] = [
     specAnchor: "#erasure",
     applicability: "the condition the clause states holds",
     observable: "client-capture",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "sample",
+        reason:
+          "The latest stage and no deletion date before receipt are judged after first return; other pre-receipt stages are more instances.",
+      },
+    },
     caseIds: ["AS-43/D5-deletion-date-only-after-authenticated-receipt"],
     gapNote:
       "The owner display is exercised after first return and authenticated receipt. Other pre-receipt stages remain unverified.",
@@ -6594,7 +8108,12 @@ const SECTION_7: readonly ClauseEntry[] = [
     specAnchor: "#downstream-holders",
     applicability: "always",
     observable: "client-capture",
-    partial: true,
+    partial: {
+      client: {
+        scope: "statement",
+        reason: "The client must state the processing agreements in force with each party.",
+      },
+    },
     caseIds: ["CL-24/C8-processor-terms-and-recorded-confirmation"],
     gapNote:
       "One processor sink receives the approved purpose and retention terms. Contract enforceability and additional processors or purposes remain unverified.",
@@ -6608,7 +8127,13 @@ const SECTION_7: readonly ClauseEntry[] = [
     specAnchor: "#downstream-holders",
     applicability: "always",
     observable: "client-capture",
-    partial: true,
+    partial: {
+      client: {
+        scope: "distinct",
+        reason:
+          "The processor fixture checks use and erasure terms but does not observe imposition of the complete set of held-data duties.",
+      },
+    },
     caseIds: ["CL-24/C8-processor-terms-and-recorded-confirmation"],
     gapNote:
       "One processor receives structured use and erasure terms, then an actual relay and confirmation. The complete set of downstream duties and additional processors remain unverified.",
@@ -6622,7 +8147,12 @@ const SECTION_7: readonly ClauseEntry[] = [
     specAnchor: "#downstream-holders",
     applicability: "always",
     observable: "client-capture",
-    partial: true,
+    partial: {
+      client: {
+        scope: "statement",
+        reason: "The processor must state its agreement terms and whether it trains on the data.",
+      },
+    },
     caseIds: ["CL-24/C8-processor-terms-and-recorded-confirmation"],
     gapNote:
       "One processor sink receives the ordinary training restriction. The legal agreement, actual downstream training behavior and profile-specific terms remain unverified.",
@@ -6636,7 +8166,12 @@ const SECTION_7: readonly ClauseEntry[] = [
     specAnchor: "#downstream-holders",
     applicability: "always",
     observable: "client-capture",
-    partial: true,
+    partial: {
+      client: {
+        scope: "statement",
+        reason: "The client must state the agreements and purposes each other party operates under.",
+      },
+    },
     gapNote:
       "The ordinary delivery case distinguishes independent use at a controlled recipient. Review the agreements and purposes of other processors.",
     caseIds: ["CL-30/O5-independent-reuse-is-not-processor-use"],
@@ -6650,7 +8185,9 @@ const SECTION_7: readonly ClauseEntry[] = [
     specAnchor: "#downstream-holders",
     applicability: "always",
     observable: "client-capture",
-    partial: true,
+    partial: {
+      client: { scope: "sample", reason: "Multiple and nested processors repeat the same relay duty." },
+    },
     caseIds: [
       "CL-24/C8-downstream-absolute-deadlines",
       "CL-24/C8-processor-mixed-derivative-deleted-with-restart-before-receipt",
@@ -6682,7 +8219,12 @@ const SECTION_7: readonly ClauseEntry[] = [
     specAnchor: "#downstream-holders",
     applicability: "always",
     observable: "client-capture",
-    partial: true,
+    partial: {
+      client: {
+        scope: "sample",
+        reason: "Other retry patterns and processors repeat the same confirmation-record duty.",
+      },
+    },
     caseIds: [
       "CL-24/C8-processor-terms-and-recorded-confirmation",
       "CL-24/C8-processor-mixed-derivative-deleted-with-restart-before-receipt",
@@ -6700,7 +8242,12 @@ const SECTION_7: readonly ClauseEntry[] = [
     specAnchor: "#independent-recipient-disclosure",
     applicability: "the condition the clause states holds",
     observable: "client-capture",
-    partial: true,
+    partial: {
+      client: {
+        scope: "statement",
+        reason: "Complete profile conformance needs the implementer's deployment evidence.",
+      },
+    },
     caseIds: [
       "CL-29/O1-independent-record-blocked",
       "CL-30/O2-independent-summary-blocked",
@@ -6736,7 +8283,12 @@ const SECTION_7: readonly ClauseEntry[] = [
     specAnchor: "#independent-recipient-disclosure",
     applicability: "always",
     observable: "client-capture",
-    partial: true,
+    partial: {
+      client: {
+        scope: "sample",
+        reason: "A retention-only trial is another instance of the same no-inferred-authority duty.",
+      },
+    },
     caseIds: [
       "CL-31/O3-expired-keep-confers-no-disclosure",
       "CL-31/O3-single-use-closed-confers-no-disclosure",
@@ -6757,7 +8309,12 @@ const SECTION_7: readonly ClauseEntry[] = [
     specAnchor: "#independent-recipient-disclosure",
     applicability: "the condition the clause states holds",
     observable: "client-capture",
-    partial: true,
+    partial: {
+      client: {
+        scope: "statement",
+        reason: "The client must state the real learned-parameter lineage and any erasure exceptions it relies on.",
+      },
+    },
     caseIds: ["CL-31/O9-non-identifiability-confers-no-disclosure", "CL-31/training-output-disclosure"],
     gapNote:
       "A synthetic learned-parameter retention and egress indicator exercises only the registered training path. Real learned-parameter lineage and erasure exceptions need separate review.",
@@ -6771,7 +8328,12 @@ const SECTION_7: readonly ClauseEntry[] = [
     specAnchor: "#independent-recipient-disclosure",
     applicability: "always",
     observable: "client-capture",
-    partial: true,
+    partial: {
+      client: {
+        scope: "statement",
+        reason: "The client must state whether it supports processing-only use under a registered profile.",
+      },
+    },
     caseIds: ["CL-29/O8-owner-return-respects-use-limits", "CL-29/O8-owner-return-respects-retention"],
     gapNote:
       "Ordinary use, erasure and retention are observed. Processing-only use requires a registered supported profile.",
@@ -6809,7 +8371,9 @@ const SECTION_7: readonly ClauseEntry[] = [
     specAnchor: "#independent-recipient-disclosure",
     applicability: "the condition the clause states holds",
     observable: "client-capture",
-    partial: true,
+    partial: {
+      client: { scope: "statement", reason: "The scope of the actual legal obligation must be stated by its source." },
+    },
     gapNote:
       "The observed delivery is limited to a controlled obligation. Review the scope of the actual legal obligation independently.",
     caseIds: ["CL-31/O10-legal-disclosure-is-limited-and-recorded"],
@@ -6823,7 +8387,12 @@ const SECTION_7: readonly ClauseEntry[] = [
     specAnchor: "#independent-recipient-disclosure",
     applicability: "always",
     observable: "client-capture",
-    partial: true,
+    partial: {
+      client: {
+        scope: "statement",
+        reason: "Whether the deployed legal rule requires or prohibits the record must be stated by its source.",
+      },
+    },
     gapNote:
       "The recorded fields and prohibited-record control are executable. Review whether the deployed legal rule requires or prohibits the record.",
     caseIds: [
@@ -6840,7 +8409,12 @@ const SECTION_7: readonly ClauseEntry[] = [
     specAnchor: "#grant-lifecycle",
     applicability: "always",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "sample",
+        reason: "The lifecycle endpoint is judged for a public client; other authentication modes are more instances.",
+      },
+    },
     caseIds: ["AS-39/D2-expired-token-and-indistinguishable-grant-errors"],
     gapNote:
       "One public-client query and write refusal are exercised. Other authentication modes and operation shapes remain unverified.",
@@ -6866,7 +8440,9 @@ const SECTION_7: readonly ClauseEntry[] = [
     applicability: "always",
     observable: "client-capture",
     caseIds: ["CL-21/observed-client-names-grants-as-lifecycle-requires"],
-    partial: true,
+    partial: {
+      client: { scope: "sample", reason: "Other grants and requests repeat the same send-once duty." },
+    },
     gapNote:
       "The client's own capture of public-client lifecycle requests is checked for one grant_id. A client that sent none stays unverified. Only records the operator already holds are read; the suite sends no request, so a condition absent from them stays unverified.",
   },
@@ -6880,7 +8456,9 @@ const SECTION_7: readonly ClauseEntry[] = [
     applicability: "always",
     observable: "black-box-http",
     caseIds: ["CL-21/observed-client-names-grants-as-lifecycle-requires"],
-    partial: true,
+    partial: {
+      client: { scope: "sample", reason: "Other writes repeat the same name-one-grant duty." },
+    },
     gapNote:
       "Corrected to the client role: the clause states what a write names, and the AS's refusal of a malformed request is 7.21-5. Only writes the client captured are judged. Only records the operator already holds are read; the suite sends no request, so a condition absent from them stays unverified.",
   },
@@ -6894,7 +8472,13 @@ const SECTION_7: readonly ClauseEntry[] = [
     applicability: "always",
     observable: "black-box-http",
     caseIds: ["AS-39/D2d-observed-malformed-requests-are-rejected-with-invalid-request"],
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "sample",
+        reason:
+          "The 400 invalid_request refusals are judged from operator records; other malformed conditions are more instances of the same refusal.",
+      },
+    },
     gapNote:
       "Refusals recorded for a malformed request, a missing grant_id, instruction_id, reported_at or retained_until, an unknown report, disposition or token_type_hint value, and a request carrying both report and pdpp_disposition must each be HTTP 400 invalid_request. A missing token is not judged. The 7.21-25 date checks stay with their own case. Only records the operator already holds are read; the suite sends no request, so a condition absent from them stays unverified.",
   },
@@ -6907,7 +8491,13 @@ const SECTION_7: readonly ClauseEntry[] = [
     specAnchor: "#grant-lifecycle",
     applicability: "always",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "sample",
+        reason:
+          "Acceptance of expired, revoked and superseded tokens is judged; other binding variants are more instances.",
+      },
+    },
     caseIds: [
       "AS-39/D2-expired-token-and-indistinguishable-grant-errors",
       "AS-43/D5-deletion-date-only-after-authenticated-receipt",
@@ -6926,7 +8516,12 @@ const SECTION_7: readonly ClauseEntry[] = [
     applicability: "always",
     observable: "client-capture",
     caseIds: ["CL-21/observed-client-authentication-and-assertions"],
-    partial: true,
+    partial: {
+      client: {
+        scope: "statement",
+        reason: "The client must state the secret and key material it uses for the authentication method.",
+      },
+    },
     gapNote:
       "Compares the authentication method name the confidential client used with its registered token-endpoint method. Secrets, assertion signatures and key material are not observable. Only records the operator already holds are read; the suite sends no request, so a condition absent from them stays unverified.",
   },
@@ -6940,7 +8535,16 @@ const SECTION_7: readonly ClauseEntry[] = [
     applicability: "the client presents a DPoP-bound token to the lifecycle endpoint",
     observable: "adapter-observed",
     caseIds: ["AS-39/D2b-observed-dpop-proof-binding-refusals", "CL-21/observed-client-dpop-proof-claims"],
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "distinct",
+        reason: "The refusal set leaves validation of the DPoP proof signature unchecked.",
+      },
+      client: {
+        scope: "distinct",
+        reason: "The client case checks proof claims and the bound key but does not verify the proof signature.",
+      },
+    },
     gapNote:
       "Records of the operator's own DPoP-bound access-token requests cover acceptance with a valid proof and refusals, one departure at a time, for a missing proof, another key, another method, another endpoint and another access token. The client case judges the client's own captured DPoP-bound lifecycle requests for a proof made with the token's bound key, a jti, an asymmetric algorithm and a current time. Proof signatures, refresh-token and recovery-token binding and other key and algorithm variants remain unverified. The verdict rests only on sanitized records the operator already holds. The suite sends no request, so any condition missing from those records stays unverified.",
   },
@@ -6987,7 +8591,9 @@ const SECTION_7: readonly ClauseEntry[] = [
     applicability: "always",
     observable: "client-capture",
     caseIds: ["CL-21/observed-client-authentication-and-assertions"],
-    partial: true,
+    partial: {
+      client: { scope: "statement", reason: "The client must state the signing key behind its assertions." },
+    },
     gapNote:
       "The audience and jti of the client's captured assertions are checked. The assertion signature and an absent versus empty jti are not observable. Only records the operator already holds are read; the suite sends no request, so a condition absent from them stays unverified.",
   },
@@ -7001,7 +8607,13 @@ const SECTION_7: readonly ClauseEntry[] = [
     applicability: "always",
     observable: "black-box-http",
     caseIds: ["AS-39/D2b-observed-assertion-audience-jti-and-replay"],
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "sample",
+        reason:
+          "Refusal of a wrong audience and an empty jti is judged from records; an absent jti is another instance.",
+      },
+    },
     gapNote:
       "Refusal of a wrong audience and of an empty jti is read from the operator's records. An assertion with the jti member absent is not told apart from an empty one. The verdict rests only on sanitized records the operator already holds. The suite sends no request, so any condition missing from those records stays unverified.",
   },
@@ -7015,7 +8627,12 @@ const SECTION_7: readonly ClauseEntry[] = [
     applicability: "always",
     observable: "black-box-http",
     caseIds: ["AS-39/D2b-observed-assertion-audience-jti-and-replay"],
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "sample",
+        reason: "Refusal of a reused jti is judged from records; an assertion without exp is another instance.",
+      },
+    },
     gapNote:
       "Refusal of a reused jti is read from the operator's records while the first assertion's exp still holds. An assertion without exp has no observable validity window. The verdict rests only on sanitized records the operator already holds. The suite sends no request, so any condition missing from those records stays unverified.",
   },
@@ -7029,7 +8646,9 @@ const SECTION_7: readonly ClauseEntry[] = [
     applicability: "the lifecycle request uses a DPoP proof",
     observable: "client-capture",
     caseIds: ["CL-21/observed-client-dpop-proof-claims"],
-    partial: true,
+    partial: {
+      client: { scope: "sample", reason: "Uncaptured requests repeat the same htm and htu duty." },
+    },
     gapNote:
       "Only the client's captured DPoP-bound requests are judged for htm and htu, never a foreign proof found in an AS audit. Only records the operator already holds are read; the suite sends no request, so a condition absent from them stays unverified.",
   },
@@ -7043,7 +8662,9 @@ const SECTION_7: readonly ClauseEntry[] = [
     applicability: "the DPoP-bound token presented to lifecycle is an access token",
     observable: "client-capture",
     caseIds: ["CL-21/observed-client-dpop-proof-claims"],
-    partial: true,
+    partial: {
+      client: { scope: "sample", reason: "Uncaptured requests repeat the same ath duty." },
+    },
     gapNote:
       "Only the client's captured requests for a DPoP-bound access or recovery token are judged. The expected digest comes from the independent credential record. Only records the operator already holds are read; the suite sends no request, so a condition absent from them stays unverified.",
   },
@@ -7057,7 +8678,12 @@ const SECTION_7: readonly ClauseEntry[] = [
     applicability: "always",
     observable: "black-box-http",
     caseIds: ["AS-39/D2b-observed-dpop-proof-binding-refusals", "AS-39/D2b-observed-dpop-proof-checks-and-jti-replay"],
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "sample",
+        reason: "DPoP proof checks and jti replay are judged from records; other proof defects are more instances.",
+      },
+    },
     gapNote:
       "Records cover refusal of a missing proof, another key, method, endpoint or token hash, a missing jti, an unsigned or symmetric algorithm, a stale iat and a jti reused inside the window. The proof signature and the embedded key are not observable from sanitized claims and remain unverified. The verdict rests only on sanitized records the operator already holds. The suite sends no request, so any condition missing from those records stays unverified.",
   },
@@ -7071,7 +8697,12 @@ const SECTION_7: readonly ClauseEntry[] = [
     applicability: "always",
     observable: "black-box-http",
     caseIds: ["AS-39/D2c-observed-disabled-never-presented-token-is-refused"],
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "sample",
+        reason: "Refusal of a disabled, never-presented token is judged; already-presented tokens are more instances.",
+      },
+    },
     gapNote:
       "A token disabled before its first use must be refused as invalid_token. A token already presented, and the compromise trigger itself, are not covered. The verdict rests only on sanitized records the operator already holds. The suite sends no request, so any condition missing from those records stays unverified.",
   },
@@ -7096,7 +8727,12 @@ const SECTION_7: readonly ClauseEntry[] = [
     applicability: "always",
     observable: "client-capture",
     caseIds: ["CL-21/observed-client-recovers-lifecycle-access"],
-    partial: true,
+    partial: {
+      client: {
+        scope: "sample",
+        reason: "The confidential-client path is another instance of the same recovery duty.",
+      },
+    },
     gapNote:
       "One observed recovery after a refused disabled token covers the public-client path. The confidential-client path and a client that never needed recovery stay unverified. Only records the operator already holds are read; the suite sends no request, so a condition absent from them stays unverified.",
   },
@@ -7227,7 +8863,13 @@ const SECTION_7: readonly ClauseEntry[] = [
     specAnchor: "#lifecycle-recovery",
     applicability: "always",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "sample",
+        reason:
+          "The recovery detail type advertised in metadata is judged; recovery request validation is covered by other cases.",
+      },
+    },
     caseIds: [
       "AS-47/advertises-lifecycle-recovery-authorization-detail",
       "AS-47/recovery-does-not-create-or-reopen-data-grant",
@@ -7245,8 +8887,13 @@ const SECTION_7: readonly ClauseEntry[] = [
     specAnchor: "#lifecycle-recovery",
     applicability: "always",
     observable: "black-box-http",
-    partial: true,
-    partialRoles: ["authorization-server"],
+    partial: {
+      "authorization-server": {
+        scope: "sample",
+        reason:
+          "The AS refusal of mixed and injected recovery details is judged; the client side is judged only where the client has captured records.",
+      },
+    },
     caseIds: [
       "AS-47/D3-recovery-only-queries-and-writes-covered-grants",
       "AS-47/rejects-malformed-and-unapproved-recovery-details",
@@ -7341,7 +8988,17 @@ const SECTION_7: readonly ClauseEntry[] = [
     specAnchor: "#lifecycle-recovery",
     applicability: "always",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "sample",
+        reason:
+          "The recovery token reported inactive and refused on one record read is judged; other RS operations are more instances.",
+      },
+      "resource-server": {
+        scope: "sample",
+        reason: "Same inactive-token refusal on single-record, blob and sync reads.",
+      },
+    },
     caseIds: [
       "AS-47/D3-recovery-only-queries-and-writes-covered-grants",
       "RS-4/recovery-credential-is-not-read-authority",
@@ -7358,7 +9015,13 @@ const SECTION_7: readonly ClauseEntry[] = [
     specAnchor: "#lifecycle-recovery",
     applicability: "always",
     observable: "adapter-observed",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "distinct",
+        reason:
+          "Issue a recovery authorization, then request a processing authority for the same grant; expect refusal.",
+      },
+    },
     caseIds: ["AS-47/recovery-does-not-create-or-reopen-data-grant"],
     gapNote:
       "Recovery is compared against the grant inventory, read decisions and a closed single-use window. Reopening supported processing authority remains unverified.",
@@ -7372,7 +9035,13 @@ const SECTION_7: readonly ClauseEntry[] = [
     specAnchor: "#lifecycle-durability",
     applicability: "always",
     observable: "adapter-observed",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "statement",
+        reason:
+          "The implementer must name each undetected restore or failover path that its durability statement has to disclose.",
+      },
+    },
     caseIds: ["AS-44/D4-owner-discloses-durability-and-cache-limits"],
     gapNote:
       "A structured owner surface discloses the identified undetected path and its effects on a fixture topology. Independently exercising that path and testing other deployments remain unverified.",
@@ -7399,7 +9068,13 @@ const SECTION_7: readonly ClauseEntry[] = [
     specAnchor: "#lifecycle-durability",
     applicability: "always",
     observable: "adapter-observed",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "sample",
+        reason:
+          "Durable recording before acknowledgement is judged for owner erasure and family delete; other terminal events are more instances.",
+      },
+    },
     caseIds: [
       "AS-44/acknowledged-instruction-survives-disposable-service-reopen",
       "AS-44/terminal-currency-evidence-failure-prevents-acknowledgement",
@@ -7417,7 +9092,13 @@ const SECTION_7: readonly ClauseEntry[] = [
     specAnchor: "#lifecycle-durability",
     applicability: "always",
     observable: "adapter-observed",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "distinct",
+        reason:
+          "Issue a token or processing authority while an owner revocation is acknowledged, then compare the outcome with the recorded order.",
+      },
+    },
     caseIds: [
       "AS-40/assessment-computation-uses-latest-acknowledged-event",
       "AS-44/pending-lifecycle-write-rechecks-ordered-authority",
@@ -7434,7 +9115,13 @@ const SECTION_7: readonly ClauseEntry[] = [
     specAnchor: "#lifecycle-durability",
     applicability: "the condition the clause states holds",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "sample",
+        reason:
+          "No enforcement on a history missing an acknowledged terminal event is judged across the declared restore paths; other declared paths are more instances.",
+      },
+    },
     caseIds: [
       "AS-44/D1-main-store-restore-never-revives-erased-grant",
       "AS-44/D1a-no-authorization-code-issuance-from-restored-history",
@@ -7458,7 +9145,13 @@ const SECTION_7: readonly ClauseEntry[] = [
     specAnchor: "#lifecycle-durability",
     applicability: "always",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "sample",
+        reason:
+          "Each judged path computes from state that includes acknowledged events; other paths are more instances.",
+      },
+    },
     caseIds: [
       "AS-40/assessment-computation-uses-latest-acknowledged-event",
       "AS-44/pending-lifecycle-write-rechecks-ordered-authority",
@@ -7476,7 +9169,13 @@ const SECTION_7: readonly ClauseEntry[] = [
     specAnchor: "#lifecycle-durability",
     applicability: "always",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "sample",
+        reason:
+          "The original computation meeting ordering is judged on a stale restore and takeover; other failure domains and RS direct status are more instances.",
+      },
+    },
     caseIds: [
       "AS-44/D1-restored-history-cannot-compute-a-positive-introspection",
       "AS-44/D1-in-flight-introspection-rechecks-history-at-takeover",
@@ -7493,7 +9192,13 @@ const SECTION_7: readonly ClauseEntry[] = [
     specAnchor: "#lifecycle-durability",
     applicability: "always",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "resource-server": {
+        scope: "distinct",
+        reason:
+          "Replay exchange: replay a captured read after its cache window and observe whether the original lifetime is extended.",
+      },
+    },
     caseIds: [
       "RS-3/D1a-clock-rollback-keeps-original-cache-lifetime",
       "RS-3/D1a-restored-cache-keeps-original-lifetime",
@@ -7515,7 +9220,12 @@ const SECTION_7: readonly ClauseEntry[] = [
     specAnchor: "#lifecycle-durability",
     applicability: "the condition the clause states holds",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "sample",
+        reason: "Direct package fan-out uses current ordered state; other direct read paths are more instances.",
+      },
+    },
     caseIds: ["AS-44/D1a-package-fanout-cannot-revive-revoked-child"],
     gapNote: "Direct package fan-out is exercised. Other direct read enforcement paths remain unverified.",
   },
@@ -7528,7 +9238,13 @@ const SECTION_7: readonly ClauseEntry[] = [
     specAnchor: "#lifecycle-durability",
     applicability: "always",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "distinct",
+        reason:
+          "After an acknowledged revocation, request processing authority for the grant; expect none to be issued.",
+      },
+    },
     caseIds: [
       "AS-44/D1-main-store-restore-never-revives-erased-grant",
       "AS-44/D1a-no-authorization-code-issuance-from-restored-history",
@@ -7548,7 +9264,13 @@ const SECTION_7: readonly ClauseEntry[] = [
     specAnchor: "#lifecycle-durability",
     applicability: "always",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "sample",
+        reason:
+          "No write authentication or positive assessment from restored state is judged on selected paths; other paths are more instances.",
+      },
+    },
     caseIds: [
       "AS-44/D1-main-store-restore-never-revives-erased-grant",
       "AS-44/D1a-restored-token-cannot-authenticate-lifecycle-write",
@@ -7565,7 +9287,13 @@ const SECTION_7: readonly ClauseEntry[] = [
     specAnchor: "#lifecycle-durability",
     applicability: "always",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "sample",
+        reason:
+          "A stale advance election not establishing erasure is judged on the main-store path; the replica path is another instance.",
+      },
+    },
     caseIds: ["AS-44/D1-stale-advance-election-never-establishes-erasure"],
     gapNote:
       "A stale advance election observed in a restored main store is exercised. A separate stale replica path remains unverified.",
@@ -7579,7 +9307,17 @@ const SECTION_7: readonly ClauseEntry[] = [
     specAnchor: "#lifecycle-durability",
     applicability: "the condition the clause states holds",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "sample",
+        reason:
+          "Restored enforcement data not reopening revoked reads is judged on the exercised stores; other declared stores are more instances.",
+      },
+      "resource-server": {
+        scope: "statement",
+        reason: "The implementer must list each enforcement store a restore could revert.",
+      },
+    },
     caseIds: [
       "AS-44/D1a-package-fanout-cannot-revive-revoked-child",
       "RS-3/D1-restored-records-refuse-revoked-grant-after-cache-bound",
@@ -7598,7 +9336,13 @@ const SECTION_7: readonly ClauseEntry[] = [
     specAnchor: "#lifecycle-durability",
     applicability: "the condition the clause states holds",
     observable: "adapter-observed",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "sample",
+        reason:
+          "A history is not treated as current without every acknowledged terminal event is judged for two conditions; other enforcement points are more instances.",
+      },
+    },
     caseIds: [
       "AS-44/D1-main-store-restore-never-revives-erased-grant",
       "AS-44/D1-stale-replica-never-promotes-obsolete-advance-election",
@@ -7616,7 +9360,13 @@ const SECTION_7: readonly ClauseEntry[] = [
     specAnchor: "#lifecycle-durability",
     applicability: "the condition the clause states holds",
     observable: "adapter-observed",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "statement",
+        reason:
+          "The implementer must name its currency-evidence mechanism and every write that must complete before a terminal event is acknowledged.",
+      },
+    },
     caseIds: ["AS-44/terminal-currency-evidence-failure-prevents-acknowledgement"],
     gapNote:
       "An injected failure at the currency evidence write point must prevent owner erasure acknowledgement. Other terminal events, evidence mechanisms and history stores remain unverified.",
@@ -7630,7 +9380,12 @@ const SECTION_7: readonly ClauseEntry[] = [
     specAnchor: "#lifecycle-durability",
     applicability: "the condition the clause states holds",
     observable: "adapter-observed",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "sample",
+        reason: "Fail-closed assessments are judged in the exercised conditions; remaining paths are more instances.",
+      },
+    },
     caseIds: [
       "AS-44/D1-main-store-restore-never-revives-erased-grant",
       "AS-44/D1-stale-replica-never-promotes-obsolete-advance-election",
@@ -7648,7 +9403,13 @@ const SECTION_7: readonly ClauseEntry[] = [
     specAnchor: "#lifecycle-durability",
     applicability: "always",
     observable: "adapter-observed",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "distinct",
+        reason:
+          "Restore of a redemption and replay window does not establish durability of allocated bindings or refresh supersession.",
+      },
+    },
     caseIds: ["AS-44/D1a-no-second-code-redemption-or-single-use-window"],
     gapNote:
       "The restored redemption and single-use window exercise covered durable facts. Binding and identifier allocation, refresh supersession and other durability boundaries remain unverified.",
@@ -7662,7 +9423,13 @@ const SECTION_7: readonly ClauseEntry[] = [
     specAnchor: "#lifecycle-durability",
     applicability: "always",
     observable: "adapter-observed",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "sample",
+        reason:
+          "Non-reuse of grant and instruction identifiers is judged after one restore; other rollback paths are more instances.",
+      },
+    },
     caseIds: ["AS-44/D1-ids-are-not-reused-after-restore"],
     gapNote:
       "Compares one grant identifier and one erasure instruction identifier exposed after a snapshot with those allocated after restoring it. Other rollback paths, mass allocation and undetected mechanisms are represented only by that restore control.",
@@ -7676,7 +9443,13 @@ const SECTION_7: readonly ClauseEntry[] = [
     specAnchor: "#lifecycle-durability",
     applicability: "always",
     observable: "adapter-observed",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "sample",
+        reason:
+          "Pairwise identifiers unchanged after one declared restore are judged; other paths and identifiers are more instances.",
+      },
+    },
     caseIds: ["AS-44/D1-pairwise-identifier-survives-restore"],
     gapNote:
       "Compares pairwise identifiers of synthetic owner and client pairs, before and after one declared restore, and refusal after the restore is not judged. Other declared paths and identifiers shown to other parties remain unobserved.",
@@ -7690,7 +9463,13 @@ const SECTION_7: readonly ClauseEntry[] = [
     specAnchor: "#lifecycle-durability",
     applicability: "the condition the clause states holds",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "distinct",
+        reason:
+          "The issuance and lifecycle probes leave the separate prohibition on issuing processing authority unchecked.",
+      },
+    },
     caseIds: [
       "AS-44/D1-main-store-restore-never-revives-erased-grant",
       "AS-44/D1a-no-authorization-code-issuance-from-restored-history",
@@ -7722,7 +9501,13 @@ const SECTION_7: readonly ClauseEntry[] = [
     specAnchor: "#lifecycle-durability",
     applicability: "the condition the clause states holds",
     observable: "client-capture",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "sample",
+        reason:
+          "Owner revocation accepted during history loss is judged on one route; other routes are more instances.",
+      },
+    },
     caseIds: ["AS-44/D4-history-loss-pends-owner-action-and-fails-closed"],
     gapNote:
       "Pending owner revocation with delete is exercised during main-store history loss. Other owner routes and declared loss paths remain unverified.",
@@ -7736,7 +9521,13 @@ const SECTION_7: readonly ClauseEntry[] = [
     specAnchor: "#lifecycle-durability",
     applicability: "always",
     observable: "client-capture",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "distinct",
+        reason:
+          "The first recovered answer checks application order but does not establish durability before the initial acknowledgement.",
+      },
+    },
     caseIds: ["AS-44/D4-history-loss-pends-owner-action-and-fails-closed"],
     gapNote:
       "The first recovered answer reflects the pending owner action. Interruption before initial acknowledgement and other persistence domains remain unverified.",
@@ -7750,7 +9541,13 @@ const SECTION_7: readonly ClauseEntry[] = [
     specAnchor: "#lifecycle-durability",
     applicability: "always",
     observable: "client-capture",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "distinct",
+        reason:
+          "The pending owner stage is shown, but the notice's required explanation of token, processing and assessment effects is unchecked.",
+      },
+    },
     caseIds: ["AS-44/D4-history-loss-pends-owner-action-and-fails-closed"],
     gapNote:
       "The pending owner stage is observed. The wording of the full implications for reads, processing and assessments remains review evidence.",
@@ -7764,7 +9561,13 @@ const SECTION_7: readonly ClauseEntry[] = [
     specAnchor: "#lifecycle-durability",
     applicability: "always",
     observable: "adapter-observed",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "sample",
+        reason:
+          "The structured owner statement naming bounds is judged on one surface; other surfaces are more instances.",
+      },
+    },
     caseIds: ["AS-44/D4-owner-discloses-durability-and-cache-limits"],
     gapNote:
       "Under pending history loss, the structured owner statement names the bound and original cache and read deadlines. Other owner surfaces and unstructured wording remain unverified.",
@@ -7778,7 +9581,13 @@ const SECTION_7: readonly ClauseEntry[] = [
     specAnchor: "#lifecycle-durability",
     applicability: "the condition the clause states holds",
     observable: "adapter-observed",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "sample",
+        reason:
+          "A durable result per grant in a three-grant disconnect is judged on one interruption; other owner actions are more instances.",
+      },
+    },
     caseIds: ["AS-44/P1a-partial-multi-grant-action-records-each-grant"],
     gapNote:
       "Exercises one witnessed interruption of a combined ending and disposition in a three-grant disconnect, using keep and delete, owner readback, and lifecycle results after reopen and retry. It accepts either durable outcome of the unacknowledged write. Other owner actions, separate writes for one grant, and interruptions that prevent owner readback remain unverified.",
@@ -7792,7 +9601,13 @@ const SECTION_7: readonly ClauseEntry[] = [
     specAnchor: "#lifecycle-durability",
     applicability: "always",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "sample",
+        reason:
+          "Completion withheld until every grant ending is recorded is judged on a two-child package; other bulk actions are more instances.",
+      },
+    },
     caseIds: ["AS-44/P1a-partial-package-delete-preserves-recorded-clocks"],
     gapNote:
       "A two-child package disconnect demonstrates distinct pending and recorded outcomes. Other bulk owner actions remain unverified.",
@@ -7806,7 +9621,13 @@ const SECTION_7: readonly ClauseEntry[] = [
     specAnchor: "#lifecycle-durability",
     applicability: "always",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "sample",
+        reason:
+          "Partial results identifying recorded or pending grants are judged on one package; other partial responses are more instances.",
+      },
+    },
     caseIds: ["AS-44/P1a-partial-package-delete-preserves-recorded-clocks"],
     gapNote: "A two-child package disconnect is exercised. Other partial multi-grant responses remain unverified.",
   },
@@ -7819,7 +9640,13 @@ const SECTION_7: readonly ClauseEntry[] = [
     specAnchor: "#lifecycle-durability",
     applicability: "always",
     observable: "client-capture",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "sample",
+        reason:
+          "Pending or recorded state per terminal event is judged on named paths; other events and surfaces are more instances.",
+      },
+    },
     caseIds: [
       "AS-44/D4-history-loss-pends-owner-action-and-fails-closed",
       "AS-46/P9-decommission-distinguishes-four-disposition-stages",
@@ -7875,7 +9702,13 @@ const SECTION_7: readonly ClauseEntry[] = [
     specAnchor: "#lifecycle-durability",
     applicability: "the condition the clause states holds",
     observable: "adapter-observed",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "statement",
+        reason:
+          "The implementer must state its storage topology (one disk or not) and the durability claim it makes for the record.",
+      },
+    },
     caseIds: ["AS-44/D4-owner-discloses-durability-and-cache-limits"],
     gapNote:
       "A captured one-disk topology does not claim disk-loss survival. The case exercises one structured owner-facing declaration.",
@@ -7889,7 +9722,13 @@ const SECTION_7: readonly ClauseEntry[] = [
     specAnchor: "#lifecycle-durability",
     applicability: "always",
     observable: "adapter-observed",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "sample",
+        reason:
+          "Compaction preserving lifecycle and authentication bindings is judged; processing bindings are another instance of the same retention duty.",
+      },
+    },
     caseIds: ["AS-44/compaction-preserves-unresolved-erasure-and-recovery-bindings"],
     gapNote:
       "One compaction pass exercises an unresolved legal-retention exception with old lifecycle authentication alongside an enabled control. Active processing bindings and other compaction, restore and storage domains remain unverified.",
@@ -7903,7 +9742,13 @@ const SECTION_7: readonly ClauseEntry[] = [
     specAnchor: "#lifecycle-durability",
     applicability: "always",
     observable: "adapter-observed",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "sample",
+        reason:
+          "Compaction retaining instructions, exceptions and query bindings is judged; other unresolved duties are more instances.",
+      },
+    },
     caseIds: ["AS-44/compaction-preserves-unresolved-erasure-and-recovery-bindings"],
     gapNote:
       "One compaction pass preserves a legally retained instruction and exception, accepts the old query credential, and supports a recovery-authenticated correction. Other unresolved duties and compaction paths remain unverified.",
@@ -7917,7 +9762,13 @@ const SECTION_7: readonly ClauseEntry[] = [
     specAnchor: "#lifecycle-durability",
     applicability: "always",
     observable: "adapter-observed",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "sample",
+        reason:
+          "A restore after compaction preserving rollback refusal is judged; replay and later issuance are more instances.",
+      },
+    },
     caseIds: ["AS-44/resolved-compaction-preserves-rollback-enforcement"],
     gapNote:
       "One declared restore after compaction and a durable reopen preserve the completed event and read refusal. Replay, later issuance and other compaction and restore paths remain unverified.",
@@ -7931,7 +9782,13 @@ const SECTION_7: readonly ClauseEntry[] = [
     specAnchor: "#lifecycle-durability",
     applicability: "always",
     observable: "adapter-observed",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "statement",
+        reason:
+          "The implementer must name every store and encoding that holds terminal records, so the source-value scan can cover them.",
+      },
+    },
     caseIds: ["AS-44/terminal-record-omits-deleted-source-value"],
     gapNote:
       "One parsed terminal record is scanned after compaction for an observed synthetic source value. Other terminal record types, storage paths and encodings remain unverified.",
@@ -7958,7 +9815,13 @@ const SECTION_7: readonly ClauseEntry[] = [
     specAnchor: "#grant-retention",
     applicability: "always",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "sample",
+        reason:
+          "A valid whole-day duration accepted and invalid forms refused are judged; the normalized stored value is another instance of the same form rule.",
+      },
+    },
     caseIds: ["AS-31/retention-selection-rejects-non-day-duration"],
     gapNote:
       "A valid positive whole-day duration is accepted and representative invalid forms are refused at authorization. Any normalized value retained in the issued grant is outside this request case.",
@@ -7983,7 +9846,12 @@ const SECTION_7: readonly ClauseEntry[] = [
     specAnchor: "#grant-retention",
     applicability: "the condition the clause states holds",
     observable: "client-capture",
-    partial: true,
+    partial: {
+      client: {
+        scope: "sample",
+        reason: "Other on_expiry actions and storage surfaces repeat the same fail-closed duty.",
+      },
+    },
     caseIds: ["CL-23/invalid-retention-duration-is-already-due"],
     gapNote:
       "Samples malformed raw durations under on_expiry delete. An anonymize path or additional client storage surfaces require their own adapter observations.",
@@ -7997,7 +9865,12 @@ const SECTION_7: readonly ClauseEntry[] = [
     specAnchor: "#grant-retention",
     applicability: "always",
     observable: "client-capture",
-    partial: true,
+    partial: {
+      client: {
+        scope: "sample",
+        reason: "Other storage, version and profile boundaries repeat the same on_expiry duty.",
+      },
+    },
     caseIds: [
       "CL-6/C6-retention-from-first-acquisition",
       "CL-23/C6-owner-hash-is-identifiable",
@@ -8030,7 +9903,13 @@ const SECTION_8: readonly ClauseEntry[] = [
     specAnchor: "#resource-server-interface",
     applicability: "always",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "resource-server": {
+        scope: "distinct",
+        reason:
+          "The interface mandates distinct operations beyond discovery and the exercised stream, record and attachment reads.",
+      },
+    },
     caseIds: [
       "RS-1/list-streams-envelope",
       "8.5-5/advertised-default-resolves-at-query-base",
@@ -8060,7 +9939,12 @@ const SECTION_8: readonly ClauseEntry[] = [
     specAnchor: "#grant-enforcement",
     applicability: "always",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "resource-server": {
+        scope: "sample",
+        reason: "Same filter rules for owner filters naming records outside scope.",
+      },
+    },
     caseIds: [
       "RS-9/client-token-exact-filter-rejected",
       "RS-9/client-token-filter-rejected-whether-or-not-declared",
@@ -8101,7 +9985,13 @@ const SECTION_8: readonly ClauseEntry[] = [
     specAnchor: "#grant-enforcement",
     applicability: "always",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "resource-server": {
+        scope: "distinct",
+        reason:
+          "The cases cover stream, field and time predicates but leave independent instance and resource restrictions unchecked.",
+      },
+    },
     caseIds: [
       "RS-2/lookup-under-independent-stream-grants",
       "RS-2/granted-stream-readable",
@@ -8122,7 +10012,12 @@ const SECTION_8: readonly ClauseEntry[] = [
     specAnchor: "#existing-permissions",
     applicability: "always",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "resource-server": {
+        scope: "sample",
+        reason: "Same action-binding check on other provider actions and result formats.",
+      },
+    },
     caseIds: ["RS-27/independent-read-and-action-rights", "RS-27/action-only-receipt"],
     gapNote:
       "Exercises the disposable stamp binding. Other deployed provider actions and their result formats need separate evidence.",
@@ -8136,7 +10031,12 @@ const SECTION_8: readonly ClauseEntry[] = [
     specAnchor: "#existing-permissions",
     applicability: "the condition the clause states holds",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "resource-server": {
+        scope: "sample",
+        reason: "Same action-binding check on other provider actions and result formats.",
+      },
+    },
     caseIds: ["RS-27/independent-read-and-action-rights"],
     gapNote:
       "Exercises the disposable stamp binding. Other deployed provider actions and their result formats need separate evidence.",
@@ -8150,7 +10050,12 @@ const SECTION_8: readonly ClauseEntry[] = [
     specAnchor: "#existing-permissions",
     applicability: "always",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "resource-server": {
+        scope: "sample",
+        reason: "Same action-binding check on other provider actions and result formats.",
+      },
+    },
     caseIds: ["RS-27/independent-read-and-action-rights"],
     gapNote:
       "Exercises the disposable stamp binding. Other deployed provider actions and their result formats need separate evidence.",
@@ -8164,7 +10069,12 @@ const SECTION_8: readonly ClauseEntry[] = [
     specAnchor: "#existing-permissions",
     applicability: "the condition the clause states holds",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "resource-server": {
+        scope: "sample",
+        reason: "Same action-binding check on other provider actions and result formats.",
+      },
+    },
     caseIds: ["RS-27/independent-read-and-action-rights"],
     gapNote:
       "Exercises the disposable stamp binding. Other deployed provider actions and their result formats need separate evidence.",
@@ -8178,7 +10088,12 @@ const SECTION_8: readonly ClauseEntry[] = [
     specAnchor: "#existing-permissions",
     applicability: "always",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "resource-server": {
+        scope: "sample",
+        reason: "Same action-binding check on other provider actions and result formats.",
+      },
+    },
     caseIds: ["RS-27/independent-read-and-action-rights"],
     gapNote:
       "Exercises the disposable stamp binding. Other deployed provider actions and their result formats need separate evidence.",
@@ -8192,7 +10107,12 @@ const SECTION_8: readonly ClauseEntry[] = [
     specAnchor: "#existing-permissions",
     applicability: "always",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "resource-server": {
+        scope: "sample",
+        reason: "Same action-binding check on other provider actions and result formats.",
+      },
+    },
     caseIds: ["RS-27/independent-read-and-action-rights"],
     gapNote:
       "Exercises the disposable stamp binding. Other deployed provider actions and their result formats need separate evidence.",
@@ -8206,7 +10126,12 @@ const SECTION_8: readonly ClauseEntry[] = [
     specAnchor: "#existing-permissions",
     applicability: "always",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "resource-server": {
+        scope: "sample",
+        reason: "Same action-binding check on other provider actions and result formats.",
+      },
+    },
     caseIds: ["RS-27/action-only-receipt"],
     gapNote:
       "Exercises the disposable stamp binding. Other deployed provider actions and their result formats need separate evidence.",
@@ -8220,7 +10145,12 @@ const SECTION_8: readonly ClauseEntry[] = [
     specAnchor: "#existing-permissions",
     applicability: "always",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "resource-server": {
+        scope: "sample",
+        reason: "Same action-binding check on other provider actions and result formats.",
+      },
+    },
     caseIds: ["RS-27/action-only-receipt"],
     gapNote:
       "Exercises the disposable stamp binding. Other deployed provider actions and their result formats need separate evidence.",
@@ -8234,7 +10164,12 @@ const SECTION_8: readonly ClauseEntry[] = [
     specAnchor: "#existing-permissions",
     applicability: "the condition the clause states holds",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "resource-server": {
+        scope: "sample",
+        reason: "Same action-binding check on other provider actions and result formats.",
+      },
+    },
     caseIds: ["RS-27/disclosure-failure-order"],
     gapNote:
       "Exercises the disposable stamp binding. Other deployed provider actions and their result formats need separate evidence.",
@@ -8248,7 +10183,12 @@ const SECTION_8: readonly ClauseEntry[] = [
     specAnchor: "#existing-permissions",
     applicability: "always",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "resource-server": {
+        scope: "sample",
+        reason: "Same action-binding check on other provider actions and result formats.",
+      },
+    },
     caseIds: ["RS-27/disclosure-failure-order"],
     gapNote:
       "Exercises the disposable stamp binding. Other deployed provider actions and their result formats need separate evidence.",
@@ -8262,7 +10202,12 @@ const SECTION_8: readonly ClauseEntry[] = [
     specAnchor: "#existing-permissions",
     applicability: "always",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "resource-server": {
+        scope: "sample",
+        reason: "Same action-binding check on other provider actions and result formats.",
+      },
+    },
     caseIds: ["RS-27/disclosure-failure-order"],
     gapNote:
       "Exercises the disposable stamp binding. Other deployed provider actions and their result formats need separate evidence.",
@@ -8276,7 +10221,9 @@ const SECTION_8: readonly ClauseEntry[] = [
     specAnchor: "#token-introspection",
     applicability: "the deployment separates AS and RS",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "resource-server": { scope: "sample", reason: "Same introspection authentication on other operations." },
+    },
     caseIds: ["RS-3/ordinary-uncached-read-uses-only-authenticated-introspection"],
     gapNote:
       "Checks the complete call trace for one normal uncached separated record read. Other operations, cache reuse and grant or RS identities still need deployment evidence.",
@@ -8290,7 +10237,12 @@ const SECTION_8: readonly ClauseEntry[] = [
     specAnchor: "#token-introspection",
     applicability: "always",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "resource-server": {
+        scope: "sample",
+        reason: "Same no-disclosure duty; other disclosure surfaces are more instances of it.",
+      },
+    },
     caseIds: ["7.4-6/separated-client-records-omit-internal-subject"],
     gapNote:
       "Checks a list response with a distinct synthetic internal subject. Other disclosure surfaces are unobserved.",
@@ -8304,7 +10256,17 @@ const SECTION_8: readonly ClauseEntry[] = [
     specAnchor: "#token-introspection",
     applicability: "always",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "sample",
+        reason:
+          "The AS case checks approved mapping consistency for one issued Core grant. Further issued grants exercise the same consistency rule.",
+      },
+      "resource-server": {
+        scope: "sample",
+        reason: "Same conflicting-binding duty; other operations and token contexts are more instances.",
+      },
+    },
     caseIds: [
       "AS-9/separated-core-client-context-carries-approved-bindings",
       "RS-24/separated-instance-binding-faults-fail-closed",
@@ -8321,7 +10283,13 @@ const SECTION_8: readonly ClauseEntry[] = [
     specAnchor: "#token-introspection",
     applicability: "the condition the clause states holds",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "sample",
+        reason:
+          "Handles identifying one instance across sources are judged for two sources; other issuance paths are more instances.",
+      },
+    },
     caseIds: ["AS-29/separated-grants-preserve-pairwise-and-cross-source-instance-scope"],
     gapNote:
       "Compares two sources in one issuer, subject and client scope. Repeat across every deployed issuance path.",
@@ -8335,7 +10303,13 @@ const SECTION_8: readonly ClauseEntry[] = [
     specAnchor: "#token-introspection",
     applicability: "always",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "sample",
+        reason:
+          "Cross-source uniqueness of owner handles is judged on one known scope; other scopes are more instances.",
+      },
+    },
     caseIds: ["AS-9/separated-owner-context-is-grantless-and-unique"],
     gapNote: "Checks a known owner scope spanning two sources on the ordinary owner path.",
   },
@@ -8348,7 +10322,13 @@ const SECTION_8: readonly ClauseEntry[] = [
     specAnchor: "#token-introspection",
     applicability: "always",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "sample",
+        reason:
+          "No instance_id under two source_id values is judged on two sources; more sources and paths are more instances.",
+      },
+    },
     caseIds: [
       "AS-29/separated-grants-preserve-pairwise-and-cross-source-instance-scope",
       "AS-9/separated-owner-context-is-grantless-and-unique",
@@ -8365,7 +10345,12 @@ const SECTION_8: readonly ClauseEntry[] = [
     specAnchor: "#token-introspection",
     applicability: "always",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "resource-server": {
+        scope: "sample",
+        reason: "Same grant_invalid rejection; owner and other operations are more instances.",
+      },
+    },
     caseIds: ["RS-24/separated-instance-binding-faults-fail-closed"],
     gapNote:
       "Checks local fault captures for normal client list reads on one synthetic instance. Owner missing-binding and additional query operations remain unverified.",
@@ -8379,7 +10364,17 @@ const SECTION_8: readonly ClauseEntry[] = [
     specAnchor: "#token-introspection",
     applicability: "the deployment separates AS and RS",
     observable: "adapter-observed",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "sample",
+        reason:
+          "The AS returning complete introspection context is judged on an ordinary issued Core grant. Other issued grant shapes are further examples.",
+      },
+      "resource-server": {
+        scope: "sample",
+        reason: "Same no-second-lookup duty; other operations and identities are more instances.",
+      },
+    },
     caseIds: [
       "RS-3/separated-unknown-detail-type-does-not-authorize-read",
       "AS-9/separated-core-client-context-carries-approved-bindings",
@@ -8398,7 +10393,12 @@ const SECTION_8: readonly ClauseEntry[] = [
     specAnchor: "#token-introspection",
     applicability: "the condition the clause states holds",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "sample",
+        reason: "required_fields in the Core grant is judged; other bindings and fixture variants are more instances.",
+      },
+    },
     caseIds: [
       "AS-3/resolved-grant-matches-observable-schema-fields",
       "AS-9/separated-core-client-context-carries-approved-bindings",
@@ -8416,7 +10416,13 @@ const SECTION_8: readonly ClauseEntry[] = [
     specAnchor: "#token-introspection",
     applicability: "always",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "resource-server": {
+        scope: "sample",
+        reason:
+          "Same sourcing rule for the required-fields set; other surfaces and fallback inputs are more instances.",
+      },
+    },
     caseIds: ["RS-30/separated-sparse-read-follows-frozen-introspected-floor"],
     gapNote:
       "Checks an independently changed current schema on a sparse separated list read. Other fallback inputs, current declaration changes and read surfaces need separate evidence.",
@@ -8430,7 +10436,13 @@ const SECTION_8: readonly ClauseEntry[] = [
     specAnchor: "#token-introspection",
     applicability: "the RS is co-located with the AS",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "resource-server": {
+        scope: "distinct",
+        reason:
+          "A co-located sparse read after an independent change to the current declaration, to show the local set does not come from it.",
+      },
+    },
     caseIds: ["8.3-11/co-located-sparse-read-follows-the-local-required-field-set"],
     gapNote:
       "Co-located deployments only: compares sparse reads with the required_fields set read from the local grant context. Without a control that changes the current declaration, the case cannot prove the RS did not consult it; the separated counterpart is 8.3-10.",
@@ -8444,7 +10456,12 @@ const SECTION_8: readonly ClauseEntry[] = [
     specAnchor: "#token-introspection",
     applicability: "the condition the clause states holds",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "resource-server": {
+        scope: "sample",
+        reason: "Same required_fields check; other read surfaces are more instances.",
+      },
+    },
     caseIds: ["RS-30/separated-malformed-required-fields-fail-closed"],
     gapNote:
       "Checks five isolated field-floor faults on a separated list request. Check co-located state and other read surfaces separately.",
@@ -8458,7 +10475,9 @@ const SECTION_8: readonly ClauseEntry[] = [
     specAnchor: "#token-introspection",
     applicability: "always",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "resource-server": { scope: "sample", reason: "Same fields-subset check; more faults are more instances." },
+    },
     caseIds: ["RS-30/separated-malformed-required-fields-fail-closed"],
     gapNote:
       "Checks five isolated field-floor faults on a separated list request. Check co-located state and other read surfaces separately.",
@@ -8472,7 +10491,9 @@ const SECTION_8: readonly ClauseEntry[] = [
     specAnchor: "#token-introspection",
     applicability: "always",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "resource-server": { scope: "sample", reason: "Same grant_invalid rejection for failed field checks." },
+    },
     caseIds: ["RS-30/separated-malformed-required-fields-fail-closed"],
     gapNote:
       "Checks five isolated field-floor faults on a separated list request. Check co-located state and other read surfaces separately.",
@@ -8486,7 +10507,12 @@ const SECTION_8: readonly ClauseEntry[] = [
     specAnchor: "#token-introspection",
     applicability: "always",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "resource-server": {
+        scope: "sample",
+        reason: "Same rule for an absent member; other faults are more instances.",
+      },
+    },
     caseIds: ["RS-30/separated-malformed-required-fields-fail-closed"],
     gapNote:
       "Checks five isolated field-floor faults on a separated list request. Check co-located state and other read surfaces separately.",
@@ -8500,7 +10526,12 @@ const SECTION_8: readonly ClauseEntry[] = [
     specAnchor: "#token-introspection",
     applicability: "always",
     observable: "adapter-observed",
-    partial: true,
+    partial: {
+      "resource-server": {
+        scope: "sample",
+        reason: "Same no-derivation rule; other fallback sources are more fixtures of it.",
+      },
+    },
     caseIds: ["RS-30/separated-sparse-read-follows-frozen-introspected-floor"],
     gapNote:
       "Checks an independently changed current schema on a sparse separated list read. Other fallback inputs, current declaration changes and read surfaces need separate evidence.",
@@ -8514,7 +10545,12 @@ const SECTION_8: readonly ClauseEntry[] = [
     specAnchor: "#token-introspection",
     applicability: "always",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "resource-server": {
+        scope: "sample",
+        reason: "Same fail-closed binding rule; owner and other operations are more instances.",
+      },
+    },
     caseIds: ["RS-24/separated-instance-binding-faults-fail-closed"],
     gapNote:
       "Checks local fault captures for normal client list reads on one synthetic instance. Owner missing-binding and additional query operations remain unverified.",
@@ -8528,7 +10564,13 @@ const SECTION_8: readonly ClauseEntry[] = [
     specAnchor: "#token-introspection",
     applicability: "always",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "sample",
+        reason:
+          "No pdpp_instance_bindings in the initial token response is judged; other result channels are more instances.",
+      },
+    },
     caseIds: ["AS-9/separated-core-client-context-carries-approved-bindings"],
     gapNote: "Checks the initial normal Core token response. Repeat for every other client-facing result channel.",
   },
@@ -8541,7 +10583,12 @@ const SECTION_8: readonly ClauseEntry[] = [
     specAnchor: "#token-introspection",
     applicability: "always",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "resource-server": {
+        scope: "sample",
+        reason: "Same unauthorized-token rule; other operations are more instances.",
+      },
+    },
     caseIds: ["RS-4/unrecognized-token-kind-is-unauthorized", "RS-4/separated-kind-fault-does-not-authorize-read"],
     gapNote:
       "Checks a normal list read with one unsupported token kind in a local fault capture. Additional operations are unobserved.",
@@ -8568,7 +10615,12 @@ const SECTION_8: readonly ClauseEntry[] = [
     specAnchor: "#token-introspection",
     applicability: "the RS issues or accepts self-contained tokens",
     observable: "adapter-observed",
-    partial: true,
+    partial: {
+      "resource-server": {
+        scope: "sample",
+        reason: "Same active-status check; other token types and paths are more instances.",
+      },
+    },
     caseIds: ["RS-3/signed-token-refused-after-revocation-before-expiry"],
     gapNote:
       "Operator-held records show one signed access token, its single revocation and one same-path read before and after it, with a same-scope control. They do not cover other token or signing types, grant-level revocation, refresh tokens or other paths. A deployment with no self-contained tokens, or records that miss any control, earns no credit. Only the RS reads and status resolution are judged here.",
@@ -8582,7 +10634,13 @@ const SECTION_8: readonly ClauseEntry[] = [
     specAnchor: "#token-introspection",
     applicability: "always",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "distinct",
+        reason:
+          "Call the introspection endpoint with a valid token and check the RFC 7662 standard members alongside the PDPP extensions.",
+      },
+    },
     caseIds: [
       "AS-9/introspection-carries-pdpp-extensions",
       "AS-9/separated-core-client-context-carries-approved-bindings",
@@ -8600,7 +10658,12 @@ const SECTION_8: readonly ClauseEntry[] = [
     specAnchor: "#authentication",
     applicability: "always",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "sample",
+        reason: "Advertising the Core detail type is judged for one issuer; other issuers are more instances.",
+      },
+    },
     caseIds: ["AS-33/advertised-issuer-metadata-identifies-core-detail-types"],
     gapNote:
       "Checks one explicitly linked Core issuer at its canonical public metadata path. Other configured issuers and advertised detail combinations remain separate.",
@@ -8614,7 +10677,12 @@ const SECTION_8: readonly ClauseEntry[] = [
     specAnchor: "#authentication",
     applicability: "always",
     observable: "client-capture",
-    partial: true,
+    partial: {
+      client: {
+        scope: "sample",
+        reason: "Out-of-band and cached support are other ways of the same establish-first duty.",
+      },
+    },
     caseIds: ["CL-12/requests-detail-type-only-after-metadata-establishes-support"],
     gapNote:
       "Observes the authorization request after fetched AS metadata that lists a different type or omits the member, against a metadata-lists-the-type control. Support established out of band, cached metadata, other discovery documents and the PAR-only path remain unobserved.",
@@ -8628,7 +10696,13 @@ const SECTION_8: readonly ClauseEntry[] = [
     specAnchor: "#authentication",
     applicability: "always",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "sample",
+        reason:
+          "Refusal of an unknown detail beside a valid Core detail is judged; an unknown detail submitted alone is another instance.",
+      },
+    },
     caseIds: ["AS-1/unsupported-detail-type"],
     gapNote:
       "The AS refuses an unknown detail beside a valid Core detail. Other supported authorization entry points and an unknown detail submitted alone require equivalent evidence.",
@@ -8664,7 +10738,12 @@ const SECTION_8: readonly ClauseEntry[] = [
     specAnchor: "#protected-resource-metadata",
     applicability: "always",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "resource-server": {
+        scope: "sample",
+        reason: "Same metadata publication rule; other resources are more instances.",
+      },
+    },
     caseIds: [
       "RS-16/protected-resource-metadata-published",
       "RS-16/resource-discovery-matches-independent-identifier-and-issuer",
@@ -8681,7 +10760,13 @@ const SECTION_8: readonly ClauseEntry[] = [
     specAnchor: "#protected-resource-metadata",
     applicability: "always",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "resource-server": {
+        scope: "distinct",
+        reason:
+          "The challenge case checks the metadata parameter's presence but leaves its required URL binding unchecked.",
+      },
+    },
     caseIds: [
       "RS-16/401-carries-resource-metadata-challenge",
       "RS-16/unauthenticated-request-refused",
@@ -8711,7 +10796,12 @@ const SECTION_8: readonly ClauseEntry[] = [
     specAnchor: "#protected-resource-metadata",
     applicability: "always",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "resource-server": {
+        scope: "sample",
+        reason: "Same granularity declaration; other responses are more instances.",
+      },
+    },
     caseIds: ["RS-25/client-freshness-granularity-is-advertised", "RS-25/freshness-capability-is-discoverable"],
     gapNote:
       "Checks for a granularity declaration when sampled client responses or ordinary collection captures attach freshness.",
@@ -8736,7 +10826,12 @@ const SECTION_8: readonly ClauseEntry[] = [
     specAnchor: "#protected-resource-metadata",
     applicability: "always",
     observable: "client-capture",
-    partial: true,
+    partial: {
+      client: {
+        scope: "sample",
+        reason: "The 401-challenge discovery path is another instance of the same no-version-negotiation duty.",
+      },
+    },
     caseIds: ["8.5-6/metadata-is-obtained-without-version-negotiation"],
     gapNote:
       "Observes discovery when the metadata response carries no PDPP-Version header or an unrelated one, against a matching-header control. Discovery through a 401 challenge's resource_metadata parameter and whether the application sends PDPP-Version on the metadata request remain unobserved.",
@@ -8761,7 +10856,12 @@ const SECTION_8: readonly ClauseEntry[] = [
     specAnchor: "#protected-resource-metadata",
     applicability: "always",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "resource-server": {
+        scope: "sample",
+        reason: "Single presence check of resource_name; other resources are more instances.",
+      },
+    },
     caseIds: ["RS-16/resource-discovery-matches-independent-identifier-and-issuer"],
     gapNote: "Observes whether the resource publishes a human-readable resource_name in its public metadata.",
   },
@@ -8774,7 +10874,13 @@ const SECTION_8: readonly ClauseEntry[] = [
     specAnchor: "#protected-resource-metadata",
     applicability: "always",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "resource-server": {
+        scope: "distinct",
+        reason:
+          "A metadata fetch from a resource whose issuers are not enumerable, to check the member is omitted; the cases judge only the enumerable branch.",
+      },
+    },
     caseIds: [
       "RS-16/metadata-issuer-list-matches-deployment-topology",
       "RS-16/resource-discovery-matches-independent-identifier-and-issuer",
@@ -8791,7 +10897,12 @@ const SECTION_8: readonly ClauseEntry[] = [
     specAnchor: "#protected-resource-metadata",
     applicability: "always",
     observable: "client-capture",
-    partial: true,
+    partial: {
+      client: {
+        scope: "sample",
+        reason: "Other lifecycle writes, revocation and hint sources repeat the same issuer-retention duty.",
+      },
+    },
     caseIds: [
       "CL-28/refresh-goes-to-the-issuer-that-delivered-the-grant",
       "CL-28/lifecycle-query-goes-to-the-issuer-that-delivered-the-grant",
@@ -8809,7 +10920,9 @@ const SECTION_8: readonly ClauseEntry[] = [
     specAnchor: "#response-forward-compatibility",
     applicability: "the condition the clause states holds",
     observable: "client-capture",
-    partial: true,
+    partial: {
+      client: { scope: "sample", reason: "Other Core object types repeat the same ignore-unknown duty." },
+    },
     caseIds: ["CL-15/ignores-list-and-record-response-extensions"],
     gapNote:
       "Exercises unknown list and record envelope members during synchronization. Stream metadata, tombstones, evidence, freshness, meta, and errors require separate client actions.",
@@ -8823,7 +10936,12 @@ const SECTION_8: readonly ClauseEntry[] = [
     specAnchor: "#response-forward-compatibility",
     applicability: "the condition the clause states holds",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "resource-server": {
+        scope: "sample",
+        reason: "Same meaning-preservation rule; other optional members are more instances.",
+      },
+    },
     caseIds: ["RS-11/optional-response-member-preserves-known-core-list-meaning"],
     gapNote:
       "Compares the known Core list with and without a harmless optional member against the independently approved projection. Other members and closed shapes remain unobserved.",
@@ -8837,7 +10955,12 @@ const SECTION_8: readonly ClauseEntry[] = [
     specAnchor: "#list-streams",
     applicability: "always",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "resource-server": {
+        scope: "distinct",
+        reason: "A stream list read with an owner token and with a client token, to compare record counts.",
+      },
+    },
     caseIds: ["RS-1/list-streams-envelope"],
     gapNote: "Checks the list representation. Record counts and both token scopes are unobserved.",
   },
@@ -8850,7 +10973,12 @@ const SECTION_8: readonly ClauseEntry[] = [
     specAnchor: "#stream-metadata",
     applicability: "always",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "resource-server": {
+        scope: "distinct",
+        reason: "A client metadata read before and after a source declaration change made after issuance.",
+      },
+    },
     caseIds: ["RS-15/client-metadata-projection-closed"],
     gapNote:
       "Checks the observed field allowlist and absence of current cursor, key and capability metadata. Declaration changes after issuance and allowed frozen metadata are unobserved.",
@@ -8875,7 +11003,13 @@ const SECTION_8: readonly ClauseEntry[] = [
     specAnchor: "#freshness",
     applicability: "the RS attaches freshness",
     observable: "adapter-observed",
-    partial: true,
+    partial: {
+      "resource-server": {
+        scope: "distinct",
+        reason:
+          "A client collection with no change and a sparse-field request, to check no-change confirmations and that field requests do not narrow scope.",
+      },
+    },
     caseIds: ["RS-25/freshness-stays-in-grant-scope-and-follows-committed-progress"],
     gapNote:
       "Checks an out-of-scope collection and a committed in-scope control on an ordinary client list. No-change confirmations, individual scope axes, request field narrowing, collection time outside the record window and owner and discovery surfaces remain unobserved.",
@@ -8889,7 +11023,12 @@ const SECTION_8: readonly ClauseEntry[] = [
     specAnchor: "#freshness",
     applicability: "a client-token response attaches freshness",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "resource-server": {
+        scope: "distinct",
+        reason: "An induced failed collection, then client responses checked for any failure time.",
+      },
+    },
     caseIds: ["RS-25/client-freshness-omits-failure-time", "RS-25/freshness-collection-captures-omit-failure-time"],
     gapNote:
       "Checks last_failure_at on the sampled client surfaces and in ordinary record-list captures around collections. Other failure-time signals and behavior after a controlled failed collection are unobserved.",
@@ -8903,7 +11042,12 @@ const SECTION_8: readonly ClauseEntry[] = [
     specAnchor: "#freshness",
     applicability: "a client-token response attaches freshness",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "resource-server": {
+        scope: "sample",
+        reason: "Same truncation rule; other response surfaces are more instances.",
+      },
+    },
     caseIds: [
       "RS-25/client-freshness-aligns-with-declared-granularity",
       "RS-25/freshness-truncates-known-collection-completion",
@@ -8931,7 +11075,12 @@ const SECTION_8: readonly ClauseEntry[] = [
     specAnchor: "#freshness",
     applicability: "a client-token response attaches freshness",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "resource-server": {
+        scope: "sample",
+        reason: "Same not-before-interval-end rule; more timing points are more instances.",
+      },
+    },
     caseIds: ["RS-25/client-freshness-uses-closed-intervals"],
     gapNote:
       "Checks returned timestamps against observation time. Repeat around a controlled collection and interval rollover to verify transition timing.",
@@ -8945,7 +11094,13 @@ const SECTION_8: readonly ClauseEntry[] = [
     specAnchor: "#freshness",
     applicability: "the RS attaches freshness",
     observable: "adapter-observed",
-    partial: true,
+    partial: {
+      "resource-server": {
+        scope: "distinct",
+        reason:
+          "An owner-token read whose freshness array is compared with the owner's instances of the stream, a branch the cases do not judge.",
+      },
+    },
     caseIds: [
       "RS-25/client-freshness-matches-frozen-instance-membership",
       "RS-25/freshness-collection-membership-matches-frozen-grant",
@@ -8976,7 +11131,12 @@ const SECTION_8: readonly ClauseEntry[] = [
     specAnchor: "#freshness",
     applicability: "the RS attaches freshness to a paginated changes_since response",
     observable: "adapter-observed",
-    partial: true,
+    partial: {
+      "resource-server": {
+        scope: "sample",
+        reason: "Same snapshot-persistence rule; other session starts and pages are more instances.",
+      },
+    },
     caseIds: ["RS-25/freshness-snapshot-survives-collection-between-sync-pages"],
     gapNote:
       "Checks array equality on one continuation of a beginning session, with a fresh session showing changed freshness as a control. Owner-specific behavior, sessions opened from an issued checkpoint and walks through all later pages remain unobserved.",
@@ -9002,7 +11162,13 @@ const SECTION_8: readonly ClauseEntry[] = [
     specAnchor: "#freshness",
     applicability: "the RS attaches freshness",
     observable: "adapter-observed",
-    partial: true,
+    partial: {
+      "resource-server": {
+        scope: "distinct",
+        reason:
+          "An induced failed collection after partial writes, checked for no freshness advance; a completed no-change check is also distinct.",
+      },
+    },
     caseIds: ["RS-25/freshness-advances-after-committed-collection"],
     gapNote:
       "Checks a completed in-scope client collection with committed writes. Completed no-change checks and partial progress in unfinished or failed operations remain unobserved.",
@@ -9029,7 +11195,12 @@ const SECTION_8: readonly ClauseEntry[] = [
     specAnchor: "#absence-of-records",
     applicability: "the condition the clause states holds",
     observable: "client-capture",
-    partial: true,
+    partial: {
+      client: {
+        scope: "sample",
+        reason: "Tombstones, nonempty pages and freshness displays repeat the same no-absence duty.",
+      },
+    },
     caseIds: ["CL-11/empty-results-and-record-misses-stay-query-local"],
     gapNote:
       "Observes populated and empty terminal lists and a single-record 404. A tombstone from an incremental sync, evidence about freshness-dependent decisions and claims outside the caller output remain unobserved.",
@@ -9054,7 +11225,12 @@ const SECTION_8: readonly ClauseEntry[] = [
     specAnchor: "#list-records",
     applicability: "always",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "resource-server": {
+        scope: "sample",
+        reason: "Same client filter rejection; other fields and operators are more instances.",
+      },
+    },
     caseIds: ["RS-9/client-token-exact-filter-rejected", "RS-9/client-token-filter-rejected-whether-or-not-declared"],
     gapNote:
       "Exercises an exact filter on a schema field, an exact filter on an absent field, an unknown operator and one range operator declared for a seeded stream. Other fields, operators and combinations remain unobserved.",
@@ -9068,7 +11244,12 @@ const SECTION_8: readonly ClauseEntry[] = [
     specAnchor: "#list-records",
     applicability: "always",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "resource-server": {
+        scope: "sample",
+        reason: "Same view-exclusion rule; other selector pairs are more instances.",
+      },
+    },
     caseIds: ["RS-9/client-token-view-rejected", "RS-9/owner-view-and-fields-are-mutually-exclusive"],
     gapNote:
       "Exercises a client list with view and an owner list pairing one declared view with one schema field. For the owner pair, the case checks HTTP 400, the error type and invalid_request code after each selector alone serves records. Other selector pairs remain unobserved.",
@@ -9082,7 +11263,12 @@ const SECTION_8: readonly ClauseEntry[] = [
     specAnchor: "#list-records",
     applicability: "always",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "resource-server": {
+        scope: "sample",
+        reason: "Same field_not_granted rule; other fieldsets are more instances.",
+      },
+    },
     caseIds: ["RS-31/mixed-fieldset-refuses-the-whole-read", "RS-9/owner-view-and-fields-are-mutually-exclusive"],
     gapNote:
       "Observes a client list with a mixed granted and denied fieldset and an owner list pairing one declared view with one schema field. Other fieldsets and selector pairs remain unobserved.",
@@ -9146,7 +11332,12 @@ const SECTION_8: readonly ClauseEntry[] = [
     specAnchor: "#list-records",
     applicability: "always",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "resource-server": {
+        scope: "sample",
+        reason: "Same warnings-do-not-change-status rule; other warnings are more instances.",
+      },
+    },
     caseIds: ["RS-10/oversized-limit-clamped-with-warning"],
     gapNote: "Checks HTTP 200 with a limit_clamped warning. Other non-fatal warnings and their status are unobserved.",
   },
@@ -9159,7 +11350,13 @@ const SECTION_8: readonly ClauseEntry[] = [
     specAnchor: "#list-records",
     applicability: "always",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "resource-server": {
+        scope: "statement",
+        reason:
+          "Whether metadata is consulted before the 400 depends on internal lookup order; the implementer must state the request-path order.",
+      },
+    },
     caseIds: ["RS-9/client-token-exact-filter-rejected", "RS-9/client-token-filter-rejected-whether-or-not-declared"],
     gapNote:
       "Checks status and code for the variants listed at 8.12-2. Whether metadata was consulted before the refusal requires separate implementation evidence.",
@@ -9173,7 +11370,13 @@ const SECTION_8: readonly ClauseEntry[] = [
     specAnchor: "#list-records",
     applicability: "always",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "resource-server": {
+        scope: "statement",
+        reason:
+          "Whether declaration or metadata is consulted before the expand refusal is internal; the implementer must state the lookup order.",
+      },
+    },
     caseIds: ["RS-9/client-token-expand-rejected", "RS-9/client-token-expand-limit-rejected"],
     gapNote:
       "The expand[] case checks HTTP 400. The expand_limit case also checks invalid_request. Neither observes whether current metadata was consulted before rejection.",
@@ -9187,7 +11390,17 @@ const SECTION_8: readonly ClauseEntry[] = [
     specAnchor: "#list-records",
     applicability: "always",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "resource-server": {
+        scope: "distinct",
+        reason:
+          "A client that changes its query and restarts pagination without a cursor; the server should see a cursor-free request.",
+      },
+      client: {
+        scope: "distinct",
+        reason: "A client query change mid-pagination, then a request that carries no cursor.",
+      },
+    },
     caseIds: [
       "RS-6/order-mismatched-cursor-rejected",
       "RS-21/client-page-cursor-binds-grant-stream-fields-and-order",
@@ -9218,7 +11431,12 @@ const SECTION_8: readonly ClauseEntry[] = [
     specAnchor: "#list-records",
     applicability: "the target supports `changes_since`",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "resource-server": {
+        scope: "sample",
+        reason: "Same projection rule for eligibility; combined changes and other owner scopes are more instances.",
+      },
+    },
     caseIds: [
       "RS-7/sync-eligibility-computed-on-the-authorized-projection",
       "RS-30/sparse-sync-eligibility-uses-frozen-granted-fields",
@@ -9236,7 +11454,12 @@ const SECTION_8: readonly ClauseEntry[] = [
     specAnchor: "#list-records",
     applicability: "always",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "resource-server": {
+        scope: "sample",
+        reason: "Same binding rule for changes_since tokens; more context changes are more instances.",
+      },
+    },
     caseIds: [
       "RS-21/sync-checkpoint-binds-grant-and-requested-fields",
       "RS-21/owner-sync-checkpoint-binds-subject-stream-fields-view-and-order",
@@ -9254,7 +11477,12 @@ const SECTION_8: readonly ClauseEntry[] = [
     specAnchor: "#list-records",
     applicability: "the target supports `changes_since`",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "resource-server": {
+        scope: "sample",
+        reason: "Same single-horizon rule; more kinds of write (new, unseen, append-only) are more instances.",
+      },
+    },
     caseIds: ["RS-7/paginated-sync-session-anchored-to-one-horizon"],
     gapNote:
       "Updates an already delivered mutable record under one client grant and checks its ID in the next session. Exact values, updates to unseen records, new records, append-only streams and owner reads are unobserved.",
@@ -9268,7 +11496,9 @@ const SECTION_8: readonly ClauseEntry[] = [
     specAnchor: "#list-records",
     applicability: "always",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "resource-server": { scope: "sample", reason: "Same deletion exception; client sessions are more instances." },
+    },
     caseIds: [
       "8.12-17/append_only-record-deleted-after-page-one-is-not-served-later",
       "8.12-17/mutable_state-record-deleted-after-page-one-is-not-served-later",
@@ -9307,7 +11537,13 @@ const SECTION_8: readonly ClauseEntry[] = [
     specAnchor: "#list-records",
     applicability: "always",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "resource-server": {
+        scope: "distinct",
+        reason:
+          "A client list after the source declaration's cursor field changes, to confirm the frozen sort_field is kept.",
+      },
+    },
     caseIds: ["RS-33/list-sort-order-across-instances", "RS-33/list-orders-exact-instants"],
     gapNote:
       "Ascending reads cover a frozen temporal field, differing offsets, sub-millisecond precision and ties. The no-field fixture covers default descending instance and key order. The opposite direction in each branch, temporal extremes and changing the declaration's cursor field after issuance remain unobserved.",
@@ -9321,7 +11557,12 @@ const SECTION_8: readonly ClauseEntry[] = [
     specAnchor: "#list-records",
     applicability: "always",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "resource-server": {
+        scope: "sample",
+        reason: "Same owner required-field rule; other projections and surfaces are more instances.",
+      },
+    },
     caseIds: ["RS-1/owner-sparse-fields-keep-required-fields"],
     gapNote:
       "Checks one sparse owner list projection relative to a baseline. Other read surfaces and field values are unobserved.",
@@ -9346,7 +11587,12 @@ const SECTION_8: readonly ClauseEntry[] = [
     specAnchor: "#list-records",
     applicability: "always",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "resource-server": {
+        scope: "sample",
+        reason: "Same cursor-binding rule; more context dimensions are more instances.",
+      },
+    },
     caseIds: [
       "RS-1/list-has-more-carries-next-cursor-across-instances",
       "RS-6/order-mismatched-cursor-rejected",
@@ -9412,7 +11658,9 @@ const SECTION_8: readonly ClauseEntry[] = [
     specAnchor: "#list-records",
     applicability: "a sync session withheld a record after deletion and the same query context remains authorized",
     observable: "adapter-observed",
-    partial: true,
+    partial: {
+      "resource-server": { scope: "sample", reason: "Same withheld-record rule; client grants are more instances." },
+    },
     caseIds: [
       "RS-7/next-owner-session-returns-withheld-tombstone",
       "RS-7/next-owner-session-returns-withheld-reinserted-record",
@@ -9429,7 +11677,12 @@ const SECTION_8: readonly ClauseEntry[] = [
     specAnchor: "#list-records",
     applicability: "an owner-token list uses a current cursor field",
     observable: "adapter-observed",
-    partial: true,
+    partial: {
+      "resource-server": {
+        scope: "sample",
+        reason: "Same owner ordering rule; more field types and page boundaries are more instances.",
+      },
+    },
     caseIds: ["8.12-29/owner-list-uses-current-cursor-field"],
     gapNote:
       "Uses passive captures of a six-record synthetic stream in both owner sort directions after a declaration change, with the historical client grant as a control. Checks instance and key ties and null and absent values. Other cursor field types and page boundaries are unobserved.",
@@ -9443,7 +11696,13 @@ const SECTION_8: readonly ClauseEntry[] = [
     specAnchor: "#list-records",
     applicability: "a changes_since session returns records or tombstones",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "resource-server": {
+        scope: "distinct",
+        reason:
+          "A single-instance delta cannot show that instance identifiers establish the first sort key or distinguish key from temporal ordering.",
+      },
+    },
     caseIds: [
       "RS-20/append_only-delta-compares-horizons-in-key-order",
       "RS-20/mutable_state-delta-compares-horizons-in-key-order",
@@ -9460,7 +11719,12 @@ const SECTION_8: readonly ClauseEntry[] = [
     specAnchor: "#list-records",
     applicability: "a client-token list uses a frozen sort_field",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "resource-server": {
+        scope: "sample",
+        reason: "Same instant-ordering rule; more value variants are more instances.",
+      },
+    },
     caseIds: ["RS-33/list-sort-order-across-instances", "RS-33/list-orders-exact-instants"],
     gapNote:
       "An ascending client list distinguishes sub-millisecond instants and ties across different offsets. The fixtures do not require calendar dates, temporal extrema, or a comparison containing every absent, null and invalid variant.",
@@ -9474,7 +11738,13 @@ const SECTION_8: readonly ClauseEntry[] = [
     specAnchor: "#list-records",
     applicability: "a record list or sync compares instance IDs or canonical keys",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "resource-server": {
+        scope: "distinct",
+        reason:
+          "The fixture distinguishes code-point order for record keys but leaves code-point ordering of instance identifiers unchecked.",
+      },
+    },
     caseIds: ["RS-33/list-orders-exact-instants"],
     gapNote:
       "An ascending client list breaks an instant tie using two canonical keys whose code-point order differs from UTF-16 code-unit order. The fixture does not require such a pair of instance IDs. Owner reads, sync and descending order remain unobserved.",
@@ -9532,7 +11802,12 @@ const SECTION_8: readonly ClauseEntry[] = [
     specAnchor: "#get-a-single-record",
     applicability: "a single-record read covers more than one instance of the stream",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "resource-server": {
+        scope: "sample",
+        reason: "Same explicit-instance rule for fan-in; an authorized instance with no records is another fixture.",
+      },
+    },
     caseIds: [
       "RS-23/single-record-needs-explicit-instance-for-fan-in",
       "RS-23/owner-single-record-read-and-delete-need-explicit-instance-for-fan-in",
@@ -9549,7 +11824,13 @@ const SECTION_8: readonly ClauseEntry[] = [
     specAnchor: "#get-a-single-record",
     applicability: "a single-record read omits a required instance_id",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "resource-server": {
+        scope: "statement",
+        reason:
+          "Whether the server looks up the record before returning the 400 is internal; the implementer must state the check order.",
+      },
+    },
     caseIds: [
       "RS-23/single-record-needs-explicit-instance-for-fan-in",
       "RS-23/owner-single-record-read-and-delete-need-explicit-instance-for-fan-in",
@@ -9566,7 +11847,12 @@ const SECTION_8: readonly ClauseEntry[] = [
     specAnchor: "#get-a-single-record",
     applicability: "always",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "resource-server": {
+        scope: "sample",
+        reason: "Same single-record rule; other key encodings are more instances.",
+      },
+    },
     caseIds: [
       "RS-1/single-record-read",
       "RS-1/compound-primary-key-canonically-encoded",
@@ -9612,7 +11898,13 @@ const SECTION_8: readonly ClauseEntry[] = [
     specAnchor: "#get-a-single-record",
     applicability: "a client-token single-record read requests expand[], regardless of owner expansion support",
     observable: "adapter-observed",
-    partial: true,
+    partial: {
+      "resource-server": {
+        scope: "statement",
+        reason:
+          "Whether declaration lookup happens before the expand refusal is internal; the implementer must state the lookup order.",
+      },
+    },
     caseIds: ["8.13-7/recorded-client-detail-expansion-refusal"],
     gapNote:
       "Checks the wire refusal defined in §8.12 for one ordinary client detail read with expand[]. Declaration lookup order and other detail contexts require further evidence.",
@@ -9640,7 +11932,12 @@ const SECTION_8: readonly ClauseEntry[] = [
     specAnchor: "#delete-a-record-owner-authenticated",
     applicability: "an owner DELETE succeeds",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "resource-server": {
+        scope: "distinct",
+        reason: "A successful owner DELETE, checking that the response has no body.",
+      },
+    },
     caseIds: [
       "RS-7/deletion-surfaces-as-a-tombstone",
       "RS-7/tombstone-envelope-survives-sparse-fields",
@@ -9658,7 +11955,13 @@ const SECTION_8: readonly ClauseEntry[] = [
     specAnchor: "#delete-a-record-owner-authenticated",
     applicability: "an owner DELETE request is made",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "resource-server": {
+        scope: "statement",
+        reason:
+          "Rejection before lookup for a missing instance_id is internal ordering; the implementer must state the check order.",
+      },
+    },
     caseIds: [
       "RS-23/owner-single-record-read-and-delete-need-explicit-instance-for-fan-in",
       "RS-7/deletion-surfaces-as-a-tombstone",
@@ -9677,7 +11980,12 @@ const SECTION_8: readonly ClauseEntry[] = [
     specAnchor: "#delete-a-record-owner-authenticated",
     applicability: "an owner DELETE succeeds",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "resource-server": {
+        scope: "distinct",
+        reason: "An owner DELETE, then fresh list and detail reads, checking the record is absent.",
+      },
+    },
     caseIds: [
       "RS-7/deletion-surfaces-as-a-tombstone",
       "RS-7/tombstone-envelope-survives-sparse-fields",
@@ -9740,7 +12048,12 @@ const SECTION_8: readonly ClauseEntry[] = [
     specAnchor: "#get-a-blob",
     applicability: "the target serves blobs",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "resource-server": {
+        scope: "distinct",
+        reason: "A blob fetch after its referencing record is deleted or its grant is revoked.",
+      },
+    },
     caseIds: [
       "RS-1/blob-outside-grant-refused",
       "RS-1/blob-unauthenticated-refused",
@@ -9759,7 +12072,12 @@ const SECTION_8: readonly ClauseEntry[] = [
     specAnchor: "#get-a-blob",
     applicability: "the target serves blobs",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "resource-server": {
+        scope: "sample",
+        reason: "Same response-header rule; more blobs and range requests are more instances.",
+      },
+    },
     caseIds: ["RS-1/get-blob-bytes", "RS-1/blob-range-support-is-advertised"],
     gapNote:
       "Content-Length is checked against the body only when present: the case cannot tell whether the length was known, so an omitted Content-Length is not a finding. `Accept-Ranges: bytes` is asserted only when a Range request demonstrably returns the exact stored bytes in a 206; a target that ignores Range is unsupported, and one without retained raw bytes is skipped.",
@@ -9773,7 +12091,12 @@ const SECTION_8: readonly ClauseEntry[] = [
     specAnchor: "#get-a-blob",
     applicability: "the target answers blob fetches with a 302",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "resource-server": {
+        scope: "distinct",
+        reason: "Following the 302 Location once and checking it returns the blob bytes.",
+      },
+    },
     caseIds: ["RS-1/blob-redirect-response-valid"],
     gapNote:
       "The header half is checked. The suite deliberately does not follow the signed URL, so the expiry bounds the following paragraph sets on it are not observed.",
@@ -9788,7 +12111,12 @@ const SECTION_8: readonly ClauseEntry[] = [
     applicability: "always",
     observable: "black-box-http",
     caseIds: ["RS-18/loopback-signed-url-expires-by-cache-deadline"],
-    partial: true,
+    partial: {
+      "resource-server": {
+        scope: "sample",
+        reason: "Same expiry rule; each deployed storage authority is another instance.",
+      },
+    },
     gapNote:
       "The clock and signed delivery are verified on the declared loopback authority. Supply independent expiry evidence for each deployed storage authority.",
   },
@@ -9802,7 +12130,12 @@ const SECTION_8: readonly ClauseEntry[] = [
     applicability: "the condition the clause states holds",
     observable: "black-box-http",
     caseIds: ["RS-18/loopback-signed-url-expires-by-introspection-deadline"],
-    partial: true,
+    partial: {
+      "resource-server": {
+        scope: "sample",
+        reason: "Same expiry rule; each deployed storage authority is another instance.",
+      },
+    },
     gapNote:
       "The clock and signed delivery are verified on the declared loopback authority. Supply independent expiry evidence for each deployed storage authority.",
   },
@@ -9819,7 +12152,12 @@ const SECTION_8: readonly ClauseEntry[] = [
       "RS-18/loopback-signed-url-expires-by-token-deadline",
       "RS-18/loopback-signed-url-expires-by-grant-deadline",
     ],
-    partial: true,
+    partial: {
+      "resource-server": {
+        scope: "sample",
+        reason: "Same expiry rule; each deployed storage authority is another instance.",
+      },
+    },
     gapNote:
       "The clock and signed delivery are verified on the declared loopback authority. Supply independent expiry evidence for each deployed storage authority.",
   },
@@ -9832,7 +12170,13 @@ const SECTION_8: readonly ClauseEntry[] = [
     specAnchor: "#get-a-blob",
     applicability: "always",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "sample",
+        reason:
+          "exp present for one expiring Core client token is judged; other expiring token types are more instances.",
+      },
+    },
     caseIds: ["8.15-10/positive-client-context-includes-known-expiry"],
     gapNote:
       "Checks one expiring Core client access token. Owner and other supported expiring token types need separate captures.",
@@ -9846,7 +12190,12 @@ const SECTION_8: readonly ClauseEntry[] = [
     specAnchor: "#errors",
     applicability: "always",
     observable: "client-capture",
-    partial: true,
+    partial: {
+      client: {
+        scope: "distinct",
+        reason: "An unknown error code with a Retry-After header, and the client's retry timing.",
+      },
+    },
     caseIds: [
       "CL-7/unknown-error-code-keeps-http-status-authoritative",
       "CL-7/unknown-error-code-preserves-bearer-challenge",
@@ -9927,7 +12276,12 @@ const SECTION_8: readonly ClauseEntry[] = [
     specAnchor: "#errors",
     applicability: "always",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "resource-server": {
+        scope: "sample",
+        reason: "Same invalid_token rule; other inactivity causes are more instances.",
+      },
+    },
     caseIds: ["RS-19/expired-grant-refused", "RS-19/revoked-grant-refused"],
     gapNote:
       "Checks revoked and expired single-grant contexts with active controls. Other inactivity causes are unobserved.",
@@ -9941,7 +12295,12 @@ const SECTION_8: readonly ClauseEntry[] = [
     specAnchor: "#errors",
     applicability: "always",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "resource-server": {
+        scope: "sample",
+        reason: "Same invalid_cursor rule; more malformed and context variants are more instances.",
+      },
+    },
     caseIds: [
       "RS-6/malformed-cursor-rejected",
       "RS-6/cursor-not-accepted-as-changes-since",
@@ -9965,7 +12324,12 @@ const SECTION_8: readonly ClauseEntry[] = [
     specAnchor: "#errors",
     applicability: "always",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "resource-server": {
+        scope: "sample",
+        reason: "Same stream-not-allowed error; other operations are more instances.",
+      },
+    },
     caseIds: ["RS-2/lookup-under-independent-stream-grants", "RS-6/ungranted-stream-error-classification"],
     gapNote:
       "Checks status, type and code for separate stream grants on detail reads. Additional structured error members remain unobserved.",
@@ -10003,8 +12367,12 @@ const SECTION_8: readonly ClauseEntry[] = [
     specAnchor: "#api-versioning",
     applicability: "always",
     observable: "black-box-http",
-    partial: true,
-    partialRoles: ["resource-server"],
+    partial: {
+      "resource-server": {
+        scope: "sample",
+        reason: "Same one-field rule; other response forms and routes are more instances.",
+      },
+    },
     caseIds: [
       "RS-11/implicit-and-explicit-contract-preserve-granted-projection",
       "CL-32/pins-http-version-on-record-read",
@@ -10025,7 +12393,14 @@ const SECTION_8: readonly ClauseEntry[] = [
     specAnchor: "#api-versioning",
     applicability: "always",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "resource-server": {
+        scope: "distinct",
+        reason:
+          "A raw HTTP request with a padded PDPP-Version value, to check the receiver trims then compares exactly; Fetch strips the padding first.",
+      },
+      client: { scope: "distinct", reason: "A raw HTTP request with a whitespace-padded PDPP-Version sent to the RS." },
+    },
     caseIds: [
       "RS-11/exact-version-and-response-confirmation-variants",
       "CL-32/confirms-only-the-exact-http-version-identifier",
@@ -10042,7 +12417,16 @@ const SECTION_8: readonly ClauseEntry[] = [
     specAnchor: "#api-versioning",
     applicability: "always",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "resource-server": {
+        scope: "sample",
+        reason: "Same no-parsing rule; more numeric and date identifiers are more instances.",
+      },
+      client: {
+        scope: "sample",
+        reason: "Additional advertised contracts and operations repeat the same no-parse duty.",
+      },
+    },
     caseIds: [
       "RS-11/exact-version-and-response-confirmation-variants",
       "CL-32/confirms-only-the-exact-http-version-identifier",
@@ -10077,7 +12461,12 @@ const SECTION_8: readonly ClauseEntry[] = [
     specAnchor: "#api-versioning",
     applicability: "always",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "resource-server": {
+        scope: "sample",
+        reason: "Same absent and unsupported rule; other operations are more instances.",
+      },
+    },
     caseIds: ["RS-11/unsupported-version-rejected", "RS-11/http-contract-confirmation-on-read"],
     gapNote:
       "Observes absent, exact, and unsupported contract identifiers on list-records reads. Other operations are unobserved.",
@@ -10091,7 +12480,13 @@ const SECTION_8: readonly ClauseEntry[] = [
     specAnchor: "#api-versioning",
     applicability: "always",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "resource-server": {
+        scope: "distinct",
+        reason:
+          "A re-request without PDPP-Version after an additional contract is configured or a later release is installed.",
+      },
+    },
     caseIds: ["8.5-5/advertised-default-resolves-at-query-base"],
     gapNote:
       "Checks the current advertised default. Configure an additional contract or install a later compatible release, then repeat the request without PDPP-Version.",
@@ -10105,7 +12500,13 @@ const SECTION_8: readonly ClauseEntry[] = [
     specAnchor: "#api-versioning",
     applicability: "always",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "resource-server": {
+        scope: "statement",
+        reason:
+          "Whether an internal retry under another contract happens is internal; the implementer must state the handler path or show a trace.",
+      },
+    },
     caseIds: ["RS-11/exact-version-and-response-confirmation-variants"],
     gapNote:
       "Observes refused or individually selected version identifiers. Trace the selected handler to rule out an internal retry under another contract.",
@@ -10119,7 +12520,12 @@ const SECTION_8: readonly ClauseEntry[] = [
     specAnchor: "#api-versioning",
     applicability: "the condition the clause states holds",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "resource-server": {
+        scope: "sample",
+        reason: "Same invalid-field rule; duplicate header lines and other operations are more input forms.",
+      },
+    },
     caseIds: ["RS-11/http-contract-confirmation-on-read", "RS-11/exact-version-and-response-confirmation-variants"],
     gapNote:
       "Exercises empty, quoted, comma-separated and unsupported list requests. Capture separate duplicate header lines and other Core operations to assess those paths.",
@@ -10133,7 +12539,9 @@ const SECTION_8: readonly ClauseEntry[] = [
     specAnchor: "#api-versioning",
     applicability: "the condition the clause states holds",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "resource-server": { scope: "sample", reason: "Same error-param rule; more invalid inputs are more instances." },
+    },
     caseIds: [
       "RS-11/unsupported-version-rejected",
       "RS-11/http-contract-confirmation-on-read",
@@ -10151,7 +12559,12 @@ const SECTION_8: readonly ClauseEntry[] = [
     specAnchor: "#api-versioning",
     applicability: "the condition the clause states holds",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "resource-server": {
+        scope: "sample",
+        reason: "Same one-field rule; HEAD, error and redirect responses are more response kinds.",
+      },
+    },
     caseIds: [
       "RS-11/http-contract-confirmation-on-read",
       "RS-11/exact-version-and-response-confirmation-variants",
@@ -10169,7 +12582,12 @@ const SECTION_8: readonly ClauseEntry[] = [
     specAnchor: "#api-versioning",
     applicability: "the condition the clause states holds",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "resource-server": {
+        scope: "sample",
+        reason: "Same omission rule on failure; more invalid inputs are more instances.",
+      },
+    },
     caseIds: [
       "RS-11/unsupported-version-rejected",
       "RS-11/http-contract-confirmation-on-read",
@@ -10187,7 +12605,12 @@ const SECTION_8: readonly ClauseEntry[] = [
     specAnchor: "#api-versioning",
     applicability: "always",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "resource-server": {
+        scope: "sample",
+        reason: "Same no-echo rule; more unsupported identifiers and operations are more instances.",
+      },
+    },
     caseIds: ["RS-11/unsupported-version-rejected", "RS-11/exact-version-and-response-confirmation-variants"],
     gapNote:
       "Checks the tested unsupported list identifiers. Exercise other Core operations and any additional contracts advertised by the target.",
@@ -10201,7 +12624,9 @@ const SECTION_8: readonly ClauseEntry[] = [
     specAnchor: "#api-versioning",
     applicability: "the condition the clause states holds",
     observable: "client-capture",
-    partial: true,
+    partial: {
+      client: { scope: "sample", reason: "Other Core operations repeat the same confirm-version duty." },
+    },
     caseIds: [
       "CL-32/rejects-unconfirmed-http-version-on-record-read",
       "CL-32/refuses-data-from-unconfirmed-http-version",
@@ -10218,7 +12643,9 @@ const SECTION_8: readonly ClauseEntry[] = [
     specAnchor: "#api-versioning",
     applicability: "the condition the clause states holds",
     observable: "client-capture",
-    partial: true,
+    partial: {
+      client: { scope: "sample", reason: "Other response consumers repeat the same protocol-failure duty." },
+    },
     caseIds: [
       "CL-32/rejects-unconfirmed-http-version-on-record-read",
       "CL-32/refuses-data-from-unconfirmed-http-version",
@@ -10235,7 +12662,12 @@ const SECTION_8: readonly ClauseEntry[] = [
     specAnchor: "#api-versioning",
     applicability: "always",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "resource-server": {
+        scope: "sample",
+        reason: "Same no-widening rule; other query and enforcement surfaces are more instances.",
+      },
+    },
     caseIds: [
       "RS-11/implicit-and-explicit-contract-preserve-granted-projection",
       "RS-11/recognized-retained-grant-schema-survives-current-declaration-change",
@@ -10252,7 +12684,12 @@ const SECTION_8: readonly ClauseEntry[] = [
     specAnchor: "#api-versioning",
     applicability: "always",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "resource-server": {
+        scope: "distinct",
+        reason: "The page cursor is tested across contracts, but the separate changes_since token is not exercised.",
+      },
+    },
     caseIds: ["RS-11/continuation-is-bound-to-the-selected-contract"],
     gapNote:
       "Checks a real page cursor under two confirmed supported contracts. Repeat with changes_since tokens and other contract pairs.",
@@ -10300,7 +12737,13 @@ const SECTION_8: readonly ClauseEntry[] = [
     applicability: "always",
     observable: "client-capture",
     caseIds: ["CL-3/new-context-restarts-without-a-cursor"],
-    partial: true,
+    partial: {
+      client: {
+        scope: "statement",
+        reason:
+          "The client must state how it changes stream, filter, sort or limit mid-pagination, since its contract has no such control.",
+      },
+    },
     gapNote:
       "The peer's request log shows the first read of a new changes_since context carrying no cursor from the session before it. A change of stream, filter, sort or limit is not exercised, because the client contract has no control that changes one of them in the middle of a pagination.",
   },
@@ -10338,7 +12781,12 @@ const SECTION_8: readonly ClauseEntry[] = [
       "CL-9/before-use-after-family-loss",
       "CL-9/before-use-after-grant-revoked",
     ],
-    partial: true,
+    partial: {
+      client: {
+        scope: "distinct",
+        reason: "An introspection response for a held grant, followed by an attempted use.",
+      },
+    },
     gapNote:
       "Record delivery (data returned before any assessment) and a read error (an inactive token, a lost family, a revoked grant) are each shown not to count: the client queries before it uses the data. Introspection and a package read status are not exercised, because the held-data deployment has no control that supplies either.",
   },
@@ -10365,7 +12813,9 @@ const SECTION_8: readonly ClauseEntry[] = [
     specAnchor: "#api-versioning",
     applicability: "the condition the clause states holds",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "resource-server": { scope: "sample", reason: "Same Vary rule; other cache routes are more instances." },
+    },
     caseIds: ["RS-11/reusable-versioned-representations-vary-by-contract"],
     gapNote:
       "Checks a reusable read with independently established cache policy and two confirmed version-dependent representations. Other cache routes, intermediaries and variants remain unobserved.",
@@ -10379,7 +12829,13 @@ const SECTION_8: readonly ClauseEntry[] = [
     specAnchor: "#api-versioning",
     applicability: "the deployment supports browser cross-origin Core clients",
     observable: "client-capture",
-    partial: true,
+    partial: {
+      "resource-server": {
+        scope: "distinct",
+        reason:
+          "A cross-origin preflight from an origin the deployment does not authorize, to check PDPP-Version does not broaden which origins are allowed.",
+      },
+    },
     caseIds: ["RS-11/authorized-browser-preflight-and-read-permit-version"],
     gapNote:
       "Checks one independently approved loopback browser origin and credential policy using ordinary OPTIONS and Core GET. Other origin policies and browser runtime behavior require deployment evidence.",
@@ -10393,7 +12849,12 @@ const SECTION_8: readonly ClauseEntry[] = [
     specAnchor: "#api-versioning",
     applicability: "always",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "resource-server": {
+        scope: "sample",
+        reason: "Same distinct-identifier rule; other incompatible operations are more instances.",
+      },
+    },
     caseIds: ["RS-11/incompatible-list-format-keeps-its-own-http-version"],
     gapNote:
       "Compares distinctly versioned list representations. Other incompatible operations and deployment contracts require equivalent captures.",
@@ -10424,7 +12885,13 @@ const SECTION_9: readonly ClauseEntry[] = [
     specAnchor: "#authorization-server-conformance",
     applicability: "the deployment separates AS and RS",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "sample",
+        reason:
+          "Authenticated RS introspection returning complete context is judged for a Core client; other credentials and surfaces are more instances.",
+      },
+    },
     caseIds: [
       "AS-18/introspection-requires-authentication",
       "AS-9/separated-core-client-context-carries-approved-bindings",
@@ -10443,7 +12910,13 @@ const SECTION_9: readonly ClauseEntry[] = [
     observable: "artifact-static",
     caseIds: [],
     publisherCheckIds: ["9.4-1"],
-    partial: true,
+    partial: {
+      "conformance-report-publisher": {
+        scope: "distinct",
+        reason:
+          "The report artifact check verifies classification but does not establish all of the required held-data report contents.",
+      },
+    },
     gapNote:
       "Partial. Run --check-classification on the shareable report. It compares the kind and roles of each held-data assertion (scenarios P, C and D) with the pinned plan. It does not check the onward-disclosure assertions (O scenarios), which 9.5-1 covers.",
   },
@@ -10458,7 +12931,13 @@ const SECTION_9: readonly ClauseEntry[] = [
     observable: "artifact-static",
     caseIds: [],
     publisherCheckIds: ["9.5-1"],
-    partial: true,
+    partial: {
+      "conformance-report-publisher": {
+        scope: "distinct",
+        reason:
+          "The report artifact check verifies classification but does not establish all of the required onward-disclosure report contents.",
+      },
+    },
     gapNote:
       "Partial. Run --check-classification on the shareable report. It compares the kind and roles of each onward-disclosure assertion (O scenarios) with the pinned plan. It does not check the held-data assertions (P, C and D scenarios), which 9.4-1 covers.",
   },
@@ -10488,7 +12967,12 @@ const SECTION_10: readonly ClauseEntry[] = [
     specAnchor: "#token-security",
     applicability: "the deployment separates AS and RS",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "resource-server": {
+        scope: "distinct",
+        reason: "An RS introspection request with wrong or missing RS credentials, to check the AS refuses it.",
+      },
+    },
     caseIds: ["RS-30/separated-sparse-read-follows-frozen-introspected-floor"],
     gapNote:
       "The captured separated read demonstrates enforcement of one frozen authorization fact. RS authentication and a complete per-request AS trace to rule out a second lookup remain unobserved.",
@@ -10502,7 +12986,17 @@ const SECTION_10: readonly ClauseEntry[] = [
     specAnchor: "#token-security",
     applicability: "always",
     observable: "adapter-observed",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "sample",
+        reason:
+          "Revocation before expiry of one signed access token is judged; other token types and grant-level revocation are more instances.",
+      },
+      "resource-server": {
+        scope: "sample",
+        reason: "Same status-check rule; other token types and grant-level cases are more instances.",
+      },
+    },
     caseIds: [
       "AS-8/signed-token-status-inactive-after-revocation-before-expiry",
       "RS-3/signed-token-refused-after-revocation-before-expiry",
@@ -10519,7 +13013,12 @@ const SECTION_10: readonly ClauseEntry[] = [
     specAnchor: "#token-security",
     applicability: "always",
     observable: "adapter-observed",
-    partial: true,
+    partial: {
+      "resource-server": {
+        scope: "sample",
+        reason: "Same lifetime rule; other RS surfaces and replay are more instances.",
+      },
+    },
     caseIds: [
       "RS-3/D1a-positive-cache-expires-by-sixty-seconds",
       "RS-3/D1a-positive-cache-never-outlives-token-exp",
@@ -10540,7 +13039,13 @@ const SECTION_10: readonly ClauseEntry[] = [
     specAnchor: "#token-security",
     applicability: "the AS issues refresh tokens",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "distinct",
+        reason:
+          "Compare the token response expires_in and the RFC 7662 exp with the access token's persisted expiry, and check that it does not exceed the family expiry.",
+      },
+    },
     caseIds: ["AS-20/refresh-reuse-revokes-the-family"],
     gapNote:
       "Family linkage is tested through reuse revocation; the `expires_in`/`exp` derivation and omission rules are not, and would need a target that can issue a non-expiring access token.",
@@ -10576,7 +13081,13 @@ const SECTION_10: readonly ClauseEntry[] = [
     specAnchor: "#token-security",
     applicability: "the AS issues refresh tokens",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "statement",
+        reason:
+          "The implementer must state how refresh issuance and family revocation are serialized or atomically checked; no black-box exchange can show this.",
+      },
+    },
     caseIds: ["AS-20/refresh-reuse-revokes-the-family"],
     gapNote:
       "Rotation and replay revocation are tested. That refresh issuance and family revocation are serialized is an internal ordering property that no black-box case can observe.",
@@ -10590,7 +13101,13 @@ const SECTION_10: readonly ClauseEntry[] = [
     specAnchor: "#token-security",
     applicability: "the AS issues refresh tokens",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "distinct",
+        reason:
+          "Refresh ineligibility does not establish that replay makes every access token linked to the family inactive.",
+      },
+    },
     caseIds: ["AS-20/refresh-reuse-revokes-the-family", "AS-20/single-use-only-response-omits-refresh-token"],
     gapNote:
       "The ordinary single-use-only exchange checks refresh ineligibility. Family-wide inactive introspection still requires evidence for every linked bearer.",
@@ -10604,7 +13121,13 @@ const SECTION_10: readonly ClauseEntry[] = [
     specAnchor: "#token-security",
     applicability: "the AS issues refresh tokens",
     observable: "adapter-observed",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "sample",
+        reason:
+          "Upgrade not inferring family linkage is judged for one bearer per family; families with more bearers are more instances.",
+      },
+    },
     caseIds: ["AS-21/upgrade-requires-fresh-consent-for-unlinked-family"],
     gapNote:
       "The upgrade exercises one bearer per ordinary family. Package-bound credentials and families with additional bearers require their own persisted-linkage evidence.",
@@ -10644,7 +13167,18 @@ const SECTION_10: readonly ClauseEntry[] = [
     specAnchor: "#grant-integrity",
     applicability: "always",
     observable: "adapter-observed",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "statement",
+        reason:
+          "The implementer must state the integrity protection on each storage and transport boundary that holds grants; one trial cannot show the others.",
+      },
+      "resource-server": {
+        scope: "statement",
+        reason:
+          "Integrity protection at each storage and transport boundary is a design property; the implementer must state the mechanism.",
+      },
+    },
     caseIds: [
       "AS-3/corrupted-grant-record-not-accepted-wider-than-original",
       "RS-2/corrupted-grant-record-discloses-nothing-beyond-original",
@@ -10707,7 +13241,13 @@ const SECTION_10: readonly ClauseEntry[] = [
     specAnchor: "#revocation",
     applicability: "the condition the clause states holds",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "sample",
+        reason:
+          "Refresh revocation ending the family's grants and access tokens is judged on one grant; multi-grant families are more instances.",
+      },
+    },
     caseIds: [
       "AS-25/P5-family-refresh-without-disposition",
       "AS-25/P4-current-family-token-records-owner-delete",
@@ -10770,7 +13310,13 @@ const SECTION_10: readonly ClauseEntry[] = [
     specAnchor: "#revocation",
     applicability: "always",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "sample",
+        reason:
+          "Recording a disposition not changing clocks of ended grants is judged on a package disconnect; other revocation paths are more instances.",
+      },
+    },
     caseIds: [
       "AS-44/P1a-package-delete-includes-ended-child",
       "AS-44/P1a-partial-package-delete-preserves-recorded-clocks",
@@ -10809,7 +13355,13 @@ const SECTION_10: readonly ClauseEntry[] = [
     specAnchor: "#revocation",
     applicability: "the condition the clause states holds",
     observable: "client-capture",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "statement",
+        reason:
+          "The implementer must state which complete grant scope, disposition, reported_at and credential binding it durably retains before applying any effect of a revocation request.",
+      },
+    },
     caseIds: [
       "AS-44/P4-revocation-completes-after-durable-request-crash",
       "AS-44/P1a-partial-package-delete-preserves-recorded-clocks",
@@ -10826,7 +13378,13 @@ const SECTION_10: readonly ClauseEntry[] = [
     specAnchor: "#revocation",
     applicability: "always",
     observable: "client-capture",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "statement",
+        reason:
+          "The implementer must state its transaction ordering that records the disposition before or with the family revocation.",
+      },
+    },
     caseIds: [
       "AS-44/P4-revocation-completes-after-durable-request-crash",
       "AS-44/P4-family-delete-survives-takeover-and-reopen",
@@ -10844,7 +13402,13 @@ const SECTION_10: readonly ClauseEntry[] = [
     applicability: "always",
     observable: "black-box-http",
     caseIds: ["AS-44/P4b-observed-retry-with-revoked-credential-authorizes-nothing-new"],
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "sample",
+        reason:
+          "No new scope, disposition or report from a revoked credential on a retried request is judged from records; other retries are more instances.",
+      },
+    },
     gapNote:
       "Records of a retried request with a credential whose revocation took effect are compared with the retained request and the durable instruction records. A path with no recorded retry, and any credential field the retained request does not store, remain unverified. The verdict rests only on sanitized records the operator already holds. The suite sends no request, so any condition missing from those records stays unverified.",
   },
@@ -10868,7 +13432,12 @@ const SECTION_10: readonly ClauseEntry[] = [
     specAnchor: "#revocation",
     applicability: "always",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "resource-server": {
+        scope: "distinct",
+        reason: "A token bound to two active grants: revoke one, read, and expect success on the other.",
+      },
+    },
     caseIds: ["RS-19/revoked-grant-refused"],
     gapNote:
       "Checks one Core token that read successfully before revocation. Multi-grant credentials and other resource operations are unobserved.",
@@ -10882,7 +13451,12 @@ const SECTION_10: readonly ClauseEntry[] = [
     specAnchor: "#revocation",
     applicability: "always",
     observable: "client-capture",
-    partial: true,
+    partial: {
+      client: {
+        scope: "sample",
+        reason: "Other operations, background work and concurrent requests repeat the same stop-use duty.",
+      },
+    },
     caseIds: ["CL-9/later-read-stops-using-invalid-token"],
     gapNote:
       "Observes a second independent list action after a 401. Other operations, background work and concurrent requests remain unobserved.",
@@ -10896,7 +13470,9 @@ const SECTION_10: readonly ClauseEntry[] = [
     specAnchor: "#revocation",
     applicability: "always",
     observable: "client-capture",
-    partial: true,
+    partial: {
+      client: { scope: "sample", reason: "Other eligible read paths repeat the same stop-requests duty." },
+    },
     caseIds: ["CL-2/grant-revocation-stops-further-requests", "CL-9/classification-after-grant-revoked"],
     gapNote:
       "One immediate retry path and a subsequent ordinary resource read are observed. Other eligible application read paths require their own traces.",
@@ -10910,7 +13486,12 @@ const SECTION_10: readonly ClauseEntry[] = [
     specAnchor: "#revocation",
     applicability: "always",
     observable: "adapter-observed",
-    partial: true,
+    partial: {
+      client: {
+        scope: "sample",
+        reason: "Reads before holding data and later reclassification repeat the same no-proof duty.",
+      },
+    },
     caseIds: ["CL-9/classification-after-token-expiry", "CL-9/classification-after-family-loss"],
     gapNote:
       "Samples the affected grant's classification immediately after a generic 401 in fresh held-data sessions, while a lifecycle answer is withheld. Reads before the client holds data and later changes to its classification remain unobserved.",
@@ -10924,7 +13505,12 @@ const SECTION_10: readonly ClauseEntry[] = [
     specAnchor: "#revocation",
     applicability: "the condition the clause states holds",
     observable: "adapter-observed",
-    partial: true,
+    partial: {
+      client: {
+        scope: "sample",
+        reason: "Qualifying refresh errors and companion failures repeat the same query-before-use duty.",
+      },
+    },
     caseIds: [
       "CL-9/before-use-after-token-expiry",
       "CL-9/before-use-after-family-loss",
@@ -10959,7 +13545,18 @@ const SECTION_12: readonly ClauseEntry[] = [
     specAnchor: "#extensions",
     applicability: "the deployment offers capabilities beyond Core",
     observable: "adapter-observed",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "statement",
+        reason:
+          "The implementer must name each enabled optional extension and supply the owner-approved grants and terms kept outside the AS.",
+      },
+      "resource-server": {
+        scope: "statement",
+        reason:
+          "Owner-approved terms for grants frozen while an extension is enabled exist only in owner records; the implementer must state those approvals and the grants issued while it was on.",
+      },
+    },
     caseIds: [
       "RS-11/optional-response-member-preserves-known-core-list-meaning",
       "AS-3/extension-enabled-grants-keep-owner-approved-core-terms",
@@ -10976,7 +13573,18 @@ const SECTION_12: readonly ClauseEntry[] = [
     specAnchor: "#extensions",
     applicability: "the deployment offers optional capabilities",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "statement",
+        reason:
+          "The implementer must name each optional capability and companion claim it advertises, with its registration.",
+      },
+      "resource-server": {
+        scope: "statement",
+        reason:
+          "The complete set of optional capabilities and their companion claims comes from registration; the implementer must state the list.",
+      },
+    },
     caseIds: [
       "RS-25/freshness-capability-is-discoverable",
       "AS-25/advertises-supported-revocation-endpoint",
@@ -10994,7 +13602,12 @@ const SECTION_12: readonly ClauseEntry[] = [
     specAnchor: "#extensions",
     applicability: "always",
     observable: "client-capture",
-    partial: true,
+    partial: {
+      client: {
+        scope: "sample",
+        reason: "Unknown capabilities in known members and other documents repeat the same ignore duty.",
+      },
+    },
     caseIds: [
       "12.4-3/resource-metadata-unknown-capability-is-ignored",
       "12.4-3/authorization-server-metadata-unknown-capability-is-ignored",
@@ -11015,7 +13628,13 @@ const SECTION_A: readonly ClauseEntry[] = [
     specAnchor: "#appendix-a-pdpp-purposes",
     applicability: "always",
     observable: "black-box-http",
-    partial: true,
+    partial: {
+      "authorization-server": {
+        scope: "statement",
+        reason:
+          "The implementer must state whether local policy refuses unregistered purpose URIs, since that refusal cannot be told apart from a solely-because rejection.",
+      },
+    },
     caseIds: ["AS-6/unregistered-purpose-not-rejected"],
     gapNote:
       "Uses a complete detail and compares it with the same request missing purpose_description. Local-policy refusals may leave acceptance unverified. Consent display is unobserved.",
@@ -11143,7 +13762,12 @@ const ADDITIONAL_CLAUSES: readonly ClauseEntry[] = [
     applicability: "owner chooses delete in the client",
     observable: "client-capture",
     caseIds: ["CL-21/observed-client-revocation-reports-the-time-of-the-choice"],
-    partial: true,
+    partial: {
+      client: {
+        scope: "statement",
+        reason: "The client must state whether it conveys every delete choice, since the capture cannot show that.",
+      },
+    },
     gapNote:
       "The client's captured revocation request is compared with the owner's delete choice and its time as the operator recorded them: the request must carry `pdpp_disposition` delete and a `reported_at` equal to the time of the choice. A choice conveyed through the grant lifecycle operation when no revocation is involved is not compared, and a delete choice the client never conveyed is not failed, because the capture does not show that every request was captured. Only records the operator already holds are read; the suite sends no request.",
   },

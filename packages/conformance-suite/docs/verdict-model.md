@@ -4,13 +4,20 @@
    or independent witness is unavailable. Use a typed observed failure or a
    per-assertion evidence recorder; never throw a generic setup error to express
    an already established violation.
-2. **Pass** only on a decoded decision answering the planned atomic predicate,
-   with its same-operation controls and bounded attributable evidence.
+2. **Pass** means every tested example passed. Each case needs a decoded
+   decision on the planned predicate, with same-operation controls and
+   attributable evidence. A duty sampled on examples can pass when the
+   report names the cases and recorded observations under **Tested on**.
+   A distinct unchecked part or a required maker statement still needs its own
+   evidence.
 3. **Not verified** when transport or evidence did not decide the predicate.
    Name the missing witness; distinguish target evidence from a harness error.
 4. **Not applicable** requires evidence that the named locked Core condition
    does not apply. An adapter flag, missing route or unsupported guess is not
    independent evidence. Report the condition and evidence.
+
+“Testing cannot guarantee conformance to a specification since it detects
+errors rather than their absence.” [ISO/IEC 9646-1 / ITU-T X.290](https://www.itu.int/rec/dologin_pub.asp?lang=e&id=T-REC-X.290-199504-I!!PDF-E&type=items)
 
 ## Decode before judging
 

@@ -25,7 +25,7 @@ import { isCoreRole, REQUIREMENTS, requirementById, SPEC_SOURCE } from "../requi
 import type { ImplementationStatement } from "../requirements/declared-outcomes.ts";
 import type { EvidenceProcedure } from "../requirements/evidence-plans.ts";
 import { evidenceGapNote, evidenceProcedureFor } from "../requirements/evidence-plans.ts";
-import type { SpecVersion } from "../requirements/matrix.ts";
+import type { PartialCoverage, SpecVersion } from "../requirements/matrix.ts";
 import {
   CLAUSE_MATRIX,
   clauseById,
@@ -51,6 +51,8 @@ import type {
 } from "./section9-scenarios.ts";
 import { buildSection9ScenarioEvidence, section9ScenarioId } from "./section9-scenarios.ts";
 import type { ProductionRelease, SubjectPins } from "./subject.ts";
+import type { SampledPass, TestedExample } from "./tested-example.ts";
+import { sampledPass } from "./tested-example.ts";
 
 /**
  * The outcome of a single conformance case.
@@ -101,7 +103,7 @@ type EvidenceOfCondition = readonly [AssertionEvidence, ...AssertionEvidence[]];
 
 /** The assertion contract for family cases. The v2 runner's Outcome is a legacy contract. */
 export type AssertionOutcome =
-  | { readonly outcome: "pass"; readonly evidence: EvidenceOfCondition }
+  | ({ readonly outcome: "pass"; readonly evidence: EvidenceOfCondition } & Partial<SampledPass>)
   | { readonly outcome: "fail"; readonly detail: string; readonly evidence: EvidenceOfCondition }
   | { readonly outcome: "not-applicable"; readonly condition: CoreCondition; readonly evidence: EvidenceOfCondition }
   | {
@@ -126,15 +128,15 @@ export interface AssertionPlanItem {
   readonly hostedClientOnly?: true;
   /**
    * Set when this item is a legacy case the clause matrix links to the record
-   * (`caseId` is then `<legacy caseId>@<record id>`). A partial row's passing
-   * case never passes the record; a case filed under another role earns it no
-   * credit. See `legacyPlanItems` in plan.ts.
+   * (`caseId` is then `<legacy caseId>@<record id>`). A sampled case can
+   * pass with evidence of its examples. A case filed under another role
+   * earns no credit. See `legacyPlanItems` in plan.ts.
    */
   readonly legacy?: {
     readonly caseId: string;
     readonly gapNote?: string;
     readonly otherRole?: string;
-    readonly partial: boolean;
+    readonly partial?: PartialCoverage;
   };
   readonly requirement: RequirementRecord;
 }
@@ -178,7 +180,7 @@ export type RecordOutcome =
   | "other-party";
 
 /** The one honest outcome of one in-scope Core record. */
-export interface RecordAssessment {
+export interface RecordAssessment extends Partial<SampledPass> {
   /** The part judged in this assessment, when the app's part remains outside it. */
   readonly assessedPart?: string;
   /** How the outcome arose. `no-case` and `external-artifact` are Not verified before any case ran. */
@@ -353,7 +355,9 @@ function caseRecord(
   const base = { record, basis: "cases" as const, caseIds: cases.map(({ caseId }) => caseId), outcome };
   const unresolved = results.flatMap((result) => (result.outcome === "not-verified" ? [result] : []));
   if (outcome !== "not-verified") {
-    return { ...base, missingInputs: [] };
+    const examples =
+      outcome === "pass" ? results.flatMap((result) => (result.outcome === "pass" ? (result.testedOn ?? []) : [])) : [];
+    return { ...base, missingInputs: [], ...sampledPass(examples) };
   }
   const blockers = [...new Set(unresolved.flatMap(({ blockedBy }) => blockedBy ?? []))];
   return {
@@ -538,6 +542,19 @@ function vetPlannedOutcome(item: AssertionPlanItem, result: AssertionResult): As
 
 function plannedOutcomeProblem(item: AssertionPlanItem, result: AssertionOutcome): string | undefined {
   const { evidenceMethod, trigger } = item.requirement;
+  const { legacy } = item;
+  if (
+    result.outcome === "pass" &&
+    legacy?.partial?.scope === "sample" &&
+    !(
+      result.testedOn?.length &&
+      result.testedOn.every(
+        (example) => example.caseId === legacy.caseId && nonblankText(example.assertion) && example.exchanges.length > 0
+      )
+    )
+  ) {
+    return `Recorded examples for ${legacy.caseId} deciding ${item.requirement.id}`;
+  }
   switch (result.outcome) {
     case "pass":
     case "fail":
@@ -693,6 +710,8 @@ export type CaseResult = CaseScope & {
   readonly httpStatuses?: readonly number[];
   readonly durationMs?: number;
   readonly observation?: CaseObservation;
+  /** Shareable receipt for a passing case linked to a sampled duty. */
+  readonly testedExample?: TestedExample;
 };
 
 /**
@@ -794,6 +813,7 @@ export interface ConformanceReport {
     /** Whether SOURCE_DATE_EPOCH fixed the run timestamps. */
     readonly timestampsFixed: boolean;
   };
+  readonly sampledPasses?: readonly (SampledPass & { readonly clauseId: string; readonly role: Role })[];
   readonly section9Scenarios: readonly Section9ScenarioEvidence[];
   readonly spec: typeof SPEC_SOURCE;
   /**
@@ -1010,10 +1030,19 @@ export function buildReport(input: {
       .filter((packet) => packet.clauseId !== undefined)
       .map((packet) => [`${packet.clauseId}/${packet.role}`, packet.outcome])
   );
-  const assessments = mustClauses.map((clause) => ({
-    clause,
-    ...assessClause(clause, casesById, scopedRoles, reviewByScope),
-  }));
+  const assessedClauses = clausesInForce
+    .filter((clause) => clause.level === "must" || clause.partial)
+    .map((clause) => ({
+      clause,
+      ...assessClause(clause, casesById, scopedRoles, reviewByScope),
+    }));
+  const assessments = assessedClauses.filter(({ clause }) => clause.level === "must");
+  const sampledPasses = assessedClauses.flatMap(({ clause, applicableByRole }) =>
+    applicableByRole.flatMap(({ role, testedOn }) => {
+      const sample = sampledPass(testedOn ?? []);
+      return sample ? [{ clauseId: clause.clauseId, role, ...sample }] : [];
+    })
+  );
   const mustById = new Map(assessments.map((assessment) => [assessment.clause.clauseId, assessment]));
   const missingRegistered = (input.registeredCases ?? []).filter(({ caseId }) => !casesById.has(caseId));
   const requirements: RequirementResult[] = REQUIREMENTS.filter((r) => scopedRoles.has(r.role)).map((requirement) => {
@@ -1137,6 +1166,7 @@ export function buildReport(input: {
     requirements,
     clauseCases,
     section9Scenarios,
+    ...(sampledPasses.length > 0 && { sampledPasses }),
     reviewEvidence,
     evidenceReadiness,
     governanceReview,

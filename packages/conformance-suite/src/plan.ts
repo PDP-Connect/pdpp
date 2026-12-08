@@ -6,7 +6,7 @@ import { SECTION_9_SCENARIOS } from "./report/section9-scenarios.ts";
 import type { Role } from "./requirements/catalog.ts";
 import { REQUIREMENTS, SPEC_SOURCE } from "./requirements/catalog.ts";
 import { EVIDENCE_DECISIONS, EVIDENCE_PROCEDURES, evidenceProcedureFor } from "./requirements/evidence-plans.ts";
-import { CLAUSE_MATRIX } from "./requirements/matrix.ts";
+import { CLAUSE_MATRIX, isPartialFor } from "./requirements/matrix.ts";
 import { ALL_CASES, SUITE } from "./suite.ts";
 import { SUITE_SHA256 } from "./suite-identity.ts";
 
@@ -20,7 +20,8 @@ export function rolePlan(role: Role) {
     specAnchor: clause.specAnchor,
     level: clause.level,
     applicability: clause.applicability,
-    partial: clause.partial ?? false,
+    partial: isPartialFor(clause, role),
+    ...(clause.partial?.[role] && { partialCoverage: clause.partial[role] }),
     cases: clause.caseIds.filter((caseId) => ids.has(caseId)),
     procedure: evidenceProcedureFor(clause)?.id,
   }));

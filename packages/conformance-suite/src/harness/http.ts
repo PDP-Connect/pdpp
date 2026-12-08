@@ -13,7 +13,12 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import type { Evidence } from "../report/result.ts";
 import { PreconditionFailed } from "./adapter.ts";
-import { CORE_QUERY_ROUTES, isEvidenceQueryName, isEvidenceRouteSegment } from "./evidence-routes.ts";
+import {
+  CORE_QUERY_ROUTES,
+  isEvidenceQueryName,
+  isEvidenceRouteSegment,
+  REDACTED_TARGET_ORIGIN,
+} from "./evidence-routes.ts";
 import type { CapturedExchange, CapturedRequest } from "./http-evidence-shape.ts";
 import { captureBodyShape, captureHeaderNames, captureHeaders } from "./http-evidence-shape.ts";
 import { IncompleteExchange } from "./incomplete-exchange.ts";
@@ -41,7 +46,6 @@ export function expansionValidationUnavailable(status: number): boolean {
 }
 
 const REDACTED = "<redacted>";
-const TARGET_ORIGIN = "<target-origin>";
 const TRAILING_SLASH = /\/$/u;
 const MASKED_SEGMENT = encodeURIComponent(REDACTED);
 
@@ -125,7 +129,7 @@ function redactUrl(url: URL, routes: EvidenceRoutes = {}): string {
   if (url.protocol !== "http:" && url.protocol !== "https:") {
     return REDACTED;
   }
-  const origin = routes.baseOrigins?.has(url.origin) ? url.origin : TARGET_ORIGIN;
+  const origin = routes.baseOrigins?.has(url.origin) ? url.origin : REDACTED_TARGET_ORIGIN;
   const query = new URLSearchParams(
     [...url.searchParams.keys()].map((key) => [isEvidenceQueryName(key) ? key : REDACTED, REDACTED])
   ).toString();

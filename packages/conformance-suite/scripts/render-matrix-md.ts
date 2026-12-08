@@ -16,6 +16,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { profilePublisherCheckId } from "../src/profile-publisher.ts";
 import { caseRole, readSpecText } from "../src/report/requirements.ts";
+import { TESTING_LIMIT, TESTING_STANDARD, TESTING_STANDARD_URL } from "../src/report/tested-example.ts";
 import { CORE_ROLES, REQUIREMENTS, SPEC_SOURCE } from "../src/requirements/catalog.ts";
 import {
   EVIDENCE_DECISIONS,
@@ -76,7 +77,11 @@ function clauseRow(clause: ClauseEntry): string {
   const gap = evidenceGapNote(clause);
   const procedure = evidenceProcedureFor(clause);
   const evidence = procedure && unresolvedRoles(clause).length > 0 ? `[${procedure.id}](#${procedure.id})` : "—";
-  return `| \`${clause.clauseId}\` | ${specLineOf(clause)} | ${clause.level.toUpperCase()} | ${clause.observable} | ${cases} | ${gap ? cell(gap) : "—"} | ${evidence} |`;
+  const limits = [
+    ...Object.entries(clause.partial ?? {}).map(([role, { scope, reason }]) => cell(`${role} · ${scope}. ${reason}`)),
+    ...(gap ? [cell(gap)] : []),
+  ].join("<br>");
+  return `| \`${clause.clauseId}\` | ${specLineOf(clause)} | ${clause.level.toUpperCase()} | ${clause.observable} | ${cases} | ${limits || "—"} | ${evidence} |`;
 }
 
 function clauseTable(clauses: readonly ClauseEntry[]): readonly string[] {
@@ -90,7 +95,9 @@ function clauseTable(clauses: readonly ClauseEntry[]): readonly string[] {
 function unresolvedRoles(clause: ClauseEntry): readonly ClauseRole[] {
   return clause.role.filter(
     (role) =>
-      clause.partial || clause.observable === "review-only" || !clause.caseIds.some((id) => caseRole(id) === role)
+      clause.partial?.[role] ||
+      clause.observable === "review-only" ||
+      !clause.caseIds.some((id) => caseRole(id) === role)
   );
 }
 
@@ -119,6 +126,8 @@ function renderEvidenceProcedures(clauses: readonly ClauseEntry[]): readonly str
     `- **Fail.** ${EVIDENCE_DECISIONS.fail}`,
     `- **Incomplete.** ${EVIDENCE_DECISIONS.incomplete}`,
     `- **Not applicable.** ${EVIDENCE_DECISIONS.notApplicable}`,
+    "",
+    `${TESTING_LIMIT} [${TESTING_STANDARD}](${TESTING_STANDARD_URL})`,
     "",
   ];
   for (const procedure of EVIDENCE_PROCEDURES) {
@@ -201,14 +210,14 @@ function renderTotals(clauses: readonly ClauseEntry[]): readonly string[] {
     "",
     "### What each role can demonstrate",
     "",
-    "These are plan counts before a target runs. Each row includes conditional clauses. A clause with partial coverage has a named remaining observation or review. A case owned by another role supplies no evidence in this table.",
+    "These are plan counts before a target runs. Each row includes conditional clauses. Sample scope can pass on the recorded examples. Distinct coverage and maker statements require further evidence. Each case supplies evidence for its own role.",
     "",
     "| Core role | MUST clauses | Fully mapped to cases | Partly mapped to cases | No case for this role |",
     "| --- | ---: | ---: | ---: | ---: |",
     ...CORE_ROLES.map((role) => {
       const required = musts.filter((clause) => clause.role.includes(role));
       const mapped = required.filter((clause) => clause.caseIds.some((id) => caseRole(id) === role));
-      const partial = mapped.filter((clause) => clause.partial).length;
+      const partial = mapped.filter((clause) => clause.partial?.[role]).length;
       return `| ${role} | ${required.length} | ${mapped.length - partial} | ${partial} | ${required.length - mapped.length} |`;
     }),
     "",

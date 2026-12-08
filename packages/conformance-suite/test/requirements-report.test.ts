@@ -6,6 +6,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { test } from "node:test";
+import { renderAssessmentMarkdown } from "../src/report/assessment-markdown.ts";
 import { renderMarkdown } from "../src/report/markdown.ts";
 import type { ClauseCaseOutcome, ClauseResult } from "../src/report/requirements.ts";
 import {
@@ -17,13 +18,15 @@ import {
 } from "../src/report/requirements.ts";
 import type { CaseResult } from "../src/report/result.ts";
 import { buildReport, exitCodeFor } from "../src/report/result.ts";
+import { shareableReport } from "../src/report/shareable.ts";
 import { SPEC_SOURCE } from "../src/requirements/catalog.ts";
 import { EVIDENCE_PROCEDURES, validateEvidenceProcedures } from "../src/requirements/evidence-plans.ts";
 import type { Observable } from "../src/requirements/matrix.ts";
 import { CLAUSE_MATRIX } from "../src/requirements/matrix.ts";
 import { clauseFragments, makeSpecLocator, normalizeSpecText } from "../src/requirements/spec-scan.ts";
-import { ALL_CASES, SUITE } from "../src/suite.ts";
+import { ALL_CASES, runAssessedSuite, SUITE } from "../src/suite.ts";
 import { SUITE_SHA256 } from "../src/suite-identity.ts";
+import { ReferenceTargetAdapter } from "../src/targets/reference-adapter.ts";
 
 const SYNTHETIC_FAILURE = /synthetic failure/u;
 const MISSING_CITATION = /not found in the spec/u;
@@ -57,6 +60,72 @@ const clauseWith = (predicate: (c: (typeof CLAUSE_MATRIX)[number]) => boolean) =
 
 const asRoles = (clause: (typeof CLAUSE_MATRIX)[number]) =>
   new Set(clause.role.filter((r) => r === "authorization-server" || r === "resource-server" || r === "client"));
+
+test("a sampled duty passes on its recorded cases and an observed failure still wins", async () => {
+  const clause = clauseWith((candidate) => candidate.clauseId === "8.17-10");
+  const cases = ALL_CASES.filter(({ caseId }) => clause.caseIds.includes(caseId));
+  assert.equal(cases.length, 2);
+
+  const clean = await runAssessedSuite(new ReferenceTargetAdapter(), cases, {}, true);
+  assert.ok(clean.assessment);
+  // The formatter requires a clean revision for publication. Provide that identity for this test fixture.
+  const report = shareableReport({
+    ...clean.report,
+    suite: { ...clean.report.suite, revision: "fixture", dirty: false },
+  });
+  const requirements = buildRequirementsReport(report, SPEC);
+  const requirement = requirements.must.find(({ clauseId }) => clauseId === clause.clauseId);
+  const record = clean.assessment.records.find(({ record: entry }) => entry.id === clause.clauseId);
+  const exampleIds = [
+    "RS-11/http-contract-confirmation-on-read",
+    "RS-11/exact-version-and-response-confirmation-variants",
+  ];
+  assert.equal(requirement?.result, "pass");
+  assert.equal(record?.outcome, "pass");
+  assert.deepEqual(
+    record.testedOn?.map(({ caseId }) => caseId),
+    exampleIds
+  );
+  assert.deepEqual(
+    record.testedOn?.map(({ exchanges }) => exchanges.map(({ status }) => status)),
+    [
+      [200, 200, 400],
+      [200, 400, 400, 400, 400, 400, 400, 200],
+    ]
+  );
+  assert.deepEqual(record.testedOn?.[0]?.exchanges[0], {
+    evidenceIndex: 1,
+    operation: "GET /v1/streams/*/records",
+    status: 200,
+  });
+  assert.deepEqual(requirement.testedOn, record.testedOn);
+  assert.equal(record.sampleNote, "A pass means every tested example passed.");
+  for (const rendered of [renderAssessmentMarkdown(clean.assessment), renderMarkdown(report)]) {
+    assert.ok(rendered.includes("Tested on"));
+    for (const caseId of exampleIds) {
+      assert.ok(rendered.includes(caseId));
+    }
+  }
+
+  const withoutSecond = await runAssessedSuite(new ReferenceTargetAdapter(), cases.slice(0, 1), {}, true);
+  assert.equal(
+    withoutSecond.assessment?.records.find(({ record: entry }) => entry.id === clause.clauseId)?.outcome,
+    "not-verified"
+  );
+
+  const faulted = await runAssessedSuite(
+    new ReferenceTargetAdapter(undefined, new Set(["accept-combined-http-version"])),
+    cases,
+    {},
+    true
+  );
+  const faultedRecord = faulted.assessment?.records.find(({ record: entry }) => entry.id === clause.clauseId);
+  const faultedRequirement = buildRequirementsReport(faulted.report, SPEC).must.find(
+    ({ clauseId }) => clauseId === clause.clauseId
+  );
+  assert.equal(faultedRecord?.outcome, "fail");
+  assert.equal(faultedRequirement?.result, "fail");
+});
 
 test("a scoped review failure shows even when the executable slot is absent or inapplicable", () => {
   const clause = clauseWith((c) => c.clauseId === "6.10-1");
@@ -103,7 +172,7 @@ test("a partial clause with passing cases stays Not verified and names its open 
   const clause = clauseWith(
     (c) =>
       c.level === "must" &&
-      c.partial === true &&
+      Object.values(c.partial ?? {}).some(({ scope }) => scope === "distinct") &&
       c.caseIds.length > 0 &&
       c.observable !== "review-only" &&
       EVIDENCE_PROCEDURES.find(({ clauseIds }) => clauseIds.includes(c.clauseId))?.method === "executable-coverage"
@@ -155,7 +224,7 @@ test("one role's Not applicable case never decides another role's result for the
     );
   });
   // Without the partial flag the result shows only what each role's own cases say.
-  const clause = { ...multiRole, partial: false };
+  const clause = { ...multiRole, partial: undefined };
   const results = new Map(
     clause.caseIds.map(
       (caseId) => [caseId, { outcome: caseRole(caseId) === "client" ? "not-applicable" : "pass" }] as const
@@ -183,7 +252,7 @@ test("an unresolvable failed case counts against every role bound by its clause"
       c.role.includes("resource-server") &&
       c.caseIds.length > 0
   );
-  const clause = { ...base, partial: false, caseIds: [...base.caseIds, "MISSING-ROLE/failed-observation"] };
+  const clause = { ...base, partial: undefined, caseIds: [...base.caseIds, "MISSING-ROLE/failed-observation"] };
   const results = new Map(
     clause.caseIds.map((caseId) => [caseId, { outcome: caseId.startsWith("MISSING-ROLE/") ? "fail" : "pass" }] as const)
   );
@@ -202,7 +271,7 @@ test("an unresolvable passing case cannot close any role slot", () => {
       c.role.includes("resource-server") &&
       c.caseIds.length > 0
   );
-  const clause = { ...base, partial: false, caseIds: ["MISSING-ROLE/passing-observation"] };
+  const clause = { ...base, partial: undefined, caseIds: ["MISSING-ROLE/passing-observation"] };
   const results = new Map(clause.caseIds.map((caseId) => [caseId, { outcome: "pass" }] as const));
   const assessed = assessClause(clause, results as never, new Set(["authorization-server", "resource-server"]));
   assert.deepEqual(
@@ -251,18 +320,14 @@ test("an advisory remains visible for a SHOULD clause", () => {
   );
 });
 
-test("roll-up: a clause with no procedure and no note still names the default open slot", () => {
+test("roll-up: a clause with no procedure or gap note names the partial coverage reason", () => {
   const clause = {
-    ...clauseWith((c) => c.partial === true && c.caseIds.length > 0),
+    ...clauseWith((c) => c.partial?.["authorization-server"]?.scope === "distinct"),
     clauseId: "99.9-9",
   } as never as (typeof CLAUSE_MATRIX)[number];
-  const { applicableByRole } = assessClause(
-    { ...clause, gapNote: "   ", partial: true },
-    resultsFor(clause),
-    asRoles(clause)
-  );
+  const { applicableByRole } = assessClause({ ...clause, gapNote: "   " }, resultsFor(clause), asRoles(clause));
   assert.equal(applicableByRole[0]?.result, "not-verified");
-  assert.equal(applicableByRole[0]?.reason, "The cases exercise only part of this clause.");
+  assert.equal(applicableByRole[0]?.reason, clause.partial?.["authorization-server"]?.reason);
 });
 
 test("roll-up: an unverified case does not carry the gap note as its reason", () => {
@@ -736,7 +801,7 @@ test("the procedure audit rejects mismatched observability and eligible mixed-ev
     }
   );
   assert.throws(
-    () => validateEvidenceProcedures([{ ...mixed, observable: "client-capture", partial: false }], [mixedPlan]),
+    () => validateEvidenceProcedures([{ ...mixed, observable: "client-capture", partial: undefined }], [mixedPlan]),
     { message: "MUST clause 6.10-1 must remain partial until its mixed evidence is complete." }
   );
   assert.throws(() => validateEvidenceProcedures([mixed], [{ ...mixedPlan, review: "" }]), {

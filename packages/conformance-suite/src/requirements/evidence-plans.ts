@@ -10,7 +10,7 @@ import type { ClauseEntry } from "./matrix.ts";
 
 export type { EvidenceProcedure } from "./evidence-procedure.ts";
 export const EVIDENCE_DECISIONS = {
-  pass: "The controls reach their intended outcomes and all parts of the cited clause match the captured observations.",
+  pass: "The controls and all tested examples passed. A sampled pass names its examples in the report. Any distinct required observation or statement still needs its own evidence.",
   fail: "With working controls, the captured observation contradicts a requirement in the cited clause.",
   incomplete:
     "A control, required path, fixture capability, or observation is missing or inconclusive. Record which evidence is missing.",

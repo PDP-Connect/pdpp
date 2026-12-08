@@ -124,7 +124,7 @@ test("a role-ambiguous unresolved case prevents a passing bound case from closin
   assert.ok(base);
   const unresolved = "MISSING-ROLE/incomplete";
   const scoped = "RS-1/fixture-bound-observation";
-  const clause = { ...base, observable: "black-box-http" as const, partial: false, caseIds: [scoped, unresolved] };
+  const clause = { ...base, observable: "black-box-http" as const, partial: undefined, caseIds: [scoped, unresolved] };
   const result = assessClause(
     clause,
     new Map([
