@@ -382,3 +382,67 @@ test("a dotted field refusal must use the type assigned to invalid_request", asy
   });
   assert.equal(outcome, "fail");
 });
+
+test("a blob refusal must not identify a known blob by changing the message", async () => {
+  await behind(
+    (peer) => ({
+      edit: (exchange, answer) => {
+        if (!exchange.url.pathname.endsWith(`/blobs/${peer.fixture.blobs[0]?.id}`) || answer.status !== 404) {
+          return answer;
+        }
+        const body = parsed(answer);
+        return json(answer, {
+          ...body,
+          error: { ...(body.error as object), message: "This blob exists but is withheld." },
+        });
+      },
+    }),
+    async (family) => {
+      const results = await runFamilyAssertions(byId("RS-18a"), { families: { resources: family } });
+      assert.equal(results.find(({ caseId }) => caseId.endsWith("@8.L2364b"))?.outcome, "fail");
+      assert.equal(results.find(({ caseId }) => caseId.endsWith("@8.L2428a"))?.outcome, "pass");
+    }
+  );
+});
+
+test("an unconfirmed media type cannot verify IANA registration", async () => {
+  await behind(
+    {
+      edit: (exchange, answer) =>
+        exchange.method === "GET" && BLOB.test(exchange.url.pathname) && answer.status === 200
+          ? {
+              ...answer,
+              headers: { ...answer.headers, "content-type": "application/conformance-unknown-registration" },
+            }
+          : answer,
+    },
+    async (family) => {
+      const results = await runFamilyAssertions(byId("RS-18a"), { families: { resources: family } });
+      assert.equal(results.find(({ caseId }) => caseId.endsWith("@8.L2367a"))?.outcome, "not-verified");
+      assert.equal(results.find(({ caseId }) => caseId.endsWith("@8.L2369a"))?.outcome, "pass");
+    }
+  );
+});
+
+test("structured references to additional declared fields fail the exact error message duty", async () => {
+  await behind(
+    {
+      edit: (exchange, answer) => {
+        if (exchange.url.searchParams.get("fields") !== "title,body,created_at" || answer.status !== 403) {
+          return answer;
+        }
+        const body = parsed(answer);
+        const error = body.error as Record<string, unknown>;
+        return json(answer, {
+          ...body,
+          error: { ...error, message: `${String(error.message)} and field "blob_ref".` },
+        });
+      },
+    },
+    async (family) => {
+      const results = await runFamilyAssertions(byId("RS-31a"), { families: { resources: family } });
+      assert.equal(results.find(({ caseId }) => caseId.endsWith("@4.7-17b"))?.outcome, "fail");
+      assert.equal(results.find(({ caseId }) => caseId.endsWith("@4.7-17a"))?.outcome, "pass");
+    }
+  );
+});

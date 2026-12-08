@@ -3,6 +3,7 @@
 //
 // Sub-area 4: blobs, owner self-export and subject privacy.
 
+import { isDeepStrictEqual, MIMEType } from "node:util";
 import type { PdppResponse } from "../harness/http.ts";
 import type { FamilyCase } from "../harness/runner.ts";
 import { MissingFamilyInput } from "../harness/runner.ts";
@@ -57,8 +58,24 @@ function observeBlobRefusal(
   );
 }
 
-/** An IANA media type: a type and a subtype, with optional parameters (RFC 6838, RFC 9110 8.3.1). */
-const MEDIA_TYPE = /^[a-z0-9!#$&^_.+-]+\/[a-z0-9!#$&^_.+-]+(?:\s*;.*)?$/iu;
+// Known registered types served by the simple binary and text fixtures.
+const REGISTERED_FIXTURE_MEDIA = new Set(["text/plain", "application/octet-stream"]);
+function mediaType(value: string | null): string | undefined {
+  try {
+    return new MIMEType(value ?? "").essence;
+  } catch {
+    return undefined;
+  }
+}
+
+const REFUSAL_EXCHANGE_HEADERS = new Set(["date", "request-id", "content-length"]);
+function comparableBlobRefusal(response: PdppResponse) {
+  const { error, ...body } = object(response.json);
+  const { request_id: _id, ...classification } = object(error);
+  const headers = Object.fromEntries([...response.headers].filter(([name]) => !REFUSAL_EXCHANGE_HEADERS.has(name)));
+  return { status: response.status, headers, body: { ...body, error: classification } };
+}
+
 const cacheDirectives = (value: string | null | undefined) =>
   (value ?? "")
     .split(",")
@@ -143,13 +160,20 @@ const blobReadable = defineCase(
     // HEAD of an unknown blob (8.L2384b) are exchanges of their own.
     const typed = new Observation("Content-Type of the blob fetch", true);
     typed.adopt(served, fetched);
-    typed.expectResponse(
-      fetched,
-      fetched.status === 200 && MEDIA_TYPE.test(fetched.headers.get("content-type") ?? ""),
-      "The blob fetch carried an IANA media type in Content-Type.",
-      `The blob fetch carried Content-Type ${JSON.stringify(fetched.headers.get("content-type") ?? null)}, not a media type.`,
-      "A protocol decision for the blob fetch reply"
-    );
+    const essence = mediaType(fetched.headers.get("content-type"));
+    if (fetched.status === 302) {
+      typed.unresolved("a direct blob representation carrying Content-Type");
+    } else if (fetched.status === 200 && essence !== undefined && !REGISTERED_FIXTURE_MEDIA.has(essence)) {
+      typed.unresolved("independent IANA registration evidence for the returned blob media type");
+    } else {
+      typed.expectResponse(
+        fetched,
+        fetched.status === 200 && essence !== undefined,
+        "The direct blob reply used a known registered IANA media type.",
+        "The direct blob reply had no valid media type.",
+        "a direct response to the blob fetch"
+      );
+    }
     const cached = new Observation("Cache-Control of the blob fetch", true);
     cached.adopt(served, fetched);
     const directives = cacheDirectives(fetched.headers.get("cache-control"));
@@ -198,6 +222,8 @@ const blobReadable = defineCase(
         "A protocol decision for the HEAD refusal"
       );
     });
+    const knownBlobRefusals: [Observation, PdppResponse][] = [];
+    let unknownBlobRefusal: PdppResponse | undefined;
     const anonymousOutcome = await observeLeg(anonymous, async () => {
       const reply = await anonymous.raw(family, url);
       observeBlobRefusal(
@@ -213,6 +239,7 @@ const blobReadable = defineCase(
         { name: names.primary, fields: ["id", "title"], instanceIds: [instances.first] },
       ]);
       const reply = await projected.raw(family, url, { token: hidden.token });
+      knownBlobRefusals.push([projected, reply]);
       observeBlobRefusal(
         projected,
         reply,
@@ -231,6 +258,7 @@ const blobReadable = defineCase(
         },
       ]);
       const reply = await narrow.raw(family, url, { token: limited.token });
+      knownBlobRefusals.push([narrow, reply]);
       observeBlobRefusal(
         narrow,
         reply,
@@ -245,6 +273,7 @@ const blobReadable = defineCase(
         { name: names.primary, fields: ["id", "blob_ref"], instanceIds: [instances.second] },
       ]);
       const reply = await scoped.raw(family, url, { token: other.token });
+      knownBlobRefusals.push([scoped, reply]);
       observeBlobRefusal(
         scoped,
         reply,
@@ -255,6 +284,7 @@ const blobReadable = defineCase(
     });
     const unknownOutcome = await observeLeg(unknown, async () => {
       const reply = await unknown.raw(family, unheldUrl(), { token: full.token });
+      unknownBlobRefusal = reply;
       observeBlobRefusal(
         unknown,
         reply,
@@ -266,6 +296,7 @@ const blobReadable = defineCase(
     const removedOutcome = await observeLeg(removed, async () => {
       await write({ kind: "remove", stream: names.primary, instanceId: instances.first, id: records.blobbed });
       const reply = await removed.raw(family, url, { token: full.token });
+      knownBlobRefusals.push([removed, reply]);
       observeBlobRefusal(
         removed,
         reply,
@@ -274,6 +305,24 @@ const blobReadable = defineCase(
         `After the referencing record was removed the blob got ${reply.status}.`
       );
     });
+    const same = new Observation("Withheld and unknown blob refusals", true);
+    if (unknownBlobRefusal === undefined || !matchesResourceError(unknownBlobRefusal, "blob_not_found")) {
+      same.unresolved("a structured refusal for a known-absent blob used as the comparison");
+    } else {
+      same.adopt(unknown, unknownBlobRefusal);
+      const expected = comparableBlobRefusal(unknownBlobRefusal);
+      for (const [seen, reply] of knownBlobRefusals) {
+        if (matchesResourceError(reply, "blob_not_found")) {
+          same.adopt(seen, reply);
+          same.expect(
+            isDeepStrictEqual(comparableBlobRefusal(reply), expected),
+            "The withheld blob refusal matched the unknown blob refusal.",
+            "The withheld blob refusal was distinguishable from the unknown blob refusal.",
+            [unknownBlobRefusal, reply]
+          );
+        }
+      }
+    }
     const whole = joinOutcomes([
       served.outcome(),
       anonymousOutcome,
@@ -303,7 +352,7 @@ const blobReadable = defineCase(
         "8.L2358a": joinOutcomes([servedOutcome, scopedOutcome]),
         // The projection decides whether the blob_ref field is served; the same token without it is refused.
         "8.L2360a": joinOutcomes([servedOutcome, projectedOutcome]),
-        "8.L2364b": joinOutcomes([projectedOutcome, narrowOutcome, removedOutcome, scopedOutcome]),
+        "8.L2364b": joinOutcomes([projectedOutcome, narrowOutcome, removedOutcome, scopedOutcome, same.outcome()]),
         "8.L2428a": joinOutcomes([unknownOutcome, removedOutcome, narrowOutcome, projectedOutcome, scopedOutcome]),
         "8.L2367a": typed.outcome(),
         "8.L2369a": cached.outcome(),

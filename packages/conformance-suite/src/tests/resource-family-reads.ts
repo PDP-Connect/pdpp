@@ -458,8 +458,18 @@ const mixedFields: FamilyCase<"resources"> = {
       param.adopt(refusal, response);
       message.adopt(refusal, response);
       const error = errorOf(response);
-      const fieldTokens = String(error.message ?? "").match(/[A-Za-z_][A-Za-z0-9_]*/gu) ?? [];
-      const named = [...new Set(fieldTokens.filter((field) => ["title", "body", "created_at"].includes(field)))];
+      const text = typeof error.message === "string" ? error.message : "";
+      const fieldTokens = text.match(/[A-Za-z_][A-Za-z0-9_]*/gu) ?? [];
+      const requested = ["title", "body", "created_at"];
+      const declared = family.fixture.streams.find(({ name }) => name === names.primary)?.fields ?? [];
+      const extraNames = declared.filter(
+        (field) =>
+          !requested.includes(field) &&
+          (field.includes("_")
+            ? fieldTokens.includes(field)
+            : ['"', "'", "`"].some((quote) => text.includes(`${quote}${field}${quote}`)))
+      );
+      const named = [...new Set(fieldTokens.filter((field) => requested.includes(field)).concat(extraNames))];
       refusal.expectResponse(
         response,
         matchesResourceError(response, "field_not_granted") && noReturnedRecords(response),
@@ -485,8 +495,14 @@ const mixedFields: FamilyCase<"resources"> = {
           "8.L2223a": refusal.outcome(),
           "4.7-16": refusal.outcome(),
           "4.7-17a": param.outcome(),
-          "4.7-17b": message.outcome(),
-          "RS-31b": message.outcome(),
+          "4.7-17b": message.sampledOutcome(
+            "RS-31a",
+            "An error names the requested ungranted fields without naming another recognizable declared field"
+          ),
+          "RS-31b": message.sampledOutcome(
+            "RS-31a",
+            "An error names the requested ungranted fields without naming another recognizable declared field"
+          ),
         },
       };
     }
