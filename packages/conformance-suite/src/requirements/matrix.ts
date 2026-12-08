@@ -849,9 +849,9 @@ const SECTION_4: readonly ClauseEntry[] = [
         reason: "Same exact-preservation rule with other case and Unicode inputs and with single keys.",
       },
     },
-    caseIds: ["RS-1/compound-primary-key-canonically-encoded"],
+    caseIds: ["RS-1/compound-primary-key-canonically-encoded", "4.6-5b/record-keys-used-exactly-as-stored"],
     gapNote:
-      "Checks nonempty strings and canonical compound identity. Exact preservation needs an independent seeded witness with case and Unicode variation. Single-key identity is unobserved.",
+      "Checks compound identity and exact single-key spelling for independently seeded case and Unicode variants.",
   },
   {
     clauseId: "4.6-6",
