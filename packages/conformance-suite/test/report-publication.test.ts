@@ -178,12 +178,37 @@ const context = (overrides: Partial<AttestationContext> = {}): AttestationContex
 });
 
 const planFor = (roles: readonly ClauseRole[]) => buildAssessmentPlan({ roles, artifacts: ["source-declaration"] });
+
+/** Every real plan now has a case or a slot for each duty, so a duty with no case is made by hand: the first cased source-declaration duty loses its cases. */
+const withSuiteGap = (plan: AssessmentPlan): AssessmentPlan => {
+  const index = plan.entries.findIndex(
+    (entry) =>
+      entry.kind === "cases" &&
+      entry.record.role === "source-declaration" &&
+      entry.record.evidenceMethod !== "signed-statement"
+  );
+  assert.ok(index >= 0, "the source-declaration plan has a cased duty");
+  const entry = plan.entries[index];
+  assert.ok(entry);
+  const caseIds = new Set(entry.kind === "cases" ? entry.cases.map(({ caseId }) => caseId) : []);
+  const gap = {
+    kind: "gap",
+    record: entry.record,
+    cause: "suite",
+    missingInput: `Suite case for ${entry.record.id}`,
+  } as const;
+  return {
+    ...plan,
+    cases: plan.cases.filter(({ caseId }) => !caseIds.has(caseId)),
+    entries: plan.entries.map((planned, at) => (at === index ? gap : planned)),
+  };
+};
 const assess = (plan: AssessmentPlan) =>
   assessPlan({ subject: { id: "operator-app", version: "1", limits: ["synthetic data"] }, plan, results: [] });
 
 describe("a statement is screened before the report shows it", () => {
-  // The client and server plans have no duty left without a case or a slot, so an unobserved duty comes from the source-declaration plan.
-  const plan = planFor(["client", "authorization-server", "source-declaration"]);
+  // No real plan leaves a duty without a case or a slot any more, so the unobserved duty is made by withSuiteGap.
+  const plan = withSuiteGap(planFor(["client", "authorization-server", "source-declaration"]));
   const slot = plan.entries.find((entry) => entry.kind === "statement-slot");
   const uncased = plan.entries.find(
     (entry) => entry.kind === "gap" && entry.record.evidenceMethod !== "signed-statement"
@@ -256,8 +281,8 @@ describe("a statement is screened before the report shows it", () => {
 });
 
 describe("the rendered report names every unverified duty and why", () => {
-  // The client and server plans have no duty with no case, so the duty with no case comes from the source-declaration plan.
-  const report = assess(planFor(["client", "authorization-server", "source-declaration"]));
+  // No real plan leaves a duty with no case any more, so withSuiteGap makes one.
+  const report = assess(withSuiteGap(planFor(["client", "authorization-server", "source-declaration"])));
   const text = renderAssessmentText(report);
 
   it("lists each in-scope duty with no case and says who must supply what is missing", () => {

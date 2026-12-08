@@ -20,8 +20,27 @@ export interface SignedStatementDuty {
 
 const duty = (id: string, why: string): SignedStatementDuty => ({ requirement: requirementRecord(id), why });
 
-/** Source-declaration publisher duties in Core Section 5 that the declaration alone cannot show. */
+const predicateNameReason =
+  "Core gives no lexical rule separating a human-readable name such as amazon_messages from a name encoding predicates. A statement about the name is not evidence of static registration or of runtime behavior.";
+
+const declarationSlotReasons: ReadonlyMap<string, string> = new Map([
+  [
+    "5.R868-1",
+    "The declaration already defines consent_time_field and cursor_field as separate members by construction; the same field may be named in both. No exchange can distinguish alternative behavior for this clause.",
+  ],
+  [
+    "S12-predicate-based-grant-scoping-3",
+    "Core expresses a design preference for named streams with human-readable semantics. No exchange can establish why the implementation chose named streams or predicates.",
+  ],
+  ["S12-predicate-based-grant-scoping-4", predicateNameReason],
+  ["S12-predicate-based-grant-scoping-4-m", predicateNameReason],
+]);
+
+export const sourceDeclarationSlotReason = (id: string): string | undefined => declarationSlotReasons.get(id);
+
+/** Source-declaration publisher duties in Core Sections 5 and 12 that the declaration alone cannot show. */
 export const SOURCE_DECLARATION_STATEMENT_DUTIES: readonly SignedStatementDuty[] = [
+  ...[...declarationSlotReasons].map(([id, why]) => duty(id, why)),
   duty(
     "5.3-10",
     "Whether a field must be in every disclosed record is the publisher's intent; the schema shows only what the publisher wrote."
