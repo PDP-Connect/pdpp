@@ -7,7 +7,10 @@ import type { ConformanceFamily, FamilyControls, StandInFamily } from "../family
 import type { PdppResponse } from "../http.ts";
 import { requestUrlOnWire } from "../http.ts";
 import type { CapturedRequest } from "../http-evidence-shape.ts";
+import type { OpenProviderAction } from "../provider-action.ts";
 import type { FixtureRecordWrite } from "../record-operator-fixture.ts";
+import type { ResourceCollectionTimeline } from "../resource-collection.ts";
+import type { ProvenanceClass, ResourceProvenanceProbe } from "../resource-provenance.ts";
 
 /** Selects a fixture exchange without changing its Core query parameters. */
 export const RESOURCE_PROBE_HEADER = "x-pdpp-conformance-control";
@@ -209,6 +212,7 @@ export type IntrospectionAnswerChange =
   | "binding-unstored"
   /** Exchange the storage targets of the first two bindings without changing their handles. */
   | "binding-swap"
+  | "source-kind"
   | "grant-major"
   | "declaration-revision"
   /** Each stream's `required_fields` is a string, not an array. */
@@ -236,6 +240,9 @@ export interface ResourceIntrospectionCall {
   /** Decoded fixture facts for local comparisons only. Never include their values in reports. */
   readonly context?: {
     readonly grantVersion?: string;
+    readonly sourceKind?: string;
+    /** Local digest of the authenticated grant with source.kind removed, for a one-input comparison. */
+    readonly grantWithoutSourceKindSha256?: string;
     readonly hasGrant: boolean;
     readonly streamNames?: readonly string[];
     readonly declarationVersion?: string;
@@ -270,6 +277,7 @@ export interface ResourceProtectedRequest {
   readonly at: number;
   readonly inbound: number;
   readonly path: string;
+  readonly provenance?: ProvenanceClass;
   readonly status: number;
 }
 
@@ -280,7 +288,7 @@ export interface ResourceProtectedRequest {
 export interface ResourceIntrospectionFacet {
   /** Move the resource server's clock forward, so cached introspection results age. */
   advance: (seconds: number) => void | Promise<void>;
-  /** Change later answers for this bearer. The optional selector names the stream or instance binding to omit. */
+  /** Change later answers for this bearer. The optional selector names the changed stream, binding, or source kind. */
   answer: (token: string, change: IntrospectionAnswerChange, selector?: string) => void | Promise<void>;
   calls: () => readonly ResourceIntrospectionCall[];
   readonly clientTokenFormat?: "opaque" | "self-contained-jwt";
@@ -377,6 +385,11 @@ export interface ResourceFailureProbe extends ResourcesFamily {
   ) => Promise<{ readonly kind: ResourceFailureKind; readonly denied: boolean } | null>;
 }
 
+export type ResourceProcessingRequest = (
+  streams: readonly ResourceStreamSelection[],
+  permission: string
+) => Promise<PdppResponse>;
+
 export interface ResourcesFamily extends ConformanceFamily<"resources", ResourceControls> {
   /** Independently configured issuer inventory, or an explicit dynamic issuer policy. */
   readonly authorizationServerInventory?: readonly string[] | "not-enumerable";
@@ -430,6 +443,19 @@ export interface ResourcesFamily extends ConformanceFamily<"resources", Resource
       readonly ownerAfter?: Evidence;
     };
   } | null>;
+  /** Open an isolated collection producer and clock against the target's ordinary resource URLs. */
+  readonly openCollectionTimeline?: () => Promise<{
+    readonly family: ResourcesFamily;
+    readonly timeline: ResourceCollectionTimeline;
+    readonly close: () => Promise<void>;
+  }>;
+  /** Open the same deployment immediately before and after enabling a second HTTP contract. */
+  readonly openContractChange?: () => Promise<{
+    readonly family: ResourcesFamily;
+    readonly secondContract: string;
+    readonly enable: () => Promise<void>;
+    readonly close: () => Promise<void>;
+  }>;
   /**
    * Provision the target's evidence profile or the pinned conformance profile
    * through a deployed producer, ordinary grants and independent key setup.
@@ -437,12 +463,32 @@ export interface ResourcesFamily extends ConformanceFamily<"resources", Resource
    */
   readonly openEvidenceProfile?: () => Promise<EvidenceProfileFixture | TargetEvidenceProfileFixture>;
   /**
+   * Provision the requested disposable configuration through normal deployment controls.
+   * The complete installed profile set comes from the operator's inventory, independent of resource metadata.
+   */
+  readonly openExtensionDeployment?: (configuration: "core-only" | "registered-evidence") => Promise<{
+    readonly family: ResourcesFamily;
+    readonly installedProfiles: readonly string[];
+    /** Exercise the actual authorization request with a separately named processing permission. */
+    readonly requestProcessingPermission?: ResourceProcessingRequest;
+    readonly close: () => Promise<void>;
+  }>;
+  /**
    * A real target must provide a disposable operator control for the requested failure kind and
    * a trace correlated with an ordinary read. For rate-limit, isolate one grant with one available
    * protected read, then reject the next identical read through the actual limiter. The trace must
    * indicate the limiter's decision independently of the HTTP response encoding.
    */
   readonly openFailureProbe?: (kind: ResourceFailureKind) => Promise<ResourceFailureProbe>;
+  /** Open the complete configured inventory of independently reachable protected sources in one deployment. */
+  readonly openProtectedSources?: () => Promise<{
+    readonly sources: readonly ResourcesFamily[];
+    readonly close: () => Promise<void>;
+  }>;
+  /** Provision independently configured source classification and producer stream semantics. */
+  readonly openProvenanceProbe?: () => Promise<ResourceProvenanceProbe>;
+  /** A provider profile binding with independent data and action authorization. */
+  readonly openProviderAction?: OpenProviderAction;
   /**
    * Open controls for an isolated, separated deployment. The ordinary resource URLs and bearers on
    * this family must exercise the configured issuer over HTTP and support owner self-export and client
@@ -632,6 +678,20 @@ export type ResourceFault =
   | "RS-16b"
   | "8.L2187a"
   | "8.L2197a"
+  | "RS-25b"
+  | "RS-25c"
+  | "RS-27a"
+  | "RS-27b"
+  | "8.L2038b"
+  | "8.L2056a"
+  | "8.L2060c"
+  | "8.L2060d"
+  | "S12-extensions-2"
+  | "8.17-8"
+  | "RS-11b"
+  | "S12-extensions-1"
+  | "RS-17"
+  | "RS-25e"
   | "8.L2197b"
   | "8.L2232c"
   | "8.L2334a"
@@ -781,6 +841,20 @@ export const RESOURCE_FAULTS = [
   "RS-16b",
   "8.L2187a",
   "8.L2197a",
+  "RS-25b",
+  "RS-25c",
+  "RS-27a",
+  "RS-27b",
+  "8.L2038b",
+  "8.L2056a",
+  "8.L2060c",
+  "8.L2060d",
+  "S12-extensions-2",
+  "8.17-8",
+  "RS-11b",
+  "S12-extensions-1",
+  "RS-17",
+  "RS-25e",
   "8.L2197b",
   "8.L2232c",
   "8.L2334a",

@@ -108,6 +108,64 @@ test("the cases take every identity from the family's fixture", async () => {
   }
 });
 
+test("new metadata, version, provenance, freshness and action probes name absent deployment inputs", async () => {
+  const standIn = await startResourceStandIn();
+  try {
+    const family: ResourcesFamily = {
+      kind: standIn.kind,
+      limits: standIn.limits,
+      queryBase: standIn.queryBase,
+      resource: standIn.resource,
+      protectedUrl: standIn.protectedUrl,
+      fixture: standIn.fixture,
+      grant: standIn.grant,
+    };
+    const cases = [
+      ["8.L2038b", "operator inventory of multiple"],
+      ["8.L2056a", "complete inventory"],
+      ["8.L2060c", "complete inventory"],
+      ["8.L2060d", "complete inventory"],
+      ["S12-extensions-1", "complete inventory"],
+      ["S12-extensions-2", "complete inventory"],
+      ["8.17-8", "control enabling another HTTP contract"],
+      ["RS-11b", "control enabling another HTTP contract"],
+      ["RS-17", "known-provenance RS decision"],
+      ["RS-25b", "collection producer and independently controllable clock"],
+      ["RS-25c", "collection producer and independently controllable clock"],
+      ["RS-27a", "independently issued action permission and data grant"],
+      ["RS-27b", "independently issued action permission and data grant"],
+    ] as const;
+    for (const [record, missing] of cases) {
+      const probe = RESOURCE_CASES.find((item) => item.requirements.some(({ id }) => id === record));
+      assert.ok(probe, record);
+      // biome-ignore lint/performance/noAwaitInLoops: verify the requirement-specific reason on each case.
+      const [result] = await runFamilyAssertions(probe, { families: { resources: family } });
+      assert.ok(result?.outcome === "not-verified", JSON.stringify(result));
+      assert.equal(result.cause, "target", record);
+      assert.ok(result.missingInput.includes(missing), `${record}: ${result.missingInput}`);
+    }
+    const freshness = RESOURCE_CASES.find(({ caseId }) => caseId.startsWith("RS-25e/"));
+    assert.ok(freshness);
+    await behind(
+      {
+        edit: (_exchange, reply) => {
+          const { freshness: _freshness, ...body } = parseAnswer(reply);
+          const data = Array.isArray(body.data) ? body.data.map(({ freshness: _entry, ...row }) => row) : body.data;
+          return reply.status === 200 ? json(reply, { ...body, ...(data !== undefined && { data }) }) : reply;
+        },
+      },
+      async (withoutFreshness) => {
+        const [result] = await runFamilyAssertions(freshness, { families: { resources: withoutFreshness } });
+        assert.ok(result?.outcome === "not-verified", JSON.stringify(result));
+        assert.equal(result.cause, "target");
+        assert.ok(result.missingInput.includes("optional freshness array"));
+      }
+    );
+  } finally {
+    await standIn.close();
+  }
+});
+
 const RS6_MISSING = [
   ["8.L2334a/single-read-returns-the-chosen-key", "decoded deciding resource exchange"],
   // A bare 404 cannot establish that a successful delete removed the selected record.

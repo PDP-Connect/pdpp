@@ -6,6 +6,7 @@
 // the protected resource metadata. Each freshness fault changes the one thing its case observes.
 
 import type { ResourceFault, ResourceStreamFixture, ResourceStreamSelection } from "../families/resources.ts";
+import type { collectionHistory } from "./collection-history.ts";
 import type { Exchange, Reply } from "./resources-faults.ts";
 
 /** The granularity this stand-in declares and coarsens client freshness to: the least Core allows (8.L2048a). */
@@ -36,6 +37,9 @@ export const FRESHNESS_FAULTS = {
   "8.L2187a": none,
   "8.L2197a": none,
   "8.L2197b": none,
+  "RS-25b": none,
+  "RS-25c": none,
+  "RS-25e": none,
 } as const satisfies Partial<Record<ResourceFault, () => undefined>>;
 
 const METADATA_PATH = "/.well-known/oauth-protected-resource";
@@ -100,7 +104,7 @@ function shifted(value: unknown): unknown {
 }
 
 /** One stand-in's freshness. Its collections all finished before it started, so the clean values never move. */
-export function freshnessFront(now = Date.now()): FreshnessFront {
+export function freshnessFront(now = Date.now(), history?: ReturnType<typeof collectionHistory>): FreshnessFront {
   const started = Math.floor(now / 1000);
   // A collection that finished five intervals back, off an interval boundary so that coarsening shows.
   const collected = floorTo(started - 5 * G, G) + 2400;
@@ -121,26 +125,37 @@ export function freshnessFront(now = Date.now()): FreshnessFront {
     return granted === undefined ? undefined : (granted.instanceIds ?? fixture.instanceIds ?? []);
   }
 
+  function staticSuccess(active: ResourceFault | undefined, surface: Surface): number | string | null {
+    const at = collected + moved;
+    if (active === "8.L2195a") {
+      return instant(at);
+    }
+    if (active === "8.10-6") {
+      return instant(floorTo(Math.floor(Date.now() / 1000), G));
+    }
+    if (active === "8.L2195d") {
+      return floorTo(at, G);
+    }
+    return instant(floorTo(at, active === "8.L2195e" && surface === "listing" ? G / 2 : G));
+  }
+
   function clientEntry(
     active: ResourceFault | undefined,
     stream: string,
     instanceId: string,
-    surface: Surface
+    surface: Surface,
+    selection: ResourceStreamSelection | undefined
   ): Record<string, unknown> {
-    const at = collected + moved;
-    let success: unknown = instant(floorTo(at, G));
-    if (active === "8.L2195a") {
-      success = instant(at);
-    } else if (active === "8.10-6") {
-      success = instant(floorTo(Math.floor(Date.now() / 1000), G));
-    } else if (active === "8.L2195d") {
-      success = floorTo(at, G);
-    } else if (active === "8.L2195e" && surface === "listing") {
-      success = instant(floorTo(at, G / 2));
+    const last = history?.last(stream, instanceId, selection, G * 1000, active === "RS-25b", active === "RS-25c");
+    let success = staticSuccess(active, surface);
+    if (last !== undefined) {
+      success = last === null ? null : instant(last);
     }
     return {
       instance_id: instanceId,
       last_success_at: success,
+      collection_count: 1,
+      ...(active === "RS-25e" ? { stale: true } : {}),
       ...(active === "8.L2179d" ? { stream } : {}),
       ...(active === "8.L2185a" ? { last_failure_at: instant(failed) } : {}),
       ...(active === "8.L2193a" ? { last_error_at: instant(failed) } : {}),
@@ -169,7 +184,15 @@ export function freshnessFront(now = Date.now()): FreshnessFront {
     if (active === "8.L2179a") {
       chosen = [...chosen, inputs.absentInstance];
     }
-    const list = chosen.map((id) => clientEntry(active, stream, id, surface));
+    const list = chosen.map((id) =>
+      clientEntry(
+        active,
+        stream,
+        id,
+        surface,
+        inputs.selection?.find(({ name }) => name === stream)
+      )
+    );
     const [first] = list;
     if (active === "8.L2179c" && first !== undefined) {
       list.push({ ...first });
