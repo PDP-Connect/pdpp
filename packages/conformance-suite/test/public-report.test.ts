@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { renderAssessmentMarkdown } from "../src/report/assessment-markdown.ts";
 import * as publish from "../src/report/publish.ts";
-import type { AssessmentReport, AssertionPlanItem, RecordAssessment } from "../src/report/result.ts";
+import type { AssertionPlanItem, AssessmentReport, RecordAssessment } from "../src/report/result.ts";
 import { buildAssessmentReport, countRecords } from "../src/report/result.ts";
 
 const REVISION = "1234567890abcdef1234567890abcdef12345678";
@@ -17,8 +17,13 @@ const RULES: readonly AssertionPlanItem[] = [
   {
     caseId: "client/case",
     requirement: {
-      id: "CL-1", role: "client", coreLine: 200, text: "The client MUST report the observation.",
-      level: "must", evidenceMethod: "exchange", trigger: { kind: "unconditional" },
+      id: "CL-1",
+      role: "client",
+      coreLine: 200,
+      text: "The client MUST report the observation.",
+      level: "must",
+      evidenceMethod: "exchange",
+      trigger: { kind: "unconditional" },
     },
   },
 ];
@@ -28,25 +33,43 @@ function assessment(reviewer?: string): AssessmentReport {
   const ordinary = buildAssessmentReport({
     subject: { id: "Synthetic hosted client", version: "1", limits: [] },
     plan: RULES,
-    results: [{
-      caseId: "client/case", outcome: "pass",
-      evidence: [{ source: DIRECT_SOURCE, observation: "The endpoint returned the observation." }],
-    }],
+    results: [
+      {
+        caseId: "client/case",
+        outcome: "pass",
+        evidence: [{ source: DIRECT_SOURCE, observation: "The endpoint returned the observation." }],
+      },
+    ],
   });
   const condition = { coreLine: 211, condition: "The target retains a copy." };
   const records: RecordAssessment[] = [
     ...ordinary.records,
     {
-      basis: "declared-inapplicable", caseIds: [], missingInputs: [], outcome: "not-applicable",
-      record: { ...RULES[0]!.requirement, id: "CL-2", coreLine: 212, trigger: { kind: "core-condition", ...condition } },
+      basis: "declared-inapplicable",
+      caseIds: [],
+      missingInputs: [],
+      outcome: "not-applicable",
+      record: {
+        ...RULES[0]!.requirement,
+        id: "CL-2",
+        coreLine: 212,
+        trigger: { kind: "core-condition", ...condition },
+      },
       declaredInapplicability: { condition, evidence: EVIDENCE },
     },
     {
-      basis: "other-party", caseIds: [], missingInputs: [], outcome: "other-party",
+      basis: "other-party",
+      caseIds: [],
+      missingInputs: [],
+      outcome: "other-party",
       record: { ...RULES[0]!.requirement, id: "CL-3", coreLine: 213 },
       otherParty: {
-        basis: "The app owns the retained copy.", coreLines: ["214"], dataHolder: "The app",
-        declarationSource: "src/app/[id]/route.ts:15", groupId: "retained", groupTitle: "Retained data",
+        basis: "The app owns the retained copy.",
+        coreLines: ["214"],
+        dataHolder: "The app",
+        declarationSource: "src/app/[id]/route.ts:15",
+        groupId: "retained",
+        groupTitle: "Retained data",
       },
     },
   ];
@@ -55,16 +78,23 @@ function assessment(reviewer?: string): AssessmentReport {
     counts: countRecords(records, ordinary.outOfScope, ordinary.signedStatements),
     records,
     implementationStatement: {
-      facts: { custody: EVIDENCE }, implementation: "Synthetic hosted client", revision: REVISION, schemaVersion: 1,
+      facts: { custody: EVIDENCE },
+      implementation: "Synthetic hosted client",
+      revision: REVISION,
+      schemaVersion: 1,
       ...(reviewer ? { reviewer } : {}),
     },
   };
 }
 
 const PRIVATE_LOCATIONS = /src\/|(?:relay\.ts|route\.ts|package\.json):\d/u;
-const rows = (report: AssessmentReport) => report.records.map(({ record, outcome, basis }) => ({
-  id: record.id, coreLine: record.coreLine, outcome, basis,
-}));
+const rows = (report: AssessmentReport) =>
+  report.records.map(({ record, outcome, basis }) => ({
+    id: record.id,
+    coreLine: record.coreLine,
+    outcome,
+    basis,
+  }));
 
 test("public assessment Markdown removes source citations while preserving claims, reviewer, revision and Core lines", () => {
   const full = assessment(REVIEWER);
@@ -74,7 +104,9 @@ test("public assessment Markdown removes source citations while preserving claim
   assert.ok(markdown.includes("code-level evidence held by the reviewer"));
   assert.ok(markdown.includes(CLAIM));
   assert.ok(markdown.includes(DIRECT_SOURCE));
-  for (const { coreLine } of rows(full)) assert.ok(markdown.includes(`Core line ${coreLine}`));
+  for (const { coreLine } of rows(full)) {
+    assert.ok(markdown.includes(`Core line ${coreLine}`));
+  }
   assert.match(renderAssessmentMarkdown(full), PRIVATE_LOCATIONS);
 });
 

@@ -20,10 +20,10 @@ export interface SourceArtifactsFamily extends ConformanceFamily<"sourceArtifact
    * binding check (Core line 936).
    */
   readonly acceptedResourceIdentifier?: string;
-  /** Field names observed independently on the source platform (Core 4.8-1). */
-  readonly platformFieldNames?: readonly string[];
   /** Read both forms from a single snapshot, when the adapter can supply one. */
   captureArtifact?: (includeText: boolean) => DeclarationArtifact;
+  /** Field names observed independently on the source platform (Core 4.8-1). */
+  readonly platformFieldNames?: readonly string[];
 }
 
 type TextCapture =

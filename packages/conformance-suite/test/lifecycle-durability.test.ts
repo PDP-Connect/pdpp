@@ -6,6 +6,8 @@ import { it } from "node:test";
 import type { TargetAdapter } from "../src/harness/adapter.ts";
 import type { LifecycleFixture } from "../src/harness/lifecycle-deployment.ts";
 import { makeContext, runCase } from "../src/harness/runner.ts";
+import type { LifecycleDefect } from "../src/harness/standins/lifecycle-deployment.ts";
+import { createLifecycleDeployment } from "../src/harness/standins/lifecycle-deployment.ts";
 import { buildAssessmentPlan, legacyAssertionResults } from "../src/report/plan.ts";
 import { LIFECYCLE_CACHE_CASES } from "../src/tests/lifecycle-cache.ts";
 import { LIFECYCLE_DURABILITY_CASES } from "../src/tests/lifecycle-durability.ts";
@@ -18,8 +20,6 @@ import { LIFECYCLE_RECOVERY_EVIDENCE_CASES } from "../src/tests/lifecycle-recove
 import { LIFECYCLE_RETENTION_REPORT_CASES } from "../src/tests/lifecycle-retention-reports.ts";
 import { LIFECYCLE_REVOCATION_CASES } from "../src/tests/lifecycle-revocation.ts";
 import { TOKEN_LIFECYCLE_CASES } from "../src/tests/token-lifecycle.ts";
-import type { LifecycleDefect } from "../src/harness/standins/lifecycle-deployment.ts";
-import { createLifecycleDeployment } from "../src/harness/standins/lifecycle-deployment.ts";
 import { LIFECYCLE_PROOFS } from "./fixtures/lifecycle-deployment-proofs.ts";
 
 const CASE_THREW = /Case threw/u;

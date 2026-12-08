@@ -23,7 +23,10 @@ const issue = (result: Awaited<ReturnType<typeof read>>, id: string) => {
   return row;
 };
 
-function fixture(t: TestContext, options: { unknownItem?: boolean; tombstoneEvidence?: boolean } = {}): ResourcesFamily {
+function fixture(
+  t: TestContext,
+  options: { unknownItem?: boolean; tombstoneEvidence?: boolean } = {}
+): ResourcesFamily {
   let current = "";
   let deleted = false;
   const row = (id: string) => ({ object: "record", id, instance_id: STORE, stream: "items" });
@@ -31,10 +34,12 @@ function fixture(t: TestContext, options: { unknownItem?: boolean; tombstoneEvid
     const url = new URL(input);
     assert.equal(url.origin, ORIGIN);
     if (url.href === `${RECORDS}/seed`) {
-      return Promise.resolve(Response.json({
-        ...row("seed"),
-        ...(options.unknownItem && { evidence: [{}] }),
-      }));
+      return Promise.resolve(
+        Response.json({
+          ...row("seed"),
+          ...(options.unknownItem && { evidence: [{}] }),
+        })
+      );
     }
     assert.equal(`${url.origin}${url.pathname}`, RECORDS);
     assert.ok(current);
@@ -44,9 +49,11 @@ function fixture(t: TestContext, options: { unknownItem?: boolean; tombstoneEvid
     }
     assert.equal(url.searchParams.get("changes_since"), "complete-fixture-page");
     assert.equal(deleted, true);
-    return Promise.resolve(Response.json({
-      data: [{ ...row(current), deleted: true, ...(options.tombstoneEvidence && { evidence: [] }) }],
-    }));
+    return Promise.resolve(
+      Response.json({
+        data: [{ ...row(current), deleted: true, ...(options.tombstoneEvidence && { evidence: [] }) }],
+      })
+    );
   });
   return {
     kind: "resources",

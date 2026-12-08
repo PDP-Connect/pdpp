@@ -255,12 +255,13 @@ function gapView(
   attestation?: string
 ) {
   return {
-    ...(basis === "signed-statement" && reason !== undefined && {
-      statementSlot: {
-        reason: assessmentText(reason),
-        label: attestation ?? "Needs the implementer's signed statement",
-      },
-    }),
+    ...(basis === "signed-statement" &&
+      reason !== undefined && {
+        statementSlot: {
+          reason: assessmentText(reason),
+          label: attestation ?? "Needs the implementer's signed statement",
+        },
+      }),
     requiredStatement: requiredStatement === undefined ? undefined : assessmentText(requiredStatement),
     requirementId: assessmentText(record.id),
     coreLine: record.coreLine,

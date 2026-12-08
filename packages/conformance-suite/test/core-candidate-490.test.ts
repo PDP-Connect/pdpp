@@ -97,7 +97,13 @@ function crosswalkRow(surface: string): string {
 }
 
 function coreContains(first: number, last: number, phrase: string): void {
-  assert.ok(coreLines.slice(first - 1, last).join("\n").includes(phrase), `Core ${first}-${last} does not contain: ${phrase}`);
+  assert.ok(
+    coreLines
+      .slice(first - 1, last)
+      .join("\n")
+      .includes(phrase),
+    `Core ${first}-${last} does not contain: ${phrase}`
+  );
 }
 
 test("freshness crosswalk cites the optional authority as well as the triggered duties", () => {

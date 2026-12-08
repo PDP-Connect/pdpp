@@ -9,8 +9,14 @@ import { isObject } from "../source/family-oracles.ts";
 const requirement = requirementRecord("4.8-1");
 const evidenceSource = "Captured declaration and independently supplied platform field names";
 const timestampNames = [
-  { reserved: "source_created_at", aliases: ["created_at", "createdAt", "creation_time", "creationTime", "created_time"] },
-  { reserved: "source_updated_at", aliases: ["updated_at", "updatedAt", "modified_at", "modifiedAt", "update_time", "updateTime"] },
+  {
+    reserved: "source_created_at",
+    aliases: ["created_at", "createdAt", "creation_time", "creationTime", "created_time"],
+  },
+  {
+    reserved: "source_updated_at",
+    aliases: ["updated_at", "updatedAt", "modified_at", "modifiedAt", "update_time", "updateTime"],
+  },
 ] as const;
 
 export const RESERVED_SOURCE_NAME_CASES: readonly FamilyCase<"sourceArtifacts">[] = [
@@ -24,7 +30,8 @@ export const RESERVED_SOURCE_NAME_CASES: readonly FamilyCase<"sourceArtifacts">[
         return {
           outcome: "not-verified",
           cause: "target",
-          missingInput: "The source platform's independently observed field-name list (platformFieldNames) for Core 4.8-1",
+          missingInput:
+            "The source platform's independently observed field-name list (platformFieldNames) for Core 4.8-1",
         };
       }
       const platform = new Set(family.platformFieldNames);
@@ -36,7 +43,9 @@ export const RESERVED_SOURCE_NAME_CASES: readonly FamilyCase<"sourceArtifacts">[
         return {
           outcome: "not-applicable",
           condition: { condition, coreLine },
-          evidence: [{ source: evidenceSource, observation: "The platform field list names neither reserved timestamp." }],
+          evidence: [
+            { source: evidenceSource, observation: "The platform field list names neither reserved timestamp." },
+          ],
         };
       }
 
@@ -69,12 +78,15 @@ export const RESERVED_SOURCE_NAME_CASES: readonly FamilyCase<"sourceArtifacts">[
       if (unreadable || observed.size < expected.length || expected.length === 0) {
         return {
           outcome: "not-verified",
-          missingInput: "Readable declared stream fields corresponding to the observed platform timestamps for Core 4.8-1",
+          missingInput:
+            "Readable declared stream fields corresponding to the observed platform timestamps for Core 4.8-1",
         };
       }
       return {
         outcome: "pass",
-        evidence: [{ source: evidenceSource, observation: "The observed platform timestamps use reserved field names." }],
+        evidence: [
+          { source: evidenceSource, observation: "The observed platform timestamps use reserved field names." },
+        ],
       };
     },
   },

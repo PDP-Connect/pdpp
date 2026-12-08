@@ -53,7 +53,10 @@ function signed(requirementIds: readonly string[], checksum = subjectSha256(pins
     issuedAt: "2026-11-01T00:00:00Z",
     expiresAt: "2027-11-01T00:00:00Z",
   };
-  return { ...fields, signature: sign(null, Buffer.from(statementPayload(fields)), keys.privateKey).toString("base64") };
+  return {
+    ...fields,
+    signature: sign(null, Buffer.from(statementPayload(fields)), keys.privateKey).toString("base64"),
+  };
 }
 
 test("the four source Core records plan and render as signed-statement slots", () => {
@@ -74,7 +77,11 @@ test("the four source Core records plan and render as signed-statement slots", (
     const label = `Needs the implementer's signed statement · ${id} · Core line ${line}\n`;
     const start = rendered.indexOf(label);
     assert.ok(start >= 0, id);
-    const block = rendered.slice(start + label.length).split("\n").slice(0, 2).join("\n");
+    const block = rendered
+      .slice(start + label.length)
+      .split("\n")
+      .slice(0, 2)
+      .join("\n");
     assert.ok(block.includes(requirementRecord(id).text), id);
     assert.ok(block.includes(reason), id);
   }

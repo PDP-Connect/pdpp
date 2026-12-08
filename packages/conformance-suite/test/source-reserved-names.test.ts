@@ -36,16 +36,21 @@ test("the reserved timestamp passes, and the declaration-only fault fails only 4
   fixture.fault(RECORD);
   const fault = await run();
   assert.equal(fixture.platformFieldNames, PLATFORM_FIELDS);
-  assert.deepEqual(fault.filter(({ outcome }) => outcome === "fail").map(({ caseId }) => caseId), [candidate.caseId]);
+  assert.deepEqual(
+    fault.filter(({ outcome }) => outcome === "fail").map(({ caseId }) => caseId),
+    [candidate.caseId]
+  );
   assert.equal(fault.find(({ caseId }) => caseId === SIBLING)?.outcome, "pass");
   assert.ok(fault.every(({ outcome }) => outcome === "pass" || outcome === "fail"));
 });
 
 test("missing platform evidence is target Not verified, not inferred from the declaration", async () => {
-  const result = await runFamilyCase(registeredCase(), { families: { sourceArtifacts: createSourceArtifactStandIn() } });
+  const result = await runFamilyCase(registeredCase(), {
+    families: { sourceArtifacts: createSourceArtifactStandIn() },
+  });
   assert.ok(result.outcome === "not-verified");
   assert.equal(result.cause, "target");
-  assert.match(result.missingInput, /platformFieldNames/);
+  assert.match(result.missingInput, /platformFieldNames/u);
 });
 
 test("an observed update time must use source_updated_at; no timestamps is Not applicable", async () => {

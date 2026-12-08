@@ -4,7 +4,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { startClientFixture } from "../src/harness/client-adapter.ts";
-import { type PdppResponse, request } from "../src/harness/http.ts";
+import type { PdppResponse } from "../src/harness/http.ts";
+import { request } from "../src/harness/http.ts";
 import type { OwnerLifecycleFixture } from "../src/harness/owner-lifecycle.ts";
 import { runFamilyAssertions } from "../src/harness/runner.ts";
 import { OWNER_ENDING_CASES } from "../src/tests/owner-lifecycle-ending.ts";
@@ -52,14 +53,17 @@ function changeNotices(change: (notice: Notice) => Notice, selected = false): Fi
             assert.ok(Array.isArray(value.grants) && value.grants.length > 0);
             const grants = value.grants.map((row) => (row.delete ? { ...row, delete: change(row.delete) } : row));
             // The suite captures the synthetic response body itself, rather than editing an already-captured object.
-            return request(reviewEndpoint, reviewEndpoint, { fetch: () => Promise.resolve(Response.json({ ...value, grants })) });
+            return request(reviewEndpoint, reviewEndpoint, {
+              fetch: () => Promise.resolve(Response.json({ ...value, grants })),
+            });
           }
           return {
             ...surface,
             ...(!selected && review && { review: async (scope) => capture(await review(scope)) }),
-            ...(selected && reviewDisposition && {
-              reviewDisposition: async (scope, disposition) => capture(await reviewDisposition(scope, disposition)),
-            }),
+            ...(selected &&
+              reviewDisposition && {
+                reviewDisposition: async (scope, disposition) => capture(await reviewDisposition(scope, disposition)),
+              }),
           };
         }),
       },
