@@ -22,6 +22,7 @@ export type {
   MultiInstanceFixture,
   PassiveOperatorEvidence,
   RefreshableGrant,
+  RefreshRefusal,
   ResourceReferenceFixture,
   SeededStream,
   SelectionOutcome,
@@ -70,6 +71,7 @@ export type {
   IsolatedRecordReader,
   OpenRecordReader,
 } from "./harness/client-record-reader.ts";
+export type { ClientFixtureRecord } from "./harness/client-resources.ts";
 export type { ClientFixtureSource, ClientFixtureStream } from "./harness/client-selection.ts";
 export { DATA_ACCESS, DEFAULT_SOURCES } from "./harness/client-selection.ts";
 export type {
@@ -105,12 +107,14 @@ export type { HeldDataClient, HeldDataClientOptions, HeldDataFamily } from "./ha
 export { HELD_DATA_FAULTS, HELD_DATA_STAND_IN_LIMIT } from "./harness/families/held-data.ts";
 export type {
   IntrospectionAnswerChange,
+  ResourceCast,
   ResourceControls,
   ResourceFault,
   ResourceGrant,
   ResourceIntrospectionCall,
   ResourceIntrospectionFacet,
   ResourceProtectedRequest,
+  ResourceStreamFixture,
   ResourceStreamSelection,
   ResourcesFamily,
   ResourceTimeRevision,

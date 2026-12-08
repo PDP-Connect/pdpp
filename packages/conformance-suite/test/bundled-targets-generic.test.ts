@@ -1,0 +1,29 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+import assert from "node:assert/strict";
+import { readdirSync, readFileSync } from "node:fs";
+import { test } from "node:test";
+
+const BUNDLED_TARGET_IMPORT = /^import .* from "\.\/targets\/(?<file>[^"]+)";$/gmu;
+
+// A product keeps its target in its own repository (docs/targets/README.md). The suite bundles only its
+// self-test and the generic HTTP target; anything else here is a product target that has not moved out.
+test("the CLI registers only the bundled self-test and the generic HTTP target", () => {
+  const cli = readFileSync(new URL("../src/cli.ts", import.meta.url), "utf8");
+  const bundled = [...new Set([...cli.matchAll(BUNDLED_TARGET_IMPORT)].map((match) => match.groups?.file ?? ""))].sort(
+    (a, b) => a.localeCompare(b)
+  );
+  assert.deepEqual(bundled, ["http-target.ts", "self-test-adapter.ts"]);
+});
+
+test("the bundled target modules and inputs are the generic ones", () => {
+  const names = (folder: string) => readdirSync(new URL(folder, import.meta.url)).sort((a, b) => a.localeCompare(b));
+  assert.deepEqual(names("../src/targets/"), [
+    "http-target.ts",
+    "self-test-adapter.ts",
+    "self-test-families.ts",
+    "self-test-server.ts",
+  ]);
+  assert.deepEqual(names("../targets/"), ["http-target.example.json", "self-test.expected.json", "site-sandbox.json"]);
+});

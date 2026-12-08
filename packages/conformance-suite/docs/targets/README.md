@@ -56,21 +56,8 @@ target in its own repository.
 | HTTP targets described by a JSON config (`http-target.example.json`)    | here                         | These are generic, with no product code.                                                                                                                           |
 | Hosted client service fixture (`test/fixtures/hosted-client-target.ts`) | here                         | It has made-up sources. The suite's own tests of the hosted-client path use it.                                                                                    |
 | Wire OAuth fixture (`test/fixtures/wire-oauth-target.ts`)               | here                         | A neutral adapter the suite's own tests use to judge what a loopback AS answers on the wire.                                                                       |
-| Vana Personal Server (`vana-personal-server.ts`, `vana-ps-*.ts`)        | here, for now                | Planned move: see below.                                                                                                                                           |
 | Any other product target                                                | the product's own repository | Its owner runs it against a pinned suite commit.                                                                                                                   |
 
 UU API's target is in `vana-com/uu-api` (`conformance/`). Data Connect's is in `PDP-Connect/data-connect`
-(`conformance/`).
-
-### Planned move
-
-The Vana Personal Server target will move out the same way the others did:
-
-1. Export from `src/index.ts` each internal name that the target's modules and tests import.
-2. Move the target's modules, launcher scripts, reports and target plan (`docs/targets/<name>.md`) to the product's
-   repository. Its ICS becomes data that its own module declares.
-3. Replace any suite test that used the product's statement or code with a neutral fixture, and keep its
-   assertions. Move the product's own tests with it.
-4. Pin a suite commit in the product's repository. Then show that a report from the new location has the same
-   per-record outcomes as a report from this repository at the same product and suite commits.
-5. Remove the target's entry from `src/cli.ts`. It then loads by module path, like any other target.
+(`conformance/`). The Vana Personal Server's, with Vana Account as its owner consent screen, is in
+`vana-com/personal-server-ts` (`conformance/`).
