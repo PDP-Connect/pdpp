@@ -1134,7 +1134,9 @@ export function createUuApiAdapter(
       return {
         appFacingOutput: () => appOutput.slice(),
         authorize,
-        ...(account ? { authorizationBroker: { name: "Vana Account" } } : {}),
+        ...(accountPeer && account
+          ? { authorizationBroker: { name: "Vana Account", exchanges: accountPeer.authorizationExchanges } }
+          : {}),
         ...(authorizationResultSources && account
           ? { authorizationResultSources, authorizeSeparateGrants, openIssuerBoundClient }
           : {}),

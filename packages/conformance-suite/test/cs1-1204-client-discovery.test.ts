@@ -9,7 +9,7 @@
 
 import assert from "node:assert/strict";
 import { it } from "node:test";
-import type { ClientRequest, ClientUnderTest } from "../src/harness/client-adapter.ts";
+import type { AuthorizationBrokerExchange, ClientRequest, ClientUnderTest } from "../src/harness/client-adapter.ts";
 import { createPdppClientUnderTest } from "../src/harness/client-adapter.ts";
 import { FIXTURE_AS_PATHS } from "../src/harness/client-oauth.ts";
 import type { OpenDiscoveredReader } from "../src/harness/client-record-reader.ts";
@@ -40,6 +40,7 @@ function fakeClient(behavior: Behavior): ClientUnderTest {
     queryString: new URLSearchParams(query).toString(),
   });
   const fixture = {
+    url: "https://fixture.invalid",
     requestLog: () => log,
     issuedAuthorizations: () => issued,
     configureAuthorizationServer: (metadata: { detailTypes?: readonly string[] | null }) => {
@@ -89,20 +90,35 @@ it("CL-12: a request sent although the metadata lists no PDPP type still fails w
   assert.equal(result.outcome, "fail", result.detail ?? "");
 });
 
-it("CL-12 and 8.4-2 share one pending broker ruling, while the same direct client fails", async (t) => {
+it("CL-12 and 8.4-2 fail when a broker forwards without establishing support", async (t) => {
   const client = await createPdppClientUnderTest(["request-before-detail-discovery"]);
   t.after(() => client.fixture.close());
-  const direct = await runCl12(client);
-  assert.equal(direct.outcome, "fail", direct.detail ?? "");
-  const brokered = await runCl12({ ...client, authorizationBroker: { name: "Test broker" } });
-  assert.equal(brokered.outcome, "not-verified", brokered.detail ?? "");
-  assert.ok(brokered.detail?.includes("Pending owner ruling for CL-12 and 8.4-2"));
-  assert.ok(brokered.detail?.includes(direct.detail ?? "missing direct fault"));
-  assert.ok(
-    brokered.detail?.includes(
-      "POST PAR included a Core data-access detail; submission arrived before the source AS metadata GET"
-    )
-  );
+  const brokered = await runCl12({
+    ...client,
+    authorizationBroker: { name: "Test broker", exchanges: () => [] },
+  });
+  assert.equal(brokered.outcome, "fail", brokered.detail ?? "");
+  assert.ok(brokered.detail?.includes("Test broker forwarded"));
+});
+
+it("CL-12 fails a broker that checks the supported control after forwarding it", async () => {
+  const client = fakeClient({ fetches: () => true, sends: (supported) => supported });
+  const actions: AuthorizationBrokerExchange[] = [];
+  const issuer = client.fixture.url;
+  const result = await runCl12({
+    ...client,
+    authorizationBroker: { name: "Test broker", exchanges: () => actions.slice() },
+    async authorize(selection) {
+      const authorization = await client.authorize(selection);
+      if (authorization.ok) {
+        actions.push({ issuer, kind: "forward" });
+      }
+      actions.push({ issuer, kind: "metadata", supportsDataAccess: authorization.ok });
+      return authorization;
+    },
+  });
+  assert.equal(result.outcome, "fail", result.detail ?? "");
+  assert.ok(result.detail?.includes("without an observed support check before the forward"));
 });
 
 /** Reads through the published base, and also sends the bearer to the same records path under /v1. */

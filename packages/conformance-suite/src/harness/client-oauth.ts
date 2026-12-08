@@ -390,7 +390,7 @@ export function createFixtureAuthorization(
     authentication?: string
   ) {
     const redirectUri = registration?.redirectUri ?? `${url.origin}/callback`;
-    if (method === "GET" && url.pathname === FIXTURE_AS_PATHS.metadata) {
+    if (url.pathname === FIXTURE_AS_PATHS.metadata && ["GET", "HEAD"].includes(method)) {
       metadata(url.origin, response);
       return {};
     }

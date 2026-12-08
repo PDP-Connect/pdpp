@@ -18,6 +18,8 @@ import type { KeyObject } from "node:crypto";
 import { createSign, generateKeyPairSync, randomUUID } from "node:crypto";
 import type { IncomingMessage, Server, ServerResponse } from "node:http";
 import { createServer } from "node:http";
+import type { AuthorizationBrokerExchange } from "../harness/client-adapter.ts";
+import { FIXTURE_AS_PATHS } from "../harness/client-oauth.ts";
 
 export const HANDOFF_TYP = "pdpp-handoff+jwt";
 export const HANDOFF_JWKS_PATH = "/.well-known/pdpp-handoff-jwks.json";
@@ -104,6 +106,7 @@ export interface PushedRecovery {
 
 export interface AccountPeer {
   readonly attach: (binding: AccountPeerBinding) => void;
+  readonly authorizationExchanges: () => readonly AuthorizationBrokerExchange[];
   readonly close: () => Promise<void>;
   readonly detach: (clientId?: string) => void;
   /** Exchanges the peer served, in order. */
@@ -331,7 +334,11 @@ async function relay(
 
 /** Start the peer on a loopback port (0 picks one). The suite process owns it; `close` ends it. */
 export async function startAccountPeer(
-  options: { readonly diagnose?: (diagnostic: AccountPeerDiagnostic) => void; readonly port?: number } = {}
+  options: {
+    readonly checkDataAccessSupport?: boolean;
+    readonly diagnose?: (diagnostic: AccountPeerDiagnostic) => void;
+    readonly port?: number;
+  } = {}
 ): Promise<AccountPeer> {
   const diagnose = options.diagnose ?? (() => undefined);
   const published = generateKeyPairSync("ec", { namedCurve: "P-256" });
@@ -343,6 +350,7 @@ export async function startAccountPeer(
   const accepted: PushedAuthorization[] = [];
   const recovered: PushedRecovery[] = [];
   const log: AccountPeerExchange[] = [];
+  const authorizationLog: AuthorizationBrokerExchange[] = [];
   const mixups: string[] = [];
   let binding: AccountPeerBinding | undefined;
   const clientBindings = new Map<string, AccountPeerBinding>();
@@ -404,6 +412,33 @@ export async function startAccountPeer(
     return target;
   }
 
+  /**
+   * Account's current AS probe checks only for a JSON HTTP 200 using HEAD. The opted-in behavior
+   * inspects the advertisement as well and withholds the request when data access is unsupported.
+   */
+  async function allowsDataAccess(issuer: string): Promise<boolean> {
+    const checkSupport = options.checkDataAccessSupport === true;
+    const response = await fetch(new URL(FIXTURE_AS_PATHS.metadata, issuer), {
+      method: checkSupport ? "GET" : "HEAD",
+      redirect: "manual",
+    });
+    if (response.status !== 200 || !response.headers.get("content-type")?.includes("application/json")) {
+      await response.body?.cancel();
+      return false;
+    }
+    if (!checkSupport) {
+      return true;
+    }
+    const metadata: unknown = await response.json().catch(() => undefined);
+    if (!isObject(metadata)) {
+      return false;
+    }
+    const advertised = metadata.authorization_details_types_supported;
+    const supportsDataAccess = Array.isArray(advertised) && advertised.includes(DATA_ACCESS);
+    authorizationLog.push({ issuer, kind: "metadata", supportsDataAccess });
+    return supportsDataAccess;
+  }
+
   async function authorize(url: URL, response: ServerResponse): Promise<number> {
     const requestUri = url.searchParams.get("request_uri") ?? "";
     const push = pushes.get(requestUri);
@@ -418,7 +453,16 @@ export async function startAccountPeer(
       return 503;
     }
     const decisions: Decision[] = [];
+    const dataAccess = push.requests.some(({ details }) => details.some(({ type }) => type === DATA_ACCESS));
+    if (dataAccess && !(await allowsDataAccess(bound.fixtureUrl))) {
+      const refused = push.requests.map(({ sourceId }) => ({ error: "access_denied", sourceId }));
+      response.writeHead(302, { "Cache-Control": "no-store", Location: callback(push, bound, refused).href }).end();
+      return 302;
+    }
     for (const request of push.requests) {
+      if (dataAccess) {
+        authorizationLog.push({ issuer: bound.fixtureUrl, kind: "forward" });
+      }
       // biome-ignore lint/performance/noAwaitInLoops: the owner answers one source at a time, in order.
       decisions.push(await relay(bound, push, request, diagnose));
     }
@@ -503,6 +547,7 @@ export async function startAccountPeer(
   }
   origin = `http://127.0.0.1:${address.port}`;
   return {
+    authorizationExchanges: () => authorizationLog.slice(),
     attach: (next) => {
       if (next.clientId) {
         clientBindings.set(next.clientId, next);

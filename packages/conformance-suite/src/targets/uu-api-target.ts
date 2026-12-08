@@ -11,6 +11,7 @@
 //   PG*           the disposable database (psql)
 //   UU_ACCOUNT_PEER_PORT  loopback port of the suite's Account-shaped peer. The launcher started UU API with
 //                 VANA_<NETWORK>_ACCOUNT_ORIGIN pointing at it (this run only); absent, `authorize` has no Account.
+//   UU_ACCOUNT_DATA_ACCESS_CHECK=1  opt in to the peer reading the source AS data-access advertisement.
 //   UU_CLIENT_METADATA  when 1, independently register each app through its public client metadata.
 //   UU_DIAGNOSTICS  a private directory the launcher made; the peer and the authorizer write shape-only notes there.
 //   UU_PDPP_TEST_CATALOG_SOURCE  the fixture sources shared with UU's test catalog (docs/targets/uu-api.md).
@@ -73,7 +74,11 @@ let sharedCatalog: { choice?: Promise<CatalogChoice> } = {};
 
 /** The run's one peer: every target of this process holds it, and the last one to close ends it. */
 async function holdPeer(port: number): Promise<AccountPeer> {
-  sharedPeer ??= startAccountPeer({ diagnose: diagnoser(), port }).then((peer) => ({ holders: 0, peer }));
+  sharedPeer ??= startAccountPeer({
+    checkDataAccessSupport: process.env.UU_ACCOUNT_DATA_ACCESS_CHECK === "1",
+    diagnose: diagnoser(),
+    port,
+  }).then((peer) => ({ holders: 0, peer }));
   const shared = await sharedPeer;
   shared.holders += 1;
   let released = false;

@@ -418,9 +418,10 @@ async function standInUu(
 async function arrange(
   defects: ReadonlySet<Defect> = new Set(),
   identity?: Parameters<typeof standInUu>[2],
-  testCatalog?: { readonly value: string; readonly source: Parameters<typeof standInUu>[3] }
+  testCatalog?: { readonly value: string; readonly source: Parameters<typeof standInUu>[3] },
+  checkDataAccessSupport = false
 ) {
-  const peer = await startAccountPeer();
+  const peer = await startAccountPeer({ checkDataAccessSupport });
   const uu = await standInUu(peer.origin, defects, identity, testCatalog?.source);
   let adapter: ReturnType<typeof createUuApiAdapter>;
   try {
@@ -792,20 +793,39 @@ test("UU receives the app's fields, stream necessity, and retention terms", asyn
   }
 });
 
-test("the unsupported metadata arm reaches UU and observes its push before discovery", async () => {
-  const { family, peer, close } = await arrange();
-  const client = await family.openClient();
-  try {
-    client.fixture.configureAuthorizationServer?.({ detailTypes: [] });
-    const baseline = peer.pushes().length;
-    await client.authorize(selectionOf(client));
-    assert.equal(peer.pushes().length, baseline + 1);
-    assert.ok(client.fixture.requestLog().some((request) => request.path === "/authorize"));
-  } finally {
-    await client.fixture.close();
-    await close();
-  }
-});
+for (const checkDataAccessSupport of [false, true]) {
+  test(`CL-12 judges the Account peer's ${checkDataAccessSupport ? "GET and support check" : "HEAD presence probe"}`, async () => {
+    const { adapter, family, peer, close } = await arrange(new Set(), undefined, undefined, checkDataAccessSupport);
+    try {
+      const outcome = await runCase(
+        adapter.families ?? {},
+        "CL-12/requests-detail-type-only-after-metadata-establishes-support"
+      );
+      assert.equal(outcome.outcome, checkDataAccessSupport ? "pass" : "fail", JSON.stringify(outcome));
+      const client = await family.openClient();
+      try {
+        client.fixture.configureAuthorizationServer?.({ detailTypes: [] });
+        const baseline = peer.pushes().length;
+        await client.authorize(selectionOf(client));
+        assert.equal(peer.pushes().length, baseline + 1);
+        const requests = client.fixture.requestLog();
+        const probe = requests.find((request) => request.path === "/.well-known/oauth-authorization-server");
+        assert.equal(probe?.method, checkDataAccessSupport ? "GET" : "HEAD");
+        assert.equal(probe?.responseStatus, 200);
+        const forwarded = requests.find((request) => request.path === "/authorize");
+        if (checkDataAccessSupport) {
+          assert.equal(forwarded, undefined);
+        } else {
+          assert.ok(forwarded && probe && requests.indexOf(forwarded) > requests.indexOf(probe));
+        }
+      } finally {
+        await client.fixture.close();
+      }
+    } finally {
+      await close();
+    }
+  });
+}
 
 test("CL-18 passes when UU API's session route refuses the processing permission before anything reaches the peer", async () => {
   const { adapter, close } = await arrange();

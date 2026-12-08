@@ -141,17 +141,22 @@ mkdir -- "$diagnostics/home"
 printf 'Private UU API diagnostics (not part of the handoff): %s\n' "$diagnostics" >&2
 sandbox=$(command -v test-sandbox) || exit 70
 rc=0
+account_probe=head
+if [[ "${UU_ACCOUNT_DATA_ACCESS_CHECK:-0}" == 1 ]]; then
+  account_probe=data_access_advertisement
+fi
 env -i PATH="$PATH" HOME="$diagnostics/home" LANG=C \
   XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-}" DBUS_SESSION_BUS_ADDRESS="${DBUS_SESSION_BUS_ADDRESS:-}" \
   TEST_SANDBOX_REQUIRE=1 UU_API_REF="$UU_API_REF" UU_OUT="$UU_OUT" UU_TARGET_COMMIT="$target_commit" \
   UU_DIAGNOSTICS="$diagnostics" UU_NODE_BIN="${UU_NODE_BIN:-}" \
+  UU_ACCOUNT_DATA_ACCESS_CHECK="${UU_ACCOUNT_DATA_ACCESS_CHECK:-0}" \
   "$sandbox" --net none --pg 18 --mem 16G --timeout 1500 --receipt "$diagnostics/sandbox-receipt.json" -- \
   bash -c 'unset XDG_RUNTIME_DIR DBUS_SESSION_BUS_ADDRESS; exec bash "$1" inner' _ "$here/scripts/uu-api-target.sh" || rc=$?
 case "$rc" in 0|1|2) ;; 64) exit 64 ;; *) exit 70 ;; esac
 [[ -s "$UU_OUT/uu-api.report.json" && -s "$UU_OUT/uu-api.report.md" ]] || exit 70
 marker=$(mktemp "$UU_OUT/.uu-api.provenance.XXXXXX") || exit 70
-printf '{"schema_version":1,"target":"vana-com/uu-api","target_role":"client","target_commit":"%s","reference_commit":"%s","reference_pin":%s,"suite_commit":"%s","target_dirty":false,"suite_dirty":false,"command":"uu-api-target.sh run","assessment_exit_code":%s}\n' \
-  "$target_commit" "$PIN" "$is_reference" "$suite_commit" "$rc" > "$marker" || exit 70
+printf '{"schema_version":1,"target":"vana-com/uu-api","target_role":"client","target_commit":"%s","reference_commit":"%s","reference_pin":%s,"suite_commit":"%s","target_dirty":false,"suite_dirty":false,"account_metadata_probe":"%s","command":"uu-api-target.sh run","assessment_exit_code":%s}\n' \
+  "$target_commit" "$PIN" "$is_reference" "$suite_commit" "$account_probe" "$rc" > "$marker" || exit 70
 mv -- "$marker" "$UU_OUT/uu-api.provenance.json" || exit 70
 committed=true
 exit "$rc"

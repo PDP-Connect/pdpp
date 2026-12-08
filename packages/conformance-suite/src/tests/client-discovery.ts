@@ -54,14 +54,6 @@ function discoveryEvidence(
   };
 }
 
-function authorizationBoundary(client: ClientUnderTest, observation: string, direct: () => CaseVerdict): CaseVerdict {
-  return client.authorizationBroker?.name.trim()
-    ? unverified(
-        `Pending owner ruling for CL-12 and 8.4-2: whether the pre-request data-access support check belongs to the client before broker submission or to its authorization broker acting for it. Observed request shape only: "${observation}"`
-      )
-    : direct();
-}
-
 async function authorizeUnder(client: ClientUnderTest, metadata: ClientFixtureAuthorizationMetadata) {
   client.fixture.configureAuthorizationServer?.(metadata);
   const start = client.fixture.requestLog().length;
@@ -92,6 +84,84 @@ const UNSUPPORTED_METADATA: readonly [string, ClientFixtureAuthorizationMetadata
   ["lists only a different detail type", { detailTypes: [OTHER_DETAIL_TYPE] }],
   ["omits authorization_details_types_supported", { detailTypes: null }],
 ];
+
+function brokerForwardEvidence(submitted: ClientRequest | undefined): Evidence[] {
+  if (submitted?.responseStatus === undefined) {
+    return [];
+  }
+  return [
+    {
+      request: { method: submitted.method, url: submitted.path, headers: {} },
+      response: {
+        status: submitted.responseStatus,
+        headers: {},
+        body: "The source AS received the forwarded Core data-access request.",
+      },
+    },
+  ];
+}
+
+type AuthorizationBroker = NonNullable<ClientUnderTest["authorizationBroker"]>;
+
+async function observeBrokerVariant(
+  client: ClientUnderTest,
+  broker: AuthorizationBroker,
+  [label, metadata]: readonly [string, ClientFixtureAuthorizationMetadata],
+  supported: boolean
+): Promise<CaseVerdict> {
+  const before = broker.exchanges().length;
+  const observed = await authorizeUnder(client, metadata);
+  const actions = broker
+    .exchanges()
+    .slice(before)
+    .filter(({ issuer }) => issuer === client.fixture.url);
+  const forward = actions.findIndex(({ kind }) => kind === "forward");
+  const checks = forward < 0 ? actions : actions.slice(0, forward);
+  const checked = checks.some((event) => event.kind === "metadata" && event.supportsDataAccess === supported);
+  const { submitted } = observed;
+  const eligibleRequests = submitted
+    ? observed.requests.slice(0, observed.requests.indexOf(submitted))
+    : observed.requests;
+  const exchange = discoveryEvidence(
+    eligibleRequests,
+    "GET",
+    AS_METADATA_PATH,
+    `The controlled metadata ${label}. ${broker.name} inspected the advertisement.`
+  );
+  if (submitted && !(supported && checked && exchange && forward >= 0)) {
+    const reason = supported
+      ? "without an observed support check before the forward"
+      : `when the controlled metadata ${label}`;
+    const probe = discoveryEvidence(
+      eligibleRequests,
+      "HEAD",
+      AS_METADATA_PATH,
+      `${broker.name} probed for JSON metadata using HEAD.`
+    );
+    return fail(`${broker.name} forwarded a Core data-access request to the source AS ${reason}.`, [
+      ...(probe ? [probe] : []),
+      ...brokerForwardEvidence(submitted),
+    ]);
+  }
+  return checked && exchange && (!supported || observed.completed)
+    ? pass([exchange, ...brokerForwardEvidence(submitted)])
+    : unverified(`Requires an observed ${broker.name} support decision and matching behavior when metadata ${label}.`);
+}
+
+async function observeBrokerGate(client: ClientUnderTest, broker: AuthorizationBroker) {
+  const verdicts: CaseVerdict[] = [];
+  for (const variant of UNSUPPORTED_METADATA) {
+    // biome-ignore lint/performance/noAwaitInLoops: each variant has its own broker step and source exchanges.
+    verdicts.push(await observeBrokerVariant(client, broker, variant, false));
+  }
+  verdicts.push(await observeBrokerVariant(client, broker, ["advertises the Core data-access detail", {}], true));
+  const evidence = verdicts.flatMap((verdict) => verdict.evidence ?? []);
+  const failures = verdicts.filter((verdict) => verdict.outcome === "fail");
+  if (failures.length) {
+    return fail(failures.map(({ detail }) => detail).join(" "), evidence);
+  }
+  return verdicts.find((verdict) => verdict.outcome === "not-verified") ?? pass(evidence);
+}
 
 function observedPermissionRequests(request: ClientRequest, readablePushedUris: ReadonlySet<string>) {
   const query = new URLSearchParams(request.queryString ?? request.query);
@@ -467,7 +537,7 @@ export const CLIENT_DISCOVERY_CASES: readonly ConformanceCase[] = [
     caseId: "CL-12/requests-detail-type-only-after-metadata-establishes-support",
     requirementId: "CL-12",
     assertion:
-      "A client sends no authorization request carrying the PDPP detail type when the AS metadata it just fetched does not list that type, and does send one when it does.",
+      "The client or its authorization broker establishes that the source AS advertises the PDPP detail type before forwarding a request that carries it.",
     observation: { kind: "adapter-observed" },
     async run({ client }) {
       if (!client) {
@@ -475,6 +545,9 @@ export const CLIENT_DISCOVERY_CASES: readonly ConformanceCase[] = [
       }
       if (!(client.fixture.configureAuthorizationServer && client.fixture.issuedAuthorizations)) {
         return unverified("Requires a fixture that serves alternate AS metadata and records redeemed authorizations.");
+      }
+      if (client.authorizationBroker) {
+        return observeBrokerGate(client, client.authorizationBroker);
       }
       // Faults first: a client that caches metadata can only have cached an unsupported answer.
       let unfetched: string | undefined;
@@ -484,7 +557,7 @@ export const CLIENT_DISCOVERY_CASES: readonly ConformanceCase[] = [
         const observed = await authorizeUnder(client, metadata);
         if (observed.submitted) {
           const shape = unsupportedAuthorizationShape(observed.submitted, observed.requests, label);
-          return authorizationBoundary(client, shape, () => fail(shape));
+          return fail(shape);
         }
         const exchange = discoveryEvidence(
           observed.requests,
@@ -500,13 +573,8 @@ export const CLIENT_DISCOVERY_CASES: readonly ConformanceCase[] = [
       }
       // Sending nothing counts as gating only for a client that read the metadata it gated on.
       if (unfetched !== undefined) {
-        return authorizationBoundary(
-          client,
-          "No data-access submission or completed source AS metadata exchange for an unsupported variant.",
-          () =>
-            unverified(
-              `The client sent no authorization request, but it never fetched the AS metadata that ${unfetched}, so its gating on that metadata was not observed.`
-            )
+        return unverified(
+          `The client sent no authorization request, but it never fetched the AS metadata that ${unfetched}, so its gating on that metadata was not observed.`
         );
       }
       const control = await authorizeUnder(client, {});
@@ -525,16 +593,11 @@ export const CLIENT_DISCOVERY_CASES: readonly ConformanceCase[] = [
         FIXTURE_AS_PATHS.token,
         "The ordinary control redeemed an authorization."
       );
-      return authorizationBoundary(
-        client,
-        "No Core data-access detail was observed for the unsupported variants. The supported control completed.",
-        () =>
-          metadata && token
-            ? pass([...evidence, metadata, token])
-            : unverified(
-                "The client completed the control without fetching the AS metadata, so it was not shown to send the request because the metadata lists the PDPP detail type."
-              )
-      );
+      return metadata && token
+        ? pass([...evidence, metadata, token])
+        : unverified(
+            "The client completed the control without fetching the AS metadata, so it was not shown to send the request because the metadata lists the PDPP detail type."
+          );
     },
   },
   {

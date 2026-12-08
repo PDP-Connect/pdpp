@@ -60,6 +60,12 @@ export interface ClientFixtureAuthorizationMetadata {
 
 export type ClientSelection = Readonly<Record<string, unknown>>;
 
+/** Broker actions captured in order at the broker, scoped to the source AS. */
+export type AuthorizationBrokerExchange = { readonly issuer: string } & (
+  | { readonly kind: "metadata"; readonly supportsDataAccess: boolean }
+  | { readonly kind: "forward" }
+);
+
 export interface ClientRequest {
   /** Form fields with the last value of each repeated key. Judge repeated keys from `rawBody`. */
   readonly body?: unknown;
@@ -390,7 +396,10 @@ export interface ClientUnderTest {
    */
   readonly appFacingOutput?: () => readonly string[];
   /** Named broker that receives the client's authorization request before the source AS exchange. */
-  readonly authorizationBroker?: { readonly name: string };
+  readonly authorizationBroker?: {
+    readonly name: string;
+    readonly exchanges: () => readonly AuthorizationBrokerExchange[];
+  };
   /** Two distinct, independently authorizable sources, each permitting a list of id and title. */
   readonly authorizationResultSources?: readonly [AuthorizationResultSource, AuthorizationResultSource];
   /** Attempt the supplied selection through the application's normal authorization path, including local refusals. */
