@@ -212,11 +212,16 @@ function outgoing(input: Parameters<typeof fetch>[0], init: RequestInit | undefi
   return [];
 }
 
+let activeCapture: typeof fetch | undefined;
+
 /** Install capture of outgoing claims and the protocol error after fetch returns. */
 export function captureUuFetch(path: string): () => void {
+  if (activeCapture) {
+    throw new Error("UU fetch capture is already installed.");
+  }
   const { fetch } = globalThis;
   const append = (row: UuWireCapture) => appendFileSync(path, `${JSON.stringify(row)}\n`, { mode: 0o600 });
-  globalThis.fetch = async (input, init) => {
+  const capture: typeof fetch = async (input, init) => {
     let rows: UuWireCapture[] = [];
     try {
       rows = outgoing(input, init);
@@ -248,8 +253,15 @@ export function captureUuFetch(path: string): () => void {
     }
     return response;
   };
+  globalThis.fetch = capture;
+  activeCapture = capture;
   return () => {
-    globalThis.fetch = fetch;
+    if (activeCapture === capture) {
+      activeCapture = undefined;
+      if (globalThis.fetch === capture) {
+        globalThis.fetch = fetch;
+      }
+    }
   };
 }
 

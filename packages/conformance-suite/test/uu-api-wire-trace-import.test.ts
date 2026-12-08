@@ -20,3 +20,32 @@ test("importing the wire matcher does not replace fetch even with capture config
     }
   }
 });
+
+test("wire capture rejects a second active install and allows a fresh install after restore", async () => {
+  const { captureUuFetch } = await import("../src/targets/uu-api-wire-trace.ts");
+  const original = globalThis.fetch;
+  const restore = captureUuFetch("unused-uu-wire-capture.jsonl");
+  const wrapped = globalThis.fetch;
+  try {
+    assert.throws(
+      () => {
+        // Undo the unintended wrapper if the guard is absent.
+        captureUuFetch("unused-duplicate-capture.jsonl")();
+      },
+      { message: "UU fetch capture is already installed." }
+    );
+    assert.equal(globalThis.fetch, wrapped);
+  } finally {
+    restore();
+  }
+  assert.equal(globalThis.fetch, original);
+
+  const restoreNext = captureUuFetch("unused-next-capture.jsonl");
+  try {
+    restore();
+    assert.notEqual(globalThis.fetch, original);
+  } finally {
+    restoreNext();
+  }
+  assert.equal(globalThis.fetch, original);
+});
