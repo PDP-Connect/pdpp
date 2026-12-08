@@ -381,6 +381,7 @@ const PASS_ROUTES: Partial<Record<string, readonly TokenRoute[]>> = {
   "S10-revocation-10": ["POST revocation endpoint"],
   "S10-revocation-13": ["POST revocation endpoint"],
   "AS-8": ["Token introspection"],
+  "7.18-29": ["Owner erasure confirmation"],
   "AS-9": ["POST token endpoint (authorization code)", "Token introspection"],
   "S10-token-security-12": [
     "POST token endpoint (authorization code)",
@@ -1699,6 +1700,21 @@ const recovery = defineCase("AS-47", "token-family-recovery-is-lifecycle-only", 
   );
 });
 
+const ownerErasureDisclaimer = defineCase("7.18-29", "token-family-owner-erasure-confirmation", async (family) => {
+  const observe = input(family.observeOwnerErasureConfirmation, "Owner-facing erasure confirmation capture");
+  const end = input(family.controls?.endGrant, "Synthetic owner erasure control");
+  const granted = await issue(family, await oauth(family));
+  await end(granted.id, "delete");
+  const confirmation = input(await observe(granted.id), "Displayed confirmation for the synthetic owner delete");
+  family.capture.ownerErasureConfirmation(confirmation);
+  return observed(
+    "Owner erasure confirmation",
+    confirmation.clientDutiesShown === true && confirmation.remoteDeletionUnproven === true,
+    "The displayed confirmation distinguished client duties from proof of remote deletion.",
+    "The displayed confirmation did not distinguish client duties from proof of remote deletion."
+  );
+});
+
 const endedByOwner = defineCase("AS-44c", "token-family-owner-ending-yields-no-token", async (family) => {
   const end = input(family.controls?.endGrant, "Synthetic owner revocation control");
   const as = await oauth(family);
@@ -2903,6 +2919,7 @@ export const TOKEN_LIFECYCLE_CASES: readonly FamilyCase<"tokens">[] = [
   historicalQuery,
   orderedAssessment,
   recovery,
+  ownerErasureDisclaimer,
   endedByOwner,
   endedByExpiry,
   bindingsKept,

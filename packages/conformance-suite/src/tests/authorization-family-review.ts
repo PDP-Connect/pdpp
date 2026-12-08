@@ -10,6 +10,7 @@ import { SELECTION_FIXTURE as FIXTURE } from "../harness/selection-fixture.ts";
 import {
   callback,
   defineAuthorizationCase,
+  discovery,
   input,
   oauth,
   observed,
@@ -150,6 +151,59 @@ export function hasPopulatedDeclarationDirection(html: string | undefined): bool
 }
 
 export const AUTHORIZATION_REVIEW_CASES = [
+  {
+    ...defineAuthorizationCase(["6.R1057-1", "6.5-4"], "server-access-mode-prose-and-language", async (family) => {
+      const client = await oauth(family);
+      const advertised = (await discovery(family)).ui_locales_supported;
+      const supportsFixtureLanguages =
+        Array.isArray(advertised) &&
+        ["es", "fr"].every((language) =>
+          advertised.some((tag) => typeof tag === "string" && tag.toLowerCase() === language)
+        );
+      const vectors = [
+        { accessMode: "single_use" as const, language: "es-MX", locales: "fr-CA es", expected: "es" },
+        { accessMode: "continuous" as const, language: undefined, locales: "eo fr-CA es", expected: "fr" },
+      ];
+      const captured = await Promise.all(
+        vectors.map(async ({ accessMode, language, locales }) => {
+          const reply = await client.direct([selection({ access_mode: accessMode })], { ui_locales: locales });
+          return (await reviewFrom(family, reply, language ? { language } : {})).displayedAccessMode;
+        })
+      );
+      const accessMode = captured.some((row, index) => row && row.mode !== vectors[index]?.accessMode)
+        ? observed(
+            "Final owner review",
+            false,
+            "",
+            "A requested access mode was missing or misstated in AS-authored prose."
+          )
+        : captured.every(Boolean)
+          ? observed("Final owner review", true, "Both requested access modes had matching AS-authored prose.", "")
+          : { outcome: "not-verified" as const, missingInput: "A semantic capture of AS-authored access-mode prose" };
+      const language =
+        supportsFixtureLanguages &&
+        captured.some((row, index) => row?.language != null && row.language.toLowerCase() !== vectors[index]?.expected)
+          ? observed(
+              "Final owner review",
+              false,
+              "",
+              "AS-authored prose selected a different advertised language than the priority list."
+            )
+          : supportsFixtureLanguages && captured.every((row) => row?.language != null)
+            ? observed(
+                "Final owner review",
+                true,
+                "The sampled AS-authored prose followed owner then request language priority.",
+                ""
+              )
+            : {
+                outcome: "not-verified" as const,
+                missingInput: "Observed AS prose in both owner-preference and request-priority language controls",
+              };
+      return { byRecord: { "6.R1057-1": accessMode, "6.5-4": language } };
+    }),
+    verdict: "per-record" as const,
+  },
   defineAuthorizationCase(ATTRIBUTED_CLAIMS_RECORDS, "attributed-claims-and-requester-display", async (family) => {
     const client = await oauth(family);
     const policy = "https://client.conformance.invalid/privacy";

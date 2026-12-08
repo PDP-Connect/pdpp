@@ -33,6 +33,11 @@ export interface AuthorizationReviewTerms extends SelectionReviewTerms {
 
 export interface AuthorizationReview {
   readonly artifact: AuthorizationReviewTerms | null;
+  /** Semantic observation of visible AS-authored prose, not an echo of the grant fields. */
+  readonly displayedAccessMode?: {
+    readonly language: string | null;
+    readonly mode: AuthorizationReviewTerms["accessMode"] | null;
+  };
   readonly earlierSteps?: readonly { readonly label: DeclarationLabel; readonly affectedChoice: boolean }[];
   /** Only for the authenticated reviewer. */
   readonly eligibilityExplanation?: string;
@@ -202,6 +207,8 @@ export const AUTHORIZATION_FAULTS = [
   "6.R1030-2",
   "6.R1069-2",
   "6.R1053-2",
+  "6.R1057-1",
+  "6.5-4",
   "7.2-9",
   "6.R1077-1",
   "6.R1079-1",

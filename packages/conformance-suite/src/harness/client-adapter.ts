@@ -1350,6 +1350,7 @@ async function startFixture(
         return response.status === 302 ? response.headers.get("location") : null;
       }),
     introspect: (token) => Promise.resolve(structuredClone(authorize.grants.introspect(token))),
+    observeOwnerErasureConfirmation: (grantId) => Promise.resolve(authorize.grants.ownerErasureConfirmation(grantId)),
     read: (token) =>
       fetch(`${url}${queryBase}/streams`, { headers: { Authorization: `Bearer ${token}`, "PDPP-Version": "0.1" } }),
     controls: {

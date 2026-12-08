@@ -9,6 +9,7 @@ import { SOURCE_ARTIFACT_CASES } from "../source/family.ts";
 import { AUTHORIZATION_CASES } from "./authorization-family.ts";
 import { HELD_DATA_FAMILY_CASES } from "./held-data-family.ts";
 import { RESOURCE_CASES } from "./resource-family.ts";
+import { EVIDENCE_PROFILE_SHAPE_CASE } from "./resource-family-evidence.ts";
 import { TOKEN_LIFECYCLE_CASES } from "./token-family.ts";
 
 /**
@@ -19,7 +20,7 @@ import { TOKEN_LIFECYCLE_CASES } from "./token-family.ts";
 export const FAMILY_CASES: { readonly [Kind in keyof FamilyAdapters]?: readonly FamilyCase<Kind>[] } = {
   authorization: AUTHORIZATION_CASES,
   heldData: HELD_DATA_FAMILY_CASES,
-  resources: RESOURCE_CASES,
+  resources: [...RESOURCE_CASES, EVIDENCE_PROFILE_SHAPE_CASE],
   sourceArtifacts: SOURCE_ARTIFACT_CASES,
   tokens: TOKEN_LIFECYCLE_CASES,
 };
