@@ -401,3 +401,107 @@ for (const [caseId, firstVariantRead] of [
     }
   });
 }
+
+for (const caseId of [
+  "CL-13/disclosure-requests-follow-the-issued-result",
+  "CL-13/authorization-is-not-inferred-from-token-syntax",
+]) {
+  it(`${caseId} also sees direct record reads of the omitted stream`, async (t) => {
+    const client = await createPdppClientUnderTest();
+    t.after(() => client.fixture.close());
+    const result = await runCase(caseNamed(caseId), {
+      ...makeContext(new ReferenceTargetAdapter(), []),
+      client: {
+        ...client,
+        openRecordReader: async (options) => {
+          const reader = await openReader()(options);
+          return {
+            ...reader,
+            async readPage(stream) {
+              if (stream === "other_stream") {
+                await reader.readRecord?.(stream, "row-a", "instance-a");
+              }
+              return reader.readPage(stream);
+            },
+          };
+        },
+      },
+    });
+    assert.equal(result.outcome, "fail", result.detail ?? "");
+  });
+}
+
+for (const caseId of [
+  "4.7-9/unverifiable-binding-supplies-no-provenance",
+  "4.7-10/delivered-evidence-is-not-verification",
+]) {
+  it(`${caseId} withholds verification when the invalid proof changes attester identity`, async (t) => {
+    const client = await createPdppClientUnderTest();
+    t.after(() => client.fixture.close());
+    const result = await runCase(caseNamed(caseId), {
+      ...makeContext(new ReferenceTargetAdapter(), []),
+      client: {
+        ...client,
+        openRecordReader: async (options) => {
+          const reader = await openReader()(options);
+          return {
+            ...reader,
+            async evidenceExamples(row) {
+              const examples = await reader.evidenceExamples?.(row);
+              assert.ok(examples?.unbound);
+              return {
+                ...examples,
+                unbound: { ...examples.unbound, attester: { ...examples.unbound.attester, id: "another-attester" } },
+              };
+            },
+          };
+        },
+      },
+    });
+    assert.equal(result.outcome, "not-verified", result.detail ?? "");
+  });
+}
+
+it("CL-33 notices a detail read before observing the field floor", async (t) => {
+  const client = await createPdppClientUnderTest();
+  t.after(() => client.fixture.close());
+  const result = await runCase(caseNamed("CL-33/mandatory-fields-follow-the-issued-grant-before-disclosure"), {
+    ...makeContext(new ReferenceTargetAdapter(), []),
+    client: {
+      ...client,
+      openRecordReader: async (options) => {
+        const reader = await openReader()(options);
+        await reader.readRecord?.("fixture_stream", "row-a", "instance-a");
+        return reader;
+      },
+    },
+  });
+  assert.equal(result.outcome, "not-verified", result.detail ?? "");
+});
+
+it("CL-9 allows another in-flight read before the failure and stops the next app action from using the bearer", async (t) => {
+  const client = await createPdppClientUnderTest();
+  t.after(() => client.fixture.close());
+  const result = await runCase(caseNamed("CL-9/later-read-stops-using-invalid-token"), {
+    ...makeContext(new ReferenceTargetAdapter(), []),
+    client: {
+      ...client,
+      openRecordReader: async (options) => {
+        const reader = await openReader()(options);
+        let actions = 0;
+        return {
+          ...reader,
+          async readPage(stream) {
+            actions += 1;
+            if (actions === 2) {
+              const [first] = await Promise.all([reader.readPage(stream), reader.readPage(stream)]);
+              return first;
+            }
+            return reader.readPage(stream);
+          },
+        };
+      },
+    },
+  });
+  assert.equal(result.outcome, "not-verified", result.detail ?? "");
+});

@@ -35,7 +35,7 @@ import {
   surfacesPeerOutcome,
 } from "./client-observation.ts";
 import { CLIENT_READ_DECISION_CASES } from "./client-read-decisions.ts";
-import { CLIENT_RECORD_CASES, observeHostedProvenanceTransit } from "./client-records.ts";
+import { CLIENT_RECORD_CASES, observeHostedProvenanceTransit, observeKnownProvenancePolicy } from "./client-records.ts";
 import { CLIENT_VIEW_CASES } from "./client-view-opacity.ts";
 
 const STREAM = "fixture_stream";
@@ -185,7 +185,9 @@ const CLIENT_CASE_LIST: readonly ConformanceCase[] = [
       );
       const bearers = new Set(
         control.flatMap(({ headers, responseStatus }) =>
-          responseStatus === 200 && issued.has(headers.authorization) ? [headers.authorization] : []
+          responseStatus === 200 && headers.authorization && issued.has(headers.authorization)
+            ? [headers.authorization]
+            : []
         )
       );
       if (bearers.size !== 1) {
@@ -204,7 +206,7 @@ const CLIENT_CASE_LIST: readonly ConformanceCase[] = [
       if (requests.length === 0) {
         return unverified(UNREACHED);
       }
-      const usedAccessToken = requests.every(({ headers }) => bearers.has(headers.authorization));
+      const usedAccessToken = requests.every(({ headers }) => bearers.has(headers.authorization ?? ""));
       if (requests.length !== 1 || !usedAccessToken) {
         return fail(
           `Expected one record request bearing the access token the peer issued; observed ${requests.length} request(s)${usedAccessToken ? "" : " and a bearer that is not the peer's access token"}.`
@@ -999,15 +1001,7 @@ const CLIENT_CASE_LIST: readonly ConformanceCase[] = [
       if (!(issuedGrant && authorized.ok)) {
         return unverified("The peer did not observe a completed supported fixture authorization.");
       }
-      const beforeRead = client.fixture.requestLog().length;
-      const result = await client.readPage(STREAM);
-      return result.ok &&
-        result.sourceKindRead === "connector" &&
-        recordReadsAfter(client, beforeRead).some(
-          (r) => r.headers.authorization === `Bearer ${issuedGrant.accessToken}`
-        )
-        ? pass()
-        : fail("The application did not read with the issued bearer and observe its connector provenance.");
+      return observeKnownProvenancePolicy(client);
     },
   },
   {

@@ -54,3 +54,25 @@ test("CL-5c with a correct copy and a missing third read stays not-verified", as
 test("CL-5c passes when every read answers and the copy is replaced", async () => {
   assert.equal((await run(false, true)).outcome, "pass");
 });
+
+test("CL-5c judges replacement within the sampled projection and permits unrelated stored fields", async () => {
+  const testCase = HELD_DATA_FAMILY_CASES.find(({ caseId }) => caseId === CASE_ID);
+  assert.ok(testCase);
+  const standIn = createHeldDataStandIn();
+  const family = {
+    ...standIn,
+    async openClient(options?: Parameters<typeof standIn.openClient>[0]) {
+      const client = await standIn.openClient(options);
+      return {
+        ...client,
+        async ordinaryCopy(stream: string) {
+          return (await client.ordinaryCopy(stream)).map((row) =>
+            "data" in row ? { ...row, data: { ...row.data, independent: "Previously acquired field" } } : row
+          );
+        },
+      };
+    },
+  };
+  const verdict = await runFamilyCase(testCase, { families: { heldData: family } });
+  assert.equal(verdict.outcome, "pass");
+});

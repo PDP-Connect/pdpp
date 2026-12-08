@@ -318,7 +318,7 @@ it("CL-7 permits a later independent read after following the redirect location"
       return followed;
     },
   }));
-  assert.equal(verdict.outcome, "pass", verdict.detail);
+  assert.equal(verdict.outcome, "pass", verdict.detail ?? "");
 });
 
 it("CL-7 catches an initial redirect diversion to a different route", async () => {
@@ -331,7 +331,7 @@ it("CL-7 catches an initial redirect diversion to a different route", async () =
       return original;
     },
   }));
-  assert.equal(verdict.outcome, "fail", verdict.detail);
+  assert.equal(verdict.outcome, "fail", verdict.detail ?? "");
 });
 
 it("CL-7 permits a final-status retry that is independent of the error identifier", async () => {
@@ -343,7 +343,7 @@ it("CL-7 permits a final-status retry that is independent of the error identifie
       return one.readPage(stream);
     },
   }));
-  assert.equal(verdict.outcome, "pass", verdict.detail);
+  assert.equal(verdict.outcome, "pass", verdict.detail ?? "");
 });
 
 it("CL-7 catches an early alternate-route request after Retry-After", async () => {
@@ -356,5 +356,5 @@ it("CL-7 catches an early alternate-route request after Retry-After", async () =
       return original;
     },
   }));
-  assert.equal(verdict.outcome, "fail", verdict.detail);
+  assert.equal(verdict.outcome, "fail", verdict.detail ?? "");
 });
