@@ -367,6 +367,16 @@ export interface ResourceTimeRevision {
   readonly version: string;
 }
 
+export type ResourceFailureKind = "rate-limit";
+
+/** A disposable target with a trace keyed by the ordinary read's HTTP Request-Id. */
+export interface ResourceFailureProbe extends ResourcesFamily {
+  readonly close: () => Promise<void>;
+  readonly traceFor: (
+    requestId: string
+  ) => Promise<{ readonly kind: ResourceFailureKind; readonly denied: boolean } | null>;
+}
+
 export interface ResourcesFamily extends ConformanceFamily<"resources", ResourceControls> {
   /** Independently configured issuer inventory, or an explicit dynamic issuer policy. */
   readonly authorizationServerInventory?: readonly string[] | "not-enumerable";
@@ -426,6 +436,13 @@ export interface ResourcesFamily extends ConformanceFamily<"resources", Resource
    * target cannot expose those inputs and normal read/sync observations.
    */
   readonly openEvidenceProfile?: () => Promise<EvidenceProfileFixture>;
+  /**
+   * A real target must provide a disposable operator control for the requested failure kind and
+   * a trace correlated with an ordinary read. For rate-limit, isolate one grant with one available
+   * protected read, then reject the next identical read through the actual limiter. The trace must
+   * indicate the limiter's decision independently of the HTTP response encoding.
+   */
+  readonly openFailureProbe?: (kind: ResourceFailureKind) => Promise<ResourceFailureProbe>;
   /**
    * Open controls for an isolated, separated deployment. The ordinary resource URLs and bearers on
    * this family must exercise the configured issuer over HTTP and support owner self-export and client
