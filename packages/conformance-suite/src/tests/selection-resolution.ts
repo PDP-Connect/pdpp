@@ -505,7 +505,21 @@ export const SELECTION_RESOLUTION_CASES = [
       }
       let undecided = false;
       const refusals: SelectionOutcome[] = [];
-      for (const id of [JSON.stringify(components, null, 1), JSON.stringify([components[0], 2])]) {
+      // Each spelling breaks one property of the RFC 8785 canonical form Core Section 4 names: insignificant whitespace,
+      // a component that is not a string, an escape the canonical serialization would not write, a percent-encoded
+      // entry, and a bare component where the array form is required.
+      const escapedFirst = canonical.replace(
+        /^\["(.)/u,
+        (_match, first: string) => `["\\u${first.charCodeAt(0).toString(16).padStart(4, "0")}`
+      );
+      const noncanonical = [
+        JSON.stringify(components, null, 1),
+        JSON.stringify([components[0], 2]),
+        escapedFirst,
+        encodeURIComponent(canonical),
+        JSON.stringify(components[0]),
+      ];
+      for (const id of noncanonical) {
         // biome-ignore lint/performance/noAwaitInLoops: Each malformed resource selection has a fresh transaction.
         const tested = await fixture.submit([detail([{ ...stream, resources: [id] }])]);
         const body = object(tested?.outcome.body);
