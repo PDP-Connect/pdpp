@@ -227,6 +227,9 @@ function ownerReview(config: VanaFamilyConfig, http: Fetch) {
       : { authorization: `Bearer ${owner}` };
     const reviewed = await http(reviewUrl, { headers, redirect: "manual" });
     if (!reviewed.ok) {
+      if (process.env.VANA_TRACE) {
+        process.stderr.write(`  GET ${reviewUrl.pathname} -> ${reviewed.status} ${(await reviewed.clone().text()).slice(0, 400)}\n`);
+      }
       throw new MissingFamilyInput(`An owner review of the pending request (review answered ${reviewed.status})`);
     }
     const envelope = object(await reviewed.json().catch(() => undefined));
