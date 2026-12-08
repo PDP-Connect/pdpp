@@ -68,6 +68,8 @@ export type PlannedRecord =
       readonly appDuty: OtherPartyDuty;
       readonly serviceDuty: string;
       readonly missingInput?: string;
+      /** Who must act when no assertion is planned for the service's part: the suite writes one, or the target cites it. */
+      readonly uncoveredCause?: "suite" | "target";
     }
   /** Not verified before anything runs. `suite` means this suite has no case; `target` means an input is missing. */
   | {
@@ -213,9 +215,18 @@ function scopedEntry(
   const legacyOnly = legacyPlanItems(record).filter(({ caseId }) => !familyIds.has(caseId));
   const found = [...candidates, ...legacyOnly].filter(({ caseId }) => allocation.caseIds.includes(caseId));
   const unregistered = allocation.caseIds.filter((id) => !found.some(({ caseId }) => caseId === id));
-  const missingInput = unregistered.length
-    ? `Registered assertions for ${unregistered.join(", ")}`
-    : allocation.missingInput;
+  // A registered hosted-client assertion for this record that the statement does not cite: the target must cite it.
+  const uncited = [
+    ...new Set(
+      candidates
+        .filter(({ caseId, hostedClientOnly }) => hostedClientOnly && !allocation.caseIds.includes(caseId))
+        .map(({ caseId }) => caseId)
+    ),
+  ];
+  const uncovered = found.length === 0 && uncited.length > 0;
+  const citation = `A statement that cites ${uncited.join(", ")}, the registered assertions of the service's part of ${record.id}`;
+  const registered = uncovered ? citation : allocation.missingInput;
+  const missingInput = unregistered.length ? `Registered assertions for ${unregistered.join(", ")}` : registered;
   return {
     kind: "scoped",
     record,
@@ -223,6 +234,7 @@ function scopedEntry(
     appDuty: app.duty,
     serviceDuty: allocation.basis,
     ...(missingInput === undefined ? {} : { missingInput }),
+    ...(found.length === 0 && { uncoveredCause: uncovered ? ("target" as const) : ("suite" as const) }),
   };
 }
 

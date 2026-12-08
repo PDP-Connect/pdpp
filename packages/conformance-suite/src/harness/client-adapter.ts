@@ -1510,9 +1510,20 @@ async function startFixture(
 
 export async function createPdppClientUnderTest(
   defects: readonly ClientDefect[] = [],
-  options: { readonly declaresProvenancePolicy?: boolean; readonly selectsByView?: boolean } = {}
+  options: {
+    /** The peer's clock, when a case moves it apart from the client's. */
+    readonly clock?: () => number;
+    readonly declaresProvenancePolicy?: boolean;
+    readonly selectsByView?: boolean;
+  } = {}
 ): Promise<ClientUnderTest> {
-  const fixture = await startFixture();
+  const fixture = await startFixture(
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    options.clock ? { clock: options.clock } : {}
+  );
   const defectSet = new Set(defects);
   const client = new SyntheticRsClient(fixture.url, fixture.accessToken, defectSet);
   interface SyncState {

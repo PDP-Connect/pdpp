@@ -18,8 +18,15 @@ import {
   sameObservedGrant,
 } from "./client-observation.ts";
 import { details, grant, PATH, ROW, released, STREAM, withReader } from "./client-records.ts";
-import { finishHeldDataScenario } from "./held-data.ts";
+import { captureHeldDataReadbacks, finishHeldDataScenario } from "./held-data.ts";
 import { outcomeOf } from "./held-data-family-legacy.ts";
+import type { PassThroughScenario } from "./held-data-pass-through.ts";
+import {
+  lateCompletionScenario,
+  retentionEndScenario,
+  retentionRecordScenario,
+  runPassThroughScenario,
+} from "./held-data-pass-through.ts";
 import { HOSTED_CLIENT_STOP_USE_CASES } from "./hosted-client-stop-use.ts";
 
 const CURSOR = "page+cursor%/test";
@@ -318,6 +325,57 @@ function protocolCase(
   };
 }
 
+/**
+ * A hosted-client case that runs one pass-through scenario on a fresh client. Its verdict judges the service's part of
+ * each cited record, and cites the peer's exchanges and the client's own readbacks.
+ */
+function passThroughCase(
+  caseId: string,
+  ids: readonly [string, ...string[]],
+  scenario: (setPeerTime: (time: number | undefined) => void) => PassThroughScenario
+): FamilyCase<"heldData"> {
+  const [first, ...rest] = ids;
+  const requirements: CaseRecords = [requirementRecord(first), ...rest.map(requirementRecord)];
+  return {
+    caseId,
+    family: "heldData",
+    requirements,
+    verdict: "every-record",
+    async run(family) {
+      // The peer keeps real time unless the scenario moves it; the service and the app always use real time.
+      let peerTime: number | undefined;
+      const client = await family.openClient({
+        caseId,
+        requirementId: first,
+        requirementIds: ids,
+        peerClock: () => peerTime ?? Date.now(),
+      });
+      return finishHeldDataScenario(
+        () => client.fixture.close(),
+        async () => {
+          const offset = client.fixture.requestLog().length;
+          const { result, evidence: readbacks } = await captureHeldDataReadbacks(() =>
+            captureClientSessions(() => {
+              registerCapturedClientSession(() => client.fixture.requestLog().slice(offset));
+              return runPassThroughScenario(
+                client,
+                scenario((time) => {
+                  peerTime = time;
+                })
+              );
+            })
+          );
+          const observed = capturedExchangeEvidence(result.sessions).map(({ response }) => ({
+            source: "Captured peer exchange",
+            observation: `The peer fixture recorded HTTP ${response.status}.`,
+          }));
+          return outcomeOf(requirements, caseId, result.result, [...readbacks, ...observed]);
+        }
+      );
+    },
+  };
+}
+
 const disconnectId = "hosted-client/disconnect-requires-an-explicit-choice";
 const disconnectRequirements = [requirementRecord("7-1569-2")] as const;
 
@@ -350,6 +408,13 @@ export const HOSTED_CLIENT_PROTOCOL_CASES: readonly FamilyCase<"heldData">[] = [
   protocolCase("hosted-client/selection-relays-retention-terms", ["7-1542-0"], (client) =>
     selection(client, "retention")
   ),
+  passThroughCase("hosted-client/records-the-reported-retention-exception", ["7.18-15"], () => retentionRecordScenario),
+  passThroughCase(
+    "hosted-client/records-each-retention-end-in-its-reported-form",
+    ["7.18-16"],
+    () => retentionEndScenario
+  ),
+  passThroughCase("hosted-client/keeps-the-missed-deadline-of-a-late-completion", ["7.18-13b"], lateCompletionScenario),
   {
     caseId: disconnectId,
     family: "heldData",

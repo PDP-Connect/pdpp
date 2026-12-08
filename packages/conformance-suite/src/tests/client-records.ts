@@ -12,9 +12,10 @@ import type {
   OpenRecordReader,
 } from "../harness/client-record-reader.ts";
 import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
-import { fail, notApplicable, pass, unverified } from "../harness/runner.ts";
+import { fail, pass, unverified } from "../harness/runner.ts";
 import type { Evidence } from "../report/result.ts";
 import { surfacedStatus, surfacesPeerOutcome } from "./client-observation.ts";
+import { registerHeldDataReadback } from "./held-data-readbacks.ts";
 
 export const STREAM = "fixture_stream";
 /** The stream a record's `target` reference points at in the reference-in-place case. */
@@ -249,7 +250,18 @@ export async function observeKnownProvenancePolicy(client: ClientUnderTest) {
   return pass();
 }
 
-/** Exercise the ordinary, unfiltered hosted read path with known and future grant kinds. */
+/** The readback source that marks a pass as the hosted service's part of the CL-8 provenance duty only. */
+export const HOSTED_PROVENANCE_SOURCE = "Controlled token responses, completed peer reads and app-facing grant details";
+
+/**
+ * Exercise the ordinary, unfiltered hosted read path with known and future grant kinds.
+ *
+ * A pass-through service hands each grant to its application, which may have a provenance policy (Core line 2627).
+ * The run cannot show that policy absent, so it never reports the duty not applicable. It judges the service's own
+ * part: the application must be able to read `source.kind` from the issued grant, so the service shows each issued kind
+ * unchanged and makes no provenance decision of its own (the same record under each kind). The pass covers that part
+ * only; the case binding keeps it Not verified unless the target declares the application's part.
+ */
 export async function observeHostedProvenanceTransit(client: ClientUnderTest) {
   const observations: Evidence[] = [];
   for (const kind of [...KNOWN_KINDS, UNKNOWN_KIND]) {
@@ -284,20 +296,11 @@ export async function observeHostedProvenanceTransit(client: ClientUnderTest) {
     }
     observations.push(...(verdict.evidence ?? []));
   }
-  return notApplicable(
-    "The ordinary hosted read applied no provenance-dependent policy across all three vectors.",
-    {
-      condition: { coreLine: 2627, condition: "Where local policy depends on source provenance" },
-      evidence: [
-        {
-          source: "Controlled token responses, completed peer reads and app-facing grant details",
-          observation:
-            "Both known kinds and an unknown kind were kept as issued before the reads, with the same record delivered under each.",
-        },
-      ],
-    },
-    observations
+  registerHeldDataReadback(
+    HOSTED_PROVENANCE_SOURCE,
+    "The service showed the application both known kinds and an unknown kind exactly as issued, and delivered the same record under each."
   );
+  return pass(observations);
 }
 
 function independentEvidenceVariants(
