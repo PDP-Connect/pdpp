@@ -198,7 +198,9 @@ function containsText(structure: unknown, text: string): boolean {
 
 const OBSERVED_CORRELATION = "<observed correlation>";
 
-export function privacyHeaders(transcript: AuthorizationPrivacyTranscript): Partial<Record<string, string>> {
+export function privacyHeaders(
+  transcript: Pick<AuthorizationPrivacyTranscript, "headers" | "responseCorrelation">
+): Partial<Record<string, string>> {
   const correlation = transcript.responseCorrelation;
   return Object.fromEntries(
     Object.entries(transcript.headers).map(([name, value]) => {
@@ -226,7 +228,10 @@ type PrivacyResponse = Pick<AuthorizationPrivacyTranscript, "body" | "transactio
   readonly callback: AuthorizationPrivacyTranscript["callback"];
 };
 
-export function privacyValues(transcript: AuthorizationPrivacyTranscript, response: PrivacyResponse): PrivacyResponse {
+export function privacyValues(
+  transcript: Pick<AuthorizationPrivacyTranscript, "responseCorrelation">,
+  response: PrivacyResponse
+): PrivacyResponse {
   const values = transcript.responseCorrelation?.transactionValues;
   if (!values?.length) {
     return response;

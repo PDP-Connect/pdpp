@@ -285,6 +285,7 @@ export const CASE_JUDGEMENTS: Readonly<Record<string, Readonly<Record<string, st
  */
 const PER_RECORD_CASES: ReadonlySet<string> = new Set([
   "AS-7a/authorization-family-attributed-claims-and-requester-display",
+  "AS-34a/authorization-family-localized-display-binding",
   // Canonical and literal resource keys: AS-11a and AS-11c share one refusal verdict; 4.6-7a is decided by the issued keys alone.
   "AS-11a/authorization-family-canonical-resource-keys",
   // Closed enums and languages (AS-22a, AS-22b) and the embedded stream schema meta-validation (5.R798-2) are separate probes.

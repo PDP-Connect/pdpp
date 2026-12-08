@@ -21,6 +21,7 @@ import {
   text,
 } from "./authorization-family-support.ts";
 import { dataAccessGrant } from "./authorization-server.ts";
+import { privacyHeaders, privacyValues } from "./consent-artifact.ts";
 import { DATE_RANGE, INSTANT_RANGE, RETENTION } from "./selection-request-shape.ts";
 
 const instantDetail = selection({
@@ -31,10 +32,23 @@ const matchDetail = selection({
   streams: [{ name: FIXTURE.stream, view: "summary", time_range: DATE_RANGE, necessity: "required" }],
 });
 
-async function capture(response: Response, normalize?: "par" | "interaction") {
-  const headers = Object.fromEntries(response.headers);
-  let body = await response.text();
-  const size = Buffer.byteLength(body);
+async function capture(family: AuthorizationFamily, response: Response, normalize?: "par" | "interaction") {
+  const responseCorrelation = family.authorizationPrivacyCorrelation?.(response);
+  const correlation = responseCorrelation ? { responseCorrelation } : {};
+  const headers = privacyHeaders({ headers: Object.fromEntries(response.headers), ...correlation });
+  let body = await response.clone().text();
+  let size = Buffer.byteLength(body);
+  if (responseCorrelation?.transactionValues?.some(({ path }) => path[0] === "body")) {
+    const original: unknown = await response
+      .clone()
+      .json()
+      .catch(() => undefined);
+    const normalized = privacyValues(correlation, { body: original, callback: undefined, transactionStates: [] }).body;
+    if (!isDeepStrictEqual(original, normalized)) {
+      body = JSON.stringify(normalized);
+      size += Buffer.byteLength(body) - Buffer.byteLength(JSON.stringify(original));
+    }
+  }
   if (normalize === "par" && response.status === 201) {
     const fields = record(JSON.parse(body));
     if (text(fields.request_uri)) {
@@ -79,13 +93,13 @@ async function comparison(
   const before = performance.now();
   const receipt = entry === "pushed" ? await client.push([detail]) : undefined;
   if (stopBeforeReview && receipt && receipt.status !== 201) {
-    return unreviewed(performance.now() - before, await capture(receipt, "par"));
+    return unreviewed(performance.now() - before, await capture(family, receipt, "par"));
   }
   const handle = receipt && input(text(record(await receipt.clone().json()).request_uri), "PAR correlation URI");
   const pending = handle ? await client.follow(handle) : await client.direct([detail]);
   const stagedMs = performance.now() - before;
-  const prior = await capture(pending.clone(), "interaction");
-  const consumed = handle ? await capture(await client.follow(handle)) : undefined;
+  const prior = await capture(family, pending, "interaction");
+  const consumed = handle ? await capture(family, await client.follow(handle)) : undefined;
   if (stopBeforeReview && callback(pending, family.client)) {
     // The client was answered with an authorization response before the owner was ever asked.
     return unreviewed(stagedMs, prior);
@@ -98,8 +112,8 @@ async function comparison(
   return {
     stagedMs,
     completedMs,
-    pre: { prior, receipt: receipt && (await capture(receipt, "par")), consumed },
-    terminal: await capture(finished),
+    pre: { prior, receipt: receipt && (await capture(family, receipt, "par")), consumed },
+    terminal: await capture(family, finished),
     denied: terminalCallback?.get("error") === "access_denied" && !terminalCallback.has("code"),
     ownerExplanation: reviewed.eligibilityExplanation,
   };
@@ -170,6 +184,17 @@ export function hasPopulatedDeclarationDirection(html: string | undefined, label
   }
   const marker = /<p data-kind="declaration" dir="auto">(?<label>[\s\S]*?)<\/p>/gu;
   return [...(html ?? "").matchAll(marker)].some((hit) => !!hit.groups?.label?.replace(HTML_TAG, "").trim());
+}
+
+function directionVerdict(shown: boolean | undefined): AssertionOutcome {
+  return shown === undefined
+    ? { outcome: "not-verified", missingInput: "Rendered capture showing isolation for the reviewed display values." }
+    : observed(
+        "Rendered consent text and its direction",
+        shown,
+        "The sampled display values were directionally isolated.",
+        "The rendered capture did not show isolation for the sampled display values."
+      );
 }
 
 export const AUTHORIZATION_REVIEW_CASES = [
@@ -296,10 +321,7 @@ export const AUTHORIZATION_REVIEW_CASES = [
         isDeepStrictEqual(retained?.clientDisplay, shown?.clientDisplay) &&
         retained?.clientDisplay?.policy_uri === policy &&
         artifact?.clientId === family.client.id &&
-        isDeepStrictEqual(artifact?.clientDisplay, shown?.clientDisplay) &&
-        // Core 6.5-5: the requester and each client-authored claim are rendered in their own direction.
-        hasDirectionFor(review.renderedHtml, "Fixture Reader") &&
-        claims.every((claim) => hasDirectionFor(review.renderedHtml, claim)),
+        isDeepStrictEqual(artifact?.clientDisplay, shown?.clientDisplay),
       "Requester links, distinct presentation and exact attributed claims were preserved.",
       "Requester identity, claim attribution, presentation, or approval binding differed."
     );
@@ -320,10 +342,18 @@ export const AUTHORIZATION_REVIEW_CASES = [
             outcome: "not-verified",
             missingInput: "The rendered links and the Core grant issued by that same approval.",
           };
+    const direction = directionVerdict(
+      review.renderedHtml === undefined
+        ? undefined
+        : hasDirectionFor(review.renderedHtml, "Fixture Reader") &&
+            claims.every((claim) => hasDirectionFor(review.renderedHtml, claim))
+    );
     return {
-      byRecord: Object.fromEntries(
-        ATTRIBUTED_CLAIMS_RECORDS.map((id) => [id, id === "AS-7d" ? deliveredLinks : attribution])
-      ),
+      byRecord: {
+        ...Object.fromEntries(ATTRIBUTED_CLAIMS_RECORDS.map((id) => [id, attribution])),
+        "AS-7d": deliveredLinks,
+        "6.5-5": direction,
+      },
     };
   }),
 
@@ -341,20 +371,34 @@ export const AUTHORIZATION_REVIEW_CASES = [
         const review = await reviewFrom(family, result, vector.language ? { language: vector.language } : {});
         const expected = { member: "display.name", language: vector.tag, text: vector.label };
         await review.finish("approve", review.revision);
-        // Core 6.5-5: the declaration label is rendered in its own direction, as the other display values are.
-        return (
-          [review.shown, review.artifact, await review.retained()].every((surface) =>
+        return {
+          bound: [review.shown, review.artifact, await review.retained()].every((surface) =>
             isDeepStrictEqual(surface?.declarationLabel, expected)
-          ) && hasPopulatedDeclarationDirection(review.renderedHtml, expected.text)
-        );
+          ),
+          directional:
+            review.renderedHtml === undefined
+              ? undefined
+              : hasPopulatedDeclarationDirection(review.renderedHtml, expected.text),
+        };
       })
     );
-    return observed(
+    const language = observed(
       "Localized consent and immutable approval record",
-      results.every(Boolean),
+      results.every(({ bound }) => bound),
       "Owner preference, request lookup, invalid-tag omission and default fallback preserved the exact label.",
-      `A chosen display language, text or binding differed: ${results.join(", ")}.`
+      "A chosen display language, text or binding differed."
     );
+    const direction = directionVerdict(
+      results.some(({ directional }) => directional === false)
+        ? false
+        : results.every(({ directional }) => directional === true) || undefined
+    );
+    return {
+      byRecord: {
+        ...Object.fromEntries(LOCALIZED_DISPLAY_RECORDS.map((id) => [id, language])),
+        "6.5-5": direction,
+      },
+    };
   }),
 
   {
@@ -547,7 +591,7 @@ export const AUTHORIZATION_REVIEW_CASES = [
       });
       const error = callback(response, family.client)?.get("error") ?? "";
       return {
-        response: await capture(response),
+        response: await capture(family, response),
         interaction: [
           "login_required",
           "interaction_required",

@@ -197,3 +197,40 @@ test("AS-7d compares the links presented in review against the same issued grant
   assert.equal(result.find(({ caseId }) => caseId.endsWith("@AS-7d"))?.outcome, "fail");
   assert.equal(result.find(({ caseId }) => caseId.endsWith("@AS-7a"))?.outcome, "pass");
 });
+
+test("the direct family comparison permits a witnessed transaction cookie that changes between runs", async () => {
+  const probe = caseNamed("/authorization-family-owner-declaration-failure-is-eligibility");
+  const standIn = createAuthorizationStandIn();
+  const cookies = new WeakMap<Response, { readonly name: string; readonly value: string }>();
+  let served = 0;
+  const authorization = {
+    ...standIn,
+    async request(request: Request) {
+      const response = await standIn.request(request);
+      if (!new URL(request.url).searchParams.has("authorization_details")) {
+        return response;
+      }
+      served += 1;
+      const cookie = { name: "review", value: `fixture-transaction-${served}` };
+      const headers = new Headers(response.headers);
+      headers.set("set-cookie", `${cookie.name}=${cookie.value}; Secure; HttpOnly`);
+      const captured = new Response(response.body, { status: response.status, headers });
+      cookies.set(captured, cookie);
+      return captured;
+    },
+    authorizationPrivacyCorrelation(response: Response) {
+      const cookie = cookies.get(response);
+      return cookie && { cookie };
+    },
+  };
+  assert.equal((await runFamilyCase(probe, { families: { authorization } })).outcome, "pass");
+});
+
+test("AS-34b judges the chosen language separately from the direction of its rendered text", async () => {
+  const probe = caseNamed("/authorization-family-localized-display-binding");
+  const standIn = createAuthorizationStandIn();
+  standIn.fault("6.5-5");
+  const result = await runFamilyAssertions(probe, { families: { authorization: standIn } });
+  assert.equal(result.find(({ caseId }) => caseId.endsWith("@AS-34b"))?.outcome, "pass");
+  assert.equal(result.find(({ caseId }) => caseId.endsWith("@6.5-5"))?.outcome, "fail");
+});
