@@ -619,6 +619,67 @@ test("the peer records a recovery request by shape, keeps it apart from data-acc
   }
 });
 
+test("current Account model uses the released Account AS reachability probe", async (t) => {
+  // Unity Surfaces f0abf72da039c33190ab912a3d5202610c16d0ca,
+  // apps/account/src/lib/pdpp-consent/authorize-personal-server.ts, isPdppServerReachable:
+  // HEAD the AS metadata and require JSON HTTP 200 without reading the advertisement.
+  // Account separately checks protected-resource metadata. This pins only its AS probe.
+  const metadata = "/.well-known/oauth-authorization-server";
+  const redirectUri = "http://127.0.0.1:1/app/connect/callback";
+  const peer = await startAccountPeer();
+  t.after(() => peer.close());
+  const issuer = await startClientFixture(undefined, { clientId: CLIENT_ID, redirectUri });
+  t.after(() => issuer.close());
+  assert.ok(issuer.configureAuthorizationServer);
+  issuer.configureAuthorizationServer({ detailTypes: [] });
+  peer.attach({ fixtureUrl: issuer.url });
+  assert.equal(peer.model, "current-account");
+  for (const { status, contentType, forwards } of [
+    { contentType: "application/json", forwards: true, status: 200 },
+    { contentType: "application/json", forwards: false, status: 204 },
+    { contentType: "text/plain", forwards: false, status: 200 },
+  ]) {
+    // biome-ignore lint/performance/noAwaitInLoops: each probe uses the same issuer with a different response.
+    await t.test(`${status} ${contentType}`, async () => {
+      issuer.configureFault(({ path }) =>
+        path === metadata && !forwards ? { headers: { "Content-Type": contentType }, status } : undefined
+      );
+      const before = issuer.requestLog().length;
+      const push = await fetch(`${peer.origin}${ACCOUNT_PAR_PATH}`, {
+        body: JSON.stringify({
+          client_id: CLIENT_ID,
+          redirect_uri: redirectUri,
+          requests: [
+            {
+              authorization_details: [FIXTURE_SELECTION],
+              code_challenge: "x".repeat(43),
+              code_challenge_method: "S256",
+              source_id: FIXTURE_SELECTION.source.id,
+            },
+          ],
+          state: "current-account-probe",
+        }),
+        headers: { "Content-Type": "application/json" },
+        method: "POST",
+      });
+      assert.equal(push.status, 201);
+      const { request_uri } = (await push.json()) as { request_uri: string };
+      const owner = await fetch(
+        `${peer.origin}${ACCOUNT_AUTHORIZE_PATH}?${new URLSearchParams({ client_id: CLIENT_ID, request_uri })}`,
+        { redirect: "manual" }
+      );
+      assert.equal(owner.status, 302);
+      assert.deepEqual(
+        issuer
+          .requestLog()
+          .slice(before)
+          .map(({ method, path, responseStatus }) => [method, path, responseStatus]),
+        [["HEAD", metadata, status], ...(forwards ? [["GET", "/authorize", 302]] : [])]
+      );
+    });
+  }
+});
+
 test("an approved recovery push returns a redeemable code for its existing grant", async () => {
   const peer = await startAccountPeer();
   const redirectUri = "http://127.0.0.1:1/app/connect/callback";
