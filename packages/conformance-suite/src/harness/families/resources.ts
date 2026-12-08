@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { ConformanceFamily, FamilyControls, StandInFamily } from "../family.ts";
+import type { CapturedRequest } from "../http-evidence-shape.ts";
 import type { PdppResponse } from "../http.ts";
 
 const METHODS = new Set(["DELETE", "GET", "HEAD", "OPTIONS", "PATCH", "POST", "PUT"]);
@@ -171,6 +172,80 @@ export interface ResourceControls extends FamilyControls {
   write: (change: ResourceWrite) => Promise<void>;
 }
 
+/**
+ * What a cooperating authorization server changes in its introspection answers for one bearer, so a
+ * case can see what the resource server does with an answer it cannot arrange through ordinary OAuth.
+ */
+export type IntrospectionAnswerChange =
+  /** `active: false` and nothing else. */
+  | "inactive"
+  /** An absolute-URI `pdpp_token_kind` no Core profile defines. */
+  | "kind-unknown"
+  /** `pdpp_token_kind` "Client", which is not "client". */
+  | "kind-case"
+  | "kind-absent"
+  /** Active and of kind client, without `authorization_details`. */
+  | "grant-absent"
+  /** The grant without the named stream. */
+  | "stream-dropped"
+  /** A second binding for the first handle with a different `rs_instance`. */
+  | "binding-conflict"
+  /** A second binding for the first handle under a different `source_id`. */
+  | "binding-cross-source"
+  /** No binding for the first handle. */
+  | "binding-missing"
+  /** Every binding names a storage instance the store does not hold. */
+  | "binding-unstored"
+  /** Each stream's `required_fields` is a string, not an array. */
+  | "floor-not-array"
+  /** Each stream's `required_fields` names a field the stream does not grant. */
+  | "floor-not-granted"
+  | "floor-absent"
+  | "exp-absent"
+  /** `exp` five seconds after the answer, on the resource server's clock. */
+  | "exp-soon";
+
+/** One call the resource server made to the authorization server's introspection endpoint, shape only. */
+export interface ResourceIntrospectionCall {
+  /** Resource-server clock, in seconds, when the call was made. */
+  readonly at: number;
+  /** Shape of the decoded answer (captureBodyShape): no body text but closed enums. */
+  readonly body: string;
+  readonly active: boolean;
+  /** Whole seconds from the call to the answer's `exp`, when it has one. */
+  readonly expiresIn?: number;
+  /** The protected request this call served. */
+  readonly inbound: number;
+  /** `pdpp_token_kind`, compared exactly: anything other than "client" or "owner" is "other". */
+  readonly kind: "client" | "owner" | "other" | "absent";
+  /** Method, configured endpoint (never its query) and header names; never a header value. */
+  readonly request: CapturedRequest;
+  /** Public media type of the request body, when it sent one. */
+  readonly requestMedia?: string;
+  readonly status: number;
+}
+
+/** One protected request the resource server answered. */
+export interface ResourceProtectedRequest {
+  readonly at: number;
+  readonly inbound: number;
+  readonly path: string;
+  readonly status: number;
+}
+
+/**
+ * The resource server's calls to its authorization server, captured at that boundary, with the
+ * controls a cooperating deployment offers. Absent means the target cannot supply the capture.
+ */
+export interface ResourceIntrospectionFacet {
+  /** Change every later introspection answer for this bearer. `stream` names the stream "stream-dropped" drops. */
+  answer: (token: string, change: IntrospectionAnswerChange, stream?: string) => void;
+  /** Move the resource server's clock forward, so cached introspection results age. */
+  advance: (seconds: number) => void;
+  calls: () => readonly ResourceIntrospectionCall[];
+  requests: () => readonly ResourceProtectedRequest[];
+}
+
 export interface ResourcesFamily extends ConformanceFamily<"resources", ResourceControls> {
   /** What the store holds, as the adapter declares it. */
   readonly fixture: {
@@ -194,6 +269,8 @@ export interface ResourcesFamily extends ConformanceFamily<"resources", Resource
   };
   /** Issue a client grant through ordinary OAuth review and return its bearer. */
   grant: (streams: readonly ResourceStreamSelection[]) => Promise<ResourceGrant>;
+  /** The RS-to-AS introspection capture, when the deployment can record it. */
+  readonly introspection?: ResourceIntrospectionFacet;
   /** Owner bearer for this store, when the adapter issues one. */
   readonly ownerToken?: string;
   /** An ordinary protected endpoint for testing the authentication challenge. */
@@ -212,6 +289,25 @@ export const UNHELD_RECORD_PROBE_ID = "pdpp-unheld-probe";
 export const UNISSUED_TOKEN_PROBE = "pdpp-not-issued-token";
 
 export type ResourceFault =
+  | "8.L1957a"
+  | "8.3-1"
+  | "8.L2006b"
+  | "8.L2006c"
+  | "8.L1957b"
+  | "8.L2018a"
+  | "8.1-4"
+  | "8.L1959a"
+  | "8.3-19"
+  | "8.L1961a"
+  | "8.L2016e"
+  | "8.L2002d"
+  | "8.3-7"
+  | "8.3-17b"
+  | "8.L2014b"
+  | "8.3-12"
+  | "8.3-13"
+  | "8.3-14"
+  | "8.3-15"
   | "RS-1"
   | "RS-2a"
   | "RS-5b"
@@ -287,6 +383,25 @@ export type ResourceStandIn = StandInFamily<ResourcesFamily, ResourceControls, R
   close: () => Promise<void>;
 };
 export const RESOURCE_FAULTS = [
+  "8.L1957a",
+  "8.3-1",
+  "8.L2006b",
+  "8.L2006c",
+  "8.L1957b",
+  "8.L2018a",
+  "8.1-4",
+  "8.L1959a",
+  "8.3-19",
+  "8.L1961a",
+  "8.L2016e",
+  "8.L2002d",
+  "8.3-7",
+  "8.3-17b",
+  "8.L2014b",
+  "8.3-12",
+  "8.3-13",
+  "8.3-14",
+  "8.3-15",
   "RS-1",
   "RS-2a",
   "RS-5b",

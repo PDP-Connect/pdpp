@@ -292,6 +292,14 @@ const PER_RECORD_CASES: ReadonlySet<string> = new Set([
   "AS-10/token-family-first-single-use-window",
   // One expiry exchange decides the continuous token's finite expiration and the agreement of expires_in with exp as separate observations.
   "AS-35/token-family-continuous-token-finite-expiration",
+  // One introspected read decides the call count, the RS's authentication and the RFC 7662 request form as separate observations.
+  "8.L2006c/rs-resolves-each-request-with-one-authenticated-introspection",
+  // The 60-second bound and the exp bound on cached positive answers are separate reads.
+  "8.L1957b/rs-cached-introspection-ages-out",
+  // Each changed activity or kind answer is its own read; 8.L1961a joins the three unrecognized-kind reads.
+  "8.1-4/rs-enforces-activity-and-kind-from-the-answer",
+  // Each changed grant context is its own read; 8.3-14 joins the two malformed-floor reads.
+  "8.L2006b/rs-enforces-the-grant-context-from-the-answer",
 ]);
 
 /** The case with its judgement declared. A single-record case needs none. */

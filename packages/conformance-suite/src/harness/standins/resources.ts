@@ -25,6 +25,7 @@ import type { ResourceNames } from "./resources-data.ts";
 import { DEFAULT_NAMES, resourceData, SOURCE_ID } from "./resources-data.ts";
 import type { Exchange, FaultContext, Reply } from "./resources-faults.ts";
 import { FAULTS, jsonReply } from "./resources-faults.ts";
+import { startIntrospection } from "./resources-introspection.ts";
 
 const QUERY_BASE = "/v1";
 const BEARER = /^Bearer (?<token>[^\s]+)$/iu;
@@ -65,6 +66,14 @@ export async function startResourceStandIn(names: ResourceNames = DEFAULT_NAMES)
   const issuedTokens = new Set<string>();
   let active: ResourceFault | undefined;
   let frontUrl = "";
+  // The RS resolves each protected request by authenticated introspection at its authorization server.
+  const introspection = await startIntrospection({
+    active: () => active,
+    introspect: peer.tokenLifecycle.introspect,
+    owner: { token: ownerToken },
+    sourceId: SOURCE_ID,
+    stored: [...new Set(seeded.streamFixtures.flatMap(({ instanceIds }) => instanceIds))],
+  });
 
   // Ordinary OAuth against the peer's authorization server: PAR, approval, code exchange.
   async function oauthGrant(streams: readonly ResourceStreamSelection[]): Promise<ResourceGrant> {
@@ -255,9 +264,18 @@ export async function startResourceStandIn(names: ResourceNames = DEFAULT_NAMES)
     // biome-ignore lint/suspicious/noUnnecessaryConditions: the header index can be missing at runtime (noUncheckedIndexedAccess); Biome types the record as always present.
     const presented = BEARER.exec(exchange.headers.authorization ?? "")?.groups?.token;
     const owner = presented === ownerToken;
+    // Record deletes keep their own owner/client decision; every other protected request is introspected first.
+    const deleting = exchange.method === "DELETE" && RECORD_PATH.test(exchange.path);
+    const inbound = presented === undefined || deleting ? undefined : introspection.inbound();
+    const refused =
+      presented === undefined || inbound === undefined
+        ? undefined
+        : await introspection.admit(exchange, presented, inbound);
     let reply: Reply;
     if (owner && exchange.method === "DELETE" && RECORD_PATH.test(exchange.path)) {
       reply = applyOwnerDelete(exchange);
+    } else if (refused) {
+      reply = refused;
     } else if (
       exchange.method === "DELETE" &&
       RECORD_PATH.test(exchange.path) &&
@@ -302,6 +320,9 @@ export async function startResourceStandIn(names: ResourceNames = DEFAULT_NAMES)
         grantedRange: (candidate, stream) => issued.get(candidate)?.find(({ name }) => name === stream)?.timeRange,
       };
       reply = (active ? await FAULTS[active](context) : undefined) ?? upstream;
+    }
+    if (inbound !== undefined) {
+      introspection.served(inbound, exchange.path, reply.status);
     }
     response.setHeader("Connection", "close");
     response.writeHead(reply.status, reply.headers);
@@ -348,6 +369,7 @@ export async function startResourceStandIn(names: ResourceNames = DEFAULT_NAMES)
     queryBase: `${frontUrl}${QUERY_BASE}`,
     limits: [
       "The record store, grants and authorization server are in memory and belong to this one fixture instance.",
+      "The RS-to-AS introspection call is real HTTP to an endpoint on this host; the store behind the RS shares the authorization server's grants, so the RS enforces only an answer the cooperating authorization server changed.",
     ],
     fixture: {
       sourceId: SOURCE_ID,
@@ -366,9 +388,11 @@ export async function startResourceStandIn(names: ResourceNames = DEFAULT_NAMES)
     ownerToken,
     controls: { ...peer.tokenLifecycle.controls, write },
     grant: oauthGrant,
+    introspection: introspection.facet,
     close: async () => {
       server.closeAllConnections();
       await new Promise<void>((resolve) => server.close(() => resolve()));
+      await introspection.close();
       await peer.close();
     },
     fault(id) {

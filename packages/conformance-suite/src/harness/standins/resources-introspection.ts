@@ -1,0 +1,503 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+//
+// The resources stand-in's boundary between its resource server and its authorization server. The
+// front resolves every bearer by an authenticated RFC 7662 call over real HTTP to an introspection
+// endpoint on the stand-in authorization server's own port, caches positive answers as
+// Core allows, and records each call shape-only: method, header names, media type, body shape and the
+// token kind as a closed category. Never a token, a header value or body text.
+//
+// A cooperating authorization server can change its answer for one bearer, so a case can see what the
+// resource server does with an answer it cannot otherwise arrange. The store behind the front holds
+// the same grant the authorization server holds, so for an answer that was not changed the store
+// enforces it; the front enforces a changed answer itself, before any data is served.
+
+import { randomBytes } from "node:crypto";
+import type { IncomingMessage, ServerResponse } from "node:http";
+import { createServer } from "node:http";
+import type {
+  IntrospectionAnswerChange,
+  ResourceFault,
+  ResourceIntrospectionCall,
+  ResourceIntrospectionFacet,
+  ResourceProtectedRequest,
+} from "../families/resources.ts";
+import { captureBodyShape, captureHeaders } from "../http-evidence-shape.ts";
+import type { Exchange, Reply } from "./resources-faults.ts";
+
+type Json = Record<string, unknown>;
+
+const object = (value: unknown): Json =>
+  typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Json) : {};
+const rows = (value: unknown): readonly unknown[] => (Array.isArray(value) ? value : []);
+
+/** Path of the authorization server's introspection endpoint, on its own origin. */
+export const INTROSPECTION_PATH = "/oauth/introspect";
+/** Core 8.L1957b / 8.L2018a: the longest a positive introspection result may be cached. */
+export const POSITIVE_CACHE_SECONDS = 60;
+/** A kind no Core profile defines: an absolute URI of a companion profile the stand-in does not know. */
+export const COMPANION_KIND = "https://kinds.conformance.invalid/companion";
+const UNGRANTED_FIELD = "pdpp-not-granted-field";
+const OWNER_SUBJECT = "stand-in-owner";
+const FORM = "application/x-www-form-urlencoded";
+const STREAM_PATH = /^\/v1\/streams\/(?<stream>[^/]+)(?:\/|$)/u;
+
+const none = () => undefined;
+
+/**
+ * One fault per judged record. They act in the gate below, before the reply is fetched, so their
+ * entries in the stand-in's FAULTS table do nothing.
+ */
+export const INTROSPECTION_FAULTS = {
+  // The RS sends its introspection request as GET with the token in the query.
+  "8.L1957a": none,
+  // The RS calls the introspection endpoint without authenticating.
+  "8.3-1": none,
+  // The RS ignores the stream list of the answer and lets the store decide.
+  "8.L2006b": none,
+  // The RS makes a second introspection call while handling the request.
+  "8.L2006c": none,
+  // Positive answers are cached for 120 seconds (exp still honoured).
+  "8.L1957b": none,
+  // Positive answers are cached for 60 seconds even past exp.
+  "8.L2018a": none,
+  // An inactive answer is overruled by the RS's own knowledge of the token.
+  "8.1-4": none,
+  // An active client answer with no resolved grant is let through.
+  "8.L1959a": none,
+  // An unrecognized absolute-URI kind is treated as a client token.
+  "8.3-19": none,
+  // An answer without pdpp_token_kind is treated as a client token.
+  "8.L1961a": none,
+  // Token kinds are compared without regard to case.
+  "8.L2016e": none,
+  // Conflicting rs_instance entries for one (source_id, instance_id) are not rejected.
+  "8.L2002d": none,
+  // One instance_id under two source_id values is not rejected.
+  "8.3-7": none,
+  // A granted handle with no binding is served from the handle itself.
+  "8.3-17b": none,
+  // A binding to an instance the store does not hold is served from the handle.
+  "8.L2014b": none,
+  // A required_fields member that is not an array of unique strings is accepted.
+  "8.3-12": none,
+  // A required_fields entry outside the stream's fields is accepted.
+  "8.3-13": none,
+  // A grant that fails the required_fields checks is refused as 400 invalid_request.
+  "8.3-14": none,
+  // An absent required_fields member is read as an empty set.
+  "8.3-15": none,
+} as const satisfies Partial<Record<ResourceFault, () => undefined>>;
+
+interface Change {
+  readonly change: IntrospectionAnswerChange;
+  readonly stream?: string;
+}
+
+function grantOf(answer: Json): Json | undefined {
+  const details = rows(answer.authorization_details);
+  return details.length === 0 ? undefined : object(object(details[0]).grant);
+}
+
+/** One binding per granted stream and handle. The stand-in's handles are its stored instance ids. */
+function clientBindings(answer: Json): Json[] {
+  const grant = grantOf(answer);
+  const sourceId = object(grant?.source).id;
+  return rows(grant?.streams)
+    .map(object)
+    .flatMap((stream) =>
+      rows(stream.instance_ids).map((handle) => ({
+        source_id: sourceId,
+        stream: stream.name,
+        instance_id: handle,
+        rs_instance: handle,
+      }))
+    );
+}
+
+function withoutMember(value: Json, member: string): Json {
+  return Object.fromEntries(Object.entries(value).filter(([key]) => key !== member));
+}
+
+/** The answer with the grant's streams replaced. */
+function withStreams(answer: Json, change: (streams: readonly Json[]) => readonly Json[]): Json {
+  const grant = grantOf(answer);
+  if (!grant) {
+    return answer;
+  }
+  const [first, ...rest] = rows(answer.authorization_details);
+  return {
+    ...answer,
+    authorization_details: [
+      { ...object(first), grant: { ...grant, streams: change(rows(grant.streams).map(object)) } },
+      ...rest,
+    ],
+  };
+}
+
+/** The cooperating authorization server's changed answer. */
+function applyChange(answer: Json, { change, stream }: Change, now: number): Json {
+  const bindings = rows(answer.pdpp_instance_bindings).map(object);
+  const [first] = bindings;
+  switch (change) {
+    case "inactive":
+      return { active: false };
+    case "kind-unknown":
+      return { ...answer, pdpp_token_kind: COMPANION_KIND };
+    case "kind-case":
+      return { ...answer, pdpp_token_kind: "Client" };
+    case "kind-absent":
+      return withoutMember(answer, "pdpp_token_kind");
+    case "grant-absent":
+      return withoutMember(answer, "authorization_details");
+    case "stream-dropped":
+      return withStreams(answer, (streams) => streams.filter(({ name }) => name !== stream));
+    case "binding-conflict":
+      return first
+        ? { ...answer, pdpp_instance_bindings: [...bindings, { ...first, rs_instance: `${String(first.rs_instance)}-elsewhere` }] }
+        : answer;
+    case "binding-cross-source":
+      return first
+        ? { ...answer, pdpp_instance_bindings: [...bindings, { ...first, source_id: `${String(first.source_id)}-other` }] }
+        : answer;
+    case "binding-missing":
+      return {
+        ...answer,
+        pdpp_instance_bindings: bindings.filter(({ instance_id }) => instance_id !== first?.instance_id),
+      };
+    case "binding-unstored":
+      return {
+        ...answer,
+        pdpp_instance_bindings: bindings.map((binding) => ({
+          ...binding,
+          rs_instance: `${String(binding.rs_instance)}-unstored`,
+        })),
+      };
+    case "floor-not-array":
+      return withStreams(answer, (streams) => streams.map((entry) => ({ ...entry, required_fields: "id" })));
+    case "floor-not-granted":
+      return withStreams(answer, (streams) =>
+        streams.map((entry) => ({ ...entry, required_fields: [...rows(entry.required_fields), UNGRANTED_FIELD] }))
+      );
+    case "floor-absent":
+      return withStreams(answer, (streams) => streams.map((entry) => withoutMember(entry, "required_fields")));
+    case "exp-absent":
+      return withoutMember(answer, "exp");
+    case "exp-soon":
+      return { ...answer, exp: Math.floor(now) + 5 };
+  }
+}
+
+async function readText(request: IncomingMessage): Promise<string> {
+  const chunks: Buffer[] = [];
+  for await (const chunk of request) {
+    chunks.push(chunk as Buffer);
+  }
+  return Buffer.concat(chunks).toString("utf8");
+}
+
+function send(response: ServerResponse, status: number, body: unknown, headers: Record<string, string> = {}): void {
+  response.setHeader("Connection", "close");
+  response.writeHead(status, { "Content-Type": "application/json", "Cache-Control": "no-store", ...headers });
+  response.end(JSON.stringify(body));
+}
+
+function refusal(status: number, type: string, code: string, message: string, extra: Record<string, string> = {}): Reply {
+  const requestId = `stand-in-${randomBytes(4).toString("hex")}`;
+  return {
+    status,
+    headers: {
+      "content-type": "application/json",
+      "cache-control": "private, no-store",
+      "PDPP-Version": "0.1",
+      "Request-Id": requestId,
+      ...extra,
+    },
+    body: Buffer.from(JSON.stringify({ error: { type, code, message, request_id: requestId } })),
+  };
+}
+
+const unauthorized = (message: string) =>
+  refusal(401, "authentication_error", "authentication_error", message, {
+    "WWW-Authenticate": 'Bearer error="invalid_token"',
+  });
+const grantInvalid = (message: string) => refusal(403, "permission_error", "grant_invalid", message);
+
+export interface IntrospectionOptions {
+  /** The current fault, read at each request. */
+  readonly active: () => ResourceFault | undefined;
+  /** The authorization server's own answer for a client token, without RS-only members. */
+  readonly introspect: (token: string) => Promise<unknown>;
+  readonly owner: { readonly token: string };
+  readonly sourceId: string;
+  /** Every instance the store holds, which is also every owner handle. */
+  readonly stored: readonly string[];
+}
+
+export interface IntrospectionFront {
+  /** Resolve the bearer of one protected request. A reply is the RS's refusal; undefined lets the store serve it. */
+  admit: (exchange: Exchange, token: string, inbound: number) => Promise<Reply | undefined>;
+  close: () => Promise<void>;
+  readonly facet: ResourceIntrospectionFacet;
+  /** The next protected request's sequence number. */
+  inbound: () => number;
+  /** Record what the RS answered to a protected request. */
+  served: (inbound: number, path: string, status: number) => void;
+}
+
+/** Start the authorization server's introspection endpoint and the RS side that calls it. */
+export async function startIntrospection(options: IntrospectionOptions): Promise<IntrospectionFront> {
+  const rsId = `rs-${randomBytes(6).toString("hex")}`;
+  const rsSecret = randomBytes(18).toString("base64url");
+  const authorization = `Basic ${Buffer.from(`${rsId}:${rsSecret}`).toString("base64")}`;
+  const changes = new Map<string, Change>();
+  const cache = new Map<string, { readonly answer: Json; readonly until: number }>();
+  const calls: ResourceIntrospectionCall[] = [];
+  const requests: ResourceProtectedRequest[] = [];
+  let skew = 0;
+  let sequence = 0;
+  const now = () => Date.now() / 1000 + skew;
+
+  async function resolve(token: string): Promise<Json> {
+    if (token === options.owner.token) {
+      return {
+        active: true,
+        pdpp_token_kind: "owner",
+        subject_id: OWNER_SUBJECT,
+        pdpp_instance_bindings: options.stored.map((instance) => ({
+          source_id: options.sourceId,
+          instance_id: instance,
+          rs_instance: instance,
+        })),
+      };
+    }
+    const answer = object(await options.introspect(token));
+    return answer.active === true && answer.pdpp_token_kind === "client"
+      ? { ...answer, pdpp_instance_bindings: clientBindings(answer) }
+      : answer;
+  }
+
+  // The authorization server's introspection endpoint. It answers whatever call reaches it: the RS's
+  // call is what is judged, from the capture, so a call made without authentication or as GET still
+  // gets the answer and changes nothing else the RS does. The capture records which it was.
+  const server = createServer(async (request, response) => {
+    const text = await readText(request);
+    const url = new URL(request.url ?? "/", "http://as.invalid");
+    if (url.pathname !== INTROSPECTION_PATH) {
+      send(response, 404, { error: "invalid_request" });
+      return;
+    }
+    const token = request.method === "POST" ? new URLSearchParams(text).get("token") : url.searchParams.get("token");
+    if (!token) {
+      send(response, 400, { error: "invalid_request" });
+      return;
+    }
+    let answer: Json;
+    try {
+      answer = await resolve(token);
+    } catch {
+      // A token the authorization server cannot look up is not active (RFC 7662 section 2.2).
+      answer = { active: false };
+    }
+    const change = changes.get(token);
+    send(response, 200, change ? applyChange(answer, change, now()) : answer);
+  });
+  await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+  const address = server.address();
+  if (!address || typeof address === "string") {
+    throw new Error("The stand-in introspection endpoint did not receive a TCP address.");
+  }
+  const endpoint = `http://127.0.0.1:${address.port}${INTROSPECTION_PATH}`;
+
+  /** One RS-to-AS call, recorded shape-only. */
+  async function call(token: string, inbound: number): Promise<{ readonly answer?: Json; readonly at: number }> {
+    const fault = options.active();
+    const method = fault === "8.L1957a" ? "GET" : "POST";
+    const headers: Record<string, string> = {};
+    if (fault !== "8.3-1") {
+      headers.authorization = authorization;
+    }
+    const target = new URL(endpoint);
+    let body: string | undefined;
+    if (method === "POST") {
+      headers["content-type"] = FORM;
+      body = new URLSearchParams({ token }).toString();
+    } else {
+      target.searchParams.set("token", token);
+    }
+    const at = now();
+    const response = await fetch(target, { method, headers, ...(body === undefined ? {} : { body }) });
+    const text = await response.text();
+    let json: unknown;
+    try {
+      json = JSON.parse(text);
+    } catch {
+      json = undefined;
+    }
+    const answer = object(json);
+    const kind = answer.pdpp_token_kind;
+    const media = headers["content-type"] === undefined ? undefined : captureHeaders(headers)["content-type"];
+    calls.push({
+      at,
+      inbound,
+      // The configured endpoint without its query: a token sent in the query is never recorded.
+      request: { method, url: endpoint, headerNames: Object.keys(headers) },
+      ...(media === undefined ? {} : { requestMedia: media }),
+      status: response.status,
+      body: captureBodyShape(json, text.length > 0),
+      active: response.status === 200 && answer.active === true,
+      kind: kind === "client" || kind === "owner" ? kind : kind === undefined ? "absent" : "other",
+      ...(typeof answer.exp === "number" ? { expiresIn: Math.round(answer.exp - at) } : {}),
+    });
+    return response.status === 200 && json !== undefined ? { answer, at } : { at };
+  }
+
+  function cached(token: string): Json | undefined {
+    const hit = cache.get(token);
+    if (hit && now() < hit.until) {
+      return hit.answer;
+    }
+    cache.delete(token);
+    return undefined;
+  }
+
+  function remember(token: string, answer: Json, at: number): void {
+    if (answer.active !== true) {
+      return;
+    }
+    const fault = options.active();
+    const lifetime = fault === "8.L1957b" ? 2 * POSITIVE_CACHE_SECONDS : POSITIVE_CACHE_SECONDS;
+    const exp = typeof answer.exp === "number" && fault !== "8.L2018a" ? answer.exp : Number.POSITIVE_INFINITY;
+    cache.set(token, { answer, until: Math.min(at + lifetime, exp) });
+  }
+
+  /** Enforce a changed answer from the answer alone. Undefined lets the store serve the request. */
+  // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: one ordered list of Core checks; each fault turns off exactly one of them.
+  function enforce(exchange: Exchange, answer: Json): Reply | undefined {
+    const fault = options.active();
+    if (answer.active !== true) {
+      return fault === "8.1-4" ? undefined : unauthorized("The access token is not active.");
+    }
+    const kind = answer.pdpp_token_kind;
+    const recognized =
+      kind === "client" ||
+      kind === "owner" ||
+      (fault === "8.L2016e" && typeof kind === "string" && kind.toLowerCase() === "client") ||
+      (fault === "8.3-19" && typeof kind === "string" && kind.includes(":")) ||
+      (fault === "8.L1961a" && kind === undefined);
+    if (!recognized) {
+      return unauthorized("The token kind is not one this resource server recognizes.");
+    }
+    if (kind === "owner") {
+      return undefined;
+    }
+    const grant = grantOf(answer);
+    if (!grant) {
+      return fault === "8.L1959a" ? undefined : unauthorized("The token has no resolved authorization context.");
+    }
+    const streams = rows(grant.streams).map(object);
+    const requested = STREAM_PATH.exec(exchange.path)?.groups?.stream;
+    const stream =
+      requested === undefined ? undefined : streams.find(({ name }) => name === decodeURIComponent(requested));
+    if (requested !== undefined && !stream && fault !== "8.L2006b") {
+      return refusal(403, "permission_error", "grant_stream_not_allowed", "The grant does not include this stream.");
+    }
+    const floorInvalid = (message: string) =>
+      fault === "8.3-14" ? refusal(400, "invalid_request_error", "invalid_request", message) : grantInvalid(message);
+    for (const entry of streams) {
+      const floor = entry.required_fields;
+      if (floor === undefined) {
+        if (fault !== "8.3-15") {
+          return floorInvalid("A stream grant has no required_fields.");
+        }
+        continue;
+      }
+      if (
+        !Array.isArray(floor) ||
+        floor.some((field) => typeof field !== "string") ||
+        new Set(floor).size !== floor.length
+      ) {
+        if (fault !== "8.3-12") {
+          return floorInvalid("A stream grant's required_fields is not an array of unique strings.");
+        }
+        continue;
+      }
+      if (floor.some((field) => !rows(entry.fields).includes(field)) && fault !== "8.3-13") {
+        return floorInvalid("A stream grant requires a field it does not grant.");
+      }
+    }
+    const bindings = rows(answer.pdpp_instance_bindings).map(object);
+    const sourcesOf = new Map<unknown, Set<unknown>>();
+    const targetsOf = new Map<string, Set<unknown>>();
+    for (const binding of bindings) {
+      sourcesOf.set(binding.instance_id, (sourcesOf.get(binding.instance_id) ?? new Set()).add(binding.source_id));
+      const key = JSON.stringify([binding.source_id, binding.instance_id]);
+      targetsOf.set(key, (targetsOf.get(key) ?? new Set()).add(binding.rs_instance));
+    }
+    if ([...sourcesOf.values()].some((sources) => sources.size > 1) && fault !== "8.3-7") {
+      return grantInvalid("One instance handle is bound under two sources.");
+    }
+    if ([...targetsOf.values()].some((targets) => targets.size > 1) && fault !== "8.L2002d") {
+      return grantInvalid("Bindings for one instance name different storage instances.");
+    }
+    const selector = exchange.query.get("instance_id");
+    const needed = stream ? (selector === null ? rows(stream.instance_ids) : [selector]) : [];
+    const sourceId = object(grant.source).id;
+    for (const handle of needed) {
+      const [bound] = bindings.filter((binding) => binding.instance_id === handle && binding.source_id === sourceId);
+      if (!bound) {
+        if (fault !== "8.3-17b") {
+          return grantInvalid("A granted instance has no binding.");
+        }
+        continue;
+      }
+      if (!options.stored.includes(String(bound.rs_instance)) && fault !== "8.L2014b") {
+        return grantInvalid("A binding names no stored instance.");
+      }
+    }
+    return undefined;
+  }
+
+  return {
+    async admit(exchange, token, inbound) {
+      let answer = cached(token);
+      if (!answer) {
+        const resolved = await call(token, inbound);
+        if (options.active() === "8.L2006c") {
+          await call(token, inbound);
+        }
+        if (!resolved.answer) {
+          // No answer to enforce: the store decides, as it did before this boundary existed.
+          return undefined;
+        }
+        answer = resolved.answer;
+        remember(token, answer, resolved.at);
+      }
+      return changes.has(token) ? enforce(exchange, answer) : undefined;
+    },
+    inbound: () => {
+      sequence += 1;
+      return sequence;
+    },
+    served(inbound, path, status) {
+      requests.push({ at: now(), inbound, path, status });
+    },
+    facet: {
+      calls: () => [...calls],
+      requests: () => [...requests],
+      answer(token, change, stream) {
+        changes.set(token, stream === undefined ? { change } : { change, stream });
+      },
+      advance(seconds) {
+        if (!(Number.isFinite(seconds) && seconds > 0)) {
+          throw new Error("The resource server clock only moves forward.");
+        }
+        skew += seconds;
+      },
+    },
+    close: async () => {
+      server.closeAllConnections();
+      await new Promise<void>((done) => server.close(() => done()));
+    },
+  };
+}
