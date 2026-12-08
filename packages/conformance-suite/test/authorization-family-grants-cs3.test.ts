@@ -414,3 +414,88 @@ test("AS-15: a wrong decoded eligibility decision survives a later transient pro
   );
   assert.equal(await outcome("AS-15a", family), "fail");
 });
+
+test("AS-15b has no grant to compare when a token response omits the Core result", async () => {
+  const family = rewriting(async (request, response) => {
+    if (!(isToken(request) && response.ok)) {
+      return response;
+    }
+    const { authorization_details: _grant, ...token } = (await response.json()) as Record<string, unknown>;
+    return Response.json(token);
+  });
+  assert.equal(await outcome("AS-15a", family, "AS-15b"), "not-verified");
+});
+
+test("AS-31a rejects changed issued retention independently from retention grammar", async () => {
+  const family = rewriting(async (request, response) => {
+    if (!(isToken(request) && response.ok)) {
+      return response;
+    }
+    const body = (await response.json()) as {
+      authorization_details: { grant: { retention: object; streams: { fields: string[] }[] } }[];
+    };
+    const grant = body.authorization_details[0]?.grant;
+    assert.ok(grant);
+    grant.retention = { ...grant.retention, max_duration: "P120D" };
+    return Response.json(body);
+  });
+  assert.equal(await outcome("AS-31a", family), "fail");
+  assert.equal(await outcome("AS-31a", family, "AS-31b"), "pass");
+});
+
+test("AS-4 accepts a reordered explicit wildcard expansion", async () => {
+  const family = rewriting(async (request, response) => {
+    if (!(isToken(request) && response.ok)) {
+      return response;
+    }
+    const body = (await response.json()) as {
+      authorization_details: { grant: { retention: object; streams: { fields: string[] }[] } }[];
+    };
+    const rows = body.authorization_details[0]?.grant.streams;
+    assert.ok(rows);
+    rows.reverse();
+    for (const row of rows) {
+      row.fields.reverse();
+    }
+    return Response.json(body);
+  });
+  assert.equal(await outcome("AS-4", family), "pass");
+});
+
+test("AS-3 accepts an issuer parameter alongside the protected callback code", async () => {
+  const family = reviewing((review) => ({
+    ...review,
+    async finish(...args) {
+      const response = await review.finish(...args);
+      const location = response.headers.get("location");
+      if (!location) {
+        return response;
+      }
+      const callback = new URL(location);
+      if (!callback.searchParams.has("code")) {
+        return response;
+      }
+      callback.searchParams.set("iss", "https://issuer.invalid");
+      const headers = new Headers(response.headers);
+      headers.set("location", callback.href);
+      return new Response(response.body, { status: response.status, headers });
+    },
+  }));
+  assert.equal(await outcome("AS-3a", family), "pass");
+});
+
+test("AS-11b requires an observation with resources and two selected instance handles", async () => {
+  assert.equal(await outcome("AS-11a", standIn(), "AS-11b"), "not-verified");
+  assert.equal(await outcome("AS-11a", standIn(), "AS-11c"), "pass");
+});
+
+test("AS-31c accepts equivalent prose about the identifiers in each disclosed record", async () => {
+  const family = reviewing((review) => ({
+    ...review,
+    renderedHtml: (review.renderedHtml ?? "").replace(
+      "Envelope identifiers are included in every disclosed record.",
+      "Every disclosed record includes its envelope identifiers."
+    ),
+  }));
+  assert.equal(await outcome("AS-31a", family, "AS-31c"), "pass");
+});

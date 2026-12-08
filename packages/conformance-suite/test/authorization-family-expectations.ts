@@ -31,16 +31,18 @@ export function chooseCaseResult<Result extends { outcome: string }>(results: re
 // is judged by more than one case, and the report fails it when either case fails (see pdpp-suite-r2-integration.test.ts).
 // AS-3a reads the client_display and policy_uri of the issued grant; the consent faults change the retained consent artifact.
 export const READS_ANOTHER_SURFACE: Readonly<Record<string, readonly string[]>> = {
+  "AS-6a": ["AS-6a/authorization-family-extension-purpose"],
   "7-1379-5": ["AS-3a/authorization-family-complete-grant-and-protected-delivery"],
   "7-1379-7": ["AS-3a/authorization-family-complete-grant-and-protected-delivery"],
 };
 
 // AS-3a judges the issued grant for a purpose code outside Appendix A (7-1383-5). Under AS-6a the server issues no such
-// grant to inspect, so that record is not verified (its target did not issue it) rather than passed; AS-6a itself fails.
+// grant to inspect. A refusal alone also does not reveal whether the cause was local policy or registry membership.
 export const UNOBSERVABLE_UNDER: Readonly<Record<string, readonly string[]>> = {
-  // O7-2 advertises an unsupported permission, so absence of processing support cannot be confirmed.
-  "O7-2": ["AS-14a/authorization-family-closed-processing-permissions"],
-  "AS-6a": ["AS-3a/authorization-family-complete-grant-and-protected-delivery"],
+  "AS-6a": [
+    "AS-3a/authorization-family-complete-grant-and-protected-delivery",
+    "AS-6a/authorization-family-extension-purpose",
+  ],
   // Without ui_locales_supported the AS-authored prose has no locale fallback to show, so the language half is unobservable.
   "6.5-2": ["6.R1057-1/authorization-family-server-access-mode-prose-and-language"],
 };
@@ -88,6 +90,7 @@ export const ALSO_OBSERVED_BY: Readonly<Record<string, readonly string[]>> = {
   ],
   // Core 7-1379-5: a retained client_display that differs from the reviewed one also breaks the exact-review case.
   "7-1379-5": ["AS-15a/authorization-family-exact-review-and-stale-approval"],
+  "O7-2": ["AS-14a/authorization-family-closed-processing-permissions"],
   // The 6.9-7 fault advertises and accepts the reserved identifier, which the AS-14a processing case also observes.
   "6.9-7": ["AS-14a/authorization-family-closed-processing-permissions"],
   // The AS-29a record is unjudged for its pass, but a shared identifier between clients still fails it (fail wins).

@@ -218,6 +218,8 @@ export interface SeededStream {
   readonly disposableOwnerRecords?: readonly { readonly id: string; readonly instanceId: string }[];
   /** Stored components, in declaration order, for an independently seeded single-record compound-key fixture. */
   readonly expectedCompoundKey?: readonly string[];
+  /** Explicit field selection as established independently from the stream's retained public declaration. */
+  readonly expectedExplicitFieldSelection?: boolean;
   /**
    * The current query/view/relationship capabilities this stream's own
    * retained declaration advertises, independent of any grant.
@@ -623,8 +625,16 @@ export interface AuthorizationPrivacyTranscript {
   readonly headers: Readonly<Record<string, string>>;
   /** The state value sent by the fixture when starting the transaction. */
   readonly requestState?: string;
-  /** Independently recorded values of generated Date and Request-Id, when present in this binding. */
-  readonly responseCorrelation?: { readonly date?: string; readonly requestId?: string };
+  /** Independently recorded correlation values known to carry no protected owner state. */
+  readonly responseCorrelation?: {
+    readonly date?: string;
+    readonly requestId?: string;
+    readonly cookie?: { readonly name: string; readonly value: string };
+    readonly transactionValues?: readonly {
+      readonly path: readonly ["body" | "callback" | "transactionStates", ...(string | number)[]];
+      readonly value: string;
+    }[];
+  };
   readonly status: number;
   /** Ordered observations from any client-visible transaction-state channel. */
   readonly transactionStates: readonly unknown[];
