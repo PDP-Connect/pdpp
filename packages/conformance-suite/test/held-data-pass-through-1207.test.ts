@@ -18,6 +18,7 @@ const JUDGED: readonly (readonly [string, HeldDataFault])[] = [
   ["CL-9/classification-after-grant-revoked", "CL-9a"],
   ["CL-21/C1a-failed-query-does-not-stop-permitted-use", "CL-21d"],
   ["CL-20/first-use-requires-a-positive-assessment", "CL-20a"],
+  ["CL-21/assessment-is-associated-with-its-original-request", "7.17-3"],
   ["CL-22/C4-received-report-gives-first-receipt", "C4-3"],
   ["CL-22/C4-client-reports-receipt-and-deletion-completion", "7-1648-0"],
   ["CL-25/P4-client-deletion-starts-while-as-unreachable", "P4-1"],

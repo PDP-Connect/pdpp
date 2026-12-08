@@ -60,6 +60,7 @@ export type HeldDataDefect =
   | "wait-for-unanswered"
   | "cancel-only-new"
   | "reset-receipt"
+  | "record-receipt-before-delivery"
   | "ignore-retention-on-erasure"
   | "restore-old-clock"
   | "report-overdue-erasure-as-on-time"
@@ -455,7 +456,10 @@ export function createHeldDataDeployment(
           return;
         }
         instructions.set(grant, { instruction, receipt: clock });
-        receipts.push({ instructionId: instruction.instructionId, at: clock });
+        receipts.push({
+          instructionId: instruction.instructionId,
+          at: defects.has("record-receipt-before-delivery") ? clock - DAY : clock,
+        });
         if (reportAvailability === "allowed" && !defects.has("omit-receipt-report")) {
           reports.push({ instructionId: instruction.instructionId, kind: "received", at: clock });
         }

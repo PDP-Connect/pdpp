@@ -39,26 +39,10 @@ const EXPECTED_UNJUDGED: Readonly<Record<string, readonly string[]>> = {
   // Core 2543: acceptance/rejection alone does not compare issued bounds for value and type.
   "AS-27b/authorization-family-typed-time-bounds": ["AS-27e"],
   "AS-28a/authorization-family-reviewed-time-meaning-and-bounds": ["AS-28b"],
-  // Core 6.R1289-1, 6.R1296-1 and 6.R1299-1: processing-variant and app-offered statements have no stand-in surface.
-  "AS-45/authorization-family-post-ending-disclosure": ["6.R1289-1", "6.R1296-1", "6.R1299-1"],
-  // Core AS-36a to AS-37e, 6.8-22-mn and the instruction records: each needs a processing input the stand-in does not supply.
-  "AS-36d/authorization-family-no-implicit-processing-authority": [
-    "6.8-22-mn",
-    "7-1650-0",
-    "AS-36a",
-    "AS-36b",
-    "AS-36c",
-    "AS-36e",
-    "AS-36f",
-    "AS-36g",
-    "AS-37a",
-    "AS-37c",
-    "AS-37d",
-    "AS-37e",
-    "C7-3",
-    "C7-4",
-    "C7-7",
-  ],
+  // Core 6.R1299-1: the stand-in has no app-offered deletion to review.
+  "AS-45/authorization-family-post-ending-disclosure": ["6.R1299-1"],
+  // These duties still need processing issuance or instruction observations.
+  "AS-36d/authorization-family-no-implicit-processing-authority": ["AS-37c", "AS-37d", "C7-3", "C7-4", "C7-7"],
   // Core 2545: grantors[].id and the ID Token sub are not observed by this exchange (AS-29a); AS-29b's reversal clause is not probed.
   "AS-29a/authorization-family-pairwise-identifiers": ["7-1398-5", "7.4-2b", "AS-29a", "AS-29b", "AS-29c", "AS-29d"],
   "AS-34a/authorization-family-localized-display-binding": ["AS-34d"],

@@ -22,6 +22,7 @@ import type { TargetReviewIdentity } from "../harness/adapter.ts";
 import { redactCredentials } from "../harness/adapter.ts";
 import type { CoreCondition, Requirement, RequirementRecord, Role } from "../requirements/catalog.ts";
 import { isCoreRole, REQUIREMENTS, requirementById, SPEC_SOURCE } from "../requirements/catalog.ts";
+import type { ImplementationStatement } from "../requirements/declared-outcomes.ts";
 import type { EvidenceProcedure } from "../requirements/evidence-plans.ts";
 import { evidenceGapNote, evidenceProcedureFor } from "../requirements/evidence-plans.ts";
 import type { SpecVersion } from "../requirements/matrix.ts";
@@ -118,7 +119,11 @@ export type AssertionOutcome =
 export type NotVerifiedCause = "suite" | "target";
 
 export interface AssertionPlanItem {
+  /** The observed part of a shared requirement. */
+  readonly assessedPart?: string;
   readonly caseId: string;
+  /** Selected only by a hosted deployment that assesses this part of a Core duty. */
+  readonly hostedClientOnly?: true;
   /**
    * Set when this item is a legacy case the clause matrix links to the record
    * (`caseId` is then `<legacy caseId>@<record id>`). A partial row's passing
@@ -174,6 +179,8 @@ export type RecordOutcome =
 
 /** The one honest outcome of one in-scope Core record. */
 export interface RecordAssessment {
+  /** The part judged in this assessment, when the app's part remains outside it. */
+  readonly assessedPart?: string;
   /** How the outcome arose. `no-case` and `external-artifact` are Not verified before any case ran. */
   readonly basis:
     | "cases"
@@ -237,6 +244,7 @@ export interface AssessmentReport {
   readonly attestationScreenedAt?: string;
   readonly counts: AssessmentCounts;
   readonly exitCode: 0 | 1 | 2;
+  readonly implementationStatement?: ImplementationStatement;
   readonly may: readonly AssessedAssertion[];
   /** Records of roles the subject does not claim. Listed, never Not applicable. */
   readonly outOfScope: readonly RequirementRecord[];
@@ -424,6 +432,22 @@ export function assessRecords(
         return optionalRecord(entry.record);
       case "cases":
         return caseRecord(entry.record, entry.cases, assessed, omitted);
+      case "scoped": {
+        const observed = caseRecord(entry.record, entry.cases, assessed, omitted);
+        const needs =
+          entry.missingInput ?? (entry.cases.length === 0 ? "An assertion observing the service's part" : undefined);
+        return {
+          ...observed,
+          ...(needs &&
+            observed.outcome !== "fail" && {
+              outcome: "not-verified" as const,
+              cause: observed.cause ?? "target",
+              missingInputs: [...observed.missingInputs, needs],
+            }),
+          assessedPart: entry.serviceDuty,
+          otherParty: entry.appDuty,
+        };
+      }
       case "declared":
         return declaredRecord(entry, assessed, omitted, signedStatements);
       default:
@@ -517,7 +541,9 @@ function plannedOutcomeProblem(item: AssertionPlanItem, result: AssertionOutcome
   switch (result.outcome) {
     case "pass":
     case "fail":
-      return evidenceMethod === "signed-statement" ? `A screened statement for ${item.caseId}` : undefined;
+      return evidenceMethod === "signed-statement" && !(item.hostedClientOnly && item.assessedPart)
+        ? `A screened statement for ${item.caseId}`
+        : undefined;
     case "not-applicable":
       if (trigger.kind === "unconditional") {
         return `A verdict for the unconditional duty ${item.caseId}; no absence condition applies.`;
@@ -547,7 +573,7 @@ export function buildAssessmentReport({
   readonly results: readonly AssertionResult[];
   readonly signedStatements?: readonly SignedStatement[];
   /** The record-level plan. Without it, each distinct requirement in `plan` is one record. */
-  readonly inventory?: Pick<AssessmentPlan, "entries" | "outOfScope">;
+  readonly inventory?: Pick<AssessmentPlan, "entries" | "outOfScope" | "implementationStatement">;
 }): AssessmentReport {
   const planned = new Set(plan.map(({ caseId }) => caseId));
   if (planned.size !== plan.length) {
@@ -608,6 +634,7 @@ export function buildAssessmentReport({
     subject,
     ...(suite && { suite }),
     spec: SPEC_SOURCE,
+    ...(inventory?.implementationStatement && { implementationStatement: inventory.implementationStatement }),
     required: observedOnly(required),
     should: observedOnly(should),
     may: observedOnly(may),

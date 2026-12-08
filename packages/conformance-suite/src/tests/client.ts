@@ -31,7 +31,7 @@ import {
   surfacesPeerOutcome,
 } from "./client-observation.ts";
 import { CLIENT_READ_DECISION_CASES } from "./client-read-decisions.ts";
-import { CLIENT_RECORD_CASES } from "./client-records.ts";
+import { CLIENT_RECORD_CASES, observeHostedProvenanceTransit } from "./client-records.ts";
 import { CLIENT_VIEW_CASES } from "./client-view-opacity.ts";
 
 const STREAM = "fixture_stream";
@@ -883,6 +883,9 @@ const CLIENT_CASE_LIST: readonly ConformanceCase[] = [
       if (!client) {
         return unverified("Requires a ClientUnderTest adapter with a fixture request log.");
       }
+      if (client.heldDataPassThrough && !client.declaresProvenancePolicy) {
+        return observeHostedProvenanceTransit(client);
+      }
       if (client.declaresProvenancePolicy === undefined) {
         return unverified("Requires an adapter declaring its provenance policy.");
       }
@@ -923,12 +926,14 @@ const CLIENT_CASE_LIST: readonly ConformanceCase[] = [
   {
     caseId: "CL-27/custom-purpose-request-includes-owner-description",
     requirementId: "CL-27",
-    assertion: "A client requesting an unregistered purpose sends a nonempty description for the owner.",
+    assertion:
+      "The client requests the configured absolute custom-purpose URI and conveys its owner-readable description.",
     async run({ client }) {
       if (!client) {
         return unverified("Requires a captured client authorization request.");
       }
       const code = "urn:fixture:purpose:catalogue";
+      const description = "List the titles in my reading catalogue.";
       const start = client.fixture.requestLog().length;
       if (!client.fixture.issuedAuthorizations) {
         return unverified("Requires a fixture authorization receipt.");
@@ -937,7 +942,7 @@ const CLIENT_CASE_LIST: readonly ConformanceCase[] = [
       const authorization = await client.authorize({
         ...givenSelection(client),
         purpose_code: code,
-        purpose_description: "List the titles in my reading catalogue.",
+        purpose_description: description,
       });
       const selected = selectionAttempts(client, start).find((d) => d.purpose_code === code);
       if (!selected) {
@@ -945,6 +950,11 @@ const CLIENT_CASE_LIST: readonly ConformanceCase[] = [
       }
       if (typeof selected.purpose_description !== "string" || !selected.purpose_description.trim()) {
         return fail("The custom-purpose request had no nonempty description.");
+      }
+      if (selected.purpose_description.trim() !== description) {
+        return unverified(
+          "Owner-facing evidence that the substituted custom-purpose description remains understandable."
+        );
       }
       return authorization.ok &&
         client.fixture

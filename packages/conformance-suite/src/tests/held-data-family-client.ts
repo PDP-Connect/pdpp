@@ -7,6 +7,7 @@ import { isDeepStrictEqual } from "node:util";
 import type { SyncRecord } from "../harness/client-adapter.ts";
 import type { HeldDataFamily } from "../harness/families/held-data.ts";
 import type { ConformanceCase, FamilyCase } from "../harness/runner.ts";
+import { unverified } from "../harness/runner.ts";
 import type { AssertionEvidence } from "../report/result.ts";
 import { CLIENT_CASES } from "./client.ts";
 import { CLIENT_DISCONNECT_FAMILY_CASES, CLIENT_DISCONNECT_OFFER_CASE } from "./client-disconnect.ts";
@@ -15,6 +16,7 @@ import { finishHeldDataScenario } from "./held-data.ts";
 import { legacyFamilyCase, PEER_LOG } from "./held-data-family-legacy.ts";
 import type { HeldDataLabel } from "./held-data-family-records.ts";
 import { heldDataRecords } from "./held-data-family-records.ts";
+import { LIFECYCLE_WIRE_OBSERVATION_CASES } from "./lifecycle-wire-observation.ts";
 
 const STREAM = "fixture_stream";
 const legacy = (caseId: string): ConformanceCase => {
@@ -97,7 +99,7 @@ const BINDINGS: readonly (readonly [HeldDataLabel, string, { reader?: "authoriza
   // 6.8-4: no processing permission is requested that the AS does not advertise.
   ["CL-18+6.8-4", "CL-18/unadvertised-permission-not-requested"],
   // 6.6-1 and 6.L1091-1-m: a purpose code of the client's own comes with a nonempty description for the owner.
-  ["CL-27+6.6-1+6.L1091-1-m", "CL-27/custom-purpose-request-includes-owner-description"],
+  ["CL-27+6.6-1+6.L1091-1-m+6.6-1-y", "CL-27/custom-purpose-request-includes-owner-description"],
   // 8.5-10 and 8.L2054d: the issuer is retained with each grant, not inferred from its identifiers or token.
   ["CL-28+8.5-10+8.L2054d", "CL-28/refresh-goes-to-the-issuer-that-delivered-the-grant"],
   ["CL-28+8.5-10+8.L2054d", "CL-28/lifecycle-query-goes-to-the-issuer-that-delivered-the-grant"],
@@ -110,7 +112,7 @@ const BINDINGS: readonly (readonly [HeldDataLabel, string, { reader?: "authoriza
   ["CL-32a+8.17-19", "CL-32/pins-http-version-through-sync-pagination"],
   // 8.17-16 and 8.L2488c: a failed version check is a protocol failure whose data is not used.
   ["CL-32a+8.17-16+8.L2488c", "CL-32/refuses-data-from-unconfirmed-http-version"],
-  ["CL-32b", "CL-32/version-looking-query-base-does-not-select-the-http-contract"],
+  ["CL-32b+8.5-7", "CL-32/version-looking-query-base-does-not-select-the-http-contract"],
   ["CL-33a", "CL-33/mandatory-fields-follow-the-issued-grant-before-disclosure"],
   // 3.0-2: a token is not transferred, and no ungranted party exercises it.
   ["3.0-2a", "3.0-2/token-is-not-given-to-the-application"],
@@ -201,10 +203,39 @@ const ordinaryReadReplaces: FamilyCase<"heldData"> = {
   },
 };
 
+const absenceControl = legacy("CL-11/empty-results-and-record-misses-stay-query-local");
+const sourceAbsenceCase = legacyFamilyCase({
+  requirements: heldDataRecords("8.11-1"),
+  legacy: {
+    caseId: "CL-11/absence-and-completeness-stay-query-local",
+    requirementId: "CL-11",
+    assertion: absenceControl.assertion,
+    observation: { kind: "adapter-observed" },
+    async run(context) {
+      const control = await absenceControl.run(context);
+      return control.outcome === "pass"
+        ? unverified(
+            "The caller's claims after an incremental tombstone and under contrasting freshness. The decoder covered the populated and empty terminal lists and the record miss.",
+            control.evidence
+          )
+        : control;
+    },
+  },
+});
+
+const recoveryConstruction = LIFECYCLE_WIRE_OBSERVATION_CASES.find(
+  ({ caseId }) => caseId === "CL-21/observed-client-recovery-request-carries-only-the-recovery-detail"
+);
+if (!recoveryConstruction) {
+  throw new Error("The client recovery construction case is missing.");
+}
+
 export const HELD_DATA_CLIENT_CASES: readonly FamilyCase<"heldData">[] = [
   ...BINDINGS.map(([id, caseId, client]) =>
     legacyFamilyCase({ client, legacy: legacy(caseId), requirements: heldDataRecords(id) })
   ),
+  sourceAbsenceCase,
+  legacyFamilyCase({ legacy: recoveryConstruction, requirements: heldDataRecords("7.22-2+7.22-2b") }),
   ...CLIENT_DISCONNECT_FAMILY_CASES,
   CLIENT_DISCONNECT_OFFER_CASE,
   ordinaryReadReplaces,

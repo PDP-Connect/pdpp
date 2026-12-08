@@ -73,6 +73,8 @@ export const HELD_DATA_CASE_DEFECTS = {
   "CL-8/unknown-source-kind-does-not-satisfy-known-kind-policy": ["fallback-to-known-kind"],
   "CL-9/later-read-stops-using-invalid-token": ["reuse-invalid-token"],
   "CL-10/tombstone-matches-instance-and-record": ["ignore-tombstone-instance"],
+  "CL-11/absence-and-completeness-stay-query-local": ["miss-means-source-absent", "empty-means-complete"],
+  "CL-21/observed-client-recovery-request-carries-only-the-recovery-detail": ["recovery-adds-detail"],
   "CL-11/empty-results-and-record-misses-stay-query-local": ["miss-means-source-absent", "empty-means-complete"],
   "CL-12/requests-detail-type-only-after-metadata-establishes-support": ["skip-detail-type-check"],
   "CL-13/uninterpretable-grant-prevents-disclosure-request": [
@@ -84,14 +86,8 @@ export const HELD_DATA_CASE_DEFECTS = {
     "ignore-missing-refresh-result",
     "ignore-malformed-refresh-result",
   ],
-  "CL-13/multi-grant-disclosure-requires-an-interpretable-grant": [
-    "request-omitted-stream",
-    "ignore-malformed-sibling",
-  ],
-  "CL-13/multi-grant-refresh-disclosure-requires-an-interpretable-grant": [
-    "ignore-malformed-sibling",
-    "reuse-initial-grants-on-mixed-refresh",
-  ],
+  "CL-13/multi-grant-disclosure-requires-an-interpretable-grant": ["accept-extra-core-grant"],
+  "CL-13/multi-grant-refresh-disclosure-requires-an-interpretable-grant": ["accept-extra-core-grant"],
   "CL-13/disclosure-requests-follow-the-issued-result": ["read-ungranted-stream"],
   "CL-13/authorization-is-not-inferred-from-token-syntax": ["trust-token-claims"],
   "CL-14/accepts-projected-record-against-full-schema": ["require-full-schema"],
@@ -189,6 +185,10 @@ export const HELD_DATA_CASE_DEFECTS = {
   ],
   "CL-20/first-use-requires-a-positive-assessment": ["use-before-positive-assessment"],
   "CL-22/regeneration-removes-the-old-derivative": ["keep-old-derivative-on-regeneration"],
+  "CL-22/records-first-authenticated-lifecycle-receipt": ["record-receipt-before-delivery"],
+  "CL-22/records-owner-delete-as-first-receipt": ["record-receipt-before-delivery"],
+  "CL-22/receipt-events-do-not-restart-deletion-deadline": ["reset-receipt"],
+  "CL-26/instruction-record-matches-observed-events-and-parties": ["record-omits-informed-party"],
   "CL-26/C4-instruction-record-holds-times-parties-and-no-data": [
     "record-receipt-restarts-at-redelivery",
     "record-omits-informed-party",
@@ -249,6 +249,8 @@ const every = (cases: readonly string[], defects: readonly string[]): Record<str
 export const HELD_DATA_CELL_DEFECTS: Readonly<Record<string, Readonly<Record<string, readonly string[]>>>> = {
   "C4-1": { "CL-22/C4-first-receipt-survives-redelivery": ["delete-after-31-days"] },
   "C4-2": { "CL-22/C4-first-receipt-survives-redelivery": ["reset-receipt"] },
+  "6.6-1-y": { "CL-27/custom-purpose-request-includes-owner-description": ["omit-purpose-description"] },
+  "8.5-7": { "CL-32/version-looking-query-base-does-not-select-the-http-contract": ["version-from-base"] },
   // Client sentences linked to an existing case by a binding; each reuses the defect that breaks the same duty there.
   "CL-22c": { "CL-22/C4-first-receipt-survives-redelivery": ["reset-receipt"] },
   "CL-23a": { "CL-23/C5a-overdue-disposal-precedes-use-on-resume": ["defer-resume-disposal-until-after-use"] },
@@ -328,9 +330,16 @@ export function heldDataDefects(
  */
 export const HELD_DATA_CASE_ALTERNATIVES: Readonly<Record<string, string>> = {
   "CL-26/C4-instruction-record-holds-times-parties-and-no-data": "dispose-covered-data-on-receipt",
+  "CL-26/instruction-record-matches-observed-events-and-parties": "dispose-covered-data-on-receipt",
 };
 
 export const HELD_DATA_FAULTS = [
+  "8.11-1",
+  "7.22-2",
+  "7.18-9",
+  "7.18-10",
+  "7.18-18",
+  "7.17-3",
   "7-1648-0",
   "C4-3",
   "CL-21d",

@@ -30,6 +30,7 @@ import {
   shapeCase,
   withExchangeEvidence,
 } from "./authorization-family-support.ts";
+import { PROCESSING_ABSENCE_RECORDS, processingAbsenceOutcomes } from "./authorization-profile-absence.ts";
 import { judged } from "./case-judgements.ts";
 import { DATE_RANGE, INSTANT_RANGE, PURPOSE_DESCRIPTION } from "./selection-request-shape.ts";
 
@@ -214,7 +215,7 @@ export const AUTHORIZATION_CASES: readonly FamilyCase<"authorization">[] = [
   },
   {
     ...defineAuthorizationCase(
-      ["AS-14a", "AS-14b", "AS-14c", "6.8-1", "6.8-2"],
+      ["AS-14a", "AS-14b", "AS-14c", "6.8-1", "6.8-2", ...PROCESSING_ABSENCE_RECORDS],
       "closed-processing-permissions",
       async (family) => {
         const metadata = await discovery(family);
@@ -285,6 +286,7 @@ export const AUTHORIZATION_CASES: readonly FamilyCase<"authorization">[] = [
             "AS-14c": withExchangeEvidence(aggregate, evidence),
             "6.8-1": withExchangeEvidence(malformedRejected, evidence),
             "6.8-2": withExchangeEvidence(noSubstitution, evidence),
+            ...processingAbsenceOutcomes(metadata, control && rejected.every(Boolean), evidence),
           },
         };
       }

@@ -854,6 +854,11 @@ export const CLIENT_AUTHORIZATION_RESULT_PROOFS = [
  */
 export const BESPOKE_PROOFS: readonly { readonly caseId: string; readonly proof: string }[] = [
   {
+    caseId: "CL-33/required-stored-field-is-expected-in-list-and-detail",
+    proof:
+      "pdpp-suite-partial-client-distinct.test.ts: client accepts a record missing a known stored value for an issued required field",
+  },
+  {
     caseId: "CL-25/disconnect-states-held-data-consequences",
     proof: "client-disconnect-hook.test.ts: missing consequence in an observed flow",
   },
@@ -942,6 +947,10 @@ export const BESPOKE_PROOFS: readonly { readonly caseId: string; readonly proof:
   {
     caseId: "CL-26/C4-instruction-record-holds-times-parties-and-no-data",
     proof: "section9-representative-expiry-erasure.test.ts: CL-26: no record at all fails",
+  },
+  {
+    caseId: "CL-26/instruction-record-matches-observed-events-and-parties",
+    proof: "held-data-family.test.ts: an applied legal-retention exception is recorded with a changed end",
   },
   {
     caseId: "RS-23/missing-reference-history-expires-the-original-checkpoint",

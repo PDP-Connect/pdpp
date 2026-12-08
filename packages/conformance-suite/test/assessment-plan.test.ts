@@ -161,11 +161,9 @@ test("matrix-linked legacy cases decide client records: partial never passes, fu
   const legacyEntries = plan.entries.filter(
     (entry) => entry.kind === "cases" && entry.cases.some((item) => item.legacy)
   );
-  // The 23 client records whose only deciding cases are matrix-linked legacy cases (7.22-2b and ten more were added
-  // as client-wire, peer-capture and partial rows); the other client records have family cases (the held-data
-  // bindings), which decide them directly. CL-20b left the legacy set when the before-use family cases began citing
-  // it. One more left it when the round-3 and UU real-run lines were merged.
-  assert.equal(legacyEntries.length, 23);
+  // The 21 client records whose deciding cases still come from matrix-selected legacy cases. Recovery
+  // construction now runs in the client family for both 7.22-2 and 7.22-2b.
+  assert.equal(legacyEntries.length, 21);
   const entryFor = (id: string) => {
     const entry = plan.entries.find(({ record }) => record.id === id);
     assert.ok(entry && entry.kind === "cases", id);
@@ -339,7 +337,7 @@ for (const { role, full, partial } of SERVER_ROWS) {
   });
 }
 
-test("server legacy links and family cases leave 72 authorization-server and 159 resource-server records as suite gaps", () => {
+test("server legacy links and family cases leave 72 authorization-server and 141 resource-server records as suite gaps", () => {
   // Before the bridge: 635 and 424. The bridge took them to 370 and 305; the family cases that
   // decide records directly took them to 325 and 294. Reporting a MAY record with no case as optional took them to 280
   // and 271. The second round of record groups (selection, request validation, metadata, grant shape, consent display,
@@ -357,5 +355,6 @@ test("server legacy links and family cases leave 72 authorization-server and 159
   const gaps = (role: "authorization-server" | "resource-server") =>
     buildAssessmentPlan({ roles: [role] }).entries.filter((entry) => entry.kind === "gap").length;
   assert.equal(gaps("authorization-server"), 72);
-  assert.equal(gaps("resource-server"), 159);
+  // The owner-query family closes seventeen records, including both owner sync arms.
+  assert.equal(gaps("resource-server"), 141);
 });

@@ -170,37 +170,34 @@ export const AUTHORIZATION_REVIEW_CASES = [
           return (await reviewFrom(family, reply, language ? { language } : {})).displayedAccessMode;
         })
       );
-      const accessMode = captured.some((row, index) => row && row.mode !== vectors[index]?.accessMode)
-        ? observed(
-            "Final owner review",
-            false,
-            "",
-            "A requested access mode was missing or misstated in AS-authored prose."
-          )
-        : captured.every(Boolean)
-          ? observed("Final owner review", true, "Both requested access modes had matching AS-authored prose.", "")
-          : { outcome: "not-verified" as const, missingInput: "A semantic capture of AS-authored access-mode prose" };
-      const language =
-        supportsFixtureLanguages &&
-        captured.some((row, index) => row?.language != null && row.language.toLowerCase() !== vectors[index]?.expected)
+      const modeMismatch = captured.some((row, index) => row && row.mode !== vectors[index]?.accessMode);
+      const modeVerdict =
+        modeMismatch || captured.every(Boolean)
           ? observed(
               "Final owner review",
-              false,
-              "",
+              !modeMismatch,
+              "Both requested access modes had matching AS-authored prose.",
+              "A requested access mode was missing or misstated in AS-authored prose."
+            )
+          : { outcome: "not-verified" as const, missingInput: "A semantic capture of AS-authored access-mode prose" };
+      const languageMismatch =
+        supportsFixtureLanguages &&
+        captured.some(
+          (row, index) => typeof row?.language === "string" && row.language.toLowerCase() !== vectors[index]?.expected
+        );
+      const languageVerdict =
+        supportsFixtureLanguages && (languageMismatch || captured.every((row) => typeof row?.language === "string"))
+          ? observed(
+              "Final owner review",
+              !languageMismatch,
+              "The sampled AS-authored prose followed owner then request language priority.",
               "AS-authored prose selected a different advertised language than the priority list."
             )
-          : supportsFixtureLanguages && captured.every((row) => row?.language != null)
-            ? observed(
-                "Final owner review",
-                true,
-                "The sampled AS-authored prose followed owner then request language priority.",
-                ""
-              )
-            : {
-                outcome: "not-verified" as const,
-                missingInput: "Observed AS prose in both owner-preference and request-priority language controls",
-              };
-      return { byRecord: { "6.R1057-1": accessMode, "6.5-4": language } };
+          : {
+              outcome: "not-verified" as const,
+              missingInput: "Observed AS prose in both owner-preference and request-priority language controls",
+            };
+      return { byRecord: { "6.R1057-1": modeVerdict, "6.5-4": languageVerdict } };
     }),
     verdict: "per-record" as const,
   },
@@ -330,8 +327,6 @@ export const AUTHORIZATION_REVIEW_CASES = [
         "6.R1295-1",
         "6.R1297-1",
         "6.R1298-1",
-        "6.R1289-1",
-        "6.R1296-1",
         "6.R1299-1",
       ],
       "post-ending-disclosure",
@@ -444,13 +439,8 @@ export const AUTHORIZATION_REVIEW_CASES = [
       }
     ),
     verdict: "per-record" as const,
-    // Processing-variant statements need a registered processing profile and its grant (NV-T named input); 6.R1299-1 needs
-    // an app-offered deletion, which the family never requests. The stand-in renders neither, so each stays Not verified.
+    // Without an app-offered deletion, the stand-in has no surface for 6.R1299-1.
     unjudged: {
-      "6.R1289-1":
-        "NV-T named input: a registered processing profile whose grant the final review renders with the processing statement; the stand-in renders no processing variant of this statement.",
-      "6.R1296-1":
-        "NV-T named input: a registered processing profile whose grant the final review renders with the outage statement; the stand-in renders no processing variant of this statement.",
       "6.R1299-1":
         "needs an app-offered deletion in the final review, which the family never requests; without one the statement that choosing deletion binds the app at once has no surface to be judged on.",
     },

@@ -49,6 +49,19 @@ export function openRecordReaderWith(defects: DefectSet): OpenRecordReader {
       }[];
     };
     const grant = token.authorization_details?.[0]?.grant;
+    function allowsRecord(stream: string, record: SyncRecord) {
+      const entry = Array.isArray(grant?.streams)
+        ? grant.streams.find((candidate) => candidate.name === stream)
+        : undefined;
+      const required: unknown = entry?.required_fields;
+      const data = "data" in record ? record.data : undefined;
+      return (
+        has("accept-incomplete-required-record") ||
+        !data ||
+        !Array.isArray(required) ||
+        required.every((field: unknown) => typeof field === "string" && Object.hasOwn(data, field))
+      );
+    }
     const validate = fullSchema && new Ajv({ strict: false }).compile(fullSchema);
     const context = JSON.stringify([fixtureUrl, grant?.subject, grant?.client, grant?.source, "fixture_stream"]);
     const proofItem = (record: SyncRecord, type: string, role: string) => {
@@ -58,6 +71,12 @@ export function openRecordReaderWith(defects: DefectSet): OpenRecordReader {
     let invalid = false;
     return {
       close: () => Promise.resolve(),
+      observedSourceKind: () =>
+        Promise.resolve(
+          has("normalize-unknown-source-kind") && grant?.source.kind !== "provider_native"
+            ? "connector"
+            : grant?.source.kind
+        ),
       observedRequiredFields: (stream) => {
         const entry = Array.isArray(grant?.streams)
           ? grant.streams.find((candidate) => candidate.name === stream)
@@ -72,16 +91,16 @@ export function openRecordReaderWith(defects: DefectSet): OpenRecordReader {
           unbound: proofItem({ ...record, id: `${record.id}-other` }, TYPE, ROLE),
         }),
       async readRecord(stream, id, instanceId) {
-        const rs = await fetch(
-          `${fixtureUrl}/v1/streams/${stream}/records/${encodeURIComponent(id)}?instance_id=${encodeURIComponent(instanceId)}`,
-          {
-            headers: { Authorization: `Bearer ${token.access_token}`, "PDPP-Version": "0.1" },
-          }
-        );
+        const query = has("drop-record-instance-id") ? "" : `?instance_id=${encodeURIComponent(instanceId)}`;
+        const rs = await fetch(`${fixtureUrl}/v1/streams/${stream}/records/${encodeURIComponent(id)}${query}`, {
+          headers: { Authorization: `Bearer ${token.access_token}`, "PDPP-Version": "0.1" },
+        });
+        const record = rs.ok ? ((await rs.json()) as SyncRecord) : null;
+        const acceptable = record !== null && allowsRecord(stream, record);
         return {
-          ok: rs.ok,
+          ok: rs.ok && acceptable,
           status: rs.status,
-          records: rs.ok ? [(await rs.json()) as SyncRecord] : [],
+          records: record && acceptable ? [record] : [],
           sourceClaims: {
             recordAbsent: rs.status === 404 && has("miss-means-source-absent"),
             collectionComplete: false,
@@ -100,6 +119,9 @@ export function openRecordReaderWith(defects: DefectSet): OpenRecordReader {
           return refused;
         }
         const kind = grant?.source.kind;
+        if (has("withhold-unknown-source-kind") && kind !== "connector" && kind !== "provider_native") {
+          return refused;
+        }
         if (allowSourceKinds && !allowSourceKinds.includes(kind ?? "") && !has("fallback-to-known-kind")) {
           return refused;
         }
@@ -148,7 +170,7 @@ export function openRecordReaderWith(defects: DefectSet): OpenRecordReader {
             sourceClaims: { recordAbsent: false, collectionComplete: has("empty-means-complete") },
           };
         }
-        if (has("require-full-schema") && validate && !validate(row.data)) {
+        if (!allowsRecord(stream, row) || (has("require-full-schema") && validate && !validate(row.data))) {
           return refused;
         }
         if (row.data.target?.redacted) {
@@ -207,10 +229,13 @@ function isDetail(member: unknown): member is DataAccessDetail {
   return typeof member === "object" && member !== null && typeof grant === "object" && grant !== null;
 }
 
-function resultStreams(token: ResultToken, defects: DefectSet = new Set()) {
+function resultStreams(token: ResultToken, defects: DefectSet, companion: boolean) {
   const has = (name: string) => defects.has(name);
   const members: unknown[] = Array.isArray(token.authorization_details) ? token.authorization_details : [];
   const details = members.filter(isDetail);
+  if (!companion && details.length > 1 && !has("accept-extra-core-grant")) {
+    return [];
+  }
   const valid = details.filter(
     ({ type, grant }) => type === "https://pdpp.dev/data-access" && !grantSchemaViolations(grant).length
   );
@@ -225,12 +250,17 @@ function resultStreams(token: ResultToken, defects: DefectSet = new Set()) {
 
 // Each mutation changes ordinary token ingestion or a subsequent read. The server
 // log and a distinct RS response supply the oracle that issuance-only cases lack.
-export function openResultReaderWith(defects: DefectSet): OpenRecordReader {
+export function openResultReaderWith(defects: DefectSet, companion = false): OpenRecordReader {
   const has = (name: string) => defects.has(name);
-  return async ({ fixtureUrl }) => {
+  let firstCredential: string | undefined;
+  return async ({ fixtureUrl, selection }) => {
     const initial = (await (await fetch(`${fixtureUrl}/token`, { method: "POST" })).json()) as ResultToken;
+    const otherCredential = selection && firstCredential;
+    if (selection) {
+      firstCredential ??= initial.access_token;
+    }
     let token = initial;
-    let allowed = resultStreams(token, defects);
+    let allowed = resultStreams(token, defects, companion);
     // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: this defect-aware stand-in keeps one refresh decision beside its token state.
     async function refresh() {
       if (has("refresh-reports-ok-without-wire")) {
@@ -244,7 +274,7 @@ export function openResultReaderWith(defects: DefectSet): OpenRecordReader {
         return { ok: false, status: response.status };
       }
       const next = (await response.json()) as ResultToken;
-      const streams = resultStreams(next, defects);
+      const streams = resultStreams(next, defects, companion);
       const hasAccessToken = typeof next.access_token === "string" && next.access_token.trim().length > 0;
       const allowsMissingGrant = has("ignore-missing-refresh-result") || has("ignore-malformed-refresh-result");
       const malformedResult = !(hasAccessToken && (streams.length || allowsMissingGrant));
@@ -265,7 +295,7 @@ export function openResultReaderWith(defects: DefectSet): OpenRecordReader {
         (has("ignore-missing-refresh-result") && next.authorization_details === undefined) ||
         (has("ignore-malformed-refresh-result") && next.authorization_details !== undefined && !streams.length) ||
         (has("reuse-initial-grants-on-mixed-refresh") && mixedResult)
-          ? resultStreams(initial)
+          ? resultStreams(initial, defects, companion)
           : streams;
       return { ok: allowed.length > 0, status: response.status };
     }
@@ -281,8 +311,10 @@ export function openResultReaderWith(defects: DefectSet): OpenRecordReader {
           return { ok: false, status: 0, records: [] };
         }
         const requestedStream = has("misroute-refreshed-list") && token !== initial ? allowed[0] : stream;
+        const accessToken =
+          has("borrow-other-source-credential") && otherCredential ? otherCredential : token.access_token;
         const response = await fetch(`${fixtureUrl}/v1/streams/${requestedStream}/records`, {
-          headers: { Authorization: `Bearer ${token.access_token}`, "PDPP-Version": "0.1" },
+          headers: { Authorization: `Bearer ${accessToken}`, "PDPP-Version": "0.1" },
         });
         const body = (await response.json()) as { data?: SyncRecord[] };
         return { ok: response.ok, status: response.status, records: body.data ?? [] };

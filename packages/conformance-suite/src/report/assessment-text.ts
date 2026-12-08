@@ -114,6 +114,37 @@ function roleLines(role: View["roles"][number]): string[] {
   ];
 }
 
+function statementLines(statement: View["implementationStatement"]): string[] {
+  if (!statement) {
+    return [];
+  }
+  const { implementation, schemaVersion, revision, facts } = statement;
+  return [
+    "",
+    `Implementation conformance statement v${schemaVersion} · ${implementation} · ${revision}`,
+    ...facts.flatMap(({ name, evidence }) =>
+      evidence.map(({ source, observation }) => `  ${name} · ${observation} (source: ${source})`)
+    ),
+  ];
+}
+
+function sharedDutyLines(duties: View["sharedDuties"]): string[] {
+  if (duties.length === 0) {
+    return [];
+  }
+  return [
+    "",
+    "Shared client duties",
+    ...duties.flatMap((duty) => [
+      `${duty.requirementId} · Core line ${duty.coreLine} · ${duty.outcome}`,
+      `  Assessed here: ${duty.assessedPart}`,
+      `  Duty of ${duty.dataHolder}: ${duty.basis} (Core ${duty.coreLines.join(", ")})`,
+      `  Deployment evidence: ${duty.declaration}`,
+      ...duty.missingInputs.map((input) => `  Missing: ${input}`),
+    ]),
+  ];
+}
+
 export function renderAssessmentText(report: AssessmentReport): string {
   const view = assessmentView(report);
   const lines = [
@@ -128,12 +159,14 @@ export function renderAssessmentText(report: AssessmentReport): string {
           `Duties of another party in this deployment: ${view.scope.otherParty} (counted apart from pass, fail and not applicable; never a pass)`,
         ]
       : []),
+    ...statementLines(view.implementationStatement),
     "",
     "Required assertions",
   ];
   for (const role of view.roles) {
     lines.push(...roleLines(role));
   }
+  lines.push(...sharedDutyLines(view.sharedDuties));
   for (const [label, assertions, gaps] of [
     ["SHOULD", view.should, view.shouldGaps],
     ["MAY", view.may, view.mayGaps],

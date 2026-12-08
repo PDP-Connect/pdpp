@@ -7,7 +7,7 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { test } from "node:test";
 import type { ResourceFault, ResourcesFamily } from "../src/harness/families/resources.ts";
-import { RESOURCE_FAULTS } from "../src/harness/families/resources.ts";
+import { OWNER_QUERY_FAULTS, RESOURCE_FAULTS } from "../src/harness/families/resources.ts";
 import type { FamilyCase } from "../src/harness/runner.ts";
 import { runFamilyAssertions, runFamilyCase } from "../src/harness/runner.ts";
 import { startResourceStandIn } from "../src/harness/standins/resources.ts";
@@ -18,6 +18,11 @@ import { requirementRecord } from "../src/requirements/records/index.ts";
 import { RESOURCE_CASES } from "../src/tests/resource-family.ts";
 import { resolveFetchUrl } from "../src/tests/resource-family-kit.ts";
 import { collapsedFamilyCase } from "./family-collapse.ts";
+
+// Owner-query faults are tested per record across the full registered family in pdpp-suite-owner-query.test.ts.
+const LEGACY_RESOURCE_FAULTS = RESOURCE_FAULTS.filter(
+  (fault) => !(OWNER_QUERY_FAULTS as readonly ResourceFault[]).includes(fault)
+);
 
 /** The same store under other names: nothing a case may look up by its default spelling. */
 const RENAMED: ResourceNames = {
@@ -59,12 +64,14 @@ test("resource case records match Core and cite the inventory", () => {
 
 test("every fault keys a case and every case cites a fault", () => {
   const cited = new Set(RESOURCE_CASES.flatMap(({ requirements }) => requirements.map(({ id }) => id)));
-  for (const fault of RESOURCE_FAULTS) {
+  for (const fault of LEGACY_RESOURCE_FAULTS) {
     assert.ok(cited.has(fault), fault);
   }
   for (const { caseId, requirements } of RESOURCE_CASES) {
     assert.ok(
-      requirements.some(({ id }) => RESOURCE_FAULTS.some((fault) => fault === id || ALSO_FAILS[fault]?.includes(id))),
+      requirements.some(({ id }) =>
+        LEGACY_RESOURCE_FAULTS.some((fault) => fault === id || ALSO_FAILS[fault]?.includes(id))
+      ),
       caseId
     );
   }
@@ -101,6 +108,13 @@ const RS6_MISSING = [
   ],
 ] as const;
 
+const SYNC_INSERT_MISSING = [
+  [
+    "8.L2255b/mid-session-insert-waits-for-terminal-checkpoint",
+    "A terminal checkpoint reached within the disposable fixture page bound",
+  ],
+] as const;
+
 /**
  * A fault that discloses the internal subject in a single-record read and its refusal is also a disclosure of
  * the subject to a client, which RS-12b judges on those surfaces too. A store that serves a mixed `fields`
@@ -111,13 +125,17 @@ const ALSO_FAILS: Readonly<Partial<Record<ResourceFault, readonly string[]>>> = 
   "RS-31a": ["RS-32a"],
   // The composite stand-in fault also permits expansion under Core 2600.
   "RS-21a": ["RS-21b"],
+  // Replaying a full snapshot can expose the write on a continuation page.
+  "RS-7b": ["8.L2255b"],
+  // Suppressing the newly visible row hides the late insertion from the next session.
+  "8.L2251a": ["8.L2255b"],
   // The metadata route serves a stream outside the grant, so the refusals RS-6 and RS-11a read from that route fail too.
   "8.L2107a": ["RS-6", "RS-11a"],
   // The owner read is refused while the metadata declares self-export, so the declared flag no longer tells the truth.
   "RS-13": ["8.L2046a"],
 };
 
-for (const fault of RESOURCE_FAULTS) {
+for (const fault of LEGACY_RESOURCE_FAULTS) {
   test(`the ${fault} fault fails only its own cases when the store uses other names`, async () => {
     const results = await Promise.all(RESOURCE_CASES.map((testCase) => run(testCase, fault, RENAMED)));
     assert.deepEqual(
@@ -130,7 +148,7 @@ for (const fault of RESOURCE_FAULTS) {
   });
 }
 
-for (const fault of RESOURCE_FAULTS) {
+for (const fault of LEGACY_RESOURCE_FAULTS) {
   test(`the ${fault} fault fails only its own resource cases`, async () => {
     const results = await Promise.all(RESOURCE_CASES.map((testCase) => run(testCase, fault)));
     const failing = results.filter(({ outcome }) => outcome === "fail").map(({ caseId }) => caseId);
@@ -144,7 +162,10 @@ for (const fault of RESOURCE_FAULTS) {
     const unverified = results.flatMap((result) =>
       result.outcome === "not-verified" ? [[result.caseId, result.missingInput] as const] : []
     );
-    const expected = fault === "RS-6" ? RS6_MISSING : [];
+    // These faults prevent the new case from obtaining a usable terminal checkpoint.
+    const syncCheckpointMissing = fault === "RS-21a" || fault === "4.4-14";
+    const expectedSync = syncCheckpointMissing ? SYNC_INSERT_MISSING : [];
+    const expected = fault === "RS-6" ? RS6_MISSING : expectedSync;
     assert.deepEqual(
       unverified.map(([caseId]) => caseId),
       expected.map(([caseId]) => caseId)

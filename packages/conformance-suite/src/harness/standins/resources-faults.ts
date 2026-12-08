@@ -6,7 +6,7 @@
 
 import type { ClientFixtureRecord } from "../client-resources.ts";
 import type { ResourceFault, ResourceStreamFixture } from "../families/resources.ts";
-import { UNHELD_RECORD_PROBE_ID, UNISSUED_TOKEN_PROBE } from "../families/resources.ts";
+import { SYNC_LATE_INSERT_TITLE, UNHELD_RECORD_PROBE_ID, UNISSUED_TOKEN_PROBE } from "../families/resources.ts";
 import { compareRecordSortValues } from "../record-order.ts";
 import type { ResourceNames } from "./resources-data.ts";
 import { FRESHNESS_FAULTS } from "./resources-freshness.ts";
@@ -137,6 +137,24 @@ const servesAliasAs01: Fault = ({ exchange, forward, reply }) =>
     : undefined;
 
 export const FAULTS: Readonly<Record<ResourceFault, Fault>> = {
+  // These faults act inside the owner's query engine, before a reply exists.
+  "8.L2222b": () => undefined,
+  "8.L2235a": () => undefined,
+  "8.L2236a": () => undefined,
+  "8.L2236b": () => undefined,
+  "8.L2241a": () => undefined,
+  "8.L2241b": () => undefined,
+  "8.L2243a": () => undefined,
+  "8.L2243b": () => undefined,
+  "8.L2243c": () => undefined,
+  "8.L2245a": () => undefined,
+  "8.L2251c": () => undefined,
+  "8.L2253b": () => undefined,
+  "8.L2257a": () => undefined,
+  "8.L2259b": () => undefined,
+  "8.L2259c": () => undefined,
+  "RS-22d": () => undefined,
+
   // Applied by the freshness step (resources-freshness.ts), which runs on the reply after this table.
   ...FRESHNESS_FAULTS,
   // Applied by the introspection gate (resources-introspection.ts), which runs before this table.
@@ -898,6 +916,46 @@ export const FAULTS: Readonly<Record<ResourceFault, Fault>> = {
       { error: { type: "invalid_request_error", code: "invalid_request", message: "limit", param: "limit" } },
       reply.headers
     );
+  },
+
+  // A synthetic write after page one leaks into a continuation of the same session.
+  "8.L2255b": ({ exchange, names, records, reply }) => {
+    if (
+      !(
+        reply.status === 200 &&
+        isRecordsList(exchange.path) &&
+        exchange.query.has("cursor") &&
+        exchange.query.get("limit") === "1" &&
+        exchange.query.has("changes_since") &&
+        exchange.query.get("changes_since") !== "beginning"
+      )
+    ) {
+      return;
+    }
+    const late = records().find(
+      (row) =>
+        row.stream === names.streams.primary &&
+        row.instance_id === names.instances.first &&
+        row.id === names.records.added &&
+        row.data.title === SYNC_LATE_INSERT_TITLE
+    );
+    const body = parsed(reply);
+    if (late === undefined || !Array.isArray(body.data)) {
+      return;
+    }
+    return withJson(reply, {
+      ...body,
+      data: [
+        {
+          object: "record",
+          id: late.id,
+          instance_id: late.instance_id,
+          stream: late.stream,
+          data: { id: late.id, title: SYNC_LATE_INSERT_TITLE },
+        },
+        ...body.data.slice(1),
+      ],
+    });
   },
 
   // A blob is served to a token whose readable records do not reference it.

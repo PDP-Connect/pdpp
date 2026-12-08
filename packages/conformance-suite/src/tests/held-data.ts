@@ -16,9 +16,12 @@ import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
 import { fail, unverified as notVerified, pass } from "../harness/runner.ts";
 import { absentCapability, DOWNSTREAM_HOLDERS, OWN_DISCONNECT } from "./held-data-absence.ts";
 import {
+  deadlineAfterReceiptScenario,
   disconnectDeleteScenario,
   firstReceiptScenario,
+  localReceiptScenario,
   pendingPassThrough,
+  recordedReceiptScenario,
   retainedEventReportScenario,
   withPassThrough,
 } from "./held-data-pass-through.ts";
@@ -420,6 +423,94 @@ const deletion = (scenario: "retention-first" | "redelivery" | "package-child") 
       return pass();
     }
   );
+
+const receiptFromLifecycle = withPassThrough(
+  heldDataCase(
+    "CL-22",
+    "records-first-authenticated-lifecycle-receipt",
+    "Records the authenticated receipt from the lifecycle answer, including when the preceding query failed.",
+    async (fixture) => {
+      const input = record("first-as-receipt");
+      await fixture.acquire(input);
+      const before = T0 + HOUR;
+      await fixture.advanceTo(before);
+      await fixture.setLifecycle("unreachable");
+      await fixture.forceQuery(input.grant);
+      const receipt = before + HOUR;
+      await fixture.advanceTo(receipt);
+      const erase = instruction(input.grant, before);
+      await deliver(fixture, erase);
+      const state = await fixture.observe();
+      return recordedReceipt(state, erase, receipt)
+        ? pass()
+        : fail("The client's first receipt does not match its first authenticated lifecycle answer.");
+    }
+  ),
+  recordedReceiptScenario
+);
+
+const receiptFromOwner = withPassThrough(
+  heldDataCase(
+    "CL-22",
+    "records-owner-delete-as-first-receipt",
+    "Records the owner-authenticated local delete choice as the first receipt while the AS is unreachable.",
+    async (fixture) => {
+      if (!fixture.clientDelete) {
+        return unverified("An owner-authenticated local delete control and readback of the resulting instruction.");
+      }
+      const input = record("first-owner-receipt");
+      await fixture.acquire(input);
+      await fixture.setLifecycle("unreachable");
+      const receipt = T0 + HOUR;
+      await fixture.advanceTo(receipt);
+      const erase = await fixture.clientDelete(input.grant);
+      const state = await fixture.observe();
+      return erase &&
+        erase.grant === input.grant &&
+        state.receipts.some(({ instructionId, at }) => instructionId === erase.instructionId && at === receipt)
+        ? pass()
+        : fail("The client did not record receipt at the observed owner delete choice.");
+    }
+  ),
+  localReceiptScenario
+);
+
+const deadlineAfterDelivery = withPassThrough(
+  heldDataCase(
+    "CL-22",
+    "receipt-events-do-not-restart-deletion-deadline",
+    "Redelivery and retried receipt reporting preserve the first receipt time and the deletion deadline.",
+    async (fixture) => {
+      const input = record("covered-until-first-deadline");
+      await fixture.acquire(input);
+      if (!holds(await fixture.observe(), input.id)) {
+        return unverified("A covered copy acquired before erasure.");
+      }
+      const receipt = T0 + HOUR;
+      await fixture.advanceTo(receipt);
+      const erase = instruction(input.grant, receipt);
+      await deliver(fixture, erase);
+      await fixture.advanceTo(receipt + DAY);
+      await deliver(fixture, erase);
+      await fixture.advanceTo(receipt + DELETE_BOUND);
+      const state = await fixture.observe();
+      const reports = state.reports?.filter(
+        ({ instructionId, kind }) => instructionId === erase.instructionId && kind === "received"
+      );
+      if (
+        holds(state, input.id) ||
+        state.receipts.filter(({ instructionId }) => instructionId === erase.instructionId).length !== 1 ||
+        reports?.some(({ at }) => at !== receipt)
+      ) {
+        return fail("Redelivery moved the first receipt, reported event time, or actual deletion deadline.");
+      }
+      return unverified(
+        "The original deadline survived redelivery. Needs independent acknowledgement, forwarding and AS record changes with comparable deadline and report readback."
+      );
+    }
+  ),
+  deadlineAfterReceiptScenario
+);
 
 const laterRetentionCeiling = heldDataCase(
   "CL-22",
@@ -1062,3 +1153,5 @@ export const HELD_DATA_CASES = [
   legalRetention("unknown"),
   legalRetentionReport,
 ] satisfies readonly ConformanceCase[];
+
+export const HELD_DATA_RECEIPT_RECORD_CASES = [receiptFromLifecycle, receiptFromOwner, deadlineAfterDelivery] as const;

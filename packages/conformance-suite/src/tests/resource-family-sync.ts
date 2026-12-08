@@ -8,6 +8,7 @@ import type { PdppResponse } from "../harness/http.ts";
 import type { FamilyCase } from "../harness/runner.ts";
 import type { AssertionOutcome } from "../report/result.ts";
 import { timeMarkers, tokenDisclosure } from "./record-continuation.ts";
+import { lateInsert } from "./resource-family-horizon.ts";
 import {
   dataOf,
   decodedListReply,
@@ -552,6 +553,7 @@ const sessionShape: FamilyCase<"resources"> = {
 
 export const SYNC_CASES: readonly FamilyCase<"resources">[] = [
   delta,
+  lateInsert,
   terminalOnly,
   tombstones,
   ownerTombstones,

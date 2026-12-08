@@ -83,11 +83,8 @@ export function withClientRecords(deployment: HeldDataDeployment, defects: Reado
           async read(instructionId): Promise<InstructionRecord | null> {
             const state = await fixture.observe();
             const receipts = state.receipts.filter((receipt) => receipt.instructionId === instructionId);
-            const first = receipts.reduce<number | undefined>(
-              (earliest, { at }) => (earliest === undefined || at < earliest ? at : earliest),
-              undefined
-            );
-            if (first === undefined) {
+            const first = Math.min(...receipts.map(({ at }) => at));
+            if (!Number.isFinite(first)) {
               return null;
             }
             // Only the data this instruction's grant covers: its records and what was derived from them.
@@ -114,11 +111,13 @@ export function withClientRecords(deployment: HeldDataDeployment, defects: Reado
               state.relays.filter((relay) => relay.instructionId === instructionId).map(({ holder }) => holder)
             );
             const receivedAt = defects.has("record-receipt-restarts-at-redelivery") ? first + DAY : first;
+            const recordedException = await fixture.legalRetentionProbe?.recordedException(instructionId);
+            const exceptions = [recordedException].filter((entry) => entry !== null && entry !== undefined);
             return {
               receivedAt,
               stopUseAt: Math.max(first, ...cessations),
               completedAt: completions.length ? Math.max(...completions) : null,
-              exceptions: [],
+              exceptions,
               informed: defects.has("record-omits-informed-party")
                 ? []
                 : [...holders].map((holder) => ({ holder, informedAt: first })),

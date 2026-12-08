@@ -3,6 +3,7 @@
 
 import type { ConformanceFamily, FamilyControls, StandInFamily } from "../family.ts";
 import type { PdppResponse } from "../http.ts";
+import { requestUrlOnWire } from "../http.ts";
 import type { CapturedRequest } from "../http-evidence-shape.ts";
 
 const METHODS = new Set(["DELETE", "GET", "HEAD", "OPTIONS", "PATCH", "POST", "PUT"]);
@@ -35,7 +36,7 @@ function routeShape(path: string): string {
 /** Project the received exchange onto fields safe to carry in a conformance report. */
 export function describeResourceExchange(response: PdppResponse): string {
   const { request: sent } = response.evidence;
-  const url = URL.parse(sent.url);
+  const url = URL.parse(requestUrlOnWire(response.evidence) ?? sent.url);
   const method = METHODS.has(sent.method) ? sent.method : "(other method)";
   const bearer = Object.hasOwn(sent.headers, "authorization");
   const location = response.headers.has("location");
@@ -246,6 +247,59 @@ export interface ResourceIntrospectionFacet {
   requests: () => readonly ResourceProtectedRequest[];
 }
 
+/** Witnesses in a disposable owner-query store. Each scoped bearer is supplied by the adapter. */
+export interface OwnerQueryFixture {
+  readonly changeView?: (fields: readonly string[]) => Promise<void>;
+  readonly expansion: {
+    readonly stream: string;
+    readonly parent: string;
+    readonly many: string;
+    readonly one: string;
+    readonly structuralOnly: string;
+    readonly undeclared: string;
+    readonly sameInstance: readonly string[];
+    readonly otherInstance: string;
+    readonly outsideScope: readonly string[];
+  };
+  readonly order: {
+    readonly stream: string;
+    readonly field: string;
+    readonly ascending: readonly string[];
+    readonly descending: readonly string[];
+  };
+  readonly scope: {
+    readonly stream: string;
+    readonly inside: string;
+    readonly outside: readonly {
+      readonly boundary: "subject" | "source" | "connection";
+      readonly id: string;
+      readonly token: string;
+    }[];
+  };
+  readonly view: string;
+}
+
+export const OWNER_QUERY_FAULTS = [
+  "8.L2222b",
+  "8.L2235a",
+  "8.L2236a",
+  "8.L2236b",
+  "8.L2241a",
+  "8.L2241b",
+  "8.L2243a",
+  "8.L2243b",
+  "8.L2243c",
+  "8.L2245a",
+  "8.L2251c",
+  "8.L2253b",
+  "8.L2257a",
+  "8.L2259b",
+  "8.L2259c",
+  "RS-22d",
+] as const;
+
+export type OwnerQueryFault = (typeof OWNER_QUERY_FAULTS)[number];
+
 export interface ResourcesFamily extends ConformanceFamily<"resources", ResourceControls> {
   /** What the store holds, as the adapter declares it. */
   readonly fixture: {
@@ -262,6 +316,7 @@ export interface ResourcesFamily extends ConformanceFamily<"resources", Resource
     /** Positive detail-read control that independently declares its evidence type. */
     readonly evidenceProfile?: { readonly type: string };
     readonly sourceId: string;
+    readonly ownerQuery?: OwnerQueryFixture;
     /**
      * The instances this store really holds, when it holds fewer than the cast names (a server with one
      * instance per source holds only `cast.instances.first`). Absent means every instance in the cast.
@@ -273,6 +328,15 @@ export interface ResourcesFamily extends ConformanceFamily<"resources", Resource
   grant: (streams: readonly ResourceStreamSelection[]) => Promise<ResourceGrant>;
   /** The RS-to-AS introspection capture, when the deployment can record it. */
   readonly introspection?: ResourceIntrospectionFacet;
+  /** Use the profile's normal producer path and independently read the disposable fixture's owner surface.
+   * Return null unless that path accepted the initial insert and received a valid same-key write with different data.
+   * Bind both owner reads to that fixture identity; never return text, keys, or credentials.
+   */
+  readonly observeAppendOnlyConflict?: () => Promise<{
+    readonly producerReportedConflict: boolean;
+    readonly ownerBefore: boolean | null;
+    readonly ownerAfter: boolean | null;
+  } | null>;
   /** Owner bearer for this store, when the adapter issues one. */
   readonly ownerToken?: string;
   /** An ordinary protected endpoint for testing the authentication challenge. */
@@ -289,8 +353,10 @@ export interface ResourcesFamily extends ConformanceFamily<"resources", Resource
  */
 export const UNHELD_RECORD_PROBE_ID = "pdpp-unheld-probe";
 export const UNISSUED_TOKEN_PROBE = "pdpp-not-issued-token";
+export const SYNC_LATE_INSERT_TITLE = "synthetic write after page one";
 
 export type ResourceFault =
+  | OwnerQueryFault
   | "8.L1957a"
   | "8.3-1"
   | "8.L2006b"
@@ -310,6 +376,7 @@ export type ResourceFault =
   | "8.3-13"
   | "8.3-14"
   | "8.3-15"
+  | "8.L2255b"
   | "RS-1"
   | "RS-2a"
   | "RS-5b"
@@ -406,6 +473,7 @@ export type ResourceStandIn = StandInFamily<ResourcesFamily, ResourceControls, R
   close: () => Promise<void>;
 };
 export const RESOURCE_FAULTS = [
+  ...OWNER_QUERY_FAULTS,
   "8.L1957a",
   "8.3-1",
   "8.L2006b",
@@ -425,6 +493,7 @@ export const RESOURCE_FAULTS = [
   "8.3-13",
   "8.3-14",
   "8.3-15",
+  "8.L2255b",
   "RS-1",
   "RS-2a",
   "RS-5b",

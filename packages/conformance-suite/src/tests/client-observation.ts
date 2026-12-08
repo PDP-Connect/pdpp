@@ -90,6 +90,10 @@ export function givenSelection(client: ClientUnderTest): ClientSelection {
 }
 
 export function selectionAttempts(client: ClientUnderTest, start: number) {
+  return selectionExchanges(client, start).map(({ detail }) => detail);
+}
+
+export function selectionExchanges(client: ClientUnderTest, start: number) {
   const given = givenSelection(client) as { source?: { id?: string }; streams?: { name?: string }[]; type?: unknown };
   const givenStream = given.streams?.[0]?.name ?? STREAM;
   return requestAfter(client, start).flatMap((request) => {
@@ -103,7 +107,7 @@ export function selectionAttempts(client: ClientUnderTest, start: number) {
       source?.id === given.source?.id &&
       Array.isArray(detail.streams) &&
       detail.streams.some((row) => row?.name === givenStream)
-      ? [detail]
+      ? [{ detail, request }]
       : [];
   });
 }

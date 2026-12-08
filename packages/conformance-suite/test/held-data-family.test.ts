@@ -19,6 +19,10 @@ const SPEC = new URL("../spec/spec-core.md", import.meta.url);
 const subject = { id: "Held-data stand-in", version: "0.1", limits: [HELD_DATA_STAND_IN_LIMIT] };
 /** Cases that stay Not applicable or Not verified until a registered profile exists: no clean pass, no seeded defect. */
 const CONDITIONAL_ONLY = new Set(["O9a-2"]);
+const PARTIAL_CASE_GAPS: Readonly<Record<string, string>> = {
+  "CL-22/receipt-events-do-not-restart-deletion-deadline": "acknowledgement, forwarding and AS record changes",
+  "CL-11/absence-and-completeness-stay-query-local": "incremental tombstone and under contrasting freshness",
+};
 const calibrated = HELD_DATA_FAMILY_CASES.filter(({ requirements }) => !CONDITIONAL_ONLY.has(requirements[0].id));
 /** A cited cell of a narrowed row has its own fault; the first cell of any other case keys the case's fault. */
 const OWN_FAULT_CELL = /^(?:C4|C5a|C8|C9|O5|O8|O10)-\d|^CL-6b$|^7\.24-5$|^7\.18-17$/u;
@@ -63,10 +67,16 @@ test("every case that has a fault passes clean", async () => {
     )
   ).flat();
   for (const result of results) {
-    assert.equal(result.outcome, "pass", JSON.stringify(result));
+    const gap = PARTIAL_CASE_GAPS[result.caseId];
+    if (gap) {
+      assert.equal(result.outcome, "not-verified", JSON.stringify(result));
+      assert.ok(result.missingInput.includes(gap));
+    } else {
+      assert.equal(result.outcome, "pass", JSON.stringify(result));
+    }
   }
   const report = buildAssessmentReport({ subject, plan: calibrated.flatMap(familyPlanItems), results });
-  assert.equal(report.exitCode, 0);
+  assert.equal(report.counts.fail, 0);
 });
 
 for (const fault of HELD_DATA_FAULTS) {
@@ -84,9 +94,11 @@ for (const fault of HELD_DATA_FAULTS) {
       JSON.stringify(results)
     );
     for (const result of results) {
+      const gap = PARTIAL_CASE_GAPS[result.caseId];
       assert.ok(
         result.outcome === "pass" ||
           result.outcome === "fail" ||
+          (result.outcome === "not-verified" && gap && result.missingInput.includes(gap)) ||
           (ownerReturnNeedsControl(result.caseId) &&
             result.outcome === "not-verified" &&
             result.missingInput ===
@@ -94,6 +106,18 @@ for (const fault of HELD_DATA_FAULTS) {
         JSON.stringify(result)
       );
     }
+  });
+}
+
+for (const [caseId, defect] of [
+  ["CL-22/receipt-events-do-not-restart-deletion-deadline", "report-receipt-at-redelivery"],
+  ["CL-26/instruction-record-matches-observed-events-and-parties", "invent-legal-retention-date"],
+] as const) {
+  test(`${caseId} fails under ${defect}`, async () => {
+    const testCase = HELD_DATA_FAMILY_CASES.find((candidate) => candidate.caseId === caseId);
+    assert.ok(testCase, caseId);
+    const result = await runFamilyCase(testCase, { families: { heldData: createHeldDataStandIn([defect]) } });
+    assert.equal(result.outcome, "fail", JSON.stringify(result));
   });
 }
 

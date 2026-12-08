@@ -49,7 +49,7 @@ Clauses enumerated: **785**.
 | Without a case · deployment-review | **30** |
 | Without a case · mixed-evidence | **1** |
 
-These counts partition the MUST inventory. Of the clauses with deployment cases, **484** have explicit limits on what those cases establish. Source and publisher checks produce separate receipts. Each implementation result also depends on its role, scope, observed behavior and applicable review.
+These counts partition the MUST inventory. Of the clauses with deployment cases, **482** have explicit limits on what those cases establish. Source and publisher checks produce separate receipts. Each implementation result also depends on its role, scope, observed behavior and applicable review.
 
 ### What each role can demonstrate
 
@@ -59,7 +59,7 @@ These are plan counts before a target runs. Each row includes conditional clause
 | --- | ---: | ---: | ---: | ---: |
 | authorization-server | 371 | 94 | 255 | 22 |
 | resource-server | 201 | 23 | 173 | 5 |
-| client | 128 | 41 | 85 | 2 |
+| client | 128 | 43 | 83 | 2 |
 
 | Level | Clauses |
 | --- | --- |
@@ -680,8 +680,8 @@ Provides the grant lifecycle operation and advertises `pdpp_grant_lifecycle_endp
 | `7.21-26` | 1748 | MUST | client-capture | `AS-42/C9-legal-hold-display-and-correction-history`<br>`AS-43/D5-deletion-date-only-after-authenticated-receipt` | — | — |
 | `7.21-27` | 1748 | MUST | client-capture | `AS-42/C9-legal-hold-display-and-correction-history` | — | — |
 | `7.22-1` | 1804 | MUST | black-box-http | `AS-47/advertises-lifecycle-recovery-authorization-detail`<br>`AS-47/recovery-does-not-create-or-reopen-data-grant`<br>`AS-33/advertised-issuer-metadata-identifies-core-detail-types` | Checks the linked AS's Core recovery metadata. Recovery request validation and end-to-end functionality are covered separately where supplied. | [lifecycle-recovery-flow](#lifecycle-recovery-flow) |
-| `7.22-2` | 1804 | MUST | black-box-http | `AS-47/D3-recovery-only-queries-and-writes-covered-grants`<br>`AS-47/rejects-malformed-and-unapproved-recovery-details`<br>`CL-21/observed-client-recovery-request-carries-only-the-recovery-detail` | The AS refuses mixed ordinary/recovery and recovery with injected processing terms. The client case judges the detail types and read or processing request of the client's own captured recovery authorization requests. Without such records, or with a client that has captured none, the client's construction of recovery details stays unverified. | [lifecycle-recovery-flow](#lifecycle-recovery-flow) |
-| `7.22-2b` | 1804 | MUST | client-capture | `CL-21/observed-client-recovery-request-asks-no-read-or-processing` | — | — |
+| `7.22-2` | 1804 | MUST | black-box-http | `AS-47/D3-recovery-only-queries-and-writes-covered-grants`<br>`AS-47/rejects-malformed-and-unapproved-recovery-details`<br>`CL-21/observed-client-recovery-request-carries-only-the-recovery-detail` | The AS refusal cases exercise mixed ordinary/recovery details and injected processing terms. Separately, the client case checks the original outgoing recovery request for all forbidden detail and authority fields. | [lifecycle-recovery-flow](#lifecycle-recovery-flow) |
+| `7.22-2b` | 1804 | MUST | client-capture | `CL-21/observed-client-recovery-request-carries-only-the-recovery-detail` | — | — |
 | `7.22-3` | 1804 | MUST | adapter-observed | `AS-47/rejects-malformed-and-unapproved-recovery-details` | — | — |
 | `7.22-4` | 1806 | MUST | adapter-observed | `AS-47/rejects-malformed-and-unapproved-recovery-details` | — | — |
 | `7.22-5` | 1806 | MUST | adapter-observed | `AS-47/rejects-malformed-and-unapproved-recovery-details` | — | — |
@@ -894,7 +894,7 @@ Supports lifecycle recovery, and gives a recovery token no read access and no re
 | `7.21-18` | 1717 | MUST | black-box-http | `AS-47/D3-recovery-only-queries-and-writes-covered-grants`<br>`AS-47/D3b-observed-recovery-grants-lifecycle-access-only` | — | — |
 | `7.21-22` | 1746 | MUST | black-box-http | `AS-47/D3-recovery-only-queries-and-writes-covered-grants` | — | — |
 | `7.22-1` | 1804 | MUST | black-box-http | `AS-47/advertises-lifecycle-recovery-authorization-detail`<br>`AS-47/recovery-does-not-create-or-reopen-data-grant`<br>`AS-33/advertised-issuer-metadata-identifies-core-detail-types` | Checks the linked AS's Core recovery metadata. Recovery request validation and end-to-end functionality are covered separately where supplied. | [lifecycle-recovery-flow](#lifecycle-recovery-flow) |
-| `7.22-2` | 1804 | MUST | black-box-http | `AS-47/D3-recovery-only-queries-and-writes-covered-grants`<br>`AS-47/rejects-malformed-and-unapproved-recovery-details`<br>`CL-21/observed-client-recovery-request-carries-only-the-recovery-detail` | The AS refuses mixed ordinary/recovery and recovery with injected processing terms. The client case judges the detail types and read or processing request of the client's own captured recovery authorization requests. Without such records, or with a client that has captured none, the client's construction of recovery details stays unverified. | [lifecycle-recovery-flow](#lifecycle-recovery-flow) |
+| `7.22-2` | 1804 | MUST | black-box-http | `AS-47/D3-recovery-only-queries-and-writes-covered-grants`<br>`AS-47/rejects-malformed-and-unapproved-recovery-details`<br>`CL-21/observed-client-recovery-request-carries-only-the-recovery-detail` | The AS refusal cases exercise mixed ordinary/recovery details and injected processing terms. Separately, the client case checks the original outgoing recovery request for all forbidden detail and authority fields. | [lifecycle-recovery-flow](#lifecycle-recovery-flow) |
 | `7.22-3` | 1804 | MUST | adapter-observed | `AS-47/rejects-malformed-and-unapproved-recovery-details` | — | — |
 | `7.22-4` | 1806 | MUST | adapter-observed | `AS-47/rejects-malformed-and-unapproved-recovery-details` | — | — |
 | `7.22-5` | 1806 | MUST | adapter-observed | `AS-47/rejects-malformed-and-unapproved-recovery-details` | — | — |
@@ -1501,7 +1501,7 @@ Does not infer from an empty result, the end of pagination, a tombstone, or a 40
 
 | Clause | Spec line | Level | Observable | Cases | Gap | Evidence procedure |
 | --- | --- | --- | --- | --- | --- | --- |
-| `8.11-1` | 2203 | MUST | client-capture | `CL-11/empty-results-and-record-misses-stay-query-local` | Observes an empty terminal list and a single-record 404. Tombstones, nonempty terminal pages and freshness displays remain unobserved. | [client-application-sufficiency](#client-application-sufficiency) |
+| `8.11-1` | 2203 | MUST | client-capture | `CL-11/empty-results-and-record-misses-stay-query-local` | Observes populated and empty terminal lists and a single-record 404. A tombstone from an incremental sync, evidence about freshness-dependent decisions and claims outside the caller output remain unobserved. | [client-application-sufficiency](#client-application-sufficiency) |
 
 ### CL-12 (client, MUST)
 
@@ -1611,7 +1611,7 @@ While it runs and it or a party acting for it holds held data of a grant, attemp
 | `7.21-12` | 1715 | MUST | client-capture | `CL-21/observed-client-dpop-proof-claims` | Only the client's captured DPoP-bound requests are judged for htm and htu, never a foreign proof found in an AS audit. Only records the operator already holds are read; the suite sends no request, so a condition absent from them stays unverified. | [lifecycle-sender-proof](#lifecycle-sender-proof) |
 | `7.21-13` | 1715 | MUST | client-capture | `CL-21/observed-client-dpop-proof-claims` | Only the client's captured requests for a DPoP-bound access or recovery token are judged. The expected digest comes from the independent credential record. Only records the operator already holds are read; the suite sends no request, so a condition absent from them stays unverified. | [lifecycle-sender-proof](#lifecycle-sender-proof) |
 | `7.21-17` | 1717 | MUST | client-capture | `CL-21/observed-client-recovers-lifecycle-access` | One observed recovery after a refused disabled token covers the public-client path. The confidential-client path and a client that never needed recovery stay unverified. Only records the operator already holds are read; the suite sends no request, so a condition absent from them stays unverified. | [lifecycle-token-eligibility](#lifecycle-token-eligibility) |
-| `7.22-2b` | 1804 | MUST | client-capture | `CL-21/observed-client-recovery-request-asks-no-read-or-processing` | — | — |
+| `7.22-2b` | 1804 | MUST | client-capture | `CL-21/observed-client-recovery-request-carries-only-the-recovery-detail` | — | — |
 | `7.L1582-1` | 1582 | SHOULD | client-capture | `CL-21/observed-client-revocation-reports-the-time-of-the-choice` | The client's captured revocation request is compared with the owner's delete choice and its time as the operator recorded them: the request must carry `pdpp_disposition` delete and a `reported_at` equal to the time of the choice. A choice conveyed through the grant lifecycle operation when no revocation is involved is not compared, and a delete choice the client never conveyed is not failed, because the capture does not show that every request was captured. Only records the operator already holds are read; the suite sends no request. | — |
 | `7.L1808-2` | 1808 | SHOULD | client-capture | `CL-21/observed-client-resends-report-refused-for-expired-credential` | — | — |
 
@@ -1862,7 +1862,7 @@ Pins a supported HTTP contract with `PDPP-Version` on each Core RS operation, in
 
 | Clause | Spec line | Level | Observable | Cases | Gap | Evidence procedure |
 | --- | --- | --- | --- | --- | --- | --- |
-| `8.5-7` | 2050 | MUST | client-capture | `CL-32/version-looking-query-base-does-not-select-the-http-contract` | Observes the PDPP-Version value on reads under two version-looking published bases against a plain base. Other version-looking forms (query parameters, host labels) and a client with no PDPP-Version header at all are compared only for equality. | [protected-resource-discovery](#protected-resource-discovery) |
+| `8.5-7` | 2050 | MUST | client-capture | `CL-32/version-looking-query-base-does-not-select-the-http-contract` | — | — |
 | `8.12-12` | 2247 | MUST | black-box-http | `RS-6/order-mismatched-cursor-rejected`<br>`RS-21/client-page-cursor-binds-grant-stream-fields-and-order`<br>`RS-21/owner-page-cursor-binds-subject-stream-fields-view-and-order`<br>`RS-21/owner-page-cursor-binds-exact-filter`<br>`CL-32/pins-http-version-through-sync-pagination` | Resource-server cases vary grant or owner subject, stream, fields, owner view, order, a supported owner exact filter, and adding a sync opening input. Same-subject owner scope, changing or removing filters, range or combined filters, filtered pages within sync, expansion, replacing an issued opening checkpoint, and changing the HTTP contract are unobserved. Client-role evidence checks the HTTP contract on continuation. The client hooks do not observe a deliberate query change followed by a cursor-free restart. | [page-and-sync-context](#page-and-sync-context) |
 | `8.17-6` | 2444 | MUST | client-capture | `CL-32/pins-http-version-on-record-read`<br>`CL-32/pins-http-version-through-sync-pagination`<br>`CL-32/pins-http-version-on-every-core-read-operation`<br>`CL-32/pins-http-version-on-a-retry-after-a-failure` | Observes the list read, an initial sync request and its continuation, then the stream list, stream metadata, one record, a blob and its size check, a retry after Retry-After and a read after a failure. A client that does not offer one of those operations to its application reads Not verified naming it. The owner-authenticated record deletion is not a client operation. | — |
 | `8.17-15` | 2488 | MUST | client-capture | `CL-32/rejects-unconfirmed-http-version-on-record-read`<br>`CL-32/refuses-data-from-unconfirmed-http-version` | Observes missing, mismatched, and duplicate version confirmation on list reads and sync responses. Other Core operations are unobserved. | [client-http-version-pinning](#client-http-version-pinning) |
@@ -1877,7 +1877,7 @@ Reads each StreamGrant's `required_fields` from the authorization result before 
 | Clause | Spec line | Level | Observable | Cases | Gap | Evidence procedure |
 | --- | --- | --- | --- | --- | --- | --- |
 | `7.3-6` | 1419 | MUST | client-capture | `CL-13/disclosure-requests-follow-the-issued-result`<br>`CL-33/mandatory-fields-follow-the-issued-grant-before-disclosure`<br>`CL-13/refresh-disclosure-requires-an-interpretable-result`<br>`CL-13/multi-grant-disclosure-requires-an-interpretable-grant`<br>`CL-13/multi-grant-refresh-disclosure-requires-an-interpretable-grant` | Observes list dispatch after single-grant and two-grant issuance and refresh. The valid two-grant refresh control verifies the stream and bearer for both list reads. A separate case checks the frozen required fields before list disclosure. Grant-specific dispatch for overlapping streams, instance, resource and time narrowing, detail and blob reads remain unobserved. | [client-grant-result](#client-grant-result) |
-| `CL-33b` | 2652 | MUST | adapter-observed | `CL-33/mandatory-fields-follow-the-issued-grant-before-disclosure` | The client's effective required-field set is compared with the grant it received, with a full schema declared beside it, so a set inferred from the declaration fails. The client's reaction to a returned record that lacks a required field is not exercised. | [client-required-fields-from-grant](#client-required-fields-from-grant) |
+| `CL-33b` | 2652 | MUST | adapter-observed | `CL-33/mandatory-fields-follow-the-issued-grant-before-disclosure`<br>`CL-33/required-stored-field-is-expected-in-list-and-detail` | — | — |
 
 
 ## Clauses no Section 9 item covers
@@ -4412,7 +4412,6 @@ own evidence record and leaves the automated result unchanged.
 - [`8.5-2` (line 2036)](../../packages/conformance-suite/spec/spec-core.md#protected-resource-metadata) — resource-server
 - [`8.5-4` (line 2040)](../../packages/conformance-suite/spec/spec-core.md#protected-resource-metadata) — resource-server
 - [`8.5-6` (line 2050)](../../packages/conformance-suite/spec/spec-core.md#protected-resource-metadata) — client
-- [`8.5-7` (line 2050)](../../packages/conformance-suite/spec/spec-core.md#protected-resource-metadata) — client
 - [`8.5-9` (line 2054)](../../packages/conformance-suite/spec/spec-core.md#protected-resource-metadata) — resource-server
 
 ### client-issuer-binding
@@ -4724,20 +4723,6 @@ own evidence record and leaves the automated result unchanged.
 **Applicability evidence.** Record which context members the client sends (stream, changes_since, filters, sort, limit) and which of them the client contract lets the test change.
 
 - [`8.L2247d` (line 2247)](../../packages/conformance-suite/spec/spec-core.md#list-records) — client
-
-### client-required-fields-from-grant
-
-**Method.** executable-coverage. **Profile scope.** Core 0.1.
-
-**Setup.** Issue a grant whose stream names required fields while the source schema declares more. Ask the client for its effective required fields before it requests disclosure.
-
-**Controls.** Vary the grant's required fields (one, then two) and confirm the client's set follows the grant each time.
-
-**Observe.** Capture the client's own required-field decision and the disclosure request that follows it.
-
-**Applicability evidence.** Record whether the client exposes its required-field decision and the stored record version the fixture returns.
-
-- [`CL-33b` (line 2652)](../../packages/conformance-suite/spec/spec-core.md#conformance) — client
 
 ### versioned-enforcement
 

@@ -269,14 +269,14 @@ export interface SeededStream {
  * rather than taking every declaration on trust.
  */
 export interface TargetCapabilities {
-  /** Blob storage and the blob endpoint are implemented. */
-  readonly blobs: boolean;
+  /** The resource server stores or serves blobs. Omit for a client-only target. */
+  readonly blobs?: boolean;
   /** `changes_since` incremental sync is implemented (RS-7, RS-8). */
   readonly incrementalSync: boolean;
   /** Owner tokens are issued, enabling owner-scope and self-export coverage. */
   readonly ownerTokens: boolean;
-  /** Refresh tokens are issued (AS-20). */
-  readonly refreshTokens: boolean;
+  /** The authorization server issues refresh tokens (AS-20). Omit for a client-only target. */
+  readonly refreshTokens?: boolean;
   /** Owner tokens may read records without a client grant (RS-13). */
   readonly selfExport: boolean;
   /** AS and RS are separate services communicating over RFC 7662. */

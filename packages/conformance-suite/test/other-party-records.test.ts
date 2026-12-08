@@ -18,10 +18,14 @@ import type { TargetDeclarations } from "../src/requirements/declared-outcomes.t
 import { inapplicabilityProblem } from "../src/requirements/declared-outcomes.ts";
 import { HOLDER_DUTY_GROUPS, hostedClientServiceProblem } from "../src/requirements/other-party.ts";
 import { CORE_RECORDS } from "../src/requirements/records/index.ts";
-import { UU_API_DECLARATIONS } from "../src/targets/uu-api-declarations.ts";
+import { UU_AUDITED_REVISION, uuApiDeclarations } from "../src/targets/uu-api-declarations.ts";
+
+const UU_API_DECLARATIONS = uuApiDeclarations(UU_AUDITED_REVISION);
+assert.ok(UU_API_DECLARATIONS);
 
 const OTHER_PARTY_ROW = /OTHER PARTY · 4\.4-8 · Core line \d+/u;
 const NOT_VERIFIED_ROW = /NOT VERIFIED · 4\.4-8/u;
+const FILE_LINE = /:\d+/u;
 const RANGE = /^\d+(?:-\d+)?$/u;
 const subject = { id: "hosted service", version: "0", limits: [] };
 const byId = new Map(CORE_RECORDS.map((entry) => [entry.id, entry]));
@@ -181,10 +185,6 @@ test("UU's declarations are valid: each inapplicable condition is its record's o
   }
   const holder = new Set(HOLDER_DUTY_GROUPS.flatMap(({ recordIds }) => recordIds));
   assert.ok(inapplicable.every(({ recordId }) => !holder.has(recordId)));
-  assert.deepEqual(
-    (UU_API_DECLARATIONS.requiredStatements ?? []).map(({ recordId }) => recordId),
-    ["CL-8a", "CL-8b"]
-  );
   assert.equal(UU_API_DECLARATIONS.hostedClientService?.holdsRecordPayload, false);
 });
 
@@ -241,15 +241,61 @@ test("a required statement is a slot with its text; an observed failure under it
   assert.equal(assess("CL-8a", declarations, [fail("case-CL-8a")]).records[0]?.outcome, "fail");
 });
 
-test("UU's plan marks 144 records other party and 16 not applicable, leaving no duty of its own unnamed", () => {
+test("UU's plan marks 131 records other party and 16 declared not applicable, leaving no duty of its own unnamed", () => {
   const plan = buildAssessmentPlan({ roles: ["client"], declarations: UU_API_DECLARATIONS });
   const report = assessPlan({ subject, plan, results: [] });
-  assert.equal(report.counts.otherParty, 144);
+  assert.equal(report.counts.otherParty, 131);
   assert.equal(report.counts.notApplicable, 16);
   assert.equal(report.counts.pass, 0);
   assert.equal(report.counts.inScope, 278);
-  for (const id of ["CL-8a", "CL-8b"]) {
-    const row = report.records.find((entry) => entry.record.id === id);
-    assert.ok(row?.requiredStatement?.includes("grant.source.kind"), id);
+  const { implementationStatement } = report;
+  assert.equal(implementationStatement?.revision, UU_AUDITED_REVISION);
+  assert.ok(implementationStatement?.facts.blobReads && implementationStatement.facts.refresh);
+  assert.ok(
+    Object.values(implementationStatement.facts).every((sources) =>
+      sources.every(({ source }) => FILE_LINE.test(source))
+    )
+  );
+  assert.ok(renderAssessmentText(report).includes("Implementation conformance statement v1"));
+  assert.equal(uuApiDeclarations("different-build"), undefined);
+});
+
+test("UU's scoped verdict preserves app duty and cannot settle an outstanding owner ruling", () => {
+  const plan = buildAssessmentPlan({ roles: ["client"], declarations: UU_API_DECLARATIONS });
+  const allPassing = assessPlan({ subject, plan, results: plan.cases.map(({ caseId }) => pass(caseId)) });
+  const assessedById = new Map(allPassing.records.map((row) => [row.record.id, row]));
+  const reconciliation = assessedById.get("CL-21c");
+  assert.equal(reconciliation?.outcome, "pass");
+  assert.equal(reconciliation?.caseIds.length, 3);
+  assert.ok(reconciliation?.otherParty?.basis.includes("on resume"));
+  assert.ok(reconciliation?.caseIds.every((id) => id.startsWith("CL-9/before-use")));
+  for (const id of [
+    "7.16-1",
+    "7.16-2",
+    "CL-25a",
+    "7-1633-0",
+    "7.18-6",
+    "7.18-7",
+    "CL-22a",
+    "C2-1",
+    "C2-4",
+    "C2-5",
+    "C2-6",
+  ]) {
+    const row = assessedById.get(id);
+    assert.equal(row?.outcome, "not-verified", id);
+    assert.ok(
+      row?.missingInputs.some((input) => input.startsWith("Owner ruling")),
+      id
+    );
+    assert.ok(row?.otherParty?.basis, id);
   }
+  const failureId = "UU/disconnect-requires-an-explicit-choice@CL-25a";
+  const failed = assessPlan({ subject, plan, results: [fail(failureId)] });
+  assert.equal(failed.records.find((row) => row.record.id === "CL-25a")?.outcome, "fail");
+
+  const markdown = renderAssessmentMarkdown(allPassing);
+  assert.ok(markdown.includes("Shared client duties"));
+  assert.ok(markdown.includes("on resume"));
+  assert.ok(markdown.includes("Owner ruling"));
 });
