@@ -320,32 +320,41 @@ export function hasOwnerRecordList(status: number, body: unknown): boolean {
 }
 
 const selfExport = defineCase("owner-reads-records-without-a-grant", ["RS-13", "8.L2030b"], async (family) => {
-  const { instances, records, streams: names } = family.fixture.cast;
+  const { streams: names } = family.fixture.cast;
   const seen = new Observation("Owner self-export", true);
   const owner = input(family.ownerToken, "Owner token for the store");
-  const stored = family.fixture.storedInstances ?? [instances.first, instances.second];
-  const list = await seen.get(family, `/streams/${names.primary}/records`, { token: owner, query: { limit: "100" } });
-  // An owner token carries the owner's own instance handles, which are not the handles a client grant names
-  // (Core 1184: a handle is scoped to issuer, subject and client). The records are found by their keys.
-  const keys = dataOf(list).map((row) => String(row.id));
+  const known = family.fixture.ownerExportRecords?.[names.primary];
+  const witnesses = input(
+    known?.length && known,
+    "Independently arranged records authorized for the tested owner bearer"
+  );
+  const path = `/streams/${names.primary}/records`;
+  const list = await seen.get(family, path, { token: owner, query: { limit: "100" } });
+  const listed = dataOf(list);
+  const expected = witnesses.map((key) => listed.find(({ id }) => id === key));
   seen.expectResponse(
     list,
-    hasOwnerRecordList(list.status, list.json) && keys.includes(records.shared),
-    "The owner listed its records without a client grant.",
-    "The owner reply was not a successful list envelope containing the expected record.",
-    "A protocol decision for the list resource-server reply"
+    hasOwnerRecordList(list.status, list.json) && expected.every((row) => typeof row?.instance_id === "string"),
+    "The owner listed each authorized fixture record without a client grant.",
+    "The owner reply did not list each fixture record authorized for this bearer.",
+    "a response to the owner listing"
   );
-  // Core 2592 asks for the owner's own data. The owner's data in a second instance can be observed only
-  // when the store holds one; a store with a single instance has nothing more to list.
-  if (stored.includes(instances.second)) {
-    seen.expect(
-      keys.includes(records.secondOnly),
-      "The owner's list also reached the records of the second instance.",
-      "The owner's list omitted the records of the second instance.",
-      [list]
+  const detail = expected[0];
+  if (!seen.failed && typeof detail?.id === "string" && typeof detail.instance_id === "string") {
+    const reply = await seen.get(family, `${path}/${encodeURIComponent(detail.id)}`, {
+      token: owner,
+      query: { instance_id: detail.instance_id },
+    });
+    const row = object(reply.json);
+    seen.expectResponse(
+      reply,
+      reply.status === 200 && row.object === "record" && row.id === detail.id && row.instance_id === detail.instance_id,
+      "The owner read the same record by key and owner instance handle.",
+      "The owner detail reply did not return the selected fixture record.",
+      "a response to the owner detail read"
     );
   }
-  return seen.outcome();
+  return seen.sampledOutcome("RS-13", "Owner list and single-record read of independently arranged authorized records");
 });
 
 const subjectPrivate = defineCase("subject-id-never-reaches-a-client", ["RS-12b"], (family) => {

@@ -371,6 +371,10 @@ export interface ResourcesFamily extends ConformanceFamily<"resources", Resource
     readonly internalSubjectId?: string;
     readonly sourceId: string;
     readonly ownerQuery?: OwnerQueryFixture;
+    /** Independently seeded record keys that the owner bearer may export from each stream. */
+    readonly ownerExportRecords?: Readonly<Record<string, readonly string[]>>;
+    /** Complete, independently arranged owner-authorized instance handles for each sampled stream. */
+    readonly ownerAuthorizedInstances?: Readonly<Record<string, readonly string[]>>;
     /** Complete set of stream names in the owner bearer’s fixture store, when arranged independently. */
     readonly ownerStreams?: readonly string[];
     /**

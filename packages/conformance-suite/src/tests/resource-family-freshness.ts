@@ -9,6 +9,7 @@ import type { ResourcesFamily } from "../harness/families/resources.ts";
 import type { PdppResponse } from "../harness/http.ts";
 import type { FamilyCase } from "../harness/runner.ts";
 import type { AssertionOutcome } from "../report/result.ts";
+import { parseRfc3339Instant } from "../source/consent-time.ts";
 import {
   dataOf,
   defineCase,
@@ -23,7 +24,8 @@ import {
 
 /** The least granularity Core allows a server to declare (8.L2048a). */
 const LEAST_GRANULARITY = 3600;
-const INSTANT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/iu;
+const UTC = /(?:Z|\+00:00)$/iu;
+const ZERO_FRACTION = /^0*$/u;
 const FAILURE_MEMBER = /fail|error|outage/iu;
 
 type Entry = Readonly<Record<string, unknown>>;
@@ -38,11 +40,21 @@ interface Listed extends Carried {
 
 /** The unix seconds of an RFC 3339 instant, or undefined when the value is not one. */
 function secondsOf(value: unknown): number | undefined {
-  if (typeof value !== "string" || !INSTANT.test(value)) {
-    return undefined;
+  const parsed = typeof value === "string" ? parseRfc3339Instant(value) : undefined;
+  return parsed === undefined ? undefined : parsed.unixMillis / 1000;
+}
+
+function usesUtcBoundary(value: unknown, granularity: number): boolean {
+  if (typeof value !== "string" || !UTC.test(value)) {
+    return false;
   }
-  const parsed = Date.parse(value);
-  return Number.isNaN(parsed) ? undefined : parsed / 1000;
+  const parsed = parseRfc3339Instant(value);
+  return (
+    parsed !== undefined &&
+    !parsed.leap &&
+    ZERO_FRACTION.test(parsed.fraction) &&
+    parsed.unixMillis % (granularity * 1000) === 0
+  );
 }
 
 const floorTo = (seconds: number, granularity: number) => Math.floor(seconds / granularity) * granularity;
@@ -120,15 +132,16 @@ async function ownerFreshness(
     ].filter(({ value }) => value !== undefined)
   );
   const same = judge("Owner freshness instance identifiers", fetched, [metadata, page]);
-  const held = dataOf(page)[0]?.instance_id;
-  if (listed.length === 0 || typeof held !== "string") {
-    same.unresolved("An owner sync page that carries a record, and owner freshness to compare it with");
+  const authorized = family.fixture.ownerAuthorizedInstances?.[names.primary];
+  if (listed.length === 0 || authorized === undefined) {
+    same.unresolved("The complete owner-authorized instance inventory and an owner response carrying freshness");
   } else {
     for (const surface of listed) {
+      const actual = new Set(surface.entries.map(({ instance_id }) => instance_id));
       same.expect(
-        surface.entries.some(({ instance_id }) => instance_id === held),
-        `Freshness on ${surface.label} named the instance_id its records carry.`,
-        `Freshness on ${surface.label} did not name the instance_id its records carry.`,
+        surface.entries.length === authorized.length && authorized.every((id) => actual.has(id)),
+        `Freshness on ${surface.label} named each independently authorized owner instance exactly once.`,
+        `Freshness on ${surface.label} omitted, repeated or added an owner instance.`,
         [surface.response]
       );
     }
@@ -301,9 +314,13 @@ const granularityCase: FamilyCase<"resources"> = {
         { name: names.primary, fields: ["id", "title"], instanceIds: [instances.first] },
       ]);
       const listing = await fetched.get(family, "/streams", { token });
+      const metadata = await fetched.get(family, `/streams/${names.primary}`, { token });
       const before = await fetched.get(family, path, { token, query: { limit: "10" } });
       const receivedAt = Date.now() / 1000;
-      const carried = carriedOn(listing, names.primary, [["the records page", before]]);
+      const carried = carriedOn(listing, names.primary, [
+        ["the stream metadata", metadata],
+        ["the records page", before],
+      ]);
       if (carried.length === 0) {
         return fetched.unobservable("A client response that carries freshness");
       }
@@ -357,23 +374,24 @@ const granularityCase: FamilyCase<"resources"> = {
             return at === undefined ? [] : [{ surface, at }];
           })
         );
-      const aligned = (label: string, surfaces: readonly Listed[]) => {
-        const seen = judge(label, fetched, [document, ...surfaces.map(({ response }) => response)]);
-        const values = readable(surfaces);
-        if (granularity === undefined || values.length === 0) {
-          seen.unresolved("A declared granularity and a readable client last_success_at");
-          return seen.outcome();
-        }
-        for (const { surface, at } of values) {
-          seen.expect(
-            Number.isInteger(at) && at % granularity === 0,
-            `last_success_at on ${surface.label} fell on a boundary of the declared granularity.`,
-            `last_success_at on ${surface.label} did not fall on a boundary of the declared granularity.`,
-            [surface.response, document]
+      const aligned = new Observation("Client freshness alignment across stream listing, metadata, and records", true);
+      if (granularity === undefined) {
+        aligned.unresolved("A declared granularity in whole seconds");
+      } else if (listed.some(({ entries }) => entries.some(({ last_success_at }) => last_success_at !== null))) {
+        for (const surface of listed) {
+          aligned.adopt(fetched, surface.response);
+          aligned.expect(
+            surface.entries.every(
+              ({ last_success_at }) => last_success_at === null || usesUtcBoundary(last_success_at, granularity)
+            ),
+            `All timestamps on ${surface.label} used UTC boundaries of the declared granularity.`,
+            `Freshness on ${surface.label} did not give each entry a UTC boundary or a null last_success_at.`,
+            [surface.response]
           );
         }
-        return seen.outcome();
-      };
+      } else {
+        aligned.unresolved("A client freshness entry with a non-null last_success_at");
+      }
 
       const ended = judge("A client last_success_at against the time it was read", fetched, [
         document,
@@ -466,16 +484,24 @@ const granularityCase: FamilyCase<"resources"> = {
         }
       });
 
-      const acrossSurfaces = aligned("Client last_success_at on every surface against one granularity", listed);
+      const acrossSurfaces = aligned.outcome();
+      const lastSuccess = stated.outcome();
       return {
         byRecord: {
           "RS-16b": member.outcome(),
           "8.L2048a": worst(integer.outcome(), acrossSurfaces),
           "8.10-5": least.outcome(),
-          "8.L2195a": aligned("Client last_success_at on a records page against the granularity", onPage),
+          "8.L2195a": acrossSurfaces,
           "8.L2195e": acrossSurfaces,
           "8.10-6": ended.outcome(),
-          "8.L2195d": stated.outcome(),
+          "8.L2195d":
+            lastSuccess.outcome === "fail"
+              ? lastSuccess
+              : {
+                  outcome: "not-verified",
+                  missingInput:
+                    "Observation of 8.L2195d: independently timed successful collections within the authorized scope and completed intervals",
+                },
           "8.L2187a": kept,
         },
       };

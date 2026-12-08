@@ -500,7 +500,7 @@ test("RS-10 accepts an HTTP 400 for an unknown parameter or unsupported view wit
   }
 });
 
-test("a store that holds one instance does not Fail RS-13 for want of a second", async () => {
+test("RS-13 verifies only the records arranged for this owner bearer", async () => {
   const peer = await startResourceStandIn();
   try {
     const { cast } = peer.fixture;
@@ -510,15 +510,14 @@ test("a store that holds one instance does not Fail RS-13 for want of a second",
       // biome-ignore lint/performance/noAwaitInLoops: removals run in order
       await write({ kind: "remove", stream: cast.streams.primary, instanceId: cast.instances.second, id });
     }
-    const single = { ...peer, fixture: { ...peer.fixture, storedInstances: [cast.instances.first] } };
+    const single = {
+      ...peer,
+      fixture: { ...peer.fixture, ownerExportRecords: { [cast.streams.primary]: [cast.records.blobbed] } },
+    };
     const result = await runFamilyCase(byId("RS-13"), { families: { resources: single } });
     assert.equal(result.outcome, "pass", JSON.stringify(result));
-    const claimsTwo = {
-      ...peer,
-      fixture: { ...peer.fixture, storedInstances: [cast.instances.first, cast.instances.second] },
-    };
-    const missing = await runFamilyCase(byId("RS-13"), { families: { resources: claimsTwo } });
-    assert.equal(missing.outcome, "fail", "a store that holds two instances must still list both");
+    const missing = await runFamilyCase(byId("RS-13"), { families: { resources: peer } });
+    assert.equal(missing.outcome, "fail", "an independently authorized record must be listed");
   } finally {
     await peer.close();
   }

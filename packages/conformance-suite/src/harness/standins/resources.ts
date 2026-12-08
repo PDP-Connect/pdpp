@@ -748,6 +748,10 @@ export async function startResourceStandIn(
       sourceId: SOURCE_ID,
       internalSubjectId: INTERNAL_SUBJECT_ID,
       ownerQuery: owned.fixture,
+      ownerExportRecords: { [names.streams.primary]: [names.records.blobbed, names.records.secondOnly] },
+      ownerAuthorizedInstances: {
+        [names.streams.primary]: owned.scopes.get(ownerToken)?.bindings.map(({ instance_id }) => instance_id) ?? [],
+      },
       ownerStreams: owned.declarations.map(({ name }) => name),
       ...(attester ? { evidenceProfile: { type: SHAPE_PROFILE } } : {}),
       cast: seeded.cast,
