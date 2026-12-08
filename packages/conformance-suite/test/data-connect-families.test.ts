@@ -784,3 +784,23 @@ test("publishing a revision keeps the fixture connector and connections while ch
     await supply.stop();
   }
 });
+
+test("the disposable owner resource advertises the normal producer fixture range operators", async () => {
+  const product = fakeProduct();
+  const supply = new DataConnectFamilies(config(product.send));
+  try {
+    const { resources } = await supply.start();
+    assert.ok(resources?.ownerToken);
+    const { streams, instances } = resources.fixture.cast;
+    await resources.grant([{ name: streams.primary, fields: ["id"], instanceIds: [instances.first] }]);
+    const registration = product.calls.find(
+      ({ method, url }) => method === "POST" && new URL(url).pathname === "/connectors"
+    );
+    assert.ok(registration);
+    const manifest = JSON.parse(registration.body);
+    const stream = manifest.streams.find(({ name }: { name: string }) => name === streams.primary);
+    assert.deepEqual(stream.query.range_filters, { created_at: ["gte", "lt"] });
+  } finally {
+    await supply.stop();
+  }
+});

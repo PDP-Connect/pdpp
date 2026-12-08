@@ -523,7 +523,12 @@ export class DataConnectFamilies {
       manifestFor(
         source,
         key,
-        source.streams.map((stream) => manifestStream(stream, types))
+        source.streams.map((stream) => ({
+          ...manifestStream(stream, types),
+          ...(stream.name === RESOURCES.cast.streams.primary && stream.consentTime
+            ? { query: { range_filters: { [stream.consentTime.field]: ["gte", "lt"] } } }
+            : {}),
+        }))
       )
     );
   }

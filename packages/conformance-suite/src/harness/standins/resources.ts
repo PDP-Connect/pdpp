@@ -69,6 +69,8 @@ export type ProducerFault =
   | "sync-orders-by-update"
   | "sync-reveals-hidden-edit";
 
+export type OwnerFilterFault = "intersects-client-window" | "drops-upper-bound";
+
 export type RevisionFault =
   | "uses-live-version"
   | "revalidates-on-detail"
@@ -78,12 +80,16 @@ export type RevisionFault =
 export async function startResourceStandIn(
   names: ResourceNames = DEFAULT_NAMES,
   evidenceFixture?: EvidenceFixture,
-  faults: { readonly producer?: ProducerFault; readonly revision?: RevisionFault } = {}
+  faults: {
+    readonly producer?: ProducerFault;
+    readonly revision?: RevisionFault;
+    readonly ownerFilter?: OwnerFilterFault;
+  } = {}
 ): Promise<ResourceStandIn> {
   // Positive control for item shape, not an independently validated profile.
   const attester = evidenceFixture === undefined ? undefined : generateKeyPairSync("ed25519");
   const seeded = resourceData(names);
-  const { producer: producerFault, revision: revisionFault } = faults;
+  const { producer: producerFault, revision: revisionFault, ownerFilter: ownerFilterFault } = faults;
   let [declaration] = seeded.sources;
   const issuedVersions = new Map<string, string>();
   let records: ClientFixtureRecord[] = seeded.initialRecords();
@@ -360,7 +366,9 @@ export async function startResourceStandIn(
           next.path = next.path.slice(0, slash + 1) + decodeURIComponent(next.path.slice(slash + 1));
         }
         const served =
-          (admission?.owner && owners.read(next, admission.owner, frontUrl, active)) ?? (await forward(next));
+          (admission?.owner &&
+            owners.read(ownerFilterFault ? faultOwnerFilter(next) : next, admission.owner, frontUrl, active)) ??
+          (await forward(next));
         const body = object(parseJson(served.body));
         for (const member of ["next_cursor", "next_changes_since"]) {
           if (typeof body[member] === "string") {
@@ -500,6 +508,23 @@ export async function startResourceStandIn(
           ];
     replaceRecords();
     freshness.wrote(active);
+  }
+
+  function faultOwnerFilter(exchange: Exchange): Exchange {
+    const probe = exchange.headers[RESOURCE_PROBE_HEADER];
+    const cutoff = "filter[created_at][lt]";
+    const query = new URLSearchParams(exchange.query);
+    if (ownerFilterFault === "drops-upper-bound" && probe === "owner-filter-narrow") {
+      query.delete(cutoff);
+    }
+    if (ownerFilterFault === "intersects-client-window" && probe === "owner-filter-alone") {
+      const latest = [...issued.values()].at(-1)?.find(({ name }) => name === names.streams.primary);
+      const until = latest?.timeRange?.until;
+      if (until) {
+        query.set(cutoff, until);
+      }
+    }
+    return { ...exchange, query };
   }
 
   async function faultRevisionRead(exchange: Exchange, call: (change: Partial<Exchange>) => Promise<Reply>) {

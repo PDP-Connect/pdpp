@@ -1,0 +1,129 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+import { isDeepStrictEqual } from "node:util";
+import { RESOURCE_PROBE_HEADER } from "../harness/families/resources.ts";
+import type { PdppResponse } from "../harness/http.ts";
+import {
+  dataOf,
+  decodedListReply,
+  defineCase,
+  grantOf,
+  input,
+  Observation,
+  object,
+  resourceDecision,
+  rows,
+} from "./resource-family-kit.ts";
+
+const OLD = "2027-01-10T00:00:00Z";
+const BOUNDARY = "2027-02-01T00:00:00Z";
+const NEW = "2027-03-10T00:00:00Z";
+
+const complete = (reply: PdppResponse) => decodedListReply(reply) && object(reply.json).has_more === false;
+
+export const OWNER_FILTER_CASE = {
+  ...defineCase(
+    "owner-filters-apply-current-scope-without-a-client-grant",
+    ["8.L1965a", "RS-5a", "8.L1965b"],
+    async (family) => {
+      const owner = input(family.ownerToken, "An owner bearer for the disposable source");
+      const submit = input(family.submitRecord, "A producer that can write distinct dated owner controls");
+      const { streams, instances } = family.fixture.cast;
+      const stream = streams.primary;
+      const instance = instances.first;
+      const field = input(
+        family.fixture.streams.find(({ name }) => name === stream)?.consentTime?.field,
+        "A declared owner date-time field"
+      );
+      const old = "owner-filter-before";
+      const recent = "owner-filter-after";
+      for (const [key, date] of [
+        [old, OLD],
+        [recent, NEW],
+      ] as const) {
+        // biome-ignore lint/performance/noAwaitInLoops: arrange each independent fixture record before probing.
+        const reply = await submit(instance, {
+          stream,
+          key,
+          emitted_at: date,
+          data: { id: key, title: key, [field]: date },
+        });
+        input(
+          reply.status === 200 && object(reply.json).records_accepted === 1,
+          "Accepted producer writes for the two current-scope owner records"
+        );
+      }
+      const ownerOnly = new Observation("Owner filter beyond a separately issued client grant", true);
+      const narrows = new Observation("Owner range conditions narrow the unfiltered owner list", true);
+      const path = `/streams/${encodeURIComponent(stream)}`;
+      const lower = `filter[${field}][gte]`;
+      const upper = `filter[${field}][lt]`;
+      const metadata = await ownerOnly.get(family, path, { token: owner });
+      const { range_filters } = object(object(metadata.json).query);
+      const operators = rows(object(range_filters)[field]);
+      input(
+        metadata.status === 200 && operators.includes("gte") && operators.includes("lt"),
+        "Owner metadata publishing both range operators for the fixture field"
+      );
+      const list = (seen: Observation, token: string, query: Record<string, string>, probe?: string) =>
+        seen.get(family, `${path}/records`, {
+          token,
+          query: { limit: "100", ...query },
+          ...(probe ? { headers: { [RESOURCE_PROBE_HEADER]: probe } } : {}),
+        });
+      const baseline = await list(narrows, owner, {});
+      input(
+        complete(baseline) &&
+          [old, recent].every((id) => dataOf(baseline).some((row) => row.id === id && row.instance_id === instance)),
+        "A complete owner list containing both known synthetic controls"
+      );
+      const client = await grantOf(family, [
+        {
+          name: stream,
+          fields: ["id", "title", field],
+          instanceIds: [instance],
+          resources: [old, recent],
+          timeRange: { since: OLD, until: BOUNDARY },
+        },
+      ]);
+      const clientReply = await list(ownerOnly, client.token, {});
+      input(
+        complete(clientReply) && dataOf(clientReply).length === 1 && dataOf(clientReply)[0]?.id === old,
+        "A working client grant whose frozen cutoff excludes the later record"
+      );
+      const ownerRecent = await list(ownerOnly, owner, { [lower]: BOUNDARY }, "owner-filter-alone");
+      const ownerEarlier = await list(narrows, owner, { [lower]: OLD, [upper]: BOUNDARY }, "owner-filter-narrow");
+      const expected = dataOf(baseline).filter((row) => row.id === old && row.instance_id === instance);
+      const expectedRecent = dataOf(baseline).filter((row) => row.id === recent && row.instance_id === instance);
+      ownerOnly.expectDecision(
+        resourceDecision(
+          ownerRecent,
+          () => complete(ownerRecent) && isDeepStrictEqual(dataOf(ownerRecent), expectedRecent),
+          "A decoded owner filter query beyond the client's frozen cutoff",
+          decodedListReply(ownerRecent)
+        ),
+        "The owner read applied the current owner request filter without the separately issued client's cutoff.",
+        "The owner read applied the client cutoff or did not honor the owner's filter."
+      );
+      narrows.expectDecision(
+        resourceDecision(
+          ownerEarlier,
+          () => complete(ownerEarlier) && isDeepStrictEqual(dataOf(ownerEarlier), expected),
+          "A decoded owner filter query narrowed by two conditions",
+          decodedListReply(ownerEarlier)
+        ),
+        "The two owner filter conditions returned exactly the matching row from the complete owner scope.",
+        "The owner filter admitted a row outside the requested range or changed its authorized projection."
+      );
+      return {
+        byRecord: {
+          "8.L1965a": ownerOnly.outcome(),
+          "RS-5a": ownerOnly.outcome(),
+          "8.L1965b": narrows.outcome(),
+        },
+      };
+    }
+  ),
+  verdict: "per-record",
+} as const;
