@@ -1993,6 +1993,10 @@ const endedTokenCannotWrite = defineCase(
   "7-1714-3",
   "token-family-ended-token-cannot-write-or-report",
   async (family) => {
+    // Core Section 7 (Authentication, Writes): a confidential client's write is authenticated by its client credentials,
+    // so a server that accepts a write sent with an ended token has not let the token authenticate it. Only a public
+    // client's write is authenticated by its token.
+    input(family.client.authentication === "public", "Registered public client whose token authenticates a write");
     const as = await oauth(family);
     const granted = await issue(family, as);
     const { capture } = family;
