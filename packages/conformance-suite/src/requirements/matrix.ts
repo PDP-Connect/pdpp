@@ -5886,7 +5886,7 @@ const SECTION_7: readonly ClauseEntry[] = [
       },
     },
     caseIds: [
-      "AS-32/token-response-carries-granted-authorization-details",
+      "AS-32/token-response-required-fields-agree-with-authenticated-rs",
       "AS-9/separated-core-client-context-carries-approved-bindings",
       "AS-51/separated-context-keeps-floor-after-declaration-change",
     ],
@@ -6162,7 +6162,7 @@ const SECTION_7: readonly ClauseEntry[] = [
       },
     },
     caseIds: [
-      "AS-32/token-response-carries-granted-authorization-details",
+      "AS-32/token-response-element-count",
       "AS-32/refresh-result-preserves-immutable-grant",
       "AS-32/package-token-result-contains-distinct-immutable-grants",
       "AS-32/package-refresh-preserves-distinct-immutable-grants",
@@ -6405,7 +6405,7 @@ const SECTION_7: readonly ClauseEntry[] = [
       },
     },
     caseIds: [
-      "AS-32/token-response-carries-granted-authorization-details",
+      "AS-32/token-response-agrees-with-authenticated-rs",
       "AS-32/refresh-result-preserves-immutable-grant",
       "AS-32/package-refresh-preserves-distinct-immutable-grants",
     ],

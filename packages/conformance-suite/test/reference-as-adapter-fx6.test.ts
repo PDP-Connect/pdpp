@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { GrantRequest, SourceDeclarationSubmission } from "../src/harness/adapter.ts";
 import { PreconditionFailed, redactCredentials } from "../src/harness/adapter.ts";
-import { runSuite } from "../src/suite.ts";
+import { runAssessedSuite, runSuite } from "../src/suite.ts";
 import { ReferenceTargetAdapter } from "../src/targets/reference-adapter.ts";
 import type { ReferenceAsConfig } from "../src/targets/reference-as-adapter.ts";
 import { ReferenceAsAdapter } from "../src/targets/reference-as-adapter.ts";
@@ -472,7 +472,7 @@ test("the token grant verdict compares the same OAuth result and introspected be
   })();
   assert.ok(expected);
   const testCase = AUTHORIZATION_SERVER_CASES.find(({ caseId }) =>
-    caseId.endsWith("/token-response-carries-granted-authorization-details")
+    caseId.endsWith("/token-response-agrees-with-authenticated-rs")
   );
   assert.ok(testCase);
   const tokenBody: Record<string, unknown> = {
@@ -533,6 +533,34 @@ test("the token grant verdict compares the same OAuth result and introspected be
       assert.ok(verdict.evidence?.some((exchange) => exchange.request.url.endsWith("/oauth/token")));
     }
   );
+});
+
+test("a legacy grant summary can prove the element count without proving grant parity", async () => {
+  const adapter = new ReferenceTargetAdapter();
+  const issueGrant = adapter.issueGrant.bind(adapter);
+  adapter.issueGrant = async (selection) => {
+    const issued = await issueGrant(selection);
+    if (!issued) {
+      return null;
+    }
+    return {
+      ...issued,
+      tokenResponseBody: {
+        authorization_details: [{ type: "https://pdpp.dev/data-access", streams: [] }],
+      },
+    };
+  };
+  const cases = AUTHORIZATION_SERVER_CASES.filter(({ caseId }) => caseId.startsWith("AS-32/token-response-"));
+  const { assessment } = await runAssessedSuite(adapter, cases, {}, true);
+  assert.ok(assessment);
+  const outcome = (id: string) =>
+    assessment.required.find(
+      ({ caseId, requirement }) => requirement.id === id && caseId.startsWith("AS-32/token-response-")
+    )?.outcome;
+  assert.equal(outcome("7.3-1"), "pass");
+  assert.equal(outcome("7.3-2"), "fail");
+  assert.equal(outcome("7.2-5"), "not-verified");
+  assert.equal(outcome("7.3-12"), "not-verified");
 });
 
 test("every requested stream carries the time range and adapter requests do not follow redirects", async () => {
