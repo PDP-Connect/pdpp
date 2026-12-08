@@ -37,7 +37,7 @@ test("the case states each purpose record it judges separately, AS-6c included",
   const clean = await records(createAuthorizationStandIn());
   assert.deepEqual(
     Object.keys(clean).sort((a, b) => a.localeCompare(b)),
-    ["6.R1090-4", "6.R1090-5a", "6.R1090-5b", "6.R1090-6", "AS-6a", "AS-6b", "AS-6c", "SA-1", "SA-1b"]
+    ["6.R1090-4", "6.R1090-5a", "6.R1090-5b", "6.R1090-6", "6.R1091-2", "AS-6a", "AS-6b", "AS-6c", "SA-1", "SA-1b"]
   );
   assert.equal(clean["AS-6a"], "pass");
   assert.equal(clean["AS-6b"], "pass");
