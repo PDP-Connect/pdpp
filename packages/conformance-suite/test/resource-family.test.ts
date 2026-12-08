@@ -139,8 +139,9 @@ const ALSO_FAILS: Readonly<Partial<Record<ResourceFault, readonly string[]>>> = 
   "8.L2251a": ["8.L2255b", "8.L2255a"],
   // The metadata route serves a stream outside the grant, so the refusals RS-6 and RS-11a read from that route fail too.
   "8.L2107a": ["RS-6", "RS-11a"],
-  // The owner read is refused while the metadata declares self-export, so the declared flag no longer tells the truth.
-  "RS-13": ["8.L2046a"],
+  // The composite discovery record also checks identifier and default contract values.
+  "8.L2038a": ["RS-16a"],
+  "8.L2047a": ["RS-16a"],
   // The field-order probe also requires the RS to stop honoring a previously cached grant.
   "8.L1957b": ["4.7-14b"],
   "8.1-4": ["4.7-14b"],
@@ -185,6 +186,7 @@ const MISSING_BY_FAULT: Readonly<Partial<Record<ResourceFault, readonly (readonl
   ],
   "8.L2380a": [["8.L2368a/direct-blob-replies-name-known-byte-length", "decoded deciding resource exchange"]],
   "RS-13": [
+    ["8.L2045a/metadata-token-kinds-and-self-export-match-reads", "An owner bearer independently authorized"],
     ["8.L2071a/stream-list-counts-match-token-scope", "complete owner record list"],
     ["8.L2416a/owner-current-field-error", "A successful owner-current read"],
     ["8.L2345c/owner-delete-obeys-instance-selector", "A record in the single-instance owner stream"],

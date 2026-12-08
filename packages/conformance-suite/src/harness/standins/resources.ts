@@ -732,6 +732,7 @@ export async function startResourceStandIn(
 
   return {
     kind: "resources",
+    authorizationServerInventory: [peer.url],
     profileTokenKindProbes: [],
     resource: frontUrl,
     protectedUrl: `${frontUrl}${QUERY_BASE}/streams`,

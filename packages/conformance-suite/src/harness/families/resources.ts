@@ -351,6 +351,8 @@ export interface ResourceTimeRevision {
 }
 
 export interface ResourcesFamily extends ConformanceFamily<"resources", ResourceControls> {
+  /** Independently configured issuer inventory, or an explicit dynamic issuer policy. */
+  readonly authorizationServerInventory?: readonly string[] | "not-enumerable";
   /** What the store holds, as the adapter declares it. */
   readonly fixture: {
     readonly blobs: readonly {

@@ -80,7 +80,8 @@ test("a published issuer is verified independently of the missing Core query bas
   try {
     const probe = RESOURCE_CASES.find(({ caseId }) => caseId.endsWith("/metadata-names-issuer-and-query-base"));
     assert.ok(probe);
-    const result = await runFamilyAssertions(probe, { families: { resources: peer } });
+    const resources = { ...peer, authorizationServerInventory: ["https://issuer.example"] };
+    const result = await runFamilyAssertions(probe, { families: { resources } });
     assert.equal(result.find(({ caseId }) => caseId.endsWith("@8.L2054a"))?.outcome, "pass");
     assert.equal(result.find(({ caseId }) => caseId.endsWith("@8.L2044a"))?.outcome, "fail");
   } finally {
@@ -112,4 +113,121 @@ test("a refusal to select Core does not act as a missing header on a 401 challen
     globalThis.fetch = nativeFetch;
     await peer.close();
   }
+});
+
+test("the protected metadata record rejects present members with wrong values", async (t) => {
+  const probe = RESOURCE_CASES.find(({ caseId }) => caseId.endsWith("/protected-resource-metadata-and-challenge"));
+  assert.ok(probe);
+  const family = await startResourceStandIn();
+  t.after(() => family.close());
+  const nativeFetch = globalThis.fetch;
+  t.mock.method(globalThis, "fetch", async (resource: RequestInfo | URL, init?: RequestInit) => {
+    const response = await nativeFetch(resource, init);
+    const request = new Request(resource, init);
+    if (new URL(request.url).pathname !== "/.well-known/oauth-protected-resource") {
+      return response;
+    }
+    return Response.json({ ...object(await response.json()), pdpp_self_export_supported: "true" });
+  });
+  const results = await runFamilyAssertions(probe, { families: { resources: family } });
+  assert.equal(results.find(({ caseId }) => caseId.endsWith("@RS-16a"))?.outcome, "fail");
+  assert.equal(results.find(({ caseId }) => caseId.endsWith("@8.L2036a"))?.outcome, "pass");
+});
+
+test("unobservable issuer enumerability does not turn omission into a violation", async () => {
+  const probe = RESOURCE_CASES.find(({ caseId }) => caseId.endsWith("/metadata-names-issuer-and-query-base"));
+  assert.ok(probe);
+  await behind(
+    {
+      edit: ({ url }, answer) => {
+        if (url.pathname !== "/.well-known/oauth-protected-resource") {
+          return answer;
+        }
+        const { authorization_servers: _omitted, ...document } = parsed(answer);
+        return json(answer, document);
+      },
+    },
+    async (family) => {
+      const { authorizationServerInventory: _unknown, ...resources } = family;
+      const results = await runFamilyAssertions(probe, { families: { resources } });
+      const issuer = results.find(({ caseId }) => caseId.endsWith("@8.L2054a"));
+      assert.equal(issuer?.outcome, "not-verified");
+      assert.ok(issuer.missingInput.includes("enumerable"));
+      assert.equal(results.find(({ caseId }) => caseId.endsWith("@8.L2044a"))?.outcome, "pass");
+    }
+  );
+});
+
+test("an authorization refusal alone cannot contradict advertised owner self-export", async () => {
+  const probe = RESOURCE_CASES.find(({ caseId }) => caseId.startsWith("8.L2045a/"));
+  assert.ok(probe);
+  await behind(
+    (peer) => ({
+      edit: ({ url, headers }, answer) =>
+        url.pathname.endsWith("/records") && headers.authorization === `Bearer ${peer.ownerToken}`
+          ? { ...answer, status: 403 }
+          : answer,
+    }),
+    async (family) => {
+      const results = await runFamilyAssertions(probe, { families: { resources: family } });
+      assert.equal(results.find(({ caseId }) => caseId.endsWith("@8.L2046a"))?.outcome, "not-verified");
+    }
+  );
+});
+
+test("a required metadata document answered with malformed JSON is a failed metadata duty", async () => {
+  const probe = RESOURCE_CASES.find(({ caseId }) =>
+    caseId.endsWith("/metadata-token-kinds-and-self-export-match-reads")
+  );
+  assert.ok(probe);
+  await behind(
+    {
+      edit: ({ url }, answer) =>
+        url.pathname === "/.well-known/oauth-protected-resource" ? { ...answer, body: "not a document" } : answer,
+    },
+    async (family) => {
+      const results = await runFamilyAssertions(probe, { families: { resources: family } });
+      assert.equal(results.find(({ caseId }) => caseId.endsWith("@8.L2045a"))?.outcome, "fail");
+    }
+  );
+});
+
+test("owner metadata must retain the independently declared required fields", async () => {
+  const probe = RESOURCE_CASES.find(({ caseId }) => caseId.startsWith("RS-14/"));
+  assert.ok(probe);
+  await behind(
+    (peer) => ({
+      edit: ({ url }, answer) => {
+        if (!url.pathname.endsWith(`/streams/${peer.fixture.cast.streams.primary}`) || answer.status !== 200) {
+          return answer;
+        }
+        const body = parsed(answer);
+        return json(answer, { ...body, schema: { ...object(body.schema), required: [] } });
+      },
+    }),
+    async (family) => {
+      const results = await runFamilyAssertions(probe, { families: { resources: family } });
+      assert.equal(results.find(({ caseId }) => caseId.endsWith("@8.L2109a"))?.outcome, "fail");
+    }
+  );
+});
+
+test("client metadata must not advertise freshness for another instance", async () => {
+  const probe = RESOURCE_CASES.find(({ caseId }) => caseId.startsWith("RS-15a/"));
+  assert.ok(probe);
+  await behind(
+    (peer) => ({
+      edit: ({ url }, answer) =>
+        url.pathname.endsWith(`/streams/${peer.fixture.cast.streams.primary}`) && answer.status === 200
+          ? json(answer, {
+              ...parsed(answer),
+              freshness: [{ instance_id: peer.fixture.cast.instances.second, last_success_at: null }],
+            })
+          : answer,
+    }),
+    async (family) => {
+      const results = await runFamilyAssertions(probe, { families: { resources: family } });
+      assert.equal(results.find(({ caseId }) => caseId.endsWith("@8.L2110f"))?.outcome, "fail");
+    }
+  );
 });
