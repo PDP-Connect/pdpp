@@ -36,6 +36,16 @@ import { PERCENT_LITERAL_RESOURCE } from "./selection-resolution.ts";
 const optional = { name: FIXTURE.optional, fields: ["*"] };
 const required = { ...plain, necessity: "required" };
 const continuous = { access_mode: "continuous" };
+
+/** Rendered consent text with its HTML entities decoded, so a declared meaning the surface escapes still matches. */
+const decodeEntities = (html: string) =>
+  html
+    .replaceAll("&#39;", "'")
+    .replaceAll("&quot;", '"')
+    .replaceAll("&lt;", "<")
+    .replaceAll("&gt;", ">")
+    .replaceAll("&amp;", "&");
+
 /** Members that carry a grant or its credentials; none may reach a redemption without the client's proof. */
 const FRONT_CHANNEL_RESULT = ["authorization_details", "access_token", "refresh_token", "grant", "grant_id"];
 /** The authorization error codes that report a decision. server_error and temporarily_unavailable (RFC 6749
@@ -883,6 +893,25 @@ export const AUTHORIZATION_GRANT_CASES = [
       );
     }
   ),
+
+  // Core 5.R879-1: the consent time field is rendered as human-readable text with its declared meaning. AS-28a reads
+  // only the review's model of that text, so this case reads the rendered consent output of the same exchange.
+  defineAuthorizationCase(["5.R879-1"], "consent-time-meaning-rendered", async (family) => {
+    const { review } = await issue(
+      family,
+      selection({
+        ...continuous,
+        streams: [{ name: SEEDS.period.stream, fields: [FIXTURE.floor], time_range: DATE_RANGE }],
+      })
+    );
+    const html = input(review.renderedHtml, "Captured consent output");
+    return observed(
+      "Rendered final review for a time-bounded continuous request",
+      decodeEntities(html).includes(SEEDS.period.meaning),
+      "The rendered consent text states the declared meaning of the time field.",
+      "The rendered consent text omits the declared meaning of the time field."
+    );
+  }),
 
   {
     ...defineAuthorizationCase(

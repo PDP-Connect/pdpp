@@ -298,7 +298,8 @@ function renderReviewHtml(
   // Core 6.5-5: each display value and each client-authored value is isolated in its own direction; the fault drops it.
   const dir = fault === "6.5-5" ? "" : ' dir="auto"';
   const requester = shown.requesterLabel ?? "";
-  const trustLabel = shown.positiveTrustIndicator;
+  // Core 6.R1032-1: a positive trust signal renders distinctly. The fault shows a verified client as unverified.
+  const trustLabel = fault === "6.R1032-1" ? null : shown.positiveTrustIndicator;
   const declaration = shown.declarationLabel?.text ?? "";
   const label = fault === "AS-49" ? escapeHtml(escapeHtml(declaration)) : escapeHtml(declaration);
   const attribution = shown.claimPresentation?.attributedTo ? `${literal(requester)} says: ` : "";
@@ -311,10 +312,14 @@ function renderReviewHtml(
     ...(logo === undefined ? [] : [`<img src="${escapeHtml(logo)}" alt="">`]),
     `<p data-kind="declaration"${dir}>${label}</p>`,
     `<p data-kind="purpose"${dir}>${literal(shown.purposeDescription ?? shown.purposeCode ?? "")}</p>`,
-    `<pre data-kind="access">${escapeHtml(JSON.stringify(shown.streams))}</pre>`,
+    // Core S11-data-minimization-2: the streams and fields being requested are shown; the fault shows neither.
+    ...(fault === "S11-data-minimization-2"
+      ? []
+      : [`<pre data-kind="access">${escapeHtml(JSON.stringify(shown.streams))}</pre>`]),
     "<p>Envelope identifiers are included in every disclosed record.</p>",
     ...(shown.clientClaims ?? []).map((claim) => `<p data-kind="claim"${dir}>${attribution}${literal(claim)}</p>`),
-    ...(shown.timeExplanation ? [`<p>${escapeHtml(shown.timeExplanation)}</p>`] : []),
+    // Core 5.R879-1: the consent time field is rendered with its declared meaning; the fault drops the rendered text.
+    ...(shown.timeExplanation && fault !== "5.R879-1" ? [`<p>${escapeHtml(shown.timeExplanation)}</p>`] : []),
     ...(shown.disclosureStatements ?? []).map(({ text }) => `<p>${escapeHtml(text)}</p>`),
   ].join("\n");
 }

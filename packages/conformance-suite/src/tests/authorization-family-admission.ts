@@ -601,7 +601,8 @@ export const AUTHORIZATION_ADMISSION_CASES = [
     );
   }),
 
-  defineAuthorizationCase(["AS-50a", "AS-50b"], "hosted-identity-and-policy", async (family) => {
+  // Core 6.R1023-1: the valid unregistered identity is accepted, which is the one observation this case makes of it.
+  defineAuthorizationCase(["AS-50a", "AS-50b", "6.R1023-1"], "hosted-identity-and-policy", async (family) => {
     const identities = input(family.hostedClients, "Synthetic valid, malformed and policy-denied hosted client IDs");
     const valid = await oauth(family, identities.valid);
     const mismatch = await oauth(family, identities.invalid);

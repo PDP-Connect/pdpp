@@ -103,6 +103,8 @@ async function comparison(
 }
 
 const INDEPENDENT_RECIPIENT = /does not authorize.+independent recipient/u;
+/** The access block of the rendered consent output: the streams and fields the review names. */
+const ACCESS_BLOCK = /<pre data-kind="access">(?<body>[\s\S]*?)<\/pre>/u;
 const claims = ["A client promise & café.".normalize("NFD"), "An additional voluntary promise."];
 
 // One exchange decides these records: the requester, the claims and their categories on the final review, and the retained record.
@@ -453,6 +455,74 @@ export const AUTHORIZATION_REVIEW_CASES = [
       matches,
       "Private declaration acceptance, time capability and view availability all matched owner refusal.",
       "A private declaration, time or view variant changed the client-visible transcript."
+    );
+  }),
+
+  // The trust status and the logo are separate observations of two owner reviews, so each record gets its own outcome.
+  // The two domain-control atoms stay unjudged: this stand-in never shows domain control, only registry membership.
+  {
+    ...defineAuthorizationCase(
+      ["6.R1032-1", "6.R1034-1", "6.R1033-1-m", "6.R1033-2"],
+      "trust-signal-and-logo-rendering",
+      async (family) => {
+        const client = await oauth(family);
+        const setNames = input(
+          family.controls?.setClientIdentityNames,
+          "Isolated requester metadata and trust control"
+        );
+        const logo = "https://logo.conformance.invalid/uncached.png";
+        const display = JSON.stringify({ name: "Fixture Reader", logo_uri: logo });
+        const reviewAs = async (names: IdentityNames, registryTrusted: boolean) => {
+          await setNames(names, registryTrusted);
+          return reviewFrom(family, await client.direct([selection()], { client_display: display }));
+        };
+        const trusted = await reviewAs({ binding: "Validated binding" }, true);
+        const unverified = await reviewAs({}, false);
+        const trustedHtml = input(trusted.renderedHtml, "Captured trusted consent output");
+        const unverifiedHtml = input(unverified.renderedHtml, "Captured unverified consent output");
+        const trustStatus = observed(
+          "Final owner review for a registry-trusted client and for an unverified client",
+          trustedHtml.includes('<p data-kind="trust">') &&
+            !trustedHtml.includes("Unverified app") &&
+            !!trusted.shown?.positiveTrustIndicator &&
+            unverifiedHtml.includes("Unverified app") &&
+            !unverifiedHtml.includes('data-kind="trust"') &&
+            unverified.shown?.positiveTrustIndicator === null,
+          "A positive trust signal renders as its own status, and an unverified client is labelled unverified.",
+          "A positive trust signal did not render distinctly, or an unverified client was not labelled unverified."
+        );
+        const logoStatus = observed(
+          "Final owner review for an unverified client that supplies a logo_uri",
+          !unverifiedHtml.includes(logo),
+          "The unverified client's client-supplied logo is not rendered in consent.",
+          "The consent UI rendered the unverified client's client-supplied logo."
+        );
+        return { byRecord: { "6.R1032-1": trustStatus, "6.R1034-1": logoStatus } };
+      }
+    ),
+    verdict: "per-record" as const,
+    unjudged: {
+      "6.R1033-1-m":
+        "a MAY: this stand-in never treats verified domain control as a trust signal, so no domain is named or left unnamed and the case cannot exercise the MAY",
+      "6.R1033-2":
+        "its MUST NOT governs a domain-control status the AS presents, and this stand-in presents none (its only positive signal is registry membership), so no presentation of that status exists to judge",
+    },
+  },
+
+  // Core S11-data-minimization-2: the consent surface displays the specific streams and fields being requested.
+  defineAuthorizationCase(["S11-data-minimization-2"], "requested-streams-and-fields-displayed", async (family) => {
+    const client = await oauth(family);
+    const review = await reviewFrom(
+      family,
+      await client.direct([selection({ streams: [{ name: FIXTURE.stream, fields: [FIXTURE.minimum] }] })])
+    );
+    const html = input(review.renderedHtml, "Captured consent output");
+    const access = ACCESS_BLOCK.exec(html)?.groups?.body ?? "";
+    return observed(
+      "Final owner review of the requested stream and fields",
+      access.includes(FIXTURE.stream) && access.includes(FIXTURE.minimum),
+      "The consent surface names the requested stream and the requested field.",
+      "The consent surface did not name the requested stream and field."
     );
   }),
 ];
