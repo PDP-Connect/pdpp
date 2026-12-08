@@ -67,9 +67,10 @@ const BINDINGS: readonly (readonly [HeldDataLabel, string])[] = [
   ["CL-9b", "CL-9/classification-after-family-loss"],
   ["CL-9a", "CL-9/classification-after-grant-revoked"],
   // S10-revocation-24 and CL-21c: a lifecycle query starts before further use after a failure that may end the grant.
-  ["CL-9c+S10-revocation-24+CL-21c+7-reconciliation-1603", "CL-9/before-use-after-token-expiry"],
-  ["CL-9c+S10-revocation-24+CL-21c+7-reconciliation-1603", "CL-9/before-use-after-family-loss"],
-  ["CL-9c+S10-revocation-24+CL-21c+7-reconciliation-1603", "CL-9/before-use-after-grant-revoked"],
+  // CL-20b: the read error is not itself an assessment, so further use waits for a lifecycle query.
+  ["CL-9c+S10-revocation-24+CL-21c+7-reconciliation-1603+CL-20b", "CL-9/before-use-after-token-expiry"],
+  ["CL-9c+S10-revocation-24+CL-21c+7-reconciliation-1603+CL-20b", "CL-9/before-use-after-family-loss"],
+  ["CL-9c+S10-revocation-24+CL-21c+7-reconciliation-1603+CL-20b", "CL-9/before-use-after-grant-revoked"],
   ["CL-21b", "CL-21/scheduled-retry-after-grant-revoked"],
   ["C1-3+C1-4", "CL-21/C1-reacquisition-restarts-attempts-before-use"],
   ["C1-1", "CL-21/C1-reconciles-while-only-processor-holds-data"],

@@ -31,9 +31,6 @@ export const FIXTURE_CLIENT_ID = "fixture-client";
 const NO_METADATA_GATE =
   "A ruling on whether CL-12 binds a client whose authorization request goes to a Vana Account broker: UU API pushes the data-access detail to Account before it can know the owner's authorization server (Account's signed handoff names it afterwards), so there is no AS metadata to establish support before the request, and UU API refuses a server that does not advertise the type only at redemption. A peer cannot observe which of those the clause means.";
 
-const NO_PERMISSION_PATH =
-  "A UU API session request that can carry processing_permissions: UU API's session route refuses the member (Core v0.1.0 registers no processing permission a client may ask for), so an authorization that asks for one cannot be arranged to observe whether UU API withholds it when the AS advertises none.";
-
 const SESSION_LIMIT =
   "Another UU API connect session: test mode allows 25 sessions per account per day and this run has used its share.";
 
@@ -72,17 +69,29 @@ function errorCodeOf(body: unknown): string | undefined {
   return isObject(body) && typeof body.error === "string" ? body.error : undefined;
 }
 
+/** UU API's session route refuses a processing permission with a 400 that names the member. */
+function refusedPermissions(status: number, body: unknown): boolean {
+  const message = isObject(body) && typeof body.message === "string" ? body.message : "";
+  return status === 400 && message.includes("processing_permissions");
+}
+
 function unsupported(member: string): PreconditionFailed {
   return new PreconditionFailed(
-    member === "processing_permissions"
-      ? NO_PERMISSION_PATH
-      : `A UU API session request that can carry ${member}: the connect session route takes a catalog source, its streams, a purpose and an access mode, so this selection cannot be arranged through it.`
+    `A UU API session request that can carry ${member}: the connect session route takes a catalog source, its streams, a purpose and an access mode, so this selection cannot be arranged through it.`
   );
 }
 
 /** The selection members UU API's session route can carry for the chosen source; anything else is a named missing input. */
 function checkExpressible(selection: ClientSelection, choice: CatalogChoice): void {
-  const allowed = ["type", "source", "purpose_code", "purpose_description", "access_mode", "streams"];
+  const allowed = [
+    "type",
+    "source",
+    "purpose_code",
+    "purpose_description",
+    "access_mode",
+    "streams",
+    "processing_permissions",
+  ];
   for (const member of Object.keys(selection)) {
     if (!allowed.includes(member)) {
       throw unsupported(member);
@@ -108,6 +117,16 @@ function checkExpressible(selection: ClientSelection, choice: CatalogChoice): vo
   }
 }
 
+/** The suite's fixture source as UU API's test catalog names it (`UU_PDPP_TEST_CATALOG_SOURCE`), not listed in `GET /sources`. */
+export interface TestCatalogSource {
+  readonly source: string;
+  readonly sourceUri: string;
+  readonly streams: readonly { readonly fields: readonly string[]; readonly name: string }[];
+}
+
+/** An authorization's answer, with the connection UU API opened for it when it did. */
+export type AuthorizedResult = ClientActionResult & { readonly connectionId?: string };
+
 export interface AccountAuthorizerInput {
   readonly appKey: string;
   readonly baseUrl: string;
@@ -116,13 +135,15 @@ export interface AccountAuthorizerInput {
   readonly peer: AccountPeer;
   /** A catalog choice an earlier application of this run already made; UU API's catalog does not depend on the app. */
   readonly shared?: { choice?: Promise<CatalogChoice> };
+  /** The one source this run names, when UU API's test catalog has it; otherwise the first collectable catalog source is chosen. */
+  readonly testSource?: TestCatalogSource;
 }
 
 export interface AccountAuthorizer {
   readonly authorize: (
     selection: ClientSelection,
     advertisedTypes: readonly string[] | null | undefined
-  ) => Promise<ClientActionResult>;
+  ) => Promise<AuthorizedResult>;
   /** The catalog source this run authorizes against, as the stand-in AS declares it and as the cases name it. */
   readonly catalog: () => Promise<{
     readonly declaration: ClientFixtureSource;
@@ -139,6 +160,7 @@ export function createAccountAuthorizer({
   diagnose = () => undefined,
   peer,
   shared = {},
+  testSource,
 }: AccountAuthorizerInput): AccountAuthorizer {
   let sessions = 0;
   let lastCallback: string | undefined;
@@ -150,6 +172,10 @@ export function createAccountAuthorizer({
       if (selection[member] !== undefined) {
         terms[member] = selection[member];
       }
+    }
+    // A processing permission is carried as given: UU API's own route decides whether to take it.
+    if (selection.processing_permissions !== undefined) {
+      terms.processing_permissions = selection.processing_permissions;
     }
     return JSON.stringify({
       ...terms,
@@ -167,9 +193,10 @@ export function createAccountAuthorizer({
   /** Choose the first catalog source UU API will open a session for; a refused attempt opens none. */
   // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: one pass reads the catalog, shapes the stand-in declaration and tries each candidate in order.
   async function choose(): Promise<CatalogChoice> {
-    const listed = await fetch(new URL("/app/api/v1/sources", baseUrl), { headers: auth });
-    const body: unknown = await listed.json().catch(() => undefined);
-    const rows = isObject(body) && Array.isArray(body.sources) ? body.sources : [];
+    const listed = testSource ? undefined : await fetch(new URL("/app/api/v1/sources", baseUrl), { headers: auth });
+    const body: unknown = await listed?.json().catch(() => undefined);
+    const listedRows = isObject(body) && Array.isArray(body.sources) ? body.sources : [];
+    const rows = testSource ? [{ ...testSource, collectable: true }] : listedRows;
     const candidates = rows
       .filter(isObject)
       .filter((row) => row.collectable === true && typeof row.source === "string" && typeof row.sourceUri === "string")
@@ -244,7 +271,7 @@ export function createAccountAuthorizer({
   };
 
   /** Deliver one callback as the owner's browser and read UU API's own answer. */
-  async function deliver(location: string): Promise<ClientActionResult> {
+  async function deliver(location: string): Promise<AuthorizedResult> {
     lastCallback = location;
     const callback = await fetch(location, { headers: { Accept: "application/json" }, redirect: "manual" });
     const body: unknown = await callback.json().catch(() => undefined);
@@ -257,11 +284,39 @@ export function createAccountAuthorizer({
       failure,
       sessionStatus: typeof status === "string" ? status : undefined,
     });
+    return await answered(callback, body, status, errorCode);
+  }
+
+  /** What UU API's callback said, with the connection it opened and the `source.kind` it shows for it. */
+  async function answered(
+    callback: Response,
+    body: unknown,
+    status: unknown,
+    errorCode: string | undefined
+  ): Promise<AuthorizedResult> {
+    const ok = callback.ok && status === "ready";
+    const connectionId = isObject(body) && typeof body.connection_id === "string" ? body.connection_id : undefined;
+    const sourceKindRead = ok && connectionId ? await grantSourceKind(connectionId) : undefined;
     return {
+      ...(connectionId === undefined ? {} : { connectionId }),
       ...(errorCode === undefined ? {} : { errorCode }),
-      ok: callback.ok && status === "ready",
+      ok,
+      ...(sourceKindRead === undefined ? {} : { sourceKindRead }),
       status: callback.status,
     };
+  }
+
+  /** The `source.kind` UU API shows the application for the grant it accepted, read from the connection's own detail. */
+  async function grantSourceKind(connectionId: string): Promise<string | undefined> {
+    const detail = await fetch(new URL(`/app/api/v1/connections/${encodeURIComponent(connectionId)}`, baseUrl), {
+      headers: auth,
+    });
+    const body: unknown = await detail.json().catch(() => undefined);
+    const grants = isObject(body) && Array.isArray(body.grants) ? body.grants : [];
+    const kinds = grants
+      .filter(isObject)
+      .flatMap((grant) => (typeof grant.source_kind === "string" ? [grant.source_kind] : []));
+    return kinds.length === 1 ? kinds[0] : undefined;
   }
 
   return {
@@ -277,7 +332,15 @@ export function createAccountAuthorizer({
       const created = await postSession(sessionBody(selection, await catalogChoice()));
       const createdBody: unknown = await created.json().catch(() => undefined);
       if (!created.ok) {
-        return { errorCode: errorCodeOf(createdBody), ok: false, status: created.status };
+        return {
+          errorCode: errorCodeOf(createdBody),
+          ok: false,
+          // UU API's session route names the member it refused; it answered before anything went to the peer.
+          ...(selection.processing_permissions !== undefined && refusedPermissions(created.status, createdBody)
+            ? { refusedMember: "processing_permissions" }
+            : {}),
+          status: created.status,
+        };
       }
       const push = peer.pending();
       if (!push) {

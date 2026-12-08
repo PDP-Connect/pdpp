@@ -123,7 +123,8 @@ nothing in it reaches a report.
 | CL-27 (line 2646) | `CL-27/custom-purpose-request-includes-owner-description` | The detail for a purpose outside Appendix A carries a nonempty `purpose_description`. |
 | S12-extensions-3 (line 2896) | `12.4-3/authorization-server-metadata-unknown-capability-is-ignored` | UU API fetches metadata with an extra capability and still completes. |
 | CL-12 (line 2631) | `CL-12/requests-detail-type-only-after-metadata-establishes-support` | Not verified. UU API pushes the detail to Account before it can know the AS; a ruling is needed on whether that push is the request CL-12 gates. |
-| CL-18 (line 2637) | `CL-18/unadvertised-permission-not-requested` | Not verified. UU API refuses `processing_permissions` in its session route, so the case cannot ask it to send one. |
+| CL-18 (line 2637), 6.8-4 | `CL-18/unadvertised-permission-not-requested` | The case asks UU API's session route for a processing permission. The route refuses the member (400 `invalid_request` naming `processing_permissions`), nothing reaches the stand-in AS, and an ordinary control then redeems. A UU API that forwards the member to Account fails: the stand-in's copy of the pushed detail carries it. |
+| CL-8 (6.7-4) | `CL-8/unrecognized-source-kind-is-not-normalised` | The stand-in AS issues every grant with a `source.kind` no version of Core defines. UU API either refuses the grant or shows the kind as stated on the connection (`GET /connections/:id`, `grants[].source_kind`); a known kind in its place fails. |
 
 Handoff judgements have no Core record, so no suite case carries them. `probeHandoffTrust` (`uu-api-handoff-probe.ts`) runs each one
 against a live UU API (valid handoff trusted; omitted, forged, wrong audience, subject, state, issuer or type, expired, stale and
@@ -136,14 +137,53 @@ stand-in passes every probe and one that trusts any handoff fails every refusal 
 - The adapter loads through the suite's CLI: `--target src/targets/uu-api-target.ts` (environment `UU_BASE_URL`,
   `UU_COMMIT`, `UU_ENC_KEY`, `PG*`). `scripts/uu-api-target.sh` boots the product and runs exactly that command; there is no
   separate assessment script.
-- UU API answers its callers with its own envelope, so its adapter declares `surfacesPeerOutcome: false`. CL-2, CL-7 and CL-32
-  then judge what UU API sends the peer (the peer's request log): the bearer, one request after an error, the `PDPP-Version`
-  header. A duty about what UU API surfaces (an unknown error code kept as the actual status, a rejected unconfirmed
-  `PDPP-Version`) reads Not verified, naming "the client's surfaced handling of ...".
+- UU API answers its callers with its own envelope, so its adapter declares a status mapping (`surfacesPeerOutcome`), not
+  `true`. The mapping follows `src/server/connect/read-failure.ts` (`pdppReadError`): a peer 400, 403, 404, 410 or 429 keeps
+  its status and a known or unfamiliar code. A peer 401 is settled through the grant lifecycle first, and a 5xx maps differently
+  by UU API version (409 at the pinned commit; the status itself on the read-fidelity branch), so no status is claimed for
+  either and a duty that needs one reads Not verified, naming "the client's surfaced handling of ...". CL-2, CL-7 and CL-32
+  judge what UU API sends the peer (the peer's request log) and, for the mapped statuses, what it answers its application.
+  A response whose `PDPP-Version` UU API cannot confirm is `502 vana_rejected` with no records, which is the data-used
+  observation for `CL-32/refuses-data-from-unconfirmed-http-version`: UU API keeps no copy, so what its application is
+  handed is what it used.
 - The seeded grant carries a token and grant the peer issued through its own authorization endpoint, so the peer's lifecycle
   endpoint answers about them. The first live run seeded the peer's plain read token, which that endpoint did not know.
 
-The cases added for records 8.L2402a, 8.16-3, 8.17-3 and 8.17-6 need nothing UU API does not already do, except where named here. The suite itself serves a redirect, a `Retry-After`, and an error with no code, type or body, so `CL-7/redirect-status-and-location-stay-authoritative` and `CL-7/retry-after-stays-authoritative` judge what UU API sends the peer next and when. `CL-7/opaque-identifiers-do-not-override-a-final-status` names UU API's surfaced outcome (its own envelope), and `CL-7/opaque-identifiers-keep-the-bearer-challenge` needs an isolated reader that takes fixture token responses. `CL-32/pins-http-version-on-every-core-read-operation` needs an app-facing operation for each of: the stream list, one stream's metadata, one record by identifier, a blob, and a blob size check. UU API's wire client has the list and get reads, but the app-facing surface above offers only `GET .../records/:stream`, so each missing operation is named as a missing UU API input.
+The cases added for records 8.L2402a, 8.16-3, 8.17-3 and 8.17-6 need nothing UU API does not already do, except where named here. The suite itself serves a redirect, a `Retry-After`, and an error with no code, type or body, so `CL-7/redirect-status-and-location-stay-authoritative` and `CL-7/retry-after-stays-authoritative` judge what UU API sends the peer next and when. `CL-7/opaque-identifiers-do-not-override-a-final-status` names UU API's surfaced outcome (its own envelope), and `CL-7/opaque-identifiers-keep-the-bearer-challenge` needs an isolated reader that takes fixture token responses. `CL-32/pins-http-version-on-every-core-read-operation` needs an app-facing operation for each of: the stream list, one stream's metadata, one record by identifier, a blob, and a blob size check. UU API's application routes offer the first four (`GET /connections/:id/streams`, `.../streams/:stream`, `.../records/:stream/:recordId`, `.../blobs/:blobId`), and the adapter drives them. UU API has no blob size route (a size is learned only by reading the bytes), which the adapter declares (`coreOperations.unoffered.readBlobSize`), so the case judges the operations UU API has and names the one it does not.
+
+### What the suite judges for UU API on its own
+
+| Case | Fault the model seeds (in `test/fixtures/uu-route-model.ts`) | Judgement |
+| --- | --- | --- |
+| `3.0-2/token-is-not-given-to-the-application` | the product returns the held token in a response | every response UU API gave the application is scanned for the token the peer saw |
+| `3.0-2/ungranted-caller-cannot-exercise-the-token` | a connection is served to another application's key | a second application of the product, with its own key, reads the first one's connection |
+| `CL-3/forwards-cursors-as-opaque-values` | the cursor is re-encoded before it reaches the peer | the peer's request log |
+| `8.L2232-1/client-branches-on-warning-code-not-message-text` | the product reads again when a warning's message mentions clamping | one warning code under two wordings: same requests, same outcome |
+| `CL-7/...` (unknown code, status-incompatible code, unknown identifiers) | status rewritten, code acted on, parse breaks | the peer's log and the mapped status |
+| `CL-32/rejects-unconfirmed-http-version-on-record-read`, `CL-32/refuses-data-from-unconfirmed-http-version` | an unconfirmed version is used | the application's response carries no record from it |
+| `CL-32/pins-http-version-on-every-core-read-operation` | the product sends no version on the stream, record and blob routes | each Core operation UU API offers |
+| `CL-21/observed-client-names-grants-as-lifecycle-requires`, `CL-21/observed-client-revocation-conveys-the-owner-choice` | a lifecycle request names the grant twice; the revocation drops `pdpp_disposition` | a lifecycle trace built from the peer's own request log (`suite-peer-observed`; it can judge only what a client sent) |
+
+A baseline outcome in `test/uu-api-cases-1207.test.ts` is what the product code predicts, not an observation of the running service.
+
+## Isolated readers and the test catalog source
+
+The reader cases (`openRecordReader`, `openDiscoveredReader`) hand UU API a grant for the suite's fixture source
+(`https://fixture.invalid/source`, stream `fixture_stream`, fields `id` and `title`). UU API accepts a grant only for a source its
+catalog names, so the UU API build under test must name that source through its test catalog:
+
+```
+UU_PDPP_TEST_CATALOG_SOURCE='{"name":"Fixture","source":"fixture","sourceUri":"https://fixture.invalid/source","streams":[{"fields":["id","title"],"name":"fixture_stream"}]}'
+```
+
+The variable is a local and e2e switch of the UU API build (it needs `PDPP_ALLOW_LOCAL=true`, and the build refuses it when
+`VERCEL_ENV=production`); the source is not listed in `GET /sources`. `scripts/uu-api-target.sh` sets it for both UU API and the suite.
+The suite reads the same value (`parseTestCatalog`) and offers the reader hooks only when the value names the fixture source: a
+value that does not is refused by name, and an unset variable leaves the hooks absent, so the reader cases name the missing input.
+With it set, `openRecordReader` and `openDiscoveredReader` take the case's fixture as the owner's authorization server (the peer's
+handoff names it), authorize through UU API's own connect session, let UU API redeem the case's controlled token response at the
+fixture's token endpoint, and read through UU API's record route for the connection that authorization opened. A grant UU API refuses
+is what the first `readPage` answers. Each reader spends one connect session of the run's 20.
 
 ## Run from a fresh clone
 

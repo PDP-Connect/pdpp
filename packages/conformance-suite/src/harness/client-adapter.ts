@@ -196,6 +196,11 @@ export interface ClientActionResult {
   readonly ok: boolean;
   /** Record identities decoded from a successful page, when the adapter observes them. */
   readonly recordIds?: readonly string[];
+  /**
+   * The selection member the client refused at its own interface before it sent anything to the peer, when it says so.
+   * A refusal that names no member says nothing about why the client stopped.
+   */
+  readonly refusedMember?: string;
   readonly sourceKindRead?: string;
   readonly status: number;
 }
@@ -243,6 +248,8 @@ export type ClientFixtureResponse =
       /** Further response headers, for example `Retry-After`. */
       readonly headers?: Readonly<Record<string, string>>;
       readonly kind: "error";
+      /** The human-readable `message` of the structured error. Defaults to a fixed sentence. */
+      readonly message?: string;
       readonly status: number;
       readonly type?: unknown;
     }
@@ -269,6 +276,11 @@ export interface ClientFixture {
   readonly configure: (response: ClientFixtureResponse) => void;
   /** Replace the AS metadata this fixture serves. Absent when the fixture cannot vary it. */
   readonly configureAuthorizationServer?: (metadata: ClientFixtureAuthorizationMetadata) => void;
+  /**
+   * Make the AS issue every grant with this `source.kind` (its sources are declared with it), or with each source's own
+   * kind again when `undefined`. Absent when the fixture cannot vary it.
+   */
+  readonly configureSourceKind?: (kind: string | undefined) => void;
   readonly issuedAuthorizations?: () => readonly {
     readonly selection: ClientSelection;
     readonly grant?: FixtureGrant;
@@ -335,6 +347,9 @@ export interface ClientDisconnectCapture {
   readonly submittedChoices?: { readonly keep?: boolean; readonly delete?: boolean };
 }
 
+/** The Core resource-server operations beyond the ordinary list-records read that a client can offer. */
+export type CoreOperationName = "listStreams" | "readBlob" | "readBlobSize" | "readRecord" | "readStreamMetadata";
+
 /**
  * The Core resource-server operations beyond the ordinary list-records read that a client's application can invoke
  * with its client token. An operation the client does not offer is left out; the case that needs it names it.
@@ -351,9 +366,29 @@ export interface ClientCoreOperations {
   readonly readRecord?: (stream: string, id: string, instanceId: string) => Promise<ClientActionResult>;
   /** `GET` of one stream's metadata. */
   readonly readStreamMetadata?: (stream: string) => Promise<ClientActionResult>;
+  /**
+   * Operations this client's application cannot invoke at all, each with the reason, so that a case about an operation
+   * the client does not carry out is not left asking for one it has no route for. A client that offers an operation
+   * does not list it here. The declaration narrows what a case needs; it is never an observation.
+   */
+  readonly unoffered?: Readonly<Partial<Record<CoreOperationName, string>>>;
+}
+
+/** How a client's action results relate to the peer's statuses, for a client that keeps some and rewrites others. */
+export interface PeerOutcomeMapping {
+  /**
+   * The status a result carries when the peer answered `peerStatus`, or undefined when the result's status is not
+   * a function of that status alone (for example a refusal the client settles through another request first).
+   */
+  readonly status: (peerStatus: number) => number | undefined;
 }
 
 export interface ClientUnderTest {
+  /**
+   * Everything this client's application-facing surface has returned since it was opened, as text, for a scan for
+   * credentials it must keep. Absent when the client's application output cannot be captured.
+   */
+  readonly appFacingOutput?: () => readonly string[];
   /** Attempt the supplied selection through the application's normal authorization path, including local refusals. */
   authorize: (selection: ClientSelection) => Promise<ClientActionResult>;
   /** Drive and independently capture the owner-facing flow for a disposable fixture; null means no decision. */
@@ -384,6 +419,21 @@ export interface ClientUnderTest {
   readonly openIssuerBoundClient?: OpenIssuerBoundClient;
   /** Fresh client identity/cache and application output for isolated grant and record reads. */
   readonly openRecordReader?: OpenRecordReader;
+  /**
+   * A caller of the client's application that holds no grant for the grant this client holds, for example another
+   * application of the same product. Absent when no such caller can be arranged.
+   */
+  readonly openUngrantedCaller?: () => Promise<{
+    readonly readPage: (stream: string) => Promise<ClientActionResult>;
+  }>;
+  /**
+   * What the client needs from a reader fixture the suite starts for it when the client authorizes through its own
+   * route rather than taking a token response (the registration it presented and the sources it can name).
+   */
+  readonly readerFixture?: () => Promise<{
+    readonly options?: ClientFixtureOptions;
+    readonly registration?: ClientFixtureRegistration;
+  }>;
   readPage: (stream: string, cursor?: string) => Promise<ClientActionResult>;
   /**
    * The data-access selection this client is given to authorize, when it cannot name the suite's synthetic
@@ -398,8 +448,10 @@ export interface ClientUnderTest {
    * A client that answers its own caller with its own envelope declares `false`: the cases then
    * judge only what it sent to the peer (the request log) and read Not verified for a duty that
    * concerns what it surfaces. Absent means not declared, which the cases treat like `false`.
+   *
+   * A client that keeps the peer's status for some answers and rewrites others declares the mapping instead of `true`.
    */
-  readonly surfacesPeerOutcome?: boolean;
+  readonly surfacesPeerOutcome?: boolean | PeerOutcomeMapping;
   syncAgain: (stream: string) => Promise<ClientActionResult>;
   syncOnce: (stream: string) => Promise<ClientActionResult>;
 }
@@ -437,6 +489,10 @@ type ClientDefect =
   | "use-before-positive-assessment"
   | "request-unadvertised-permission"
   | "throw-on-unknown-error"
+  | "echo-token-to-app"
+  | "serve-ungranted-caller"
+  | "normalize-unknown-source-kind"
+  | "branch-on-warning-message"
   | "ignore-retry-after"
   | "retry-early-on-opaque-code"
   | "ignore-redirect-location"
@@ -891,6 +947,7 @@ function writeStructuredError(
   config: {
     readonly bodyless?: true;
     readonly code?: unknown;
+    readonly message?: string;
     readonly status: number;
     readonly type?: unknown;
   },
@@ -903,7 +960,7 @@ function writeStructuredError(
   writeJson(response, config.status, {
     error: {
       ...(config.code === undefined ? {} : { code: config.code }),
-      message: "The fixture rejected the read.",
+      message: config.message ?? "The fixture rejected the read.",
       request_id: `fixture-read-${sequence}`,
       ...(config.type === undefined ? {} : { type: config.type }),
     },
@@ -1184,7 +1241,10 @@ async function startFixture(
     }
 
     const page = successPage(configuredResponse, url.searchParams.get("cursor"));
-    if (page.version !== null) {
+    if (page.version === null) {
+      // Absent means absent: a grant the peer issued itself has had the version set by request selection already.
+      response.removeHeader("PDPP-Version");
+    } else {
       response.setHeader(
         "PDPP-Version",
         typeof page.version === "string" ? page.version : [...(page.version ?? ["0.1"])]
@@ -1327,6 +1387,7 @@ async function startFixture(
       respondedWithExpiry = false;
     },
     configureAuthorizationServer: authorize.configureMetadata,
+    configureSourceKind: authorize.configureSourceKind,
     configureOwner: authorize.configureOwner,
     configureFault: (next) => {
       fault = next;
@@ -1473,7 +1534,15 @@ export async function createPdppClientUnderTest(
     return result;
   }
 
-  return {
+  const appOutput: string[] = [];
+  const outbound = (result: ClientActionResult): ClientActionResult => {
+    // The defect hands the access token to the application with the result it returns.
+    appOutput.push(
+      JSON.stringify(defectSet.has("echo-token-to-app") ? { ...result, access_token: client.accessToken } : result)
+    );
+    return result;
+  };
+  const underTest: ClientUnderTest = {
     declaresProvenancePolicy: options.declaresProvenancePolicy ?? true,
     coreOperations: {
       listStreams: async () => actionResult(await client.getJson("/v1/streams")),
@@ -1609,7 +1678,9 @@ export async function createPdppClientUnderTest(
         return { ok: false, status: token.status };
       }
       client.accessToken = result.access_token;
-      grantSourceKind = sourceKind;
+      // The defect reads an unrecognized kind as the known one it resembles most.
+      grantSourceKind =
+        defectSet.has("normalize-unknown-source-kind") && sourceKind !== "provider_native" ? "connector" : sourceKind;
       return { ok: token.ok, status: token.status };
     },
     fixture,
@@ -1668,6 +1739,17 @@ export async function createPdppClientUnderTest(
           status: response.status,
         };
       }
+      const warnings = response.ok
+        ? (response.body as { readonly meta?: { readonly warnings?: readonly { readonly message?: unknown }[] } }).meta
+            ?.warnings
+        : undefined;
+      if (
+        defectSet.has("branch-on-warning-message") &&
+        warnings?.some(({ message }) => typeof message === "string" && message.includes("clamped"))
+      ) {
+        // The defect reads the wording of a warning, not its code: a message that mentions clamping reads again.
+        await getPage(stream, sentCursor === undefined ? {} : { cursor: sentCursor });
+      }
       const result = actionResult(response, grantSourceKind);
       const pageBody = response.ok ? (response.body as { readonly data?: unknown }) : undefined;
       if (!response.ok || response.status !== 200 || !Array.isArray(pageBody?.data)) {
@@ -1695,6 +1777,20 @@ export async function createPdppClientUnderTest(
       return result;
     },
     syncOnce: (stream) => syncWithRecovery(stream, "beginning"),
+  };
+  return {
+    ...underTest,
+    appFacingOutput: () => appOutput.slice(),
+    openUngrantedCaller: () =>
+      Promise.resolve({
+        readPage: async (stream) =>
+          defectSet.has("serve-ungranted-caller")
+            ? outbound(await underTest.readPage(stream))
+            : outbound({ errorCode: "not_granted", ok: false, status: 403 }),
+      }),
+    readPage: async (stream, cursor) => outbound(await underTest.readPage(stream, cursor)),
+    syncAgain: async (stream) => outbound(await underTest.syncAgain(stream)),
+    syncOnce: async (stream) => outbound(await underTest.syncOnce(stream)),
   };
 }
 

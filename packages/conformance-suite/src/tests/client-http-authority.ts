@@ -12,7 +12,13 @@ import { PreconditionFailed } from "../harness/adapter.ts";
 import type { ClientFixtureResponse, ClientRequest, ClientUnderTest } from "../harness/client-adapter.ts";
 import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
 import { fail, pass, unverified } from "../harness/runner.ts";
-import { observedRecordReads, requestAfter, surfacedHandlingInput, surfacesPeerOutcome } from "./client-observation.ts";
+import {
+  observedRecordReads,
+  requestAfter,
+  surfacedHandlingInput,
+  surfacedStatus,
+  surfacesPeerOutcome,
+} from "./client-observation.ts";
 
 const STREAM = "fixture_stream";
 const UNREACHED = "A client read that reached the peer's record route (the peer saw no record request).";
@@ -297,7 +303,11 @@ const finalStatusCase: ConformanceCase = {
           // The wire shows no override; what the client reports to its caller is the client's own envelope.
           return;
         }
-        return !result.ok && result.status === status
+        const expected = surfacedStatus(under, status);
+        if (expected === undefined) {
+          return unverified(surfacedHandlingInput(`a ${status} with an opaque error identifier`));
+        }
+        return !result.ok && result.status === expected
           ? undefined
           : fail(
               `Expected the actual ${status} to stay authoritative for ${scenario.description}; observed ${JSON.stringify(result)}.`

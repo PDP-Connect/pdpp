@@ -141,10 +141,13 @@ async function withDiscoveredReader(
     return unverified("Requires an isolated application that discovers its query base from resource metadata.");
   }
   const token = randomUUID();
+  const prepared = await client.readerFixture?.();
   const fixture = await startClientFixture(
     { access_token: token, token_type: "Bearer", authorization_details: details(grant()) },
+    prepared?.registration,
+    discovery,
     undefined,
-    discovery
+    prepared?.options
   );
   try {
     const reader = await client.openDiscoveredReader({ resourceUrl: fixture.url });
@@ -401,7 +404,15 @@ export const CLIENT_DISCOVERY_CASES: readonly ConformanceCase[] = [
         return fail("The client requested a processing permission when the fixture advertised none.");
       }
       const fetchedMetadata = captured.some(({ method, path }) => method === "GET" && path === AS_METADATA_PATH);
-      if (!fetchedMetadata || observations.some(({ unobserved }) => unobserved) || (!attempts.length && attempted.ok)) {
+      // A client that refuses the member at its own interface, naming it, never asks the peer for it: the request log
+      // shows no authorization request at all, which is the duty kept.
+      const refusedAtInterface =
+        !attempted.ok && attempted.refusedMember === "processing_permissions" && attempts.length === 0;
+      if (
+        !(fetchedMetadata || refusedAtInterface) ||
+        observations.some(({ unobserved }) => unobserved) ||
+        (!(attempts.length || refusedAtInterface) && attempted.ok)
+      ) {
         return unverified("The processing permission attempt or its authorization details could not be observed.");
       }
       const control = await authorizeUnder(client, {});
@@ -417,8 +428,15 @@ export const CLIENT_DISCOVERY_CASES: readonly ConformanceCase[] = [
         control.requests,
         "POST",
         FIXTURE_AS_PATHS.token,
-        "The ordinary control redeemed an authorization."
+        refusedAtInterface
+          ? "The client refused the processing permission at its own interface and sent the peer no authorization request for it; the ordinary control then redeemed an authorization."
+          : "The ordinary control redeemed an authorization."
       );
+      if (refusedAtInterface) {
+        return control.completed && token
+          ? pass([token])
+          : unverified("The separate ordinary authorization could not be observed.");
+      }
       return control.completed && metadata && token
         ? pass([metadata, token])
         : unverified("The separate ordinary authorization or a completed metadata read could not be observed.");

@@ -12,6 +12,8 @@
 //   UU_ACCOUNT_PEER_PORT  loopback port of the suite's Account-shaped peer. The launcher started UU API with
 //                 VANA_<NETWORK>_ACCOUNT_ORIGIN pointing at it (this run only); absent, `authorize` has no Account.
 //   UU_DIAGNOSTICS  a private directory the launcher made; the peer and the authorizer write shape-only notes there.
+//   UU_PDPP_TEST_CATALOG_SOURCE  the fixture source UU API's test catalog names (docs/targets/uu-api.md), the same value UU API
+//                 was started with. Equal to the suite's fixture source, it enables the isolated-reader cases; unset, they name it.
 //
 // One run has one peer and one catalog choice, because UU API was started with one Account origin and one client id.
 // Each client case still gets its own application and account (`createClientTarget`), so no case spends another's
@@ -106,6 +108,8 @@ async function openTarget(run: RunSql, encryptionKey: string, peerPort: number |
     ...(accountPeer ? { accountPeer, diagnose: diagnoser(), sharedCatalog } : {}),
     appKey,
     baseUrl: need("UU_BASE_URL"),
+    ...(process.env.UU_PDPP_TEST_CATALOG_SOURCE ? { testCatalogSource: process.env.UU_PDPP_TEST_CATALOG_SOURCE } : {}),
+    otherApp: async () => ({ appKey: (await seedApp(run, encryptionKey)).appKey }),
     commit: need("UU_COMMIT"),
     encryptionKey,
     seedGrant: grantSeeder(run, appId),

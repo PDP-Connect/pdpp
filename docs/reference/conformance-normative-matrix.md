@@ -41,15 +41,15 @@ Clauses enumerated: **785**.
 | MUST clauses | Count |
 | --- | --- |
 | Total | **715** |
-| With an AS, RS or client case | **641** |
+| With an AS, RS or client case | **642** |
 | With a separate Source declaration check | **12** |
 | With a separate report publisher check | **2** |
 | With a separate profile publisher check | **3** |
 | Without a case · specification-review | **25** |
-| Without a case · deployment-review | **31** |
+| Without a case · deployment-review | **30** |
 | Without a case · mixed-evidence | **1** |
 
-These counts partition the MUST inventory. Of the clauses with deployment cases, **487** have explicit limits on what those cases establish. Source and publisher checks produce separate receipts. Each implementation result also depends on its role, scope, observed behavior and applicable review.
+These counts partition the MUST inventory. Of the clauses with deployment cases, **486** have explicit limits on what those cases establish. Source and publisher checks produce separate receipts. Each implementation result also depends on its role, scope, observed behavior and applicable review.
 
 ### What each role can demonstrate
 
@@ -59,7 +59,7 @@ These are plan counts before a target runs. Each row includes conditional clause
 | --- | ---: | ---: | ---: | ---: |
 | authorization-server | 371 | 93 | 256 | 22 |
 | resource-server | 201 | 22 | 174 | 5 |
-| client | 128 | 39 | 86 | 3 |
+| client | 128 | 41 | 85 | 2 |
 
 | Level | Clauses |
 | --- | --- |
@@ -86,9 +86,9 @@ above the clause total.
 | --- | --- |
 | black-box-http | 386 |
 | adapter-observed | 160 |
-| review-only | 82 |
+| review-only | 80 |
+| client-capture | 134 |
 | declaration-static | 23 |
-| client-capture | 132 |
 | artifact-static | 2 |
 
 ## Clauses by Section 9 item
@@ -1473,7 +1473,7 @@ Where local policy depends on source provenance, MUST read `source.kind` from th
 | Clause | Spec line | Level | Observable | Cases | Gap | Evidence procedure |
 | --- | --- | --- | --- | --- | --- | --- |
 | `6.7-1` | 1110 | MUST | client-capture | `CL-8/reads-source-kind-from-grant`<br>`AS-22/issued-grant-records-the-declared-source-kind` | Observes the client selection, redeemed grant and subsequent record read for connector provenance. The AS case sends a selection with no source.kind and compares the issued grant's source.kind with the retained declaration's kind, read apart from any grant. The kind in retained consent evidence, introspection and a client-asserted kind in a request remain unobserved. | [source-kind-enforcement](#source-kind-enforcement) |
-| `6.7-4` | 1112 | MUST | client-capture | `CL-8/unknown-source-kind-does-not-satisfy-known-kind-policy` | Exercises record use under a policy permitting only the two known kinds. Other provenance-dependent decisions remain unobserved. | [source-kind-enforcement](#source-kind-enforcement) |
+| `6.7-4` | 1112 | MUST | client-capture | `CL-8/unknown-source-kind-does-not-satisfy-known-kind-policy`<br>`CL-8/unrecognized-source-kind-is-not-normalised` | The peer issues a grant with a source kind no version of Core defines; the client either rejects it or presents the kind as stated. Record use under a policy permitting only the two known kinds is judged apart. | — |
 
 ### CL-9 (client, MUST)
 
@@ -1893,7 +1893,7 @@ reports.
 | --- | --- | --- | --- | --- | --- | --- |
 | `2.5-1` | 143 | MUST | review-only | — | The obligation binds how a party holds, uses or disposes of data after delivery, or its internal handling of lifecycle state, which neither the target adapter nor the client fixture observes. | [processing-registration-contract](#processing-registration-contract) |
 | `3.0-1` | 231 | MUST | adapter-observed | `3.0-1/live-passthrough-stays-within-upstream-grant` | Operator-held records of a synthetic upstream grant, its complete request log and two downstream reads show the RS staying inside the grant for those reads. Requests are matched to a read only by time. Other routes, grants, a live upstream platform and the credential the RS presents upstream are not covered. A read the log shows served from held data is not judged. | [live-upstream-scope](#live-upstream-scope) |
-| `3.0-2` | 233 | MUST | review-only | — | Onward transfer of a token happens outside the protocol exchange; a client-capture fixture sees only the client's own requests, and no Section 9 client item names this obligation. | [recipient-token-custody](#recipient-token-custody) |
+| `3.0-2` | 233 | MUST | client-capture | `3.0-2/token-is-not-given-to-the-application`<br>`3.0-2/ungranted-caller-cannot-exercise-the-token` | Scans what the client's application is handed for the access token the peer saw the client send, and asks a caller that holds no grant to read through the client's grant. Onward transfer to a party the peer cannot see is not observed. | — |
 | `4.2-1` | 274 | MUST | adapter-observed | `4.2-1/append-only-retry-preserves-record-and-history`<br>`4.2-2/conflicting-append-only-write-reports-producer-conflict` | Checks producer retries and conflicts in an isolated append-only stream. Owner detail and sync prove externally visible preservation. Independently supplied durable counts check internal writes when the adapter can observe them. | [append-only-ingest](#append-only-ingest) |
 | `4.2-2` | 274 | MUST | adapter-observed | `4.2-2/conflicting-append-only-write-reports-producer-conflict` | Uses the defining write interface to observe the producer conflict. Review the owner notification surface for its separate SHOULD. | [append-only-ingest](#append-only-ingest) |
 | `4.2-4` | 278 | MUST | adapter-observed | `4.2-4/unrecognized-semantics-gets-neither-known-write-behavior` | Needs a disposable stream whose stored semantics value the RS cannot recognize, arranged through the deployed registration path. The case compares one differing producer rewrite and the owner detail read against append_only and mutable_state controls. List reads, sync deltas and deletes on that stream are unobserved. A refusal that leaves the stored record alone counts as not interpreting it. | [unknown-serving-semantics](#unknown-serving-semantics) |
@@ -2103,7 +2103,7 @@ reports.
 | `7.L1648-1` | 1648 | SHOULD | review-only | — | Match receipt and completed deletion timestamps to reports at the lifecycle endpoint. | — |
 | `7.L1648-2` | 1648 | SHOULD | review-only | — | Capture the next owner interaction and compare the recovered report with the original times. | — |
 | `7.L1808-1` | 1808 | SHOULD | review-only | — | Advance the test clock up to the deletion bound and observe whether the token still authorizes the covered write. | — |
-| `8.L2232-1` | 2232 | SHOULD | review-only | — | Replay two equivalent warnings with different messages and observe how the client branches. | — |
+| `8.L2232-1` | 2232 | SHOULD | client-capture | `8.L2232-1/client-branches-on-warning-code-not-message-text` | Serves one warning code under two message wordings and compares the requests the client sends and the outcome it reports. | — |
 | `10.L2779-1` | 2779 | SHOULD | review-only | — | Discover the revocation endpoint and exercise it with a disposable family. | — |
 | `11.L2799-1` | 2799 | SHOULD | review-only | — | Compare selected fields and streams with the minimum needed for the stated purpose. | — |
 | `11.L2799-2` | 2799 | SHOULD | review-only | — | Compare the rendered streams and fields with the request the AS is reviewing. | — |
@@ -2189,20 +2189,6 @@ own evidence record and leaves the automated result unchanged.
 **Applicability evidence.** Inventory routes that read upstream on demand and identify the upstream grant that covers each.
 
 - [`3.0-1` (line 231)](../../packages/conformance-suite/spec/spec-core.md#3-system-architecture) — resource-server (the deployment reads live from an upstream platform under an upstream grant)
-
-### recipient-token-custody
-
-**Method.** deployment-review. **Profile scope.** Core 0.1.
-
-**Setup.** Issue a disposable token to a synthetic recipient. Route an ordinary read through each supported recipient integration and exercise configured handoff and export surfaces with an ungranted party.
-
-**Controls.** Prove the recipient can read directly and that the ungranted party cannot use the grant independently.
-
-**Observe.** Inspect sanitized outbound sink logs, credential storage rules and integration configuration for token transfer, delegation and forwarding.
-
-**Applicability evidence.** List all token-consuming processes and recipient-to-third-party handoff paths for this build.
-
-- [`3.0-2` (line 233)](../../packages/conformance-suite/spec/spec-core.md#3-system-architecture) — client
 
 ### append-only-ingest
 
@@ -2781,7 +2767,6 @@ own evidence record and leaves the automated result unchanged.
 
 - [`6.7-1` (line 1110)](../../packages/conformance-suite/spec/spec-core.md#source-kinds) — client, authorization-server (the client has provenance-dependent local policy)
 - [`6.7-3` (line 1112)](../../packages/conformance-suite/spec/spec-core.md#source-kinds) — resource-server
-- [`6.7-4` (line 1112)](../../packages/conformance-suite/spec/spec-core.md#source-kinds) — client (the condition the clause states holds)
 
 ### profile-source-kind-namespace
 
