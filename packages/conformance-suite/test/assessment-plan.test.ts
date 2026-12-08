@@ -68,6 +68,7 @@ test("a plan gives every in-scope record exactly one outcome and the counts add 
       counts.notApplicable +
       counts.notTested +
       counts.optional +
+      counts.otherParty +
       counts.notVerified.suite +
       counts.notVerified.target,
     counts.inScope
@@ -78,7 +79,13 @@ test("a plan gives every in-scope record exactly one outcome and the counts add 
 test("a record with no case is Not verified for a suite gap, and a signed-statement record gets a slot", () => {
   const plan = buildAssessmentPlan({ roles: inScopeRoles });
   const tokenIds = new Set(TOKEN_LIFECYCLE_CASES.flatMap(({ requirements }) => requirements.map(({ id }) => id)));
-  const gap = plan.entries.find(({ kind }) => kind === "gap");
+  // Every Core record in the three roles now has a case, a reason or a stated other party, so a gap is made from a
+  // record no case, matrix row or reason names.
+  const sample = CORE_RECORDS.find(({ role, evidenceMethod }) => role === "client" && evidenceMethod === "exchange");
+  assert.ok(sample);
+  const orphan = { ...sample, id: "synthetic-uncovered-record" };
+  const orphaned = buildAssessmentPlan({ roles: inScopeRoles, cases: [], records: [orphan] });
+  const gap = orphaned.entries.find(({ kind }) => kind === "gap");
   assert.ok(gap && gap.kind === "gap");
   assert.equal(gap.cause, "suite");
   assert.match(gap.missingInput, SUITE_CASE);
@@ -435,7 +442,9 @@ test("the assessment plan pins the records without cases by role", () => {
   // Lifecycle query quota, invalid-token refusals and recovery write lifetime decide three more records.
   // The nullable consent review and classified public-client discovery each have a deciding exchange.
   // Processing issuance, outage and expiry now have conditional or observed verdicts.
-  assert.equal(gaps("authorization-server"), 3);
+  // The narrowing case P3 closed the last three (Core line 2669): the authorization server's half of P3-2 is observed
+  // and the client's half, with P3-4, is the client's duty; P3-5 states no duty.
+  assert.equal(gaps("authorization-server"), 0);
   // Producer writes, declaration revisions and owner filters decide twelve more resource-server records.
   // Separated token authority and enforceable bindings give thirteen more records a deciding case.
   // A correlated limiter denial now decides the rate-limit response and Retry-After records independently.

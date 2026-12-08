@@ -53,6 +53,11 @@ export const NOT_TESTED_DIRECTLY: readonly NotTestedRecord[] = [
       "Says how the C1 case is judged: a voluntary lifecycle query never fails it. No client conduct can break it. The C1 cases fail a client only for a missed attempt or a use before an attempt, never for an extra query.",
   },
   {
+    id: "P3-5",
+    reason:
+      "Says how the P3 case is judged: a client that chooses not to reacquire data does not fail it. No target conduct can break it. The P3 cases fail a client only for a copy of the old grant that survives or a reacquisition outside the narrower scope.",
+  },
+  {
     id: "7-1382-4",
     reason:
       "Names the `purpose_code` field of a grant detail. It states no duty of its own; the rules for the purpose value are separate records.",

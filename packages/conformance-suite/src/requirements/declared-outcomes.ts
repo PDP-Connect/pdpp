@@ -8,7 +8,7 @@
 import type { AssertionEvidence } from "../report/result.ts";
 import type { CoreCondition, RequirementRecord } from "./catalog.ts";
 import type { HostedClientDuty, HostedClientService, OtherPartyDuty } from "./other-party.ts";
-import { otherPartyDuty } from "./other-party.ts";
+import { coreClientDuty, otherPartyDuty } from "./other-party.ts";
 
 /**
  * A duty whose Core condition the maker shows to be false for the deployment. The condition and its line must be the
@@ -89,8 +89,9 @@ export function declarationFor(
   record: RequirementRecord,
   declarations: TargetDeclarations | undefined
 ): PlannedDeclaration | undefined {
+  const core = record.role === "authorization-server" ? coreClientDuty(record.id) : undefined;
   if (!declarations) {
-    return undefined;
+    return core && { kind: "other-party", duty: core };
   }
   const inapplicable = declarations.inapplicable?.find(({ recordId }) => recordId === record.id);
   if (inapplicable && !inapplicabilityProblem(record, inapplicable)) {
@@ -110,5 +111,5 @@ export function declarationFor(
       return { kind: "other-party", duty };
     }
   }
-  return undefined;
+  return core && { kind: "other-party", duty: core };
 }

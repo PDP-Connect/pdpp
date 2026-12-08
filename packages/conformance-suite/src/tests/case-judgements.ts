@@ -26,6 +26,9 @@ export const LEGACY_RECORD_CASES: Readonly<Record<string, { caseIds: readonly st
       "4.2-2/conflicting-append-only-write-reports-producer-conflict",
     ],
   },
+  // The authorization server's half of P3-2: after the owner narrows with delete, the revoked grant answers erase.
+  // The client's half, deleting its copy, is the client's under Core line 2669 and is judged by the client records.
+  "P3-2": { caseIds: ["AS-46/P3-narrowing-erases-old-grant-and-binds-new-fields"] },
   "8.L2424a": {
     caseIds: ["RS-19/expired-grant-refused"],
     sample: "Authentication error for a record list with an expired-grant bearer.",

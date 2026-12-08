@@ -16,6 +16,7 @@ import { clauseById } from "../requirements/matrix.ts";
 import type { NotTestedRecord } from "../requirements/not-tested.ts";
 import { NOT_TESTED_DIRECTLY, statesRequirement } from "../requirements/not-tested.ts";
 import type { OtherPartyDuty } from "../requirements/other-party.ts";
+import { CORE_CLIENT_DUTIES } from "../requirements/other-party.ts";
 import { CORE_RECORDS } from "../requirements/records/index.ts";
 import { LEGACY_RECORD_CASES } from "../tests/case-judgements.ts";
 import { registeredFamilyCases } from "../tests/family-registry.ts";
@@ -93,7 +94,7 @@ function declaredEntry(
   declarations: TargetDeclarations | undefined,
   statementMismatch: ImplementationStatementMismatch | undefined
 ): PlannedRecord {
-  const declaration = declarations && declarationFor(entry.record, declarations);
+  const declaration = declarationFor(entry.record, declarations);
   const sits =
     entry.kind === "cases" || entry.kind === "statement-slot" || (entry.kind === "gap" && entry.cause === "suite");
   return declaration && sits
@@ -203,7 +204,7 @@ function scopedEntry(
   candidates: readonly AssertionPlanItem[],
   declarations: TargetDeclarations | undefined
 ): PlannedRecord | undefined {
-  const allocation = declarations?.hostedClientDuties?.[record.id]?.service;
+  const allocation = (declarations?.hostedClientDuties?.[record.id] ?? CORE_CLIENT_DUTIES[record.id])?.service;
   const app = allocation && declarationFor(record, declarations);
   if (!(allocation && app?.kind === "other-party")) {
     return;

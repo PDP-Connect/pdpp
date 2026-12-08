@@ -509,3 +509,37 @@ export const UU_APP_DUTIES: Readonly<Record<string, HostedClientDuty>> = {
   "C2-5": stopUse("2678", "UU/withholds-in-flight-read-on-late-erasure@C2-5"),
   "C2-6": stopUse("2678", "UU/withholds-in-flight-read-after-as-outage@C2-6"),
 };
+
+/**
+ * Authorization-server records whose duty, or a part of it, Core places on the client that holds the data. The duty
+ * is the client's whoever the target is, so it needs no target declaration: Core's own sentence names the client.
+ * Each one cites the line that assigns it. The part the authorization server owns stays observed through the
+ * assertions listed under `service`. A client under test judges its half through the client records of the same case.
+ */
+export const CORE_CLIENT_DUTIES: Readonly<Record<string, HostedClientDuty>> = {
+  "P3-2": sharedDuty(
+    "2669",
+    "Core line 2669 (case P3): `the client deletes its G copy` is the client's duty; it deletes the copy it holds of the revoked grant G.",
+    "The authorization server answers `erase` for the revoked grant G after the owner narrows with delete.",
+    ["AS-46/P3-narrowing-erases-old-grant-and-binds-new-fields@P3-2"]
+  ),
+  "P3-4": appDuty(
+    "2669",
+    "Core line 2669 (case P3): `Relabeling an old G acquisition never evades its instruction` binds the client, which alone acquires data and chooses under which grant to label it. The authorization server issues no label."
+  ),
+};
+
+/** The duty Core itself places on the client for an authorization-server record, or undefined. */
+export function coreClientDuty(recordId: string): OtherPartyDuty | undefined {
+  const duty = CORE_CLIENT_DUTIES[recordId];
+  return (
+    duty && {
+      basis: duty.basis,
+      coreLines: duty.coreLines,
+      dataHolder: "the client that holds the data",
+      declarationSource: "Core line 2669, the narrowing case P3: the sentence names the client",
+      groupId: "P3",
+      groupTitle: "Client duties in the narrowing case",
+    }
+  );
+}
