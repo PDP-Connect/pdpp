@@ -140,8 +140,12 @@ function capturedContext(answer: Json): NonNullable<ResourceIntrospectionCall["c
   return {
     bindings: decodedBindings(answer),
     hasGrant: grant !== undefined,
+    grantMembersAbsent: !(Object.hasOwn(answer, "grant_id") || Object.hasOwn(answer, "authorization_details")),
+    ...(typeof answer.subject_id === "string" && { subject: answer.subject_id }),
+    ...(typeof answer.scope === "string" && { ownerOperations: answer.scope.split(" ") }),
     ...(typeof grant?.version === "string" && { grantVersion: grant.version }),
     ...(grant && {
+      streamGrants: rows(grant.streams),
       streamNames: rows(grant.streams)
         .map((stream) => object(stream).name)
         .filter((name) => typeof name === "string"),
@@ -220,6 +224,8 @@ function applyChange(answer: Json, { change, stream }: Change, now: number, unst
       return { ...answer, pdpp_token_kind: "Client" };
     case "kind-client":
       return { ...answer, pdpp_token_kind: "client" };
+    case "owner-subject":
+      return { ...answer, subject_id: stream };
     case "kind-absent":
       return withoutMember(answer, "pdpp_token_kind");
     case "grant-absent":
@@ -360,6 +366,7 @@ export interface IntrospectionFront {
   ) => Promise<{
     readonly refused?: Reply;
     readonly owner?: OwnerScope;
+    readonly ownerAuthorization?: ResourceProtectedRequest["ownerAuthorization"];
     readonly client?: { readonly grant: FixtureGrant; readonly bindings: Bindings };
   }>;
   readonly clearCache: () => void;
@@ -370,7 +377,12 @@ export interface IntrospectionFront {
   inbound: () => number;
   readonly now: () => number;
   /** Record what the RS answered to a protected request. */
-  served: (inbound: number, path: string, status: number) => void;
+  served: (
+    inbound: number,
+    path: string,
+    status: number,
+    ownerAuthorization?: ResourceProtectedRequest["ownerAuthorization"]
+  ) => void;
   readonly unstoredInstance: string;
 }
 
@@ -398,6 +410,7 @@ export async function startIntrospection(options: IntrospectionOptions): Promise
         active: true,
         pdpp_token_kind: "owner",
         subject_id: owner.subject,
+        ...(owner.operations && { scope: owner.operations.join(" ") }),
         pdpp_instance_bindings: owner.bindings,
       };
     }
@@ -676,7 +689,11 @@ export async function startIntrospection(options: IntrospectionOptions): Promise
       }
       bindings.set(instance_id, { source_id, instance_id, rs_instance });
     }
-    return { subject, bindings: [...bindings.values()] };
+    return {
+      subject,
+      bindings: [...bindings.values()],
+      ...(typeof answer.scope === "string" && { operations: answer.scope.split(" ") }),
+    };
   }
 
   /** Mutate only the RS interpretation. The AS exchange has already been recorded. */
@@ -693,6 +710,8 @@ export async function startIntrospection(options: IntrospectionOptions): Promise
         const signed = answer.active === false && options.verifiedJwt(token, now());
         return signed ? { ...signed, pdpp_instance_bindings: clientBindings(signed) } : answer;
       }
+      case "8.L1959c":
+        return withStreams(answer, (streams) => streams.map((stream) => withoutMember(stream, "resources")));
       case "derive-kind-locally":
         return options.owners.has(token) ? { ...answer, pdpp_token_kind: "owner" } : answer;
       case "accept-unknown-kind":
@@ -724,7 +743,23 @@ export async function startIntrospection(options: IntrospectionOptions): Promise
     }
   }
 
-  function separatedOwner(token: string, answer: Json) {
+  function ownerSubject(exchange: Exchange, token: string, subject: string, local: string | undefined): string {
+    const fault = options.separatedFault;
+    const sync = exchange.query.has("changes_since");
+    if (local && ((fault === "8.4-4a" && !sync) || (fault === "RS-12a" && sync))) {
+      return local;
+    }
+    if (
+      fault === "8.4-4b" &&
+      token === options.owners.keys().next().value &&
+      exchange.path.endsWith("/outside-subject")
+    ) {
+      return [...options.owners.values()].find((candidate) => candidate.subject !== subject)?.subject ?? subject;
+    }
+    return subject;
+  }
+
+  function separatedOwner(exchange: Exchange, token: string, answer: Json) {
     const scope = resolveOwner(answer);
     if (!scope) {
       return { refused: grantInvalid("The owner context is invalid.") };
@@ -734,7 +769,19 @@ export async function startIntrospection(options: IntrospectionOptions): Promise
     const useOriginal =
       (fault === "ignore-owner-binding" && scope.bindings.length === original?.bindings.length) ||
       (fault === "ignore-missing-owner-binding" && scope.bindings.length < (original?.bindings.length ?? 0));
-    return { owner: useOriginal ? (original ?? scope) : scope };
+    const owner = useOriginal ? (original ?? scope) : scope;
+    const { operations: _operations, ...unrestricted } = owner;
+    const synthetic =
+      fault === "8.L1960b" && exchange.path.endsWith("/streams")
+        ? { grant_id: randomBytes(12).toString("hex"), subject: { id: owner.subject }, streams: [] }
+        : undefined;
+    return {
+      owner: {
+        ...(fault === "8.L1960a" ? unrestricted : owner),
+        subject: synthetic?.subject.id ?? ownerSubject(exchange, token, owner.subject, original?.subject),
+      },
+      ownerAuthorization: { clientGrantConstructed: synthetic !== undefined },
+    };
   }
 
   function separatedAdmission(exchange: Exchange, token: string, captured: Json) {
@@ -743,7 +790,7 @@ export async function startIntrospection(options: IntrospectionOptions): Promise
     const kind = answer.pdpp_token_kind;
     const grant = grantOf(answer);
     if (answer.active === true && kind === "owner") {
-      return separatedOwner(token, answer);
+      return separatedOwner(exchange, token, answer);
     }
     if (
       kind === "client" &&
@@ -827,8 +874,8 @@ export async function startIntrospection(options: IntrospectionOptions): Promise
       sequence += 1;
       return sequence;
     },
-    served(inbound, path, status) {
-      requests.push({ at: now(), inbound, path, status });
+    served(inbound, path, status, ownerAuthorization) {
+      requests.push({ at: now(), inbound, path, status, ...(ownerAuthorization && { ownerAuthorization }) });
     },
     facet: {
       calls: () => [...calls],

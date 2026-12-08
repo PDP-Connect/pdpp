@@ -16,6 +16,7 @@ export interface OwnerBinding {
 
 export interface OwnerScope {
   readonly bindings: readonly OwnerBinding[];
+  readonly operations?: readonly string[];
   readonly subject: string;
 }
 
@@ -82,11 +83,13 @@ export function ownerData(names: ResourceNames, streams: readonly ResourceStream
   const otherSubject = bearer(OTHER_OWNER, binding(first));
   const source = bearer(OWNER, binding(first, OTHER_SOURCE, "other-source-handle"));
   const connection = bearer(OWNER, binding(EXTRA_CONNECTION));
+  const detailOnly = bearer(OWNER, binding(first), binding(second));
   const scopes = new Map<string, OwnerScope>([
     [token, { subject: OWNER, bindings: [binding(first), binding(second)] }],
     otherSubject,
     source,
     connection,
+    [detailOnly[0], { ...detailOnly[1], operations: ["record"] }],
   ]);
 
   const makeStream = (name: string, properties: OwnerStream["schema"]["properties"]): OwnerStream => ({
@@ -246,5 +249,5 @@ export function ownerData(names: ResourceNames, streams: readonly ResourceStream
       keyOnly: { stream: keyOrderStream, descending: [`${second}/key-a`, `${first}/key-z`] },
     },
   };
-  return { fixture, scopes, seeded, local, declarations };
+  return { fixture, scopes, seeded, local, declarations, detailOnlyToken: detailOnly[0] };
 }

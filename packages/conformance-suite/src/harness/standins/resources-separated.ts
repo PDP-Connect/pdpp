@@ -3,13 +3,19 @@
 
 import { generateKeyPairSync, randomUUID, sign, verify } from "node:crypto";
 import type { ServerResponse } from "node:http";
-import type { ClientFixtureBlob, ClientFixtureRecord } from "../client-resources.ts";
+import type { ClientFixtureBlob, ClientFixtureRecord, FixtureResourceObserver } from "../client-resources.ts";
 import { createFixtureResources, resourceError, resourcePath, selectResourceVersion } from "../client-resources.ts";
 import type { ClientFixtureSource, FixtureGrant } from "../client-selection.ts";
 import { DATA_ACCESS } from "../client-selection.ts";
 import type { ResourceIntrospectionCall } from "../families/resources.ts";
 
 export type SeparatedResourceFault =
+  | "8.L1959c"
+  | "8.L1960a"
+  | "8.L1960b"
+  | "8.4-4a"
+  | "8.4-4b"
+  | "RS-12a"
   | "accept-client-basic"
   | "accept-owner-basic"
   | "authenticate-protected-token"
@@ -73,12 +79,21 @@ export function separatedClientReads(
   base: string,
   sources: () => readonly ClientFixtureSource[],
   records: () => readonly ClientFixtureRecord[],
-  blob: ClientFixtureBlob
+  blob: ClientFixtureBlob,
+  observer?: FixtureResourceObserver
 ) {
   const readers = new Map<string, ReturnType<typeof createFixtureResources>>();
   return {
     reset() {
       readers.clear();
+    },
+    expireCheckpoint(checkpoint: string) {
+      return [...readers.values()].some((reader) => reader.expireCheckpoint(checkpoint));
+    },
+    replaceSource(source: ClientFixtureSource) {
+      for (const reader of readers.values()) {
+        reader.replaceSource(source);
+      }
     },
     serve(
       url: URL,
@@ -100,6 +115,7 @@ export function separatedClientReads(
       const key = JSON.stringify([grant.grant_id, bindings]);
       let reader = readers.get(key);
       if (!reader) {
+        observer?.lookup?.("record");
         const mapped = bindings.filter(({ source_id }) => source_id === grant.source.id);
         const stored = records().flatMap((record) =>
           mapped.flatMap((binding) =>
@@ -113,7 +129,7 @@ export function separatedClientReads(
         const blobs = mapped.flatMap(({ source_id, rs_instance, instance_id }) =>
           source_id === blob.sourceId && rs_instance === blob.instanceId ? [{ ...blob, instanceId: instance_id }] : []
         );
-        reader = createFixtureResources(base, sources(), stored, blobs);
+        reader = createFixtureResources(base, sources(), stored, blobs, observer);
         readers.set(key, reader);
       }
       reader.serve(url, path, grant, response);

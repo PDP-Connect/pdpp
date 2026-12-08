@@ -847,3 +847,27 @@ for (const [name, edit] of [
     assert.equal(results["6.8-24b"]?.outcome, "pass", JSON.stringify(results["6.8-24b"]));
   });
 }
+
+test("AS-13c uses the issued credential on the companion resource boundary", async () => {
+  const clean = createAuthorizationStandIn();
+  const broken = createAuthorizationStandIn();
+  broken.fault("AS-13c");
+  const probe = AUTHORIZATION_CASES.find((item) => cites(item, "AS-13c"));
+  const adjacent = AUTHORIZATION_CASES.find((item) => cites(item, "AS-13a"));
+  assert.ok(probe && adjacent);
+  const evaluate = (family: typeof clean | Omit<typeof clean, "openClientView">) =>
+    runFamilyCase(probe, { families: { authorization: family } });
+  const pass = await evaluate(clean);
+  assert.equal(pass.outcome, "pass", JSON.stringify(pass));
+  const fail = await evaluate(broken);
+  assert.equal(fail.outcome, "fail", JSON.stringify(fail));
+  const sibling = await runFamilyCase(adjacent, { families: { authorization: broken } });
+  assert.equal(sibling.outcome, "pass", JSON.stringify(sibling));
+  const { openClientView: _view, ...withoutPeer } = clean;
+  const missing = await evaluate(withoutPeer);
+  assert.equal(missing.outcome, "not-verified");
+  if (missing.outcome === "not-verified") {
+    assert.equal(missing.cause, "target");
+    assert.ok(missing.missingInput.includes("companion Resource Server"));
+  }
+});

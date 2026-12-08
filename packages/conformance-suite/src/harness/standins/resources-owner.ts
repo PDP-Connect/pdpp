@@ -262,12 +262,13 @@ function checkQuery(kind: string, query: URLSearchParams) {
 
 /** Owner read authority and current declarations. Client grants are absent from this handler (Core 1960, 2107–2110). */
 export function ownerReads(
-  declarations: readonly OwnerStream[],
+  initialDeclarations: readonly OwnerStream[],
   seeded: readonly OwnerRow[],
   blob: ClientFixtureBlob,
   scopeProbeStream: string,
   primaryStream: string
 ) {
+  let declarations = initialDeclarations;
   let records = seeded;
   let revision = 0;
   const deletions = new Map<string, { revision: number; at: string }>();
@@ -516,6 +517,9 @@ export function ownerReads(
       if (!path || (exchange.method !== "GET" && !(path.kind === "blob" && exchange.method === "HEAD"))) {
         return undefined;
       }
+      if (scope.operations && !scope.operations.includes(path.kind)) {
+        throw new QueryError("insufficient_scope", undefined, 403);
+      }
       const { headers }: { headers: Partial<Exchange["headers"]> } = exchange;
       const version = headers["pdpp-version"];
       if (version !== undefined && version !== "0.1") {
@@ -608,7 +612,7 @@ export function ownerReads(
         throw failure;
       }
       const wrongExpandType = fault === "8.L2415a" && failure.code === "invalid_expand";
-      const errorType = failure.status === 404 ? "not_found_error" : "invalid_request_error";
+      const errorType = { 403: "permission_error", 404: "not_found_error" }[failure.status] ?? "invalid_request_error";
       return ownerReply(
         failure.status,
         {
@@ -627,6 +631,11 @@ export function ownerReads(
 
   return {
     read,
+    replaceProperties(name: string, properties: OwnerStream["schema"]["properties"]) {
+      declarations = declarations.map((stream) =>
+        stream.name === name ? { ...stream, schema: { ...stream.schema, properties } } : stream
+      );
+    },
     replace(next: readonly OwnerRow[]) {
       revision += 1;
       const keys = new Set(next.map(storageKey));
