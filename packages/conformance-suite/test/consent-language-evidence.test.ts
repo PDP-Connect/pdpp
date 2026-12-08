@@ -267,11 +267,16 @@ function rendered(value: string, defect?: string): RenderedField {
   const wrapper = new Map([
     ["extra-element", "b"],
     ["active-element", "script"],
+    ["link-element", "a"],
+    ["image-element", "img"],
+    ["svg-element", "svg"],
+    ["button-element", "button"],
   ]).get(defect ?? "");
   return {
     context: "html-text",
     elements: wrapper && value.includes("<") ? ["span", wrapper] : ["span"],
     raw: `<span>${value}</span>`,
+    structure: defect === "extra-attribute" && value.includes("<") ? '<span title="unexpected"/>' : "<span/>",
     value,
     visibleText: text,
   };
@@ -297,7 +302,12 @@ const ID = {
 const TRIALS: readonly (readonly [string, string | undefined, string, RegExp?])[] = [
   [ID.declaration, undefined, "pass"],
   [ID.declaration, "decode-alias", "fail"],
-  [ID.declaration, "extra-element", "pass"],
+  [ID.declaration, "extra-element", "fail"],
+  [ID.declaration, "link-element", "fail"],
+  [ID.declaration, "image-element", "fail"],
+  [ID.declaration, "svg-element", "fail"],
+  [ID.declaration, "button-element", "fail"],
+  [ID.declaration, "extra-attribute", "fail"],
   [ID.declaration, "active-element", "fail"],
   [ID.client, undefined, "pass"],
   [ID.client, "decode-alias", "fail"],
