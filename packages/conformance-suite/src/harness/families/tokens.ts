@@ -3,6 +3,7 @@
 
 import type { AssertionEvidence, AssertionOutcome } from "../../report/result.ts";
 import type { ConformanceFamily, FamilyControls, StandInFamily } from "../family.ts";
+import type { OwnerLifecycleFixture } from "../owner-lifecycle.ts";
 
 export type TokenRoute =
   | "GET AS metadata"
@@ -230,6 +231,8 @@ export interface TokenLifecycleFamily extends ConformanceFamily<"tokens", TokenL
   readonly metadataUrl: string;
   /** Capture the owner's displayed confirmation for the selected synthetic grant after an owner delete. */
   readonly observeOwnerErasureConfirmation?: (grantId: string) => Promise<OwnerErasureConfirmation | null>;
+  /** Open real owner actions, OAuth grants and independently captured history in a disposable namespace. */
+  readonly openOwnerLifecycle?: () => Promise<OwnerLifecycleFixture>;
   /** A synthetic selection the adapter can arrange through normal OAuth. */
   readonly ordinaryDetail: Readonly<Record<string, unknown>>;
   /** Ordinary read with the token under the selected 0.1 contract. */

@@ -9,6 +9,8 @@ import type { Disposition, FixtureGrant } from "./client-selection.ts";
 import { DATA_ACCESS, LIFECYCLE_RECOVERY } from "./client-selection.ts";
 import type { TokenLifecycleFault } from "./families/tokens.ts";
 import { TOKEN_LIFECYCLE_FAULTS } from "./families/tokens.ts";
+import type { OwnerInstructionJournal } from "./standins/owner-instruction-journal.ts";
+import type { OwnerLifecycleFault } from "./standins/owner-lifecycle-faults.ts";
 
 const STOP_USE_MS = 48 * 60 * 60 * 1000;
 const ACCESS_SECONDS = 300;
@@ -36,11 +38,14 @@ export interface ClientFixtureReport {
 }
 
 interface GrantState {
+  advanceErasure?: Erasure | undefined;
   disposition?: Disposition;
-  ending?: Ended;
-  erasure?: Erasure;
+  ending?: Ended | undefined;
+  erasure?: Erasure | undefined;
+  firstReturnedAt?: string;
   readonly grant: FixtureGrant;
   readonly readUntil: number;
+  securityReason?: string;
 }
 
 interface Family {
@@ -141,7 +146,7 @@ function validRetentionEnd(end: string, event: string) {
   );
 }
 
-function invalidLifecycleForm(form: URLSearchParams, now: number, confidential: boolean) {
+function invalidLifecycleForm(form: URLSearchParams, now: number, confidential: boolean, acceptInvalidEnd: boolean) {
   const report = form.get("report");
   const disposition = form.get("pdpp_disposition");
   const at = form.get("reported_at");
@@ -171,7 +176,7 @@ function invalidLifecycleForm(form: URLSearchParams, now: number, confidential: 
     (report === null && form.has("instruction_id")) ||
     (at !== null && !((report || disposition) && validEventTime(at, iso(now)))) ||
     (report === "retained"
-      ? !(retainedUntil && validRetentionEnd(retainedUntil, at ?? ""))
+      ? !(retainedUntil && (acceptInvalidEnd || validRetentionEnd(retainedUntil, at ?? "")))
       : retainedUntil !== null || form.has("retention_basis") || form.has("retention_scope"))
   );
 }
@@ -209,7 +214,11 @@ export function createFixtureGrants(
   clock: () => number,
   client: ReturnType<typeof clientCredentials>,
   accessSeconds = ACCESS_SECONDS,
-  mintToken: (kind: "access" | "refresh") => string = () => randomUUID()
+  mintToken: (kind: "access" | "refresh") => string = () => randomUUID(),
+  ownerHistory?: {
+    readonly journal: OwnerInstructionJournal;
+    readonly fault: () => OwnerLifecycleFault | undefined;
+  }
 ) {
   if (!Number.isSafeInteger(accessSeconds) || accessSeconds <= 0) {
     throw new Error("Access-token lifetime must be a positive integer in seconds.");
@@ -223,6 +232,7 @@ export function createFixtureGrants(
   let fault: TokenLifecycleFault | undefined;
   let interruptRevocation: (() => void) | undefined;
 
+  const ownerFault = (id: OwnerLifecycleFault) => ownerHistory?.fault() === id;
   const faultEnabled = (id: TokenLifecycleFault) => fault === id;
 
   function current(credential: Credential, key: string, now: number): boolean {
@@ -355,6 +365,23 @@ export function createFixtureGrants(
 
   function recordReport(report: ClientFixtureReport) {
     if (
+      (ownerFault("drop-first-completion") && report.report === "completed") ||
+      (ownerFault("drop-exception-report") && report.report === "retained")
+    ) {
+      return;
+    }
+    if (
+      (ownerFault("overwrite-retained") && report.report === "retained") ||
+      (ownerFault("overwrite-first-report") && report.report !== "retained")
+    ) {
+      const earlier = reports.findIndex(
+        (row) => row.instruction_id === report.instruction_id && row.report === report.report
+      );
+      if (earlier !== -1) {
+        reports.splice(earlier, 1);
+      }
+    }
+    if (
       report.report === "retained" ||
       !reports.some((row) => row.instruction_id === report.instruction_id && row.report === report.report)
     ) {
@@ -362,45 +389,99 @@ export function createFixtureGrants(
     }
   }
 
+  function instruction(now: number, effective = now, existing?: Erasure): Erasure {
+    return {
+      instruction_id: existing?.instruction_id ?? randomUUID(),
+      accepted_at: existing?.accepted_at ?? iso(now),
+      effective_at: iso(effective),
+      stop_use_by: iso(effective + STOP_USE_MS),
+    };
+  }
+
+  function persistInstruction(state: GrantState, erasure: Erasure, ending?: Ended): boolean {
+    return (
+      !ownerHistory ||
+      ownerHistory.journal.write({
+        grantId: state.grant.grant_id,
+        instruction: erasure,
+        ...(ending && { ending }),
+      })
+    );
+  }
+
+  function promoteAdvance(state: GrantState, now: number) {
+    if (state.advanceErasure && !state.erasure && now >= Date.parse(state.advanceErasure.effective_at)) {
+      state.erasure = state.advanceErasure;
+    }
+  }
+
+  function publishFirstReturn(state: GrantState, now: number) {
+    state.firstReturnedAt ??= ownerFault("first-return-at-acceptance")
+      ? (state.erasure?.accepted_at ?? iso(now))
+      : iso(now);
+  }
+
+  function recordEndingInstruction(state: GrantState, ending: Ended, now: number): boolean {
+    const election = state.advanceErasure;
+    const accepted = ownerFault("new-wrong-clock") && !election ? now - 1000 : now;
+    const replaceElection = ownerFault("advance-restarts-clock");
+    const erasure = instruction(
+      accepted,
+      election && !replaceElection ? Date.parse(ending.ended_at) : accepted,
+      replaceElection ? undefined : election
+    );
+    if (!persistInstruction(state, erasure, ending)) {
+      return false;
+    }
+    state.erasure = erasure;
+    return true;
+  }
+
+  // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: The transition keeps the first ending and records a separately reported receipt.
   function end(state: GrantState, now: number, disposition?: Disposition, receipt?: string) {
     const at = iso(now);
     const status = readState(state, now);
-    if (state.ending === undefined) {
-      state.ending = "ended_at" in status ? status : { read_state: "revoked", ended_at: at };
-    } else if (faultEnabled("7-1731-0")) {
+    promoteAdvance(state, now);
+    const ending = "ended_at" in status ? status : { read_state: "revoked" as const, ended_at: at };
+    const shouldErase = disposition === "delete" || state.advanceErasure !== undefined;
+    if (shouldErase && !state.erasure && !recordEndingInstruction(state, ending, now)) {
+      return ownerFault("ack-failed-write");
+    }
+    if (state.ending === undefined && !ownerFault("immediate-keeps-active")) {
+      state.ending = ending;
+    } else if (state.ending && faultEnabled("7-1731-0")) {
       // The first ending is kept; the seeded fault lets a later revocation or disposition move it.
       state.ending = { read_state: "revoked", ended_at: at };
     } else if (disposition && faultEnabled("S10-revocation-12a")) {
       // S10-revocation-12a fault: recording a disposition moves the ending of a grant that had already ended.
-      state.ending = { ...state.ending, ended_at: at };
+      state.ending = { ...(state.ending ?? ending), ended_at: at };
     }
-    if (disposition && !state.erasure) {
+    if (disposition && (!state.erasure || disposition === "delete")) {
       state.disposition = disposition;
     }
     if (disposition !== "delete") {
-      return;
+      return true;
     }
     // S10-revocation-12b fault: a retry replaces the instruction an earlier request already recorded.
     if (faultEnabled("S10-revocation-12b")) {
       Reflect.deleteProperty(state, "erasure");
     }
-    state.erasure ??= {
-      instruction_id: randomUUID(),
-      accepted_at: at,
-      effective_at: at,
-      stop_use_by: iso(now + STOP_USE_MS),
-    };
-    if (receipt !== undefined) {
+    state.erasure ??= instruction(now);
+    const receiptTime =
+      ownerFault("arrival-as-receipt") || (receipt === undefined && ownerFault("infer-client-receipt")) ? at : receipt;
+    if (receiptTime !== undefined) {
       recordReport({
         grant_id: state.grant.grant_id,
         instruction_id: state.erasure.instruction_id,
         report: "received",
-        reported_at: receipt,
+        reported_at: receiptTime,
         recorded_at: at,
       });
     }
+    return true;
   }
 
+  // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: Access checks and the write must precede the returned final state.
   function lifecycleAnswer(
     grantId: string,
     form: URLSearchParams,
@@ -408,7 +489,7 @@ export function createFixtureGrants(
     mayWrite: boolean,
     now: number,
     staleAssessment: boolean
-  ): LifecycleAnswer {
+  ): LifecycleAnswer | "temporarily_unavailable" {
     const report = form.get("report") as ClientFixtureReport["report"] | null;
     const disposition = form.has("pdpp_disposition");
     if (!state) {
@@ -417,14 +498,18 @@ export function createFixtureGrants(
     if ((report || disposition) && !mayWrite) {
       return { grant_id: grantId, error: "current_authentication_required" };
     }
-    if (disposition) {
-      end(state, now, "delete", form.get("reported_at") ?? undefined);
+    promoteAdvance(state, now);
+    if (disposition && !end(state, now, "delete", form.get("reported_at") ?? undefined)) {
+      return "temporarily_unavailable";
     }
     if (report) {
       if (!state.erasure || state.erasure.instruction_id !== form.get("instruction_id")) {
         return { grant_id: grantId, error: "invalid_instruction" };
       }
       recordReport(reportFromForm(form, grantId, state.erasure.instruction_id, report, now));
+    }
+    if (ownerHistory && state.erasure && !staleAssessment) {
+      publishFirstReturn(state, now);
     }
     return {
       grant_id: grantId,
@@ -549,9 +634,10 @@ export function createFixtureGrants(
     oauthJson(response, 401, { error: "invalid_token" });
   }
 
+  // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: The endpoint distinguishes request, authentication and persistence failures.
   function lifecycle(form: URLSearchParams, response: ServerResponse, header?: string) {
     const now = clock();
-    if (invalidLifecycleForm(form, now, client.confidential)) {
+    if (invalidLifecycleForm(form, now, client.confidential, ownerFault("accept-invalid-retained-end"))) {
       // The seeded fault labels the JSON error reply as text, which RFC 6749 Section 5.2 forbids.
       oauthJson(response, 400, { error: "invalid_request" }, faultEnabled("7-1739-0") ? "text/plain" : undefined);
       return;
@@ -569,7 +655,11 @@ export function createFixtureGrants(
       refuseUnanswered(form, response);
       return;
     }
-    const answered = answers.filter((answer) => !("error" in answer)).length;
+    if (answers.some((answer) => answer === "temporarily_unavailable")) {
+      oauthJson(response, 503, { error: "temporarily_unavailable" });
+      return;
+    }
+    const answered = answers.filter((answer) => typeof answer !== "string" && !("error" in answer)).length;
     if (form.has("report")) {
       acceptedReports += answered;
     } else if (!form.has("pdpp_disposition")) {
@@ -761,8 +851,80 @@ export function createFixtureGrants(
     };
   }
 
+  const owner = {
+    knownGrants() {
+      const now = clock();
+      return [...grants.values()].map((state) => {
+        promoteAdvance(state, now);
+        return { ...state, status: readState(state, now) };
+      });
+    },
+    end(id: string, choice: Disposition) {
+      const state = grants.get(id);
+      return !!state && end(state, clock(), choice);
+    },
+    erase(id: string, timing: "now" | "at-end") {
+      const state = grants.get(id);
+      if (!state) {
+        return null;
+      }
+      const now = clock();
+      const expiry = expiryOf(state.grant.expires_at);
+      if (timing === "now" || ownerFault("advance-ends-early")) {
+        return end(state, now, "delete") ? (state.erasure ?? null) : null;
+      }
+      if (state.erasure || state.advanceErasure) {
+        return state.erasure ?? state.advanceErasure;
+      }
+      if (!Number.isFinite(expiry) || readState(state, now).read_state !== "active") {
+        return null;
+      }
+      const elected = instruction(now, expiry);
+      if (!persistInstruction(state, elected)) {
+        return null;
+      }
+      state.advanceErasure = elected;
+      return elected;
+    },
+    securityEnd(id: string, reason: string) {
+      const state = grants.get(id);
+      if (!state) {
+        return false;
+      }
+      state.securityReason = reason;
+      return end(state, clock(), ownerFault("security-ending-erases") ? "delete" : undefined);
+    },
+    storedInstruction(id: string) {
+      return ownerHistory?.journal.read().get(id)?.instruction;
+    },
+    reportsFor(id: string) {
+      return reports.filter((report) => report.grant_id === id);
+    },
+    reopenInstructions() {
+      const records = ownerHistory?.journal.read();
+      for (const [id, state] of grants) {
+        if (!(state.erasure || state.advanceErasure)) {
+          continue;
+        }
+        state.erasure = undefined;
+        state.advanceErasure = undefined;
+        state.ending = undefined;
+        const persisted = records?.get(id);
+        if (persisted && !ownerFault("lose-persisted-instruction")) {
+          if (persisted.ending) {
+            state.erasure = persisted.instruction;
+            state.ending = persisted.ending;
+          } else {
+            state.advanceErasure = persisted.instruction;
+          }
+        }
+      }
+    },
+  };
+
   return {
     issue,
+    owner,
     issueRecovery,
     refresh,
     lifecycle,

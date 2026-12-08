@@ -497,7 +497,7 @@ export function createLifecycleDeployment(
           }
           return { grant_id: grantId, status: "recorded" };
         });
-        return rows.some((row) => row.status === "pending")
+        return rows.some((row) => row.status === "pending") && defect !== "report-multi-grant-complete-with-pending"
           ? { status: 503, body: { error: "temporarily_unavailable", grants: rows } }
           : { status: 200, body: {} };
       }
