@@ -160,10 +160,21 @@ const ALSO_OBSERVED_BY: Readonly<Record<string, readonly string[]>> = {
   "AS-46a": [
     "AS-46a/authorization-family-narrowing-by-revoke-and-reissue",
     "7.12-2/authorization-family-narrowing-explains-delete",
+    "P3-1/authorization-family-prefinal-narrowing-disposition-effects",
+  ],
+  "P3-1": [
+    "AS-46a/authorization-family-narrowing-by-revoke-and-reissue",
+    "7.12-3/authorization-family-narrowing-explains-keep",
   ],
   "7.12-1": ["AS-46a/authorization-family-narrowing-by-revoke-and-reissue"],
-  "7.12-2": ["AS-46a/authorization-family-narrowing-by-revoke-and-reissue"],
-  "7.12-3": ["AS-46a/authorization-family-narrowing-by-revoke-and-reissue"],
+  "7.12-2": [
+    "AS-46a/authorization-family-narrowing-by-revoke-and-reissue",
+    "P3-1/authorization-family-prefinal-narrowing-disposition-effects",
+  ],
+  "7.12-3": [
+    "AS-46a/authorization-family-narrowing-by-revoke-and-reissue",
+    "P3-1/authorization-family-prefinal-narrowing-disposition-effects",
+  ],
   "7.15-10": ["AS-46a/authorization-family-narrowing-by-revoke-and-reissue"],
   // The AS-14a fault accepts an unsupported permission, which the AS-33 metadata case refuses (Core 6.9).
   "AS-14a": ["AS-33/authorization-family-detail-metadata"],

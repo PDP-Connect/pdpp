@@ -553,6 +553,28 @@ export function earlierChoiceLabelBound(
 }
 
 export const AUTHORIZATION_GRANT_CASES = [
+  defineAuthorizationCase(["P3-1"], "prefinal-narrowing-disposition-effects", async (family) => {
+    const start = input(family.narrowing, "Owner narrowing and disposition surface");
+    const introspect = input(family.introspect, "Authenticated RS grant observation");
+    const old = await issue(family, selection({ ...continuous, streams: [{ ...plain, fields: ["*"] }] }));
+    const id = input(text(old.grant.grant_id), "Existing grant ID");
+    const token = input(text(old.body.access_token), "Access token for the existing grant");
+    const view = input(await start(id), "Owner's narrowing review before final choice");
+    if (record(await introspect(token)).active !== true) {
+      return {
+        outcome: "not-verified",
+        missingInput: "An active old grant alongside the pre-final disposition review",
+      };
+    }
+    const showsKeepEffect = KEEP_DISCLOSURE.test(view.keep);
+    const showsDeleteEffect = DELETE_DISCLOSURE.test(view.delete);
+    return observed(
+      "Owner narrowing review before submitting a choice",
+      showsKeepEffect && showsDeleteEffect,
+      "The captured review disclosed the consequences of both dispositions while the old grant was still active.",
+      "The captured pre-final review omitted a disposition consequence."
+    );
+  }),
   perRecordCase(
     [
       "AS-3a",
