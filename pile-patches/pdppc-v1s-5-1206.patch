@@ -1,0 +1,132 @@
+diff --git a/packages/conformance-suite/src/tests/family-registry.ts b/packages/conformance-suite/src/tests/family-registry.ts
+index a82383c5..e2e03715 100644
+--- a/packages/conformance-suite/src/tests/family-registry.ts
++++ b/packages/conformance-suite/src/tests/family-registry.ts
+@@ -10,6 +10,7 @@ import { AUTHORIZATION_CASES } from "./authorization-family.ts";
+ import { HELD_DATA_FAMILY_CASES } from "./held-data-family.ts";
+ import { RESOURCE_CASES } from "./resource-family.ts";
+ import { TOKEN_LIFECYCLE_CASES } from "./token-family.ts";
++import { V1_RESOURCE_REQUIRED_FIELD_CASES } from "./v1-05-migrate-resources-s5.ts";
+ 
+ /**
+  * Every registered family's cases. A family joins the assessment plan by adding
+@@ -19,7 +20,7 @@ import { TOKEN_LIFECYCLE_CASES } from "./token-family.ts";
+ export const FAMILY_CASES: { readonly [Kind in keyof FamilyAdapters]?: readonly FamilyCase<Kind>[] } = {
+   authorization: AUTHORIZATION_CASES,
+   heldData: HELD_DATA_FAMILY_CASES,
+-  resources: RESOURCE_CASES,
++  resources: [...RESOURCE_CASES, ...V1_RESOURCE_REQUIRED_FIELD_CASES],
+   sourceArtifacts: SOURCE_ARTIFACT_CASES,
+   tokens: TOKEN_LIFECYCLE_CASES,
+ };
+diff --git a/packages/conformance-suite/src/harness/standins/v1-05-migrate-resources-s5.ts b/packages/conformance-suite/src/harness/standins/v1-05-migrate-resources-s5.ts
+new file mode 100644
+index 00000000..75766f01
+--- /dev/null
++++ b/packages/conformance-suite/src/harness/standins/v1-05-migrate-resources-s5.ts
+@@ -0,0 +1,14 @@
++// Copyright The PDP-Connect Contributors
++// SPDX-License-Identifier: Apache-2.0
++
++/** Only the ordinary granted read is mimicked; the fault drops a required member. */
++export function requiredFieldFixturePage(fault: "none" | "omitted" | "other-record" = "none") {
++  const instance_id = "fixture-first";
++  const id = fault === "other-record" ? "other-record" : "fixture-shared";
++  return {
++    object: "list",
++    data: [
++      { object: "record", id, instance_id, data: fault === "omitted" ? { title: "A note" } : { id, title: "A note" } },
++    ],
++  };
++}
+diff --git a/packages/conformance-suite/src/tests/v1-05-migrate-resources-s5.ts b/packages/conformance-suite/src/tests/v1-05-migrate-resources-s5.ts
+new file mode 100644
+index 00000000..94559b89
+--- /dev/null
++++ b/packages/conformance-suite/src/tests/v1-05-migrate-resources-s5.ts
+@@ -0,0 +1,41 @@
++// Copyright The PDP-Connect Contributors
++// SPDX-License-Identifier: Apache-2.0
++
++import { defineCase, grantOf, Observation, object, rows } from "./resource-family-kit.ts";
++
++const requiredValueRemains = defineCase("narrow-read-keeps-a-seeded-required-value", ["4.3-1"], async (family) => {
++  const { cast, streams } = family.fixture;
++  const { first } = cast.instances;
++  const { shared } = cast.records;
++  const { primary } = cast.streams;
++  const seen = new Observation("Owner-declared fixture and its granted sparse list");
++  const topology = streams.find(({ name, instanceIds }) => name === primary && instanceIds.includes(first));
++  if (!(topology?.requiredFields.includes("id") && topology.fields.includes("title"))) {
++    return seen.unobservable("An independently seeded primary record with required id and a selectable title");
++  }
++  const { token } = await grantOf(family, [{ name: primary, fields: ["id", "title"], instanceIds: [first] }]);
++  const response = await seen.get(family, `/streams/${encodeURIComponent(primary)}/records`, {
++    token,
++    query: { fields: "title", limit: "100" },
++  });
++  const list = object(response.json).data;
++  if (response.status !== 200 || !Array.isArray(list)) {
++    return seen.unobservable("A decoded successful sparse-list response for the granted instance");
++  }
++  const found = rows(list)
++    .map(object)
++    .filter(({ id, instance_id }) => id === shared && instance_id === first);
++  const [row] = found;
++  if (!row || found.length !== 1 || typeof row.data !== "object" || row.data === null || Array.isArray(row.data)) {
++    return seen.unobservable("The independently seeded record's exact identity and decoded data in the sparse list");
++  }
++  const data = object(row.data);
++  seen.expectDecision(
++    { decision: "decoded", matches: Object.hasOwn(data, "id") && data.id === shared },
++    "The sparse read kept the stored required member of the seeded record.",
++    "The granted sparse read omitted or substituted the seeded record's required member."
++  );
++  return seen.outcome();
++});
++
++export const V1_RESOURCE_REQUIRED_FIELD_CASES = [requiredValueRemains] as const;
+diff --git a/packages/conformance-suite/test/v1-05-migrate-resources-s5.test.ts b/packages/conformance-suite/test/v1-05-migrate-resources-s5.test.ts
+new file mode 100644
+index 00000000..2fab2e5f
+--- /dev/null
++++ b/packages/conformance-suite/test/v1-05-migrate-resources-s5.test.ts
+@@ -0,0 +1,38 @@
++// Copyright The PDP-Connect Contributors
++// SPDX-License-Identifier: Apache-2.0
++
++import assert from "node:assert/strict";
++import { test } from "node:test";
++import type { ResourcesFamily } from "../src/harness/families/resources.ts";
++import { runFamilyCase } from "../src/harness/runner.ts";
++import { requiredFieldFixturePage } from "../src/harness/standins/v1-05-migrate-resources-s5.ts";
++import { V1_RESOURCE_REQUIRED_FIELD_CASES } from "../src/tests/v1-05-migrate-resources-s5.ts";
++
++const [testCase] = V1_RESOURCE_REQUIRED_FIELD_CASES;
++function family(): ResourcesFamily {
++  return {
++    kind: "resources",
++    queryBase: "https://resource.fixture.invalid/v1",
++    fixture: {
++      cast: {
++        instances: { first: "fixture-first" },
++        records: { shared: "fixture-shared" },
++        streams: { primary: "notes" },
++      },
++      streams: [{ name: "notes", instanceIds: ["fixture-first"], requiredFields: ["id"], fields: ["id", "title"] }],
++    },
++    grant: async () => ({ grantId: "fixture-grant", token: "disposable-fixture-bearer" }),
++  } as unknown as ResourcesFamily;
++}
++
++for (const [fault, expected] of [
++  ["none", "pass"],
++  ["omitted", "fail"],
++  ["other-record", "not-verified"],
++] as const) {
++  test(`4.3-1 judges the seeded required member: ${fault}`, async (t) => {
++    t.mock.method(globalThis, "fetch", () => Promise.resolve(Response.json(requiredFieldFixturePage(fault))));
++    const result = await runFamilyCase(testCase, { families: { resources: family() } });
++    assert.equal(result.outcome, expected);
++  });
++}

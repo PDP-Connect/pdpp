@@ -1,0 +1,166 @@
+diff --git a/packages/conformance-suite/src/harness/families/resources.ts b/packages/conformance-suite/src/harness/families/resources.ts
+--- a/packages/conformance-suite/src/harness/families/resources.ts
++++ b/packages/conformance-suite/src/harness/families/resources.ts
+@@ -172,6 +172,15 @@
+ }
+ 
+ export interface ResourcesFamily extends ConformanceFamily<"resources", ResourceControls> {
++  /** Use the profile's normal producer path and independently read the disposable fixture's owner surface.
++   * Return null unless the initial insert and the conflicting same-key write both reached that path.
++   * Bind both owner reads to that fixture identity; never return text, keys, or credentials.
++   */
++  readonly observeAppendOnlyConflict?: () => Promise<{
++    readonly producerReportedConflict: boolean;
++    readonly ownerBefore: boolean | null;
++    readonly ownerAfter: boolean | null;
++  } | null>;
+   /** What the store holds, as the adapter declares it. */
+   readonly fixture: {
+     readonly blobs: readonly {
+diff --git a/packages/conformance-suite/src/tests/resource-family.ts b/packages/conformance-suite/src/tests/resource-family.ts
+--- a/packages/conformance-suite/src/tests/resource-family.ts
++++ b/packages/conformance-suite/src/tests/resource-family.ts
+@@ -6,12 +6,14 @@
+ import { ACCESS_CASES } from "./resource-family-access.ts";
+ import { BLOB_CASES } from "./resource-family-blobs.ts";
+ import { READ_CASES } from "./resource-family-reads.ts";
++import { APPEND_ONLY_CONFLICT_CASE } from "./resource-family-append-only-conflict.ts";
+ import { SUBJECT_CASES } from "./resource-family-subject.ts";
+ import { SYNC_CASES } from "./resource-family-sync.ts";
+ 
+ export const RESOURCE_CASES: readonly FamilyCase<"resources">[] = [
+   ...ACCESS_CASES,
+   ...READ_CASES,
++  APPEND_ONLY_CONFLICT_CASE,
+   ...SYNC_CASES,
+   ...BLOB_CASES,
+   ...SUBJECT_CASES,
+diff --git a/packages/conformance-suite/src/tests/resource-family-append-only-conflict.ts b/packages/conformance-suite/src/tests/resource-family-append-only-conflict.ts
+new file mode 100644
+--- /dev/null
++++ b/packages/conformance-suite/src/tests/resource-family-append-only-conflict.ts
+@@ -0,0 +1,40 @@
++// Copyright The PDP-Connect Contributors
++// SPDX-License-Identifier: Apache-2.0
++
++import type { AssertionOutcome } from "../report/result.ts";
++import { defineCase, Observation } from "./resource-family-kit.ts";
++
++function decide(ok: boolean, source: string, observation: string): AssertionOutcome {
++  const captured = new Observation(source);
++  captured.expect(ok, observation, observation);
++  return captured.outcome();
++}
++
++export const APPEND_ONLY_CONFLICT_CASE = {
++  ...defineCase("append-only-conflict-producer-and-owner", ["4.2-2a", "4.2-2b"], async (family) => {
++    const captured = await family.observeAppendOnlyConflict?.();
++    if (!captured) {
++      return {
++        byRecord: {
++          "4.2-2a": { outcome: "not-verified" as const, missingInput: "Append-only fixture with a captured profile write decision." },
++          "4.2-2b": { outcome: "not-verified" as const, missingInput: "Append-only fixture with independent owner before/after captures." },
++        },
++      };
++    }
++    const producer = decide(
++      captured.producerReportedConflict,
++      "Append-only producer write",
++      `Producer reported a conflict: ${captured.producerReportedConflict}.`
++    );
++    const owner: AssertionOutcome =
++      captured.ownerBefore !== false || captured.ownerAfter === null
++        ? { outcome: "not-verified", missingInput: "A clean owner baseline and an independent post-write capture attributable to the fixture conflict." }
++        : decide(
++            captured.ownerAfter,
++            "Append-only owner conflict surface",
++            `Fixture conflict visible before write: false; after write: ${captured.ownerAfter}.`
++          );
++    return { byRecord: { "4.2-2a": producer, "4.2-2b": owner } };
++  }),
++  verdict: "per-record",
++} as const;
+diff --git a/packages/conformance-suite/test/pdpp-suite-partial-rs-distinct.test.ts b/packages/conformance-suite/test/pdpp-suite-partial-rs-distinct.test.ts
+new file mode 100644
+--- /dev/null
++++ b/packages/conformance-suite/test/pdpp-suite-partial-rs-distinct.test.ts
+@@ -0,0 +1,79 @@
++// Copyright The PDP-Connect Contributors
++// SPDX-License-Identifier: Apache-2.0
++
++import assert from "node:assert/strict";
++import test from "node:test";
++import type { ResourcesFamily } from "../src/harness/families/resources.ts";
++import { buildAssessmentPlan } from "../src/report/plan.ts";
++import { CORE_RECORDS } from "../src/requirements/records/index.ts";
++import { registeredFamilyCases } from "../src/tests/family-registry.ts";
++import { APPEND_ONLY_CONFLICT_CASE } from "../src/tests/resource-family-append-only-conflict.ts";
++
++type Fault = "producer" | "owner";
++/** The test double serves its own synthetic producer decision and independent owner display state. */
++function fixture(fault?: Fault): ResourcesFamily {
++  return {
++    async observeAppendOnlyConflict() {
++      const ownerSurface = new Set<string>();
++      const store = new Map([["sample", "original"]]);
++      const ownerBefore = ownerSurface.has("sample");
++      const conflict = store.has("sample") && store.get("sample") !== "replacement";
++      if (conflict && fault !== "owner") {
++        ownerSurface.add("sample");
++      }
++      return {
++        producerReportedConflict: conflict && fault !== "producer",
++        ownerBefore,
++        ownerAfter: ownerSurface.has("sample"),
++      };
++    },
++  } as ResourcesFamily;
++}
++
++async function outcomes(adapter: ResourcesFamily) {
++  const result = await APPEND_ONLY_CONFLICT_CASE.run(adapter);
++  assert.ok("byRecord" in result);
++  return result.byRecord;
++}
++
++test("append-only conflict judges producer and owner separately, with shape-only evidence", async () => {
++  for (const [fault, expected] of [
++    [undefined, ["pass", "pass"]],
++    ["producer", ["fail", "pass"]],
++    ["owner", ["pass", "fail"]],
++  ] as const) {
++    // biome-ignore lint/performance/noAwaitInLoops: each isolated fault gets an independent fixture.
++    const result = await outcomes(fixture(fault));
++    assert.deepEqual([result["4.2-2a"]?.outcome, result["4.2-2b"]?.outcome], expected);
++    assert.doesNotMatch(JSON.stringify(result), /sample|original|replacement/u);
++  }
++  const missing = await outcomes({} as ResourcesFamily);
++  assert.equal(missing["4.2-2a"]?.outcome, "not-verified");
++  assert.equal(missing["4.2-2b"]?.outcome, "not-verified");
++  const noOwner = await outcomes({
++    observeAppendOnlyConflict: async () => ({ producerReportedConflict: false, ownerBefore: false, ownerAfter: null }),
++  } as ResourcesFamily);
++  assert.equal(noOwner["4.2-2a"]?.outcome, "fail");
++  assert.equal(noOwner["4.2-2b"]?.outcome, "not-verified");
++});
++
++test("an assessed collection runtime receives two independently attributed plan entries", () => {
++  const records = CORE_RECORDS.filter((record) => ["4.2-2a", "4.2-2b"].includes(record.id));
++  const cases = registeredFamilyCases().filter((item) => records.some((record) => record.id === item.requirement.id));
++  const opts = { roles: ["collection-runtime"], artifacts: ["collection-runtime"], records, notTested: [] } as const;
++  const before = buildAssessmentPlan({
++    ...opts,
++    cases: cases.filter((item) => !item.caseId.startsWith(APPEND_ONLY_CONFLICT_CASE.caseId)),
++  });
++  const after = buildAssessmentPlan({ ...opts, cases });
++  assert.equal(before.entries.filter((item) => item.kind === "gap").length, 2);
++  assert.equal(after.entries.filter((item) => item.kind === "gap").length, 0);
++  for (const entry of after.entries) {
++    assert.equal(entry.kind, "cases");
++    if (entry.kind === "cases") {
++      assert.deepEqual(entry.cases.map((item) => item.caseId), [
++        `${APPEND_ONLY_CONFLICT_CASE.caseId}@${entry.record.id}`,
++      ]);
++    }
++  }
++});

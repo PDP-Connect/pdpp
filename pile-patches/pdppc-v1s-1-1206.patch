@@ -1,0 +1,170 @@
+diff --git a/packages/conformance-suite/src/tests/family-registry.ts b/packages/conformance-suite/src/tests/family-registry.ts
+index a82383c5..e28ac9fa 100644
+--- a/packages/conformance-suite/src/tests/family-registry.ts
++++ b/packages/conformance-suite/src/tests/family-registry.ts
+@@ -10,6 +10,7 @@ import { AUTHORIZATION_CASES } from "./authorization-family.ts";
+ import { HELD_DATA_FAMILY_CASES } from "./held-data-family.ts";
+ import { RESOURCE_CASES } from "./resource-family.ts";
+ import { TOKEN_LIFECYCLE_CASES } from "./token-family.ts";
++import { V1_PERIOD_CONSENT_CASES } from "./v1-01-migrate-authorization-s1.ts";
+ 
+ /**
+  * Every registered family's cases. A family joins the assessment plan by adding
+@@ -17,7 +18,7 @@ import { TOKEN_LIFECYCLE_CASES } from "./token-family.ts";
+  * and each reports the missing family adapter as a named input.
+  */
+ export const FAMILY_CASES: { readonly [Kind in keyof FamilyAdapters]?: readonly FamilyCase<Kind>[] } = {
+-  authorization: AUTHORIZATION_CASES,
++  authorization: [...AUTHORIZATION_CASES, ...V1_PERIOD_CONSENT_CASES],
+   heldData: HELD_DATA_FAMILY_CASES,
+   resources: RESOURCE_CASES,
+   sourceArtifacts: SOURCE_ARTIFACT_CASES,
+diff --git a/packages/conformance-suite/src/harness/standins/v1-01-migrate-authorization-s1.ts b/packages/conformance-suite/src/harness/standins/v1-01-migrate-authorization-s1.ts
+new file mode 100644
+index 00000000..44da5a5c
+--- /dev/null
++++ b/packages/conformance-suite/src/harness/standins/v1-01-migrate-authorization-s1.ts
+@@ -0,0 +1,32 @@
++// Copyright The PDP-Connect Contributors
++// SPDX-License-Identifier: Apache-2.0
++
++import { createAuthorizationStandIn } from "./authorization.ts";
++
++export function periodReviewFixture(fault?: "inside-only" | "unparsed") {
++  const family = createAuthorizationStandIn();
++  if (fault === undefined || !family.review) {
++    return family;
++  }
++  const { review } = family;
++  return {
++    ...family,
++    async review(...args: Parameters<typeof review>) {
++      const captured = await review(...args);
++      if (!captured?.shown) {
++        return captured;
++      }
++      return {
++        ...captured,
++        shown: {
++          ...captured.shown,
++          timeExplanation:
++            fault === "inside-only"
++              ? "Matching records contain only data inside the selected window."
++              : "The view displays a date range.",
++          timeExplanationLanguage: "en",
++        },
++      };
++    },
++  };
++}
+diff --git a/packages/conformance-suite/src/tests/v1-01-migrate-authorization-s1.ts b/packages/conformance-suite/src/tests/v1-01-migrate-authorization-s1.ts
+new file mode 100644
+index 00000000..566b0c1b
+--- /dev/null
++++ b/packages/conformance-suite/src/tests/v1-01-migrate-authorization-s1.ts
+@@ -0,0 +1,75 @@
++// Copyright The PDP-Connect Contributors
++// SPDX-License-Identifier: Apache-2.0
++
++import type { FamilyCase } from "../harness/runner.ts";
++import { SELECTION_FIXTURE as FIXTURE, DECLARATION_SELECTION_FIXTURE as SEEDS } from "../harness/selection-fixture.ts";
++import type { AssertionOutcome } from "../report/result.ts";
++import { requirementRecords } from "../requirements/records/index.ts";
++import { oauth, observed, reviewFrom, selection } from "./authorization-family-support.ts";
++import { DATE_RANGE } from "./selection-request-shape.ts";
++
++const OUTSIDE = "Matching records can contain data from outside the selected window.";
++const INSIDE_ONLY = "Matching records contain only data inside the selected window.";
++const SENTENCE_GAP = /(?<=\.)\s+/u;
++const SOURCE = "Captured localized owner review of the period stream";
++
++const unresolved = (missingInput: string): AssertionOutcome => ({ outcome: "not-verified", missingInput });
++
++function windowOutcomes(wording: string | null | undefined, language: string | null | undefined) {
++  if (language !== "en" || !wording?.trim()) {
++    const missing = unresolved("Captured English consent text for a time-bounded request on the fixture period stream");
++    return { "5.6-5": missing, "5.6-6": missing };
++  }
++  // Recognize only the controlled fixture's observations. Unfamiliar equivalent
++  // wording is not an observed contradiction and must not be counted as Fail.
++  const phrases = new Set(wording.split(SENTENCE_GAP));
++  if (phrases.has(INSIDE_ONLY)) {
++    const fail = observed(
++      SOURCE,
++      false,
++      "",
++      "The observed owner review described the period data as confined to the selected window."
++    );
++    return { "5.6-5": fail, "5.6-6": fail };
++  }
++  if (!phrases.has(OUTSIDE)) {
++    const missing = unresolved(
++      "A decoded distinction between the matched date window and the content of matching records"
++    );
++    return { "5.6-5": missing, "5.6-6": missing };
++  }
++  return {
++    "5.6-5": phrases.has(SEEDS.period.meaning)
++      ? observed(
++          SOURCE,
++          true,
++          "The owner was shown the matched date's declared meaning and the out-of-window content warning.",
++          ""
++        )
++      : unresolved("The declared meaning of the field matched to the requested window"),
++    "5.6-6": observed(SOURCE, true, "The observed review explicitly allowed content outside the window.", ""),
++  };
++}
++
++export const V1_PERIOD_CONSENT_CASES: readonly FamilyCase<"authorization">[] = [
++  {
++    caseId: "5.6-5/authorization-family-period-window-disclosure",
++    family: "authorization",
++    requirements: requirementRecords(["5.6-5", "5.6-6"]),
++    verdict: "per-record",
++    async run(family) {
++      const client = await oauth(family);
++      const response = await client.direct(
++        [
++          selection({
++            access_mode: "continuous",
++            streams: [{ name: SEEDS.period.stream, fields: [FIXTURE.floor], time_range: DATE_RANGE }],
++          }),
++        ],
++        { ui_locales: "en" }
++      );
++      const { shown } = await reviewFrom(family, response, { language: "en" });
++      return { byRecord: windowOutcomes(shown?.timeExplanation, shown?.timeExplanationLanguage) };
++    },
++  },
++];
+diff --git a/packages/conformance-suite/test/v1-01-migrate-authorization-s1.test.ts b/packages/conformance-suite/test/v1-01-migrate-authorization-s1.test.ts
+new file mode 100644
+index 00000000..476c70fb
+--- /dev/null
++++ b/packages/conformance-suite/test/v1-01-migrate-authorization-s1.test.ts
+@@ -0,0 +1,24 @@
++// Copyright The PDP-Connect Contributors
++// SPDX-License-Identifier: Apache-2.0
++
++import assert from "node:assert/strict";
++import { test } from "node:test";
++import { runFamilyAssertions } from "../src/harness/runner.ts";
++import { periodReviewFixture } from "../src/harness/standins/v1-01-migrate-authorization-s1.ts";
++import { V1_PERIOD_CONSENT_CASES } from "../src/tests/v1-01-migrate-authorization-s1.ts";
++
++for (const [fault, expected] of [
++  [undefined, "pass"],
++  ["inside-only", "fail"],
++  ["unparsed", "not-verified"],
++] as const) {
++  test(`period consent has both exact Core verdicts: ${fault ?? "observed"}`, async () => {
++    const [entry] = V1_PERIOD_CONSENT_CASES;
++    assert.ok(entry);
++    const result = await runFamilyAssertions(entry, { families: { authorization: periodReviewFixture(fault) } });
++    assert.deepEqual(
++      result.map(({ outcome }) => outcome),
++      [expected, expected]
++    );
++  });
++}

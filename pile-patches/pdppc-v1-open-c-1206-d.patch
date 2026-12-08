@@ -1,0 +1,100 @@
+diff --git a/packages/conformance-suite/src/tests/authorization-family-pushed-requests.ts b/packages/conformance-suite/src/tests/authorization-family-pushed-requests.ts
+index 1c9c5adf..1398d908 100644
+--- a/packages/conformance-suite/src/tests/authorization-family-pushed-requests.ts
++++ b/packages/conformance-suite/src/tests/authorization-family-pushed-requests.ts
+@@ -3,15 +3,41 @@
+ 
+ import type { FamilyCase } from "../harness/runner.ts";
+ import { MissingFamilyInput } from "../harness/runner.ts";
++import { decodeWireDecision } from "../harness/verdict-policy.ts";
+ import { requirementRecord } from "../requirements/records/index.ts";
+-import {
+-  accepted,
+-  defineAuthorizationCase,
+-  discovery,
+-  oauth,
+-  observed,
+-  selection,
+-} from "./authorization-family-support.ts";
++import { defineAuthorizationCase, discovery, oauth, observed, selection } from "./authorization-family-support.ts";
++
++const ORDINARY_REFUSALS = new Set([
++  "access_denied",
++  "invalid_authorization_details",
++  "invalid_request",
++  "invalid_scope",
++]);
++
++export async function decodeOrdinaryPar(response: Response) {
++  const payload: unknown = await response.json().catch(() => undefined);
++  const body =
++    payload && typeof payload === "object" && !Array.isArray(payload) ? (payload as Record<string, unknown>) : {};
++  return decodeWireDecision(
++    { body, status: response.status },
++    {
++      accepted: ({ status }) =>
++        status === 201 &&
++        typeof body.request_uri === "string" &&
++        body.request_uri.trim().length > 0 &&
++        typeof body.expires_in === "number" &&
++        Number.isFinite(body.expires_in) &&
++        body.expires_in > 0
++          ? true
++          : undefined,
++      refused: ({ status }) =>
++        status === 400 && typeof body.error === "string" && ORDINARY_REFUSALS.has(body.error)
++          ? "ordinary-request-refused"
++          : undefined,
++    },
++    "A decoded RFC 9126 response for the ordinary PAR selection"
++  );
++}
+ 
+ function usableEndpoint(value: unknown): boolean {
+   if (typeof value !== "string" || !URL.canParse(value)) {
+@@ -84,16 +110,20 @@ export const AUTHORIZATION_PUSHED_REQUEST_CASES: readonly FamilyCase<"authorizat
+         "RFC 8414 metadata",
+         false,
+         "",
+-        `The metadata advertises ${JSON.stringify(metadata.pushed_authorization_request_endpoint)} as the pushed authorization endpoint, which is not an absolute https URL a client can use.`
++        "The advertised pushed authorization endpoint is not an absolute HTTPS URL a client can use."
+       );
+     }
+     const client = await oauth(family);
+     if (!client.pushedRequests) {
+       throw new MissingFamilyInput("RFC 8414 pushed_authorization_request_endpoint");
+     }
++    const decision = await decodeOrdinaryPar(await client.push([selection()]));
++    if (decision.decision === "non-decision" || decision.decision === "undecodable") {
++      throw new MissingFamilyInput(decision.missingInput);
++    }
+     return observed(
+       "RFC 8414 metadata and a pushed request",
+-      await accepted(await client.push([selection()])),
++      decision.decision === "accepted",
+       "The metadata publishes a pushed authorization endpoint and it accepted an ordinary selection.",
+       "The advertised pushed authorization endpoint refused an ordinary valid selection."
+     );
+diff --git a/packages/conformance-suite/test/authorization-par-decision.test.ts b/packages/conformance-suite/test/authorization-par-decision.test.ts
+new file mode 100644
+index 00000000..928cc68b
+--- /dev/null
++++ b/packages/conformance-suite/test/authorization-par-decision.test.ts
+@@ -0,0 +1,17 @@
++// Copyright The PDP-Connect Contributors
++// SPDX-License-Identifier: Apache-2.0
++
++import assert from "node:assert/strict";
++import { test } from "node:test";
++import { decodeOrdinaryPar } from "../src/tests/authorization-family-pushed-requests.ts";
++
++test("a positive PAR observation needs both the request URI and its lifetime", async () => {
++  const response = Response.json({ request_uri: "urn:fixture:par", expires_in: 60 }, { status: 201 });
++  assert.deepEqual(await decodeOrdinaryPar(response), { decision: "accepted", value: true });
++  const incomplete = Response.json({ request_uri: "urn:fixture:par" }, { status: 201 });
++  assert.equal((await decodeOrdinaryPar(incomplete)).decision, "undecodable");
++});
++
++test("a temporary outage does not count as a PAR refusal", async () => {
++  assert.equal((await decodeOrdinaryPar(new Response("unavailable", { status: 503 }))).decision, "non-decision");
++});

@@ -1,0 +1,466 @@
+diff --git a/packages/conformance-suite/src/harness/runner.ts b/packages/conformance-suite/src/harness/runner.ts
+index d1993acc..f2997d09 100644
+--- a/packages/conformance-suite/src/harness/runner.ts
++++ b/packages/conformance-suite/src/harness/runner.ts
+@@ -565,10 +565,13 @@ export async function runCase(conformanceCase: ConformanceCase, rawContext: Case
+   };
+ 
+   let verdict: CaseVerdict;
++  let contradiction: string | undefined;
+   try {
+-    const topologyVerdict = conformanceCase.topology
+-      ? topologyGate(context.adapter, conformanceCase.topology)
+-      : undefined;
++    const { verdict: topologyVerdict, contradiction: observedContradiction } = topologyForCase(
++      context.adapter,
++      conformanceCase.topology
++    );
++    contradiction = observedContradiction;
+     if (topologyVerdict) {
+       return { ...base, ...resultOf(topologyVerdict), durationMs: Date.now() - startedAt };
+     }
+@@ -630,7 +633,23 @@ export async function runCase(conformanceCase: ConformanceCase, rawContext: Case
+ 
+   const durationMs = Date.now() - startedAt;
+   const observed = { ...base, ...(verdict.observation && { observation: verdict.observation }) };
+-  return { ...observed, ...resultOf(verdict), durationMs };
++  const result = resultOf(verdict);
++  return {
++    ...observed,
++    ...result,
++    ...(contradiction && {
++      applicability: { ...("applicability" in result ? result.applicability : undefined), contradiction },
++    }),
++    durationMs,
++  };
++}
++
++function topologyForCase(adapter: TargetAdapter, condition?: TopologyCondition) {
++  const decision = condition ? topologyDecision(condition, adapter) : undefined;
++  return {
++    verdict: decision ? verdictFor(decision) : undefined,
++    contradiction: decision?.outcome === "applies" ? decision.contradiction : undefined,
++  };
+ }
+ 
+ function resultOf(verdict: CaseVerdict) {
+diff --git a/packages/conformance-suite/src/requirements/applicability.ts b/packages/conformance-suite/src/requirements/applicability.ts
+index c965fab7..fe0744bf 100644
+--- a/packages/conformance-suite/src/requirements/applicability.ts
++++ b/packages/conformance-suite/src/requirements/applicability.ts
+@@ -9,6 +9,7 @@
+ 
+ import type { AssertionEvidence } from "../report/result.ts";
+ import type { CoreCondition } from "./catalog.ts";
++import { DOCUMENT_REFERENCE, usableDeploymentSource } from "./evidence-reference.ts";
+ 
+ /** Evidence the design accepts for a topology condition. A bare flag or an operator's say-so is not on the list. */
+ export const TOPOLOGY_EVIDENCE_KINDS = ["role-manifest", "verified-metadata"] as const;
+@@ -63,6 +64,18 @@ export interface ApplicabilityTarget {
+ const nonBlank = (value: unknown): value is string => typeof value === "string" && value.trim().length > 0;
+ const digest = /^[0-9a-f]{64}$/u;
+ 
++const controlsOrSpace = /[\s\p{Cc}\p{Cf}]/u;
++// A public document reference may be described in a report, but credentials,
++// query parameters and arbitrary prose may not become attribution.
++function topologySource(value: unknown): value is string {
++  if (!nonBlank(value) || value.length > 512 || controlsOrSpace.test(value)) {
++    return false;
++  }
++  return usableDeploymentSource(value)
++    ? !(new URL(value).search || new URL(value).hash)
++    : DOCUMENT_REFERENCE.test(value);
++}
++
+ export function validTopologyEvidence(
+   evidence: readonly TopologyEvidence[] | undefined,
+   state: "separated" | "co-located"
+@@ -70,10 +83,11 @@ export function validTopologyEvidence(
+   const valid = (evidence ?? []).filter(
+     (item) =>
+       TOPOLOGY_EVIDENCE_KINDS.some((kind) => kind === item?.kind) &&
+-      nonBlank(item.source) &&
++      topologySource(item.source) &&
+       item.observedState === state &&
+       typeof item.sha256 === "string" &&
+-      digest.test(item.sha256)
++      digest.test(item.sha256) &&
++      item.sha256 !== "0".repeat(64)
+   );
+   const [first, ...rest] = valid.map(({ kind, source, sha256 }) => ({
+     source: `${kind}: ${source}`,
+@@ -194,19 +208,24 @@ export function parseApplicabilityDeclarations(value: unknown): ApplicabilityDec
+   if ((topology?.state !== "separated" && topology?.state !== "co-located") || !Array.isArray(topology.evidence)) {
+     throw new Error("A topology declaration needs a state (separated, co-located or unknown) and its evidence.");
+   }
+-  const evidence = topology.evidence.map((item): TopologyEvidence => {
++  const evidence = topology.evidence.flatMap((item): TopologyEvidence[] => {
+     const entry = object(item);
+     if (!(entry && TOPOLOGY_EVIDENCE_KINDS.some((kind) => kind === entry.kind) && nonBlank(entry.source))) {
+       throw new Error("Topology evidence must be a role manifest or verified metadata, with its source.");
+     }
+-    return {
+-      kind: entry.kind as TopologyEvidenceKind,
+-      source: entry.source as string,
+-      ...((entry.observedState === "separated" || entry.observedState === "co-located") && {
+-        observedState: entry.observedState,
+-      }),
+-      ...(typeof entry.sha256 === "string" && { sha256: entry.sha256 }),
+-    };
++    if (!topologySource(entry.source)) {
++      return [];
++    }
++    return [
++      {
++        kind: entry.kind as TopologyEvidenceKind,
++        source: entry.source,
++        ...((entry.observedState === "separated" || entry.observedState === "co-located") && {
++          observedState: entry.observedState,
++        }),
++        ...(typeof entry.sha256 === "string" && { sha256: entry.sha256 }),
++      },
++    ];
+   });
+   return { topology: { state: topology.state, evidence } };
+ }
+diff --git a/packages/conformance-suite/src/tests/authorization-family-pushed-requests.ts b/packages/conformance-suite/src/tests/authorization-family-pushed-requests.ts
+index 1c9c5adf..df6a1d6f 100644
+--- a/packages/conformance-suite/src/tests/authorization-family-pushed-requests.ts
++++ b/packages/conformance-suite/src/tests/authorization-family-pushed-requests.ts
+@@ -3,6 +3,7 @@
+ 
+ import type { FamilyCase } from "../harness/runner.ts";
+ import { MissingFamilyInput } from "../harness/runner.ts";
++import { usableDeploymentSource } from "../requirements/evidence-reference.ts";
+ import { requirementRecord } from "../requirements/records/index.ts";
+ import {
+   accepted,
+@@ -20,14 +21,6 @@ function usableEndpoint(value: unknown): boolean {
+   return new URL(value).protocol === "https:";
+ }
+ 
+-function usableDeploymentSource(value: string): boolean {
+-  if (!URL.canParse(value)) {
+-    return false;
+-  }
+-  const source = new URL(value);
+-  return source.protocol === "https:" && source.hostname !== "" && !source.username && !source.password;
+-}
+-
+ /**
+  * Core Section 10 ("Grant integrity"): "Production deployments SHOULD use Pushed Authorization
+  * Requests (PAR, RFC 9126)." Every other authorization case starts its request the way the
+diff --git a/packages/conformance-suite/src/tests/held-data-absence.ts b/packages/conformance-suite/src/tests/held-data-absence.ts
+index b1a0a754..6289ef80 100644
+--- a/packages/conformance-suite/src/tests/held-data-absence.ts
++++ b/packages/conformance-suite/src/tests/held-data-absence.ts
+@@ -10,6 +10,7 @@ import type { HeldDataDeployment } from "../harness/held-data-deployment.ts";
+ import type { CaseVerdict } from "../harness/runner.ts";
+ import { notApplicable, unverified } from "../harness/runner.ts";
+ import type { AssertionEvidence } from "../report/result.ts";
++import { DOCUMENT_REFERENCE } from "../requirements/evidence-reference.ts";
+ 
+ type Claim = { readonly supported: boolean; readonly source: string } | undefined;
+ type Capability = keyof NonNullable<HeldDataDeployment["capabilities"]>;
+@@ -28,7 +29,7 @@ const ABSOLUTE_URL = /^https?:\/\/[^\s/]+\S*$/u;
+ const WORD = /[\p{L}\p{N}]+/gu;
+ 
+ /** A reference a reader can follow without the client's help: `scheme:reference`, such as `client_metadata:backup` or `urn:...`. */
+-const REFERENCE = /^[a-z][a-z0-9_+.-]*:[\p{L}\p{N}][\p{L}\p{N}._~/-]{2,}$/iu;
++
+ /** The record a prose source must name: a phrase that names no document, such as "trust me please", cannot be looked up. */
+ const ARTIFACT =
+   /\b(?:review|inventory|documentation|docs?|document|manifest|metadata|registration|policy|policies|architecture|specification|spec|attestation|audit|assessment|diagram|statement|record|register|report|contract|agreement)\b/iu;
+@@ -36,7 +37,7 @@ const ARTIFACT =
+ /** A source a reader can follow: an absolute http(s) URL, a `scheme:reference`, or a phrase of at least two words that names a document. */
+ export function resolvableSource(source: string): boolean {
+   const text = source.trim();
+-  if (ABSOLUTE_URL.test(text) || REFERENCE.test(text)) {
++  if (ABSOLUTE_URL.test(text) || DOCUMENT_REFERENCE.test(text)) {
+     return true;
+   }
+   return text.length >= 12 && (text.match(WORD) ?? []).length >= 3 && ARTIFACT.test(text);
+diff --git a/packages/conformance-suite/src/tests/resource-family-reads.ts b/packages/conformance-suite/src/tests/resource-family-reads.ts
+index bad47e4e..97b93e61 100644
+--- a/packages/conformance-suite/src/tests/resource-family-reads.ts
++++ b/packages/conformance-suite/src/tests/resource-family-reads.ts
+@@ -242,7 +242,7 @@ const blobInstance = defineCase("blob-fetch-requires-instance-id", ["RS-23e", "R
+     read,
+     read.status === 200 && new URL(fetchUrl).searchParams.get("instance_id") === instances.first,
+     "The injected fetch_url carries the instance_id of the record's instance.",
+-    `The record read returned ${read.status}; its fetch_url carried instance_id ${JSON.stringify(new URL(fetchUrl).searchParams.get("instance_id"))}, not ${instances.first}.`,
++    `The record read returned ${read.status}; its fetch_url did not carry the expected fixture instance ID.`,
+     "A protocol decision for the read resource-server reply"
+   );
+   // The intact URL must fetch the blob, or a refusal of the bare URL shows nothing about the selector.
+diff --git a/packages/conformance-suite/src/tests/resource-family-sync.ts b/packages/conformance-suite/src/tests/resource-family-sync.ts
+index 6b6639af..29ba1b28 100644
+--- a/packages/conformance-suite/src/tests/resource-family-sync.ts
++++ b/packages/conformance-suite/src/tests/resource-family-sync.ts
+@@ -5,6 +5,7 @@
+ 
+ import type { ResourcesFamily } from "../harness/families/resources.ts";
+ import type { PdppResponse } from "../harness/http.ts";
++import { expansionValidationUnavailable } from "../harness/http.ts";
+ import type { FamilyCase } from "../harness/runner.ts";
+ import type { AssertionOutcome } from "../report/result.ts";
+ import { timeMarkers, tokenDisclosure } from "./record-continuation.ts";
+@@ -28,9 +29,8 @@ const primaryGrant = (family: ResourcesFamily) =>
+   }) as const;
+ const FULL_INSTANT = /^\d{4}-\d{2}-\d{2}T/u;
+ const next = (response: { json?: unknown }) => object(response.json).next_changes_since;
+-/** What a page answered, for a failure message: the status and the error code when there is one. */
+-const answered = (response: PdppResponse) =>
+-  `${response.status}${errorOf(response).code ? ` ${String(errorOf(response).code)}` : ""}`;
++/** Only typed HTTP status belongs in the public diagnostic. */
++const answered = (response: PdppResponse) => response.status;
+ 
+ /** The members a client tombstone carries, sorted, as one string. */
+ const clientTombstoneShape = (row: Record<string, unknown>) =>
+@@ -48,14 +48,15 @@ const delta = defineCase("session-returns-only-changes-in-the-projection", ["RS-
+     token,
+     query: { changes_since: "beginning", limit: "100" },
+   });
++  const opening = new Set(idsOf(first));
+   const resume = next(first);
+-  if (typeof resume !== "string") {
+-    seen.expect(
+-      false,
+-      "",
+-      `The first sync page (changes_since=beginning) returned ${answered(first)} and carried no next_changes_since to resume from.`
+-    );
+-    return seen.outcome();
++  if (
++    first.status !== 200 ||
++    typeof resume !== "string" ||
++    ![records.shared, records.blobbed, records.deletable].every((id) => opening.has(`${instances.first}/${id}`)) ||
++    opening.has(`${instances.first}/${records.added}`)
++  ) {
++    return seen.unobservable("A decoded opening sync page with the expected seeded records and a resume token.");
+   }
+   await write({ kind: "remove", stream: names.primary, instanceId: instances.first, id: records.deletable });
+   await write({
+@@ -96,25 +97,24 @@ const delta = defineCase("session-returns-only-changes-in-the-projection", ["RS-
+     );
+     return seen.outcome();
+   }
++  const changed = dataOf(second);
++  const expected = new Set([records.shared, records.added, records.deletable].map((id) => `${instances.first}/${id}`));
+   seen.expect(
+-    ids.includes(`${instances.first}/${records.shared}`),
+-    "A record whose projection changed was returned.",
+-    "A record whose projection changed was not returned."
+-  );
+-  seen.expect(
+-    ids.includes(`${instances.first}/${records.added}`),
+-    "A newly visible record was returned.",
+-    "A newly visible record was not returned."
+-  );
+-  seen.expect(
+-    ids.includes(`${instances.first}/${records.deletable}`),
+-    "The deleted record appeared as a tombstone.",
+-    "The deleted record did not appear."
++    ids.length === expected.size && new Set(ids).size === expected.size && ids.every((id) => expected.has(id)),
++    "The resumed session returned exactly the three changed records.",
++    "The resumed session omitted a changed record or returned an extra or repeated record."
+   );
++  const shared = changed.find((row) => row.instance_id === instances.first && row.id === records.shared);
++  const added = changed.find((row) => row.instance_id === instances.first && row.id === records.added);
++  const deleted = changed.find((row) => row.instance_id === instances.first && row.id === records.deletable);
+   seen.expect(
+-    !ids.includes(`${instances.first}/${records.blobbed}`),
+-    "A record visible at both horizons with an unchanged projection was omitted.",
+-    "A record visible at both horizons whose projection did not change was returned again."
++    object(shared?.data).title === "Alpha again" &&
++      shared?.deleted !== true &&
++      object(added?.data).title === "Seventh" &&
++      added?.deleted !== true &&
++      deleted?.deleted === true,
++    "Both live projections contained their committed titles and the deleted record was a tombstone.",
++    "A live projection differed from the committed fixture, or the deleted record was not a tombstone."
+   );
+   return seen.outcome();
+ });
+@@ -381,23 +381,30 @@ const sessionShape = defineCase("session-order-expansion-and-opaque-tokens", ["R
+     session,
+     session.status === 200 && listed.length > 0 && order === expected,
+     "The session followed key order, descending.",
+-    `The session order was ${order || `empty (${answered(session)})`}.`,
++    "The session was empty or did not follow descending key order.",
+     "A protocol decision for the session resource-server reply"
+   );
+-  const expanded = await seen.get(family, `/streams/${names.primary}/records`, {
+-    token,
+-    query: { changes_since: "beginning", "expand[]": "folder" },
+-  });
+-  seen.expectDecision(
+-    resourceDecision(
+-      expanded,
+-      () => expanded.status === 400 && errorOf(expanded).code === "invalid_request",
+-      "decoded expansion refusal or returned session",
+-      expanded.status === 200 && Array.isArray(object(expanded.json).data)
+-    ),
+-    "expand[] on changes_since was refused.",
+-    `expand[] on changes_since returned ${expanded.status}.`
+-  );
++  const expansionProbe = async (parameter: string, value: string) => {
++    const expanded = await seen.get(family, `/streams/${names.primary}/records`, {
++      token,
++      query: { changes_since: "beginning", [parameter]: value },
++    });
++    const missingInput = "A working sync credential and a decoded expansion decision.";
++    seen.expectDecision(
++      expansionValidationUnavailable(expanded.status)
++        ? { decision: "non-decision", missingInput }
++        : resourceDecision(
++            expanded,
++            () => expanded.status === 400 && errorOf(expanded).code === "invalid_request",
++            missingInput,
++            expanded.status === 200 && Array.isArray(object(expanded.json).data)
++          ),
++      `${parameter} on changes_since was refused.`,
++      `${parameter} on changes_since returned ${expanded.status} instead of the required refusal.`
++    );
++  };
++  await expansionProbe("expand[]", "folder");
++  await expansionProbe("expand_limit[folder]", "1");
+   const resume = next(session);
+   const plain = await seen.get(family, `/streams/${names.primary}/records`, { token, query: { limit: "2" } });
+   // The instants this store actually holds, read from what it returned: a bare year is not a disclosure.
+diff --git a/packages/conformance-suite/test/colocated-applicability.test.ts b/packages/conformance-suite/test/colocated-applicability.test.ts
+index b71dca77..1eb60d90 100644
+--- a/packages/conformance-suite/test/colocated-applicability.test.ts
++++ b/packages/conformance-suite/test/colocated-applicability.test.ts
+@@ -37,6 +37,7 @@ import { REQUIREMENTS } from "../src/requirements/catalog.ts";
+ import { ALL_CASES, runSuite } from "../src/suite.ts";
+ import { ReferenceTargetAdapter } from "../src/targets/reference-adapter.ts";
+ 
++const TOPOLOGY_CONTRADICTION = /co-located.*separat/iu;
+ const BAD_DECLARATION = /topology|Applicability|evidence/iu;
+ const ROLE_MANIFEST = /role manifest or verified metadata/iu;
+ 
+@@ -330,3 +331,38 @@ describe("a topology flag starts a case but cannot remove a duty", () => {
+     }
+   });
+ });
++
++it("rejects unresolvable or unsafe topology sources without waiving the duty or reflecting the source", () => {
++  for (const source of [
++    "x",
++    "https://user:synthetic@operator.example/doc",
++    "https://operator.example/a?token=synthetic",
++    "https://operator.example/a\n",
++    `https://operator.example/${"x".repeat(2500)}`,
++  ]) {
++    const decl = { topology: { state: "co-located", evidence: [{ ...MANIFEST, source }] } } as const;
++    const decision = topologyDecision("separated-deployment", target(false, decl));
++    assert.equal(decision.outcome, "not-verified");
++    assert.equal(JSON.stringify(decision).includes("synthetic"), false);
++  }
++  const unauthenticatedDigest = {
++    topology: { state: "co-located", evidence: [{ ...MANIFEST, sha256: "0".repeat(64) }] },
++  } as const;
++  assert.equal(topologyDecision("separated-deployment", target(false, unauthenticatedDigest)).outcome, "not-verified");
++});
++
++it("records the witnessed topology contradiction without replacing the case verdict", async () => {
++  const separated = ALL_CASES.find((candidate) => candidate.caseId === "AS-18/introspection-requires-authentication");
++  assert.ok(separated);
++  const adapter = new ReferenceTargetAdapter();
++  Object.assign(adapter, {
++    capabilities: { ...adapter.capabilities, separatedDeployment: true },
++    applicability: { topology: { state: "co-located", evidence: [MANIFEST] } },
++  });
++  const result = await runCase(
++    { ...separated, run: () => Promise.resolve({ outcome: "pass" }) },
++    makeContext(adapter, [])
++  );
++  assert.equal(result.outcome, "pass");
++  assert.match(result.applicability?.contradiction ?? "", TOPOLOGY_CONTRADICTION);
++});
+diff --git a/packages/conformance-suite/test/resource-family-sync-1204.test.ts b/packages/conformance-suite/test/resource-family-sync-1204.test.ts
+index a85be420..fbb6be62 100644
+--- a/packages/conformance-suite/test/resource-family-sync-1204.test.ts
++++ b/packages/conformance-suite/test/resource-family-sync-1204.test.ts
+@@ -212,3 +212,63 @@ test("RS-21b is not passed by sessions that served nothing, because an absent to
+     }
+   );
+ });
++
++test("RS-21b checks expand_limit as an independent sync parameter", async () => {
++  await behind(
++    {
++      forward: (exchange) => {
++        const url = new URL(exchange.url);
++        if (beginsSync(exchange)) {
++          url.searchParams.delete("expand_limit[folder]");
++        }
++        return { ...exchange, url };
++      },
++    },
++    async (family) => {
++      const result = await runFamilyCase(byId("RS-21b"), { families: { resources: family } });
++      assert.equal(result.outcome, "fail", JSON.stringify(result));
++    }
++  );
++});
++
++test("RS-21b does not blame expansion behavior for a lost credential", async () => {
++  await behind(
++    {
++      answer: (exchange) =>
++        exchange.url.searchParams.has("expand[]")
++          ? {
++              status: 401,
++              headers: { "content-type": "application/json" },
++              body: '{"error":{"code":"invalid_token","type":"authentication_error"}}',
++            }
++          : undefined,
++    },
++    async (family) => {
++      const result = await runFamilyCase(byId("RS-21b"), { families: { resources: family } });
++      assert.equal(result.outcome, "not-verified", JSON.stringify(result));
++    }
++  );
++});
++
++test("RS-7b rejects a stale title in an otherwise complete resumed delta", async () => {
++  await behind(
++    (peer) => ({
++      edit: (exchange, answer) => {
++        if (!clientSync(peer, exchange)) {
++          return answer;
++        }
++        const body = parsed(answer);
++        const data = rowsOf(body).map((row) =>
++          row.id === peer.fixture.cast.records.shared
++            ? { ...row, data: { ...(row.data as Record<string, unknown>), title: "stale fixture title" } }
++            : row
++        );
++        return json(answer, { ...body, data });
++      },
++    }),
++    async (family) => {
++      const result = await runFamilyCase(byId("RS-7b"), { families: { resources: family } });
++      assert.equal(result.outcome, "fail", JSON.stringify(result));
++    }
++  );
++});
+diff --git a/packages/conformance-suite/src/requirements/evidence-reference.ts b/packages/conformance-suite/src/requirements/evidence-reference.ts
+new file mode 100644
+index 00000000..7c9deb2c
+--- /dev/null
++++ b/packages/conformance-suite/src/requirements/evidence-reference.ts
+@@ -0,0 +1,12 @@
++// Copyright The PDP-Connect Contributors
++// SPDX-License-Identifier: Apache-2.0
++
++export const DOCUMENT_REFERENCE = /^[a-z][a-z0-9_+.-]*:[\p{L}\p{N}][\p{L}\p{N}._~/-]{2,}$/iu;
++
++export function usableDeploymentSource(value: string): boolean {
++  if (!URL.canParse(value)) {
++    return false;
++  }
++  const source = new URL(value);
++  return source.protocol === "https:" && source.hostname !== "" && !source.username && !source.password;
++}

@@ -1,0 +1,199 @@
+diff --git a/packages/conformance-suite/src/tests/family-registry.ts b/packages/conformance-suite/src/tests/family-registry.ts
+index a82383c5..5050a509 100644
+--- a/packages/conformance-suite/src/tests/family-registry.ts
++++ b/packages/conformance-suite/src/tests/family-registry.ts
+@@ -10,6 +10,7 @@ import { AUTHORIZATION_CASES } from "./authorization-family.ts";
+ import { HELD_DATA_FAMILY_CASES } from "./held-data-family.ts";
+ import { RESOURCE_CASES } from "./resource-family.ts";
+ import { TOKEN_LIFECYCLE_CASES } from "./token-family.ts";
++import { V1_BLOB_HEADER_CASES } from "./v1-07-migrate-resources-s7.ts";
+ 
+ /**
+  * Every registered family's cases. A family joins the assessment plan by adding
+@@ -19,7 +20,7 @@ import { TOKEN_LIFECYCLE_CASES } from "./token-family.ts";
+ export const FAMILY_CASES: { readonly [Kind in keyof FamilyAdapters]?: readonly FamilyCase<Kind>[] } = {
+   authorization: AUTHORIZATION_CASES,
+   heldData: HELD_DATA_FAMILY_CASES,
+-  resources: RESOURCE_CASES,
++  resources: [...RESOURCE_CASES, ...V1_BLOB_HEADER_CASES],
+   sourceArtifacts: SOURCE_ARTIFACT_CASES,
+   tokens: TOKEN_LIFECYCLE_CASES,
+ };
+diff --git a/packages/conformance-suite/src/harness/standins/v1-07-migrate-resources-s7.ts b/packages/conformance-suite/src/harness/standins/v1-07-migrate-resources-s7.ts
+new file mode 100644
+index 00000000..5f6ccc72
+--- /dev/null
++++ b/packages/conformance-suite/src/harness/standins/v1-07-migrate-resources-s7.ts
+@@ -0,0 +1,23 @@
++// Copyright The PDP-Connect Contributors
++// SPDX-License-Identifier: Apache-2.0
++
++export const FIXTURE_BLOB_BYTES = new Uint8Array([3, 1, 4]);
++export function blobHeaderFixture(url: string, fault?: "length" | "cache") {
++  if (url.includes("/records/")) {
++    return Response.json({
++      data: {
++        blob_ref: {
++          blob_id: "fixture-bytes",
++          fetch_url: "https://fixture.invalid/v1/blobs/fixture-bytes?instance_id=a",
++        },
++      },
++    });
++  }
++  return new Response(FIXTURE_BLOB_BYTES, {
++    headers: {
++      "Content-Type": "application/octet-stream",
++      "Content-Length": fault === "length" ? "4" : "3",
++      "Cache-Control": fault === "cache" ? "public" : "private, no-store",
++    },
++  });
++}
+diff --git a/packages/conformance-suite/src/tests/v1-07-migrate-resources-s7.ts b/packages/conformance-suite/src/tests/v1-07-migrate-resources-s7.ts
+new file mode 100644
+index 00000000..da73e541
+--- /dev/null
++++ b/packages/conformance-suite/src/tests/v1-07-migrate-resources-s7.ts
+@@ -0,0 +1,91 @@
++// Copyright The PDP-Connect Contributors
++// SPDX-License-Identifier: Apache-2.0
++
++import { requestBytes } from "../harness/http.ts";
++import type { FamilyCase } from "../harness/runner.ts";
++import type { AssertionOutcome } from "../report/result.ts";
++import { requirementRecords } from "../requirements/records/index.ts";
++import { fetchUrlOf, grantOf, instanceQuery, Observation, object } from "./resource-family-kit.ts";
++
++const recordIds = ["8.L2367a", "8.L2368a", "8.L2369a"] as const;
++const SOURCE = "Ordinary authorized blob response matched to known fixture bytes";
++const DECIMAL_LENGTH = /^\d+$/u;
++const sameOutcome = (missingInput: string) =>
++  Object.fromEntries(recordIds.map((id) => [id, { outcome: "not-verified" as const, missingInput }]));
++function observed(matches: boolean, success: string, failure: string): AssertionOutcome {
++  return matches
++    ? { outcome: "pass", evidence: [{ source: SOURCE, observation: success }] }
++    : { outcome: "fail", detail: failure, evidence: [{ source: SOURCE, observation: failure }] };
++}
++const baseType = (s: string | null) => s?.split(";")[0]?.trim().toLowerCase();
++const cacheDirectives = (s: string | null) => new Set((s ?? "").split(",").map((x) => x.trim().toLowerCase()));
++
++export const V1_BLOB_HEADER_CASES: readonly FamilyCase<"resources">[] = [
++  {
++    caseId: "8.L2367a/authorized-blob-response-headers",
++    family: "resources",
++    requirements: requirementRecords(recordIds),
++    verdict: "per-record",
++    async run(family) {
++      const { cast, blobs } = family.fixture;
++      const { first } = cast.instances;
++      const { blobbed } = cast.records;
++      const { primary } = cast.streams;
++      const known = blobs.find(({ recordId, instanceId }) => recordId === blobbed && instanceId === first);
++      if (!(known?.bytes && known.contentType)) {
++        return { byRecord: sameOutcome("An independently seeded blob with known bytes and declared media type") };
++      }
++      const seen = new Observation("Granted record with the seeded reference");
++      const { token } = await grantOf(family, [{ name: primary, fields: ["id", "blob_ref"], instanceIds: [first] }]);
++      const read = await seen.get(
++        family,
++        `/streams/${encodeURIComponent(primary)}/records/${encodeURIComponent(blobbed)}`,
++        {
++          token,
++          query: instanceQuery(family, first),
++        }
++      );
++      const ref = object(object(object(read.json).data).blob_ref);
++      const url = URL.parse(fetchUrlOf(read) ?? "");
++      if (
++        read.status !== 200 ||
++        ref.blob_id !== known.id ||
++        !url ||
++        url.origin !== new URL(family.queryBase).origin ||
++        url.username ||
++        url.password
++      ) {
++        return { byRecord: sameOutcome("A decoded same-origin reference to the authorized fixture blob") };
++      }
++      const served = await requestBytes(family.queryBase, url.href, { token });
++      if (served.status !== 200 || !Buffer.from(served.body).equals(Buffer.from(known.bytes))) {
++        return {
++          byRecord: sameOutcome("A successful authorized byte response matching the independently known fixture"),
++        };
++      }
++      const contentLength = served.headers.get("content-length");
++      const directives = cacheDirectives(served.headers.get("cache-control"));
++      return {
++        byRecord: {
++          "8.L2367a": observed(
++            baseType(served.headers.get("content-type")) === baseType(known.contentType),
++            "The served media type matched the independent fixture declaration.",
++            "The authorized blob response omitted or changed the declared media type."
++          ),
++          "8.L2368a": observed(
++            contentLength !== null &&
++              DECIMAL_LENGTH.test(contentLength) &&
++              Number(contentLength) === known.bytes.length,
++            "The content length matched the known fixture bytes.",
++            "The authorized response omitted or misstated the externally known fixture content length."
++          ),
++          "8.L2369a": observed(
++            directives.has("private") && directives.has("no-store") && !directives.has("public"),
++            "The authorized blob response explicitly prevented public caching and storage.",
++            "The authorized blob response did not meet the private, no-store cache contract."
++          ),
++        },
++      };
++    },
++  },
++];
+diff --git a/packages/conformance-suite/test/v1-07-migrate-resources-s7.test.ts b/packages/conformance-suite/test/v1-07-migrate-resources-s7.test.ts
+new file mode 100644
+index 00000000..1c64dae1
+--- /dev/null
++++ b/packages/conformance-suite/test/v1-07-migrate-resources-s7.test.ts
+@@ -0,0 +1,46 @@
++// Copyright The PDP-Connect Contributors
++// SPDX-License-Identifier: Apache-2.0
++
++import assert from "node:assert/strict";
++import { test } from "node:test";
++import type { ResourcesFamily } from "../src/harness/families/resources.ts";
++import { runFamilyAssertions } from "../src/harness/runner.ts";
++import { blobHeaderFixture, FIXTURE_BLOB_BYTES } from "../src/harness/standins/v1-07-migrate-resources-s7.ts";
++import { V1_BLOB_HEADER_CASES } from "../src/tests/v1-07-migrate-resources-s7.ts";
++
++function fixture(): ResourcesFamily {
++  return {
++    kind: "resources",
++    queryBase: "https://fixture.invalid/v1",
++    fixture: {
++      storedInstances: ["a"],
++      cast: { instances: { first: "a" }, records: { blobbed: "record" }, streams: { primary: "notes" } },
++      blobs: [
++        {
++          id: "fixture-bytes",
++          instanceId: "a",
++          recordId: "record",
++          bytes: FIXTURE_BLOB_BYTES,
++          contentType: "application/octet-stream",
++        },
++      ],
++    },
++    grant: () => Promise.resolve({ grantId: "ordinary-fixture-grant", token: "disposable-fixture-bearer" }),
++  } as unknown as ResourcesFamily;
++}
++for (const [fault, expect] of [
++  [undefined, ["pass", "pass", "pass"]],
++  ["length", ["pass", "fail", "pass"]],
++  ["cache", ["pass", "pass", "fail"]],
++] as const) {
++  test(`the blob metadata records decide independently: ${fault ?? "normal"}`, async (t) => {
++    t.mock.method(globalThis, "fetch", (url: unknown) => Promise.resolve(blobHeaderFixture(String(url), fault)));
++    const [entry] = V1_BLOB_HEADER_CASES;
++    assert.ok(entry);
++    const verdicts = await runFamilyAssertions(entry, { families: { resources: fixture() } });
++    assert.deepEqual(
++      verdicts.map((x) => x.outcome),
++      [...expect]
++    );
++  });
++}

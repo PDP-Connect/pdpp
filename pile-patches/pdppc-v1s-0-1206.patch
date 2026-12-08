@@ -1,0 +1,144 @@
+diff --git a/packages/conformance-suite/src/tests/family-registry.ts b/packages/conformance-suite/src/tests/family-registry.ts
+index a82383c5..4e3e9755 100644
+--- a/packages/conformance-suite/src/tests/family-registry.ts
++++ b/packages/conformance-suite/src/tests/family-registry.ts
+@@ -10,6 +10,7 @@ import { AUTHORIZATION_CASES } from "./authorization-family.ts";
+ import { HELD_DATA_FAMILY_CASES } from "./held-data-family.ts";
+ import { RESOURCE_CASES } from "./resource-family.ts";
+ import { TOKEN_LIFECYCLE_CASES } from "./token-family.ts";
++import { V1_FROZEN_TEMPORAL_SORT_CASES } from "./v1-01-migrate-authorization-s0.ts";
+ 
+ /**
+  * Every registered family's cases. A family joins the assessment plan by adding
+@@ -17,7 +18,7 @@ import { TOKEN_LIFECYCLE_CASES } from "./token-family.ts";
+  * and each reports the missing family adapter as a named input.
+  */
+ export const FAMILY_CASES: { readonly [Kind in keyof FamilyAdapters]?: readonly FamilyCase<Kind>[] } = {
+-  authorization: AUTHORIZATION_CASES,
++  authorization: [...AUTHORIZATION_CASES, ...V1_FROZEN_TEMPORAL_SORT_CASES],
+   heldData: HELD_DATA_FAMILY_CASES,
+   resources: RESOURCE_CASES,
+   sourceArtifacts: SOURCE_ARTIFACT_CASES,
+diff --git a/packages/conformance-suite/src/harness/standins/v1-01-migrate-authorization-s0.ts b/packages/conformance-suite/src/harness/standins/v1-01-migrate-authorization-s0.ts
+new file mode 100644
+index 00000000..a95390d1
+--- /dev/null
++++ b/packages/conformance-suite/src/harness/standins/v1-01-migrate-authorization-s0.ts
+@@ -0,0 +1,32 @@
++// Copyright The PDP-Connect Contributors
++// SPDX-License-Identifier: Apache-2.0
++import { createAuthorizationStandIn } from "./authorization.ts";
++export function fixture(mode: "ordinary" | "wrong" | "missing") {
++  const family = createAuthorizationStandIn();
++  if (mode === "ordinary") {
++    return family;
++  }
++  return {
++    ...family,
++    async request(req: Request) {
++      const response = await family.request(req);
++      if (!new URL(req.url).pathname.endsWith("/token") || response.status !== 200) {
++        return response;
++      }
++      const body = (await response.json()) as {
++        authorization_details: [{ grant: { streams: { sort_field?: string }[] } }];
++      };
++      const { grant } = body.authorization_details[0];
++      if (!grant.streams.some(({ sort_field }) => sort_field === "edited_day")) {
++        return Response.json(body);
++      }
++      if (mode === "missing") {
++        return new Response(null, { status: 503 });
++      }
++      for (const row of grant.streams) {
++        row.sort_field = "other-fixture-field";
++      }
++      return Response.json(body);
++    },
++  };
++}
+diff --git a/packages/conformance-suite/src/tests/v1-01-migrate-authorization-s0.ts b/packages/conformance-suite/src/tests/v1-01-migrate-authorization-s0.ts
+new file mode 100644
+index 00000000..6d0fadc1
+--- /dev/null
++++ b/packages/conformance-suite/src/tests/v1-01-migrate-authorization-s0.ts
+@@ -0,0 +1,50 @@
++// Copyright The PDP-Connect Contributors
++// SPDX-License-Identifier: Apache-2.0
++import type { FamilyCase } from "../harness/runner.ts";
++import { DECLARATION_SELECTION_FIXTURE as SEEDS } from "../harness/selection-fixture.ts";
++import { requirementRecords } from "../requirements/records/index.ts";
++import { issue } from "./authorization-family-grants.ts";
++import { observed, record, selection } from "./authorization-family-support.ts";
++export const V1_FROZEN_TEMPORAL_SORT_CASES: readonly FamilyCase<"authorization">[] = [
++  {
++    caseId: "5.3-4/authorization-family-issued-temporal-sort",
++    family: "authorization",
++    requirements: requirementRecords(["5.3-4"]),
++    async run(family) {
++      const outcomes = await Promise.all(
++        [SEEDS.dates, SEEDS.instants].map(async (seed) => {
++          const result = await issue(family, selection({ streams: [{ name: seed.stream, fields: [seed.cursor] }] }));
++          const rows = result.grant.streams;
++          if (result.response?.status !== 200 || !Array.isArray(rows)) {
++            return;
++          }
++          const row = rows.map(record).find(({ name }) => name === seed.stream);
++          if (!(row && Array.isArray(row.fields) && row.fields.includes(seed.cursor))) {
++            return;
++          }
++          return row.sort_field === seed.cursor;
++        })
++      );
++      if (outcomes.includes(false)) {
++        return observed(
++          "Decoded authorized temporal StreamGrant",
++          false,
++          "",
++          "An included fixture date or date-time field was not frozen as the sort field."
++        );
++      }
++      if (outcomes.includes(undefined)) {
++        return {
++          outcome: "not-verified",
++          missingInput: "Decoded issued fixture StreamGrants containing both independently seeded temporal sort fields",
++        };
++      }
++      return observed(
++        "Decoded authorized temporal StreamGrants",
++        true,
++        "The included date and date-time cursor fields were frozen as sort fields.",
++        ""
++      );
++    },
++  },
++];
+diff --git a/packages/conformance-suite/test/v1-01-migrate-authorization-s0.test.ts b/packages/conformance-suite/test/v1-01-migrate-authorization-s0.test.ts
+new file mode 100644
+index 00000000..a8630b29
+--- /dev/null
++++ b/packages/conformance-suite/test/v1-01-migrate-authorization-s0.test.ts
+@@ -0,0 +1,23 @@
++// Copyright The PDP-Connect Contributors
++// SPDX-License-Identifier: Apache-2.0
++import assert from "node:assert/strict";
++import { test } from "node:test";
++import { runFamilyAssertions } from "../src/harness/runner.ts";
++import { fixture } from "../src/harness/standins/v1-01-migrate-authorization-s0.ts";
++import { V1_FROZEN_TEMPORAL_SORT_CASES } from "../src/tests/v1-01-migrate-authorization-s0.ts";
++
++for (const [mode, want] of [
++  ["ordinary", "pass"],
++  ["wrong", "fail"],
++  ["missing", "not-verified"],
++] as const) {
++  test(`temporal sort evidence: ${mode}`, async () => {
++    const [entry] = V1_FROZEN_TEMPORAL_SORT_CASES;
++    assert.ok(entry);
++    const a = await runFamilyAssertions(entry, { families: { authorization: fixture(mode) } });
++    assert.deepEqual(
++      a.map((x) => x.outcome),
++      [want]
++    );
++  });
++}

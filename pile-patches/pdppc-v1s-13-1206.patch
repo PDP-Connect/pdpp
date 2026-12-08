@@ -1,0 +1,154 @@
+diff --git a/packages/conformance-suite/src/tests/family-registry.ts b/packages/conformance-suite/src/tests/family-registry.ts
+index a82383c5..a53f687f 100644
+--- a/packages/conformance-suite/src/tests/family-registry.ts
++++ b/packages/conformance-suite/src/tests/family-registry.ts
+@@ -10,6 +10,7 @@ import { AUTHORIZATION_CASES } from "./authorization-family.ts";
+ import { HELD_DATA_FAMILY_CASES } from "./held-data-family.ts";
+ import { RESOURCE_CASES } from "./resource-family.ts";
+ import { TOKEN_LIFECYCLE_CASES } from "./token-family.ts";
++import { V1_SYNC_PAGE_TOKEN_CASES } from "./v1-05-migrate-resources-s13.ts";
+ 
+ /**
+  * Every registered family's cases. A family joins the assessment plan by adding
+@@ -19,7 +20,7 @@ import { TOKEN_LIFECYCLE_CASES } from "./token-family.ts";
+ export const FAMILY_CASES: { readonly [Kind in keyof FamilyAdapters]?: readonly FamilyCase<Kind>[] } = {
+   authorization: AUTHORIZATION_CASES,
+   heldData: HELD_DATA_FAMILY_CASES,
+-  resources: RESOURCE_CASES,
++  resources: [...RESOURCE_CASES, ...V1_SYNC_PAGE_TOKEN_CASES],
+   sourceArtifacts: SOURCE_ARTIFACT_CASES,
+   tokens: TOKEN_LIFECYCLE_CASES,
+ };
+diff --git a/packages/conformance-suite/src/harness/standins/v1-05-migrate-resources-s13.ts b/packages/conformance-suite/src/harness/standins/v1-05-migrate-resources-s13.ts
+new file mode 100644
+index 00000000..fd47f66a
+--- /dev/null
++++ b/packages/conformance-suite/src/harness/standins/v1-05-migrate-resources-s13.ts
+@@ -0,0 +1,13 @@
++// Copyright The PDP-Connect Contributors
++// SPDX-License-Identifier: Apache-2.0
++export function fixtureReply(url: URL, mode: "ordinary" | "incorrect" | "missing", _headers: Headers) {
++  const paged = url.searchParams.has("cursor");
++  if (paged) {
++    if (mode === "missing") {
++      return new Response(null, { status: 503 });
++    }
++    return Response.json({ data: [], has_more: false, next_changes_since: "ordinary-terminal-token" });
++  }
++  const early = mode === "incorrect" ? { next_changes_since: "ordinary-fixture-token" } : {};
++  return Response.json({ data: [], has_more: true, next_cursor: "ordinary-page-two", ...early });
++}
+diff --git a/packages/conformance-suite/src/tests/v1-05-migrate-resources-s13.ts b/packages/conformance-suite/src/tests/v1-05-migrate-resources-s13.ts
+new file mode 100644
+index 00000000..f149807f
+--- /dev/null
++++ b/packages/conformance-suite/src/tests/v1-05-migrate-resources-s13.ts
+@@ -0,0 +1,64 @@
++// Copyright The PDP-Connect Contributors
++// SPDX-License-Identifier: Apache-2.0
++import type { FamilyCase } from "../harness/runner.ts";
++
++import type { AssertionOutcome } from "../report/result.ts";
++import { requirementRecords } from "../requirements/records/index.ts";
++import { observed } from "./authorization-family-support.ts";
++import { grantOf, Observation, object } from "./resource-family-kit.ts";
++
++const missing = (missingInput: string): AssertionOutcome => ({ outcome: "not-verified", missingInput });
++export const V1_SYNC_PAGE_TOKEN_CASES: readonly FamilyCase<"resources">[] = [
++  {
++    caseId: "4.4-14/resources-ordinary-sync-page-token-boundary",
++    family: "resources",
++    requirements: requirementRecords(["4.4-14", "4.4-15"]),
++    verdict: "per-record",
++    async run(family) {
++      const { first } = family.fixture.cast.instances;
++      const { primary } = family.fixture.cast.streams;
++      const { token } = await grantOf(family, [{ name: primary, fields: ["id", "title"], instanceIds: [first] }]);
++      const seen = new Observation("Decoded ordinary authorized sync pages");
++      const path = `/streams/${encodeURIComponent(primary)}/records`;
++      const tokens = new Set<string>();
++      let cursor: string | undefined;
++      let middle = missing("A decoded non-terminal sync page in the authorized fixture");
++      let terminal = missing("A decoded terminal sync page in the authorized fixture");
++      for (let page = 0; page < 8; page += 1) {
++        // biome-ignore lint/performance/noAwaitInLoops: the previous page supplies the cursor.
++        const reply = await seen.get(family, path, {
++          token,
++          query: { changes_since: "beginning", limit: "2", ...(cursor ? { cursor } : {}) },
++        });
++        const body = object(reply.json);
++        if (reply.status !== 200 || !Array.isArray(body.data) || typeof body.has_more !== "boolean") {
++          break;
++        }
++        if (!body.has_more) {
++          terminal = observed(
++            "Decoded terminal sync page",
++            typeof body.next_changes_since === "string" && body.next_changes_since.length > 0,
++            "Terminal page carried the continuation token.",
++            "Decoded terminal page lacked a valid next_changes_since value."
++          );
++          break;
++        }
++        if (middle.outcome !== "fail") {
++          middle = observed(
++            "Decoded non-terminal sync page",
++            !Object.hasOwn(body, "next_changes_since"),
++            "The non-terminal page did not expose a token for undelivered pages.",
++            "A non-terminal page exposed next_changes_since."
++          );
++        }
++        const next = body.next_cursor;
++        if (typeof next !== "string" || !next || tokens.has(next)) {
++          break;
++        }
++        tokens.add(next);
++        cursor = next;
++      }
++      return { byRecord: { "4.4-14": terminal, "4.4-15": middle } };
++    },
++  },
++];
+diff --git a/packages/conformance-suite/test/v1-05-migrate-resources-s13.test.ts b/packages/conformance-suite/test/v1-05-migrate-resources-s13.test.ts
+new file mode 100644
+index 00000000..fff1e330
+--- /dev/null
++++ b/packages/conformance-suite/test/v1-05-migrate-resources-s13.test.ts
+@@ -0,0 +1,38 @@
++// Copyright The PDP-Connect Contributors
++// SPDX-License-Identifier: Apache-2.0
++import assert from "node:assert/strict";
++import { test } from "node:test";
++import type { ResourcesFamily } from "../src/harness/families/resources.ts";
++import { runFamilyAssertions } from "../src/harness/runner.ts";
++import { fixtureReply } from "../src/harness/standins/v1-05-migrate-resources-s13.ts";
++import { V1_SYNC_PAGE_TOKEN_CASES } from "../src/tests/v1-05-migrate-resources-s13.ts";
++
++const fixture = {
++  kind: "resources",
++  queryBase: "https://fixture.invalid/core",
++  fixture: {
++    storedInstances: ["first"],
++    cast: { instances: { first: "first" }, records: { blobbed: "record" }, streams: { primary: "notes" } },
++  },
++  grant: () => Promise.resolve({ grantId: "fixture-grant", token: "ordinary-fixture-token" }),
++} as unknown as ResourcesFamily;
++for (const [mode, want] of [
++  ["ordinary", ["pass", "pass"]],
++  ["incorrect", ["pass", "fail"]],
++  ["missing", ["not-verified", "pass"]],
++] as const) {
++  test(`ordinary authorized response evidence: ${mode}`, async (t) => {
++    t.mock.method(globalThis, "fetch", (url: URL | Request | string, options?: RequestInit) => {
++      const target = new URL(url instanceof Request ? url.url : url);
++      const headers = new Headers(url instanceof Request ? url.headers : options?.headers);
++      return Promise.resolve(fixtureReply(target, mode, headers));
++    });
++    const [entry] = V1_SYNC_PAGE_TOKEN_CASES;
++    assert.ok(entry);
++    const a = await runFamilyAssertions(entry, { families: { resources: fixture } });
++    assert.deepEqual(
++      a.map((x) => x.outcome),
++      [...want]
++    );
++  });
++}

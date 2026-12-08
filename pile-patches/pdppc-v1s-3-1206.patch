@@ -1,0 +1,136 @@
+diff --git a/packages/conformance-suite/src/tests/family-registry.ts b/packages/conformance-suite/src/tests/family-registry.ts
+index a82383c5..5853926f 100644
+--- a/packages/conformance-suite/src/tests/family-registry.ts
++++ b/packages/conformance-suite/src/tests/family-registry.ts
+@@ -10,6 +10,7 @@ import { AUTHORIZATION_CASES } from "./authorization-family.ts";
+ import { HELD_DATA_FAMILY_CASES } from "./held-data-family.ts";
+ import { RESOURCE_CASES } from "./resource-family.ts";
+ import { TOKEN_LIFECYCLE_CASES } from "./token-family.ts";
++import { V1_RETAINED_FIELDS_CASES } from "./v1-02-migrate-authorization-s3.ts";
+ 
+ /**
+  * Every registered family's cases. A family joins the assessment plan by adding
+@@ -17,7 +18,7 @@ import { TOKEN_LIFECYCLE_CASES } from "./token-family.ts";
+  * and each reports the missing family adapter as a named input.
+  */
+ export const FAMILY_CASES: { readonly [Kind in keyof FamilyAdapters]?: readonly FamilyCase<Kind>[] } = {
+-  authorization: AUTHORIZATION_CASES,
++  authorization: [...AUTHORIZATION_CASES, ...V1_RETAINED_FIELDS_CASES],
+   heldData: HELD_DATA_FAMILY_CASES,
+   resources: RESOURCE_CASES,
+   sourceArtifacts: SOURCE_ARTIFACT_CASES,
+diff --git a/packages/conformance-suite/src/harness/standins/v1-02-migrate-authorization-s3.ts b/packages/conformance-suite/src/harness/standins/v1-02-migrate-authorization-s3.ts
+new file mode 100644
+index 00000000..0ee7452e
+--- /dev/null
++++ b/packages/conformance-suite/src/harness/standins/v1-02-migrate-authorization-s3.ts
+@@ -0,0 +1,26 @@
++// Copyright The PDP-Connect Contributors
++// SPDX-License-Identifier: Apache-2.0
++
++import { createAuthorizationStandIn } from "./authorization.ts";
++
++export function retainedFieldsFixture(fault?: "empty" | "missing") {
++  const family = createAuthorizationStandIn();
++  if (!fault) {
++    return family;
++  }
++  return {
++    ...family,
++    async request(req: Request) {
++      const response = await family.request(req);
++      if (!new URL(req.url).pathname.endsWith("/token") || response.status !== 200) {
++        return response;
++      }
++      const body = (await response.json()) as {
++        authorization_details: [{ grant: { streams: { fields: string[] }[] } }];
++      };
++      const { grant } = body.authorization_details[0];
++      grant.streams = fault === "missing" ? [] : grant.streams.map((stream) => ({ ...stream, fields: [] }));
++      return Response.json(body);
++    },
++  };
++}
+diff --git a/packages/conformance-suite/src/tests/v1-02-migrate-authorization-s3.ts b/packages/conformance-suite/src/tests/v1-02-migrate-authorization-s3.ts
+new file mode 100644
+index 00000000..df3cb884
+--- /dev/null
++++ b/packages/conformance-suite/src/tests/v1-02-migrate-authorization-s3.ts
+@@ -0,0 +1,47 @@
++// Copyright The PDP-Connect Contributors
++// SPDX-License-Identifier: Apache-2.0
++
++import type { FamilyCase } from "../harness/runner.ts";
++import { SELECTION_FIXTURE as FIXTURE } from "../harness/selection-fixture.ts";
++import { requirementRecords } from "../requirements/records/index.ts";
++import { stage } from "./authorization-family-grants.ts";
++import { observed, record, selection, text } from "./authorization-family-support.ts";
++
++export const V1_RETAINED_FIELDS_CASES: readonly FamilyCase<"authorization">[] = [
++  {
++    caseId: "6.11-13/authorization-family-retained-stream-fields",
++    family: "authorization",
++    requirements: requirementRecords(["6.11-13"]),
++    async run(family) {
++      const unavailable = {
++        outcome: "not-verified" as const,
++        missingInput: "A decoded issued StreamGrant containing the requested fixture stream",
++      };
++      const pending = await stage(
++        family,
++        selection({ streams: [{ name: FIXTURE.stream, fields: [FIXTURE.minimum] }] })
++      );
++      const { code } = await pending.finish();
++      const reply = code ? await pending.client.redeem(code) : undefined;
++      if (reply?.status !== 200) {
++        return unavailable;
++      }
++      const body = record(await reply.json());
++      const details = body.authorization_details;
++      if (!(text(body.access_token) && Array.isArray(details)) || details.length !== 1) {
++        return unavailable;
++      }
++      const { streams } = record(record(details[0]).grant);
++      const retained = Array.isArray(streams) ? streams.map(record) : [];
++      if (!retained.some(({ name }) => name === FIXTURE.stream)) {
++        return unavailable;
++      }
++      return observed(
++        "Decoded issued selection for a normal fixture grant",
++        retained.every(({ fields }) => Array.isArray(fields) && fields.some((field) => text(field))),
++        "Every retained stream in the issued selection had a nonempty field set.",
++        "At least one retained stream in the issued selection lacked a field."
++      );
++    },
++  },
++];
+diff --git a/packages/conformance-suite/test/v1-02-migrate-authorization-s3.test.ts b/packages/conformance-suite/test/v1-02-migrate-authorization-s3.test.ts
+new file mode 100644
+index 00000000..fba483f0
+--- /dev/null
++++ b/packages/conformance-suite/test/v1-02-migrate-authorization-s3.test.ts
+@@ -0,0 +1,24 @@
++// Copyright The PDP-Connect Contributors
++// SPDX-License-Identifier: Apache-2.0
++
++import assert from "node:assert/strict";
++import { test } from "node:test";
++import { runFamilyAssertions } from "../src/harness/runner.ts";
++import { retainedFieldsFixture } from "../src/harness/standins/v1-02-migrate-authorization-s3.ts";
++import { V1_RETAINED_FIELDS_CASES } from "../src/tests/v1-02-migrate-authorization-s3.ts";
++
++for (const [fault, want] of [
++  [undefined, "pass"],
++  ["empty", "fail"],
++  ["missing", "not-verified"],
++] as const) {
++  test(`retained fields depend on observed issuance: ${fault ?? "ordinary"}`, async () => {
++    const [entry] = V1_RETAINED_FIELDS_CASES;
++    assert.ok(entry);
++    const results = await runFamilyAssertions(entry, { families: { authorization: retainedFieldsFixture(fault) } });
++    assert.deepEqual(
++      results.map(({ outcome }) => outcome),
++      [want]
++    );
++  });
++}

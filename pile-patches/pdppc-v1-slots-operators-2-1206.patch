@@ -1,0 +1,200 @@
+diff --git a/docs/reference/conformance-normative-matrix.md b/docs/reference/conformance-normative-matrix.md
+index fde0c16e..2e03df07 100644
+--- a/docs/reference/conformance-normative-matrix.md
++++ b/docs/reference/conformance-normative-matrix.md
+@@ -84,9 +84,9 @@ above the clause total.
+ 
+ | Observable | Clauses |
+ | --- | --- |
+-| black-box-http | 387 |
++| black-box-http | 384 |
+ | adapter-observed | 156 |
+-| review-only | 85 |
++| review-only | 88 |
+ | declaration-static | 23 |
+ | client-capture | 122 |
+ | artifact-static | 2 |
+@@ -408,7 +408,7 @@ For Core `data-access` details, if it offers client-initiated revocation, ends g
+ | --- | --- | --- | --- | --- | --- | --- |
+ | `7.15-3` | 1569 | SHOULD | client-capture | — | — | — |
+ | `7.18-30` | 1654 | MUST | client-capture | `AS-43/D5-deletion-date-only-after-authenticated-receipt`<br>`AS-25/P4-family-delete-without-owner-receipt-date`<br>`AS-39/D5-conveyed-delete-without-receipt-date` | — | — |
+-| `7.21-2` | 1692 | MUST | black-box-http | `AS-39/D2-expired-token-and-indistinguishable-grant-errors` | — | — |
++| `7.21-2` | 1692 | MUST | black-box-http | `AS-39/D2-expired-token-and-indistinguishable-grant-errors`<br>`AS-39/advertises-valid-lifecycle-endpoint` | — | — |
+ | `10.8-1` | 2777 | MUST | black-box-http | `AS-25/P5-family-refresh-without-disposition`<br>`AS-25/P4-current-family-token-records-owner-delete`<br>`AS-25/P4-superseded-refresh-public-authentication`<br>`AS-25/P4-superseded-refresh-confidential-authentication` | Current and superseded refresh tokens are exercised over one grant. Other access tokens, multi-grant refresh families and scope variants remain unverified. | [revocation-scope](#revocation-scope) |
+ | `10.8-2` | 2777 | MUST | black-box-http | `AS-25/P5-family-access-without-disposition`<br>`AS-25/P5-standalone-access-without-disposition` | — | — |
+ | `10.8-3` | 2777 | MUST | black-box-http | `AS-25/P5-family-access-without-disposition`<br>`AS-25/P5-standalone-access-without-disposition` | — | — |
+@@ -651,7 +651,7 @@ Provides the grant lifecycle operation and advertises `pdpp_grant_lifecycle_endp
+ | --- | --- | --- | --- | --- | --- | --- |
+ | `7.18-30` | 1654 | MUST | client-capture | `AS-43/D5-deletion-date-only-after-authenticated-receipt`<br>`AS-25/P4-family-delete-without-owner-receipt-date`<br>`AS-39/D5-conveyed-delete-without-receipt-date` | — | — |
+ | `7.21-1` | 1688 | MUST | black-box-http | `AS-39/D2-expired-token-and-indistinguishable-grant-errors` | One public-client query and write refusal are exercised. Other authentication modes and operation shapes remain unverified. | [lifecycle-discovery-and-shape](#lifecycle-discovery-and-shape) |
+-| `7.21-2` | 1692 | MUST | black-box-http | `AS-39/D2-expired-token-and-indistinguishable-grant-errors` | — | — |
++| `7.21-2` | 1692 | MUST | black-box-http | `AS-39/D2-expired-token-and-indistinguishable-grant-errors`<br>`AS-39/advertises-valid-lifecycle-endpoint` | — | — |
+ | `7.21-3` | 1698 | MUST | client-capture | `CL-21/observed-client-names-grants-as-lifecycle-requires` | The client's own capture of public-client lifecycle requests is checked for one grant_id. A client that sent none stays unverified. Only records the operator already holds are read; the suite sends no request, so a condition absent from them stays unverified. | [lifecycle-discovery-and-shape](#lifecycle-discovery-and-shape) |
+ | `7.21-4` | 1709 | MUST | black-box-http | `CL-21/observed-client-names-grants-as-lifecycle-requires` | Corrected to the client role: the clause states what a write names, and the AS's refusal of a malformed request is 7.21-5. Only writes the client captured are judged. Only records the operator already holds are read; the suite sends no request, so a condition absent from them stays unverified. | [lifecycle-discovery-and-shape](#lifecycle-discovery-and-shape) |
+ | `7.21-5` | 1709 | MUST | black-box-http | `AS-39/D2d-observed-malformed-requests-are-rejected-with-invalid-request` | Refusals recorded for a malformed request, a missing grant_id, instruction_id, reported_at or retained_until, an unknown report, disposition or token_type_hint value, and a request carrying both report and pdpp_disposition must each be HTTP 400 invalid_request. A missing token is not judged. The 7.21-25 date checks stay with their own case. Only records the operator already holds are read; the suite sends no request, so a condition absent from them stays unverified. | [lifecycle-discovery-and-shape](#lifecycle-discovery-and-shape) |
+@@ -1961,15 +1961,15 @@ reports.
+ | `6.8-4` | 1144 | MUST | client-capture | `CL-18/unadvertised-permission-not-requested` | — | — |
+ | `6.8-5` | 1146 | MUST | review-only | — | The obligation binds a profile, a registry or an evidence mechanism that Core leaves to a companion document, so no Core wire behavior exists to observe. | [processing-version-immutability](#processing-version-immutability) |
+ | `6.8-6` | 1146 | MUST | review-only | — | The obligation binds a profile, a registry or an evidence mechanism that Core leaves to a companion document, so no Core wire behavior exists to observe. | [processing-version-immutability](#processing-version-immutability) |
+-| `6.8-7` | 1146 | MUST | review-only | — | The obligation binds how a party holds, uses or disposes of data after delivery, or its internal handling of lifecycle state, which neither the target adapter nor the client fixture observes. | [processing-version-immutability](#processing-version-immutability) |
+-| `6.8-8` | 1148 | MUST | review-only | — | The obligation binds how a party holds, uses or disposes of data after delivery, or its internal handling of lifecycle state, which neither the target adapter nor the client fixture observes. | [processing-registration-erasure](#processing-registration-erasure) |
+-| `6.8-9` | 1148 | MUST | review-only | — | The obligation binds a profile, a registry or an evidence mechanism that Core leaves to a companion document, so no Core wire behavior exists to observe. | [processing-registration-erasure](#processing-registration-erasure) |
+-| `6.8-10` | 1148 | MUST | black-box-http | — | Pending evidence procedure: processing-registration-erasure. | [processing-registration-erasure](#processing-registration-erasure) |
+-| `6.8-11` | 1148 | MUST | review-only | — | The obligation binds how a party holds, uses or disposes of data after delivery, or its internal handling of lifecycle state, which neither the target adapter nor the client fixture observes. | [processing-registration-erasure](#processing-registration-erasure) |
+-| `6.8-12` | 1148 | MUST | review-only | — | The obligation binds how a party holds, uses or disposes of data after delivery, or its internal handling of lifecycle state, which neither the target adapter nor the client fixture observes. | [processing-registration-erasure](#processing-registration-erasure) |
+-| `6.8-13` | 1150 | MUST | review-only | — | The obligation binds how a party holds, uses or disposes of data after delivery, or its internal handling of lifecycle state, which neither the target adapter nor the client fixture observes. | [processing-recipient-registration](#processing-recipient-registration) |
+-| `6.8-14` | 1150 | MUST | black-box-http | — | Pending evidence procedure: processing-recipient-registration. | [processing-recipient-registration](#processing-recipient-registration) |
+-| `6.8-15` | 1150 | MUST | black-box-http | — | Pending evidence procedure: processing-recipient-registration. | [processing-recipient-registration](#processing-recipient-registration) |
++| `6.8-7` | 1146 | MUST | review-only | Signed statement slot (not a pass): `6.8-7` | The obligation binds how a party holds, uses or disposes of data after delivery, or its internal handling of lifecycle state, which neither the target adapter nor the client fixture observes. | [processing-version-immutability](#processing-version-immutability) |
++| `6.8-8` | 1148 | MUST | review-only | Signed statement slot (not a pass): `6.8-8` | The obligation binds how a party holds, uses or disposes of data after delivery, or its internal handling of lifecycle state, which neither the target adapter nor the client fixture observes. | [processing-registration-erasure](#processing-registration-erasure) |
++| `6.8-9` | 1148 | MUST | review-only | Signed statement slot (not a pass): `6.8-9` | The obligation binds a profile, a registry or an evidence mechanism that Core leaves to a companion document, so no Core wire behavior exists to observe. | [processing-registration-erasure](#processing-registration-erasure) |
++| `6.8-10` | 1148 | MUST | review-only | Signed statement slot (not a pass): `6.8-10` | Pending evidence procedure: processing-registration-erasure. | [processing-registration-erasure](#processing-registration-erasure) |
++| `6.8-11` | 1148 | MUST | review-only | Signed statement slot (not a pass): `6.8-11` | The obligation binds how a party holds, uses or disposes of data after delivery, or its internal handling of lifecycle state, which neither the target adapter nor the client fixture observes. | [processing-registration-erasure](#processing-registration-erasure) |
++| `6.8-12` | 1148 | MUST | review-only | Signed statement slot (not a pass): `6.8-12a` | The signed slot is the profile publisher duty only (6.8-12a); processor refusal (6.8-12b) requires separate exchange evidence. | [processing-registration-erasure](#processing-registration-erasure) |
++| `6.8-13` | 1150 | MUST | review-only | Signed statement slot (not a pass): `6.8-13` | The obligation binds how a party holds, uses or disposes of data after delivery, or its internal handling of lifecycle state, which neither the target adapter nor the client fixture observes. | [processing-recipient-registration](#processing-recipient-registration) |
++| `6.8-14` | 1150 | MUST | review-only | Signed statement slot (not a pass): `6.8-14` | Pending evidence procedure: processing-recipient-registration. | [processing-recipient-registration](#processing-recipient-registration) |
++| `6.8-15` | 1150 | MUST | review-only | Signed statement slot (not a pass): `6.8-15` | Pending evidence procedure: processing-recipient-registration. | [processing-recipient-registration](#processing-recipient-registration) |
+ | `6.8-16` | 1150 | MUST | review-only | — | The obligation binds how a party holds, uses or disposes of data after delivery, or its internal handling of lifecycle state, which neither the target adapter nor the client fixture observes. | [processing-recipient-registration](#processing-recipient-registration) |
+ | `6.8-17` | 1150 | MUST | black-box-http | — | Pending evidence procedure: processing-recipient-registration. | [processing-recipient-registration](#processing-recipient-registration) |
+ | `6.8-18` | 1150 | MUST | review-only | — | The obligation governs what the authorization server shows or retains during owner review, which the black-box adapter cannot observe. | [processing-recipient-registration](#processing-recipient-registration) |
+diff --git a/packages/conformance-suite/scripts/render-matrix-md.ts b/packages/conformance-suite/scripts/render-matrix-md.ts
+index bcd14ea2..696fc4b5 100644
+--- a/packages/conformance-suite/scripts/render-matrix-md.ts
++++ b/packages/conformance-suite/scripts/render-matrix-md.ts
+@@ -62,6 +62,7 @@ function clauseRow(clause: ClauseEntry): string {
+   const profileCheck = clause.role.includes("profile-publisher") ? profilePublisherCheckId(clause.clauseId) : undefined;
+   const cases =
+     [
++      ...(clause.statementSlotIds ?? []).map((id) => `Signed statement slot (not a pass): \`${id}\``),
+       ...clause.caseIds.map((id) => `\`${id}\``),
+       ...(sourceCheck ? [`Source: \`${sourceCheck}\``] : []),
+       ...(profileCheck ? [`Profile publisher: \`${profileCheck}\``] : []),
+diff --git a/packages/conformance-suite/src/requirements/matrix.ts b/packages/conformance-suite/src/requirements/matrix.ts
+index c044edf0..55745006 100644
+--- a/packages/conformance-suite/src/requirements/matrix.ts
++++ b/packages/conformance-suite/src/requirements/matrix.ts
+@@ -78,6 +78,8 @@ export interface ClauseEntry {
+   readonly role: readonly ClauseRole[];
+   readonly specAnchor: string;
+   readonly specFile?: string;
++  /** Atomic signed-statement slots; these are not executable checks or score credit. */
++  readonly statementSlotIds?: readonly string[];
+   readonly text: string;
+ }
+ 
+@@ -2586,6 +2588,7 @@ const SECTION_6: readonly ClauseEntry[] = [
+     applicability: "the publisher revises a registered processing-permission profile",
+     observable: "review-only",
+     caseIds: [],
++    statementSlotIds: ["6.8-7"],
+     gapNote:
+       "The obligation binds how a party holds, uses or disposes of data after delivery, or its internal handling of lifecycle state, which neither the target adapter nor the client fixture observes.",
+   },
+@@ -2599,6 +2602,7 @@ const SECTION_6: readonly ClauseEntry[] = [
+     applicability: "a processing permission is registered",
+     observable: "review-only",
+     caseIds: [],
++    statementSlotIds: ["6.8-8"],
+     gapNote:
+       "The obligation binds how a party holds, uses or disposes of data after delivery, or its internal handling of lifecycle state, which neither the target adapter nor the client fixture observes.",
+   },
+@@ -2612,6 +2616,7 @@ const SECTION_6: readonly ClauseEntry[] = [
+     applicability: "a surviving result may retain or reveal owner data",
+     observable: "review-only",
+     caseIds: [],
++    statementSlotIds: ["6.8-9"],
+     gapNote:
+       "The obligation binds a profile, a registry or an evidence mechanism that Core leaves to a companion document, so no Core wire behavior exists to observe.",
+   },
+@@ -2623,8 +2628,9 @@ const SECTION_6: readonly ClauseEntry[] = [
+     text: "It MUST hold without delivery of any message to the client, and over the whole execution interval of the operation.",
+     specAnchor: "#processing-permissions",
+     applicability: "a surviving result may retain or reveal owner data",
+-    observable: "black-box-http",
++    observable: "review-only",
+     caseIds: [],
++    statementSlotIds: ["6.8-10"],
+   },
+   {
+     clauseId: "6.8-11",
+@@ -2636,6 +2642,7 @@ const SECTION_6: readonly ClauseEntry[] = [
+     applicability: "a profile defines a registered processing permission",
+     observable: "review-only",
+     caseIds: [],
++    statementSlotIds: ["6.8-11"],
+     gapNote:
+       "The obligation binds how a party holds, uses or disposes of data after delivery, or its internal handling of lifecycle state, which neither the target adapter nor the client fixture observes.",
+   },
+@@ -2649,8 +2656,9 @@ const SECTION_6: readonly ClauseEntry[] = [
+     applicability: "a profile defines a registered processing permission",
+     observable: "review-only",
+     caseIds: [],
++    statementSlotIds: ["6.8-12a"],
+     gapNote:
+-      "The obligation binds how a party holds, uses or disposes of data after delivery, or its internal handling of lifecycle state, which neither the target adapter nor the client fixture observes.",
++      "The signed slot is the profile publisher duty only (6.8-12a); processor refusal (6.8-12b) requires separate exchange evidence.",
+   },
+   {
+     clauseId: "6.8-13",
+@@ -2662,6 +2670,7 @@ const SECTION_6: readonly ClauseEntry[] = [
+     applicability: "the defining profile covers independent-recipient disclosure",
+     observable: "review-only",
+     caseIds: [],
++    statementSlotIds: ["6.8-13"],
+     gapNote:
+       "The obligation binds how a party holds, uses or disposes of data after delivery, or its internal handling of lifecycle state, which neither the target adapter nor the client fixture observes.",
+   },
+@@ -2673,8 +2682,9 @@ const SECTION_6: readonly ClauseEntry[] = [
+     text: "It MUST specify the data and disclosure operations that approval covers.",
+     specAnchor: "#processing-permissions",
+     applicability: "the defining profile covers independent-recipient disclosure",
+-    observable: "black-box-http",
++    observable: "review-only",
+     caseIds: [],
++    statementSlotIds: ["6.8-14"],
+   },
+   {
+     clauseId: "6.8-15",
+@@ -2684,8 +2694,9 @@ const SECTION_6: readonly ClauseEntry[] = [
+     text: "It MUST define the receiving parties' obligations and the evidence of their acceptance.",
+     specAnchor: "#processing-permissions",
+     applicability: "the defining profile covers independent-recipient disclosure",
+-    observable: "black-box-http",
++    observable: "review-only",
+     caseIds: [],
++    statementSlotIds: ["6.8-15"],
+   },
+   {
+     clauseId: "6.8-16",
+diff --git a/packages/conformance-suite/test/normative-matrix.test.ts b/packages/conformance-suite/test/normative-matrix.test.ts
+index b0263f64..9eb22104 100644
+--- a/packages/conformance-suite/test/normative-matrix.test.ts
++++ b/packages/conformance-suite/test/normative-matrix.test.ts
+@@ -14,6 +14,7 @@ import { evidenceProcedureFor } from "../src/requirements/evidence-plans.ts";
+ import { CLAUSE_MATRIX, DEFAULT_SPEC_VERSION, hasClauseCheck } from "../src/requirements/matrix.ts";
+ import { makeSpecLocator, missingVerbatimCitations, verbatimClauseFragments } from "../src/requirements/spec-scan.ts";
+ import { sourceDeclarationCheckId } from "../src/source/declaration-evidence.ts";
++import { EXTERNAL_ACTOR_STATEMENT_DUTIES } from "../src/source/family-statements.ts";
+ import { ALL_CASES } from "../src/suite.ts";
+ 
+ const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
+@@ -322,3 +323,19 @@ test("every case a clause lists runs in a role that the clause binds", () => {
+   );
+   assert.deepEqual(stray, []);
+ });
++
++test("processing profile and registry rows cite signed slots, not executable coverage", () => {
++  const slots = new Map(EXTERNAL_ACTOR_STATEMENT_DUTIES.map(({ requirement }) => [requirement.id, requirement]));
++  for (let number = 7; number <= 15; number += 1) {
++    const id = `6.8-${number}`;
++    const slotId = number === 12 ? `${id}a` : id;
++    const row = clauses.find((entry) => entry.clauseId === id);
++    assert.ok(row, id);
++    assert.deepEqual(row.statementSlotIds, [slotId]);
++    assert.equal(row.observable, "review-only");
++    assert.deepEqual(row.caseIds, []);
++    assert.equal(hasClauseCheck(row), false);
++    assert.equal(slots.get(slotId)?.evidenceMethod, "signed-statement");
++    assert.equal(slots.get(slotId)?.role, number === 8 ? "registry-maintainer" : "profile-publisher");
++  }
++});

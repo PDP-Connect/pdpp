@@ -1,0 +1,196 @@
+diff --git a/packages/conformance-suite/src/harness/families/resources.ts b/packages/conformance-suite/src/harness/families/resources.ts
+--- a/packages/conformance-suite/src/harness/families/resources.ts
++++ b/packages/conformance-suite/src/harness/families/resources.ts
+@@ -211,5 +211,7 @@
+ export const UNHELD_RECORD_PROBE_ID = "pdpp-unheld-probe";
+ export const UNISSUED_TOKEN_PROBE = "pdpp-not-issued-token";
++export const SYNC_LATE_INSERT_TITLE = "synthetic write after page one";
+ 
+ export type ResourceFault =
++  | "8.L2255b"
+   | "RS-1"
+@@ -289,2 +291,3 @@
+ export const RESOURCE_FAULTS = [
++  "8.L2255b",
+   "RS-1",
+diff --git a/packages/conformance-suite/src/harness/standins/resources-faults.ts b/packages/conformance-suite/src/harness/standins/resources-faults.ts
+--- a/packages/conformance-suite/src/harness/standins/resources-faults.ts
++++ b/packages/conformance-suite/src/harness/standins/resources-faults.ts
+@@ -9,1 +9,1 @@
+-import { UNHELD_RECORD_PROBE_ID, UNISSUED_TOKEN_PROBE } from "../families/resources.ts";
++import { SYNC_LATE_INSERT_TITLE, UNHELD_RECORD_PROBE_ID, UNISSUED_TOKEN_PROBE } from "../families/resources.ts";
+@@ -885,1 +885,21 @@
++  // A synthetic write after page one leaks into a continuation of the same session.
++  "8.L2255b": ({ exchange, names, records, reply }) => {
++    if (!(reply.status === 200 && isRecordsList(exchange.path) && exchange.query.has("cursor") &&
++      exchange.query.get("limit") === "1" && exchange.query.has("changes_since") && exchange.query.get("changes_since") !== "beginning")) {
++      return;
++    }
++    const late = records().find((row) => row.stream === names.streams.primary &&
++      row.instance_id === names.instances.first && row.id === names.records.added &&
++      row.data.title === SYNC_LATE_INSERT_TITLE);
++    const body = parsed(reply);
++    if (late === undefined || !Array.isArray(body.data)) {
++      return;
++    }
++    return withJson(reply, {
++      ...body,
++      data: [{ object: "record", id: late.id, instance_id: late.instance_id, stream: late.stream,
++        data: { id: late.id, title: SYNC_LATE_INSERT_TITLE } }, ...body.data.slice(1)],
++    });
++  },
++
+   // A blob is served to a token whose readable records do not reference it.
+diff --git a/packages/conformance-suite/src/tests/resource-family-sync.ts b/packages/conformance-suite/src/tests/resource-family-sync.ts
+--- a/packages/conformance-suite/src/tests/resource-family-sync.ts
++++ b/packages/conformance-suite/src/tests/resource-family-sync.ts
+@@ -7,5 +7,6 @@
+ import type { PdppResponse } from "../harness/http.ts";
+ import type { FamilyCase } from "../harness/runner.ts";
+ import type { AssertionOutcome } from "../report/result.ts";
+ import { timeMarkers, tokenDisclosure } from "./record-continuation.ts";
++import { lateInsert } from "./resource-family-horizon.ts";
+ import {
+@@ -553,3 +554,4 @@
+ export const SYNC_CASES: readonly FamilyCase<"resources">[] = [
+   delta,
++  lateInsert,
+   terminalOnly,
+diff --git a/packages/conformance-suite/src/tests/resource-family-horizon.ts b/packages/conformance-suite/src/tests/resource-family-horizon.ts
+new file mode 100644
+--- /dev/null
++++ b/packages/conformance-suite/src/tests/resource-family-horizon.ts
+@@ -0,0 +1,94 @@
++// Copyright The PDP-Connect Contributors
++// SPDX-License-Identifier: Apache-2.0
++
++import { SYNC_LATE_INSERT_TITLE } from "../harness/families/resources.ts";
++import type { PdppResponse } from "../harness/http.ts";
++import { decodedListReply, defineCase, grantOf, input, object, Observation, resourceDecision, rows } from "./resource-family-kit.ts";
++
++const PAGE_LIMIT = 20;
++const list = (response: PdppResponse) => object(response.json);
++const hasRecord = (response: PdppResponse, id: string, instance: string, requireLive = true) =>
++  rows(list(response).data).some((entry) => {
++    const row = object(entry);
++    return row.id === id && row.instance_id === instance && (!requireLive || row.deleted !== true);
++  });
++const checkpoint = (response: PdppResponse) => {
++  const page = list(response);
++  return page.has_more === false && typeof page.next_changes_since === "string" && page.next_changes_since.length > 0
++    ? page.next_changes_since
++    : undefined;
++};
++
++export const lateInsert = defineCase("mid-session-insert-waits-for-terminal-checkpoint", ["8.L2255b"], async (family) => {
++  const { instances, records, streams } = family.fixture.cast;
++  const write = input(family.controls?.write, "A control that writes the disposable fixture during a resumed session");
++  const path = `/streams/${streams.primary}/records`;
++  const seen = new Observation("A write between pages of a resumed sync session", true);
++  const { token } = await grantOf(family, [{ name: streams.primary, fields: ["id", "title"], instanceIds: [instances.first] }]);
++  const read = (since: string, limit: string, cursor?: string) =>
++    seen.get(family, path, { token, query: { changes_since: since, limit, cursor } });
++  const initial = await read("beginning", "100");
++  const prior = input(decodedListReply(initial) && checkpoint(initial), "A decoded terminal checkpoint from the initial sync");
++  if (hasRecord(initial, records.added, instances.first)) {
++    return seen.unobservable("An initially absent insertion-witness record");
++  }
++  const patch = (id: string, title: string) =>
++    write({ kind: "patch", stream: streams.primary, instanceId: instances.first, id, data: { title } });
++  await patch(records.shared, "first horizon witness");
++  await patch(records.blobbed, "second horizon witness");
++  const first = await read(prior, "1");
++  const firstPage = list(first);
++  let cursor = input(
++    decodedListReply(first) &&
++      firstPage.has_more === true &&
++      typeof firstPage.next_cursor === "string" &&
++      firstPage.next_cursor,
++    "A decoded non-terminal first page of the resumed synchronization"
++  );
++  await write({
++    kind: "upsert",
++    stream: streams.primary,
++    instanceId: instances.first,
++    id: records.added,
++    data: { id: records.added, title: SYNC_LATE_INSERT_TITLE, created_at: "2026-04-01T00:00:00Z" },
++  });
++  try {
++    const continued = new Set<string>();
++    for (let n = 0; n < PAGE_LIMIT && !continued.has(cursor); n += 1) {
++      continued.add(cursor);
++      // biome-ignore lint/performance/noAwaitInLoops: Every page's cursor selects the next exchange.
++      const page = await read(prior, "1", cursor);
++      const decide = (reply: PdppResponse, matches: () => boolean, success: string, failure: string) =>
++        seen.expectDecision(resourceDecision(reply, matches, "a decoded sync response", decodedListReply(reply)), success, failure);
++      decide(
++        page,
++        () => decodedListReply(page) && !hasRecord(page, records.added, instances.first, false),
++        "A continuation page omitted the post-horizon insert.",
++        "A continuation returned the post-horizon insert or refused the valid continuation."
++      );
++      if (seen.failed) return seen.outcome();
++      const terminal = checkpoint(page);
++      if (terminal !== undefined) {
++        // biome-ignore lint/performance/noAwaitInLoops: The terminal checkpoint is the witness for starting the next session.
++        const subsequent = await read(terminal, "100");
++        if (decodedListReply(subsequent) && list(subsequent).has_more === true) {
++          return seen.unobservable("A terminal next session with the one inserted fixture record");
++        }
++        decide(
++          subsequent,
++          () => decodedListReply(subsequent) && hasRecord(subsequent, records.added, instances.first),
++          "The next session surfaced the inserted fixture record.",
++          "The next session did not surface the inserted fixture record."
++        );
++        return seen.outcome();
++      }
++      const next = list(page).next_cursor;
++      if (list(page).has_more !== true || typeof next !== "string" || next.length === 0) break;
++      cursor = next;
++    }
++  } catch (error) {
++    if (seen.failed) return seen.outcome();
++    throw error;
++  }
++  return seen.unobservable("A terminal checkpoint reached within the disposable fixture page bound");
++});
+diff --git a/packages/conformance-suite/test/pdpp-suite-sync-horizons.test.ts b/packages/conformance-suite/test/pdpp-suite-sync-horizons.test.ts
+new file mode 100644
+--- /dev/null
++++ b/packages/conformance-suite/test/pdpp-suite-sync-horizons.test.ts
+@@ -0,0 +1,34 @@
++// Copyright The PDP-Connect Contributors
++// SPDX-License-Identifier: Apache-2.0
++
++import assert from "node:assert/strict";
++import test from "node:test";
++import { runFamilyAssertions } from "../src/harness/runner.ts";
++import { startResourceStandIn } from "../src/harness/standins/resources.ts";
++import { RESOURCE_CASES } from "../src/tests/resource-family.ts";
++
++const RECORD = "8.L2255b";
++
++test("late inserts are held until the next sync and a synthetic early insert fails", async () => {
++  const testCase = RESOURCE_CASES.find(({ caseId }) =>
++    caseId === "8.L2255b/mid-session-insert-waits-for-terminal-checkpoint");
++  assert.ok(testCase, "the resumed-session insertion case must be registered");
++  for (const fault of [undefined, RECORD] as const) {
++    // biome-ignore lint/performance/noAwaitInLoops: Isolated clean and faulty stores.
++    const peer = await startResourceStandIn();
++    try {
++      peer.fault(fault);
++      // biome-ignore lint/performance/noAwaitInLoops: Isolated clean and faulty stores.
++      const results = await runFamilyAssertions(testCase, { families: { resources: peer } });
++      assert.equal(results.length, 1);
++      const result = results[0];
++      assert.equal(result?.outcome, fault ? "fail" : "pass");
++      assert.match(JSON.stringify(result), /cursor present: true/u);
++      assert.ok(!JSON.stringify(result).includes("synthetic write after page one"));
++      if (fault === undefined) assert.match(JSON.stringify(result), /The next session surfaced/u);
++    } finally {
++      // biome-ignore lint/performance/noAwaitInLoops: Never leave an isolated fixture running.
++      await peer.close();
++    }
++  }
++});

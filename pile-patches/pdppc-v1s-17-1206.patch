@@ -1,0 +1,115 @@
+diff --git a/packages/conformance-suite/src/tests/family-registry.ts b/packages/conformance-suite/src/tests/family-registry.ts
+index a82383c5..16f79382 100644
+--- a/packages/conformance-suite/src/tests/family-registry.ts
++++ b/packages/conformance-suite/src/tests/family-registry.ts
+@@ -10,6 +10,7 @@ import { AUTHORIZATION_CASES } from "./authorization-family.ts";
+ import { HELD_DATA_FAMILY_CASES } from "./held-data-family.ts";
+ import { RESOURCE_CASES } from "./resource-family.ts";
+ import { TOKEN_LIFECYCLE_CASES } from "./token-family.ts";
++import { V1_RENDERED_PURPOSE_DESCRIPTION } from "./v1-01-migrate-authorization-s17.ts";
+ 
+ /**
+  * Every registered family's cases. A family joins the assessment plan by adding
+@@ -17,7 +18,7 @@ import { TOKEN_LIFECYCLE_CASES } from "./token-family.ts";
+  * and each reports the missing family adapter as a named input.
+  */
+ export const FAMILY_CASES: { readonly [Kind in keyof FamilyAdapters]?: readonly FamilyCase<Kind>[] } = {
+-  authorization: AUTHORIZATION_CASES,
++  authorization: [...AUTHORIZATION_CASES, ...V1_RENDERED_PURPOSE_DESCRIPTION],
+   heldData: HELD_DATA_FAMILY_CASES,
+   resources: RESOURCE_CASES,
+   sourceArtifacts: SOURCE_ARTIFACT_CASES,
+diff --git a/packages/conformance-suite/src/harness/standins/v1-01-migrate-authorization-s17.ts b/packages/conformance-suite/src/harness/standins/v1-01-migrate-authorization-s17.ts
+new file mode 100644
+index 00000000..ef11768c
+--- /dev/null
++++ b/packages/conformance-suite/src/harness/standins/v1-01-migrate-authorization-s17.ts
+@@ -0,0 +1,26 @@
++// Copyright The PDP-Connect Contributors
++// SPDX-License-Identifier: Apache-2.0
++import { createAuthorizationStandIn } from "./authorization.ts";
++
++const FIXTURE_PARAGRAPH = /<p data-kind="purpose" dir="auto">[^<]+<\/p>/u;
++export function fixture(mode: "ordinary" | "wrong" | "missing") {
++  const family = createAuthorizationStandIn(),
++    { review } = family;
++  if (!review || mode === "ordinary") {
++    return family;
++  }
++  return {
++    ...family,
++    async review(...args: Parameters<typeof review>) {
++      const result = await review(...args);
++      if (!result?.renderedHtml) {
++        return result;
++      }
++      const { renderedHtml, ...rest } = result;
++      if (mode === "missing") {
++        return rest;
++      }
++      return { ...rest, renderedHtml: renderedHtml.replace(FIXTURE_PARAGRAPH, "") };
++    },
++  };
++}
+diff --git a/packages/conformance-suite/src/tests/v1-01-migrate-authorization-s17.ts b/packages/conformance-suite/src/tests/v1-01-migrate-authorization-s17.ts
+new file mode 100644
+index 00000000..6c30b456
+--- /dev/null
++++ b/packages/conformance-suite/src/tests/v1-01-migrate-authorization-s17.ts
+@@ -0,0 +1,27 @@
++// Copyright The PDP-Connect Contributors
++// SPDX-License-Identifier: Apache-2.0
++import type { FamilyCase } from "../harness/runner.ts";
++import { requirementRecords } from "../requirements/records/index.ts";
++import { input, oauth, observed, reviewFrom, selection } from "./authorization-family-support.ts";
++export const V1_RENDERED_PURPOSE_DESCRIPTION: readonly FamilyCase<"authorization">[] = [
++  {
++    caseId: "6.R1091-2/authorization-family-rendered-purpose-description",
++    family: "authorization",
++    requirements: requirementRecords(["6.R1091-2"]),
++    async run(family) {
++      const message = "Organize these synthetic records into a reading list.";
++      const client = await oauth(family);
++      const review = await reviewFrom(family, await client.direct([selection({ purpose_description: message })]));
++      const html = input(review.renderedHtml, "Captured final rendered owner purpose for the ordinary fixture");
++      if (!html.includes('data-kind="access"')) {
++        return { outcome: "not-verified", missingInput: "Recognized context for the captured owner-review rendering" };
++      }
++      return observed(
++        "Rendered consent of an ordinary requester with a purpose description",
++        html.includes(`<p data-kind="purpose" dir="auto">${message}</p>`),
++        "The fixture consent surface displayed the supplied description in the purpose field.",
++        "The supported fixture surface omitted or changed the supplied description in the purpose field."
++      );
++    },
++  },
++];
+diff --git a/packages/conformance-suite/test/v1-01-migrate-authorization-s17.test.ts b/packages/conformance-suite/test/v1-01-migrate-authorization-s17.test.ts
+new file mode 100644
+index 00000000..6e4b09ba
+--- /dev/null
++++ b/packages/conformance-suite/test/v1-01-migrate-authorization-s17.test.ts
+@@ -0,0 +1,23 @@
++// Copyright The PDP-Connect Contributors
++// SPDX-License-Identifier: Apache-2.0
++import assert from "node:assert/strict";
++import { test } from "node:test";
++import { runFamilyAssertions } from "../src/harness/runner.ts";
++import { fixture } from "../src/harness/standins/v1-01-migrate-authorization-s17.ts";
++import { V1_RENDERED_PURPOSE_DESCRIPTION } from "../src/tests/v1-01-migrate-authorization-s17.ts";
++
++for (const [mode, want] of [
++  ["ordinary", "pass"],
++  ["wrong", "fail"],
++  ["missing", "not-verified"],
++] as const) {
++  test(`captured review evidence: ${mode}`, async () => {
++    const [entry] = V1_RENDERED_PURPOSE_DESCRIPTION;
++    assert.ok(entry);
++    const a = await runFamilyAssertions(entry, { families: { authorization: fixture(mode) } });
++    assert.deepEqual(
++      a.map((x) => x.outcome),
++      [want]
++    );
++  });
++}

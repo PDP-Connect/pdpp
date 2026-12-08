@@ -1,0 +1,193 @@
+diff --git a/packages/conformance-suite/src/harness/families/resources.ts b/packages/conformance-suite/src/harness/families/resources.ts
+--- a/packages/conformance-suite/src/harness/families/resources.ts
++++ b/packages/conformance-suite/src/harness/families/resources.ts
+@@ -184,6 +184,8 @@
+       readonly contentType: string;
+     }[];
+     readonly cast: ResourceCast;
++    /** Positive detail-read control that independently declares its evidence type. */
++    readonly evidenceProfile?: { readonly type: string };
+     readonly sourceId: string;
+     /**
+      * The instances this store really holds, when it holds fewer than the cast names (a server with one
+diff --git a/packages/conformance-suite/src/harness/standins/resources.ts b/packages/conformance-suite/src/harness/standins/resources.ts
+--- a/packages/conformance-suite/src/harness/standins/resources.ts
++++ b/packages/conformance-suite/src/harness/standins/resources.ts
+@@ -7,7 +7,7 @@
+ // so that it can add the owner DELETE the peer lacks, and so that each
+ // requirement's fault changes one observed behavior and nothing else.
+ 
+-import { createHash, randomBytes } from "node:crypto";
++import { createHash, generateKeyPairSync, randomBytes, sign } from "node:crypto";
+ import type { IncomingMessage } from "node:http";
+ import { createServer } from "node:http";
+ import { startClientFixture } from "../client-adapter.ts";
+@@ -51,7 +51,15 @@
+ }
+ 
+ /** A fresh, in-process peer for the resources family. */
+-export async function startResourceStandIn(names: ResourceNames = DEFAULT_NAMES): Promise<ResourceStandIn> {
++const SHAPE_PROFILE = "urn:example:pdpp-conformance:evidence-shape-v1";
++type EvidenceFixture = "clean" | "marks-verified" | "marks-unverified";
++
++export async function startResourceStandIn(
++  names: ResourceNames = DEFAULT_NAMES,
++  evidenceFixture?: EvidenceFixture
++): Promise<ResourceStandIn> {
++  // Positive control for item shape, not an independently validated profile.
++  const attester = evidenceFixture === undefined ? undefined : generateKeyPairSync("ed25519");
+   const seeded = resourceData(names);
+   let records: ClientFixtureRecord[] = seeded.initialRecords();
+   const peer = await startClientFixture(undefined, undefined, undefined, undefined, {
+@@ -302,6 +310,30 @@
+         grantedRange: (candidate, stream) => issued.get(candidate)?.find(({ name }) => name === stream)?.timeRange,
+       };
+       reply = (active ? await FAULTS[active](context) : undefined) ?? upstream;
++      if (attester && !owner && exchange.method === "GET" && RECORD_PATH.test(exchange.path) && reply.status === 200) {
++        const body = object(parseJson(reply.body));
++        const title = object(body.data).title;
++        if (body.stream === names.streams.primary && body.id === names.records.shared && typeof title === "string") {
++          const publicKey = attester.publicKey.export({ type: "spki", format: "der" });
++          const assertion = {
++            type: SHAPE_PROFILE,
++            attester: { role: "resource_server", id: createHash("sha256").update(publicKey).digest("hex") },
++            covers: ["/title"],
++          };
++          const proof = sign(
++            null,
++            Buffer.from(JSON.stringify([assertion, body.stream, body.id, body.instance_id, title])),
++            attester.privateKey
++          ).toString("base64url");
++          const item = {
++            ...assertion,
++            proof: { signature: proof },
++            ...(evidenceFixture === "marks-verified" ? { verified: true } : {}),
++            ...(evidenceFixture === "marks-unverified" ? { unverified: true } : {}),
++          };
++          reply = jsonReply(reply.status, { ...body, evidence: [item] }, reply.headers);
++        }
++      }
+     }
+     response.setHeader("Connection", "close");
+     response.writeHead(reply.status, reply.headers);
+@@ -351,6 +383,7 @@
+     ],
+     fixture: {
+       sourceId: SOURCE_ID,
++      ...(attester ? { evidenceProfile: { type: SHAPE_PROFILE } } : {}),
+       cast: seeded.cast,
+       streams: seeded.streamFixtures,
+       blobs: [
+diff --git a/packages/conformance-suite/src/tests/family-registry.ts b/packages/conformance-suite/src/tests/family-registry.ts
+--- a/packages/conformance-suite/src/tests/family-registry.ts
++++ b/packages/conformance-suite/src/tests/family-registry.ts
+@@ -8,6 +8,7 @@
+ import { SOURCE_ARTIFACT_CASES } from "../source/family.ts";
+ import { AUTHORIZATION_CASES } from "./authorization-family.ts";
+ import { HELD_DATA_FAMILY_CASES } from "./held-data-family.ts";
++import { EVIDENCE_PROFILE_SHAPE_CASE } from "./resource-family-evidence.ts";
+ import { RESOURCE_CASES } from "./resource-family.ts";
+ import { TOKEN_LIFECYCLE_CASES } from "./token-family.ts";
+ 
+@@ -19,7 +20,7 @@
+ export const FAMILY_CASES: { readonly [Kind in keyof FamilyAdapters]?: readonly FamilyCase<Kind>[] } = {
+   authorization: AUTHORIZATION_CASES,
+   heldData: HELD_DATA_FAMILY_CASES,
+-  resources: RESOURCE_CASES,
++  resources: [...RESOURCE_CASES, EVIDENCE_PROFILE_SHAPE_CASE],
+   sourceArtifacts: SOURCE_ARTIFACT_CASES,
+   tokens: TOKEN_LIFECYCLE_CASES,
+ };
+diff --git a/packages/conformance-suite/src/tests/resource-family-evidence.ts b/packages/conformance-suite/src/tests/resource-family-evidence.ts
+new file mode 100644
+--- /dev/null
++++ b/packages/conformance-suite/src/tests/resource-family-evidence.ts
+@@ -0,0 +1,50 @@
++// Copyright The PDP-Connect Contributors
++// SPDX-License-Identifier: Apache-2.0
++
++import { defineCase, grantOf, input, instanceQuery, object, Observation } from "./resource-family-kit.ts";
++
++/** A verification marker inside the opaque profile proof is not an envelope marker. */
++export function hasEvidenceVerificationMarker(items: readonly unknown[]): boolean {
++  return items.some((item) => {
++    const fields = object(item);
++    return Object.hasOwn(fields, "verified") || Object.hasOwn(fields, "unverified");
++  });
++}
++
++export const EVIDENCE_PROFILE_SHAPE_CASE = defineCase(
++  "profile-evidence-items-have-no-verification-marker",
++  ["4.7-29b"],
++  async (family) => {
++    const profile = input(family.fixture.evidenceProfile, "A declared evidence-serving detail-read control");
++    const { instances, records, streams } = family.fixture.cast;
++    const { token } = await grantOf(family, [
++      { name: streams.primary, fields: ["id", "title"], instanceIds: [instances.first] },
++    ]);
++    const seen = new Observation("Evidence item marker on a served record", true);
++    const route = `/streams/${encodeURIComponent(streams.primary)}/records/${encodeURIComponent(records.shared)}`;
++    const reply = await seen.get(family, route, { token, query: instanceQuery(family, instances.first) });
++    const row = object(reply.json);
++    if (reply.status !== 200 || row.object !== "record" || row.id !== records.shared || row.stream !== streams.primary) {
++      return seen.unobservable("A decoded detail response for the evidence-serving control");
++    }
++    const items: readonly unknown[] = Array.isArray(row.evidence) ? row.evidence : [];
++    if (hasEvidenceVerificationMarker(items)) {
++      seen.expect(false, "", "A served item marked its own verification state.", [reply]);
++      return seen.outcome();
++    }
++    const hasControl = items.some((item) => {
++      const candidate = object(item);
++      const attester = object(candidate.attester);
++      return candidate.type === profile.type &&
++        typeof attester.role === "string" && attester.role.trim() !== "" &&
++        typeof attester.id === "string" && attester.id.trim() !== "" &&
++        Array.isArray(candidate.covers) && candidate.covers.includes("/title") &&
++        Object.hasOwn(candidate, "proof") && Object.hasOwn(object(row.data), "title");
++    });
++    if (!hasControl) {
++      return seen.unobservable("At least one served item of the control's declared evidence type");
++    }
++    seen.expect(true, "Served evidence items omitted verification markers.", "", [reply]);
++    return seen.outcome();
++  }
++);
+diff --git a/packages/conformance-suite/test/pdpp-suite-evidence-profile.test.ts b/packages/conformance-suite/test/pdpp-suite-evidence-profile.test.ts
+new file mode 100644
+--- /dev/null
++++ b/packages/conformance-suite/test/pdpp-suite-evidence-profile.test.ts
+@@ -0,0 +1,33 @@
++// Copyright The PDP-Connect Contributors
++// SPDX-License-Identifier: Apache-2.0
++
++import assert from "node:assert/strict";
++import { test } from "node:test";
++import { runFamilyAssertions } from "../src/harness/runner.ts";
++import { startResourceStandIn } from "../src/harness/standins/resources.ts";
++import { registeredFamilyCaseList } from "../src/tests/family-registry.ts";
++import { EVIDENCE_PROFILE_SHAPE_CASE, hasEvidenceVerificationMarker } from "../src/tests/resource-family-evidence.ts";
++
++test("4.7-29b judges a positive served item and both seeded marker faults", async () => {
++  assert.ok(registeredFamilyCaseList().some(({ caseId }) => caseId === EVIDENCE_PROFILE_SHAPE_CASE.caseId));
++  assert.equal(hasEvidenceVerificationMarker([{ proof: { verified: true } }]), false);
++  for (const [mode, expected] of [
++    ["clean", "pass"],
++    ["marks-verified", "fail"],
++    ["marks-unverified", "fail"],
++    [undefined, "not-verified"],
++  ] as const) {
++    const peer = await startResourceStandIn(undefined, mode);
++    try {
++      const [row] = await runFamilyAssertions(EVIDENCE_PROFILE_SHAPE_CASE, { families: { resources: peer } });
++      assert.equal(row?.outcome, expected, mode);
++      if (row && "evidence" in row) {
++        const evidence = JSON.stringify(row.evidence);
++        assert.ok(!evidence.includes("signature"));
++        assert.ok(!evidence.includes("urn:example:pdpp-conformance"));
++      }
++    } finally {
++      await peer.close();
++    }
++  }
++});

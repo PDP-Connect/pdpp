@@ -1,0 +1,187 @@
+diff --git a/packages/conformance-suite/src/tests/client-records.ts b/packages/conformance-suite/src/tests/client-records.ts
+--- a/packages/conformance-suite/src/tests/client-records.ts
++++ b/packages/conformance-suite/src/tests/client-records.ts
+@@ -292,7 +292,72 @@
+   });
+ }
+ 
++async function observeRequiredRecordField(client: ClientUnderTest | undefined, detailRead: boolean) {
++  const issued = grant();
++  const streams = issued.streams.map((stream) => ({ ...stream, required_fields: ["id", "title"] }));
++  return await withReader(client, details({ ...issued, streams }), { fullSchema: FULL_SCHEMA }, async (session) => {
++    const { bearer, fixture, reader } = session;
++    const readRecord = reader.readRecord;
++    if (detailRead && !readRecord) {
++      return unverified("Requires the application's exact-record read output.");
++    }
++    const path = detailRead ? `${PATH}/${ROW.id}` : PATH;
++    async function read(record: SyncRecord, observation: string) {
++      fixture.configure({ kind: "page", records: [record] });
++      const start = fixture.requestLog().length;
++      const result = await (detailRead && readRecord ? readRecord.call(reader, STREAM, ROW.id, INSTANCE) : reader.readPage(STREAM));
++      const evidence = completedReadEvidence(fixture.requestLog().slice(start), path, bearer, 200, observation);
++      return { evidence, result };
++    }
++    const complete = await read(
++      ROW,
++      "Fixture record includes the issued required fields; an unrelated schema field is absent."
++    );
++    const incomplete = await read(
++      { ...ROW, data: { id: ROW.id } },
++      "The same fixture record is missing a known stored value named by the issued required-field list."
++    );
++    if (
++      incomplete.evidence &&
++      incomplete.result.ok &&
++      incomplete.result.records?.some((record) => record.id === ROW.id && record.instance_id === INSTANCE)
++    ) {
++      return fail("The reader accepted an incomplete record despite the issued field expectation.", [incomplete.evidence]);
++    }
++    if (
++      !complete.evidence ||
++      !released(complete.result, ROW) ||
++      !incomplete.evidence ||
++      incomplete.result.ok ||
++      incomplete.result.records?.length !== 0
++    ) {
++      return unverified("Requires a successful complete-record control and an observable incomplete-record refusal.");
++    }
++    return pass([complete.evidence, incomplete.evidence]);
++  });
++}
++
+ export const CLIENT_RECORD_CASES: readonly ConformanceCase[] = [
++  {
++    caseId: "CL-33b/required-stored-field-is-expected-in-list-and-detail",
++    clauseId: "CL-33b",
++    assertion: "A record with a stored value for an issued required field is not accepted as complete without it.",
++    observation: { kind: "adapter-observed" },
++    async run({ client }) {
++      const list = await observeRequiredRecordField(client, false);
++      if (list.outcome === "fail") {
++        return list;
++      }
++      const detail = await observeRequiredRecordField(client, true);
++      if (detail.outcome === "fail") {
++        return detail;
++      }
++      if (list.outcome === "pass" && detail.outcome === "pass") {
++        return pass([...(list.evidence ?? []), ...(detail.evidence ?? [])]);
++      }
++      return list.outcome === "pass" ? detail : list;
++    },
++  },
+   {
+     caseId: "CL-33/mandatory-fields-follow-the-issued-grant-before-disclosure",
+     requirementId: "CL-33",
+diff --git a/packages/conformance-suite/src/harness/standins/client-readers.ts b/packages/conformance-suite/src/harness/standins/client-readers.ts
+--- a/packages/conformance-suite/src/harness/standins/client-readers.ts
++++ b/packages/conformance-suite/src/harness/standins/client-readers.ts
+@@ -49,6 +49,19 @@
+       }[];
+     };
+     const grant = token.authorization_details?.[0]?.grant;
++    function allowsRecord(stream: string, record: SyncRecord) {
++      const entry = Array.isArray(grant?.streams)
++        ? grant.streams.find((candidate) => candidate.name === stream)
++        : undefined;
++      const required: unknown = entry?.required_fields;
++      const data = "data" in record ? record.data : undefined;
++      return (
++        has("accept-incomplete-required-record") ||
++        !data ||
++        !Array.isArray(required) ||
++        required.every((field: unknown) => typeof field === "string" && Object.hasOwn(data, field))
++      );
++    }
+     const validate = fullSchema && new Ajv({ strict: false }).compile(fullSchema);
+     const context = JSON.stringify([fixtureUrl, grant?.subject, grant?.client, grant?.source, "fixture_stream"]);
+     const proofItem = (record: SyncRecord, type: string, role: string) => {
+@@ -78,10 +91,12 @@
+             headers: { Authorization: `Bearer ${token.access_token}`, "PDPP-Version": "0.1" },
+           }
+         );
++        const record = rs.ok ? ((await rs.json()) as SyncRecord) : null;
++        const acceptable = record !== null && allowsRecord(stream, record);
+         return {
+-          ok: rs.ok,
++          ok: rs.ok && acceptable,
+           status: rs.status,
+-          records: rs.ok ? [(await rs.json()) as SyncRecord] : [],
++          records: record && acceptable ? [record] : [],
+           sourceClaims: {
+             recordAbsent: rs.status === 404 && has("miss-means-source-absent"),
+             collectionComplete: false,
+@@ -148,7 +163,7 @@
+             sourceClaims: { recordAbsent: false, collectionComplete: has("empty-means-complete") },
+           };
+         }
+-        if (has("require-full-schema") && validate && !validate(row.data)) {
++        if (!allowsRecord(stream, row) || (has("require-full-schema") && validate && !validate(row.data))) {
+           return refused;
+         }
+         if (row.data.target?.redacted) {
+diff --git a/packages/conformance-suite/src/requirements/matrix.ts b/packages/conformance-suite/src/requirements/matrix.ts
+--- a/packages/conformance-suite/src/requirements/matrix.ts
++++ b/packages/conformance-suite/src/requirements/matrix.ts
+@@ -10353,10 +10353,10 @@
+     specAnchor: "#conformance",
+     applicability: "always",
+     observable: "adapter-observed",
+-    caseIds: ["CL-33/mandatory-fields-follow-the-issued-grant-before-disclosure"],
+-    partial: true,
+-    gapNote:
+-      "The client's effective required-field set is compared with the grant it received, with a full schema declared beside it, so a set inferred from the declaration fails. The client's reaction to a returned record that lacks a required field is not exercised.",
++    caseIds: [
++      "CL-33/mandatory-fields-follow-the-issued-grant-before-disclosure",
++      "CL-33b/required-stored-field-is-expected-in-list-and-detail",
++    ],
+   },
+   {
+     clauseId: "8.17-20",
+diff --git a/packages/conformance-suite/test/pdpp-suite-partial-client-distinct.test.ts b/packages/conformance-suite/test/pdpp-suite-partial-client-distinct.test.ts
+new file mode 100644
+--- /dev/null
++++ b/packages/conformance-suite/test/pdpp-suite-partial-client-distinct.test.ts
+@@ -0,0 +1,41 @@
++// Copyright The PDP-Connect Contributors
++// SPDX-License-Identifier: Apache-2.0
++
++import assert from "node:assert/strict";
++import { it } from "node:test";
++import { createPdppClientUnderTest } from "../src/harness/client-adapter.ts";
++import { makeContext, runCase } from "../src/harness/runner.ts";
++import { openRecordReaderWith } from "../src/harness/standins/client-readers.ts";
++import { CLAUSE_MATRIX, isPartialFor } from "../src/requirements/matrix.ts";
++import { ReferenceTargetAdapter } from "../src/targets/reference-adapter.ts";
++import { CLIENT_CASES } from "../src/tests/client.ts";
++
++it("attributes CL-33b only to an observable required-field decision", async () => {
++  const caseId = "CL-33b/required-stored-field-is-expected-in-list-and-detail";
++  const clause = CLAUSE_MATRIX.find((entry) => entry.clauseId === "CL-33b");
++  assert.ok(clause?.caseIds.includes(caseId));
++  assert.equal(isPartialFor(clause, "client"), false);
++  const check = CLIENT_CASES.find((candidate) => candidate.caseId === caseId);
++  assert.ok(check);
++  const client = await createPdppClientUnderTest();
++  try {
++    const context = { ...makeContext(new ReferenceTargetAdapter(), []), client };
++    const run = (defects: string[]) => runCase(check, {
++      ...context,
++      client: { ...client, openRecordReader: openRecordReaderWith(new Set(defects)) },
++    });
++    const clean = await run([]);
++    assert.equal(clean.outcome, "pass", clean.detail ?? "");
++    assert.equal(clean.evidence?.length, 4);
++    for (const evidence of clean.evidence ?? []) {
++      assert.deepEqual(evidence.request.headers, {});
++      assert.deepEqual(evidence.response?.headers, {});
++      assert.doesNotMatch(JSON.stringify(evidence), /Notebook|row-a|Bearer/);
++    }
++    const broken = await run(["accept-incomplete-required-record"]);
++    assert.equal(broken.outcome, "fail", broken.detail ?? "");
++    assert.equal((await runCase(check, context)).outcome, "not-verified");
++  } finally {
++    await client.fixture.close();
++  }
++});
