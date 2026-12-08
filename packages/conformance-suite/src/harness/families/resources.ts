@@ -281,6 +281,25 @@ export type ResourceFault =
   | "RS-22b"
   | "8.L2218a"
   | "8.L2218b"
+  | "8.10-1"
+  | "8.L2179a"
+  | "8.L2179b"
+  | "8.L2179c"
+  | "8.L2179d"
+  | "8.L2183a"
+  | "8.L2185a"
+  | "8.L2193a"
+  | "8.10-10"
+  | "8.L2195a"
+  | "8.10-5"
+  | "8.10-6"
+  | "8.L2195d"
+  | "8.L2195e"
+  | "8.L2048a"
+  | "RS-16b"
+  | "8.L2187a"
+  | "8.L2197a"
+  | "8.L2197b"
   | "8.L2232c"
   | "7-1402-8";
 export type ResourceStandIn = StandInFamily<ResourcesFamily, ResourceControls, ResourceFault> & {
@@ -356,6 +375,25 @@ export const RESOURCE_FAULTS = [
   "RS-22b",
   "8.L2218a",
   "8.L2218b",
+  "8.10-1",
+  "8.L2179a",
+  "8.L2179b",
+  "8.L2179c",
+  "8.L2179d",
+  "8.L2183a",
+  "8.L2185a",
+  "8.L2193a",
+  "8.10-10",
+  "8.L2195a",
+  "8.10-5",
+  "8.10-6",
+  "8.L2195d",
+  "8.L2195e",
+  "8.L2048a",
+  "RS-16b",
+  "8.L2187a",
+  "8.L2197a",
+  "8.L2197b",
   "8.L2232c",
   "7-1402-8",
 ] as const satisfies readonly ResourceFault[];
