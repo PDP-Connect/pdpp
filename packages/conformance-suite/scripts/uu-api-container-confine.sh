@@ -28,6 +28,9 @@ fi
 
 # Property 1: no network.
 for iface in /sys/class/net/*; do
+  # Interfaces are directories (links to devices). Control files such as
+  # bonding_masters, present in Docker Desktop's VM kernel, are not interfaces.
+  [[ -d "$iface" ]] || continue
   [[ "$(basename -- "$iface")" == lo ]] && continue
   echo "Refusing to run: network interface $(basename -- "$iface") exists. Start the container with --network none." >&2
   exit 64
