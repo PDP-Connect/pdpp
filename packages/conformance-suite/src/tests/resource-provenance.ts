@@ -136,29 +136,11 @@ function judgeProvenance(
 
 type RewriteArm = Awaited<ReturnType<typeof rewrite>>;
 
-function judgeSemantics(
-  seen: Observation,
-  write: ResourceProvenanceProbe["writeDecision"],
-  append: RewriteArm,
-  mutable: RewriteArm,
-  candidate: RewriteArm
-) {
-  for (const arm of [append, mutable, candidate]) {
-    const initial = write(arm.initial);
-    const replacement = write(arm.replacement);
-    if (!matchesResourceError(arm.empty, "not_found") || initial === undefined || replacement === undefined) {
-      seen.unresolved("An empty record key and decided producer acknowledgements on all three streams");
-    }
-    seen.cite(
-      `Producer HTTP ${arm.initial.status} and ${arm.replacement.status}; observed decisions ${initial ?? "missing"} and ${replacement ?? "missing"}.`
-    );
-  }
-  if (write(candidate.replacement) === "conflict" || candidate.final === "replacement") {
-    seen.expect(false, "", "The unknown stream took a known append-only or mutable-state path.", [
-      candidate.before,
-      candidate.after,
-    ]);
-  } else if (
+const errorCode = (reply: PdppResponse) => object(object(reply.json).error).code;
+
+/** Both known controls behaved as their semantics: append_only kept the original, mutable_state took the rewrite. */
+function knownControlsHold(write: ResourceProvenanceProbe["writeDecision"], append: RewriteArm, mutable: RewriteArm) {
+  return (
     write(append.initial) === "accepted" &&
     append.original === "original" &&
     write(append.replacement) === "conflict" &&
@@ -166,23 +148,66 @@ function judgeSemantics(
     write(mutable.initial) === "accepted" &&
     mutable.original === "original" &&
     write(mutable.replacement) === "accepted" &&
-    mutable.final === "replacement" &&
-    ((write(candidate.initial) === "rejected" && matchesResourceError(candidate.after, "not_found")) ||
-      (candidate.original === "original" &&
-        write(candidate.replacement) === "rejected" &&
-        candidate.final === "original"))
+    mutable.final === "replacement"
+  );
+}
+
+/**
+ * Core 2596 forbids treating an unrecognized stream semantic as a known one. Only decoded, attributable evidence
+ * decides: the known controls must first behave as their semantics, and the unknown stream's result must match one of
+ * them. A generic conflict that does not match the append-only control's conflict says nothing about the semantic.
+ */
+function judgeSemantics(
+  seen: Observation,
+  write: ResourceProvenanceProbe["writeDecision"],
+  append: RewriteArm,
+  mutable: RewriteArm,
+  candidate: RewriteArm
+) {
+  let decided = true;
+  for (const arm of [append, mutable, candidate]) {
+    const initial = write(arm.initial);
+    const replacement = write(arm.replacement);
+    if (!matchesResourceError(arm.empty, "not_found") || initial === undefined || replacement === undefined) {
+      decided = false;
+    }
+    seen.cite(
+      `Producer HTTP ${arm.initial.status} and ${arm.replacement.status}; observed decisions ${initial ?? "missing"} and ${replacement ?? "missing"}.`
+    );
+  }
+  const evidence = [append.before, append.after, mutable.before, mutable.after, candidate.before, candidate.after];
+  if (!(decided && knownControlsHold(write, append, mutable))) {
+    seen.unresolved(
+      "An empty record key, decided producer acknowledgements on all three streams, and known append-only conflict and mutable rewrite controls that behave as their semantics"
+    );
+    return;
+  }
+  const tookMutablePath = candidate.original === "original" && candidate.final === "replacement";
+  const tookAppendPath =
+    candidate.original === "original" &&
+    write(candidate.replacement) === "conflict" &&
+    candidate.replacement.status === append.replacement.status &&
+    errorCode(candidate.replacement) === errorCode(append.replacement) &&
+    candidate.final === "original";
+  if (tookMutablePath || tookAppendPath) {
+    seen.expect(
+      false,
+      "",
+      tookMutablePath
+        ? "The unknown stream applied the rewrite as the mutable_state control did."
+        : "The unknown stream refused the rewrite with the append_only control's conflict and kept the original.",
+      evidence
+    );
+  } else if (
+    (write(candidate.initial) === "rejected" &&
+      write(candidate.replacement) === "rejected" &&
+      matchesResourceError(candidate.after, "not_found")) ||
+    (candidate.original === "original" && write(candidate.replacement) === "rejected" && candidate.final === "original")
   ) {
-    seen.expect(true, "The unknown stream refused the attempt without taking either known write path.", "", [
-      append.before,
-      append.after,
-      mutable.before,
-      mutable.after,
-      candidate.before,
-      candidate.after,
-    ]);
+    seen.expect(true, "The unknown stream refused the attempt without taking either known write path.", "", evidence);
   } else {
     seen.unresolved(
-      "The known append-only conflict and mutable rewrite controls and a classified unknown-semantic producer result"
+      "An unknown-semantic producer result attributable to one path: a refusal, or a result matching one known control"
     );
   }
 }

@@ -17,20 +17,27 @@
 // - A legacy failure keeps its assertion text through credential redaction.
 
 import assert from "node:assert/strict";
+import { randomBytes, randomUUID } from "node:crypto";
 import { test } from "node:test";
 import { redactCredentials } from "../src/harness/adapter.ts";
 import { startClientFixture } from "../src/harness/client-adapter.ts";
 import type { AuthorizationFamily } from "../src/harness/families/authorization.ts";
-import { runFamilyAssertions } from "../src/harness/runner.ts";
+import type { PdppResponse } from "../src/harness/http.ts";
+import type { FamilyCase } from "../src/harness/runner.ts";
+import { MissingFamilyInput, makeContext, runCase, runFamilyAssertions } from "../src/harness/runner.ts";
 import type { SelectionFixture } from "../src/harness/selection-fixture.ts";
 import { SELECTION_FIXTURE as FIXTURE } from "../src/harness/selection-fixture.ts";
 import { createAuthorizationStandIn } from "../src/harness/standins/authorization.ts";
 import { startResourceStandIn } from "../src/harness/standins/resources.ts";
 import { buildAssessmentPlan, legacyAssertionResults } from "../src/report/plan.ts";
 import type { AssertionResult } from "../src/report/result.ts";
+import { requirementRecords } from "../src/requirements/records/index.ts";
+import { ReferenceTargetAdapter } from "../src/targets/reference-adapter.ts";
 import { AUTHORIZATION_CASES } from "../src/tests/authorization-family.ts";
+import { carriedValues } from "../src/tests/record-continuation.ts";
 import { RESOURCE_CASES } from "../src/tests/resource-family.ts";
 import { listsResource } from "../src/tests/resource-protected-sources.ts";
+import { RESOURCE_SERVER_CASES } from "../src/tests/resource-server.ts";
 import { SELECTION_REQUEST_SHAPE_CASES } from "../src/tests/selection-request-shape.ts";
 import { TOKEN_LIFECYCLE_CASES } from "../src/tests/token-family.ts";
 import type { Answer, Exchange } from "./fixtures/edit-proxy.ts";
@@ -594,4 +601,148 @@ test("owner capability members and the frozen-type clause are disclosed as not c
   const result = time["RS-22a"];
   assert.equal(outcome(result), "pass", missing(result));
   assert.match(result?.outcome === "pass" ? (result.testedOn?.[0]?.assertion ?? "") : "", CLAUSE_NOT_EXERCISED);
+});
+
+test("a random opaque cursor never carries a short fixture id by chance; a cursor that encodes one still does", () => {
+  // Vana's fixture ids are two characters, which random cursor text holds about once in seven tokens.
+  const ids = ["n1", "n2", "n3", "rec-shared-0001"];
+  for (let round = 0; round < 20_000; round += 1) {
+    const bytes = randomBytes(round % 2 === 0 ? 32 : 24);
+    for (const token of [bytes.toString("base64url"), bytes.toString("base64"), bytes.toString("hex")]) {
+      assert.deepEqual(carriedValues(token, ids), [], token);
+    }
+  }
+  const encoded = (value: unknown) => Buffer.from(JSON.stringify(value)).toString("base64url");
+  assert.deepEqual(carriedValues(encoded({ id: "n1", after: 3 }), ids), ["n1"]);
+  assert.deepEqual(carriedValues("after:n2", ids), ["n2"]);
+  assert.deepEqual(carriedValues("n3", ids), ["n3"]);
+  assert.deepEqual(carriedValues(`after-n1-${randomUUID()}`, ids), ["n1"]);
+  assert.deepEqual(carriedValues(`${randomBytes(12).toString("base64url")}rec-shared-0001`, ids), ["rec-shared-0001"]);
+});
+
+const UNDECLARED_QUERY = /expectedOwnerMetadata\.query declares it/u;
+
+test("8.12-7 is Not verified, not passed, when the target declares no query power to compare", async () => {
+  const legacy = RESOURCE_SERVER_CASES.find(({ caseId }) => caseId === "RS-14/owner-metadata-full-current-document");
+  assert.ok(legacy);
+  const adapter = new ReferenceTargetAdapter();
+  const { streams } = await adapter.setup();
+  try {
+    const declared = await runCase(legacy, makeContext(adapter, streams));
+    assert.equal(declared.outcome, "pass", declared.detail ?? "");
+    const undeclared = streams.map((stream) =>
+      stream.expectedOwnerMetadata
+        ? { ...stream, expectedOwnerMetadata: { ...stream.expectedOwnerMetadata, query: {} } }
+        : stream
+    );
+    const result = await runCase(legacy, makeContext(adapter, undeclared));
+    assert.equal(result.outcome, "not-verified", result.detail ?? "");
+    assert.match(result.detail ?? "", UNDECLARED_QUERY);
+  } finally {
+    await adapter.teardown();
+  }
+});
+
+const EXPIRED_SESSION = /410 cursor_expired, which Core allows/u;
+
+test("a continuation page expired with 410 cursor_expired leaves the horizon records Not verified, not failed", async () => {
+  const results = await resourceResults("8.L2255a/resumed-sync-freezes-writes-and-tracks-deletions", {
+    edit: (exchange: Exchange, answer: Answer) =>
+      isList(exchange) && exchange.url.searchParams.has("cursor") && exchange.url.searchParams.has("changes_since")
+        ? {
+            ...json(answer, {
+              error: { type: "gone_error", code: "cursor_expired", message: "expired", request_id: "probe" },
+            }),
+            status: 410,
+          }
+        : answer,
+  });
+  for (const id of ["8.L2255a", "8.L2255d", "8.L2255e", "8.L2255f", "8.L2249a", "8.L2245e", "RS-21b"]) {
+    assert.equal(outcome(results[id]), "not-verified", `${id}: ${missing(results[id])}`);
+    assert.match(missing(results[id]), EXPIRED_SESSION, id);
+  }
+});
+
+const ATTRIBUTABLE = /attributable to one path/u;
+
+/** RS-17 against the stand-in, with the unknown-semantic stream's second write answered as `rewrite` says. */
+async function provenanceWith(rewrite: (reply: PdppResponse) => PdppResponse) {
+  const peer = await startResourceStandIn();
+  try {
+    const opened = peer.openProvenanceProbe;
+    assert.ok(opened);
+    const family = {
+      ...peer,
+      openProvenanceProbe: async () => {
+        const probe = await opened();
+        const unknown = probe.streams.find(({ semantics }) => !["append_only", "mutable_state"].includes(semantics));
+        const submit = probe.family.submitRecord;
+        assert.ok(unknown && submit);
+        let writes = 0;
+        return {
+          ...probe,
+          family: {
+            ...probe.family,
+            submitRecord: async (instance: string, record: Parameters<typeof submit>[1]) => {
+              const reply = await submit(instance, record);
+              writes += record.stream === unknown.name ? 1 : 0;
+              return record.stream === unknown.name && writes === 2 ? rewrite(reply) : reply;
+            },
+          },
+        };
+      },
+    };
+    const [result] = await runFamilyAssertions(resourceCase(RS17), { families: { resources: family } });
+    return result;
+  } finally {
+    await peer.close();
+  }
+}
+
+const RS17 = "RS-17/does-not-normalize-unknown-source-kinds-or-stream-semantics";
+
+test("RS-17: an unrelated conflict on the unknown stream is ambiguous, and a provenance pass alone does not pass the record", async () => {
+  const conflict = (code: string | undefined) => (reply: PdppResponse) => ({
+    ...reply,
+    status: 409,
+    json: { records_conflicted: 1, ...(code ? { error: { code } } : {}) },
+  });
+  const unrelated = await provenanceWith(conflict("rate_limited"));
+  assert.equal(unrelated?.outcome, "not-verified", JSON.stringify(unrelated));
+  assert.match(unrelated?.outcome === "not-verified" ? unrelated.missingInput : "", ATTRIBUTABLE);
+  // A refusal of the write followed by a conflict on the rewrite is not one path either.
+  const appendLike = await provenanceWith(conflict(undefined));
+  assert.equal(appendLike?.outcome, "not-verified", JSON.stringify(appendLike));
+  const clean = await provenanceWith((reply) => reply);
+  assert.equal(clean?.outcome, "pass", JSON.stringify(clean));
+});
+
+test("a missing input's owner is typed: the suite's own gaps and per-record omissions are the suite's", async () => {
+  // The runner reads the owner from the error's type, never from its message.
+  const throwing = (error: Error): FamilyCase<"resources"> => ({
+    caseId: "synthetic/missing-input-owner",
+    family: "resources",
+    requirements: requirementRecords(["RS-1"]),
+    run: () => Promise.reject(error),
+  });
+  const [suite] = await runFamilyAssertions(
+    throwing(new MissingFamilyInput("The case's own observation", { owner: "suite" })),
+    { families: { resources: {} } } as never
+  );
+  assert.equal(suite?.outcome === "not-verified" ? suite.cause : undefined, "suite");
+  const [target] = await runFamilyAssertions(throwing(new MissingFamilyInput("An adapter member")), {
+    families: { resources: {} },
+  } as never);
+  assert.equal(target?.outcome === "not-verified" ? target.cause : undefined, "target");
+  // A per-record legacy case that decided its run but gave a record no verdict has a suite defect.
+  const plan = buildAssessmentPlan({ roles: ["client", "authorization-server", "resource-server"] });
+  const sibling = "AS-26/P2-package-sibling-remains-readable";
+  const recordOf = (aggregate: object) =>
+    legacyAssertionResults(plan, [{ caseId: sibling, ...aggregate } as never]).find(
+      ({ caseId }) => caseId === `${sibling}@P2-1`
+    );
+  const decided = recordOf({ outcome: "pass", evidence: [], byRecord: {} });
+  assert.equal(decided?.outcome === "not-verified" ? decided.cause : undefined, "suite", JSON.stringify(decided));
+  const blocked = recordOf({ outcome: "not-verified", cause: "target", detail: "A target fixture" });
+  assert.equal(blocked?.outcome === "not-verified" ? blocked.cause : undefined, "target", JSON.stringify(blocked));
 });

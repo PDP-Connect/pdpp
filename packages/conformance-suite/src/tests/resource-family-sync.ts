@@ -8,7 +8,13 @@ import type { PdppResponse } from "../harness/http.ts";
 import type { FamilyCase } from "../harness/runner.ts";
 import type { AssertionOutcome } from "../report/result.ts";
 import { isConsentTimeValue } from "../source/consent-time.ts";
-import { POSITION_NAMES, readableTokenPosition, timeMarkers, tokenDisclosure } from "./record-continuation.ts";
+import {
+  carriedValues,
+  POSITION_NAMES,
+  readableTokenPosition,
+  timeMarkers,
+  tokenDisclosure,
+} from "./record-continuation.ts";
 import { lateInsert } from "./resource-family-horizon.ts";
 import {
   dataOf,
@@ -667,7 +673,7 @@ const binding: FamilyCase<"resources"> = {
 
 const SESSION_SHAPE_CASE = "RS-21b/session-order-expansion-and-opaque-tokens";
 const tokenSample = (token: string) =>
-  `The ${token} token, read raw and through percent, base64, base64url and hex decodings, checked for the fixture's record ids, a title, the instance handle, the stored created_at instants, and a numeric ${POSITION_NAMES.join(", ")} member.`;
+  `The ${token} token, read raw and through percent, base64, base64url and hex decodings, checked for the fixture's record ids, a title and the instance handle (a short one only as a whole word in structured text), the stored created_at instants, and a numeric ${POSITION_NAMES.join(", ")} member.`;
 
 // One exchange, four observations: the session's order decides RS-21b; its refusal of expand[] decides
 // 8.12-27; the readable-position check on each token decides 4.4-1 and 4.4-3.
@@ -725,9 +731,13 @@ const sessionShape: FamilyCase<"resources"> = {
         syncToken.adopt(sessionSeen, session);
         const decoded = tokenDisclosure(resume, stamps);
         const leaks = [
-          ...[records.shared, records.blobbed, records.deletable, titles.sharedFirst, instances.first].filter((word) =>
-            resume.includes(word)
-          ),
+          ...carriedValues(resume, [
+            records.shared,
+            records.blobbed,
+            records.deletable,
+            titles.sharedFirst,
+            instances.first,
+          ]),
           ...(decoded ? [decoded] : []),
         ];
         syncToken.expect(
@@ -742,9 +752,13 @@ const sessionShape: FamilyCase<"resources"> = {
       if (typeof cursor === "string") {
         const decoded = tokenDisclosure(cursor, stamps);
         const leaks = [
-          ...[records.shared, records.blobbed, records.deletable, titles.sharedFirst, instances.first].filter((word) =>
-            cursor.includes(word)
-          ),
+          ...carriedValues(cursor, [
+            records.shared,
+            records.blobbed,
+            records.deletable,
+            titles.sharedFirst,
+            instances.first,
+          ]),
           ...(decoded ? [decoded] : []),
         ];
         pageCursor.expect(
