@@ -4,6 +4,7 @@
 // Sub-area 2: reads, projections, field disclosure, time bounds, instances and order.
 
 import type { ResourcesFamily } from "../harness/families/resources.ts";
+import { SPARSE_LIST_PROBE_LIMIT } from "../harness/families/resources.ts";
 import type { PdppResponse } from "../harness/http.ts";
 import type { FamilyCase } from "../harness/runner.ts";
 import { MissingFamilyInput } from "../harness/runner.ts";
@@ -689,6 +690,72 @@ const topLevelFields = defineCase("fields-are-top-level-names-only", ["8.L2223c"
   return seen.outcome();
 });
 
+// Core 2212: grant scope and a narrower request are both applied to a stream list.
+const grantAndRequestedProjection = defineCase(
+  "client-list-applies-grant-and-request-projection",
+  ["8.L2212a"],
+  async (family) => {
+    const { instances, streams, records } = family.fixture.cast;
+    const path = `/streams/${encodeURIComponent(streams.primary)}/records`;
+    const { token: broad } = await grantOf(family, [
+      { name: streams.primary, fields: ["id", "title"], instanceIds: [instances.first, instances.second] },
+    ]);
+    const { token: narrow } = await grantOf(family, [
+      { name: streams.primary, fields: ["id", "title"], instanceIds: [instances.first] },
+    ]);
+    const seen = new Observation("Client stream list with an explicit sparse fieldset", true);
+    const both = await seen.get(family, path, { token: broad, query: { limit: SPARSE_LIST_PROBE_LIMIT } });
+    const first = await seen.get(family, path, { token: narrow, query: { limit: SPARSE_LIST_PROBE_LIMIT } });
+    if (
+      object(both.json).has_more !== false ||
+      !decodedListReply(both) ||
+      !dataOf(both).some((row) => row.id === records.secondOnly && row.instance_id === instances.second)
+    ) {
+      return seen.unobservable("A broad list control showing a fixture row in the other instance");
+    }
+    if (
+      object(first.json).has_more !== false ||
+      !decodedListReply(first) ||
+      !dataOf(first).some(
+        (row) =>
+          row.id === records.shared && row.instance_id === instances.first && typeof object(row.data).title === "string"
+      )
+    ) {
+      return seen.unobservable("A narrowed control showing the granted title before sparse projection");
+    }
+    const projected = await seen.get(family, path, {
+      token: narrow,
+      query: { limit: SPARSE_LIST_PROBE_LIMIT, fields: "id" },
+    });
+    if (decodedListReply(projected) && object(projected.json).has_more === true) {
+      return seen.unobservable("A complete sparse list for the narrowed fixture grant");
+    }
+    const expected = dataOf(both)
+      .filter((row) => row.instance_id === instances.first)
+      .map((row) => `${row.instance_id}/${row.id}`);
+    seen.expect(true, "The broad and instance-restricted controls supplied comparable rows.", "", [both, first]);
+    seen.expectDecision(
+      resourceDecision(
+        projected,
+        () =>
+          projected.status === 200 &&
+          sameSet(idsOf(projected), expected) &&
+          dataOf(projected).every(
+            (row) =>
+              row.instance_id === instances.first &&
+              object(row.data).id === row.id &&
+              Object.keys(object(row.data)).every((key) => key === "id")
+          ),
+        "decoded client sparse list or structured refusal",
+        decodedListReply(projected)
+      ),
+      "The same granted instance was served and the sparse request withheld the granted title.",
+      "The sparse client list did not apply both the grant's instance restriction and the explicit fieldset."
+    );
+    return seen.outcome();
+  }
+);
+
 export const READ_CASES: readonly FamilyCase<"resources">[] = [
   timeByType,
   invalidExcluded,
@@ -701,4 +768,5 @@ export const READ_CASES: readonly FamilyCase<"resources">[] = [
   defaultOrder,
   pageSize,
   topLevelFields,
+  grantAndRequestedProjection,
 ];

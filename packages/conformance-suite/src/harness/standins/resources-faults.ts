@@ -8,6 +8,7 @@ import type { ClientFixtureRecord } from "../client-resources.ts";
 import type { ResourceFault, ResourceStreamFixture } from "../families/resources.ts";
 import {
   RESOURCE_SCOPE_PROBE_LIMITS as SCOPE_LIMIT,
+  SPARSE_LIST_PROBE_LIMIT,
   SYNC_LATE_INSERT_TITLE,
   UNHELD_RECORD_PROBE_ID,
   UNISSUED_TOKEN_PROBE,
@@ -190,6 +191,18 @@ function horizonFault(id: ResourceFault): Fault {
 }
 
 export const FAULTS: Readonly<Record<ResourceFault, Fault>> = {
+  "8.L2212a": ({ exchange, forward, owner, reply }) =>
+    !owner &&
+    exchange.method === "GET" &&
+    isRecordsList(exchange.path) &&
+    reply.status === 200 &&
+    exchange.query.get("fields") === "id" &&
+    exchange.query.get("limit") === SPARSE_LIST_PROBE_LIMIT &&
+    !exchange.query.has("cursor") &&
+    !exchange.query.has("changes_since")
+      ? forward({ query: without(exchange.query, (key) => key === "fields") })
+      : undefined,
+
   "8.L2416a": ({ exchange, owner, reply }) => {
     const error = object(parsed(reply).error);
     return owner &&

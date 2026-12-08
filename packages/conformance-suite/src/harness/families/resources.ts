@@ -42,7 +42,7 @@ export function describeResourceExchange(response: PdppResponse): string {
   const location = response.headers.has("location");
   const body =
     typeof response.json === "object" && response.json !== null && !Array.isArray(response.json) ? response.json : {};
-  return `${method} ${routeShape(url?.pathname ?? "")} → HTTP ${response.status}; authorization present: ${bearer}; redirect location present: ${location}; instance selector present: ${url?.searchParams.has("instance_id") ?? false}; cursor present: ${url?.searchParams.has("cursor") ?? false}; sync token parameter present: ${url?.searchParams.has("changes_since") ?? false}; next cursor present: ${Object.hasOwn(body, "next_cursor")}; next sync token present: ${Object.hasOwn(body, "next_changes_since")}`;
+  return `${method} ${routeShape(url?.pathname ?? "")} → HTTP ${response.status}; authorization present: ${bearer}; redirect location present: ${location}; instance selector present: ${url?.searchParams.has("instance_id") ?? false}; explicit fields present: ${url?.searchParams.has("fields") ?? false}; cursor present: ${url?.searchParams.has("cursor") ?? false}; sync token parameter present: ${url?.searchParams.has("changes_since") ?? false}; next cursor present: ${Object.hasOwn(body, "next_cursor")}; next sync token present: ${Object.hasOwn(body, "next_changes_since")}`;
 }
 
 /** One stream of an ordinary client selection. The adapter arranges it through normal OAuth review. */
@@ -359,7 +359,10 @@ export const SYNC_LATE_INSERT_TITLE = "synthetic write after page one";
 
 export const RESOURCE_SCOPE_PROBE_LIMITS = { perStream: "96", fanIn: "97", unrestricted: "98" } as const;
 
+export const SPARSE_LIST_PROBE_LIMIT = "94";
+
 export type ResourceFault =
+  | "8.L2212a"
   | "4.7-14a"
   | "4.7-14b"
   | "4.7-14c"
@@ -493,6 +496,7 @@ export type ResourceStandIn = StandInFamily<ResourcesFamily, ResourceControls, R
   close: () => Promise<void>;
 };
 export const RESOURCE_FAULTS = [
+  "8.L2212a",
   "4.7-14a",
   "4.7-14b",
   "4.7-14c",
