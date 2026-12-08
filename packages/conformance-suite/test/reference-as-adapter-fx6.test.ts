@@ -516,7 +516,7 @@ test("the token grant verdict compares the same OAuth result and introspected be
         return Response.json(tokenBody);
       }
       if (url.endsWith("/.well-known/oauth-authorization-server")) {
-        return Response.json({ introspection_endpoint: "https://as.example/introspect" });
+        return Response.json({ issuer: config.asUrl, introspection_endpoint: "https://as.example/introspect" });
       }
       if (url.endsWith("/introspect")) {
         assert.equal(new URLSearchParams(String(init?.body)).get("token"), tokenBody.access_token);

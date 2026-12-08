@@ -622,7 +622,7 @@ test("a server that refuses the optional instance_id on a record read is judged 
   }
 });
 
-test("a bare 404 cannot certify a time exclusion or an uncovered instance", async () => {
+test("a bare 404 fails the time and instance exclusion probes with issued grants", async () => {
   const peer = await startResourceStandIn();
   const { cast } = peer.fixture;
   const invalid = new Set(cast.time.constrained.flatMap((entry) => entry.invalid.map(({ id }) => id)));
@@ -639,7 +639,7 @@ test("a bare 404 cannot certify a time exclusion or an uncovered instance", asyn
     for (const id of ["RS-22c", "RS-23a"]) {
       // biome-ignore lint/performance/noAwaitInLoops: exercise each negative oracle in sequence.
       const result = await collapsedFamilyCase(byId(id), { families: { resources: front.family } });
-      assert.equal(result.outcome, "not-verified", JSON.stringify(result));
+      assert.equal(result.outcome, "fail", JSON.stringify(result));
     }
   } finally {
     await front.close();

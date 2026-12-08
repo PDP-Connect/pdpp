@@ -79,7 +79,7 @@ test("RS-22c does not take an inert 200 for the control that a valid record is r
   );
 });
 
-test("RS-2a cannot verify an undecoded excluded-record 404", async () => {
+test("RS-2a fails an unstructured excluded-record 404 after a valid narrow grant", async () => {
   await behind(
     {
       edit: (exchange, answer) =>
@@ -87,7 +87,7 @@ test("RS-2a cannot verify an undecoded excluded-record 404", async () => {
     },
     async (family) => {
       const result = await runFamilyCase(byId("RS-2a"), { families: { resources: family } });
-      assert.equal(result.outcome, "not-verified", JSON.stringify(result));
+      assert.equal(result.outcome, "fail", JSON.stringify(result));
     }
   );
 });
