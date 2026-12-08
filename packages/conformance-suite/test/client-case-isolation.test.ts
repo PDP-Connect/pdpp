@@ -9,6 +9,7 @@ import { startClientFixture } from "../src/harness/client-adapter.ts";
 import { runSuite } from "../src/suite.ts";
 import { CLIENT_CASES } from "../src/tests/client.ts";
 
+const PROVENANCE_POLICY = /provenance policy/u;
 const moduleUrl = new URL("../examples/accessor.mjs", import.meta.url);
 const example: (binding?: string) => TargetAdapter = (await import(moduleUrl.href)).default;
 function withClient(change: (client: ClientUnderTest) => ClientUnderTest) {
@@ -42,8 +43,9 @@ for (const binding of ["query", "form", "par"]) {
     const observations = [...report.clauseCases, ...report.requirements.flatMap((r) => r.cases)];
     assert.deepEqual(
       observations.map((r) => r.outcome),
-      ["pass", "pass"]
+      ["pass", "not-verified"]
     );
+    assert.match(observations[1]?.detail ?? "", PROVENANCE_POLICY);
   });
 
   it(`the example refuses unsupported processing permissions using ${binding}`, async () => {

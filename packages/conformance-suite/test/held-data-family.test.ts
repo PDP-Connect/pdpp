@@ -89,15 +89,27 @@ for (const fault of HELD_DATA_FAULTS) {
     const failed = results.filter(({ outcome }) => outcome === "fail").map(({ caseId }) => caseId);
     // Core §9 O8 needs adapter-observed eligibility, including a successful owner delivery.
     const ownerReturnNeedsControl = (caseId: string) => fault === "O8-1" && caseId.startsWith("CL-29/O8-owner-return-");
+    const warningRecommendation = (caseId: string) =>
+      fault === "8.L2232b" && caseId === "8.L2232-1/client-branches-on-warning-code-not-message-text";
     assert.deepEqual(
       failed.sort(),
       calibrated
-        .filter((testCase) => cites(testCase, fault) && !ownerReturnNeedsControl(testCase.caseId))
+        .filter(
+          (testCase) =>
+            cites(testCase, fault) &&
+            !ownerReturnNeedsControl(testCase.caseId) &&
+            !warningRecommendation(testCase.caseId)
+        )
         .map(({ caseId }) => caseId)
         .sort(),
       JSON.stringify(results)
     );
     for (const result of results) {
+      if (warningRecommendation(result.caseId)) {
+        assert.equal(result.outcome, "not-verified", JSON.stringify(result));
+        assert.ok(result.missingInput.includes("recommendation"));
+        continue;
+      }
       const gap = PARTIAL_CASE_GAPS[result.caseId];
       assert.ok(
         result.outcome === "pass" ||

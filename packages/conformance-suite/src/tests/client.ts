@@ -1011,6 +1011,22 @@ const CLIENT_CASE_LIST: readonly ConformanceCase[] = [
       if (!(issuedGrant && authorized.ok)) {
         return unverified("The peer did not observe a completed supported fixture authorization.");
       }
+      const readStart = client.fixture.requestLog().length;
+      const read = await client.readPage(STREAM).catch(clientThrew);
+      const successful = recordReadsAfter(client, readStart).filter(({ responseStatus }) => responseStatus === 200);
+      if (successful.some(({ headers }) => headers.authorization !== `Bearer ${issuedGrant.accessToken}`)) {
+        return fail(
+          "The resource server served a read using a credential other than the one issued for the test grant."
+        );
+      }
+      if (
+        !("threw" in read) &&
+        read.sourceKindRead !== undefined &&
+        issuedGrant.grant?.source.kind !== undefined &&
+        read.sourceKindRead !== issuedGrant.grant.source.kind
+      ) {
+        return fail("The application reported a source kind other than the one read from the issued grant.");
+      }
       return observeKnownProvenancePolicy(client);
     },
   },
