@@ -1,0 +1,90 @@
+diff --git a/apps/site/src/lib/app-directory-sources.test.ts b/apps/site/src/lib/app-directory-sources.test.ts
+index 1ecfa01a..d4a7303e 100644
+--- a/apps/site/src/lib/app-directory-sources.test.ts
++++ b/apps/site/src/lib/app-directory-sources.test.ts
+@@ -3,8 +3,12 @@
+ 
+ import assert from "node:assert/strict";
+ import test from "node:test";
++import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
++import { tmpdir } from "node:os";
++import { join } from "node:path";
+ import type { ConnectorSnapshot } from "./app-directory.ts";
+-import { readConnectorSnapshot } from "./app-directory-sources.ts";
++import { readBundledConnectorSnapshot, readConnectorSnapshot } from "./app-directory-sources.ts";
++import { publishedArtifactIdentity } from "./connector-catalog.mjs";
+ 
+ function snapshot(names: string[]): ConnectorSnapshot {
+   return {
+@@ -51,3 +55,51 @@ test("an empty or malformed live catalogue falls back too", async (t) => {
+     assert.equal(result, BUNDLED);
+   }
+ });
++
++const artifactDigest = `sha256:${"a".repeat(64)}`;
++
++test("only numeric prerelease identifiers reject leading zeroes", () => {
++  for (const version of ["1.0.0-01", "1.0.0-alpha.01", "1.0.0\n"]) {
++    assert.equal(publishedArtifactIdentity({ version, digest: artifactDigest }), undefined, version);
++  }
++  for (const version of ["1.0.0-0", "1.0.0-0a", "1.0.0+001", "1.0.0-alpha-0.1+000"]) {
++    const identity = { version, digest: artifactDigest };
++    assert.deepEqual(publishedArtifactIdentity(identity), identity, version);
++  }
++});
++
++test("live and bundled catalogue readers preserve the same artifact identity", async (t) => {
++  t.mock.method(console, "warn", () => undefined);
++  const root = await mkdtemp(join(tmpdir(), "pdpp-connector-catalog-"));
++  t.after(() => rm(root, { recursive: true, force: true }));
++  const fixture = snapshot(["Valid", "LeadingZero", "BadDigest"]);
++  const identity = { version: "1.0.0-0a+001", digest: artifactDigest };
++  const raw = {
++    ...fixture,
++    connectors: fixture.connectors.map((connector, i) => ({
++      ...connector,
++      artifact_identity: [
++        identity,
++        { version: "1.0.0-alpha.01", digest: artifactDigest },
++        { version: "1.0.0", digest: fixture.layer_digest },
++      ][i],
++    })),
++  };
++  const dir = join(root, "src", "data");
++  await mkdir(dir, { recursive: true });
++  await writeFile(join(dir, "connector-catalog.json"), JSON.stringify(raw));
++
++  const live = await readConnectorSnapshot({
++    loadLive: async () => raw,
++    readBundled: async () => { throw new Error("live fixture should not fall back"); },
++  });
++  const fallback = await readConnectorSnapshot({
++    loadLive: async () => { throw new Error("offline"); },
++    readBundled: () => readBundledConnectorSnapshot(root),
++  });
++  assert.deepEqual(live, fallback);
++  assert.deepEqual(live.connectors[0]?.artifact_identity, identity);
++  assert.deepEqual(live.connectors.map((c) => c.key), ["valid", "leadingzero", "baddigest"]);
++  assert.equal(Object.hasOwn(live.connectors[1]!, "artifact_identity"), false);
++  assert.equal(Object.hasOwn(live.connectors[2]!, "artifact_identity"), false);
++});
+diff --git a/apps/site/src/lib/connector-catalog.mjs b/apps/site/src/lib/connector-catalog.mjs
+index 96e38861..735b1ed7 100644
+--- a/apps/site/src/lib/connector-catalog.mjs
++++ b/apps/site/src/lib/connector-catalog.mjs
+@@ -60,6 +60,15 @@ export function publishedArtifactIdentity(latest) {
+   const { version, digest } = latest;
+   if (typeof version !== "string" || !/^(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/.test(version) ||
+       typeof digest !== "string" || !/^sha256:[0-9a-f]{64}$/.test(digest)) return undefined;
++  if (version.trim() !== version || digest.trim() !== digest) return undefined;
++  // Only numeric prerelease identifiers prohibit leading zeroes; build
++  // metadata and alphanumeric prerelease identifiers keep their exact bytes.
++  const coreAndPrerelease = version.split("+", 1)[0];
++  const separator = coreAndPrerelease.indexOf("-");
++  if (
++    separator >= 0 &&
++    coreAndPrerelease.slice(separator + 1).split(".").some((id) => /^0[0-9]+$/.test(id))
++  ) return undefined;
+   return { version, digest };
+ }
+ 
