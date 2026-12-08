@@ -7,7 +7,7 @@ import { createHash, createHmac, randomBytes, randomUUID } from "node:crypto";
 import { clientCredentials } from "../client-authentication.ts";
 import { createFixtureGrants } from "../client-grants.ts";
 import { FIXTURE_AS_PATHS, parseAuthorizationDetails } from "../client-oauth.ts";
-import type { ClientFixtureSource, Detail, FixtureGrant } from "../client-selection.ts";
+import type { ClientFixtureOwnerChoice, ClientFixtureSource, Detail, FixtureGrant } from "../client-selection.ts";
 import { approveDetail, DATA_ACCESS, LIFECYCLE_RECOVERY, object, validDataAccessDetail } from "../client-selection.ts";
 import type {
   AuthorizationFault,
@@ -16,7 +16,7 @@ import type {
   OwnerEligibility,
 } from "../families/authorization.ts";
 import { AUTHORIZATION_MEMORY_LIMIT } from "../families/authorization.ts";
-import type { IdentifierElection, IdentityNames } from "../selection-fixture.ts";
+import type { IdentifierElection, IdentityNames, SelectionDecision, SelectionFixture } from "../selection-fixture.ts";
 import { SELECTION_FIXTURE as FIXTURE, DECLARATION_SELECTION_FIXTURE as SEEDS } from "../selection-fixture.ts";
 import { startClientViewResource } from "./authorization-client-view.ts";
 import { createDeclarationRegistry } from "./authorization-declarations.ts";
@@ -452,12 +452,14 @@ export interface AuthorizationStandInOptions {
    * the closed-permission case for AS-14a assumes an AS whose advertised inventory is empty.
    */
   readonly supportsProcessingPermission?: boolean;
+  /** Declaration provisioned by the synthetic source, independently of any request or grant. */
+  readonly selectionDeclaration?: ClientFixtureSource;
 }
 
 export function createAuthorizationStandIn(
   startTime = Date.parse("2026-12-01T00:00:00Z"),
   options: AuthorizationStandInOptions = {}
-): AuthorizationStandIn {
+): AuthorizationStandIn & { readonly selectionFixture: () => SelectionFixture } {
   // The S10-grant-integrity-2 fault is the same absence: the server offers no pushed requests.
   const offersPushedRequests = () => (options.pushedRequests ?? true) && fault !== "S10-grant-integrity-2";
   const supportedEntryPoints = () => allEntryPoints.filter((entry) => offersPushedRequests() || entry !== "pushed");
@@ -466,7 +468,7 @@ export function createAuthorizationStandIn(
   let stateReadable = true;
   let fault: AuthorizationFault | undefined;
   let eligibility: OwnerEligibility = "eligible";
-  let currentDeclaration = source;
+  let currentDeclaration = structuredClone(options.selectionDeclaration ?? source);
   let secondInstance = false;
   let declarationLabel: string | undefined;
   let registeredIdentity: { readonly names: IdentityNames; readonly trusted: boolean } = { names: {}, trusted: false };
@@ -781,8 +783,118 @@ export function createAuthorizationStandIn(
     };
   }
 
-  const family: AuthorizationStandIn = {
+  const family: AuthorizationStandIn & { readonly selectionFixture: () => SelectionFixture } = {
     kind: "authorization",
+    selectionFixture() {
+      async function exchange(request: Request) {
+        const response = await family.request(request);
+        const body: unknown = response.headers.get("content-type")?.includes("application/json")
+          ? await response.json()
+          : undefined;
+        const location = response.headers.get("location");
+        const callback = location ? new URL(location, ORIGIN) : undefined;
+        const bodyError = object(body)?.error;
+        const errorCode = (typeof bodyError === "string" ? bodyError : callback?.searchParams.get("error")) ?? undefined;
+        const url = new URL(request.url);
+        return {
+          callback,
+          outcome: {
+            status: response.status,
+            request: { method: request.method, url: url.origin + url.pathname, headerNames: [...request.headers.keys()] },
+            ...(body === undefined ? {} : { body }),
+            ...(errorCode === undefined ? {} : { errorCode }),
+          },
+        };
+      }
+
+      function post(path: string, form: URLSearchParams) {
+        return exchange(new Request(ORIGIN + path, { method: "POST", body: form }));
+      }
+
+      const selection: SelectionFixture = {
+        clientId: client.id,
+        instanceId: pairwise("instance", `${currentDeclaration.id}:instance-a`, client.id),
+        async submit(details, options) {
+          const verifier = randomBytes(32).toString("base64url");
+          const form = new URLSearchParams({
+            client_id: client.id,
+            redirect_uri: client.redirectUri,
+            response_type: "code",
+            code_challenge_method: "S256",
+            code_challenge: createHash("sha256").update(verifier).digest("base64url"),
+            authorization_details: JSON.stringify(details),
+          });
+          if (options?.clientDisplay) form.set("client_display", JSON.stringify(options.clientDisplay));
+          const pushed = await post(P.par, form);
+          const handle = object(pushed.outcome.body)?.request_uri;
+          if (pushed.outcome.status !== 201 || typeof handle !== "string") {
+            return { outcome: pushed.outcome };
+          }
+          const staged = await exchange(new Request(
+            `${ORIGIN}${P.authorization}?${new URLSearchParams({ client_id: client.id, request_uri: handle })}`
+          ));
+          const reviewUrl = staged.callback;
+          if (reviewUrl?.origin !== ORIGIN || reviewUrl.pathname !== interactionPath) {
+            return { outcome: staged.outcome };
+          }
+          return {
+            outcome: pushed.outcome,
+            async choose(choice) {
+              if (choice.proposedCondition !== undefined || choice.proposedRetention !== undefined) return null;
+              const pending = interactions.get(reviewUrl.searchParams.get("request") ?? "");
+              if (!pending) return null;
+              const requested = Array.isArray(pending.detail.streams) ? pending.detail.streams
+                : typeof pending.detail.selection_preset === "string"
+                  ? pending.declaration.presets?.[pending.detail.selection_preset] ?? []
+                  : [];
+              // Only choices for this transaction affect the review. An omitted offered stream is declined.
+              const streams: Record<string, ClientFixtureOwnerChoice | null> = Object.create(null);
+              for (const member of requested) {
+                const name = object(member)?.name;
+                if (typeof name === "string") streams[name] = null;
+              }
+              for (const { name, fields, timeRange } of choice.streams) {
+                streams[name] = { ...(fields === undefined ? {} : { fields }), ...(timeRange === undefined ? {} : { timeRange }) };
+              }
+              const review = await family.review?.(reviewUrl.href, { streams });
+              if (!review) return null;
+              const approve = async (): Promise<SelectionDecision> => {
+                const response = await review.finish("approve", review.revision);
+                const location = response.headers.get("location");
+                const callback = location ? new URL(location, ORIGIN) : undefined;
+                const code = callback?.searchParams.get("code");
+                if (callback?.origin !== new URL(client.redirectUri).origin || !code) {
+                  const errorCode = callback?.searchParams.get("error");
+                  return { outcome: { status: response.status, ...(errorCode ? { errorCode } : {}) } };
+                }
+                const { outcome } = await post(P.token, new URLSearchParams({
+                  grant_type: "authorization_code", code, client_id: client.id,
+                  redirect_uri: client.redirectUri, code_verifier: verifier,
+                }));
+                const retained = await review.retained();
+                const refreshToken = object(outcome.body)?.refresh_token;
+                return {
+                  outcome,
+                  ...(retained ? { retained } : {}),
+                  ...(typeof refreshToken === "string" ? { refresh: async () => (await post(P.token, new URLSearchParams({
+                    grant_type: "refresh_token", refresh_token: refreshToken, client_id: client.id,
+                  }))).outcome } : {}),
+                };
+              };
+              return review.shown
+                ? { review: {
+                  shown: review.shown,
+                  ...(review.artifact ? { artifact: review.artifact } : {}),
+                  ...(review.earlierSteps ? { earlierSteps: review.earlierSteps } : {}),
+                  approve,
+                } }
+                : { refusal: await approve() };
+            },
+          };
+        },
+      };
+      return selection;
+    },
     limits: [AUTHORIZATION_MEMORY_LIMIT],
     client,
     otherClient,

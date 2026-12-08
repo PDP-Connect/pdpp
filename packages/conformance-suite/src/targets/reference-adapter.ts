@@ -40,6 +40,7 @@ import type { LifecycleDeployment } from "../harness/lifecycle-deployment.ts";
 import { createLifecycleDeployment } from "../harness/standins/lifecycle-deployment.ts";
 import type { Role } from "../requirements/catalog.ts";
 import { checkDeclaration } from "../source/declaration.ts";
+import { createAuthorizationStandIn } from "../harness/standins/authorization.ts";
 import { ReferenceFamilies } from "./reference-families.ts";
 import type { Defect, StreamFixture } from "./reference-server.ts";
 import { ReferenceServer, SEEDED_INSTANCE } from "./reference-server.ts";
@@ -591,6 +592,10 @@ export class ReferenceTargetAdapter implements TargetAdapter {
 
   get families(): Partial<FamilyAdapters> {
     return this.familySupply?.families ?? {};
+  }
+
+  async selectionFixture() {
+    return this.familySupply ? createAuthorizationStandIn().selectionFixture() : null;
   }
 
   async beginFamilyCase(family: keyof FamilyAdapters): Promise<void> {
