@@ -13,6 +13,7 @@ import { createServer } from "node:http";
 import { startClientFixture } from "../client-adapter.ts";
 import { FIXTURE_AS_PATHS } from "../client-oauth.ts";
 import type { ClientFixtureRecord } from "../client-resources.ts";
+import type { EvidenceProfileFixture } from "../evidence-profile-fixture.ts";
 import type {
   ResourceFault,
   ResourceGrant,
@@ -26,6 +27,8 @@ import { closeLoopback, listenLoopback } from "../loopback.ts";
 import { revisedResourceSource } from "../resource-declaration-fixture.ts";
 import type { ResourceNames } from "./resources-data.ts";
 import { DEFAULT_NAMES, resourceData, SOURCE_ID } from "./resources-data.ts";
+import type { EvidenceProfileFault } from "./resources-evidence-profile.ts";
+import { evidenceProfileFront } from "./resources-evidence-profile.ts";
 import type { Exchange, FaultContext, Reply } from "./resources-faults.ts";
 import { FAULTS, jsonReply } from "./resources-faults.ts";
 import { freshnessFront } from "./resources-freshness.ts";
@@ -84,10 +87,12 @@ export async function startResourceStandIn(
     readonly producer?: ProducerFault;
     readonly revision?: RevisionFault;
     readonly ownerFilter?: OwnerFilterFault;
+    readonly evidenceProfile?: EvidenceProfileFault;
   } = {}
 ): Promise<ResourceStandIn> {
   // Positive control for item shape, not an independently validated profile.
   const attester = evidenceFixture === undefined ? undefined : generateKeyPairSync("ed25519");
+  const profile = evidenceProfileFront(faults.evidenceProfile);
   const seeded = resourceData(names);
   const { producer: producerFault, revision: revisionFault, ownerFilter: ownerFilterFault } = faults;
   let [declaration] = seeded.sources;
@@ -323,6 +328,12 @@ export async function startResourceStandIn(
       body: await readBody(request),
     };
     const presented = BEARER.exec(request.headers.authorization ?? "")?.groups?.token;
+    const profileReceipt = profile.receive(exchange, presented);
+    if (profileReceipt) {
+      response.writeHead(profileReceipt.status, profileReceipt.headers);
+      response.end(profileReceipt.body);
+      return;
+    }
     const ingest = PRODUCER_PATH.exec(exchange.path)?.groups?.stream;
     if (exchange.method === "POST" && ingest) {
       const reply =
@@ -457,6 +468,14 @@ export async function startResourceStandIn(
           reply = faultProducerRead(reply, exchange, producerFault);
         }
       }
+      reply = await profile.serve({
+        exchange,
+        reply,
+        token: presented,
+        owner,
+        current: (query) => call({ query }),
+        hidden: (id) => records.find((record) => record.id === id)?.data.body,
+      });
       // Freshness is attached after any fault has run, so a fault for another record never takes it away.
       reply = freshness.attach(
         {
@@ -582,6 +601,69 @@ export async function startResourceStandIn(
     return jsonReply(200, { records_accepted: 1, records_rejected: 0 });
   }
 
+  function submitRecord(instanceId: string, record: Parameters<NonNullable<ResourceStandIn["submitRecord"]>>[1]) {
+    return observeRequest(frontUrl, `/v1/ingest/${encodeURIComponent(record.stream)}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/x-ndjson" },
+      token: ownerToken,
+      query: { connector_instance_id: instanceId },
+      body: JSON.stringify({ type: "RECORD", ...record }),
+    });
+  }
+
+  async function openEvidenceProfile(): Promise<EvidenceProfileFixture> {
+    const stream = names.streams.primary;
+    const instance = names.instances.first;
+    const clientReader = async (fields: readonly string[]) => {
+      const grant = await oauthGrant([{ name: stream, fields, instanceIds: [instance] }]);
+      const issuedGrant = object(grant.issuedGrant);
+      const source = object(issuedGrant.source).id;
+      const client = object(issuedGrant.client).client_id;
+      const subject = object(issuedGrant.subject).id;
+      if (!(typeof source === "string" && typeof client === "string" && typeof subject === "string")) {
+        throw new Error("The issued grant did not establish the evidence fixture's client context.");
+      }
+      return {
+        token: grant.token,
+        audience: { issuer: peer.url, source, client, subject, instance, kind: "client" as const },
+      };
+    };
+    const client = await clientReader(["id", "title"]);
+    const clientWithBody = await clientReader(["id", "title", "body"]);
+    const ownedScope = owned.scopes.get(ownerToken);
+    const binding = ownedScope?.bindings.find((entry) => entry.rs_instance === instance);
+    if (!(ownedScope && binding)) {
+      throw new Error("The owner bearer did not establish the evidence fixture's owner context.");
+    }
+    return profile.open({
+      base: frontUrl,
+      stream,
+      client,
+      clientWithBody,
+      owner: {
+        token: ownerToken,
+        audience: {
+          issuer: peer.url,
+          source: binding.source_id,
+          subject: ownedScope.subject,
+          instance: binding.instance_id,
+          kind: "owner",
+        },
+      },
+      writeRecord: async (id, data) => {
+        const emitted_at = "2026-01-11T00:00:00Z";
+        const receipt = await submitRecord(instance, {
+          key: id,
+          stream,
+          emitted_at,
+          data: { id, created_at: emitted_at, ...data },
+          ...(data === null && { op: "delete" }),
+        });
+        return receipt.status === 200 && object(receipt.json).records_accepted === 1;
+      },
+    });
+  }
+
   return {
     kind: "resources",
     resource: frontUrl,
@@ -618,14 +700,8 @@ export async function startResourceStandIn(
       declaration = next;
       return Promise.resolve();
     },
-    submitRecord: (instanceId, record) =>
-      observeRequest(frontUrl, `/v1/ingest/${encodeURIComponent(record.stream)}`, {
-        method: "POST",
-        headers: { "Content-Type": "application/x-ndjson" },
-        token: ownerToken,
-        query: { connector_instance_id: instanceId },
-        body: JSON.stringify({ type: "RECORD", ...record }),
-      }),
+    openEvidenceProfile,
+    submitRecord,
     controls: { ...peer.tokenLifecycle.controls, write },
     grant: oauthGrant,
     introspection: introspection.facet,

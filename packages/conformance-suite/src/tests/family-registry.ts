@@ -13,6 +13,7 @@ import { RESOURCE_CASES } from "./resource-family.ts";
 import { APPEND_ONLY_CONFLICT_CASE } from "./resource-family-append-only-conflict.ts";
 import { DECLARATION_REVISION_CASE } from "./resource-family-declaration-revision.ts";
 import { EVIDENCE_PROFILE_SHAPE_CASE } from "./resource-family-evidence.ts";
+import { PROFILE_EVIDENCE_CASE } from "./resource-family-evidence-profile.ts";
 import { OWNER_BINDING_LIST_CASE, SEPARATED_HANDLE_CASE } from "./resource-family-introspection.ts";
 import { OWNER_FILTER_CASE } from "./resource-family-owner-filter.ts";
 import { OWNER_QUERY_CASES } from "./resource-family-owner-query.ts";
@@ -37,6 +38,7 @@ export const FAMILY_CASES: { readonly [Kind in keyof FamilyAdapters]?: readonly 
     APPEND_ONLY_CONFLICT_CASE,
     SEPARATED_HANDLE_CASE,
     OWNER_BINDING_LIST_CASE,
+    PROFILE_EVIDENCE_CASE,
   ],
   sourceArtifacts: SOURCE_ARTIFACT_CASES,
   tokens: TOKEN_LIFECYCLE_CASES,

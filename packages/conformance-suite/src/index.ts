@@ -42,6 +42,15 @@ export type {
   RecordedDetailExpansionExchange,
 } from "./harness/detail-expansion-transcript.ts";
 export type {
+  EvidenceProfileAudience,
+  EvidenceProfileFixture,
+  EvidenceProfileItem,
+  EvidenceProfileReader,
+  EvidenceProfileSubmission,
+  SourceEvidenceProof,
+} from "./harness/evidence-profile-fixture.ts";
+export { EVIDENCE_PROFILE_V1 } from "./harness/evidence-profile-fixture.ts";
+export type {
   AuthorizationControls,
   AuthorizationFamily,
   AuthorizationFault,
