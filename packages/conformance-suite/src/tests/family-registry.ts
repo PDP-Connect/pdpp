@@ -34,6 +34,7 @@ import {
   SEPARATED_RESOURCE_CASES,
 } from "./resource-family-separated.ts";
 import { STORAGE_DECISION_CASES } from "./resource-family-storage-decisions.ts";
+import { withTargetInputs } from "./target-inputs.ts";
 import { TOKEN_LIFECYCLE_CASES } from "./token-family.ts";
 
 /**
@@ -98,7 +99,7 @@ export function flattenFamilyCases(
 
 /** Every registered case, once. A case that cites several records is still one case to run. */
 export function registeredFamilyCaseList(): readonly FamilyCase<keyof FamilyAdapters>[] {
-  return flattenFamilyCases(FAMILY_CASES);
+  return flattenFamilyCases(FAMILY_CASES).map(withTargetInputs);
 }
 
 /** The plan's assertions: one per record each registered case cites. */

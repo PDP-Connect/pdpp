@@ -1165,6 +1165,11 @@ export type ConsumedGrantIssuance =
  */
 export interface TargetAdapter {
   /**
+   * The adapter answers inside its own process and sends no HTTP request, so a verdict it decides has no exchange
+   * to cite. Only the bundled self-test target does this. A deployment is reached over HTTP.
+   */
+  readonly answersInProcess?: true;
+  /**
    * What the target can show about Core conditions that gate duties, such as how its AS and RS are deployed.
    * A capability flag never removes a duty; a role manifest or verified metadata declared here can.
    */
@@ -1714,7 +1719,6 @@ export interface TargetAdapter {
    * this hook reports those cases Not verified naming it.
    */
   submitSelection?: (request: SelectionRequest) => Promise<SelectionOutcome | null>;
-
   /** Stable identifier recorded in the report, e.g. "acme-rs". */
   readonly targetId: string;
   /** Version string of the implementation under test, recorded in the report. */

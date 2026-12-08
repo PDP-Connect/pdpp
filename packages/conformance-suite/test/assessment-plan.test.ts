@@ -330,6 +330,14 @@ for (const { role, full, partial } of SERVER_ROWS) {
     );
     assert.equal(bare?.outcome, "not-verified");
     assert.ok(bare?.outcome === "not-verified" && bare.missingInput.includes("recorded exchange"));
+    assert.equal(bare.cause, "suite");
+    // A target that answers in its own process sent nothing to record: the input it lacks is a target reached over HTTP.
+    const inProcess = legacyAssertionResults(plan, [{ ...base, outcome: "pass" }], { answersInProcess: true }).find(
+      ({ caseId }) => caseId === item.caseId
+    );
+    assert.equal(inProcess?.outcome, "not-verified");
+    assert.ok(inProcess?.outcome === "not-verified" && inProcess.missingInput.includes("reached over HTTP"));
+    assert.equal(inProcess.cause, "target");
     const withExchange = legacyAssertionResults(plan, [{ ...base, outcome: "pass", evidence: [exchange] }]).find(
       ({ caseId }) => caseId === item.caseId
     );
@@ -364,6 +372,8 @@ test("distinct observations and maker statements cannot be established by cases 
     assert.equal(record?.outcome, "not-verified");
     assert.ok(record.missingInputs.length > 0);
     assert.equal(record.testedOn, undefined);
+    // A maker statement is the target's to supply; a distinct observation is one this suite could still make.
+    assert.equal(record.cause, scope === "statement" ? "target" : "suite");
   }
 });
 

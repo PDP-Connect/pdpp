@@ -450,6 +450,7 @@ const APPENDIX_A_PURPOSES = new Set(
 export class ReferenceTargetAdapter implements TargetAdapter {
   readonly targetId: string;
   readonly targetVersion = "0.1.0";
+  readonly answersInProcess = true as const;
   readonly roles = ROLES;
   readonly capabilities: TargetCapabilities;
   /** This target's grant schema version (clause 7.4-2's positive control). */

@@ -344,7 +344,9 @@ function legacyOutcome(item: AssertionPlanItem, result: AssertionResult): Assert
       ...observationProvenance(result),
       caseId: result.caseId,
       outcome: "not-verified",
-      cause: "suite",
+      // A `statement` row's missing part is the implementer's own account of an internal property, which no exchange
+      // shows: the target supplies it. A `distinct` row's missing part is an observation this suite could still make.
+      cause: legacy.partial.scope === "statement" ? "target" : "suite",
       missingInput: legacy.gapNote ?? legacy.partial.reason,
     };
   }
@@ -356,13 +358,22 @@ const serverNeedsExchange = (item: AssertionPlanItem, statuses: readonly number[
   item.requirement.role !== "client" && statuses.length === 0;
 
 /** The client role's bridge predates the exchange rule and is unchanged; only server passes take it. */
-function withoutExchange(item: AssertionPlanItem, legacyCaseId: string): AssertionResult {
-  return {
-    caseId: item.caseId,
-    outcome: "not-verified",
-    cause: "suite",
-    missingInput: `A recorded exchange from the same run that decides ${item.requirement.id}; ${legacyCaseId} passed without recording one`,
-  };
+function withoutExchange(item: AssertionPlanItem, legacyCaseId: string, answersInProcess: boolean): AssertionResult {
+  // A target that answers in its own process sends no request for any case to record: that is the target's, not a
+  // case that forgot to record one. The same case records its exchange against a target reached over HTTP.
+  return answersInProcess
+    ? {
+        caseId: item.caseId,
+        outcome: "not-verified",
+        cause: "target",
+        missingInput: `A target reached over HTTP: this target decided ${item.requirement.id} in its own process through ${legacyCaseId}, so no exchange was sent to record`,
+      }
+    : {
+        caseId: item.caseId,
+        outcome: "not-verified",
+        cause: "suite",
+        missingInput: `A recorded exchange from the same run that decides ${item.requirement.id}; ${legacyCaseId} passed without recording one`,
+      };
 }
 
 const passOf = (
@@ -437,7 +448,8 @@ function legacyRecordVerdict(
  */
 export function legacyAssertionResults(
   plan: AssessmentPlan,
-  legacyResults: readonly CaseResult[]
+  legacyResults: readonly CaseResult[],
+  options: { readonly answersInProcess?: boolean } = {}
 ): readonly AssertionResult[] {
   const byCaseId = new Map(legacyResults.map((result) => [result.caseId, result]));
   return plan.cases.flatMap((item): AssertionResult[] => {
@@ -457,7 +469,7 @@ export function legacyAssertionResults(
         return [
           {
             ...(serverNeedsExchange(item, statuses)
-              ? withoutExchange(item, legacy.caseId)
+              ? withoutExchange(item, legacy.caseId, options.answersInProcess === true)
               : passOf(item, evidence, result)),
             ...provenance,
           },

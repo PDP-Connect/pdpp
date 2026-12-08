@@ -60,6 +60,12 @@ export interface FamilyCase<Kind extends keyof FamilyAdapters> {
     outcome: Extract<AssertionOutcome, { outcome: "pass" }>,
     sharedPart: boolean
   ) => AssertionOutcome;
+  /**
+   * Records in `unjudged` that stay Not verified until the TARGET exposes an input the suite cannot supply itself (a
+   * fixture, a trace, a second subject), each naming that input. The report attributes them to the target. A record
+   * only in `unjudged` is one this suite could still observe and has not: it is the suite's.
+   */
+  readonly targetInputs?: Readonly<Record<string, string>>;
   /** Cited records the case's verdict does not judge, each with what the case leaves unobserved. */
   readonly unjudged?: Readonly<Record<string, string>>;
   /**
@@ -93,6 +99,24 @@ export function familyPlanItems(
   testCase: Pick<FamilyCase<keyof FamilyAdapters>, "caseId" | "requirements">
 ): readonly AssertionPlanItem[] {
   return testCase.requirements.map((requirement) => ({ caseId: assertionId(testCase, requirement), requirement }));
+}
+
+interface LeftUnobserved {
+  readonly cause: "suite" | "target";
+  readonly reason: string;
+}
+
+/** What a case leaves unobserved for a record, and who must act: the target when it names an input only the target holds. */
+function leftUnobserved(
+  testCase: Pick<FamilyCase<keyof FamilyAdapters>, "targetInputs" | "unjudged">,
+  recordId: string
+): LeftUnobserved | undefined {
+  const input = testCase.targetInputs?.[recordId];
+  if (input !== undefined) {
+    return { reason: input, cause: "target" };
+  }
+  const reason = testCase.unjudged?.[recordId];
+  return reason === undefined ? undefined : { reason, cause: "suite" };
 }
 
 const isMissingObservation = (error: unknown) =>
@@ -154,14 +178,14 @@ export async function runFamilyCase<Kind extends keyof FamilyAdapters>(
     }
     const [record] = testCase.requirements;
     if (testCase.requirements.length === 1 && record) {
-      const unobserved = testCase.unjudged?.[record.id];
+      const unobserved = leftUnobserved(testCase, record.id);
       return unobserved === undefined
         ? recordOutcome(record, caseId, outcome)
         : {
             caseId,
             outcome: "not-verified",
-            missingInput: `Observation of ${record.id}: ${unobserved}`,
-            cause: "suite",
+            missingInput: `Observation of ${record.id}: ${unobserved.reason}`,
+            cause: unobserved.cause,
           };
     }
     // A multi-record case has one result: a not-applicable outcome must hold for every record it cites.
@@ -233,11 +257,11 @@ export async function runFamilyAssertions<Kind extends keyof FamilyAdapters>(
         record,
         caseId,
         outcome.byRecord[record.id],
-        testCase.unjudged?.[record.id],
+        leftUnobserved(testCase, record.id),
         testCase.caseId
       );
     }
-    const unobserved = testCase.unjudged?.[record.id];
+    const unobserved = leftUnobserved(testCase, record.id);
     // Keep a group failure visible without overriding an explicit coverage boundary.
     // If every cited duty is unjudged, still carry the group evidence rather than lose it.
     const noJudgedDuty = testCase.requirements.every(({ id }) => testCase.unjudged?.[id] !== undefined);
@@ -259,8 +283,8 @@ export async function runFamilyAssertions<Kind extends keyof FamilyAdapters>(
       return {
         caseId,
         outcome: "not-verified",
-        missingInput: `Observation of ${record.id}: ${unobserved}`,
-        cause: "suite",
+        missingInput: `Observation of ${record.id}: ${unobserved.reason}`,
+        cause: unobserved.cause,
       };
     }
     if (testCase.requirements.length > 1 && testCase.verdict !== "every-record") {
@@ -290,15 +314,20 @@ function perRecordAssertion(
   record: RequirementRecord,
   caseId: string,
   own: AssertionOutcome | undefined,
-  unobserved: string | undefined,
+  unobserved: LeftUnobserved | undefined,
   familyCaseId: string
 ): AssertionResult {
   if (own && isSourcedFailure(own)) {
     return recordOutcome(record, caseId, own);
   }
   if (unobserved !== undefined || own === undefined) {
-    const reason = unobserved ?? `${familyCaseId} returned no outcome for it`;
-    return { caseId, outcome: "not-verified", missingInput: `Observation of ${record.id}: ${reason}`, cause: "suite" };
+    const reason = unobserved?.reason ?? `${familyCaseId} returned no outcome for it`;
+    return {
+      caseId,
+      outcome: "not-verified",
+      missingInput: `Observation of ${record.id}: ${reason}`,
+      cause: unobserved?.cause ?? "suite",
+    };
   }
   if (own.outcome === "fail" && !hasNamedObservation(own)) {
     return { caseId, outcome: "not-verified", missingInput: `Named failure observation for ${caseId}`, cause: "suite" };
