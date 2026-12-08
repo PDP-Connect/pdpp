@@ -58,6 +58,6 @@ target in its own repository.
 | Wire OAuth fixture (`test/fixtures/wire-oauth-target.ts`)               | here                         | A neutral adapter the suite's own tests use to judge what a loopback AS answers on the wire.                                                                       |
 | Any other product target                                                | the product's own repository | Its owner runs it against a pinned suite commit.                                                                                                                   |
 
-UU API's target is in `vana-com/uu-api` (`conformance/`). Data Connect's is in `PDP-Connect/data-connect`
+Data Connect's target is in `PDP-Connect/data-connect`
 (`conformance/`). The Vana Personal Server's, with Vana Account as its owner consent screen, is in
 `vana-com/personal-server-ts` (`conformance/`).
