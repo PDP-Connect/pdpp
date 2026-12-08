@@ -10353,10 +10353,10 @@ const SECTION_8: readonly ClauseEntry[] = [
     specAnchor: "#conformance",
     applicability: "always",
     observable: "adapter-observed",
-    caseIds: ["CL-33/mandatory-fields-follow-the-issued-grant-before-disclosure"],
-    partial: true,
-    gapNote:
-      "The client's effective required-field set is compared with the grant it received, with a full schema declared beside it, so a set inferred from the declaration fails. The client's reaction to a returned record that lacks a required field is not exercised.",
+    caseIds: [
+      "CL-33/mandatory-fields-follow-the-issued-grant-before-disclosure",
+      "CL-33/required-stored-field-is-expected-in-list-and-detail",
+    ],
   },
   {
     clauseId: "8.17-20",

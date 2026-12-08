@@ -854,6 +854,11 @@ export const CLIENT_AUTHORIZATION_RESULT_PROOFS = [
  */
 export const BESPOKE_PROOFS: readonly { readonly caseId: string; readonly proof: string }[] = [
   {
+    caseId: "CL-33/required-stored-field-is-expected-in-list-and-detail",
+    proof:
+      "pdpp-suite-partial-client-distinct.test.ts: client accepts a record missing a known stored value for an issued required field",
+  },
+  {
     caseId: "CL-25/disconnect-states-held-data-consequences",
     proof: "client-disconnect-hook.test.ts: missing consequence in an observed flow",
   },

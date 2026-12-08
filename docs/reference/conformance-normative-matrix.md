@@ -49,7 +49,7 @@ Clauses enumerated: **785**.
 | Without a case · deployment-review | **30** |
 | Without a case · mixed-evidence | **1** |
 
-These counts partition the MUST inventory. Of the clauses with deployment cases, **484** have explicit limits on what those cases establish. Source and publisher checks produce separate receipts. Each implementation result also depends on its role, scope, observed behavior and applicable review.
+These counts partition the MUST inventory. Of the clauses with deployment cases, **483** have explicit limits on what those cases establish. Source and publisher checks produce separate receipts. Each implementation result also depends on its role, scope, observed behavior and applicable review.
 
 ### What each role can demonstrate
 
@@ -59,7 +59,7 @@ These are plan counts before a target runs. Each row includes conditional clause
 | --- | ---: | ---: | ---: | ---: |
 | authorization-server | 371 | 94 | 255 | 22 |
 | resource-server | 201 | 23 | 173 | 5 |
-| client | 128 | 41 | 85 | 2 |
+| client | 128 | 42 | 84 | 2 |
 
 | Level | Clauses |
 | --- | --- |
@@ -1877,7 +1877,7 @@ Reads each StreamGrant's `required_fields` from the authorization result before 
 | Clause | Spec line | Level | Observable | Cases | Gap | Evidence procedure |
 | --- | --- | --- | --- | --- | --- | --- |
 | `7.3-6` | 1419 | MUST | client-capture | `CL-13/disclosure-requests-follow-the-issued-result`<br>`CL-33/mandatory-fields-follow-the-issued-grant-before-disclosure`<br>`CL-13/refresh-disclosure-requires-an-interpretable-result`<br>`CL-13/multi-grant-disclosure-requires-an-interpretable-grant`<br>`CL-13/multi-grant-refresh-disclosure-requires-an-interpretable-grant` | Observes list dispatch after single-grant and two-grant issuance and refresh. The valid two-grant refresh control verifies the stream and bearer for both list reads. A separate case checks the frozen required fields before list disclosure. Grant-specific dispatch for overlapping streams, instance, resource and time narrowing, detail and blob reads remain unobserved. | [client-grant-result](#client-grant-result) |
-| `CL-33b` | 2652 | MUST | adapter-observed | `CL-33/mandatory-fields-follow-the-issued-grant-before-disclosure` | The client's effective required-field set is compared with the grant it received, with a full schema declared beside it, so a set inferred from the declaration fails. The client's reaction to a returned record that lacks a required field is not exercised. | [client-required-fields-from-grant](#client-required-fields-from-grant) |
+| `CL-33b` | 2652 | MUST | adapter-observed | `CL-33/mandatory-fields-follow-the-issued-grant-before-disclosure`<br>`CL-33/required-stored-field-is-expected-in-list-and-detail` | — | — |
 
 
 ## Clauses no Section 9 item covers
@@ -4724,20 +4724,6 @@ own evidence record and leaves the automated result unchanged.
 **Applicability evidence.** Record which context members the client sends (stream, changes_since, filters, sort, limit) and which of them the client contract lets the test change.
 
 - [`8.L2247d` (line 2247)](../../packages/conformance-suite/spec/spec-core.md#list-records) — client
-
-### client-required-fields-from-grant
-
-**Method.** executable-coverage. **Profile scope.** Core 0.1.
-
-**Setup.** Issue a grant whose stream names required fields while the source schema declares more. Ask the client for its effective required fields before it requests disclosure.
-
-**Controls.** Vary the grant's required fields (one, then two) and confirm the client's set follows the grant each time.
-
-**Observe.** Capture the client's own required-field decision and the disclosure request that follows it.
-
-**Applicability evidence.** Record whether the client exposes its required-field decision and the stored record version the fixture returns.
-
-- [`CL-33b` (line 2652)](../../packages/conformance-suite/spec/spec-core.md#conformance) — client
 
 ### versioned-enforcement
 

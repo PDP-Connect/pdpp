@@ -320,7 +320,74 @@ async function observeFieldFloor(client: ClientUnderTest | undefined, requiredFi
   });
 }
 
+async function observeRequiredRecordField(client: ClientUnderTest | undefined, detailRead: boolean) {
+  const issued = grant();
+  const streams = issued.streams.map((stream) => ({ ...stream, required_fields: ["id", "title"] }));
+  return await withReader(client, details({ ...issued, streams }), { fullSchema: FULL_SCHEMA }, async (session) => {
+    const { bearer, fixture, reader } = session;
+    const { readRecord } = reader;
+    if (detailRead && !readRecord) {
+      return unverified("Requires the application's exact-record read output.");
+    }
+    const path = detailRead ? `${PATH}/${ROW.id}` : PATH;
+    async function read(record: SyncRecord, observation: string) {
+      fixture.configure({ kind: "page", records: [record] });
+      const start = fixture.requestLog().length;
+      const result = await (detailRead && readRecord
+        ? readRecord.call(reader, STREAM, ROW.id, INSTANCE)
+        : reader.readPage(STREAM));
+      const evidence = completedReadEvidence(fixture.requestLog().slice(start), path, bearer, 200, observation);
+      return { evidence, result };
+    }
+    const complete = await read(
+      ROW,
+      "Fixture record includes the issued required fields; an unrelated schema field is absent."
+    );
+    const incomplete = await read(
+      { ...ROW, data: { id: ROW.id } },
+      "The same fixture record is missing a known stored value named by the issued required-field list."
+    );
+    if (
+      incomplete.evidence &&
+      incomplete.result.ok &&
+      incomplete.result.records?.some((record) => record.id === ROW.id && record.instance_id === INSTANCE)
+    ) {
+      return fail("The reader accepted an incomplete record despite the issued field expectation.", [
+        incomplete.evidence,
+      ]);
+    }
+    if (
+      !(complete.evidence && released(complete.result, ROW) && incomplete.evidence) ||
+      incomplete.result.ok ||
+      incomplete.result.records?.length !== 0
+    ) {
+      return unverified("Requires a successful complete-record control and an observable incomplete-record refusal.");
+    }
+    return pass([complete.evidence, incomplete.evidence]);
+  });
+}
+
 export const CLIENT_RECORD_CASES: readonly ConformanceCase[] = [
+  {
+    caseId: "CL-33/required-stored-field-is-expected-in-list-and-detail",
+    requirementId: "CL-33",
+    assertion: "A record with a stored value for an issued required field is not accepted as complete without it.",
+    observation: { kind: "adapter-observed" },
+    async run({ client }) {
+      const list = await observeRequiredRecordField(client, false);
+      if (list.outcome === "fail") {
+        return list;
+      }
+      const detail = await observeRequiredRecordField(client, true);
+      if (detail.outcome === "fail") {
+        return detail;
+      }
+      if (list.outcome === "pass" && detail.outcome === "pass") {
+        return pass([...(list.evidence ?? []), ...(detail.evidence ?? [])]);
+      }
+      return list.outcome === "pass" ? detail : list;
+    },
+  },
   {
     caseId: "CL-33/mandatory-fields-follow-the-issued-grant-before-disclosure",
     requirementId: "CL-33",
@@ -350,12 +417,13 @@ export const CLIENT_RECORD_CASES: readonly ConformanceCase[] = [
           if (typeof result.jobReady !== "boolean") {
             return unverified("Requires the actual application readiness decision.");
           }
+          const fixtureContents = records[0] === ROW ? "title present" : "title absent";
           const seen = completedReadEvidence(
             fixture.requestLog().slice(start),
             PATH,
             bearer,
             200,
-            `Confirmed fixture list (${records[0] === ROW ? "title present" : records.length ? "title absent" : "empty"}); caller reported job ready: ${result.jobReady}.`
+            `Confirmed fixture list (${records.length ? fixtureContents : "empty"}); caller reported job ready: ${result.jobReady}.`
           );
           if (!seen) {
             return unverified("The peer did not capture the completed list read used for this readiness decision.");

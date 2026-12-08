@@ -49,6 +49,19 @@ export function openRecordReaderWith(defects: DefectSet): OpenRecordReader {
       }[];
     };
     const grant = token.authorization_details?.[0]?.grant;
+    function allowsRecord(stream: string, record: SyncRecord) {
+      const entry = Array.isArray(grant?.streams)
+        ? grant.streams.find((candidate) => candidate.name === stream)
+        : undefined;
+      const required: unknown = entry?.required_fields;
+      const data = "data" in record ? record.data : undefined;
+      return (
+        has("accept-incomplete-required-record") ||
+        !data ||
+        !Array.isArray(required) ||
+        required.every((field: unknown) => typeof field === "string" && Object.hasOwn(data, field))
+      );
+    }
     const validate = fullSchema && new Ajv({ strict: false }).compile(fullSchema);
     const context = JSON.stringify([fixtureUrl, grant?.subject, grant?.client, grant?.source, "fixture_stream"]);
     const proofItem = (record: SyncRecord, type: string, role: string) => {
@@ -78,10 +91,12 @@ export function openRecordReaderWith(defects: DefectSet): OpenRecordReader {
             headers: { Authorization: `Bearer ${token.access_token}`, "PDPP-Version": "0.1" },
           }
         );
+        const record = rs.ok ? ((await rs.json()) as SyncRecord) : null;
+        const acceptable = record !== null && allowsRecord(stream, record);
         return {
-          ok: rs.ok,
+          ok: rs.ok && acceptable,
           status: rs.status,
-          records: rs.ok ? [(await rs.json()) as SyncRecord] : [],
+          records: record && acceptable ? [record] : [],
           sourceClaims: {
             recordAbsent: rs.status === 404 && has("miss-means-source-absent"),
             collectionComplete: false,
@@ -148,7 +163,7 @@ export function openRecordReaderWith(defects: DefectSet): OpenRecordReader {
             sourceClaims: { recordAbsent: false, collectionComplete: has("empty-means-complete") },
           };
         }
-        if (has("require-full-schema") && validate && !validate(row.data)) {
+        if (!allowsRecord(stream, row) || (has("require-full-schema") && validate && !validate(row.data))) {
           return refused;
         }
         if (row.data.target?.redacted) {
