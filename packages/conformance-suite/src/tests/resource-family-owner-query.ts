@@ -192,10 +192,22 @@ function invalidFilters(requireCode: boolean): Inspect {
   };
 }
 
+function isolatedOwnerScopes({ insideIdentity, outside }: OwnerProbe["fixture"]["scope"]) {
+  const inside = input(insideIdentity, "Independently seeded identity of the in-scope owner record");
+  const axes = ["subject", "source", "connection"] as const;
+  for (const axis of axes) {
+    const partner = outside.find(({ boundary }) => boundary === axis)?.identity;
+    input(
+      partner && axes.every((dimension) => (partner[dimension] !== inside[dimension]) === (dimension === axis)),
+      `A seeded owner witness that differs only in ${axis}`
+    );
+  }
+  return outside;
+}
+
 const ownerScope: Inspect = async (probe) => {
-  const { stream, inside, outside } = probe.fixture.scope;
-  const boundaries = [...new Set(outside.map(({ boundary }) => boundary))];
-  input(boundaries.length === 3, "Independent subject, source, and connection controls");
+  const { stream, inside } = probe.fixture.scope;
+  const outside = isolatedOwnerScopes(probe.fixture.scope);
   const local = await probe.list(stream);
   const controls = await Promise.all(
     outside.map(async ({ token, id, boundary }) => ({ id, boundary, response: await probe.list(stream, {}, token) }))
@@ -405,8 +417,7 @@ function relationship(check: ExpansionCheck): Inspect {
   // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: the expansion checks share the declared positive join and branch by Core duty.
   return async (probe) => {
     const { fixture } = probe;
-    const { stream, parent, many, one, structuralOnly, undeclared, sameInstance, otherInstance, outsideScope } =
-      fixture.expansion;
+    const { stream, parent, many, one, structuralOnly, undeclared, sameInstance, otherInstance } = fixture.expansion;
     const { reply, document } = await probe.metadata(stream);
     const relationships = rows(document.relationships).map(object);
     const expansions = rows(object(document.query).expand).map(object);
@@ -445,24 +456,22 @@ function relationship(check: ExpansionCheck): Inspect {
           "an expansion confined to the parent record's instance"
         );
       } else {
-        const witnesses = fixture.scope.outside.filter(({ boundary }) => boundary !== "connection");
-        input(
-          witnesses.length === outsideScope.length && witnesses.length > 0,
-          "Independently scoped owners of the out-of-scope expansion witnesses"
-        );
-        for (const [index, { token }] of witnesses.entries()) {
-          // biome-ignore lint/performance/noAwaitInLoops: each witness is read with a separate owner credential.
+        const witnesses = isolatedOwnerScopes(fixture.scope);
+        const ids: string[] = [];
+        for (const { token, boundary, expansionId } of witnesses) {
+          const id = input(expansionId, `A related record seeded in the independently scoped ${boundary} context`);
+          // biome-ignore lint/performance/noAwaitInLoops: each witness is read with its own owner credential.
           const visible = await probe.list(relatedStream, {}, token);
-          const id = outsideScope[index] ?? "";
           probe.control(
             ownerList(visible) && Boolean(rowWith(visible, id)),
-            "a related row visible in its own scope",
+            `a related row with its own ${boundary} scope`,
             visible
           );
+          ids.push(id);
         }
         probe.decision(
           expanded,
-          outsideScope.every((id) => !joined.includes(id)),
+          ids.every((id) => !joined.includes(id)),
           "an expansion that preserves owner scope"
         );
       }
@@ -541,15 +550,16 @@ const invalidExpandError: Inspect = async (probe) => {
 };
 
 const currentSort: Inspect = async (probe) => {
-  const { stream, field, ascending, descending } = probe.fixture.order;
+  const { stream, field, ascending, descending, keyOnly } = probe.fixture.order;
   const { reply, document } = await probe.metadata(stream);
   probe.control(document.cursor_field === field, "the published current cursor field", reply);
-  for (const [order, expected] of [
-    ["asc", ascending],
-    ["desc", descending],
-  ] as const) {
+  for (const [query, expected] of [
+    [{ order: "asc" }, ascending],
+    [{ order: "desc" }, descending],
+    [{}, descending],
+  ] as const satisfies readonly (readonly [Query, readonly string[]])[]) {
     // biome-ignore lint/performance/noAwaitInLoops: traverse each order from its own initial page.
-    const baseline = await probe.list(stream, { order });
+    const baseline = await probe.list(stream, query);
     probe.control(
       ownerList(baseline) && same([...idsOf(baseline)].sort(compareCodePoints), [...expected].sort(compareCodePoints)),
       "the owner sort witnesses across instances",
@@ -560,7 +570,7 @@ const currentSort: Inspect = async (probe) => {
     let cursor: string | undefined;
     for (const _expectedRecord of expected) {
       // biome-ignore lint/performance/noAwaitInLoops: each request depends on the previous page cursor.
-      const page = await probe.list(stream, { order, limit: "1", ...(cursor && { cursor }) });
+      const page = await probe.list(stream, { ...query, limit: "1", ...(cursor && { cursor }) });
       if (!ownerList(page)) {
         probe.decision(page, false, "a usable owner continuation under the same sort");
         return;
@@ -582,6 +592,16 @@ const currentSort: Inspect = async (probe) => {
       "The owner traversed the current cursor field order, using instance and key for ties.",
       "The owner pages diverged from the current cursor field and its tie-breakers.",
       [baseline, ...pages]
+    );
+  }
+  if (keyOnly) {
+    const { reply: metadataReply, document: keyOnlyMetadata } = await probe.metadata(keyOnly.stream);
+    probe.control(!("cursor_field" in keyOnlyMetadata), "a stream with no owner cursor field", metadataReply);
+    const listed = await probe.list(keyOnly.stream);
+    probe.refusal(
+      listed,
+      ownerList(listed) && same(idsOf(listed), keyOnly.descending),
+      "default key order without a current cursor field"
     );
   }
 };

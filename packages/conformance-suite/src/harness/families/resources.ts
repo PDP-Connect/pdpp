@@ -291,6 +291,13 @@ export interface ResourceIntrospectionFacet {
 }
 
 /** Witnesses in a disposable owner-query store. Each scoped bearer is supplied by the adapter. */
+/** Independent storage identity for a disposable owner-scope witness, never included in evidence. */
+export interface OwnerScopeWitness {
+  readonly connection: string;
+  readonly source: string;
+  readonly subject: string;
+}
+
 export interface OwnerQueryFixture {
   readonly changeView?: (fields: readonly string[]) => Promise<void>;
   readonly expansion: {
@@ -309,14 +316,19 @@ export interface OwnerQueryFixture {
     readonly field: string;
     readonly ascending: readonly string[];
     readonly descending: readonly string[];
+    readonly keyOnly?: { readonly stream: string; readonly descending: readonly string[] };
   };
   readonly scope: {
     readonly stream: string;
     readonly inside: string;
+    readonly insideIdentity?: OwnerScopeWitness;
     readonly outside: readonly {
       readonly boundary: "subject" | "source" | "connection";
       readonly id: string;
       readonly token: string;
+      readonly identity?: OwnerScopeWitness;
+      /** Related record with exactly this scope in the owner expansion fixture. */
+      readonly expansionId?: string;
     }[];
   };
   readonly view: string;

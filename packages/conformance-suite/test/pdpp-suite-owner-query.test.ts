@@ -236,3 +236,77 @@ for (const fault of OWNER_QUERY_FAULTS) {
     assert.deepEqual(await existingOutcomes(fault), expected);
   });
 }
+
+test("owner expansion witnesses are associated with their scope regardless of fixture order", async () => {
+  const testCase = OWNER_QUERY_CASES.find(({ requirements }) => requirements.some(({ id }) => id === "8.L2259c"));
+  assert.ok(testCase);
+  const peer = await startResourceStandIn();
+  try {
+    const { ownerQuery } = peer.fixture;
+    assert.ok(ownerQuery);
+    const family = {
+      ...peer,
+      fixture: {
+        ...peer.fixture,
+        ownerQuery: {
+          ...ownerQuery,
+          scope: { ...ownerQuery.scope, outside: [...ownerQuery.scope.outside].reverse() },
+        },
+      },
+    };
+    const [result] = await runFamilyAssertions(testCase, { families: { resources: family } });
+    assert.equal(result?.outcome, "pass");
+  } finally {
+    await peer.close();
+  }
+});
+
+test("owner scope needs independently matched subject, source, and connection", async () => {
+  const testCase = OWNER_QUERY_CASES.find(({ requirements }) => requirements.some(({ id }) => id === "8.L2236a"));
+  assert.ok(testCase);
+  const peer = await startResourceStandIn();
+  try {
+    const { ownerQuery } = peer.fixture;
+    assert.ok(ownerQuery);
+    const family = {
+      ...peer,
+      fixture: {
+        ...peer.fixture,
+        ownerQuery: {
+          ...ownerQuery,
+          scope: {
+            ...ownerQuery.scope,
+            outside: ownerQuery.scope.outside.map(({ boundary, id, token }) => ({ boundary, id, token })),
+          },
+        },
+      },
+    };
+    const [result] = await runFamilyAssertions(testCase, { families: { resources: family } });
+    assert.equal(result?.outcome, "not-verified");
+  } finally {
+    await peer.close();
+  }
+});
+
+test("the default owner cursor sort is observed independently of explicit asc and desc", async () => {
+  const testCase = OWNER_QUERY_CASES.find(({ requirements }) => requirements.some(({ id }) => id === "8.L2245a"));
+  assert.ok(testCase);
+  await behind(
+    (peer) => ({
+      forward: (exchange) => {
+        const url = new URL(exchange.url);
+        if (
+          url.pathname.endsWith(`/${peer.fixture.ownerQuery?.order.stream}/records`) &&
+          !url.searchParams.has("order")
+        ) {
+          url.searchParams.set("order", "asc");
+        }
+        return { ...exchange, url };
+      },
+    }),
+    async (family) => {
+      const [result] = await runFamilyAssertions(testCase, { families: { resources: family } });
+      assert.equal(result?.outcome, "fail");
+    }
+  );
+});
