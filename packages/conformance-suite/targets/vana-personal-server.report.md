@@ -3,7 +3,7 @@ Limits: One owner, one instance per source, single process. Introspection is the
 Suite: pdpp-conformance-suite 0.2.0, revision 544f443919210ef38008864bb7d54e592558d759  
 Core: PDPP Core v0.1.0 locked text (27 October 2026) (2553c73117642b8038fbe9807e65ac327763d87c)  
 Verdict: at least one required assertion failed  
-Record passes: 41 whole, 0 scoped (UU part)  
+Record passes: 41 whole, 0 scoped (service part)  
 A pass means every tested example passed. The Tested on list names the examples for each sampled pass.  
 “Testing cannot guarantee conformance to a specification since it detects errors rather than their absence.” (ISO/IEC 9646-1 / ITU-T X.290, https://www.itu.int/rec/dologin\_pub.asp?lang=e&amp;id=T-REC-X.290-199504-I%21%21PDF-E&amp;type=items)  
 Scope: 1278 in scope, 350 belong to unclaimed roles and are listed apart  
