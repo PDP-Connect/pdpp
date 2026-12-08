@@ -51,7 +51,8 @@ for (const entry of ENTRIES) {
       });
       assert.deepEqual(outcomes(typed, DEPENDENT), same(DEPENDENT, "fail"), reason(typed["AS-27b"]));
       assert.equal(typed["6.11-16"]?.outcome, "pass", reason(typed["6.11-16"]));
-      assert.equal(capabilities["AS-2a"]?.outcome, "fail", reason(capabilities["AS-2a"]));
+      // AS-2a takes public-validation evidence only (Core 2515): a private-eligibility fault decides it neither way.
+      assert.equal(capabilities["AS-2a"]?.outcome, "not-verified", reason(capabilities["AS-2a"]));
       assert.equal(unsupported["5.3-7"]?.outcome, "fail", reason(unsupported["5.3-7"]));
     });
   }
@@ -116,8 +117,11 @@ test("a probe refused beside a valid request of another shape is not a Fail: its
   for (const id of ["AS-27b", "6.11-17", "6.R1202-1"]) {
     assert.equal(typed[id]?.outcome, "fail", `${id}: ${reason(typed[id])}`);
   }
+  // 5.3-7's time_range probe has the same refused control, and a refused `resources` probe could be a public capability
+  // refusal, so neither probe can Fail the record here.
   const unsupported = await recordsOf(UNSUPPORTED, target);
-  assert.equal(unsupported["5.3-7"]?.outcome, "fail", reason(unsupported["5.3-7"]));
+  assert.equal(unsupported["5.3-7"]?.outcome, "not-verified", reason(unsupported["5.3-7"]));
+  assert.match(reason(unsupported["5.3-7"]), MATCHED_CONTROL);
 });
 
 test("a code issued in review for the invalid selection is a Fail whether or not its matched control was accepted", async () => {
@@ -166,7 +170,12 @@ test("a pass or fail on a declaration-dependent record says whether it observed 
   ] as const) {
     // biome-ignore lint/performance/noAwaitInLoops: Each target is its own run.
     const [typed, capabilities, unsupported] = await everyRecord(options);
-    for (const result of [typed["6.11-14"], capabilities["AS-2a"], unsupported["5.3-7"]]) {
+    // Under per-owner acceptance AS-2a is Not verified: no public probe decides it, so it carries no acceptance scope.
+    const decided =
+      expected === PUBLIC_EVIDENCE
+        ? [typed["6.11-14"], capabilities["AS-2a"], unsupported["5.3-7"]]
+        : [typed["6.11-14"], unsupported["5.3-7"]];
+    for (const result of decided) {
       assert.match(reason(result), expected, reason(result));
     }
   }

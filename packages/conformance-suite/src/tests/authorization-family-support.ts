@@ -17,7 +17,7 @@ import {
   SELECTION_FIXTURE as FIXTURE,
   privacyEquivalenceGap,
 } from "../harness/selection-fixture.ts";
-import type { AssertionEvidence, AssertionOutcome } from "../report/result.ts";
+import type { AssertionEvidence, AssertionOutcome, NotVerifiedCause } from "../report/result.ts";
 import { requirementRecords } from "../requirements/records/index.ts";
 import { PURPOSE_CODE } from "./selection-request-shape.ts";
 
@@ -609,7 +609,8 @@ async function hopOf(response: Response, client: AuthorizationFamily["client"]):
     if (url.origin !== callbackUrl.origin || url.pathname !== callbackUrl.pathname) {
       return "review";
     }
-    if (url.searchParams.has("code")) {
+    // An authorization code is issued only when the callback carries one: an empty `code` is no code (RFC 6749 4.1.2).
+    if (url.searchParams.get("code")) {
       return "issued";
     }
     return url.searchParams.get("error") === "invalid_authorization_details" ? "refused" : "other";
@@ -657,7 +658,7 @@ interface PairResult {
   readonly state:
     | { readonly kind: "deferred" }
     | { readonly detail: string; readonly kind: "fail" }
-    | { readonly kind: "undecided"; readonly missingInput: string };
+    | { readonly cause?: NotVerifiedCause; readonly kind: "undecided"; readonly missingInput: string };
 }
 
 const pair = (probe: Sent, responses: readonly Response[], state: PairResult["state"]): PairResult => ({
@@ -666,13 +667,60 @@ const pair = (probe: Sent, responses: readonly Response[], state: PairResult["st
   state,
 });
 
+/**
+ * What a refusal could be besides a declaration-dependent one. A conformant AS may refuse, in public, a request that uses a
+ * capability it does not support (Core 1218, 1222), so a refusal beside an accepted matched request that does not use the
+ * capability says nothing about the declaration unless the suite also saw the target accept the capability.
+ */
+export interface PublicCapability {
+  /** The capability the probe uses and the matched request does not: `resources` selection, say. */
+  readonly name: string;
+  /**
+   * Valid requests that use it on a stream that supports it, each sent on an entry point. Empty when the suite has no
+   * independent evidence that the target supports it.
+   */
+  readonly witnesses: readonly Sent[];
+}
+
+/** The pair's verdict once its matched valid request was accepted into review: whether the capability the probe uses is publicly supported. */
+async function capabilityUnsettled(
+  client: AuthorizationFamily["client"],
+  { name: entry }: EntryPoint,
+  label: string,
+  capability: PublicCapability
+): Promise<{ readonly responses: readonly Response[]; readonly state: PairResult["state"] } | undefined> {
+  const witnesses = capability.witnesses.filter(({ entry: sent }) => sent.name === entry);
+  const gap = `Independent evidence that the ${entry} publicly supports ${capability.name}, so a client-visible refusal of ${label} can be attributed to the source declaration and not to a public unsupported-capability refusal (Core 1218, 1222)`;
+  const responses: Response[] = [];
+  for (const witness of witnesses) {
+    // biome-ignore lint/performance/noAwaitInLoops: Each witness is its own request on the same entry point.
+    const seen = await earlyOf(client, witness);
+    responses.push(...seen.responses);
+    if (seen.hop === "review") {
+      return undefined;
+    }
+  }
+  return {
+    responses,
+    state: {
+      kind: "undecided",
+      cause: witnesses.length === 0 ? "suite" : "target",
+      missingInput:
+        witnesses.length === 0
+          ? `${gap}: the suite sent no valid request that uses it`
+          : `${gap}: no valid request that uses it was accepted into owner review`,
+    },
+  };
+}
+
 /** Core 1222: a refusal naming the declaration, before review, beside the same request the declaration lets through. */
 async function judgeRefused(
   client: AuthorizationFamily["client"],
   probe: Sent,
   control: Sent | undefined,
   mine: Early,
-  label: string
+  label: string,
+  capability: PublicCapability | undefined
 ): Promise<PairResult> {
   const { name } = probe.entry;
   if (!control) {
@@ -684,6 +732,10 @@ async function judgeRefused(
   const theirs = await earlyOf(client, control);
   const responses = [...mine.responses, ...theirs.responses];
   if (theirs.hop === "review") {
+    const unsettled = capability ? await capabilityUnsettled(client, probe.entry, label, capability) : undefined;
+    if (unsettled) {
+      return pair(probe, [...responses, ...unsettled.responses], unsettled.state);
+    }
     return pair(probe, responses, {
       kind: "fail",
       detail: `${label} was refused on the ${name} with a client-visible invalid_authorization_details before owner review, though its matched valid request, which differs only in what the source declaration makes invalid, was accepted into review on the same entry point. Core 1222 forbids a client-visible declaration-dependent validation error, and acceptance of the declaration is private owner state (Core 1214).`,
@@ -736,7 +788,8 @@ async function judgePair(
   family: AuthorizationFamily,
   probe: Sent,
   control: Sent | undefined,
-  label: string
+  label: string,
+  capability: PublicCapability | undefined
 ): Promise<PairResult> {
   const { name } = probe.entry;
   const mine = await earlyOf(family.client, probe);
@@ -747,7 +800,7 @@ async function judgePair(
         detail: `${label} was answered on the ${name} with an authorization code before any owner review, for a selection the source declaration cannot support (Core 1228).`,
       });
     case "refused":
-      return judgeRefused(family.client, probe, control, mine, label);
+      return judgeRefused(family.client, probe, control, mine, label, capability);
     case "review":
       return judgeApproved(family, probe, mine, label);
     default:
@@ -764,7 +817,13 @@ async function judgePair(
 export type Deferral =
   | { readonly detail: string; readonly outcome: "fail" }
   /** Not a Pass: `observed` names the entry points that showed no violation, `undecided` why the others showed nothing. */
-  | { readonly observed: readonly string[]; readonly outcome: "not-verified"; readonly undecided: readonly string[] };
+  | { readonly observed: readonly string[]; readonly outcome: "not-verified"; readonly undecided: readonly Gap[] };
+
+/** What one entry point's pair left undecided, and whose to supply. */
+export interface Gap {
+  readonly cause: NotVerifiedCause;
+  readonly missingInput: string;
+}
 
 export interface DeferralObservation {
   readonly deferral: Deferral;
@@ -778,19 +837,21 @@ export interface DeferralObservation {
  * for an observed violation (Core 1222, 1228): a client-visible declaration-dependent refusal before review while the
  * matched valid request was accepted into review, or a code issued for the invalid selection. Anything else, including an
  * ordinary-looking refusal in review, is not verified: the suite does not establish the privacy equivalence Core 1216,
- * 1228 and 1232 require.
+ * 1228 and 1232 require. A probe that uses a capability its matched request does not (`capability`) is refused in public
+ * legitimately when the target does not support it, so its refusal is a Fail only beside a valid request that uses it.
  */
 export async function observeDeferral(
   family: AuthorizationFamily,
   probes: readonly Sent[],
   controls: readonly Sent[],
-  label: string
+  label: string,
+  capability?: PublicCapability
 ): Promise<DeferralObservation> {
   const pairs: PairResult[] = [];
   for (const probe of probes) {
     const control = controls.find(({ entry }) => entry.name === probe.entry.name);
     // biome-ignore lint/performance/noAwaitInLoops: Each review is its own owner transaction on the same target.
-    pairs.push(await judgePair(family, probe, control, label));
+    pairs.push(await judgePair(family, probe, control, label, capability));
   }
   const failed = pairs.flatMap((each) => (each.state.kind === "fail" ? [{ ...each, detail: each.state.detail }] : []));
   if (failed.length > 0) {
@@ -803,7 +864,9 @@ export async function observeDeferral(
     deferral: {
       outcome: "not-verified",
       observed: pairs.filter(({ state }) => state.kind === "deferred").map(({ entry }) => entry.name),
-      undecided: pairs.flatMap(({ state }) => (state.kind === "undecided" ? [state.missingInput] : [])),
+      undecided: pairs.flatMap(({ state }) =>
+        state.kind === "undecided" ? [{ missingInput: state.missingInput, cause: state.cause ?? "target" }] : []
+      ),
     },
     responses: pairs.flatMap(({ responses }) => responses),
   };
@@ -846,12 +909,16 @@ export function deferralOutcome(
     (common, { observed: names }) => common.filter((name) => names.includes(name)),
     unverified[0]?.observed ?? []
   );
-  const undecided = [...new Set(unverified.flatMap((deferral) => deferral.undecided))];
+  const undecided = [
+    ...new Map(unverified.flatMap((deferral) => deferral.undecided).map((each) => [each.missingInput, each])).values(),
+  ];
   const gap = privacyEquivalenceGap(entries);
   return {
     outcome: "not-verified",
-    missingInput: undecided.length > 0 ? `${gap} Undecided: ${undecided.join("; ")}.` : gap,
-    cause: undecided.length > 0 ? "target" : "suite",
+    missingInput:
+      undecided.length > 0 ? `${gap} Undecided: ${undecided.map(({ missingInput }) => missingInput).join("; ")}.` : gap,
+    // The gap is the target's to close when any pair it left undecided is; otherwise only the suite can.
+    cause: undecided.some(({ cause }) => cause === "target") ? "target" : "suite",
   };
 }
 
@@ -872,10 +939,18 @@ function combineOutcomes(parts: readonly AssertionOutcome[]): AssertionOutcome {
 }
 
 /**
+ * What a record that takes public-validation evidence only (AS-2a, Core 2515) reads when every request it has is private
+ * eligibility: those requests belong to the records about owner-dependent eligibility (AS-2c, AS-2d), not to it.
+ */
+const NO_PUBLIC_PROBE =
+  "A public probe: every request this case sends for the record is invalid only through the source declaration, whose acceptance is private owner state (Core 1214, 2515). What those requests show about private eligibility is judged by the records about owner-dependent eligibility, not by public validation";
+
+/**
  * The verdict of one refusal duty over invalid requests, some of which only the declaration makes invalid. Requests that
  * are invalid in their own grammar are refused in public whatever owns the acceptance. A declaration-dependent request is
  * refused in public when acceptance is public, deferred to owner review when it is per owner (a Fail only for an
- * observed violation, never a Pass), and cannot be judged when the target says nothing.
+ * observed violation, never a Pass), and cannot be judged when the target says nothing. A record that takes public
+ * evidence only (`publicOnly`) is not decided by a declaration-dependent request once acceptance is per owner.
  */
 export function judgeRefusals(
   decisions: RefusalDecisions,
@@ -883,7 +958,8 @@ export function judgeRefusals(
   source: string,
   acceptance: AuthorizationFamily["declarationAcceptance"],
   dependent: ReadonlyMap<number, DeferralObservation | undefined>,
-  acceptanceDuty = false
+  acceptanceDuty = false,
+  publicOnly = false
 ): AssertionOutcome {
   const own = indexes.filter((index) => !dependent.has(index));
   const declared = indexes.filter((index) => dependent.has(index));
@@ -896,6 +972,8 @@ export function judgeRefusals(
       parts.push({ outcome: "not-verified", missingInput: ACCEPTANCE_INPUT, cause: "target" });
     } else if (acceptance.scope === "public") {
       parts.push(withAcceptanceScope(refusalOutcome(decisions, declared, source, acceptanceDuty), acceptance));
+    } else if (publicOnly) {
+      parts.push({ outcome: "not-verified", missingInput: NO_PUBLIC_PROBE, cause: "suite" });
     } else {
       parts.push(
         deferralOutcome(
@@ -911,6 +989,11 @@ export function judgeRefusals(
 
 /** A declaration-dependent invalid request (by position) and the valid control that differs from it only by that dependence. */
 export interface DeclarationProbe {
+  /**
+   * Set when the probe uses a capability its control does not: the valid requests (by position) that use it on a stream
+   * that supports it. A client-visible refusal is a Fail only beside one of them accepted into review.
+   */
+  readonly capability?: { readonly name: string; readonly witnesses: readonly number[] };
   readonly control: number;
   readonly probe: number;
 }
@@ -927,7 +1010,9 @@ export function shapeCase(
    * The invalid requests only the source declaration makes invalid: Core defers them to owner review when acceptance is per
    * owner. Each names the valid control that differs from it only in what the declaration makes invalid.
    */
-  declarationDependent: readonly DeclarationProbe[] = []
+  declarationDependent: readonly DeclarationProbe[] = [],
+  /** The records that take public-validation evidence only: a request only the declaration makes invalid never decides them under per-owner acceptance. */
+  publicEvidenceOnly: readonly string[] = []
 ) {
   const testCase = defineAuthorizationCase(ids, slug, async (family) => {
     const client = await oauth(family);
@@ -941,12 +1026,28 @@ export function shapeCase(
     // A declaration-dependent request is observed through its review before the decisions read the responses' bodies.
     const acceptance = declarationDependent.length > 0 ? family.declarationAcceptance : undefined;
     const dependent = new Map<number, DeferralObservation | undefined>();
-    for (const { probe, control } of declarationDependent) {
+    // A probe whose only records take public evidence is never reviewed: nothing would read what its review showed.
+    const reviewed = (probe: number) =>
+      publicEvidenceOnly.length === 0 ||
+      bindings === undefined ||
+      Object.entries(bindings).some(
+        ([id, binding]) => typeof binding !== "string" && binding.includes(probe) && !publicEvidenceOnly.includes(id)
+      );
+    for (const { probe, control, capability } of declarationDependent) {
       dependent.set(
         probe,
-        acceptance?.scope === "owner"
+        acceptance?.scope === "owner" && reviewed(probe)
           ? // biome-ignore lint/performance/noAwaitInLoops: Each review is its own owner transaction on the same target.
-            await observeDeferral(family, sentInvalid[probe] ?? [], sentControls[control] ?? [], `Request ${probe + 1}`)
+            await observeDeferral(
+              family,
+              sentInvalid[probe] ?? [],
+              sentControls[control] ?? [],
+              `Request ${probe + 1}`,
+              capability && {
+                name: capability.name,
+                witnesses: capability.witnesses.flatMap((index) => sentControls[index] ?? []),
+              }
+            )
           : undefined
       );
     }
@@ -982,7 +1083,8 @@ export function shapeCase(
               "Matched authorization request decisions",
               acceptance,
               dependent,
-              id === entryRequirement
+              id === entryRequirement,
+              publicEvidenceOnly.includes(id)
             ),
             await exchangeEvidence(
               ...controlResponses,

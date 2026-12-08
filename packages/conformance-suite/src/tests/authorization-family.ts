@@ -188,13 +188,16 @@ export const AUTHORIZATION_CASES: readonly FamilyCase<"authorization">[] = [
     },
     undefined,
     // Each probe needs the source declaration to be invalid: an undeclared stream, field and preset (Core 2515). Each is
-    // matched with the valid control that names a declared one. Under per-owner acceptance they decide no public invalidity,
-    // so AS-2a (Core 2515's public-invalidity sentence) cannot Pass from them: it is a Fail or Not verified there.
+    // matched with the valid control that names a declared one. Under per-owner acceptance they are private-eligibility
+    // probes, not public validation, so AS-2a (Core 2515's public-invalidity sentence) takes no evidence from them: it reads
+    // Not verified there. AS-2c and AS-2d are not given them either: the case sends none of the private-capability
+    // requests those records need (see CASE_JUDGEMENTS).
     [
       { probe: 0, control: 0 },
       { probe: 1, control: 0 },
       { probe: 2, control: 1 },
-    ]
+    ],
+    ["AS-2a"]
   ),
   shapeCase(
     ["AS-5a", "AS-5b", "AS-5c"],
@@ -491,7 +494,9 @@ export const AUTHORIZATION_CASES: readonly FamilyCase<"authorization">[] = [
     [
       { probe: 2, control: 0 },
       { probe: 4, control: 1 },
-      { probe: 7, control: 3 },
+      // The stream has no time field and its control sends no time_range, so a refusal could be of time_range itself: it is a
+      // Fail only beside a valid time_range request (controls 0 and 1) accepted into review.
+      { probe: 7, control: 3, capability: { name: "time_range", witnesses: [0, 1] } },
     ]
   ),
   // Core 5.3-7: the AS rejects a grant that requests time_range on a stream without a consent_time_field, and one that
@@ -529,9 +534,17 @@ export const AUTHORIZATION_CASES: readonly FamilyCase<"authorization">[] = [
       if (acceptance.scope === "owner") {
         // Each probe is matched with its own valid request: the time_range with the same untimed stream sent without it
         // (control 1), and `resources` with the same fields-only selection (control 2).
+        // Both probes use a capability their control does not, so a client-visible refusal could be a public
+        // unsupported-capability refusal (Core 1218, 1222). time_range is witnessed by the valid time_range control (0).
+        // The suite sends no valid request that uses `resources`, so it has no independent evidence that the target
+        // supports it: a refusal of that probe is never a Fail.
+        const capabilities = [
+          { name: "time_range", witnesses: sentControls[0] ?? [] },
+          { name: "`resources` selection", witnesses: [] },
+        ];
         const observations = await Promise.all(
           sentProbes.map((sent, index) =>
-            observeDeferral(family, sent, sentControls[index + 1] ?? [], `Request ${index + 1}`)
+            observeDeferral(family, sent, sentControls[index + 1] ?? [], `Request ${index + 1}`, capabilities[index])
           )
         );
         reviewed = observations.flatMap(({ responses }) => responses);

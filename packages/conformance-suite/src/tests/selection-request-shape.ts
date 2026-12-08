@@ -106,7 +106,14 @@ interface ShapeVariation {
    * Only the source declaration makes this request invalid, so Core defers it to owner review when acceptance is per owner.
    * `control` is the valid request that differs from it only by that dependence.
    */
-  readonly declarationDependent?: { readonly control: readonly unknown[] };
+  readonly declarationDependent?: {
+    /**
+     * Set when the variant uses a capability its control does not, so a public unsupported-capability refusal (Core 1218,
+     * 1222) could look like a declaration-dependent one: the valid request that uses it on a stream that supports it.
+     */
+    readonly capability?: { readonly name: string; readonly witness: readonly unknown[] };
+    readonly control: readonly unknown[];
+  };
   readonly label: string;
   readonly withChange: readonly unknown[];
 }
@@ -209,23 +216,39 @@ async function reviewOutcome(choose: NonNullable<Attempt>["choose"], variation: 
     : unverified(privacyEquivalenceGap([FIXTURE_ENTRY]), undefined, { cause: "suite" });
 }
 
+/** A grant or credential the review answered with: an authorization code or token that is not empty, or a grant that names details. */
 function grantIssued(outcome: SelectionOutcome): boolean {
   const body =
     typeof outcome.body === "object" && outcome.body !== null ? (outcome.body as Record<string, unknown>) : {};
-  return body.authorization_details !== undefined || body.access_token !== undefined || body.code !== undefined;
+  const present = (member: unknown) => typeof member === "string" && member.length > 0;
+  return (
+    (Array.isArray(body.authorization_details) && body.authorization_details.length > 0) ||
+    present(body.access_token) ||
+    present(body.code)
+  );
 }
 
 /** A refusal naming the declaration before review is a Fail only beside the variant's own matched valid request reaching review. */
 async function clientVisibleRefusal(
   fixture: SelectionFixture,
   variation: ShapeVariation,
-  matched: readonly unknown[]
+  { control: matched, capability }: NonNullable<ShapeVariation["declarationDependent"]>
 ): Promise<CaseVerdict> {
-  return (
-    (await validateControl(fixture, matched)) ??
-    fail(
-      `${variation.label} was refused with a client-visible invalid_authorization_details before owner review, though its matched valid request reached review. Its acceptance is private owner state (Core 1222, 2543).`
-    )
+  const unmatched = await validateControl(fixture, matched);
+  if (unmatched) {
+    return unmatched;
+  }
+  // The refusal could be a public one of a capability the matched request does not use: only a valid request that uses it,
+  // accepted into review, shows the target supports it.
+  if (capability && (await validateControl(fixture, capability.witness))) {
+    return unverified(
+      `Independent evidence that the target publicly supports ${capability.name}, so a client-visible refusal of ${variation.label} can be attributed to the source declaration and not to a public unsupported-capability refusal (Core 1218, 1222): no valid request that uses it was accepted into owner review.`,
+      undefined,
+      { cause: "target" }
+    );
+  }
+  return fail(
+    `${variation.label} was refused with a client-visible invalid_authorization_details before owner review, though its matched valid request reached review. Its acceptance is private owner state (Core 1222, 2543).`
   );
 }
 
@@ -269,7 +292,7 @@ function variantVerdict(
         return reviewOutcome(observation.choose, variation);
       }
       return observation.kind === "refused-in-public"
-        ? clientVisibleRefusal(fixture, variation, declarationDependent.control)
+        ? clientVisibleRefusal(fixture, variation, declarationDependent)
         : undecided(observation, variation.label);
     }
   }
@@ -297,13 +320,29 @@ function publicVerdict(observation: Observation, label: string, controlVerdict: 
   }
 }
 
-/** One verdict from the parts that decide it: any Fail stands, then any Not verified, else a pass. */
+/**
+ * One verdict from the parts that decide it: any Fail stands, then every Not verified together (each part's reason, and the
+ * target's cause when any part's gap is the target's), else a pass.
+ */
 function combine(verdicts: readonly CaseVerdict[]): CaseVerdict {
-  return (
-    verdicts.find(({ outcome }) => outcome === "fail") ??
-    verdicts.find(({ outcome }) => outcome === "not-verified") ??
-    pass()
-  );
+  const failed = verdicts.find(({ outcome }) => outcome === "fail");
+  if (failed) {
+    return failed;
+  }
+  const open = verdicts.flatMap((verdict) => (verdict.outcome === "not-verified" ? [verdict] : []));
+  const [first] = open;
+  if (!first) {
+    return pass();
+  }
+  if (open.length === 1) {
+    return first;
+  }
+  const cause = open.some((verdict) => verdict.cause === "target") ? "target" : first.cause;
+  return {
+    ...first,
+    detail: [...new Set(open.map((verdict) => verdict.detail))].join(" "),
+    ...(cause && { cause }),
+  };
 }
 
 function requestShape(
@@ -556,7 +595,12 @@ export const SELECTION_REQUEST_SHAPE_CASES = [
     [
       {
         // Only the declaration says this stream has no consent_time_field; its valid request is the same stream with no window.
-        declarationDependent: { control: [detail([optionalStream])] },
+        // That request does not use a minimum window, so the refusal could be a public one of minimum windows: the valid
+        // request that uses one (the date-bounded control) must have reached review too.
+        declarationDependent: {
+          capability: { name: "a minimum time window", witness: control },
+          control: [detail([optionalStream])],
+        },
         label: "minimum window on a stream without consent_time_field",
         withChange: [detail([{ ...optionalStream, minimum: { time_range: MINIMUM_RANGE } }])],
       },
