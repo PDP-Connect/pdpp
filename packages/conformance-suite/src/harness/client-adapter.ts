@@ -34,6 +34,7 @@ import { grantSchemaViolations } from "./grant-schema.ts";
 import type { HeldDataDeployment } from "./held-data-deployment.ts";
 import type { HeldDataPassThrough } from "./held-data-pass-through.ts";
 import type { LifecycleWireTrace } from "./lifecycle-wire-trace.ts";
+import { closeLoopback, listenLoopback } from "./loopback.ts";
 import type { ObserveLegacyTraining } from "./processing-profile.ts";
 
 const DEFAULT_QUERY_BASE = "/v1";
@@ -1064,8 +1065,6 @@ async function startFixture(
 
   // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: one fixture handler must expose each protocol response mode so the request log remains the single independent observation.
   const server: Server = createServer(async (request, response) => {
-    // A restarted listener reuses its port. Each exchange must open its own socket.
-    response.setHeader("Connection", "close");
     const origin = `http://127.0.0.1:${request.socket.localPort}`;
     const url = new URL(request.url ?? "/", origin);
     if (requests.length >= MAX_REQUEST_LOG_ENTRIES) {
@@ -1332,24 +1331,12 @@ async function startFixture(
   function stop() {
     if (!closing) {
       crashed = true;
-      closing = new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve())));
-      server.closeAllConnections();
+      closing = closeLoopback(server);
     }
     return closing;
   }
 
-  await new Promise<void>((resolve, reject) => {
-    server.once("error", reject);
-    server.listen(0, "127.0.0.1", () => {
-      server.off("error", reject);
-      resolve();
-    });
-  });
-  const address = server.address();
-  if (!address || typeof address === "string") {
-    throw new Error("Client fixture did not receive a TCP address.");
-  }
-  const { port } = address;
+  const { port } = await listenLoopback(server);
   const url = `http://127.0.0.1:${port}`;
   const id = registration?.clientId ?? "fixture-client";
   const secret = registration?.clientSecret;

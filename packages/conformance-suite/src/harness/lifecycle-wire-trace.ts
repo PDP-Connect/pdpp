@@ -1896,6 +1896,9 @@ export function evaluateWire(trace: unknown, expected: WireExpectations, group: 
   if (egressClockSkewMs !== undefined && (!Number.isSafeInteger(egressClockSkewMs) || egressClockSkewMs < 0)) {
     problems.push("The client-to-AS capture clock allowance must be a nonnegative number of milliseconds.");
   }
+  if (trace.provenance.origin === "synthetic-fixture" && trace.provenance.source === "live") {
+    problems.push("A synthetic fixture cannot have a live source.");
+  }
   const peerObservedClientGroup = trace.provenance.origin === "suite-peer-observed" && group.startsWith("client-");
   if (trace.provenance.origin !== "operator-ordinary-traffic" && !peerObservedClientGroup) {
     problems.push(

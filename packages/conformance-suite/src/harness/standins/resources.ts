@@ -21,6 +21,7 @@ import type {
   ResourceWrite,
 } from "../families/resources.ts";
 import { RESOURCE_FAULTS, RESOURCE_PROBE_HEADER } from "../families/resources.ts";
+import { closeLoopback, listenLoopback } from "../loopback.ts";
 import type { ResourceNames } from "./resources-data.ts";
 import { DEFAULT_NAMES, resourceData, SOURCE_ID } from "./resources-data.ts";
 import type { Exchange, FaultContext, Reply } from "./resources-faults.ts";
@@ -98,6 +99,9 @@ export async function startResourceStandIn(
     introspect: peer.tokenLifecycle.introspect,
     owners: owned.scopes,
     stored: [...new Set(seeded.streamFixtures.flatMap(({ instanceIds }) => instanceIds))],
+  }).catch(async (error: unknown) => {
+    await Promise.allSettled([peer.close()]);
+    throw error;
   });
 
   // Ordinary OAuth against the peer's authorization server: PAR, approval, code exchange.
@@ -403,16 +407,14 @@ export async function startResourceStandIn(
     if (inbound !== undefined) {
       introspection.served(inbound, exchange.path, reply.status);
     }
-    response.setHeader("Connection", "close");
     response.writeHead(reply.status, reply.headers);
     response.end(reply.body);
   });
 
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const address = server.address();
-  if (!address || typeof address === "string") {
-    throw new Error("The resources stand-in did not receive a TCP address.");
-  }
+  const address = await listenLoopback(server).catch(async (error: unknown) => {
+    await Promise.allSettled([introspection.close(), peer.close()]);
+    throw error;
+  });
   frontUrl = `http://127.0.0.1:${address.port}`;
   void FIXTURE_AS_PATHS;
 
@@ -473,8 +475,7 @@ export async function startResourceStandIn(
     grant: oauthGrant,
     introspection: introspection.facet,
     close: async () => {
-      server.closeAllConnections();
-      await new Promise<void>((resolve) => server.close(() => resolve()));
+      await closeLoopback(server);
       await introspection.close();
       await peer.close();
     },

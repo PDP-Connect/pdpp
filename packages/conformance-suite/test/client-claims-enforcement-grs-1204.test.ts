@@ -7,11 +7,11 @@
 // extra record.
 
 import assert from "node:assert/strict";
-import { once } from "node:events";
 import type { IncomingMessage } from "node:http";
 import { createServer } from "node:http";
 import { describe, it } from "node:test";
 import type { GrantRequest, TargetAdapter } from "../src/harness/adapter.ts";
+import { closeLoopback, listenLoopback } from "../src/harness/loopback.ts";
 import { makeContext, runCase } from "../src/harness/runner.ts";
 import { ReferenceTargetAdapter } from "../src/targets/reference-adapter.ts";
 import { CLIENT_CLAIMS_ENFORCEMENT_CASES } from "../src/tests/client-claims-enforcement.ts";
@@ -68,8 +68,8 @@ async function outcome(edit: Edit | undefined, paginateBoth = false, editControl
     }
     response.writeHead(upstream.status, headers).end(text);
   });
-  server.listen(0, "127.0.0.1");
-  await once(server, "listening");
+  await listenLoopback(server);
+
   const address = server.address();
   assert.ok(address && typeof address !== "string");
   const adapter: TargetAdapter = Object.create(fixture, {
@@ -88,7 +88,7 @@ async function outcome(edit: Edit | undefined, paginateBoth = false, editControl
   try {
     return await runCase(conformanceCase, makeContext(adapter, streams));
   } finally {
-    await new Promise<void>((resolve) => server.close(() => resolve()));
+    await closeLoopback(server);
     await fixture.teardown();
   }
 }

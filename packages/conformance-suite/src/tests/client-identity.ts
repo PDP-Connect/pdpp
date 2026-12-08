@@ -34,9 +34,9 @@
 
 import type { Server } from "node:http";
 import { createServer } from "node:http";
-import type { AddressInfo } from "node:net";
 import type { TargetAdapter, UrlHostedClientOutcome } from "../harness/adapter.ts";
 import { capturedExchanges, isNonDecision, outcomeExchange } from "../harness/http.ts";
+import { closeLoopback, listenLoopback } from "../harness/loopback.ts";
 import type { ConformanceCase } from "../harness/runner.ts";
 import { fail, pass, unverified } from "../harness/runner.ts";
 import type { Evidence } from "../report/result.ts";
@@ -63,19 +63,13 @@ async function serveDocument(): Promise<{
     response.writeHead(200, { "content-type": "application/json" });
     response.end(current);
   });
-  await new Promise<void>((resolve) => {
-    server.listen(0, "127.0.0.1", resolve);
-  });
-  const address = server.address() as AddressInfo;
+  const address = await listenLoopback(server);
   return {
     url: `http://127.0.0.1:${address.port}/client-metadata.json`,
     setBody: (body: string) => {
       current = body;
     },
-    close: () =>
-      new Promise<void>((resolve) => {
-        server.close(() => resolve());
-      }),
+    close: () => closeLoopback(server),
   };
 }
 

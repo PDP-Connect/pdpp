@@ -11,6 +11,7 @@ import type {
   LifecycleOwnerView,
   RevocationOptions,
 } from "../../src/harness/lifecycle-deployment.ts";
+import { closeLoopback, listenLoopback } from "../../src/harness/loopback.ts";
 import { withRecordedExchanges } from "./lifecycle-exchanges.ts";
 import { persistedReaderFixture } from "./persisted-authorization.ts";
 
@@ -708,14 +709,7 @@ export function createLifecycleDeployment(
           }),
         });
       });
-      await new Promise<void>((resolve, reject) => {
-        server.once("error", reject);
-        server.listen(0, "127.0.0.1", resolve);
-      });
-      const address = server.address();
-      if (!address || typeof address === "string") {
-        throw new Error("Fixture did not open a TCP listener");
-      }
+      const address = await listenLoopback(server);
       const operations: LifecycleFixture = {
         registeredRedirectUri: "https://client.example/callback?state=expected",
         revocationUrl: `http://127.0.0.1:${address.port}/revoke`,
@@ -1528,7 +1522,7 @@ export function createLifecycleDeployment(
           };
         },
         async close() {
-          await new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve())));
+          await closeLoopback(server);
         },
       };
       return withRecordedExchanges(operations);

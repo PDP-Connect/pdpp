@@ -15,10 +15,10 @@ import type { Server } from "node:http";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { after, before, describe, it } from "node:test";
-
 import type { GrantRequest, SeededStream } from "../src/harness/adapter.ts";
 import { PreconditionFailed } from "../src/harness/adapter.ts";
 import { CoreContractUnavailable } from "../src/harness/http.ts";
+import { closeLoopback, listenLoopback } from "../src/harness/loopback.ts";
 import type { FamilyCase } from "../src/harness/runner.ts";
 import {
   fail,
@@ -57,7 +57,7 @@ const json = (res: import("node:http").ServerResponse, status: number, body: unk
 };
 
 /** AS and RS in one stub. Revocation is always refused with 401; tokens never go inactive. */
-function startStub(): Promise<{ server: Server; url: string }> {
+async function startStub(): Promise<{ server: Server; url: string }> {
   const server = createServer((req, res) => {
     const url = new URL(req.url ?? "/", "http://stub");
     req.resume();
@@ -121,11 +121,8 @@ function startStub(): Promise<{ server: Server; url: string }> {
       return json(res, 404, { error: "not_found" });
     });
   });
-  return new Promise((resolve) => {
-    server.listen(0, "127.0.0.1", () => {
-      resolve({ server, url: `http://127.0.0.1:${(server.address() as AddressInfo).port}` });
-    });
-  });
+  const { port } = await listenLoopback(server);
+  return { server, url: `http://127.0.0.1:${port}` };
 }
 
 function stubAdapter(url: string): ReferenceAsAdapter {
@@ -157,8 +154,10 @@ describe("harness steps that cannot arrange a precondition report skip", () => {
   before(async () => {
     stub = await startStub();
   });
-  after(() => {
-    stub.server.close();
+  after(async () => {
+    if (stub) {
+      await closeLoopback(stub.server);
+    }
   });
 
   const cases = [
@@ -342,7 +341,7 @@ async function startWrongVersionProxy(upstream: string): Promise<{ server: Serve
     }
     outgoing.writeHead(answer.status, copied).end(body);
   });
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  await listenLoopback(server);
   return { server, url: `http://127.0.0.1:${(server.address() as AddressInfo).port}` };
 }
 
@@ -363,7 +362,7 @@ describe("a wrong HTTP version fails the version assertion and blocks what depen
       assert.equal(read?.cause, "target");
       assert.match(read?.detail ?? "", PDPP_VERSION);
     } finally {
-      proxy.server.close();
+      await closeLoopback(proxy.server);
       await inner.teardown();
     }
   });
@@ -506,7 +505,7 @@ it("http-target grant issue and revoke refusals report the status without copyin
       res.end(marker);
     });
   });
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  await listenLoopback(server);
   try {
     const adapter = new HttpTargetAdapter({
       baseUrl: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
@@ -541,9 +540,6 @@ it("http-target grant issue and revoke refusals report the status without copyin
         !error.message.includes(marker)
     );
   } finally {
-    server.closeAllConnections();
-    await new Promise<void>((resolve, reject) => {
-      server.close((error) => (error ? reject(error) : resolve()));
-    });
+    await closeLoopback(server);
   }
 });

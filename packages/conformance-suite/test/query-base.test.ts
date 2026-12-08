@@ -19,11 +19,11 @@
 // differs from the default.
 
 import assert from "node:assert/strict";
-import { once } from "node:events";
 import { createServer } from "node:http";
 import { describe, it } from "node:test";
 import type { SeededStream } from "../src/harness/adapter.ts";
 import { CoreContractUnavailable, requestCoreBytes } from "../src/harness/http.ts";
+import { closeLoopback, listenLoopback } from "../src/harness/loopback.ts";
 import { makeContext, runCase } from "../src/harness/runner.ts";
 import { HttpTargetAdapter } from "../src/targets/http-target.ts";
 import { ReferenceTargetAdapter } from "../src/targets/reference-adapter.ts";
@@ -99,9 +99,9 @@ describe("endpoint paths follow the target's declared query base", () => {
       res.writeHead(200, { "content-type": "application/json" });
       res.end(JSON.stringify({ resource: "http://example.test", pdpp_core_query_base: "/core" }));
     });
-    server.listen(0, "127.0.0.1");
-    await once(server, "listening");
-    t.after(() => new Promise<void>((done) => server.close(() => done())));
+    await listenLoopback(server);
+
+    t.after(() => closeLoopback(server));
     const address = server.address();
     assert.ok(address && typeof address !== "string");
     const adapter = new HttpTargetAdapter({
@@ -123,9 +123,9 @@ describe("endpoint paths follow the target's declared query base", () => {
       res.writeHead(200, { "content-type": "application/json" });
       res.end(JSON.stringify({ resource: "http://example.test" }));
     });
-    server.listen(0, "127.0.0.1");
-    await once(server, "listening");
-    t.after(() => new Promise<void>((done) => server.close(() => done())));
+    await listenLoopback(server);
+
+    t.after(() => closeLoopback(server));
     const address = server.address();
     assert.ok(address && typeof address !== "string");
     const adapter = new HttpTargetAdapter({
@@ -166,9 +166,9 @@ describe("ordinary RS behavior must be observed under the locked Core HTTP contr
         });
         res.end(JSON.stringify({ object: "list", data: [] }));
       });
-      server.listen(0, "127.0.0.1");
-      await once(server, "listening");
-      t.after(() => new Promise<void>((done) => server.close(() => done())));
+      await listenLoopback(server);
+
+      t.after(() => closeLoopback(server));
       const address = server.address();
       assert.ok(address && typeof address !== "string");
       const adapter = new HttpTargetAdapter({

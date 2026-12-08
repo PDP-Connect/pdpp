@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { it } from "node:test";
 import type { TargetAdapter } from "../src/harness/adapter.ts";
+import { closeLoopback, listenLoopback } from "../src/harness/loopback.ts";
 import { makeContext, runCase } from "../src/harness/runner.ts";
 import { GRANT_INTEGRITY_CASES } from "../src/tests/grant-integrity.ts";
 import { REVOCATION_TIMING } from "../src/tests/grant-lifecycle.ts";
@@ -23,7 +24,7 @@ it("checks both family access tokens through one deadline and preserves the obse
     response.writeHead(503, { "content-type": "application/json", "PDPP-Version": "0.1" });
     response.end(JSON.stringify({ error: "temporarily_unavailable" }));
   });
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  await listenLoopback(server);
   const address = server.address();
   assert.ok(address && typeof address !== "string");
   const previous = { ...REVOCATION_TIMING };
@@ -62,6 +63,6 @@ it("checks both family access tokens through one deadline and preserves the obse
     assert.equal(result.outcome, "fail", JSON.stringify(result));
   } finally {
     Object.assign(REVOCATION_TIMING, previous);
-    await new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve())));
+    await closeLoopback(server);
   }
 });

@@ -1,9 +1,9 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { once } from "node:events";
 import { createServer } from "node:http";
 import { pathToFileURL } from "node:url";
+import { closeLoopback, listenLoopback } from "../src/harness/loopback.ts";
 import config from "./projection-target.json" with { type: "json" };
 
 const [grant] = config.grants.preprovisioned;
@@ -31,8 +31,7 @@ export async function startProjectionTarget({ projectFields, port = 0 }) {
       })
     );
   });
-  server.listen(port, "127.0.0.1");
-  await once(server, "listening");
+  await listenLoopback(server, port);
   return server;
 }
 
@@ -45,6 +44,7 @@ if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) 
   const projectFields = (record) => record;
   const server = await startProjectionTarget({ projectFields, port: Number(new URL(config.baseUrl).port) });
   console.log(`Synthetic Resource Server listening at ${config.baseUrl}. Press Ctrl+C to stop it.`);
-  process.once("SIGINT", () => server.close());
-  process.once("SIGTERM", () => server.close());
+  const stop = () => closeLoopback(server);
+  process.once("SIGINT", stop);
+  process.once("SIGTERM", stop);
 }

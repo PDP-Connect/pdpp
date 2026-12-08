@@ -11,6 +11,7 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { after, before, describe, it } from "node:test";
 import { describeRefusedStep, PreconditionFailed } from "../src/harness/adapter.ts";
+import { closeLoopback, listenLoopback } from "../src/harness/loopback.ts";
 import { ReferenceAsAdapter } from "../src/targets/reference-as-adapter.ts";
 import { hasDecision } from "../src/tests/declaration-admission.ts";
 
@@ -65,10 +66,10 @@ before(async () => {
       return reply.detail ? send(reply.detail.status, reply.detail.body) : send(404, "{}");
     });
   });
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  await listenLoopback(server);
   url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 });
-after(() => server.close());
+after(() => closeLoopback(server));
 
 const adapter = () =>
   new ReferenceAsAdapter({

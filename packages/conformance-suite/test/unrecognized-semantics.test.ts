@@ -18,6 +18,7 @@ import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { describe, it } from "node:test";
 import type { TargetAdapter } from "../src/harness/adapter.ts";
+import { closeLoopback, listenLoopback } from "../src/harness/loopback.ts";
 import type { FixtureRecordWrite, RecordOperatorFixture } from "../src/harness/record-operator-fixture.ts";
 import { makeContext, runCase } from "../src/harness/runner.ts";
 import { UNRECOGNIZED_SEMANTICS_CASES } from "../src/tests/unrecognized-semantics.ts";
@@ -80,7 +81,7 @@ async function run(
       ? reply(200, { object: "record", stream, id: decodeURIComponent(key), instance_id: INSTANCE, ...row })
       : reply(404, { error: { code: "not_found" } });
   });
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  await listenLoopback(server);
   try {
     const address = server.address();
     assert.ok(address && typeof address !== "string");
@@ -147,7 +148,7 @@ async function run(
     assert.ok(testCase);
     return await runCase(testCase, makeContext(adapter, []));
   } finally {
-    server.close();
+    await closeLoopback(server);
   }
 }
 

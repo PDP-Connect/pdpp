@@ -101,10 +101,16 @@ function verdictText(
   unverified: number,
   suiteSide: number,
   notTested: number,
-  otherParty: number
+  otherParty: number,
+  requiredScopedPass: number,
+  subject: string
 ): string {
   if (implied === 0) {
     return `every required assertion passed or is not applicable with evidence${
+      requiredScopedPass > 0
+        ? `; ${requiredScopedPass} of those passes ${requiredScopedPass === 1 ? "covers" : "cover"} only ${subject}'s part, and the app owns the rest of each duty`
+        : ""
+    }${
       otherParty > 0
         ? `; ${otherParty} duties belong to another party in this deployment and are counted apart, not as passes`
         : ""
@@ -318,7 +324,16 @@ export function assessmentView(report: AssessmentReport) {
   const exitCodeDisagrees = implied !== report.exitCode;
   const notTested = required.filter((entry) => entry.outcome === "not-tested").length;
   const otherParty = required.filter((entry) => entry.outcome === "other-party").length;
-  const headline = verdictText(implied, unverified.length, suiteSide, notTested, otherParty);
+  const requiredScopedPass = required.filter(isScopedPass).length;
+  const headline = verdictText(
+    implied,
+    unverified.length,
+    suiteSide,
+    notTested,
+    otherParty,
+    requiredScopedPass,
+    assessmentText(report.subject.id)
+  );
   const verdict = exitCodeDisagrees
     ? `${headline}; the report's exit code ${report.exitCode} disagrees with its records (expected ${implied})`
     : headline;
@@ -378,6 +393,7 @@ export function assessmentView(report: AssessmentReport) {
     exitCodeDisagrees,
     impliedExitCode: implied,
     verdict,
+    requiredScopedPass,
     roles,
     should: report.should.map(finding),
     shouldGaps: report.records

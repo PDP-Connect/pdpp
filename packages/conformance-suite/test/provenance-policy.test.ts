@@ -20,6 +20,7 @@ import { createHash } from "node:crypto";
 import { createServer } from "node:http";
 import { describe, it } from "node:test";
 import type { TargetAdapter } from "../src/harness/adapter.ts";
+import { closeLoopback, listenLoopback } from "../src/harness/loopback.ts";
 import type { ProvenancePolicyFixture } from "../src/harness/record-operator-fixture.ts";
 import { makeContext, runCase } from "../src/harness/runner.ts";
 import { PROVENANCE_POLICY_CASES } from "../src/tests/provenance-policy.ts";
@@ -93,7 +94,7 @@ async function run(treatment: Treatment, options: Options = {}) {
     const data = unknown && options.unknownData !== undefined ? options.unknownData : DATA;
     return reply(200, { object: "record", stream: STREAM, id: RECORD, instance_id: INSTANCE, data });
   });
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  await listenLoopback(server);
   try {
     const address = server.address();
     assert.ok(address && typeof address !== "string");
@@ -123,7 +124,7 @@ async function run(treatment: Treatment, options: Options = {}) {
     assert.ok(testCase);
     return await runCase(testCase, makeContext(adapter, []));
   } finally {
-    server.close();
+    await closeLoopback(server);
   }
 }
 

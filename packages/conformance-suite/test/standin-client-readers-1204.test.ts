@@ -8,6 +8,7 @@
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { it } from "node:test";
+import { closeLoopback, listenLoopback } from "../src/harness/loopback.ts";
 import { openRecordReaderWith, openResultReaderWith } from "../src/harness/standins/client-readers.ts";
 
 const GRANT = {
@@ -62,12 +63,11 @@ async function withToken(
       );
     }
   });
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const { port } = server.address() as { port: number };
+  const { port } = await listenLoopback(server);
   try {
     await run(`http://127.0.0.1:${port}`);
   } finally {
-    server.close();
+    await closeLoopback(server);
   }
 }
 

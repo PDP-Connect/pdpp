@@ -10,6 +10,7 @@ import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { after, before, describe, it } from "node:test";
 import type { TargetAdapter } from "../src/harness/adapter.ts";
+import { closeLoopback, listenLoopback } from "../src/harness/loopback.ts";
 import { makeContext, runCase } from "../src/harness/runner.ts";
 import { GRANT_LIFECYCLE_CASES, REVOCATION_TIMING } from "../src/tests/grant-lifecycle.ts";
 
@@ -58,7 +59,7 @@ const STREAM = {
 
 interface Rig {
   adapter: TargetAdapter;
-  close: () => void;
+  close: () => Promise<void>;
 }
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
@@ -81,9 +82,7 @@ async function rig(policy: Policy, revokeDelayMs = 0): Promise<Rig> {
     res.writeHead(answer.status, { "content-type": "application/json", "pdpp-version": "0.1", ...answer.headers });
     res.end(answer.json === undefined ? "" : JSON.stringify(answer.json));
   });
-  const port = await new Promise<number>((resolve) => {
-    server.listen(0, "127.0.0.1", () => resolve((server.address() as { port: number }).port));
-  });
+  const { port } = await listenLoopback(server);
   let issued = 0;
   const adapter: TargetAdapter = {
     baseUrl: `http://127.0.0.1:${port}`,
@@ -118,7 +117,7 @@ async function rig(policy: Policy, revokeDelayMs = 0): Promise<Rig> {
     setup: () => Promise.resolve({ streams: [STREAM] }),
     teardown: () => Promise.resolve(),
   };
-  return { adapter, close: () => server.close() };
+  return { adapter, close: () => closeLoopback(server) };
 }
 
 const caseOf = (caseId: string) => {
@@ -131,7 +130,7 @@ async function run(caseId: string, policy: Policy, options: { revokeDelayMs?: nu
   try {
     return await runCase(caseOf(caseId), makeContext(adapter, [STREAM]));
   } finally {
-    close();
+    await close();
   }
 }
 
@@ -268,7 +267,7 @@ describe("AS-10 counts only a client-error refusal of the consumed grant", () =>
     try {
       return await runCase(caseOf("AS-10/single-use-grant-consumed"), makeContext(patched, [STREAM]));
     } finally {
-      close();
+      await close();
     }
   }
 
@@ -304,7 +303,7 @@ describe("AS-10 counts only a client-error refusal of the consumed grant", () =>
       );
       assert.equal(bare.outcome, "not-verified");
     } finally {
-      close();
+      await close();
     }
   });
 

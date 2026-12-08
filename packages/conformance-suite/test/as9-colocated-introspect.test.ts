@@ -25,12 +25,11 @@
 import assert from "node:assert/strict";
 import type { Server } from "node:http";
 import { createServer } from "node:http";
-import type { AddressInfo } from "node:net";
 import { describe, it } from "node:test";
-
 import type { TargetAdapter } from "../src/harness/adapter.ts";
 import type { PdppResponse } from "../src/harness/http.ts";
 import { request } from "../src/harness/http.ts";
+import { closeLoopback, listenLoopback } from "../src/harness/loopback.ts";
 import { makeContext, runCase } from "../src/harness/runner.ts";
 import { DEFAULT_FIXTURES, ReferenceTargetAdapter } from "../src/targets/reference-adapter.ts";
 import { AUTHORIZATION_SERVER_CASES } from "../src/tests/authorization-server.ts";
@@ -89,19 +88,15 @@ class StubIntrospectServer {
         this.handle(req.url ?? "/", req.headers.authorization, body, res);
       });
     });
+    const { port } = await listenLoopback(server);
     this.server = server;
-    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-    this.port = (server.address() as AddressInfo).port;
+    this.port = port;
   }
 
   async stop(): Promise<void> {
-    await new Promise<void>((resolve) => {
-      if (!this.server) {
-        resolve();
-        return;
-      }
-      this.server.close(() => resolve());
-    });
+    if (this.server) {
+      await closeLoopback(this.server);
+    }
   }
 
   private handle(

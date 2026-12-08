@@ -6,9 +6,9 @@
 
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
-import type { AddressInfo } from "node:net";
 import { describe, it } from "node:test";
 import type { SeededStream, TargetAdapter } from "../src/harness/adapter.ts";
+import { closeLoopback, listenLoopback } from "../src/harness/loopback.ts";
 import type { ConformanceCase } from "../src/harness/runner.ts";
 import { makeContext, runCase } from "../src/harness/runner.ts";
 import { VIEW_CASES } from "../src/tests/views.ts";
@@ -33,8 +33,7 @@ async function withTarget(replies: readonly Reply[], body: (adapter: TargetAdapt
     response.writeHead(reply.status, { "content-type": "application/json", "pdpp-version": "0.1" });
     response.end(JSON.stringify(reply.body));
   });
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const { port } = server.address() as AddressInfo;
+  const { port } = await listenLoopback(server);
   const adapter = {
     baseUrl: `http://127.0.0.1:${port}`,
     capabilities: { views: true },
@@ -46,7 +45,7 @@ async function withTarget(replies: readonly Reply[], body: (adapter: TargetAdapt
   try {
     await body(adapter);
   } finally {
-    await new Promise<void>((resolve) => server.close(() => resolve()));
+    await closeLoopback(server);
   }
 }
 

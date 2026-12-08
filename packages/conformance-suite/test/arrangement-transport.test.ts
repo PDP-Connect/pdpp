@@ -9,11 +9,11 @@
 // precondition never existed.
 
 import assert from "node:assert/strict";
-import { once } from "node:events";
 import { createServer } from "node:http";
 import { describe, it } from "node:test";
 import type { GrantRequest, TargetAdapter } from "../src/harness/adapter.ts";
 import { PreconditionFailed } from "../src/harness/adapter.ts";
+import { closeLoopback, listenLoopback } from "../src/harness/loopback.ts";
 import { ObservedConformanceFailure } from "../src/harness/observed-conformance-failure.ts";
 import type { ConformanceCase } from "../src/harness/runner.ts";
 import { arrange, makeContext, pass, runCase } from "../src/harness/runner.ts";
@@ -150,9 +150,9 @@ it("the issue endpoint exposes the actual grant and its resolved fields, while t
     res.writeHead(201, { "content-type": "application/json" });
     res.end(JSON.stringify({ grant_id: "actual", access_token: "fixture-token", ...extra }));
   });
-  server.listen(0, "127.0.0.1");
-  await once(server, "listening");
-  t.after(() => new Promise<void>((done) => server.close(() => done())));
+  await listenLoopback(server);
+
+  t.after(() => closeLoopback(server));
   const address = server.address();
   assert.ok(address && typeof address !== "string");
   const config = {

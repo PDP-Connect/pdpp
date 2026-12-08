@@ -7,10 +7,10 @@
 // been parsed.
 
 import assert from "node:assert/strict";
-import { once } from "node:events";
 import { createServer } from "node:http";
 import { describe, it } from "node:test";
 import type { SeededStream, TargetAdapter } from "../src/harness/adapter.ts";
+import { closeLoopback, listenLoopback } from "../src/harness/loopback.ts";
 import { makeContext, runCase } from "../src/harness/runner.ts";
 import { VIEW_URI_RESOURCE_SERVER_CASES } from "../src/tests/view-uri-opacity.ts";
 
@@ -39,8 +39,8 @@ async function runAgainst(
     const { status, body } = published.includes(view) ? served(view) : answer(view);
     response.writeHead(status, headers).end(body === "" ? "" : JSON.stringify(body ?? {}));
   });
-  server.listen(0, "127.0.0.1");
-  await once(server, "listening");
+  await listenLoopback(server);
+
   try {
     const address = server.address();
     assert.ok(address && typeof address !== "string");
@@ -51,7 +51,7 @@ async function runAgainst(
     } as unknown as TargetAdapter;
     return await runCase(opacityCase, makeContext(adapter, [STREAM]));
   } finally {
-    await new Promise<void>((resolve) => server.close(() => resolve()));
+    await closeLoopback(server);
   }
 }
 

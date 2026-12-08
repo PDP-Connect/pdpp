@@ -20,6 +20,7 @@ import type { IncomingMessage, Server, ServerResponse } from "node:http";
 import { createServer } from "node:http";
 import type { AuthorizationBrokerExchange } from "../harness/client-adapter.ts";
 import { FIXTURE_AS_PATHS } from "../harness/client-oauth.ts";
+import { closeLoopback, listenLoopback } from "../harness/loopback.ts";
 import type { AccountModel } from "../report/result.ts";
 
 export const HANDOFF_TYP = "pdpp-handoff+jwt";
@@ -514,7 +515,6 @@ export async function startAccountPeer(
   }
 
   const server: Server = createServer(async (request, response) => {
-    response.setHeader("Connection", "close");
     const url = new URL(request.url ?? "/", origin);
     const finish = (status: number) => log.push({ method: request.method ?? "GET", path: url.pathname, status });
     try {
@@ -540,14 +540,7 @@ export async function startAccountPeer(
       finish(500);
     }
   });
-  await new Promise<void>((resolve, reject) => {
-    server.once("error", reject);
-    server.listen(options.port ?? 0, "127.0.0.1", resolve);
-  });
-  const address = server.address();
-  if (!address || typeof address === "string") {
-    throw new Error("The Account peer has no address.");
-  }
+  const address = await listenLoopback(server, options.port ?? 0);
   origin = `http://127.0.0.1:${address.port}`;
   return {
     authorizationExchanges: () => authorizationLog.slice(),
@@ -559,11 +552,7 @@ export async function startAccountPeer(
         binding = next;
       }
     },
-    close: () =>
-      new Promise<void>((resolve) => {
-        server.closeAllConnections();
-        server.close(() => resolve());
-      }),
+    close: () => closeLoopback(server),
     detach: (clientId) => {
       if (clientId) {
         clientBindings.delete(clientId);

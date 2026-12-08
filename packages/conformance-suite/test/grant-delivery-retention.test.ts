@@ -7,6 +7,7 @@ import { it } from "node:test";
 import type { SeededStream, TargetAdapter } from "../src/harness/adapter.ts";
 import type { HeldDataDeployment } from "../src/harness/held-data-deployment.ts";
 import type { LifecycleDeployment } from "../src/harness/lifecycle-deployment.ts";
+import { closeLoopback, listenLoopback } from "../src/harness/loopback.ts";
 import { makeContext, runCase } from "../src/harness/runner.ts";
 import { ReferenceAsAdapter } from "../src/targets/reference-as-adapter.ts";
 import { GRANT_DELIVERY_CASES } from "../src/tests/grant-delivery.ts";
@@ -199,14 +200,11 @@ async function wireTarget(defect?: Defect) {
     assert.ok(address && typeof address !== "string");
     return address.port;
   };
-  await new Promise<void>((resolve, reject) => {
-    server.once("error", reject);
-    server.listen(0, "127.0.0.1", resolve);
-  });
+  await listenLoopback(server);
   const url = `http://127.0.0.1:${serverPort()}`;
   return {
     url,
-    close: () => new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve()))),
+    close: () => closeLoopback(server),
   };
 }
 

@@ -15,6 +15,7 @@ import { randomBytes } from "node:crypto";
 import { createServer } from "node:http";
 import { describe, it } from "node:test";
 import type { BlobFixture, GrantRequest, IssuedGrant, TargetAdapter } from "../src/harness/adapter.ts";
+import { closeLoopback, listenLoopback } from "../src/harness/loopback.ts";
 import { makeContext, runCase } from "../src/harness/runner.ts";
 import { ReferenceTargetAdapter } from "../src/targets/reference-adapter.ts";
 import { RESOURCE_SERVER_CASES } from "../src/tests/resource-server.ts";
@@ -116,7 +117,7 @@ async function run(caseId: string, mode: Mode, withBytes = true) {
     return response.writeHead(200, { ...base, ...advertised, "content-length": String(bytes.length) }).end(bytes);
   });
   try {
-    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    await listenLoopback(server);
     const address = server.address();
     assert.ok(address && typeof address !== "string");
     const request = (name: keyof typeof TOKENS): GrantRequest => ({ streams: [{ name, fields: ["id", "blob_ref"] }] });
@@ -145,7 +146,7 @@ async function run(caseId: string, mode: Mode, withBytes = true) {
     assert.ok(found, caseId);
     return await runCase(found, makeContext(adapter, streams));
   } finally {
-    await new Promise<void>((resolve) => server.close(() => resolve()));
+    await closeLoopback(server);
     await inner.teardown();
   }
 }
@@ -223,7 +224,7 @@ describe("owner filter narrowing case", () => {
       });
     });
     try {
-      await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+      await listenLoopback(server);
       const address = server.address();
       assert.ok(address && typeof address !== "string");
       const adapter = Object.create(inner, {
@@ -238,7 +239,7 @@ describe("owner filter narrowing case", () => {
       ];
       return await runCase(found, makeContext(adapter, seeded as unknown as typeof streams));
     } finally {
-      await new Promise<void>((resolve) => server.close(() => resolve()));
+      await closeLoopback(server);
       await inner.teardown();
     }
   }

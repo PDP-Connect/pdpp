@@ -4,6 +4,7 @@
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import type { TargetAdapter } from "../../src/harness/adapter.ts";
+import { closeLoopback, listenLoopback } from "../../src/harness/loopback.ts";
 import type { ConformanceCase } from "../../src/harness/runner.ts";
 import { makeContext, runCase } from "../../src/harness/runner.ts";
 import { ReferenceTargetAdapter } from "../../src/targets/reference-adapter.ts";
@@ -35,7 +36,7 @@ export async function runWire(
     }
   });
   try {
-    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    await listenLoopback(server);
     const address = server.address();
     assert.ok(address && typeof address !== "string");
     const adapter = Object.create(inner, {
@@ -44,7 +45,7 @@ export async function runWire(
     }) as TargetAdapter;
     return await runCase(conformanceCase, makeContext(adapter, streams));
   } finally {
-    await new Promise<void>((resolve) => server.close(() => resolve()));
+    await closeLoopback(server);
     await inner.teardown();
   }
 }

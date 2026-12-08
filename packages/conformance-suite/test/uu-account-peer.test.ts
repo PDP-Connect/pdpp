@@ -16,6 +16,7 @@ import { test } from "node:test";
 import { PreconditionFailed } from "../src/harness/adapter.ts";
 import { startClientFixture } from "../src/harness/client-adapter.ts";
 import { FIXTURE_SELECTION } from "../src/harness/client-oauth.ts";
+import { closeLoopback, listenLoopback } from "../src/harness/loopback.ts";
 import { familyPlanItems, makeContext, runFamilyAssertions, runFamilyCase } from "../src/harness/runner.ts";
 import { renderAssessmentMarkdown } from "../src/report/assessment-markdown.ts";
 import { assessPlan, buildAssessmentPlan } from "../src/report/plan.ts";
@@ -407,13 +408,13 @@ async function standInUu(
         : { failure_code: "vana_rejected", status: "failed" }
     );
   }
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  await listenLoopback(server);
   const address = server.address();
   assert.ok(address && typeof address !== "string");
   base = `http://127.0.0.1:${address.port}`;
   return {
     base,
-    close: () => new Promise<void>((resolve) => server.close(() => resolve())),
+    close: () => closeLoopback(server),
     closeAll: () => server.closeAllConnections(),
   };
 }
@@ -479,8 +480,8 @@ test("the fixture registers each app using its own public metadata", async (t) =
       token_endpoint_auth_method: "none",
     });
   });
-  t.after(() => new Promise<void>((resolve) => server.close(() => resolve())));
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => closeLoopback(server));
+  await listenLoopback(server);
   const address = server.address();
   assert.ok(address && typeof address === "object");
   base = `http://127.0.0.1:${address.port}`;

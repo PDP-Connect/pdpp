@@ -31,10 +31,21 @@ if [[ "${1:-}" == inner ]]; then
   export PDPP_ALLOW_LOCAL=true VANA_MOKSHA_PLATFORM_PRIVATE_KEY= VANA_MAINNET_PLATFORM_PRIVATE_KEY=
   # The suite's fixture source as UU API's test catalog names it (docs/targets/uu-api.md); the suite reads the same value.
   export UU_PDPP_TEST_CATALOG_SOURCE='[{"name":"Fixture","source":"fixture","sourceUri":"https://fixture.invalid/source","streams":[{"fields":["id","title","target"],"name":"fixture_stream"},{"fields":["id","title"],"name":"other_stream"},{"fields":["id"],"name":"media"}]},{"name":"Second fixture","source":"fixture-two","sourceUri":"https://fixture.invalid/shared-source","streams":[{"fields":["id","title"],"name":"fixture_stream"},{"fields":["id"],"name":"second_stream"}]}]'
-  port=$(node -e 'const s=require("net").createServer().listen(0,"127.0.0.1",()=>{console.log(s.address().port);s.close()})')
+  pick_loopback_port() {
+    node --input-type=module -e '
+      import { createServer } from "node:net";
+      import { pathToFileURL } from "node:url";
+      const { listenLoopback, closeLoopback } = await import(pathToFileURL(process.argv[1]).href);
+      const server = createServer();
+      const { port } = await listenLoopback(server);
+      await closeLoopback(server);
+      console.log(port);
+    ' "$here/src/harness/loopback.ts"
+  }
+  port=$(pick_loopback_port)
   # The suite's Account-shaped peer listens here, in the suite process started below. UU API reads its Account origin
   # from the environment at start, so set it only for this boot. Each app uses its own public client metadata.
-  peer_port=$(node -e 'const s=require("net").createServer().listen(0,"127.0.0.1",()=>{console.log(s.address().port);s.close()})')
+  peer_port=$(pick_loopback_port)
   uu_pid=
   cleanup() { if [[ -n "$uu_pid" ]]; then kill -TERM "$uu_pid" 2>/dev/null || true; wait "$uu_pid" 2>/dev/null || true; fi; }
   trap cleanup EXIT
