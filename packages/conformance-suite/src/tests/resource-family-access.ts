@@ -3,6 +3,7 @@
 //
 // Sub-area 1: endpoints, grant enforcement, request shape, errors, API versioning and metadata.
 
+import { PreconditionFailed } from "../harness/adapter.ts";
 import type { ResourcesFamily } from "../harness/families/resources.ts";
 import {
   FIELD_ORDER_PROBE_LIMIT,
@@ -13,6 +14,7 @@ import {
 import { isNonDecision, resolveResponseLink } from "../harness/http.ts";
 import { captureBodyShape } from "../harness/http-evidence-shape.ts";
 import type { FamilyCase } from "../harness/runner.ts";
+import { MissingFamilyInput } from "../harness/runner.ts";
 import type { AssertionOutcome } from "../report/result.ts";
 import {
   dataOf,
@@ -1036,53 +1038,92 @@ const metadataMembers = defineCase(
   async (family) => {
     const { instances, streams: names } = family.fixture.cast;
     const seen = new Observation("RFC 9728 metadata document", true);
-    const metadata = await seen.raw(family, protectedResourceMetadataUrl(family.resource), {
-      headers: { "PDPP-Version": "9.9" },
-    });
+    const metadata = await seen.raw(family, protectedResourceMetadataUrl(family.resource));
     const document = object(metadata.json);
-    if (
-      !(
-        metadata.status === 200 &&
-        metadata.json !== null &&
-        typeof metadata.json === "object" &&
-        !Array.isArray(metadata.json)
-      )
-    ) {
+    const decoded =
+      metadata.status === 200 &&
+      metadata.json !== null &&
+      typeof metadata.json === "object" &&
+      !Array.isArray(metadata.json);
+    const base = typeof document.pdpp_core_query_base === "string" ? document.pdpp_core_query_base : "";
+    const baseSeen = new Observation("Core query base in RFC 9728 metadata", true);
+    let listing: Awaited<ReturnType<Observation["get"]>> | undefined;
+    let listingInput: string | undefined;
+    // Only the base record needs a grant and a listing. Keep a missing control local to that record.
+    if (decoded && URL.canParse(base)) {
+      try {
+        const grant = await grantOf(family, [{ name: names.primary, fields: ["id"], instanceIds: [instances.first] }]);
+        listing = await baseSeen.get({ ...family, queryBase: base }, "/streams", { token: grant.token });
+      } catch (error) {
+        if (!(error instanceof PreconditionFailed || error instanceof MissingFamilyInput)) {
+          throw error;
+        }
+        listingInput = error.message;
+      }
+    }
+
+    if (!decoded) {
       const decision = resourceDecision(metadata, () => false, "decoded protected-resource metadata");
       seen.expectDecision(decision, "Decoded metadata.", "A decoded refusal rejected the metadata request.");
-      return seen.outcome();
+      return {
+        byRecord: {
+          "RS-16a": seen.outcome(),
+          "8.L2044a": {
+            outcome: "not-verified",
+            missingInput: "A decoded metadata document naming the Core query base",
+          },
+          "8.L2054a": {
+            outcome: "not-verified",
+            missingInput: "A decoded metadata document naming the authorization servers",
+          },
+        },
+      };
     }
-    seen.expect(
+
+    const issuer = new Observation("Authorization servers named in RFC 9728 metadata", true);
+    issuer.adopt(seen, metadata);
+    issuer.expect(
       rows(document.authorization_servers).length > 0 &&
         rows(document.authorization_servers).every((entry) => typeof entry === "string"),
-      "authorization_servers named the issuer.",
+      "Metadata named the authorization servers.",
       "Metadata omitted authorization_servers although the issuer set is enumerable.",
       [metadata]
     );
-    const base = typeof document.pdpp_core_query_base === "string" ? document.pdpp_core_query_base : "";
-    seen.expect(
-      URL.canParse(base) &&
-        Array.isArray(document.pdpp_token_kinds_supported) &&
-        typeof document.pdpp_self_export_supported === "boolean" &&
-        typeof document.pdpp_provider_connect_version === "string",
-      "The Core query base and the other members have their documented types.",
-      "A required pdpp_ member was missing or had the wrong type.",
+    baseSeen.adopt(seen, metadata);
+    baseSeen.expect(
+      URL.canParse(base),
+      "Metadata supplied an absolute Core query base.",
+      "Metadata did not supply an absolute Core query base.",
       [metadata]
     );
-    // A failure already seen is the verdict: arranging the grant below can throw and must not discard it.
-    if (seen.failed) {
-      return seen.outcome();
+    if (listing) {
+      baseSeen.expectResponse(
+        listing,
+        listing.status === 200 && Array.isArray(object(listing.json).data),
+        "The advertised query base serves the stream list at its Section 8 path.",
+        "The advertised query base does not serve the stream list at its Section 8 path.",
+        "A Core stream list at the advertised query base"
+      );
+    } else if (listingInput !== undefined) {
+      baseSeen.unresolved(listingInput);
     }
-    // The Section 8 paths extend the advertised base: the stream list is served at base/streams.
-    const grant = await grantOf(family, [{ name: names.primary, fields: ["id"], instanceIds: [instances.first] }]);
-    const listing = URL.canParse(base) ? await seen.raw(family, `${base}/streams`, { token: grant.token }) : undefined;
     seen.expect(
-      listing?.status === 200 && Array.isArray(object(listing.json).data),
-      "The advertised query base serves the stream list at its Section 8 path.",
-      "The advertised query base does not serve the stream list, so the Section 8 paths do not extend it.",
-      listing ? [listing] : []
+      Array.isArray(document.pdpp_token_kinds_supported) &&
+        typeof document.pdpp_self_export_supported === "boolean" &&
+        typeof document.pdpp_provider_connect_version === "string",
+      "The other required metadata members have their documented types.",
+      "Another required pdpp_ member was missing or had the wrong type.",
+      [metadata]
     );
-    return seen.outcome();
+    const baseOutcome = baseSeen.outcome();
+    const issuerOutcome = issuer.outcome();
+    return {
+      byRecord: {
+        "RS-16a": joinOutcomes([seen.outcome(), baseOutcome, issuerOutcome]),
+        "8.L2044a": baseOutcome,
+        "8.L2054a": issuerOutcome,
+      },
+    };
   }
 );
 
