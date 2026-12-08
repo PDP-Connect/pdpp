@@ -6,6 +6,7 @@
 import { isDeepStrictEqual, MIMEType } from "node:util";
 import type { ResourcesFamily } from "../harness/families/resources.ts";
 import type { PdppResponse } from "../harness/http.ts";
+import { isNonDecision } from "../harness/http.ts";
 import type { FamilyCase } from "../harness/runner.ts";
 import { MissingFamilyInput } from "../harness/runner.ts";
 import type { AssertionOutcome } from "../report/result.ts";
@@ -89,8 +90,8 @@ function compareBlobRefusals(
   refusals: readonly (readonly [Observation, PdppResponse])[]
 ): AssertionOutcome {
   const same = new Observation("Withheld and unknown blob refusals", true);
-  if (reference === undefined || !matchesResourceError(reference, "blob_not_found")) {
-    same.unresolved("a structured refusal for a known-absent blob used as the comparison");
+  if (reference === undefined || (reference.status !== 302 && isNonDecision(reference.status))) {
+    same.unresolved("a response to the independently absent blob used as the comparison");
   } else {
     same.adopt(unknown, reference);
     const expected = comparableBlobRefusal(reference);

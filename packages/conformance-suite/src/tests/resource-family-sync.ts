@@ -419,11 +419,11 @@ const ownerTombstones: FamilyCase<"resources"> = {
       ownerResume.length > 0
     ) {
       const second = await sync(owned, owner, ownerResume);
-      const gone = dataOf(second).filter((row) => row.deleted === true);
+      const gone = dataOf(second).filter((row) => row.deleted === true && row.id === records.deletable);
       owned.expectResponse(
         second,
         isSessionList(second) &&
-          gone.length === 1 &&
+          gone.length > 0 &&
           gone.every(
             (row) =>
               row.object === "record" &&
@@ -435,8 +435,8 @@ const ownerTombstones: FamilyCase<"resources"> = {
               isConsentTimeValue(row.deleted_at, "date-time") &&
               isConsentTimeValue(row.emitted_at, "date-time")
           ),
-        "The deleted record produced one owner tombstone, with the same identity and both deletion times.",
-        "The owner deletion did not produce exactly one correctly shaped tombstone for the same record.",
+        "The deleted record produced an owner tombstone, with the same identity and both deletion times.",
+        "The owner deletion did not produce a correctly shaped tombstone for the same record.",
         "a resumed owner session after deleting a record visible at its opening horizon"
       );
     } else if (ownerFirst) {

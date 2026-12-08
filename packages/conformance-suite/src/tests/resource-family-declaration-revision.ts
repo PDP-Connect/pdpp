@@ -5,6 +5,7 @@ import type { ResourceGrant } from "../harness/families/resources.ts";
 import {
   dataOf,
   decodedListReply,
+  decodedStreamListReply,
   defineCase,
   errorOf,
   grantOf,
@@ -125,9 +126,9 @@ export const DECLARATION_REVISION_CASE = {
       roster.expectDecision(
         resourceDecision(
           metadata,
-          () => decodedListReply(metadata) && dataOf(metadata).some(({ name }) => name === stream),
+          () => decodedStreamListReply(metadata) && dataOf(metadata).some(({ name }) => name === stream),
           "A decoded stream roster under the old issued grant",
-          decodedListReply(metadata)
+          decodedStreamListReply(metadata)
         ),
         "The prior declaration stamp did not remove the stream the grant still names.",
         "The RS lost the granted stream when its old declaration stamp stopped being current."

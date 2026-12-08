@@ -215,10 +215,11 @@ const invalidExcluded = defineCase(
   }
 );
 
-function observeOwnerInstancePages(family: ResourcesFamily) {
+async function observeOwnerInstancePages(family: ResourcesFamily) {
   const { records, streams, titles } = family.fixture.cast;
   const observed = new Observation("Owner record identity across page cursors", true);
-  return observeLeg(observed, async () => {
+  const membership = new Observation("Authorized owner instance handles on continuation pages", true);
+  const identity = await observeLeg(observed, async () => {
     const token = input(family.ownerToken, "An owner bearer for the instance identity probe");
     const authorized = family.fixture.ownerAuthorizedInstances?.[streams.primary];
     const handles = input(
@@ -252,20 +253,26 @@ function observeOwnerInstancePages(family: ResourcesFamily) {
         return;
       }
       pages.push(page);
+      membership.adopt(observed, page);
       const nextCursor = object(page.json).next_cursor;
       if (object(page.json).has_more === false) {
         const listed = pages.flatMap(dataOf);
         const paired = listed
           .filter(({ id }) => id === records.shared)
           .map(({ instance_id, data }) => JSON.stringify([instance_id, object(data).title]));
+        membership.expect(
+          listed.every(({ instance_id }) => typeof instance_id === "string" && handles.includes(instance_id)),
+          "Owner pagination used authorized owner handles.",
+          "Owner pagination carried a handle outside the independent owner inventory.",
+          pages
+        );
         observed.expect(
-          listed.every(({ instance_id }) => typeof instance_id === "string" && handles.includes(instance_id)) &&
-            sameSet(
-              paired,
-              earlier.map((pair) => JSON.stringify(pair))
-            ),
-          "Owner pagination preserved the distinct owner handles and both same-key records.",
-          "Owner pagination changed or lost a record's owner handle or same-key identity.",
+          sameSet(
+            paired,
+            earlier.map((pair) => JSON.stringify(pair))
+          ),
+          "Owner pagination preserved each same-key record's original instance identity.",
+          "Owner pagination changed or lost the original instance identity of a same-key record.",
           [baseline, ...pages]
         );
         return;
@@ -277,6 +284,11 @@ function observeOwnerInstancePages(family: ResourcesFamily) {
     }
     observed.unresolved("A complete owner pagination sequence for the two same-key witnesses");
   });
+  const handleOutcome = membership.outcome();
+  return {
+    handles: identity.outcome === "not-verified" && handleOutcome.outcome === "not-verified" ? identity : handleOutcome,
+    identity,
+  };
 }
 
 const instanceHandles = defineCase(
@@ -371,14 +383,14 @@ const instanceHandles = defineCase(
           syncRows.outcome(),
           tombstone.outcome(),
           selected.outcome(),
-          ownerPages,
+          ownerPages.handles,
         ]),
         "RS-23d": joinOutcomes([
           pairing.outcome(),
           syncRows.outcome(),
           tombstone.outcome(),
           selected.outcome(),
-          ownerPages,
+          ownerPages.identity,
         ]),
         "8.L2336a": selected.outcome(),
         "8.L2336d": required.outcome(),

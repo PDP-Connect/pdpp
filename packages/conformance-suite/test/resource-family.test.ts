@@ -118,7 +118,7 @@ const SYNC_INSERT_MISSING = [
  */
 const ALSO_FAILS: Readonly<Partial<Record<ResourceFault, readonly string[]>>> = {
   [FAMILY_AUDIT_PROOFS.tokenKindMetadata.defect]: [FAMILY_AUDIT_PROOFS.tokenKindMetadata.record],
-  [FAMILY_AUDIT_PROOFS.freshness.defect]: [FAMILY_AUDIT_PROOFS.freshness.record],
+  [FAMILY_AUDIT_PROOFS.freshness.defect]: [FAMILY_AUDIT_PROOFS.freshness.record, "RS-15a"],
   [FAMILY_AUDIT_PROOFS.ownerDelete.defect]: [FAMILY_AUDIT_PROOFS.ownerDelete.record],
   [FAMILY_AUDIT_PROOFS.ownerDelete.singleInstanceDefect]: [FAMILY_AUDIT_PROOFS.ownerDelete.record],
   [FAMILY_AUDIT_PROOFS.syncOrder.defect]: [FAMILY_AUDIT_PROOFS.syncOrder.record],
@@ -167,17 +167,35 @@ const ALSO_FAILS: Readonly<Partial<Record<ResourceFault, readonly string[]>>> = 
   "RS-20c": ["8.L2255a"],
   // A tombstone for an unchanged record also falsifies the exact resumed delta.
   "RS-20a": ["8.L2255a", "RS-7b"],
-  "RS-18a": ["8.L2359a"],
+  // The blob authorization fault widens time as well as resource scope.
+  "RS-18a": ["8.L2359a", "RS-22c"],
+  "7-1402-8": ["RS-22c"],
+  // Stream metadata is also a client freshness surface.
+  "8.10-1": ["RS-15a"],
+  "8.L2179a": ["RS-15a"],
+  "8.L2179c": ["RS-15a"],
+  "8.L2185a": ["RS-15a"],
+  // The protected resource metadata probes check declared granularity.
+  "8.10-5": ["RS-16a"],
+  "8.L2048a": ["RS-16a"],
+  "RS-16b": ["RS-16a/metadata-names-issuer-and-query-base"],
 };
+
+function casesDecidingFault(fault: ResourceFault): readonly string[] {
+  const also = ALSO_FAILS[fault] ?? [];
+  return RESOURCE_CASES.filter(
+    ({ caseId, requirements }) =>
+      also.includes(caseId) ||
+      requirements.some(({ id }) => (id === fault && fault !== "8.L2197a") || also.includes(id))
+  ).map(({ caseId }) => caseId);
+}
 
 for (const fault of LEGACY_RESOURCE_FAULTS) {
   test(`the ${fault} fault fails only its own cases when the store uses other names`, async () => {
     const results = await Promise.all(RESOURCE_CASES.map((testCase) => run(testCase, fault, RENAMED)));
     assert.deepEqual(
       results.filter(({ outcome }) => outcome === "fail").map(({ caseId }) => caseId),
-      RESOURCE_CASES.filter(({ requirements }) =>
-        requirements.some(({ id }) => (id === fault && fault !== "8.L2197a") || ALSO_FAILS[fault]?.includes(id))
-      ).map(({ caseId }) => caseId),
+      casesDecidingFault(fault),
       JSON.stringify(results.filter(({ outcome }) => outcome !== "pass"))
     );
   });
@@ -196,6 +214,7 @@ const MISSING_BY_FAULT: Readonly<Partial<Record<ResourceFault, readonly (readonl
     ["8.L2052a/metadata-publishes-consent-resource-name", "Decoded RFC 9728 metadata identifying the tested resource"],
   ],
   "8.L2380a": [["8.L2368a/direct-blob-replies-name-known-byte-length", "decoded deciding resource exchange"]],
+  "RS-14": [["RS-20d/owner-tombstones-say-why", "A current owner query declaring a range over created_at"]],
   "RS-13": [
     ["8.L2045a/metadata-token-kinds-and-self-export-match-reads", "An owner bearer independently authorized"],
     ["8.L2071a/stream-list-counts-match-token-scope", "complete owner record list"],
@@ -217,9 +236,7 @@ for (const fault of LEGACY_RESOURCE_FAULTS) {
     const failing = results.filter(({ outcome }) => outcome === "fail").map(({ caseId }) => caseId);
     assert.deepEqual(
       failing,
-      RESOURCE_CASES.filter(({ requirements }) =>
-        requirements.some(({ id }) => (id === fault && fault !== "8.L2197a") || ALSO_FAILS[fault]?.includes(id))
-      ).map(({ caseId }) => caseId),
+      casesDecidingFault(fault),
       JSON.stringify(results.filter(({ outcome }) => outcome !== "pass"))
     );
     const unverified = results.flatMap((result) =>
@@ -718,10 +735,18 @@ test("a relative blob fetch_url is resolved against the response that carried it
   }
 });
 
-test("RS-13 finds the owner's records by key, because an owner's instance handles are not a client's", async () => {
+test("RS-13 lists owner records and reuses their owner-scoped handles in the detail read", async () => {
   const peer = await startResourceStandIn();
   const front = await through(peer, {
-    reply: (body) => body.replace(/"instance_id":"[^"]+"/gu, '"instance_id":"owner-handle"'),
+    url: (url) => {
+      const request = new URL(url);
+      const ownerHandle = request.searchParams.get("instance_id");
+      if (ownerHandle?.startsWith("owner-")) {
+        request.searchParams.set("instance_id", ownerHandle.slice("owner-".length));
+      }
+      return request;
+    },
+    reply: (body) => body.replace(/"instance_id":"(?<handle>[^"]+)"/gu, '"instance_id":"owner-$<handle>"'),
   });
   try {
     const result = await runFamilyCase(byId("RS-13"), { families: { resources: front.family } });

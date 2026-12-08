@@ -59,12 +59,15 @@ test("owner and client tombstone assertions name their own deciding replies", as
       assert.equal(assertion.outcome, "pass");
       const { evidence } = assertion;
       const exchange = evidence.filter(({ observation }) => observation.startsWith("GET "));
-      assert.equal(exchange.length, 1);
-      assert.match(exchange[0]?.observation ?? "", STATUS);
-      assert.equal(
-        exchange[0]?.source,
-        assertion.caseId.endsWith("@RS-20d") ? "Owner tombstones" : "Client tombstones after an owner removal"
+      assert.deepEqual(
+        exchange.map(({ source }) => source),
+        assertion.caseId.endsWith("@RS-20d")
+          ? ["Owner tombstones", "Owner tombstone after a record leaves its original query"]
+          : ["Client tombstones after an owner removal"]
       );
+      for (const { observation } of exchange) {
+        assert.match(observation, STATUS);
+      }
     }
   } finally {
     await peer.close();
