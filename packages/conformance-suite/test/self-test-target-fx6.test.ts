@@ -9,7 +9,7 @@ import { CLIENT_ID, SelfTestServer } from "../src/targets/self-test-server.ts";
 const server = new SelfTestServer(DEFAULT_FIXTURES);
 after(() => server.stop());
 
-test("reference server preserves prior changed fields and rejects identity writes", () => {
+test("self-test server preserves prior changed fields and rejects identity writes", () => {
   assert.equal(server.writeField("conversations", "conv_1", "title", "new title"), true);
   assert.equal(server.writeField("conversations", "conv_1", "tags", ["new"]), true);
   assert.equal(server.writeField("conversations", "conv_1", "id", "other"), false);
@@ -215,7 +215,7 @@ test("reference owner metadata reports the widened current view", async () => {
   assert.deepEqual(body.views.find((view) => view.id === "summary")?.fields, fields);
 });
 
-test("reference server rejects malformed paths, zero limits and non-read methods", async () => {
+test("self-test server rejects malformed paths, zero limits and non-read methods", async () => {
   const malformed = await fetch(`${server.baseUrl}/v1/streams/%zz/records`, {
     headers: { Authorization: "Bearer owner-seeded" },
   });

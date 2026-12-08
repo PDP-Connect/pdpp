@@ -40,7 +40,7 @@ import type { LifecycleDeployment } from "../harness/lifecycle-deployment.ts";
 import { createLifecycleDeployment } from "../harness/standins/lifecycle-deployment.ts";
 import type { Role } from "../requirements/catalog.ts";
 import { checkDeclaration } from "../source/declaration.ts";
-import { SelfTestFamilies } from "./self-test-families.ts";
+import { SELF_TEST_LIMIT, SelfTestFamilies } from "./self-test-families.ts";
 import type { Defect, StreamFixture } from "./self-test-server.ts";
 import { SEEDED_INSTANCE, SelfTestServer } from "./self-test-server.ts";
 
@@ -137,10 +137,10 @@ export const DEFAULT_FIXTURES: readonly StreamFixture[] = [
   // the normative signal that the stream does not support time-range
   // filtering."
   //
-  // This fixture exists for exactly one reason: clauses 5.2-4 and 6.8-2 require
+  // This fixture exists for exactly one reason: clauses 5.3-7 and 6.11-14 require
   // the AS to REFUSE `time_range` on such a stream, and that negative cannot be
   // constructed at all against a deployment whose every stream declares the
-  // field. The suite records 5.2-4 as unclaimable for this reason rather than
+  // field. The suite records 5.3-7 as unclaimable for this reason rather than
   // claiming it on its other half.
   //
   // It still carries a cursorField: the two are separate declarations in Core,
@@ -455,6 +455,8 @@ export class SelfTestAdapter implements TargetAdapter {
   readonly targetId: string;
   readonly targetVersion = "0.1.0";
   readonly answersInProcess = true as const;
+  /** Stated on the whole subject, so legacy-only runs and the assessment headline carry it too. */
+  readonly limits = [SELF_TEST_LIMIT] as const;
   readonly roles = ROLES;
   readonly capabilities: TargetCapabilities;
   /** This target's grant schema version (clause 7.4-2's positive control). */
@@ -1140,8 +1142,8 @@ export class SelfTestAdapter implements TargetAdapter {
    * time-range-capable.
    *
    * Core Section 5: "The AS MUST reject grants that request `time_range` on a
-   * stream without a `consent_time_field`" (clause 5.2-4), restated against the
-   * request at clause 6.8-2. Core also fixes the meaning of the absent field:
+   * stream without a `consent_time_field`" (clause 5.3-7), restated against the
+   * request at clause 6.11-14. Core also fixes the meaning of the absent field:
    * "The absence of `consent_time_field` is the normative signal that the
    * stream does not support time-range filtering." So the refusal is not a
    * deployment choice — an AS that accepts the request has to evaluate the

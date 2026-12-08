@@ -21,7 +21,7 @@ const BEARER = /^Bearer (?<t>\S+)$/iu;
 
 type Edit = (data: Record<string, unknown>[], field: string) => Record<string, unknown>[];
 
-/** Forward to the reference RS, rewriting record lists read with a windowed grant's token. */
+/** Forward to the self-test RS, rewriting record lists read with a windowed grant's token. */
 async function startFront(upstream: string, windowed: ReadonlySet<string>, field: string, edit: Edit) {
   const server: Server = createServer(async (incoming, outgoing) => {
     const target = new URL(incoming.url ?? "/", upstream);

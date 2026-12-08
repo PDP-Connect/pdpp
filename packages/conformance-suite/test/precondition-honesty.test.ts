@@ -3,7 +3,7 @@
 //
 // A precondition the harness could not arrange is `skip`, never `fail`.
 //
-// Protected risk: the reference-AS adapter once sent an unauthenticated revoke,
+// Protected risk: an assessed product's adapter once sent an unauthenticated revoke,
 // ignored the 401, and the AS-8 cases then reported "revoked token still
 // active" -- a false conformance failure caused by the harness. The stub target
 // below issues grants normally but answers every revoke with 401, so the
@@ -166,7 +166,7 @@ const PDPP_VERSION = /PDPP-Version/u;
 const VERSION_CASE = "RS-11/http-contract-confirmation-on-read";
 const HARNESS_ERROR = /^Harness error: the suite could not decode or complete this probe\./u;
 
-/** Forward every request to the reference RS, answering reads with another HTTP contract version. */
+/** Forward every request to the self-test RS, answering reads with another HTTP contract version. */
 async function startWrongVersionProxy(upstream: string): Promise<{ server: Server; url: string }> {
   const server = createServer(async (incoming, outgoing) => {
     const target = new URL(incoming.url ?? "/", upstream);

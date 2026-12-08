@@ -6,7 +6,7 @@
 //
 // Everything the suite knows about a target comes through this interface. The
 // test bodies speak HTTP against `baseUrl` and nothing else — no import of a
-// reference server, no in-process handle, no privileged back door. That is what
+// self-test server, no in-process handle, no privileged back door. That is what
 // makes a result portable: the same suite run against a different vendor's
 // resource server exercises the same code path, and a target that passes cannot
 // have passed by virtue of being the suite's own fixture.
@@ -214,8 +214,8 @@ export interface SeededStream {
    * Core Section 5: "Streams that cannot define a stable `consent_time_field`
    * simply omit it. The absence of `consent_time_field` is the normative signal
    * that the stream does not support time-range filtering." So ABSENCE here is
-   * load-bearing rather than merely unknown — it is what makes clauses 5.2-4
-   * and 6.8-2 observable, since both are about refusing `time_range` on a
+   * load-bearing rather than merely unknown — it is what makes clauses 5.3-7
+   * and 6.11-14 observable, since both are about refusing `time_range` on a
    * stream that declares no such field. A suite with no time-range-incapable
    * stream cannot construct that negative at all.
    *
@@ -1207,6 +1207,12 @@ export interface TargetAdapter {
    * writes. Absent means the families are shared across cases as they are.
    */
   beginFamilyCase?: (family: keyof FamilyAdapters) => Promise<void>;
+
+  /**
+   * Scope limits that hold for the whole subject, whichever cases run, in plain public words. The
+   * assessment states them with the limits each family states.
+   */
+  readonly limits?: readonly string[];
 
   /**
    * A known, already-seeded blob plus the grant needed to reach it, for RS-1's

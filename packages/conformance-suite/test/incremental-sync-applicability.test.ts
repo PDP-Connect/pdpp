@@ -101,7 +101,7 @@ describe("RS-7/RS-8 applicability derives from seeded inventory and the kind of 
   it("reports the RS-6 cursor-space case as pass once the fixture can issue a page cursor", async () => {
     // This case previously skipped alongside RS-7, for a different reason that
     // has since stopped holding: it needs a PAGE cursor to present in the
-    // changes_since slot, and the reference server used to return has_more:
+    // changes_since slot, and the self-test server used to return has_more:
     // false with no next_cursor, so there was never one to present. Now that
     // the fixture paginates (for the order-mismatch case at clause 8.9-11) the
     // cursor exists, the case runs to completion, and the fixture correctly

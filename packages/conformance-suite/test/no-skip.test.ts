@@ -106,7 +106,7 @@ test("a full run of the self-test target contains no skip, unsupported, not-test
   assert.ok(!FORBIDDEN_MARKER.test(renderMarkdown(report)), "Markdown report");
   assert.deepEqual(
     [...CLAUSE_RESULTS].sort((a, b) => a.localeCompare(b)),
-    ["advisory", "fail", "not-applicable", "not-verified", "pass"]
+    ["advisory", "fail", "not-applicable", "not-verified", "out-of-scope", "pass"]
   );
   assert.ok(ALL_CASES.length > 0 && CLAUSE_MATRIX.length > 0);
 });

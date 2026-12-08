@@ -201,7 +201,7 @@ class StubbedAdapter implements TargetAdapter {
     }
     // Bind a stub-recognized token to the same grant id, independent of the
     // self-test target's own token: the case must observe the STUB's
-    // introspection answer, not the reference server's.
+    // introspection answer, not the self-test server's.
     const stubToken = this.stub.issueClientToken(
       issued.grantId,
       (issued.tokenResponseBody as { authorization_details: { grant: unknown }[] }).authorization_details[0]?.grant

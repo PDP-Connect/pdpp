@@ -206,7 +206,7 @@ export type Defect =
   | "resolve-view-uri-by-substring"
   /**
    * Accepts `time_range` on a stream that declares no `consent_time_field`,
-   * instead of refusing it (clauses 5.2-4 and 6.8-2).
+   * instead of refusing it (clauses 5.3-7 and 6.11-14).
    *
    * Models the server that treats `time_range` as a generic query filter and
    * applies it to whatever timestamp it happens to have, rather than to the
@@ -572,7 +572,7 @@ export interface StreamFixture {
   /**
    * The field `time_range` is evaluated against (Core Section 5). OMITTING it
    * is the normative signal that the stream is not time-range-capable, which is
-   * what clauses 5.2-4 and 6.8-2 need a stream to demonstrate.
+   * what clauses 5.3-7 and 6.11-14 need a stream to demonstrate.
    */
   readonly consentTimeField?: string;
   readonly cursorField?: string;
@@ -2606,7 +2606,7 @@ export class SelfTestServer {
     }
     return {
       resource: this.baseUrl,
-      resource_name: "PDPP conformance reference target",
+      resource_name: "PDPP conformance self-test",
       ...(this.has("omit-enumerable-authorization-server-list") ? {} : { authorization_servers: [this.baseUrl] }),
       pdpp_core_query_base: this.has("advertise-version-at-missing-base") ? "/future-contract" : "/v1",
       pdpp_token_kinds_supported: ["owner", "client"],

@@ -712,7 +712,7 @@ test("owner view checkpoint rejection gives no credit to the client restart clau
   assert.deepEqual(restart.cases, [{ caseId: clientCase, outcome: "not-verified" }]);
   outcomes.set(clientCase, { outcome: "pass" });
   assert.equal(assessClause(client, outcomes, roles).result, "pass");
-  assert.equal(assessClause(client, outcomes, new Set(["resource-server"])).result, "not-applicable");
+  assert.equal(assessClause(client, outcomes, new Set(["resource-server"])).result, "out-of-scope");
 });
 
 test("detail expansion reports the client obligation independently of the owner permission", () => {
@@ -739,7 +739,7 @@ test("per-clause results distinguish an unclaimed role from missing proof within
   const clauses = buildRequirementsReport(report, SPEC);
   const unclaimed = clauses.must.find((entry) => entry.clauseId === "6.3-1");
   const missing = clauses.must.find((entry) => entry.clauseId === "4.4-11");
-  assert.equal(unclaimed?.result, "not-applicable");
+  assert.equal(unclaimed?.result, "out-of-scope");
   assert.deepEqual(unclaimed?.applicableByRole, []);
   assert.equal(missing?.result, "not-verified");
   assert.ok(missing?.cases.some((entry) => entry.outcome === "not-verified"));

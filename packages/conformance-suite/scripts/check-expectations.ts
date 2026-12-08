@@ -59,7 +59,7 @@ if (targetReviewIdentity) {
     targetReviewIdentity.deploymentSha256 !== header.targetReviewIdentity?.deploymentSha256 ||
     targetReviewIdentity.adapterFixtureSha256 !== header.targetReviewIdentity?.adapterFixtureSha256
   ) {
-    throw new Error("The report and clause results state different review identities.");
+    throw new Error("The report and clause results identify different runs: their review identities differ.");
   }
   if (
     targetReviewIdentity.deploymentSha256 !== manifestSha256("deployment-manifest.json") ||
@@ -68,7 +68,7 @@ if (targetReviewIdentity) {
     throw new Error("The report identity does not match the deployment and adapter fixture manifests.");
   }
 } else if (header.targetReviewIdentity || MANIFESTS.some((name) => existsSync(join(runDir, name)))) {
-  throw new Error("The report states no review identity, but its clause results or run directory do.");
+  throw new Error("The report and clause results identify different runs: only one states a review identity.");
 }
 
 function results(entries: readonly (readonly [string, string])[]): Record<string, string> {

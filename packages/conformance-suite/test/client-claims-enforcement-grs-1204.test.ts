@@ -1,7 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 //
-// RS-2 compares what two grants are served. These runs put a proxy in front of the reference
+// RS-2 compares what two grants are served. These runs put a proxy in front of the self-test
 // target and change only what the claims-bearing grant is served, in the three places a
 // first-page `record.data` key comparison cannot see: the list envelope, a later page, and an
 // extra record.

@@ -129,7 +129,7 @@ export const TARGET_DISCRIMINATION_MATRIX: readonly {
   //
   // `view` pairs with `serve-client-token-view`, not `accept-client-filters`,
   // and the difference was found by this test rather than reasoned about: under
-  // `accept-client-filters` the reference server still refuses `view` through
+  // `accept-client-filters` the self-test server still refuses `view` through
   // its GENERIC unknown-parameter branch (`view` is not in KNOWN_PARAMS), so
   // the first version of this row passed a target that had never implemented
   // the client-token `view` rule. The defect below serves the view instead,
@@ -318,7 +318,7 @@ export const TARGET_DISCRIMINATION_MATRIX: readonly {
     caseId: "AS-2/view-and-fields-mutually-exclusive",
     defect: "accept-view-and-fields-together",
   },
-  // Clauses 5.2-4 and 6.8-2. The defect accepts `time_range` on a stream that
+  // Clauses 5.3-7 and 6.11-14. The defect accepts `time_range` on a stream that
   // declares no `consent_time_field`, which is the violation both clauses name.
   // No existing defect produces it: every field- and name-validation defect
   // operates on the selection's CONTENT, while this one is about a capability
@@ -384,7 +384,7 @@ export const TARGET_DISCRIMINATION_MATRIX: readonly {
     defect: "reject-unregistered-purpose",
   },
   // AS-2 field-selection validation reuses accept-undeclared-selection: the
-  // reference server's exact-match field check (firstUndeclaredReason) is the
+  // self-test server's exact-match field check (firstUndeclaredReason) is the
   // one path both a nonexistent field name and a dotted nested-field selector
   // fail, and that check is exactly what the defect bypasses.
   {
@@ -531,8 +531,8 @@ export const TARGET_DISCRIMINATION_MATRIX: readonly {
   },
   // ---- Regression cases for divergences an earlier assessed implementation showed ----
   //
-  // Each defect reproduces the divergent behaviour exactly as the reference
-  // implementation showed it; see the README "Regression cases" table.
+  // Each defect reproduces the divergent behaviour exactly as that implementation
+  // showed it; see the README "Regression cases" table.
   //
   // A tombstone run through the sparse `fields=` projection.
   {

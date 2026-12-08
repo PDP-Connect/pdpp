@@ -17,7 +17,7 @@ const NEGATIVE = "AS-50/malformed-url-hosted-client-identity-refused";
 
 const ACCEPT: UrlHostedClientOutcome = { accepted: true, status: 200, documentFetched: true };
 
-/** Answers the control as the reference does, and the impostor with `impostor`. */
+/** Answers the control as the self-test does, and the impostor with `impostor`. */
 class Scripted extends SelfTestAdapter {
   readonly openUrlHostedClientDocument?: () => Promise<UrlHostedClientDocument>;
   readonly impostor: UrlHostedClientOutcome;
@@ -109,7 +109,7 @@ it("a fetched HTTPS identity may not be refused solely for lack of registration"
   assert.equal((await run(POSITIVE, new Scripted(refused, ACCEPT, true))).outcome, "fail");
 });
 
-it("the reference HTTP probe withholds a pass and still discriminates a fetched identity mismatch", async () => {
+it("the self-test HTTP probe withholds a pass and still discriminates a fetched identity mismatch", async () => {
   assert.equal((await run(NEGATIVE, new SelfTestAdapter())).outcome, "not-verified");
   const mutant = new SelfTestAdapter(undefined, new Set(["accept-unbound-url-hosted-client-document"]));
   assert.equal((await run(NEGATIVE, mutant)).outcome, "fail");

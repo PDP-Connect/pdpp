@@ -28,7 +28,7 @@ const sent = (path: string, headerNames: readonly string[] = ["content-type"]): 
   headerNames,
 });
 
-/** The reference stand-in, with the request each of these hooks would have sent over HTTP. */
+/** The self-test stand-in, with the request each of these hooks would have sent over HTTP. */
 class SendingAdapter extends SelfTestAdapter {
   override async submitDeclarationDocument(document: Readonly<Record<string, unknown>>) {
     const outcome = await super.submitDeclarationDocument(document);
