@@ -755,7 +755,7 @@ const SECTION_4: readonly ClauseEntry[] = [
     partial: true,
     caseIds: ["AS-11/reject-noncanonical-compound-resource-id"],
     gapNote:
-      "Checks public compound-key admission against a valid canonical grant, extra whitespace and a numeric component. Other noncanonical forms and private declarations remain unobserved.",
+      "Checks public compound-key admission against a valid canonical grant and five noncanonical spellings: extra whitespace, a numeric component, an escape the canonical serialization would not write, a percent-encoded entry and a bare component. The selection fixture has no private compound-key declaration, so the same refusals for a private declaration remain unobserved.",
   },
   {
     clauseId: "4.6-9",
@@ -1700,10 +1700,7 @@ const SECTION_5: readonly ClauseEntry[] = [
     specAnchor: "#display-text-languages",
     applicability: "always",
     observable: "declaration-static",
-    partial: true,
     caseIds: ["AS-22/invalid-declaration-locale-refused"],
-    gapNote:
-      "Covers invalid tags and defaults, duplicate keys, empty maps and invalid values in source names and stream-field labels. Other localized display positions are unobserved at AS admission.",
   },
   {
     clauseId: "5.6-1",

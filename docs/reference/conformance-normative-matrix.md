@@ -57,7 +57,7 @@ These are plan counts before a target runs. Each row includes conditional clause
 
 | Core role | MUST clauses | Fully mapped to cases | Partly mapped to cases | No case for this role |
 | --- | ---: | ---: | ---: | ---: |
-| authorization-server | 371 | 93 | 256 | 22 |
+| authorization-server | 371 | 94 | 255 | 22 |
 | resource-server | 201 | 22 | 174 | 5 |
 | client | 128 | 41 | 85 | 2 |
 
@@ -259,7 +259,7 @@ Validates stream/field/view/resource-id shape at grant issuance. Rejects `resour
 | Clause | Spec line | Level | Observable | Cases | Gap | Evidence procedure |
 | --- | --- | --- | --- | --- | --- | --- |
 | `4.6-7` | 402 | MUST | black-box-http | `RS-1/compound-primary-key-canonically-encoded`<br>`AS-11/resource-percent-escape-stays-literal` | The RS case checks compound record id values and one encoded path round trip. The AS case issues a canonical compound resource entry that holds a literal percent escape and requires the issued grant to keep it unchanged, not decoded. Other escapes, private declarations and the AS handling of response record ids remain unobserved. | [record-key-wire](#record-key-wire) |
-| `4.6-8` | 402 | MUST | black-box-http | `AS-11/reject-noncanonical-compound-resource-id` | Checks public compound-key admission against a valid canonical grant, extra whitespace and a numeric component. Other noncanonical forms and private declarations remain unobserved. | [record-key-wire](#record-key-wire) |
+| `4.6-8` | 402 | MUST | black-box-http | `AS-11/reject-noncanonical-compound-resource-id` | Checks public compound-key admission against a valid canonical grant and five noncanonical spellings: extra whitespace, a numeric component, an escape the canonical serialization would not write, a percent-encoded entry and a bare component. The selection fixture has no private compound-key declaration, so the same refusals for a private declaration remain unobserved. | [record-key-wire](#record-key-wire) |
 | `7.1-1` | 1371 | MUST | black-box-http | `AS-3/issued-grant-artifact-matches-section-7-schema`<br>`AS-3/resolved-grant-matches-observable-schema-fields` | The quoted text carries no RFC 2119 keyword; its MUST level is the Section 9 conformance list's. | — |
 | `7.2-1` | 1399 | MUST | black-box-http | `AS-2/dotted-nested-field-refused`<br>`AS-3/issued-grant-artifact-matches-section-7-schema`<br>`AS-3/resolved-grant-matches-observable-schema-fields` | Validates the issued allowlist shape, uniqueness, required-field containment and one nested selector. Whether every authorized field is a declared top-level name is unobserved. | [reviewed-required-fields](#reviewed-required-fields) |
 
@@ -380,7 +380,7 @@ Rejects a source declaration containing an unrecognized `source.kind` or `stream
 | `5.5-4` | 856 | MUST | review-only | Signed statement slot (not a pass): `5.5-4` | The obligation binds a profile, a registry or an evidence mechanism that Core leaves to a companion document, so no Core wire behavior exists to observe. | [language-meaning](#language-meaning) |
 | `5.5-5` | 858 | MUST | adapter-observed | `AS-22/untagged-declaration-label` | Observes the language attributed to one plain declaration label on final review. Other members and surfaces remain unobserved. | [consent-language](#consent-language) |
 | `5.5-6` | 858 | MUST | declaration-static | Source: `each-map-includes-default-language` | Pending evidence procedure: language-declaration. | [language-declaration](#language-declaration) |
-| `5.5-7` | 858 | MUST | declaration-static | `AS-22/invalid-declaration-locale-refused` | Covers invalid tags and defaults, duplicate keys, empty maps and invalid values in source names and stream-field labels. Other localized display positions are unobserved at AS admission. | [language-declaration](#language-declaration) |
+| `5.5-7` | 858 | MUST | declaration-static | `AS-22/invalid-declaration-locale-refused` | — | — |
 | `6.7-1` | 1110 | MUST | client-capture | `CL-8/reads-source-kind-from-grant`<br>`AS-22/issued-grant-records-the-declared-source-kind` | Observes the client selection, redeemed grant and subsequent record read for connector provenance. The AS case sends a selection with no source.kind and compares the issued grant's source.kind with the retained declaration's kind, read apart from any grant. The kind in retained consent evidence, introspection and a client-asserted kind in a request remain unobserved. | [source-kind-enforcement](#source-kind-enforcement) |
 | `6.7-2` | 1112 | MUST | declaration-static | `AS-22/unknown-source-kind-refused` | — | — |
 
@@ -2592,7 +2592,6 @@ own evidence record and leaves the automated result unchanged.
 - [`5.5-2` (line 856)](../../packages/conformance-suite/spec/spec-core.md#display-text-languages) — source-declaration
 - [`5.5-3` (line 856)](../../packages/conformance-suite/spec/spec-core.md#display-text-languages) — source-declaration
 - [`5.5-6` (line 858)](../../packages/conformance-suite/spec/spec-core.md#display-text-languages) — source-declaration (the condition the clause states holds)
-- [`5.5-7` (line 858)](../../packages/conformance-suite/spec/spec-core.md#display-text-languages) — authorization-server
 
 ### language-meaning
 
