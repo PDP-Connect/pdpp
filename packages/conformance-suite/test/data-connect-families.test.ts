@@ -11,10 +11,12 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { PreconditionFailed } from "../src/harness/adapter.ts";
 import { MissingFamilyInput, runFamilyAssertions } from "../src/harness/runner.ts";
-import { DataConnectFamilies, reviewTerms } from "../src/targets/data-connect-families.ts";
+import { DataConnectFamilies, ownerChoiceGap, reviewTerms } from "../src/targets/data-connect-families.ts";
 import { startAliasRelay } from "../src/targets/data-connect-relay.ts";
 import { withDataConnectFamilies } from "../src/targets/data-connect-target.ts";
-import { oauth, selection } from "../src/tests/authorization-family-support.ts";
+import { oauth, reviewFrom, selection } from "../src/tests/authorization-family-support.ts";
+import { LIFECYCLE_DURABILITY_CASES } from "../src/tests/lifecycle-durability.ts";
+import { OWNER_ENDING_CASES } from "../src/tests/owner-lifecycle-ending.ts";
 import { RESOURCE_CASES } from "../src/tests/resource-family.ts";
 import { TOKEN_LIFECYCLE_CASES } from "../src/tests/token-family.ts";
 
@@ -802,5 +804,69 @@ test("the disposable owner resource advertises the normal producer fixture range
     assert.deepEqual(stream.query.range_filters, { created_at: ["gte", "lt"] });
   } finally {
     await supply.stop();
+  }
+});
+
+test("an owner choice the consent review cannot take names the missing data-connect control", async () => {
+  assert.equal(ownerChoiceGap(undefined), undefined);
+  assert.equal(ownerChoiceGap({}), undefined);
+  assert.match(ownerChoiceGap({ streams: { items: null } }) ?? "", /only on batch approvals/u);
+  assert.match(ownerChoiceGap({ expiresAt: "2026-02-01T00:00:00Z" }) ?? "", /grant expiry/u);
+  assert.match(ownerChoiceGap({ language: "fr" }) ?? "", /language/u);
+  assert.match(ownerChoiceGap({ representativeSessions: ["s"] }) ?? "", /representative/u);
+  const product = fakeProduct();
+  const supply = new DataConnectFamilies(config(product.send));
+  try {
+    const { authorization } = await supply.start();
+    assert.ok(authorization?.review);
+    await assert.rejects(
+      async () => authorization.review?.(`${AS}/consent?request_uri=urn:par:1`, { expiresAt: "2026-02-01T00:00:00Z" }),
+      (error: unknown) => error instanceof MissingFamilyInput && /grant expiry/u.test(error.message)
+    );
+  } finally {
+    await supply.stop();
+  }
+});
+
+test("a request refused before owner review names the refusal rather than a missing location", async () => {
+  const refused = reply({ error: "invalid_authorization_details", error_description: "Unknown member minimum" }, 400);
+  const family = { review: async () => null } as never;
+  await assert.rejects(
+    () => reviewFrom(family, refused),
+    (error: unknown) =>
+      error instanceof MissingFamilyInput &&
+      error.message.includes("refused it before owner interaction (HTTP 400 invalid_authorization_details)") &&
+      error.message.includes('said "Unknown member minimum"')
+  );
+  await assert.rejects(
+    () => reviewFrom(family, new Response(null, { status: 200 })),
+    (error: unknown) => error instanceof MissingFamilyInput && error.message === "Owner interaction location"
+  );
+});
+
+test("lifecycle and owner-ending cases name the hooks data-connect lacks", async () => {
+  const product = fakeProduct();
+  const target = withDataConnectFamilies(
+    { setup: async () => ({ streams: [] }), teardown: async () => undefined } as never,
+    config(product.send) as never,
+    product.send
+  );
+  await target.setup();
+  try {
+    const [ending] = OWNER_ENDING_CASES;
+    assert.ok(ending);
+    const results = await runFamilyAssertions(ending, target);
+    assert.ok(results.length > 0);
+    for (const result of results) {
+      assert.equal(result.outcome, "not-verified");
+      assert.match(result.missingInput ?? "", /takes no disposition/u);
+    }
+    const [durability] = LIFECYCLE_DURABILITY_CASES;
+    assert.ok(durability);
+    const verdict = await durability.run({ adapter: target } as never);
+    assert.equal(verdict.outcome, "not-verified");
+    assert.match(JSON.stringify(verdict), /no controllable clock/u);
+  } finally {
+    await target.teardown();
   }
 });

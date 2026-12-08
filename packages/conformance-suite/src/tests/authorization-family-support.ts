@@ -357,7 +357,8 @@ async function interactionGap(response: Response): Promise<string> {
   }
   const error = text(body.error) ?? text(record(body.error).code);
   const description = text(body.error_description) ?? text(record(body.error).message);
-  return `Owner review of this request: the authorization server refused it before owner interaction (HTTP ${response.status}${error ? ` ${error}` : ""}${description ? `: ${description.slice(0, 240)}` : ""}).`;
+  const said = description ? ` and said "${description.slice(0, 240)}"` : "";
+  return `Owner review of this request: the authorization server refused it before owner interaction (HTTP ${response.status}${error ? ` ${error}` : ""})${said}.`;
 }
 
 export async function reviewFrom(family: AuthorizationFamily, response: Response, choice?: AuthorizationOwnerChoice) {
