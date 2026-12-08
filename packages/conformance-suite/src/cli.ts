@@ -48,7 +48,6 @@ import { SUITE_SHA256 } from "./suite-identity.ts";
 import type { HttpTargetConfig } from "./targets/http-target.ts";
 import { httpTargetFromConfig } from "./targets/http-target.ts";
 import { SelfTestAdapter } from "./targets/self-test-adapter.ts";
-import { vanaTargetFromConfig } from "./targets/vana-personal-server.ts";
 
 const USAGE = `pdpp-conformance --target <self-test|config.json|module-path> [options]
 
@@ -166,11 +165,6 @@ async function loadAdapter(target: string): Promise<TargetAdapter> {
   // deployment is a config change rather than a code change.
   if (target.endsWith(".json")) {
     const config = readJsonFile(target, "Target configuration");
-    // The Vana Personal Server reads its own placeholders and supplies the case families.
-    const vana = vanaTargetFromConfig(config, resolve(target));
-    if (vana) {
-      return vana;
-    }
     const { applicability, ...parsed } = resolveEnvPlaceholders(config) as {
       applicability?: unknown;
       kind?: string;
