@@ -672,12 +672,15 @@ export function declaredRelationNames(
 }
 
 /** Compare declared capabilities without treating JSON object-key order as meaningful. */
+function hasDeclaredCapability(declared: readonly unknown[] | Readonly<Record<string, unknown>> | undefined): boolean {
+  return Array.isArray(declared) ? declared.length > 0 : Object.keys(declared ?? {}).length > 0;
+}
+
 function declaredCapabilityMismatch(
   declared: readonly unknown[] | Readonly<Record<string, unknown>> | undefined,
   exposed: unknown
 ): boolean {
-  const declaredIsEmpty = Array.isArray(declared) ? declared.length === 0 : Object.keys(declared ?? {}).length === 0;
-  if (declaredIsEmpty) {
+  if (!hasDeclaredCapability(declared)) {
     return false;
   }
   return !isDeepStrictEqual(exposed, declared);
@@ -2739,6 +2742,15 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
       }
 
       noteCandidate490OwnerViews(response.evidence, expected.views, body?.views);
+      // Core 2228 (8.12-7): advanced query power MUST be declared under `query`. With no query power in the target's
+      // retained declaration, the comparison above never ran, so the run shows nothing about the declaration.
+      if (!hasDeclaredCapability(expected.query)) {
+        return unverified(
+          `The query power "${stream.name}" serves, as the target's expectedOwnerMetadata.query declares it, to compare with the owner metadata's query member. With none declared, the run cannot tell whether the resource server serves query power it does not declare.`,
+          [response.evidence],
+          { cause: "target" }
+        );
+      }
       return pass([response.evidence]);
     },
   },

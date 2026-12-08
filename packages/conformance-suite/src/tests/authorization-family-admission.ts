@@ -442,13 +442,29 @@ export const AUTHORIZATION_ADMISSION_CASES = [
       ...declaration,
       streams: [{ ...books, views: [{ id: "overview", label: "Overview", fields: [field] }] }],
     });
+    const valid = await registry.admit(withView("title"));
+    const outside = await registry.admit({ ...withView("outside"), declaration_version: "independent-view" });
+    const retained = isDeepStrictEqual(
+      await registry.read(source.id, declaration.declaration_version),
+      withView("title")
+    );
+    // AS-12 is a refusal duty: an admitted out-of-schema view breaks it whatever the control did. A valid view that
+    // is not admitted and read back unchanged shows no refusal that the missing field caused.
+    if (outside === "accepted") {
+      return observed("Declaration admission", false, "", "A view naming a field absent from the schema was admitted.");
+    }
+    if (valid !== "accepted" || !retained) {
+      return {
+        outcome: "not-verified",
+        missingInput: `A valid view the target admits and reads back unchanged: the control was ${valid}${valid === "accepted" ? " but read back changed" : ""}, so the refusal of the out-of-schema view cannot be attributed to its missing field`,
+        cause: "target",
+      };
+    }
     return observed(
       "Declaration acceptance and readback",
-      (await registry.admit(withView("title"))) === "accepted" &&
-        (await registry.admit({ ...withView("outside"), declaration_version: "independent-view" })) === "rejected" &&
-        isDeepStrictEqual(await registry.read(source.id, declaration.declaration_version), withView("title")),
+      outside === "rejected",
       "The valid view was retained, and a view naming a nonexistent field was refused.",
-      "Admission did not preserve the valid view or accepted a view outside its schema."
+      `A view naming a field absent from the schema was answered ${outside}, not refused.`
     );
   }),
 

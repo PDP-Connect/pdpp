@@ -42,16 +42,45 @@ async function sample(source: ResourcesFamily, see: Observation) {
 const TRAILING_SLASHES = /\/+$/u;
 const bare = (identifier: string) => identifier.replace(TRAILING_SLASHES, "");
 
-/** True when `identifier` is a member name or a string value anywhere in the document, compared whole. */
-function namesIdentifier(document: unknown, identifier: string): boolean {
-  if (typeof document === "string") {
-    return bare(document) === bare(identifier);
-  }
-  if (Array.isArray(document)) {
-    return document.some((item) => namesIdentifier(item, identifier));
-  }
-  return Object.entries(object(document)).some(
-    ([name, member]) => bare(name) === bare(identifier) || namesIdentifier(member, identifier)
+/**
+ * RFC 9728 and PDPP members whose values name something other than protected resources: the issuers, the query
+ * base and capability lists. A co-located server's issuer or query base can equal another source's resource
+ * identifier, and naming it there lists no resource.
+ */
+const NON_RESOURCE_MEMBERS = new Set([
+  "authorization_servers",
+  "pdpp_core_query_base",
+  "jwks_uri",
+  "scopes_supported",
+  "bearer_methods_supported",
+  "resource_signing_alg_values_supported",
+  "resource_encryption_alg_values_supported",
+  "resource_encryption_enc_values_supported",
+  "authorization_details_types_supported",
+  "dpop_signing_alg_values_supported",
+  "resource_documentation",
+  "resource_policy_uri",
+  "resource_tos_uri",
+]);
+
+const namesResource = (value: unknown, identifier: string): boolean =>
+  (typeof value === "string" && bare(value) === bare(identifier)) ||
+  (typeof value === "object" &&
+    value !== null &&
+    !Array.isArray(value) &&
+    namesResource(object(value).resource, identifier));
+
+/**
+ * True when the document lists `identifier` as a resource: as its `resource` member, or as an entry (a string or an
+ * object with that `resource`) of a list member that does not name issuers, a query base or capabilities.
+ */
+export function listsResource(document: unknown, identifier: string): boolean {
+  return Object.entries(object(document)).some(([name, member]) =>
+    name === "resource"
+      ? namesResource(member, identifier)
+      : !NON_RESOURCE_MEMBERS.has(name) &&
+        Array.isArray(member) &&
+        member.some((item) => namesResource(item, identifier))
   );
 }
 
@@ -85,7 +114,7 @@ export const PROTECTED_SOURCES_CASE = defineCase(
         const own = metadata.status === 200 && object(metadata.json).resource === source.resource;
         // Core 2038: one document per resource identifier, "rather than one document listing them".
         const listed = results.some(
-          (other) => other.source !== source && namesIdentifier(metadata.json, other.source.resource)
+          (other) => other.source !== source && listsResource(metadata.json, other.source.resource)
         );
         seen.expectResponse(
           metadata,

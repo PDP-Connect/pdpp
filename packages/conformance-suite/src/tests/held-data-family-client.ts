@@ -12,6 +12,7 @@ import type { AssertionEvidence } from "../report/result.ts";
 import { CLIENT_CASES } from "./client.ts";
 import { CLIENT_DISCONNECT_FAMILY_CASES, CLIENT_DISCONNECT_OFFER_CASE } from "./client-disconnect.ts";
 import { cursorContext, requestAfter, sameObservedGrant } from "./client-observation.ts";
+import { HOSTED_PROVENANCE_SOURCE } from "./client-records.ts";
 import { finishHeldDataScenario } from "./held-data.ts";
 import { legacyFamilyCase, PEER_LOG } from "./held-data-family-legacy.ts";
 import type { HeldDataLabel } from "./held-data-family-records.ts";
@@ -23,6 +24,11 @@ const MATRIX_SCOPED_CASES = new Set([
   "CL-2/grant-revocation-stops-further-requests",
   "CL-3/forwards-cursors-as-opaque-values",
   "4.7-12/evidence-uri-is-not-retrieved-without-a-profile-definition",
+]);
+/** Cases whose pass-through path observes only the hosted service's part of the provenance duty (Core line 2627). */
+const SERVICE_PART_CASES = new Set([
+  "CL-8/reads-source-kind-from-grant",
+  "CL-8/unknown-source-kind-does-not-satisfy-known-kind-policy",
 ]);
 const legacy = (caseId: string): ConformanceCase => {
   const found = CLIENT_CASES.find((candidate) => candidate.caseId === caseId);
@@ -253,6 +259,7 @@ export const HELD_DATA_CLIENT_CASES: readonly FamilyCase<"heldData">[] = [
       legacy: legacy(caseId),
       requirements: heldDataRecords(id),
       ...(MATRIX_SCOPED_CASES.has(caseId) && { matrixScope: true }),
+      ...(SERVICE_PART_CASES.has(caseId) && { servicePartSource: HOSTED_PROVENANCE_SOURCE }),
     })
   ),
   sourceAbsenceCase,

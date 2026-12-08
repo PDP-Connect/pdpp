@@ -14,7 +14,13 @@ import {
 import type { HeldDataClientOptions, HeldDataFamily } from "../harness/families/held-data.ts";
 import type { CaseRecords, ConformanceCase, FamilyCase } from "../harness/runner.ts";
 import { makeContext, runCase } from "../harness/runner.ts";
-import type { AssertionEvidence, AssertionOutcome, CaseApplicability, Evidence } from "../report/result.ts";
+import type {
+  AssertionEvidence,
+  AssertionOutcome,
+  CaseApplicability,
+  Evidence,
+  NotVerifiedCause,
+} from "../report/result.ts";
 import { observationProvenance } from "../report/result.ts";
 import { describeTestedExample, recordedExample, sampledPass } from "../report/tested-example.ts";
 import { clauseById } from "../requirements/matrix.ts";
@@ -31,6 +37,26 @@ export interface LegacyBinding {
   /** Apply the limits on the linked matrix rows to the assessment verdict. */
   readonly matrixScope?: true;
   readonly requirements: CaseRecords;
+  /**
+   * A pass whose evidence carries this readback source observed only a hosted service's part of the duty. It stands
+   * only for a record whose split between the service and its application the target declares for this case.
+   */
+  readonly servicePartSource?: string;
+}
+
+/** Without a declared split, a service-part pass leaves the application's part unobserved. */
+function servicePartOnly(source: string): NonNullable<FamilyCase<"heldData">["scopePass"]> {
+  return (record, verdict, sharedPart) => {
+    if (sharedPart || !verdict.evidence.some((item) => item.source === source)) {
+      return verdict;
+    }
+    return {
+      outcome: "not-verified",
+      cause: "target",
+      ...observationProvenance(verdict),
+      missingInput: `The split of ${record.id} between this pass-through service and the application it hands data to, declared in the target's hostedClientDuties: the case observed only the service's part, and the application's part is unobserved.`,
+    };
+  };
 }
 
 const triggersOn = (requirements: CaseRecords, condition: { readonly coreLine: number }): boolean =>
@@ -44,6 +70,7 @@ export function outcomeOf(
     readonly detail?: string;
     readonly evidence?: readonly Evidence[] | undefined;
     readonly applicability?: CaseApplicability;
+    readonly cause?: NotVerifiedCause;
   },
   observed: readonly AssertionEvidence[] = []
 ): AssertionOutcome {
@@ -64,7 +91,7 @@ export function outcomeOf(
     case "fail":
       return {
         outcome: "fail",
-        detail: `The observed behavior failed this assertion: ${assertion}`,
+        detail: `The observed behavior failed this check. ${assertion}`,
         evidence: first
           ? [first, ...rest]
           : [{ source: "Suite legacy oracle", observation: "The oracle recorded a failed assertion." }],
@@ -85,7 +112,11 @@ export function outcomeOf(
         : { outcome: "not-verified", missingInput: `The Core condition and the client's evidence for it: ${detail}` };
     }
     default:
-      return { outcome: "not-verified", missingInput: detail || "A completed observation" };
+      return {
+        outcome: "not-verified",
+        missingInput: detail || "A completed observation",
+        ...(result.cause && { cause: result.cause }),
+      };
   }
 }
 
@@ -94,6 +125,7 @@ export function legacyFamilyCase({
   legacy,
   matrixScope,
   requirements,
+  servicePartSource,
 }: LegacyBinding): FamilyCase<"heldData"> {
   return {
     caseId: legacy.caseId,
@@ -102,6 +134,7 @@ export function legacyFamilyCase({
     // One scripted scenario states its whole oracle together, so the one verdict it returns
     // judges every record the binding cites. `CASE_JUDGEMENTS` records the same claim per case.
     verdict: "every-record" as const,
+    ...(servicePartSource && { scopePass: servicePartOnly(servicePartSource) }),
     ...(matrixScope && {
       scopePass(record, verdict, sharedPart) {
         const clause = clauseById(record.id);

@@ -68,6 +68,8 @@ export type PlannedRecord =
       readonly appDuty: OtherPartyDuty;
       readonly serviceDuty: string;
       readonly missingInput?: string;
+      /** Who must act when no assertion is planned for the service's part: the suite writes one, or the target cites it. */
+      readonly uncoveredCause?: "suite" | "target";
     }
   /** Not verified before anything runs. `suite` means this suite has no case; `target` means an input is missing. */
   | {
@@ -213,9 +215,18 @@ function scopedEntry(
   const legacyOnly = legacyPlanItems(record).filter(({ caseId }) => !familyIds.has(caseId));
   const found = [...candidates, ...legacyOnly].filter(({ caseId }) => allocation.caseIds.includes(caseId));
   const unregistered = allocation.caseIds.filter((id) => !found.some(({ caseId }) => caseId === id));
-  const missingInput = unregistered.length
-    ? `Registered assertions for ${unregistered.join(", ")}`
-    : allocation.missingInput;
+  // A registered hosted-client assertion for this record that the statement does not cite: the target must cite it.
+  const uncited = [
+    ...new Set(
+      candidates
+        .filter(({ caseId, hostedClientOnly }) => hostedClientOnly && !allocation.caseIds.includes(caseId))
+        .map(({ caseId }) => caseId)
+    ),
+  ];
+  const uncovered = found.length === 0 && uncited.length > 0;
+  const citation = `A statement that cites ${uncited.join(", ")}, the registered assertions of the service's part of ${record.id}`;
+  const registered = uncovered ? citation : allocation.missingInput;
+  const missingInput = unregistered.length ? `Registered assertions for ${unregistered.join(", ")}` : registered;
   return {
     kind: "scoped",
     record,
@@ -223,6 +234,7 @@ function scopedEntry(
     appDuty: app.duty,
     serviceDuty: allocation.basis,
     ...(missingInput === undefined ? {} : { missingInput }),
+    ...(found.length === 0 && { uncoveredCause: uncovered ? ("target" as const) : ("suite" as const) }),
   };
 }
 
@@ -410,6 +422,30 @@ function capturedEvidence(legacyCaseId: string, result: Pick<CaseResult, "assert
   return { statuses, evidence };
 }
 
+/**
+ * The verdict for a record a per-record legacy case returned no entry for. A case that could not run passes on its own
+ * Not verified and cause. A case that decided, but gave this record no verdict, has a suite defect: the target supplied
+ * what the case asked for.
+ */
+function missingRecordVerdict(
+  item: AssertionPlanItem,
+  legacy: NonNullable<AssertionPlanItem["legacy"]>,
+  aggregate: CaseResult
+): CaseVerdictForRecord {
+  if (aggregate.outcome === "not-verified") {
+    return {
+      outcome: "not-verified",
+      cause: aggregate.cause ?? "target",
+      detail: aggregate.detail ?? `A completed observation of ${item.requirement.id} from ${legacy.caseId}`,
+    };
+  }
+  return {
+    outcome: "not-verified",
+    cause: "suite",
+    detail: `A per-record verdict for ${item.requirement.id} from ${legacy.caseId}, which decided its run but returned none for this record`,
+  };
+}
+
 function legacyRecordVerdict(
   item: AssertionPlanItem,
   legacy: NonNullable<AssertionPlanItem["legacy"]>,
@@ -427,11 +463,7 @@ function legacyRecordVerdict(
   if (!legacy.perRecord) {
     return aggregate;
   }
-  const verdict = aggregate.byRecord?.[item.requirement.id] ?? {
-    outcome: "not-verified",
-    cause: aggregate.cause ?? "target",
-    detail: `A completed observation of ${item.requirement.id} from ${legacy.caseId}`,
-  };
+  const verdict = aggregate.byRecord?.[item.requirement.id] ?? missingRecordVerdict(item, legacy, aggregate);
   return {
     caseId: legacy.caseId,
     assertion: legacy.partial?.reason ?? item.requirement.text,
@@ -481,7 +513,7 @@ export function legacyAssertionResults(
             caseId: item.caseId,
             outcome: "fail",
             ...provenance,
-            detail: `The observed behavior failed this assertion: ${result.assertion}`,
+            detail: `The observed behavior failed this check. ${result.assertion}`,
             evidence,
           },
         ];

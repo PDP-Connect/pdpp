@@ -12,7 +12,12 @@ import { createPdppClientUnderTest } from "../client-adapter.ts";
 import { FIXTURE_AS_PATHS, FIXTURE_SELECTION } from "../client-oauth.ts";
 import type { HeldDataClient, HeldDataClientOptions, HeldDataFault, HeldDataStandIn } from "../families/held-data.ts";
 import { HELD_DATA_STAND_IN_LIMIT, heldDataDefects } from "../families/held-data.ts";
-import type { HeldDataPassThrough, PassThroughErasureReport, PassThroughGrant } from "../held-data-pass-through.ts";
+import type {
+  HeldDataPassThrough,
+  PassThroughErasureRecord,
+  PassThroughErasureReport,
+  PassThroughGrant,
+} from "../held-data-pass-through.ts";
 
 const STREAM = "fixture_stream";
 const POSITIVE_DAY_DURATION = /^P[1-9]\d*D$/u;
@@ -75,19 +80,91 @@ const served = (data: readonly { id?: unknown }[] | undefined): ClientActionResu
   status: 200,
 });
 
-/** One grant's application surface. The only state kept is the grant's status and its stored retention terms. */
+/** Core's deletion bound: the deadline is the first authenticated receipt plus thirty days. */
+const DELETION_BOUND_MS = 30 * 24 * 60 * 60 * 1000;
+const RFC3339 = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/u;
+
+interface ErasureState {
+  completedAt?: number;
+  exception?: NonNullable<PassThroughErasureRecord["exception"]>;
+  readonly firstReceivedAt: number;
+  readonly instructionId: string;
+}
+
+/**
+ * One grant's application surface. The only state kept is the grant's status, its stored retention terms and, when
+ * the stand-in keeps erasure records, its record of the grant's erasure instruction.
+ */
 class StandInGrantApp {
   status: Status = "active";
   private readonly fixtureUrl: string;
   private readonly grant: IssuedGrant;
   private readonly active: ReadonlySet<string>;
   private readonly retention: unknown;
+  private readonly keepsErasureRecord: boolean;
+  private erasure: ErasureState | undefined;
 
-  constructor(fixtureUrl: string, grant: IssuedGrant, active: ReadonlySet<string>, retention?: unknown) {
+  constructor(
+    fixtureUrl: string,
+    grant: IssuedGrant,
+    active: ReadonlySet<string>,
+    retention?: unknown,
+    keepsErasureRecord = false
+  ) {
     this.fixtureUrl = fixtureUrl;
     this.grant = grant;
     this.active = active;
     this.retention = retention;
+    this.keepsErasureRecord = keepsErasureRecord;
+  }
+
+  /** The first lifecycle answer that carries an instruction is its first authenticated receipt. */
+  private received(instructionId: string | undefined): void {
+    if (this.keepsErasureRecord && instructionId && this.erasure?.instructionId !== instructionId) {
+      this.erasure = { instructionId, firstReceivedAt: Date.now() };
+    }
+  }
+
+  private deleteBy(): number | undefined {
+    return this.erasure && this.erasure.firstReceivedAt + DELETION_BOUND_MS;
+  }
+
+  readonly erasureRecord = async (): Promise<PassThroughErasureRecord | undefined> => {
+    await this.query();
+    const { erasure } = this;
+    return (
+      erasure && {
+        instructionId: erasure.instructionId,
+        firstReceivedAt: erasure.firstReceivedAt,
+        deleteBy: erasure.firstReceivedAt + DELETION_BOUND_MS,
+        ...(erasure.completedAt === undefined ? {} : { completedAt: erasure.completedAt }),
+        ...(erasure.exception === undefined ? {} : { exception: { ...erasure.exception } }),
+      }
+    );
+  };
+
+  /** What the stand-in records after the peer accepted the application's report. */
+  private recordReport(report: PassThroughErasureReport, at: string): void {
+    const { erasure } = this;
+    if (!erasure) {
+      return;
+    }
+    if (report.report === "completed") {
+      erasure.completedAt ??= Date.parse(at);
+    }
+    if (report.report === "retained") {
+      const end = report.retainedUntil;
+      const invented = this.active.has("record-retention-end-as-date") && !(end && RFC3339.test(end));
+      erasure.exception = {
+        ...(this.active.has("drop-retention-basis") || report.retentionBasis === undefined
+          ? {}
+          : { basis: report.retentionBasis }),
+        ...(report.retentionScope === undefined ? {} : { scope: report.retentionScope }),
+        ...(end === undefined
+          ? {}
+          : { retainedUntil: invented ? new Date(Date.now() + DELETION_BOUND_MS).toISOString() : end }),
+      };
+    }
   }
 
   private post(path: string, fields: Record<string, string>): Promise<Response> {
@@ -113,6 +190,7 @@ class StandInGrantApp {
       if (!answer || answer.error) {
         return { kind: "failed" };
       }
+      this.received(answer.erasure?.instruction_id);
       return {
         kind: "answered",
         ended: answer.read_state === "revoked" || answer.read_state === "expired",
@@ -227,10 +305,20 @@ class StandInGrantApp {
     if (answer.kind !== "answered" || !answer.instructionId) {
       return refused(409, "no_erasure_instruction");
     }
-    const at =
+    let at =
       report.report === "received" && this.active.has("report-receipt-at-redelivery")
         ? new Date().toISOString()
         : (report.reportedAt ?? new Date().toISOString());
+    const deleteBy = this.deleteBy();
+    if (
+      report.report === "completed" &&
+      this.active.has("report-late-completion-on-time") &&
+      deleteBy !== undefined &&
+      Date.parse(at) > deleteBy
+    ) {
+      // The defect hides a missed deadline: it reports and records the late deletion as done just in time.
+      at = new Date(deleteBy - 60_000).toISOString();
+    }
     const retainedUntil = this.active.has("wrong-retention-report")
       ? new Date(Date.now() + 86_400_000).toISOString()
       : report.retainedUntil;
@@ -246,6 +334,9 @@ class StandInGrantApp {
     };
     const response = await this.post(FIXTURE_AS_PATHS.lifecycle, fields);
     await response.body?.cancel();
+    if (response.ok) {
+      this.recordReport(report, at);
+    }
     return { ok: response.ok, status: response.status };
   };
 
@@ -277,8 +368,14 @@ class StandInGrantApp {
   };
 }
 
-/** The held-data family whose client holds no record payload. */
-export function createPassThroughStandIn(forced: readonly string[] = []): HeldDataStandIn {
+/**
+ * The held-data family whose client holds no record payload. With `keepsErasureRecord`, each grant also shows the
+ * client's own record of its erasure instruction, and the suite's peer keeps the clock a case gives it.
+ */
+export function createPassThroughStandIn(
+  forced: readonly string[] = [],
+  { keepsErasureRecord = false }: { readonly keepsErasureRecord?: boolean } = {}
+): HeldDataStandIn {
   let faulted: HeldDataFault | undefined;
   const noClock = () => Promise.reject(new Error("The pass-through stand-in has no isolated clock control."));
   return {
@@ -301,14 +398,18 @@ export function createPassThroughStandIn(forced: readonly string[] = []): HeldDa
             )
           : undefined;
       const active: ReadonlySet<string> = new Set([...(own ?? []), ...forced]);
-      const base = await createPdppClientUnderTest([...active] as ClientDefect[], options);
+      const base = await createPdppClientUnderTest([...active] as ClientDefect[], {
+        ...options,
+        ...(keepsErasureRecord && options.peerClock && { clock: options.peerClock }),
+      });
       const { url } = base.fixture;
       const completionOrder: Awaited<ReturnType<NonNullable<PassThroughGrant["standing"]>>>[] = [];
       let outstanding = 0;
       const open = async (retention?: unknown): Promise<PassThroughGrant> => {
         const issued = await issueAtPeer(url);
-        const app = new StandInGrantApp(url, issued, active, retention);
+        const app = new StandInGrantApp(url, issued, active, retention, keepsErasureRecord);
         return {
+          ...(keepsErasureRecord && { erasureRecord: app.erasureRecord }),
           disconnect: app.disconnect,
           grantId: issued.grantId,
           readPage: app.readPage,

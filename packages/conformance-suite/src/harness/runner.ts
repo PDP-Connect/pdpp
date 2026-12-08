@@ -373,7 +373,7 @@ function recordOutcome(record: RequirementRecord, caseId: string, outcome: Asser
  */
 function unjudged(caseId: string, error: unknown): AssertionResult {
   if (error instanceof MissingFamilyInput) {
-    return { caseId, outcome: "not-verified", missingInput: redactCredentials(error.message), cause: "target" };
+    return { caseId, outcome: "not-verified", missingInput: redactCredentials(error.message), cause: error.owner };
   }
   if (error instanceof CoreContractUnavailable) {
     return {
@@ -408,8 +408,22 @@ function unjudged(caseId: string, error: unknown): AssertionResult {
   };
 }
 
-/** A case can name the input it could not obtain without reporting a target failure. */
-export class MissingFamilyInput extends Error {}
+/** Who must act on a missing input: the target (an adapter member or a target reply) or the suite (its own state). */
+export type MissingInputOwner = "target" | "suite";
+
+/**
+ * A case can name the input it could not obtain without reporting a target failure. The owner is part of the type,
+ * not read from the message: a family case reads adapter members and target replies, so the target owns what it
+ * lacks unless the thrower says the gap is in the suite's own state (`owner: "suite"`).
+ */
+export class MissingFamilyInput extends Error {
+  readonly owner: MissingInputOwner;
+
+  constructor(message: string, options?: ErrorOptions & { readonly owner?: MissingInputOwner }) {
+    super(message, options);
+    this.owner = options?.owner ?? "target";
+  }
+}
 
 /** Strips one trailing slash so a declared base and a suffix do not double up. */
 const TRAILING_SLASH = /\/$/u;

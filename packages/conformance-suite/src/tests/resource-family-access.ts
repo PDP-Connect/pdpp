@@ -247,6 +247,45 @@ const endpoints = defineCase("query-endpoints-and-owner-delete", ["RS-1"], async
 const ENFORCEMENT_RECORDS = ["RS-2a", "8.L1959b", "8.L1962a"] as const;
 const ENFORCEMENT_CASE = "RS-2a/grant-constraints-bound-every-read";
 
+/**
+ * RS-2a's instance leg: a grant for the other instance lists only that instance's records. It needs a second stored
+ * instance; without one the leg is unobserved and the legs read before it still stand.
+ */
+async function observeInstanceLeg(family: ResourcesFamily): Promise<AssertionOutcome> {
+  const { instances, records, streams: names } = family.fixture.cast;
+  const leg = new Observation("Grant enforcement: an instance-restricted grant", true);
+  try {
+    const other = await grantOf(family, [
+      { name: names.primary, fields: ["id", "title", "body"], instanceIds: [instances.second] },
+    ]);
+    const instanceList = await leg.get(family, `/streams/${names.primary}/records`, {
+      token: other.token,
+      query: { limit: "100" },
+    });
+    leg.expectResponse(
+      instanceList,
+      instanceList.status === 200 &&
+        sameSet(idsOf(instanceList), [
+          `${servedHandle(other, instances.second)}/${records.shared}`,
+          `${servedHandle(other, instances.second)}/${records.secondOnly}`,
+        ]),
+      "Only records of the granted instance were returned.",
+      "The instance-restricted grant did not yield the expected fixture records.",
+      "A protocol decision for the instanceList resource-server reply"
+    );
+    return leg.sampledOutcome(
+      `${ENFORCEMENT_CASE}@RS-2a-instance`,
+      "A grant for the other instance lists only that instance's records"
+    );
+  } catch (error) {
+    if (!(error instanceof MissingFamilyInput)) {
+      throw error;
+    }
+    leg.unresolved(`the instance-restricted read (${error.message})`);
+    return leg.outcome();
+  }
+}
+
 const enforcement = {
   ...defineCase("grant-constraints-bound-every-read", ENFORCEMENT_RECORDS, async (family) => {
     const { instances, records, streams: names } = family.fixture.cast;
@@ -254,7 +293,6 @@ const enforcement = {
     // filtered reads, and RS-2a by all of them with the instance restriction.
     const outsideStream = new Observation("Grant enforcement: a stream outside the grant", true);
     const filtered = new Observation("Grant enforcement: the grant's resources filter", true);
-    const instanceLeg = new Observation("Grant enforcement: an instance-restricted grant", true);
     const narrow = await grantOf(family, [
       {
         name: names.primary,
@@ -299,37 +337,7 @@ const enforcement = {
       "A deciding reply for the grant-excluded record"
     );
 
-    // The instance leg needs a second stored instance. Without one it is unobserved; the legs above still stand.
-    let instanceOutcome: AssertionOutcome;
-    try {
-      const other = await grantOf(family, [
-        { name: names.primary, fields: ["id", "title", "body"], instanceIds: [instances.second] },
-      ]);
-      const instanceList = await instanceLeg.get(family, `/streams/${names.primary}/records`, {
-        token: other.token,
-        query: { limit: "100" },
-      });
-      instanceLeg.expectResponse(
-        instanceList,
-        instanceList.status === 200 &&
-          sameSet(idsOf(instanceList), [
-            `${servedHandle(other, instances.second)}/${records.shared}`,
-            `${servedHandle(other, instances.second)}/${records.secondOnly}`,
-          ]),
-        "Only records of the granted instance were returned.",
-        "The instance-restricted grant did not yield the expected fixture records.",
-        "A protocol decision for the instanceList resource-server reply"
-      );
-      instanceOutcome = instanceLeg.sampledOutcome(
-        `${ENFORCEMENT_CASE}@RS-2a-instance`,
-        "A grant for the other instance lists only that instance's records"
-      );
-    } catch (error) {
-      if (!(error instanceof MissingFamilyInput)) {
-        throw error;
-      }
-      instanceOutcome = { outcome: "not-verified", missingInput: error.message };
-    }
+    const instanceOutcome = await observeInstanceLeg(family);
     const streamOutcome = outsideStream.sampledOutcome(
       `${ENFORCEMENT_CASE}@8.L1959b`,
       "A record listing for a stream outside the grant"

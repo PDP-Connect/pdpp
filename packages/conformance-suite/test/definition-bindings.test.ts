@@ -15,7 +15,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { HeldDataFault } from "../src/harness/families/held-data.ts";
 import type { ResourceFault } from "../src/harness/families/resources.ts";
-import { runFamilyCase } from "../src/harness/runner.ts";
+import { runFamilyAssertions, runFamilyCase } from "../src/harness/runner.ts";
 import { createHeldDataStandIn } from "../src/harness/standins/held-data-stand-in.ts";
 import { startResourceStandIn } from "../src/harness/standins/resources.ts";
 import { HELD_DATA_FAMILY_CASES } from "../src/tests/held-data-family.ts";
@@ -201,7 +201,9 @@ test("325 client tombstone shape (resource server): a tombstone with an owner-on
     const peer = await startResourceStandIn();
     try {
       peer.fault(fault);
-      outcomes.push((await runFamilyCase(testCase, { families: { resources: peer } })).outcome);
+      // The case states RS-20a (the tombstone count) and RS-20c (the tombstone shape) separately.
+      const results = await runFamilyAssertions(testCase, { families: { resources: peer } });
+      outcomes.push(results.find(({ caseId }) => caseId.endsWith("@RS-20c"))?.outcome ?? "missing");
     } finally {
       await peer.close();
     }

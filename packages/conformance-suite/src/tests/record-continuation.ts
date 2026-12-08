@@ -119,9 +119,97 @@ export function tokenDisclosure(token: string, markers: readonly TokenMarker[]):
   )?.kind;
 }
 
-const READABLE_POSITION = /(?:^|[?&{,])\s*"?(?:offset|position)"?\s*[=:]\s*\d+(?:$|[&},\s])/iu;
+/** A marker at least this long cannot occur in a random token by chance (64^8 for base64, 16^8 for hex). */
+const DISTINCTIVE_LENGTH = 8;
+const PRINTABLE = /^[\x20-\x7e]+$/u;
+const WORD_CHARACTER = /[a-z0-9]/u;
 
-/** Check for a numeric offset or position named as such in a common token encoding. */
+function delimitedIn(view: string, needle: string): boolean {
+  for (let at = view.indexOf(needle); at >= 0; at = view.indexOf(needle, at + 1)) {
+    const before = view[at - 1];
+    const after = view[at + needle.length];
+    if (!((before && WORD_CHARACTER.test(before)) || (after && WORD_CHARACTER.test(after)))) {
+      return true;
+    }
+  }
+  return false;
+}
+
+const TOKEN_ALPHABET = /^[a-z0-9_=+/-]+$/u;
+/** Words a readable cursor commonly puts beside the position it encodes, as in `after-n1-…`. */
+const POSITION_WORDS =
+  /(?:^|[^a-z0-9])(?:after|before|cursor|from|key|last|next|offset|page|pos|position|seq|since|start)(?:$|[^a-z0-9])/u;
+
+/**
+ * Whether a printable view holds a short value as a whole word in readable structure: the whole view, a view with
+ * characters no token alphabet uses (`{"id":"n1"}`, `after:n1`), or a view that also names a position word
+ * (`after-n1-…`). Random token text holds a delimited short word by chance about once in 10^4 tokens; it almost never
+ * also holds a delimited position word.
+ */
+function carriesWord(view: string, needle: string): boolean {
+  if (view === needle) {
+    return true;
+  }
+  if (!(PRINTABLE.test(view) && delimitedIn(view, needle))) {
+    return false;
+  }
+  return !TOKEN_ALPHABET.test(view) || POSITION_WORDS.test(view);
+}
+
+/**
+ * The readable texts of a token: the token, its percent-decoding, and each standard decoding of it or of one of its
+ * dotted/colon segments that is wholly printable, nested like tokenViews. A fragment of a binary decoding is never
+ * one: random bytes split on `|` or `:` yield short printable pieces that hold a short word by chance.
+ */
+function readableTexts(token: string, depth = MAX_DECODE_DEPTH): string[] {
+  const texts = [token];
+  const sources = new Set<string>([token, ...token.split(SEGMENT_BREAK)]);
+  try {
+    sources.add(decodeURIComponent(token));
+  } catch {
+    // A token that is not percent-encoded has no further view of this kind.
+  }
+  texts.push(...sources);
+  if (depth > 1) {
+    for (const source of sources) {
+      for (const decoded of source ? decodeOnce(source) : []) {
+        const text = decoded.toString("latin1");
+        if (PRINTABLE.test(text)) {
+          texts.push(...readableTexts(text, depth - 1));
+        }
+      }
+    }
+  }
+  return texts.map((text) => text.toLowerCase());
+}
+
+/**
+ * The values a token carries through a standard decoding. A value of DISTINCTIVE_LENGTH or more counts in any view. A
+ * short value (a two-character record id) counts only as a whole word in readable structure, so a random opaque token
+ * does not match it by chance, while a cursor that really encodes the id still does.
+ */
+export function carriedValues(token: string, values: readonly string[]): readonly string[] {
+  const views = tokenViews(token).map((view) => view.toString("latin1").toLowerCase());
+  const texts = readableTexts(token);
+  return values.filter((value) => {
+    const needle = value.toLowerCase();
+    if (!needle) {
+      return false;
+    }
+    return needle.length >= DISTINCTIVE_LENGTH
+      ? views.some((view) => view.includes(needle))
+      : texts.some((text) => carriesWord(text, needle));
+  });
+}
+
+/** Member names a token encoding commonly gives a readable position. */
+export const POSITION_NAMES = ["offset", "position", "page", "seq", "sequence", "index", "skip"] as const;
+const READABLE_POSITION = new RegExp(
+  `(?:^|[?&{,])\\s*"?(?:${POSITION_NAMES.join("|")})"?\\s*[=:]\\s*\\d+(?:$|[&},\\s])`,
+  "iu"
+);
+
+/** Check for a numeric position member (offset, position, page, seq, index, skip) in a common token encoding. */
 export function readableTokenPosition(token: string): boolean {
   return tokenViews(token).some((view) => READABLE_POSITION.test(view.toString("utf8")));
 }

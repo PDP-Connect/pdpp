@@ -359,6 +359,7 @@ export const FAULTS: Readonly<Record<ResourceFault, Fault>> = {
   "S12-extensions-1": () => undefined,
   "RS-17": () => undefined,
   "serves-unknown-kind-labelled-unknown": () => undefined,
+  "serves-unknown-kind-without-decision-record": () => undefined,
   "RS-27a": () => undefined,
   "RS-27b": () => undefined,
   "4.6-5b": ({ exchange, reply }) => {

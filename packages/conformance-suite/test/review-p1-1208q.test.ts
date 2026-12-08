@@ -10,8 +10,8 @@
 //
 // Core 2596 (RS-17): a resource server does not interpret an unrecognized grant `source.kind` as a known
 // provenance class. Core requires no refusal, so a served read of the unrecognized kind looks the same on the
-// wire whether the server treated the class as unknown or as known. Only the wire decides a pass; a provenance
-// label the target supplies does not.
+// wire whether the server treated the class as unknown or as known. The server's own decision record for the
+// read decides it; without one, only a refusal does.
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -79,13 +79,17 @@ test("8.L2038b fails one combined metadata document and passes one document per 
   assert.equal((await judge("RS-16a", "metadata-lists-every-source")).outcome, "pass");
 });
 
-test("RS-17 passes on a refusal of the unrecognized kind, fails the known path, and does not pass a served read", async () => {
+test("RS-17 is decided by a refusal or by the server's own decision record, and a served read without one names it", async () => {
   assert.equal((await judge("RS-17")).outcome, "pass");
   assert.equal((await judge("RS-17", "RS-17")).outcome, "fail");
-  const served = await judge("RS-17", "serves-unknown-kind-labelled-unknown");
+  // The server serves the unrecognized kind and records that it applied the unknown class: Core 2596 is met.
+  const labelled = await judge("RS-17", "serves-unknown-kind-labelled-unknown");
+  assert.equal(labelled.outcome, "pass", JSON.stringify(labelled));
+  // The same served read with no decision record: the wire cannot tell unknown from known, so the record is named.
+  const served = await judge("RS-17", "serves-unknown-kind-without-decision-record");
   assert.equal(served.outcome, "not-verified", JSON.stringify(served));
   assert.ok(
-    served.outcome === "not-verified" && served.missingInput.includes("named resource-server decision artefact"),
+    served.outcome === "not-verified" && served.missingInput.includes("decision record of the provenance class"),
     JSON.stringify(served)
   );
 });

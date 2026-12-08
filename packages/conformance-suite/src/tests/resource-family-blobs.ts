@@ -111,6 +111,32 @@ function compareBlobRefusals(
   return same.outcome();
 }
 
+/** Core 2380 supports HEAD "for size checks": a pass needs the size, and a size must describe the GET representation. */
+function observeHead(headSeen: Observation, head: PdppResponse, known: Uint8Array | undefined): void {
+  if (head.status === 302) {
+    observeBlobDelivery(headSeen, head, known);
+    return;
+  }
+  const length = head.headers.get("content-length");
+  const sizeMatches = length === null || known === undefined || length === String(known.length);
+  const answered = head.status === 200 && head.body.length === 0 && mediaType(head.headers.get("content-type"));
+  if (answered && sizeMatches && (length === null || known === undefined)) {
+    headSeen.unresolved(
+      length === null
+        ? "a HEAD reply that reports the blob's size in Content-Length, the size check Core 2380 names"
+        : "the fixture blob's bytes, to compare with the Content-Length HEAD reported"
+    );
+    return;
+  }
+  headSeen.expectResponse(
+    head,
+    Boolean(answered) && sizeMatches,
+    "HEAD returned no body and a Content-Length equal to the fixture blob's size.",
+    `HEAD returned HTTP ${head.status} with an unexpected body, blob size or media type.`,
+    "A protocol decision for the HEAD reply"
+  );
+}
+
 const blobReadable = defineCase(
   "blob-served-only-through-a-readable-reference",
   [
@@ -220,23 +246,7 @@ const blobReadable = defineCase(
     }
     const headSeen = new Observation("HEAD of the blob with the token", true);
     const head = await headSeen.raw(family, url, { token: full.token, method: "HEAD" });
-    if (head.status === 302) {
-      observeBlobDelivery(headSeen, head, known);
-    } else {
-      const length = head.headers.get("content-length");
-      // A server that supplies the size of a known blob must describe the GET representation.
-      const sizeMatches = length === null || known === undefined || length === String(known.length);
-      headSeen.expectResponse(
-        head,
-        head.status === 200 &&
-          head.body.length === 0 &&
-          sizeMatches &&
-          mediaType(head.headers.get("content-type")) !== undefined,
-        "HEAD returned no body and any reported size matched the fixture blob.",
-        `HEAD returned HTTP ${head.status} with an unexpected body, blob size or media type.`,
-        "A protocol decision for the HEAD reply"
-      );
-    }
+    observeHead(headSeen, head, known);
     const unheldUrl = (): string => {
       if (typeof blobId !== "string" || !url.includes(encodeURIComponent(blobId))) {
         throw new MissingFamilyInput("The blob_id in the fetch_url path, to make an unknown one from");

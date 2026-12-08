@@ -109,27 +109,34 @@ async function validateControl(fixture: SelectionFixture, valid: readonly unknow
   if (isNonDecision(staged.outcome.status)) {
     return unverified(`The valid selection control returned HTTP ${staged.outcome.status}, which is not a decision.`);
   }
-  return fail("The valid synthetic selection did not reach owner review.");
+  // Every record these cases cite is a refusal duty. A refused valid control shows no refusal that the invalid
+  // variant caused, so it decides none of them: the target must let a valid control reach owner review.
+  return unverified(
+    `A valid selection control that reaches owner review: the control answered HTTP ${staged.outcome.status} and did not reach it, so a refusal of the invalid variants cannot be attributed to them.`,
+    undefined,
+    { cause: "target" }
+  );
 }
 
+/** A variant's verdict, and whether it reached owner review, which contradicts the refusal duty on its own. */
 async function validateVariation(
   fixture: SelectionFixture,
   { label, withChange }: ShapeVariation
-): Promise<CaseVerdict | undefined> {
+): Promise<{ readonly verdict?: CaseVerdict; readonly reachedReview?: true }> {
   const rejected = await fixture.submit(withChange);
   if (!rejected) {
-    return unverified(`No target observation for ${label}.`);
+    return { verdict: unverified(`No target observation for ${label}.`) };
   }
   if (rejected.choose) {
-    return fail(`${label} reached owner review before rejection.`);
+    return { verdict: fail(`${label} reached owner review before rejection.`), reachedReview: true };
   }
   if (isNonDecision(rejected.outcome.status)) {
-    return unverified(`${label} returned HTTP ${rejected.outcome.status}, which is not a decision.`);
+    return { verdict: unverified(`${label} returned HTTP ${rejected.outcome.status}, which is not a decision.`) };
   }
   if (!denied(rejected.outcome, "invalid_authorization_details")) {
-    return fail(`${label} did not receive invalid_authorization_details before owner review.`);
+    return { verdict: fail(`${label} did not receive invalid_authorization_details before owner review.`) };
   }
-  return undefined;
+  return {};
 }
 
 function requestShape(
@@ -157,21 +164,21 @@ function requestShape(
           )
         );
       }
+      let control: CaseVerdict | undefined;
       for (const valid of [validDetail, ...additionalControls]) {
         // biome-ignore lint/performance/noAwaitInLoops: Each control uses a separate transaction on the same fixture.
-        const verdict = await validateControl(fixture, valid);
-        if (verdict) {
-          return verdict;
-        }
+        control ??= await validateControl(fixture, valid);
       }
       for (const { label, withChange } of variants) {
         // biome-ignore lint/performance/noAwaitInLoops: Each comparison starts a fresh transaction on the same fixture.
-        const verdict = await validateVariation(fixture, { label, withChange });
-        if (verdict) {
+        const { verdict, reachedReview } = await validateVariation(fixture, { label, withChange });
+        // An invalid variant that reached owner review contradicts the refusal duty whatever the controls did.
+        // Any other wrong reply counts only once a valid control has shown the target accepts what is valid.
+        if (verdict && (control === undefined || reachedReview)) {
           return verdict;
         }
       }
-      return pass();
+      return control ?? pass();
     },
   };
 }
