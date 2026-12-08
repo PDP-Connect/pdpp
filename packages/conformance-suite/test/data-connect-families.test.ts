@@ -336,6 +336,26 @@ test("the relay rewrites the resource metadata origin in WWW-Authenticate and pr
   }
 });
 
+test("protected resource metadata names the same endpoint through the relay", async () => {
+  const relay = await startAliasRelay(RS, async () =>
+    Response.json({
+      resource: RS,
+      pdpp_core_query_base: `${RS}/v1`,
+      authorization_servers: [AS],
+    })
+  );
+  try {
+    const metadata = await fetch(`${relay.origin}/.well-known/oauth-protected-resource`);
+    assert.deepEqual(await metadata.json(), {
+      resource: relay.origin,
+      pdpp_core_query_base: `${relay.origin}/v1`,
+      authorization_servers: [AS],
+    });
+  } finally {
+    await relay.stop();
+  }
+});
+
 test("resource probes cannot judge the other contract that DataConnect serves by default", async () => {
   const product = fakeProduct();
   const requestVersions: (string | null)[] = [];
