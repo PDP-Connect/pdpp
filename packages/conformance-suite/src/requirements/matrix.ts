@@ -11947,19 +11947,11 @@ const SECTION_8: readonly ClauseEntry[] = [
     specAnchor: "#delete-a-record-owner-authenticated",
     applicability: "an owner DELETE succeeds",
     observable: "black-box-http",
-    partial: {
-      "resource-server": {
-        scope: "distinct",
-        reason: "A successful owner DELETE, checking that the response has no body.",
-      },
-    },
     caseIds: [
       "RS-7/deletion-surfaces-as-a-tombstone",
       "RS-7/tombstone-envelope-survives-sparse-fields",
       "RS-20/time-window-tombstones-only-for-visible-records",
     ],
-    gapNote:
-      "Checks HTTP 204 on success for adapter-declared disposableOwnerRecords and fails any other 2xx status. The cases do not assert an empty response body.",
   },
   {
     clauseId: "8.14-2",
@@ -11997,17 +11989,14 @@ const SECTION_8: readonly ClauseEntry[] = [
     observable: "black-box-http",
     partial: {
       "resource-server": {
-        scope: "distinct",
-        reason: "An owner DELETE, then fresh list and detail reads, checking the record is absent.",
+        scope: "statement",
+        reason:
+          "That the removal is permanent, across a restart and over time, is the implementer's own account of its storage; the target must state that a deleted record is never restored.",
       },
     },
-    caseIds: [
-      "RS-7/deletion-surfaces-as-a-tombstone",
-      "RS-7/tombstone-envelope-survives-sparse-fields",
-      "RS-20/time-window-tombstones-only-for-visible-records",
-    ],
+    caseIds: ["RS-7/deletion-surfaces-as-a-tombstone"],
     gapNote:
-      "Checks a tombstone without record data in sync after owner DELETE. Fresh list and detail reads after HTTP DELETE, and durable absence over time or across restart, remain unobserved.",
+      "A fresh detail read of the deleted record is not found and a fresh list read to the end no longer carries it. Permanence across a restart and over time is not observable through exchanges.",
   },
   {
     clauseId: "8.14-4",
@@ -12411,11 +12400,6 @@ const SECTION_8: readonly ClauseEntry[] = [
     applicability: "always",
     observable: "black-box-http",
     partial: {
-      "resource-server": {
-        scope: "distinct",
-        reason:
-          "A raw HTTP request with a padded PDPP-Version value, to check the receiver trims then compares exactly; Fetch strips the padding first.",
-      },
       client: { scope: "distinct", reason: "A raw HTTP request with a whitespace-padded PDPP-Version sent to the RS." },
     },
     caseIds: ["RS-11/padded-version-keeps-identifier", "CL-32/confirms-only-the-exact-http-version-identifier"],

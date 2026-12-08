@@ -22,10 +22,16 @@ const CRASH_FIXTURE =
 /** Case id → record id → the input the target must expose. Each record is also named in the case's `unjudged`. */
 export const TARGET_INPUTS: Readonly<Record<string, Readonly<Record<string, string>>>> = {
   "AS-2a/authorization-family-public-capabilities": {
+    "AS-2b":
+      "Adapter evidence correlating the resolution and the grant to the same retained SourceDeclaration snapshot (Core 2515).",
     "AS-2c":
       "A private-capability fixture: an owner-accepted capability the public declaration lacks, with a valid request that only that capability makes feasible.",
     "AS-2d":
       "The private-capability fixture of AS-2c and an authenticated owner review of its request, with an optional unapproved stream omitted or a required-stream failure ending in access_denied.",
+  },
+  "AS-5a/authorization-family-one-selection-form": {
+    "AS-5a":
+      "A binding-neutral Source validation capture for a request with both selection forms and one with neither (Core 2518); the OAuth mapping alone does not identify the Source verdict.",
   },
   "AS-34a/authorization-family-localized-display-binding": {
     "AS-34d":

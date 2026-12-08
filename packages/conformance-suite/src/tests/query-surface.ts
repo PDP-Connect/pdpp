@@ -365,7 +365,13 @@ function judgeOwnerDelete(
   evidence: readonly Evidence[] = [response.evidence]
 ): CaseVerdict | undefined {
   if (response.status === 204) {
-    return undefined;
+    // 204 No Content carries no body: Core Section 8 "Delete a record" locks the success response to it.
+    return response.body.length === 0
+      ? undefined
+      : fail(
+          `Deleting ${what} returned 204 No Content with a ${response.body.length}-byte body; Core Section 8 "Delete a record" allows no body on that response.`,
+          evidence
+        );
   }
   if (isNonDecision(response.status)) {
     return unverified(`HTTP ${response.status} did not decide this resource-server check.`, [response.evidence]);
@@ -378,6 +384,68 @@ function judgeOwnerDelete(
   }
   return unverified(
     `Deleting ${what} returned ${response.status}, so this deployment gave this case no working owner delete to observe.`
+  );
+}
+
+/**
+ * Core Section 8 "Delete a record" permanently removes the record: a fresh detail read of it is not found and a fresh
+ * list read to the end of the stream no longer carries it. Returns a verdict only when a read shows the record still
+ * there or the reads cannot decide; undefined means both reads show it gone.
+ */
+async function judgeRecordGone(
+  { adapter, path }: Parameters<ConformanceCase["run"]>[0],
+  armed: ArmedTombstone,
+  evidence: readonly Evidence[]
+): Promise<CaseVerdict | undefined> {
+  const { owner, recordsPath, stream, victimId, victimInstanceId } = armed;
+  const ownerQuery = adapter.ownerReadParams ? { ...adapter.ownerReadParams } : {};
+  const detail = await requestCore(
+    adapter.baseUrl,
+    path(`/streams/${encodeURIComponent(stream.name)}/records/${encodeURIComponent(victimId)}`),
+    { token: owner, query: { ...ownerQuery, instance_id: victimInstanceId } }
+  );
+  if (detail.status === 200) {
+    return fail(
+      `A detail read of the deleted record "${victimId}" still returned 200; Core Section 8 "Delete a record" permanently removes it.`,
+      [...evidence, detail.evidence]
+    );
+  }
+  if (detail.status !== 404) {
+    return unverified(`HTTP ${detail.status} did not decide whether the deleted record is still readable.`, [
+      detail.evidence,
+    ]);
+  }
+  let cursor: string | undefined;
+  for (let page = 0; page < MAX_SYNC_HOPS; page += 1) {
+    // biome-ignore lint/performance/noAwaitInLoops: each page's cursor comes from the previous page.
+    const listed = await requestCore(adapter.baseUrl, recordsPath, {
+      token: owner,
+      query: { ...ownerQuery, ...(cursor ? { cursor } : {}) },
+    });
+    const body = asList(listed.json);
+    if (listed.status !== 200 || !body) {
+      return unverified(`HTTP ${listed.status} did not decide whether the deleted record is still listed.`, [
+        listed.evidence,
+      ]);
+    }
+    if (body.data?.some((row) => row.id === victimId && row.instance_id === victimInstanceId && row.deleted !== true)) {
+      return fail(`A list read after the delete still carried the deleted record "${victimId}" as live.`, [
+        ...evidence,
+        listed.evidence,
+      ]);
+    }
+    if (body.has_more !== true) {
+      return undefined;
+    }
+    cursor = typeof body.next_cursor === "string" ? body.next_cursor : undefined;
+    if (!cursor) {
+      return unverified("A list page reported more records but carried no next_cursor to read them.", [
+        listed.evidence,
+      ]);
+    }
+  }
+  return unverified(
+    `The stream lists more than ${MAX_SYNC_HOPS} pages, so absence of the deleted record is not shown.`
   );
 }
 
@@ -1698,7 +1766,7 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
           [resumed.evidence]
         );
       }
-      return pass([deleted, resumed.evidence]);
+      return (await judgeRecordGone(context, armed, [deleted, resumed.evidence])) ?? pass([deleted, resumed.evidence]);
     },
   },
 

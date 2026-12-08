@@ -169,7 +169,7 @@ export const GRANT_INTEGRITY_CASES: readonly ConformanceCase[] = [
     async run(context) {
       const trial = await stageWildcardFields(context);
       if (!trial.staged) {
-        return unverified(trial.reason);
+        return unverified(trial.reason, undefined, { cause: "target" });
       }
       const reviewed = await context.adapter.reviewedStreams?.(trial.staged.handle);
       if (!reviewed) {
@@ -188,7 +188,7 @@ export const GRANT_INTEGRITY_CASES: readonly ConformanceCase[] = [
     async run(context) {
       const trial = await stageWildcardFields(context);
       if (!trial.staged) {
-        return unverified(trial.reason);
+        return unverified(trial.reason, undefined, { cause: "target" });
       }
       const { staged, name, expected } = trial;
       const { grant } = await approveWildcard(staged);
@@ -206,7 +206,7 @@ export const GRANT_INTEGRITY_CASES: readonly ConformanceCase[] = [
     async run(context) {
       const trial = await stageWildcardFields(context);
       if (!trial.staged) {
-        return unverified(trial.reason);
+        return unverified(trial.reason, undefined, { cause: "target" });
       }
       const { grant: issued, tokenResponseBody } = await approveWildcard(trial.staged);
       if (tokenResponseBody === undefined) {
@@ -227,7 +227,7 @@ export const GRANT_INTEGRITY_CASES: readonly ConformanceCase[] = [
     async run(context) {
       const trial = await stageWildcardFields(context);
       if (!trial.staged) {
-        return unverified(trial.reason);
+        return unverified(trial.reason, undefined, { cause: "target" });
       }
       const { staged, name, expected } = trial;
       const { grant: issued, tokenResponseBody } = await approveWildcard(staged);
@@ -307,7 +307,7 @@ export const GRANT_INTEGRITY_CASES: readonly ConformanceCase[] = [
     async run(context) {
       const trial = await stageWildcardFields(context);
       if (!trial.staged) {
-        return unverified(trial.reason);
+        return unverified(trial.reason, undefined, { cause: "target" });
       }
       const { grant: issued, tokenResponseBody } = await approveWildcard(trial.staged);
       if (!issued?.grantId) {

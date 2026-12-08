@@ -459,7 +459,7 @@ export const AUTHORIZATION_ADMISSION_CASES = [
   ),
 
   defineAuthorizationCase(
-    ["AS-22a", "AS-22b", "AS-22c", "5.R798-2"],
+    ["AS-22a", "AS-22b", "5.R798-2"],
     "closed-declaration-enums-and-languages",
     async (family) => {
       const registry = input(family.declarations, "Operator declaration admission control");

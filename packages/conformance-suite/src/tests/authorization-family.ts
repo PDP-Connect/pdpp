@@ -84,9 +84,6 @@ async function sampledPurposeDecision(response: Response, allowed: boolean): Pro
   };
 }
 
-const MAY_PURPOSE_POLICY =
-  "a MAY (reject a purpose_code under local policy) leaves acceptance and refusal both conformant, so no input makes either outcome a verdict; it stays separate from the MUST NOT of rejecting solely for a purpose outside Appendix A, which the case judges";
-
 const publicRegistration = defineAuthorizationCase(
   ["6.R1041-1"],
   "public-client-discovery-matches-registration-inventory",
@@ -209,7 +206,7 @@ export const AUTHORIZATION_CASES: readonly FamilyCase<"authorization">[] = [
   ),
   {
     ...defineAuthorizationCase(
-      ["AS-6a", "AS-6b", "AS-6c", "6.R1090-4", "6.R1090-5a", "6.R1090-5b", "6.R1090-6", "6.R1091-2", "SA-1", "SA-1b"],
+      ["AS-6a", "AS-6b", "6.R1090-4", "6.R1090-5a", "6.R1090-5b", "6.R1090-6", "6.R1091-2", "SA-1", "SA-1b"],
       "extension-purpose",
       async (family) => {
         const client = await oauth(family);
@@ -303,17 +300,11 @@ export const AUTHORIZATION_CASES: readonly FamilyCase<"authorization">[] = [
             "6.R1090-6": acceptedPurpose,
             "SA-1": acceptedPurpose,
             "SA-1b": acceptedPurpose,
-            "AS-6c": {
-              outcome: "not-verified",
-              missingInput: `Observation of AS-6c: ${MAY_PURPOSE_POLICY}`,
-              cause: "suite",
-            },
           },
         };
       }
     ),
     verdict: "per-record" as const,
-    unjudged: { "AS-6c": MAY_PURPOSE_POLICY },
   },
   {
     ...defineAuthorizationCase(
@@ -422,7 +413,7 @@ export const AUTHORIZATION_CASES: readonly FamilyCase<"authorization">[] = [
     verdict: "per-record" as const,
   },
   shapeCase(
-    ["AS-27b", "AS-27e", "6.11-16", "6.11-17", "6.R1202-1", "6.11-14"],
+    ["AS-27b", "6.11-16", "6.11-17", "6.R1202-1", "6.11-14"],
     "typed-time-bounds",
     // The last control is the same stream with no time_range: the refusal of the time_range probe below is
     // then the time_range's own doing, not the stream's.
@@ -444,7 +435,6 @@ export const AUTHORIZATION_CASES: readonly FamilyCase<"authorization">[] = [
     ],
     {
       "AS-27b": [0, 1, 2, 3, 4, 5, 6],
-      "AS-27e": "Captured accepted bound and issued bound compared for exact value and type",
       // Core 6.11-16: a time_range with neither bound (probe 0).
       "6.11-16": [0],
       // Same sentence as AS-27b (Section 9 restates Core 6.11-17): every invalid bound below is refused.
@@ -457,7 +447,7 @@ export const AUTHORIZATION_CASES: readonly FamilyCase<"authorization">[] = [
   ),
   {
     ...defineAuthorizationCase(
-      ["AS-27f", "7-1402-4", "7-1402-5", "7-1402-6", "7-1402-7", "6.R1202-5", "6.R1262-4"],
+      ["AS-27f", "AS-27e", "7-1402-4", "7-1402-5", "7-1402-6", "7-1402-7", "6.R1202-5", "6.R1262-4"],
       "time-constraint-type-follows-field-format",
       async (family) => {
         const dated = { ...plain, time_range: DATE_RANGE };
@@ -494,6 +484,8 @@ export const AUTHORIZATION_CASES: readonly FamilyCase<"authorization">[] = [
               "An issued time_constraint carried a type that differs from the declared format of its field."
             ),
             // Core 6.R1202-5 and 6.R1262-4 (the same sentence in two sections): the AS MUST NOT convert or round a bound.
+            // AS-27e is the same sentence in the AS duty list: the issued bound is the bound the client sent.
+            "AS-27e": verdictOf(keptExactly, boundsSuccess, boundsFailure),
             "6.R1202-5": verdictOf(keptExactly, boundsSuccess, boundsFailure),
             "6.R1262-4": verdictOf(keptExactly, boundsSuccess, boundsFailure),
             // Core 7-1402-4: the frozen { field, type, since?, until? } names only those members and its declared field.

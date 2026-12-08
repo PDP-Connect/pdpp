@@ -3,6 +3,7 @@
 
 import { frozenInstanceIds } from "../harness/grant-readback.ts";
 import { errorBody, isNonDecision, request, requestCore, VERSION_ASSERTION_CASE_ID } from "../harness/http.ts";
+import { rawHeaderFetch } from "../harness/raw-fetch.ts";
 import type { CaseContext, CaseVerdict, ConformanceCase } from "../harness/runner.ts";
 import { fail, pass, shareObservation, unverified } from "../harness/runner.ts";
 import type { Evidence } from "../report/result.ts";
@@ -41,7 +42,10 @@ const versionRead = shareObservation(async ({ adapter, streams, path }: CaseCont
     return;
   }
   const endpoint = path(`/streams/${encodeURIComponent(stream.name)}/records`);
-  return (value: string, options: { readonly method?: "HEAD"; readonly query?: Record<string, string> } = {}) =>
+  return (
+    value: string,
+    options: { readonly method?: "HEAD"; readonly query?: Record<string, string>; readonly fetch?: typeof fetch } = {}
+  ) =>
     request(adapter.baseUrl, endpoint, {
       ...options,
       token: grant.accessToken,
@@ -415,7 +419,8 @@ export const RESOURCE_METADATA_CASES: readonly ConformanceCase[] = [
       if (!coreRead(control)) {
         return versionBlocked(control);
       }
-      const padded = await read(" \t0.1\t ");
+      // Fetch strips the padding before it reaches the wire, so send it through a transport that writes it verbatim.
+      const padded = await read(" \t0.1\t ", { fetch: rawHeaderFetch });
       const evidence = [control.evidence, padded.evidence];
       if (isNonDecision(padded.status)) {
         return unverified("A decisive read for the padded version.", evidence);

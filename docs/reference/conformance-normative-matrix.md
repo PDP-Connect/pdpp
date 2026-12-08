@@ -50,7 +50,7 @@ Clauses enumerated: **792**.
 | Without a case · mixed-evidence | **1** |
 | Without a case · executable-coverage | **1** |
 
-These counts partition the MUST inventory. Of the clauses with deployment cases, **486** have explicit limits on what those cases establish. Source and publisher checks produce separate receipts. Each implementation result also depends on its role, scope, observed behavior and applicable review.
+These counts partition the MUST inventory. Of the clauses with deployment cases, **485** have explicit limits on what those cases establish. Source and publisher checks produce separate receipts. Each implementation result also depends on its role, scope, observed behavior and applicable review.
 
 ### What each role can demonstrate
 
@@ -59,7 +59,7 @@ These are plan counts before a target runs. Each row includes conditional clause
 | Core role | MUST clauses | Fully mapped to cases | Partly mapped to cases | No case for this role |
 | --- | ---: | ---: | ---: | ---: |
 | authorization-server | 374 | 97 | 255 | 22 |
-| resource-server | 201 | 23 | 172 | 6 |
+| resource-server | 201 | 25 | 170 | 6 |
 | client | 132 | 44 | 86 | 2 |
 
 | Level | Clauses |
@@ -1159,7 +1159,7 @@ Implements API versioning: supports the exact `0.1` contract, selects it for an 
 | `8.17-1` | 2438 | MUST | black-box-http | `8.5-5/advertised-default-resolves-at-query-base` | — | — |
 | `8.17-2` | 2440 | MUST | adapter-observed | Profile publisher: `companion-core-contract` | The separate publisher check compares in-scope projection and outside-grant denial with direct Core controls under one frozen grant. Other Core operations, contracts and bindings require their own evidence. | [versioned-enforcement](#versioned-enforcement) |
 | `8.17-3` | 2442 | MUST | black-box-http | `RS-11/implicit-and-explicit-contract-preserve-granted-projection`<br>`CL-32/pins-http-version-on-record-read`<br>`CL-32/pins-http-version-through-sync-pagination`<br>`CL-32/sends-one-version-field-line-and-none-in-a-trailer`<br>`CL-32/pins-http-version-on-every-core-read-operation`<br>`CL-32/pins-http-version-on-a-retry-after-a-failure` | resource-server · sample. Same one-field rule; other response forms and routes are more instances.<br>For the resource server: captures individual response header lines and the trailer section for two ordinary RS list reads; other response forms and routes remain unobserved. For a client the cases are complete: the peer counts the field lines and trailers of every request, on the list read, a sync continuation, the stream list, stream metadata, one record, a blob and its size check, a retry after Retry-After and a read after a failure. The refused repeat is also seen at the HTTP server, which joins repeated lines. | [http-version-selection](#http-version-selection) |
-| `8.17-4` | 2442 | MUST | black-box-http | `RS-11/padded-version-keeps-identifier`<br>`CL-32/confirms-only-the-exact-http-version-identifier` | resource-server · distinct. A raw HTTP request with a padded PDPP-Version value, to check the receiver trims then compares exactly; Fetch strips the padding first.<br>client · distinct. A raw HTTP request with a whitespace-padded PDPP-Version sent to the RS.<br>A raw HTTP binding receipt must show padding at the receiver. Fetch removes surrounding whitespace before transmission. The client case compares near-miss identifiers exactly; its HTTP stack removes padding before the application sees the value, so the client's own whitespace handling is unobserved. | [http-version-selection](#http-version-selection) |
+| `8.17-4` | 2442 | MUST | black-box-http | `RS-11/padded-version-keeps-identifier`<br>`CL-32/confirms-only-the-exact-http-version-identifier` | client · distinct. A raw HTTP request with a whitespace-padded PDPP-Version sent to the RS.<br>A raw HTTP binding receipt must show padding at the receiver. Fetch removes surrounding whitespace before transmission. The client case compares near-miss identifiers exactly; its HTTP stack removes padding before the application sees the value, so the client's own whitespace handling is unobserved. | [http-version-selection](#http-version-selection) |
 | `8.17-5` | 2442 | MUST | black-box-http | `RS-11/alternate-identifiers-are-not-coerced`<br>`CL-32/confirms-only-the-exact-http-version-identifier` | resource-server · sample. Same no-parsing rule; more numeric and date identifiers are more instances.<br>client · sample. Additional advertised contracts and operations repeat the same no-parse duty.<br>Exercises numeric-looking and date-looking identifiers and permits an independently negotiated exact identifier. The client case refuses a response confirmed with a number, a semantic-version range or a date that parses to the requested identifier. Additional advertised contracts and operations require separate fixtures. | [http-version-selection](#http-version-selection) |
 | `8.17-7` | 2482 | MUST | black-box-http | `RS-11/unsupported-version-rejected`<br>`RS-11/http-contract-confirmation-on-read` | resource-server · sample. Same absent and unsupported rule; other operations are more instances.<br>Observes absent, exact, and unsupported contract identifiers on list-records reads. Other operations are unobserved. | [http-version-selection](#http-version-selection) |
 | `8.17-8` | 2482 | MUST | black-box-http | — | Observe the same deployment's default before and after an additional contract is configured or a later compatible release is installed. | [http-version-selection](#http-version-selection) |
@@ -2077,8 +2077,8 @@ reports.
 | `8.13-6` | 2336 | MUST | black-box-http | — | Partial. RS-23/client-detail-refuses-instance-outside-grant names a handle the grant never lists, which need not exist. It does not name an existing instance outside the grant, so a server that serves a record from another instance it recognises is not caught. Owner scope is not exercised. | [record-detail-authorization](#record-detail-authorization) |
 | `8.13-7` | 2334 | MUST | adapter-observed | `8.13-7/recorded-client-detail-expansion-refusal` | resource-server · statement. Whether declaration lookup happens before the expand refusal is internal; the implementer must state the lookup order.<br>Checks the wire refusal defined in §8.12 for one ordinary client detail read with expand[]. Declaration lookup order and other detail contexts require further evidence. | [client-record-detail-expansion-refusal](#client-record-detail-expansion-refusal) |
 | `8.13-7a` | 2334 | MAY | adapter-observed | `8.13-7a/recorded-owner-detail-expansion` | Owner expansion is optional under §8.12. Checks one relation and one related record against an ordinary owner list and detail. Other relations, limits, and scope behavior remain unobserved. | — |
-| `8.14-1` | 2345 | MUST | black-box-http | `RS-7/deletion-surfaces-as-a-tombstone`<br>`RS-7/tombstone-envelope-survives-sparse-fields`<br>`RS-20/time-window-tombstones-only-for-visible-records` | resource-server · distinct. A successful owner DELETE, checking that the response has no body.<br>Checks HTTP 204 on success for adapter-declared disposableOwnerRecords and fails any other 2xx status. The cases do not assert an empty response body. | [owner-record-delete](#owner-record-delete) |
-| `8.14-3` | 2345 | MUST | black-box-http | `RS-7/deletion-surfaces-as-a-tombstone`<br>`RS-7/tombstone-envelope-survives-sparse-fields`<br>`RS-20/time-window-tombstones-only-for-visible-records` | resource-server · distinct. An owner DELETE, then fresh list and detail reads, checking the record is absent.<br>Checks a tombstone without record data in sync after owner DELETE. Fresh list and detail reads after HTTP DELETE, and durable absence over time or across restart, remain unobserved. | [owner-record-delete](#owner-record-delete) |
+| `8.14-1` | 2345 | MUST | black-box-http | `RS-7/deletion-surfaces-as-a-tombstone`<br>`RS-7/tombstone-envelope-survives-sparse-fields`<br>`RS-20/time-window-tombstones-only-for-visible-records` | — | — |
+| `8.14-3` | 2345 | MUST | black-box-http | `RS-7/deletion-surfaces-as-a-tombstone` | resource-server · statement. That the removal is permanent, across a restart and over time, is the implementer's own account of its storage; the target must state that a deleted record is never restored.<br>A fresh detail read of the deleted record is not found and a fresh list read to the end no longer carries it. Permanence across a restart and over time is not observable through exchanges. | [owner-record-delete](#owner-record-delete) |
 | `8.14-4` | 2345 | MAY | review-only | — | A sync tombstone does not establish how the server stores a deletion. | — |
 | `8.15-1` | 2354 | MUST | black-box-http | `RS-23/blob-fetch-url-selects-and-requires-instance` | — | — |
 | `8.15-2` | 2354 | MUST | black-box-http | `RS-23/blob-fetch-url-selects-and-requires-instance` | — | — |
@@ -4620,7 +4620,6 @@ own evidence record and leaves the automated result unchanged.
 
 **Applicability evidence.** RS-1 requires the owner DELETE endpoint. Record disposable record pairs and any namespace opt-in as fixture prerequisites. Record the effective owner scope to establish when instance_id is required. For endpoint presence, supply an existing sanitized exchange in passiveOperatorEvidence.ownerDelete, with independent records of the live disposable pair and the credential's effective delete authority. A Core-confirmed 405 or 501 on that request is evidence against RS-1.
 
-- [`8.14-1` (line 2345)](../../packages/conformance-suite/spec/spec-core.md#delete-a-record-owner-authenticated) — resource-server (an owner DELETE succeeds)
 - [`8.14-2` (line 2345)](../../packages/conformance-suite/spec/spec-core.md#delete-a-record-owner-authenticated) — resource-server (an owner DELETE request is made)
 - [`8.14-3` (line 2345)](../../packages/conformance-suite/spec/spec-core.md#delete-a-record-owner-authenticated) — resource-server (an owner DELETE succeeds)
 
@@ -4698,7 +4697,7 @@ own evidence record and leaves the automated result unchanged.
 **Applicability evidence.** Record deployed contract identifiers, advertised default and which transport paths preserve raw field structure.
 
 - [`8.17-3` (line 2442)](../../packages/conformance-suite/spec/spec-core.md#api-versioning) — resource-server
-- [`8.17-4` (line 2442)](../../packages/conformance-suite/spec/spec-core.md#api-versioning) — resource-server, client
+- [`8.17-4` (line 2442)](../../packages/conformance-suite/spec/spec-core.md#api-versioning) — client
 - [`8.17-5` (line 2442)](../../packages/conformance-suite/spec/spec-core.md#api-versioning) — resource-server, client
 - [`8.17-7` (line 2482)](../../packages/conformance-suite/spec/spec-core.md#api-versioning) — resource-server
 - [`8.17-8` (line 2482)](../../packages/conformance-suite/spec/spec-core.md#api-versioning) — resource-server

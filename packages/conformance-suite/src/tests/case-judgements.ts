@@ -166,10 +166,6 @@ export const CASE_JUDGEMENTS: Readonly<Record<string, Readonly<Record<string, st
     "7-1477-1":
       "a MUST NOT about rebuilding missing facts from current configuration: the stand-in's configuration does not change between the persisted load and the read, so no exchange shows a rebuild from a changed configuration",
   },
-  "AS-22a/authorization-family-closed-declaration-enums-and-languages": {
-    "AS-22c":
-      "a MAY: rejecting a declaration whose language versions differ in meaning is permitted, so neither accepting nor rejecting one is a violation, and no input turns either into one",
-  },
   "AS-48a/authorization-family-retrieval-policy-audit": {
     "AS-48b":
       "needs the operator's per-hop policy decision for each redirect and the final URL (URL, decision, time), correlated to the fixture's redirect events; the client wire shows only the outcome",

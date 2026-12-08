@@ -33,18 +33,18 @@ function reviewing(
   return { ...standIn, review: async (location, choice) => change(await review(location, choice)) };
 }
 
-test("the case states each purpose record it judges separately, AS-6c included", async () => {
+test("the case states each purpose record it judges separately", async () => {
   const clean = await records(createAuthorizationStandIn());
   assert.deepEqual(
     Object.keys(clean).sort((a, b) => a.localeCompare(b)),
-    ["6.R1090-4", "6.R1090-5a", "6.R1090-5b", "6.R1090-6", "6.R1091-2", "AS-6a", "AS-6b", "AS-6c", "SA-1", "SA-1b"]
+    ["6.R1090-4", "6.R1090-5a", "6.R1090-5b", "6.R1090-6", "6.R1091-2", "AS-6a", "AS-6b", "SA-1", "SA-1b"]
   );
   assert.equal(clean["AS-6a"], "pass");
   assert.equal(clean["AS-6b"], "pass");
 });
 
-test("AS-6c is never given a verdict: a MAY leaves acceptance and refusal both conformant", async () => {
-  assert.equal((await records(createAuthorizationStandIn()))["AS-6c"], "not-verified");
+test("AS-6c is not cited: a MAY leaves acceptance and refusal both conformant, so it is optional, not unverified", async () => {
+  assert.equal(Object.hasOwn(await records(createAuthorizationStandIn()), "AS-6c"), false);
 });
 
 test("a final review that cannot be read leaves the display unverified but keeps acceptance judged", async () => {
