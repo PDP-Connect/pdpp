@@ -17,6 +17,7 @@ import type { ClientFixtureSource, ClientFixtureStream } from "../harness/client
 import { DATA_ACCESS } from "../harness/client-selection.ts";
 import type {
   AuthorizationFamily,
+  AuthorizationOwnerChoice,
   AuthorizationReview,
   AuthorizationReviewTerms,
 } from "../harness/families/authorization.ts";
@@ -185,6 +186,27 @@ function selectionSource(): ClientFixtureSource {
     ],
     presets: { basic: [{ name: FIXTURE.stream, view: "summary" }] },
   };
+}
+
+/**
+ * The owner choice a case asked for that data-connect's consent review cannot take, named as the missing
+ * hook. Its consent review accepts per-source narrowing only on batch approvals ("Single approval review
+ * does not accept batch choices"), and it has no expiry, language or representative control.
+ */
+export function ownerChoiceGap(choice: AuthorizationOwnerChoice | undefined): string | undefined {
+  if (choice?.representativeSessions?.length) {
+    return "Representative sessions at owner review: data-connect has no representative approval.";
+  }
+  if (choice?.streams && Object.keys(choice.streams).length > 0) {
+    return "Owner stream and field choices on a single authorization request: data-connect's consent review takes them only on batch approvals.";
+  }
+  if (choice?.expiresAt !== undefined) {
+    return "An owner review control that sets the grant expiry: data-connect's consent review has none.";
+  }
+  if (choice?.language !== undefined) {
+    return "An owner review in a chosen language: data-connect's consent review has no language choice.";
+  }
+  return undefined;
 }
 
 /** Map the product's approval review artifact onto the suite's review terms. Unobservable terms stay absent. */
@@ -886,8 +908,9 @@ export class DataConnectFamilies {
         return response;
       },
       review: (location, choice) => {
-        if (choice && Object.keys(choice).length > 0) {
-          return Promise.resolve(null);
+        const missing = ownerChoiceGap(choice);
+        if (missing) {
+          throw new MissingFamilyInput(missing);
         }
         return review(location);
       },
