@@ -339,7 +339,9 @@ test("server legacy links and family cases leave 236 authorization-server and 24
   // round's consent group (trust and logo rendering, the hosted-identity interoperability duty, the rendered time
   // meaning, and the requested fields display) took the authorization server to 236. Two groups
   // can close the same record, so the count is not the sum of the groups' own drops: the number below is read from
-  // buildAssessmentPlan after every group is merged.
+  // buildAssessmentPlan after every group is merged. The resource-access group (round 3) closed sixteen resource-server
+  // records (metadata, challenge, owner and client stream metadata, the grant-enforcement and error clauses) and took
+  // the resource-server count to 224; the authorization-server count is unchanged.
   const gaps = (role: "authorization-server" | "resource-server") =>
     buildAssessmentPlan({ roles: [role] }).entries.filter((entry) => entry.kind === "gap").length;
   assert.equal(gaps("authorization-server"), 236);

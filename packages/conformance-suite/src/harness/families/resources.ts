@@ -238,6 +238,14 @@ export type ResourceFault =
   | "8.L2336a"
   | "8.13-6"
   | "RS-20a"
+  | "8.L2036a"
+  | "8.L2036b"
+  | "8.L2036c"
+  | "8.L2038a"
+  | "8.L2044a"
+  | "8.L2047a"
+  | "8.L2054a"
+  | "8.L2107b"
   | "8.3-2b";
 export type ResourceStandIn = StandInFamily<ResourcesFamily, ResourceControls, ResourceFault> & {
   close: () => Promise<void>;
@@ -276,5 +284,13 @@ export const RESOURCE_FAULTS = [
   "8.L2336a",
   "8.13-6",
   "RS-20a",
+  "8.L2036a",
+  "8.L2036b",
+  "8.L2036c",
+  "8.L2038a",
+  "8.L2044a",
+  "8.L2047a",
+  "8.L2054a",
+  "8.L2107b",
   "8.3-2b",
 ] as const satisfies readonly ResourceFault[];
