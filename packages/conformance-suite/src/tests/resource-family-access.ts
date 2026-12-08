@@ -705,8 +705,8 @@ const versioning = defineCase(
       "A protocol decision for the exact resource-server reply"
     );
 
-    // An alias is refused by the reply's code, its param, and the absence of a selected contract. Each is its own
-    // observation over the same reply, and the disclosure check reads the reply's body only.
+    // These identifiers cannot select 0.1. A server may support one as a distinct contract.
+    const alternate = new Observation("Exact selection or refusal of alternate HTTP contracts", true);
     const aliasCode = new Observation("PDPP-Version aliases refused as unsupported_version", true);
     const aliasParam = new Observation("PDPP-Version aliases refused with param PDPP-Version", true);
     const aliasFallback = new Observation("PDPP-Version aliases served without a selected contract", true);
@@ -720,6 +720,19 @@ const versioning = defineCase(
         query: { limit: "1" },
       });
       const error = errorOf(response);
+      const selected = response.headers.get("pdpp-version");
+      const exactAlternate = selected === alias && error.code !== "unsupported_version";
+      alternate.adopt(aliasCode, response);
+      alternate.expectResponse(
+        response,
+        exactAlternate || (response.status === 400 && error.code === "unsupported_version" && selected === null),
+        `${alias} selected its own contract or was refused without selection.`,
+        `${alias} was neither selected exactly nor refused as unsupported without selection.`,
+        "A protocol decision for the alternate HTTP contract"
+      );
+      if (exactAlternate) {
+        continue;
+      }
       aliasCode.expectResponse(
         response,
         response.status === 400 && error.code === "unsupported_version",
@@ -809,6 +822,7 @@ const versioning = defineCase(
         "RS-11a": joinOutcomes([
           absentOutcome,
           exactOutcome,
+          alternate.outcome(),
           aliasOutcomes,
           malformedOutcome,
           disclosure,
@@ -816,13 +830,13 @@ const versioning = defineCase(
         ]),
         "8.L2047a": main.outcome(),
         "8.L2482a": absentOutcome,
-        "8.L2482c": joinOutcomes([exactOutcome, aliasCode.outcome()]),
-        "8.L2482e": aliasFallback.outcome(),
+        "8.L2482c": joinOutcomes([exactOutcome, alternate.outcome()]),
+        "8.L2482e": alternate.outcome(),
         "8.L2417a": aliasCode.outcome(),
         "8.L2417b": aliasParam.outcome(),
         "8.L2417c": aliasFallback.outcome(),
         "8.L2442e": malformedOutcome,
-        "8.L2498c": aliasFallback.outcome(),
+        "8.L2498c": alternate.outcome(),
         "8.L2484c": disclosure,
       },
     };

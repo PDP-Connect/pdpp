@@ -70,3 +70,29 @@ test("owner and client tombstone assertions name their own deciding replies", as
     await peer.close();
   }
 });
+
+test("version checks accept an exact alternate contract and still reject fallback to 0.1", async () => {
+  const peer = await startResourceStandIn();
+  const nativeFetch = globalThis.fetch;
+  let selected = "2026-04-06";
+  globalThis.fetch = (input, init) => {
+    const request = new Request(input, init);
+    return request.headers.get("PDPP-Version") === "2026-04-06"
+      ? Promise.resolve(Response.json({ data: [] }, { headers: { "PDPP-Version": selected } }))
+      : nativeFetch(input, init);
+  };
+  try {
+    const probe = RESOURCE_CASES.find(({ caseId }) => caseId.endsWith("/version-selection-and-rejection"));
+    assert.ok(probe);
+    const observe = () => runFamilyAssertions(probe, { families: { resources: peer } });
+    const distinct = await observe();
+    assert.equal(distinct.find(({ caseId }) => caseId.endsWith("@8.L2482e"))?.outcome, "pass");
+    assert.equal(distinct.find(({ caseId }) => caseId.endsWith("@8.L2417b"))?.outcome, "pass");
+    selected = "0.1";
+    const fallback = await observe();
+    assert.equal(fallback.find(({ caseId }) => caseId.endsWith("@8.L2482e"))?.outcome, "fail");
+  } finally {
+    globalThis.fetch = nativeFetch;
+    await peer.close();
+  }
+});
