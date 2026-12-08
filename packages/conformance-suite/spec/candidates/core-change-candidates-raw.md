@@ -1,0 +1,79 @@
+# Core change candidates (collect during work; propose at the end-of-project retro)
+
+Tim 12-07: "we should plan a retro at the very end and propose core changes".
+Each entry: Core line, what is unclear or untestable, the evidence that showed it, and a proposed change. Core stays locked until then.
+
+1. Brokered/hosted clients (CL-12, 8.4-2; Core 2022, 2631). Core assumes the client knows its AS before it requests data access. With a broker (UU -> Vana Account -> user's AS) it can't. The 12-07 ruling has the broker carry the check as the client's agent; Core says nothing about brokers or agents. Propose: a sentence naming when an agent or broker may establish the AS support for the client, and what evidence it must keep.
+2. CL-33b / Core 2652 + 451: the client "expects" required fields "when the stored record version has a value". A client sees only the projection and can't tell omission from absence, so the clause can't be judged on a client. Propose: restate as what the client must not infer, or move the guarantee to the RS (where 451 already binds it).
+3. Hosted clients with no background work (CL-20a, 7.17-3, CL-21c; Core 1595-1604). The schedule and resume clauses presuppose a client that runs background attempts. Propose: an explicit condition ("a client that schedules lifecycle attempts...") so N/A cites text, not inference.
+4. Split duties between a hosted protocol client and the app (the 12-07 ruling "each app using UU is the Core client; UU runs the protocol for it"). Core has one client role. Propose: a hosted-client profile or a note on dividing client duties between parties, so reports can show split outcomes from Core text.
+5. Erasure stop-use for a proxy (Core 1633, C2 at 2678): "including queued and in-flight work". For a pass-through proxy, define what "use" and the "practicable cessation point" are.
+6. 7.18-9 / Core 1640: clear as written (record the time); the suite over-read it to need an instruction ID. No Core change; note it under retro (oracle over-reach) instead.
+7. Multi-grant token responses for a base client (CL-13a; Core 2028, 2522, 2632, 1421). Two reviewers read it differently on 12-07: one took a two-grant refresh as Core-valid, the other as uninterpretable for a client without a companion binding. Core implies the latter (2028 "bound to exactly one grant"; 2632 "does not infer authorization from its original request"), but never says it directly. Propose: one sentence in 2632 or 1421: "A client that implements no companion binding MUST treat a token response carrying more than one grant as an authorization result it cannot interpret."
+
+
+### DataConnect triage, December 8
+
+- **Core 2036 and 2482–2484, authentication precedence for an unsupported but syntactically valid version.** Baseline wire trace 1142 sent no credential and trace 1144 sent an unissued synthetic credential. Both requested exact `PDPP-Version: 0.1`; both got HTTP 400 `unsupported_version` without a challenge. Line 2036 specifies the members required on a 401. The text after malformed-field rejection at 2484 says an inactive token still produces 401. Specify whether that precedence also governs a well-formed unsupported identifier under 2482, and distinguish the no-credential case if it differs. The suite still reports the independently observed failure to support Core 0.1.
+- **Core 2440, unsolicited version headers on metadata requests.** Trace 1146 requested the RFC 9728 metadata with `PDPP-Version: 9.9`; DataConnect returned HTTP 400 `unsupported_version`. Trace 219 returned HTTP 200 to the unversioned metadata GET, with the issuer listed. Core excludes metadata from contract negotiation. Make explicit whether an incidental version field on a metadata request must be ignored or may be rejected without selecting a contract. Use the ordinary metadata read to decide the required document members.
+
+### Vana Personal Server triage, December 8
+
+- **Core 954 and 2514, OAuth authorization entry point versus deployment-defined owner consent.** Run 1 trace 489 used the advertised authorization endpoint as an OAuth client and received HTTP 404. The same pinned server opened a real owner-authenticated JSON session at trace 2, exposed a review at trace 3, and issued a credential through the corresponding OAuth token exchange. Core excludes product-specific consent flows at 952 while requiring the RFC 9396 selection request at 954. Specify which client-facing authorization transports are required, and whether an owner-authenticated session API can itself satisfy this binding. This would let the report distinguish the audience, route and evidence needed for each selection duty.
+- **Core 2044, query-base reference grammar and origin.** The protected-resource document in Run 1 trace 10 published a root-relative query base that the legacy discovery path already understood. The family incorrectly required an absolute URL. Specify the accepted reference grammar and its resolution origin. Clarify whether a different origin can be delegated, and what evidence establishes that binding before a bearer is sent.
+
+### AS-48c and 5.R944-1 (Core 944, 2564)
+
+“Immediately before” can require that the decision is the final policy check for that particular connection attempt, or require a bounded elapsed time in addition to attempt binding. Core states no elapsed bound or observable invalidation event. The suite currently uses same-hop policy and connection observations and their ordering. Clarify what evidence proves freshness across a pause or network-policy change between validation and connection.
+
+### Resource-server oracle sweep, December 8
+
+- **Core 1975, 2345 and 2384 (A-F5).** A client grant cannot authorize deletion. Specify whether this operation requires a particular structured status/code pair or allows any ordinary structured denial. The suite uses the client denial and observes whether the owner can still delete the fixture.
+- **Core 2218 and 2414 (A-F11).** Limit zero might mean an empty page or an invalid parameter. Core gives a default and maximum without a lower bound. A noninteger is an independent test of the malformed-parameter duty.
+- **Core 2109–2110 (A-F21, A-F25).** Does the closed client projection permit new members that expose only independently established frozen facts, or is its member set fixed? May an owner document omit views and relationships when the declaration has none, or must it return empty arrays? The current suite checks a known client shape and expects arrays in the owner sample.
+- **Core 2044 (A-F28).** See the Vana Personal Server query-base entry above. This sweep separately found the absolute-versus-relative interpretation in the resource-family oracle.
+- **Core 2245 (B-F26).** Does ascending field sort reverse the timestamp order and the tie breakers? Do absent and invalid values always stay last? The suite's field-sort sample uses the default direction.
+- **Core 449 and 2611 (B-F30).** Clarify that transport Content-Length may differ when a mandated echoed field name changes the encoded length. The suite permits that length difference and compares the rest of the normalized refusal.
+- **Core 2175, 2193, 2197, 2380, 2434 and 2364 (C-C20, C-C30).** Clarify whether freshness has to appear on the first sync page when other surfaces carry it, whether a failure timestamp is identified by its meaning or by a reserved member name, what size signal HEAD must return when a blob redirects, and whether missing authentication takes priority over the unknown-blob denial. The suite checks the known timestamp names, the observed sync array and its repeat, and accepts the defined unauthenticated refusal.
+- **Core 2006 (C-C23, C-C30).** Define whether an RS may retry the same-token introspection request before receiving any successful result. The suite's separated-deployment example judges one completed lookup for a new token.
+- **Core 2243 and 2414–2415 (D-F8).** Specify the error for a limit applied to a relation that is expandable but has_one. The current sample accepts either recognized 400 code for this unsupported shape.
+- **Core 2228 and 2251 (D-F11).** Spell out how a deployment should expose whether it supports named views in sync separately from current reads. The combined suite row currently needs an observable result for both projection forms.
+- **Core 445 and 466 (D-F13).** Clarify whether verification semantics or the literal member names are forbidden on evidence envelopes. The current evidence case forbids top-level verified/unverified markers and treats the profile proof as opaque.
+
+### Client oracle sweep, December 8
+
+- **Core 2400–2403, scope of Retry-After when a client makes several requests.** One reading makes the delay apply only to the retry of the same operation. Another includes a recovery request on a different route during the same action. The suite observes all requests emitted during its isolated read action and checks that window. It does not test unrelated application traffic. Clarify which recovery operations share the delay and how to treat concurrent traffic.
+
+### Evidence-profile capability, December 8
+
+- **Core 416, 449 and 466, evidence capability discovery.** Ordinary client and owner reads can omit evidence when the server implements no evidence type or when an implemented profile has no admissible item for the sample. Core defines no discovery signal to distinguish those states. Consider an optional neutral declaration of supported evidence types and revisions, with an explicit empty declaration. Until then, the suite scopes no-delivery credit to its observed samples and requests a producer and verifier when it sees evidence or the adapter declares a type.
+- **Core 437–443 and 459–463, incomplete composed bindings.** The seeded omission delivers a verifiable source item without its required mapping. Core says a client must treat unverifiable binding as detached values, and says a server must verify the binding before delivery. Clarify whether a composed-profile source item may be served as a detached claim when its mapping is absent, and how the profile expresses that distinction. The suite reports the missing mapping explicitly.
+- **Core 461–462, type authentication with one implemented type.** Relabeling a signed item to an unsupported type cannot distinguish rejection of an unknown type from authentication of the signed type. Clarify what independent evidence establishes the authentication check in a deployment with exactly one implemented type. The suite names the missing discriminator for the authentication row.
+
+### Independent oracle reviews, December 8
+
+- **Core 2482–2484 and 2486 (AS P2-10).** What do version-specific refusal records conclude when an otherwise well-formed alternate identifier receives a transient 5xx and its supported status is unknown? The same status can come from an unavailable alternate contract or from an unavailable refusal path. A recorded fallback or protected-data disclosure can still settle its own duty.
+- **Core 1248 and 1411 (AS P2-8 and P2-11).** What is the portable observation for a frozen required-field set in an approval artifact with deployment-specific names or structure? An array matching the fixture by value can also represent its selected fields. Name how the suite can independently bind the artifact member to the required floor.
+- **Core 2400–2403 (Client P2-2).** How does an adapter distinguish another independently authorized read from a redirect recovery request within the same app action? The suite compares authenticated follow-ups on the bare redirect and opaque-error variants and checks the followed Location. A blanket ban on other routes could reject a client that starts a separate authorized read.
+- **Core 2434 and the client bearer-cessation duty (Client P2-8).** What evidence timestamps the client's dispatch relative to the client's receipt of the 401? Arbitrary elapsed slack on the peer's clock cannot exclude an earlier dispatch delayed by transport. The suite fails reuse in a distinct later action and names the missing dispatch evidence for ambiguous requests in the same action.
+
+### Lifecycle and history, December 8
+
+- **Core 2669 (P3-2, P3-4, P3-5).** Which role owns each P3 assertion in a role-specific assessment? P3-2 combines a lifecycle answer from the AS with actual client deletion. P3-4 and P3-5 require client custody and acquisition evidence, which the AS cannot supply through Core. Consider splitting the AS answer from client custody and assigning the relabeling and no-reacquisition observations to the client.
+  - Left as gaps, none given a case (an AS-role observation cannot show client storage): **P3-2** needs the client's own deletion receipt for the data it held (client-role evidence); **P3-4** needs the client's custody record showing the retained data was relabeled; **P3-5** needs the client's acquisition log showing no later reacquisition. The client-role case already decides P3-3; linking it to these three could not pass them (partial link), so no link is made.
+
+### Authenticated resource context, December 8
+
+- **Core 2421 and 2423, error-table applicability.** Core 0.1 rejects client expansion at lines 2224–2225 and 2239 and client predicate filters at lines 1967 and 2234. Owner reads carry no grant. Could the table mark these two codes as reserved for a contract that enables those inputs, or omit them from Core 0.1? The suite records the conditions as inapplicable on a verified 0.1 read.
+- **Core 1960 and 1995–2004, owner operation scope.** Core requires enforcement from authenticated introspection, but its field table specifies no owner-operation representation. Could Core name the authority representation or make the profile-specific encoding explicit? The suite uses the deployment's own operation vocabulary with independently scoped owner credentials.
+
+### Freshness and extension metadata, December 8
+
+- **Core 2199, recognizing a staleness verdict.** The wire vocabulary is intentionally open and Core prohibits a staleness verdict. How should an assessor distinguish an independently defined profile verdict from an opaque extension member with no known semantics? The suite samples recognizable verdict names and values and accepts unrelated counters and durations.
+- 12-08 (V7) Report term 'Not verified' vs Core 'UNVERIFIED' (Core 2658): editors should rule on the mapping and on the all-role reporting MUST before #490 becomes a Core PR.
+
+### Source declaration records a declaration cannot decide, December 8
+
+- **Core 868 (5.R868-1).** "`consent_time_field` ... MUST be declared separately" from `cursor_field`. Two members are separate by construction in the declaration schema, so no declaration can violate it, and a declaration that gives both the same value is explicitly allowed. Name the observable failure (for example, a declaration form that lets one member stand for both), or demote the clause to a rationale. Left as a gap: the suite has no input that could make it fail.
+- **Core 2890 (S12-3, S12-4, S12-4-m).** Core's own example, a stream named `amazon_messages`, puts meaning in a stream name, and the same sentence says a name must not "encode predicate logic". No test can separate the two from the name alone. Define a lexical rule (for example, names carry no comparison operator or parameter) or state the duty on the request path (an AS refuses a stream name it did not declare). The prefer-named-streams clause (S12-3) is a design preference with no observable failure. Left as gaps.
+- **Core 4.8 (4.8-1).** "Connector authors SHOULD use these names when the platform provides them." What the platform provides is not in the declaration, so a declaration cannot show a miss. It needs the platform's own field list as an input; the declaration alone has no violating form. Left as a gap.
