@@ -188,26 +188,7 @@ function withPermissionVerdict(control: AssertionOutcome, permission: AssertionO
 
 const processingAuthority: FamilyCase<"authorization"> = {
   ...defineAuthorizationCase(
-    [
-      "AS-36d",
-      "6.8-24b",
-      "6.8-24a",
-      "AS-36a",
-      "AS-36b",
-      "AS-36c",
-      "AS-36e",
-      "AS-36f",
-      "AS-36g",
-      "AS-37a",
-      "AS-37c",
-      "AS-37d",
-      "AS-37e",
-      "6.8-22-mn",
-      "C7-3",
-      "C7-4",
-      "C7-7",
-      "7-1650-0",
-    ],
+    ["AS-36d", "6.8-24b", "6.8-24a", "AS-37c", "AS-37d", "C7-3", "C7-4", "C7-7"],
     "no-implicit-processing-authority",
     async (family) => {
       const legacy = await issue(
@@ -303,36 +284,16 @@ const processingAuthority: FamilyCase<"authorization"> = {
   verdict: "per-record",
   // Named reasons: each record needs a processing input this stand-in does not supply (Core 6.8, 7 and AS-36/37 records).
   unjudged: {
-    "AS-36a":
-      "NV-T named input: a registered processing profile and the AS that implements it. Distinct affirmative selection and non-preselection are observed by the approval trial (processing-trials.ts) only for a registered permission; the stand-in's unregistered permission has no such trial.",
-    "AS-36b":
-      "NV-T named input: a registered processing profile and the AS that implements it. A labelled term for the permission needs a registered label; the stand-in renders no processing term in its review.",
-    "AS-36c":
-      "NV-T named input: a registered AI-training profile. The stand-in never grants the reserved AI-training permission, so no AI-training detail reaches the purpose_description check.",
-    "AS-36e":
-      "NV-T named input: a registered processing profile and the AS that implements it. Binding the approved set to the review revision, retained evidence, grant, token and introspection needs a registered issued set that can change after review.",
-    "AS-36f":
-      "NV-T named input: a registered AI-training profile. The stand-in issues no training grant, so no reviewed expires_at on one is observed.",
-    "AS-36g":
-      "NV-T named input: a registered AI-training profile. The stand-in renders no AI-training detail, so its approval-surface statements cannot be compared with the profile's list.",
-    "AS-37a":
-      "NV-T named input: a registered processing profile and its issuance trials (processing-trials.ts). The stand-in issues no processing credential distinct from read access to compare.",
     "AS-37c":
       "NV-T named input: a registered processing profile and its issuance trials (processing-trials.ts). The bound of processing authority against a grant's expires_at needs a processing authority the stand-in does not issue.",
     "AS-37d":
       "NV-T named input: a registered processing profile. A processing credential that must not confer read access needs such a credential, which the stand-in does not issue.",
-    "AS-37e":
-      "NV-T named input: a registered processing profile. Read-window closure, access-token expiry and refresh-token replay as separate events need processing authority the stand-in does not issue.",
-    "6.8-22-mn":
-      "needs a request with a processing detail and another detail, where the owner approves the other while declining the processing one; the stand-in's review decides whole grants, not one detail.",
     "C7-3":
       "NV-T named input: a registered processing profile and an owner instruction with an effective time (held-data instruction records). The stand-in issues no processing authority for an instruction to stop.",
     "C7-4":
       "NV-T named input: a registered processing profile with a registered cessation bound. The stand-in issues no processing authority that could end within such a bound.",
     "C7-7":
       "NV-T named input: a registered processing profile. The stop time an owner sees in review needs a processing grant with a stop time, which the stand-in does not issue.",
-    "7-1650-0":
-      "NV-T named input: a registered processing profile and an owner instruction covering data a processing grant covers. The stand-in issues no such grant to stop.",
   },
 };
 

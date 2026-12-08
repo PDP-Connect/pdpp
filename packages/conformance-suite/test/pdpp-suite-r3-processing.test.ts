@@ -30,26 +30,7 @@ const JUDGED: readonly (readonly [record: string, fault: AuthorizationFault])[] 
 ];
 
 /** Records a registered case cites with a named reason, because the stand-in supplies no processing input for them. */
-const NAMED = [
-  "6.R1289-1",
-  "6.R1296-1",
-  "6.R1299-1",
-  "AS-36a",
-  "AS-36b",
-  "AS-36c",
-  "AS-36e",
-  "AS-36f",
-  "AS-36g",
-  "AS-37a",
-  "AS-37c",
-  "AS-37d",
-  "AS-37e",
-  "6.8-22-mn",
-  "C7-3",
-  "C7-4",
-  "C7-7",
-  "7-1650-0",
-];
+const NAMED = ["6.R1299-1", "AS-37c", "AS-37d", "C7-3", "C7-4", "C7-7"];
 
 const citing = (record: string, judged: boolean): FamilyCase<"authorization"> | undefined =>
   AUTHORIZATION_CASES.find(

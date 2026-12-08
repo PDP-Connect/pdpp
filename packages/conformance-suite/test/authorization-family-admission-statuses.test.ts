@@ -11,6 +11,7 @@ import { createAuthorizationStandIn } from "../src/harness/standins/authorizatio
 import type { AssertionResult } from "../src/report/result.ts";
 import { ReferenceTargetAdapter } from "../src/targets/reference-adapter.ts";
 import { AUTHORIZATION_CASES } from "../src/tests/authorization-family.ts";
+import { PROCESSING_ABSENCE_RECORDS } from "../src/tests/authorization-profile-absence.ts";
 import { AUTHORIZATION_SERVER_CASES } from "../src/tests/authorization-server.ts";
 
 const found = (id: string) => {
@@ -229,17 +230,16 @@ test("7.4-4 remains not-verified when the owner-election identifier witness is m
 
 test("AS-14 allows a supported registered permission while refusing Core-reserved values", async () => {
   const stand = createAuthorizationStandIn(undefined, { supportsProcessingPermission: true });
-  // AS-14a is one of five per-record outcomes, so each is read as its own result.
   const results = await runFamilyAssertions(found("AS-14a"), { families: { authorization: stand } });
-  assert.deepEqual(
-    results.map(({ outcome }) => outcome),
-    results.map(() => "pass"),
-    JSON.stringify(results)
-  );
-  assert.ok(
-    results.some(({ caseId }) => caseId.endsWith("@AS-14a")),
-    JSON.stringify(results)
-  );
+  const outcomes = Object.fromEntries(results.map(({ caseId, outcome }) => [caseId.split("@").at(-1), outcome]));
+  assert.deepEqual(outcomes, {
+    "AS-14a": "pass",
+    "AS-14b": "pass",
+    "AS-14c": "pass",
+    "6.8-1": "pass",
+    "6.8-2": "pass",
+    ...Object.fromEntries(PROCESSING_ABSENCE_RECORDS.map((id) => [id, "not-verified"])),
+  });
 });
 
 test("AS-14 leaves a rate-limited reserved-permission probe not-verified", async () => {

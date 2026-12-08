@@ -5,8 +5,10 @@
 // authorization-family.test.ts and authorization-no-par.test.ts both read it, so the PAR and no-PAR journeys
 // are held to one set of expectations.
 
+import { PROCESSING_ABSENCE_RECORDS } from "../src/tests/authorization-profile-absence.ts";
+
 // Conditional records the stand-in's issued grant shows absent their Core condition: not applicable on that grant.
-export const NOT_APPLICABLE_ON_STAND_IN = ["7-1389-5", "7-1391-6"] as const;
+export const NOT_APPLICABLE_ON_STAND_IN = ["7-1389-5", "7-1391-6", ...PROCESSING_ABSENCE_RECORDS] as const;
 
 export const isNotApplicableOnStandIn = (caseId: string) =>
   NOT_APPLICABLE_ON_STAND_IN.some((record) => caseId.endsWith(`@${record}`));
@@ -36,6 +38,8 @@ export const READS_ANOTHER_SURFACE: Readonly<Record<string, readonly string[]>> 
 // AS-3a judges the issued grant for a purpose code outside Appendix A (7-1383-5). Under AS-6a the server issues no such
 // grant to inspect, so that record is not verified (its target did not issue it) rather than passed; AS-6a itself fails.
 export const UNOBSERVABLE_UNDER: Readonly<Record<string, readonly string[]>> = {
+  // O7-2 advertises an unsupported permission, so absence of processing support cannot be confirmed.
+  "O7-2": ["AS-14a/authorization-family-closed-processing-permissions"],
   "AS-6a": ["AS-3a/authorization-family-complete-grant-and-protected-delivery"],
   // Without ui_locales_supported the AS-authored prose has no locale fallback to show, so the language half is unobservable.
   "6.5-2": ["6.R1057-1/authorization-family-server-access-mode-prose-and-language"],

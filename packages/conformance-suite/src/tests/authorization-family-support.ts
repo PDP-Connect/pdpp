@@ -50,7 +50,7 @@ export function observed(source: string, matches: boolean, success: string, fail
 }
 
 type OAuthRoute = "authorization" | "pushed authorization request" | "token" | "owner decision";
-interface CapturedAuthorizationExchange extends AssertionEvidence {
+export interface CapturedAuthorizationExchange extends AssertionEvidence {
   readonly decisive: boolean;
 }
 
