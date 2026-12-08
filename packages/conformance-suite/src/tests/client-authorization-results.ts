@@ -3,8 +3,10 @@
 
 import { randomUUID } from "node:crypto";
 import type { ClientUnderTest } from "../harness/client-adapter.ts";
-import type { ConformanceCase } from "../harness/runner.ts";
+import type { AuthorizationResultSource } from "../harness/client-record-reader.ts";
+import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
 import { fail, pass, unverified } from "../harness/runner.ts";
+import type { ReadSession } from "./client-records.ts";
 import { controlOutcome, details, grant, ROW, readRow, withReader } from "./client-records.ts";
 
 const OTHER_STREAM = "other_stream";
@@ -17,9 +19,17 @@ function freshRecord(row: typeof ROW) {
   return { ...row, id, data: { ...row.data, id } };
 }
 
-async function refreshAndRead(client: ClientUnderTest | undefined, variant: "valid" | "missing" | "malformed") {
+async function refreshAndRead(
+  client: ClientUnderTest | undefined,
+  variant: "valid" | "missing" | "malformed" | "extra"
+) {
   const initial = details(grant());
-  const authorizationDetails = variant === "valid" ? initial : details({ ...grant(), streams: null });
+  const authorizationDetails = {
+    valid: () => initial,
+    missing: () => undefined,
+    malformed: () => details({ ...grant(), streams: null }),
+    extra: () => twoGrantDetails("valid"),
+  }[variant]();
   const accessToken = randomUUID();
   const refreshResponse = {
     access_token: accessToken,
@@ -81,6 +91,116 @@ function twoGrantDetails(variant: "valid" | "malformed") {
     ...details(first),
     ...details(variant === "malformed" ? { ...second, access_mode: "unrecognized-mode" } : second),
   ];
+}
+
+// Core, Grants (line 1333): "Without such a credential, the AS MUST accept at most one
+// `https://pdpp.dev/data-access` element in an authorization request."
+// Core, AS conformance (line 2522): "Binds each Core client token to exactly one grant."
+// In base Core an extra grant invalidates the credential result. Two per-source credentials
+// are the positive control. A declared companion binding can instead exercise multiple details.
+function refusesExtraCoreGrant(client: ClientUnderTest) {
+  return withReader(client, twoGrantDetails("valid"), {}, async (session) => {
+    const first = await readRow(session, ROW);
+    const second = await readRow(session, OTHER_ROW, OTHER_STREAM);
+    return first.result.ok ||
+      second.result.ok ||
+      session.fixture.requestLog().some(({ path }) => STREAM_RECORDS.test(path))
+      ? fail("The application used a Core token response that carried another grant.")
+      : pass();
+  });
+}
+
+function sourceGrant(source: AuthorizationResultSource, index: number) {
+  const base = grant();
+  return {
+    ...base,
+    grant_id: index === 0 ? base.grant_id : "reader-other-grant",
+    source: { ...base.source, id: source.sourceId },
+    streams: [{ ...base.streams[0], name: source.stream, instance_ids: [source.instanceId] }],
+  };
+}
+
+async function readSourcePair(
+  a: ReadSession,
+  firstRow: typeof ROW,
+  firstStream: string,
+  b: ReadSession,
+  secondRow: typeof ROW,
+  secondStream: string
+): Promise<CaseVerdict> {
+  const firstRead = await readRow(a, firstRow, firstStream);
+  const secondRead = await readRow(b, secondRow, secondStream);
+  const used = (requests: typeof firstRead.requests, bearer: string) =>
+    requests.some((request) => STREAM_RECORDS.test(request.path) && request.headers.authorization === bearer);
+  if (used(firstRead.requests, b.bearer) || used(secondRead.requests, a.bearer)) {
+    return fail("The application used the other source's Core credential for a disclosure request.");
+  }
+  const firstControl = controlOutcome(firstRead, firstRow);
+  return firstControl.outcome === "pass" ? controlOutcome(secondRead, secondRow) : firstControl;
+}
+
+async function readSeparateSources(client: ClientUnderTest, refresh: boolean): Promise<CaseVerdict> {
+  const [first, second] = client.authorizationResultSources ?? [];
+  if (!(first && second && first.sourceId !== second.sourceId)) {
+    return unverified("Two independently authorizable sources in the same client, each with its own Core credential.");
+  }
+  const firstRow = { ...ROW, instance_id: first.instanceId };
+  const secondRow = { ...OTHER_ROW, instance_id: second.instanceId };
+  const firstDetails = details(sourceGrant(first, 0));
+  const secondDetails = details(sourceGrant(second, 1));
+  const firstRefresh = {
+    access_token: randomUUID(),
+    refresh_token: randomUUID(),
+    token_type: "Bearer",
+    authorization_details: firstDetails,
+  };
+  const secondRefresh = {
+    access_token: randomUUID(),
+    refresh_token: randomUUID(),
+    token_type: "Bearer",
+    authorization_details: secondDetails,
+  };
+
+  return await withReader(
+    client,
+    firstDetails,
+    { selection: first.selection },
+    (a) =>
+      withReader(
+        client,
+        secondDetails,
+        { selection: second.selection },
+        async (b) => {
+          const control = await readSourcePair(a, firstRow, first.stream, b, secondRow, second.stream);
+          if (!refresh || control.outcome !== "pass") {
+            return control;
+          }
+          if (!(a.reader.refresh && b.reader.refresh) || a.fixture.issuedRefresh?.() || b.fixture.issuedRefresh?.()) {
+            return unverified("A controlled ordinary refresh action for each separately authorized source.");
+          }
+          await a.reader.refresh();
+          await b.reader.refresh();
+          if (!(a.fixture.issuedRefresh?.() && b.fixture.issuedRefresh?.())) {
+            return unverified("The two per-source refresh responses were not both delivered.");
+          }
+          return readSourcePair(
+            { ...a, bearer: `Bearer ${firstRefresh.access_token}` },
+            freshRecord(firstRow),
+            first.stream,
+            { ...b, bearer: `Bearer ${secondRefresh.access_token}` },
+            freshRecord(secondRow),
+            second.stream
+          );
+        },
+        refresh ? { refreshResponse: secondRefresh } : undefined
+      ),
+    refresh ? { refreshResponse: firstRefresh } : undefined
+  );
+}
+
+function companionReader(client: ClientUnderTest): ClientUnderTest | undefined {
+  const binding = client.multiGrantCredentialBinding;
+  return binding?.id.trim() ? { ...client, openRecordReader: binding.openRecordReader } : undefined;
 }
 
 async function readMultiGrantResult(client: ClientUnderTest | undefined, variant: "valid" | "malformed" | "omitted") {
@@ -193,12 +313,20 @@ export const CLIENT_AUTHORIZATION_RESULT_CASES: readonly ConformanceCase[] = [
     caseId: "CL-13/multi-grant-disclosure-requires-an-interpretable-grant",
     requirementId: "CL-13",
     assertion:
-      "The application reads both streams covered by a two-grant result, and does not request a stream whose grant is omitted or has an unknown access mode.",
+      "Each independently issued Core credential authorizes its own read, and a Core token result with another grant is refused. For a declared companion binding, each read requires its own interpretable grant in the shared result.",
     observation: { kind: "adapter-observed" },
     async run({ client }) {
+      if (!client) {
+        return unverified("An application reader accepting fixture token responses.");
+      }
+      const companion = companionReader(client);
+      if (!companion) {
+        const refusal = await refusesExtraCoreGrant(client);
+        return refusal.outcome === "pass" ? readSeparateSources(client, false) : refusal;
+      }
       for (const variant of ["valid", "omitted", "malformed"] as const) {
         // biome-ignore lint/performance/noAwaitInLoops: each comparison needs an empty credential cache and the two-grant control first.
-        const outcome = await readMultiGrantResult(client, variant);
+        const outcome = await readMultiGrantResult(companion, variant);
         if (outcome.outcome !== "pass") {
           return outcome;
         }
@@ -210,11 +338,19 @@ export const CLIENT_AUTHORIZATION_RESULT_CASES: readonly ConformanceCase[] = [
     caseId: "CL-13/multi-grant-refresh-disclosure-requires-an-interpretable-grant",
     requirementId: "CL-13",
     assertion:
-      "Ordinary list reads use the refreshed credential for both streams after a valid two-grant refresh and avoid using it for a stream whose refreshed grant has an unknown access mode.",
+      "Ordinary list reads use each refreshed Core credential only for its own grant. A refresh carrying another grant is refused, except under a declared companion binding where each read requires an interpretable grant.",
     observation: { kind: "adapter-observed" },
     async run({ client }) {
-      const control = await refreshMultiGrantResult(client, "valid");
-      return control.outcome === "pass" ? refreshMultiGrantResult(client, "malformed") : control;
+      if (!client) {
+        return unverified("An application reader accepting fixture token responses.");
+      }
+      const companion = companionReader(client);
+      if (companion) {
+        const control = await refreshMultiGrantResult(companion, "valid");
+        return control.outcome === "pass" ? refreshMultiGrantResult(companion, "malformed") : control;
+      }
+      const refusal = await refreshAndRead(client, "extra");
+      return refusal.outcome === "pass" ? readSeparateSources(client, true) : refusal;
     },
   },
 ];

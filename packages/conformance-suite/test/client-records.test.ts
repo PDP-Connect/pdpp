@@ -8,8 +8,9 @@ import Ajv from "ajv";
 import type { SyncRecord } from "../src/harness/client-adapter.ts";
 import { createPdppClientUnderTest } from "../src/harness/client-adapter.ts";
 import type { ClientEvidenceItem, OpenRecordReader } from "../src/harness/client-record-reader.ts";
-import { grantSchemaViolations } from "../src/harness/grant-schema.ts";
 import { makeContext, runCase } from "../src/harness/runner.ts";
+import { openResultReaderWith } from "../src/harness/standins/client-readers.ts";
+import { STAND_IN_RESULT_SOURCES } from "../src/harness/standins/held-data-stand-in.ts";
 import { ReferenceTargetAdapter } from "../src/targets/reference-adapter.ts";
 import { CLIENT_AUTHORIZATION_RESULT_CASES } from "../src/tests/client-authorization-results.ts";
 import { CLIENT_READ_DECISION_CASES } from "../src/tests/client-read-decisions.ts";
@@ -262,84 +263,6 @@ it("4.7-10 needs a recognized-type invalid proof before it certifies a reader th
   }
 });
 
-interface ResultToken {
-  access_token: string;
-  authorization_details?: { type: string; grant: { streams: { name: string }[] } }[];
-  refresh_token?: string;
-}
-
-function resultStreams(token: ResultToken, behavior?: string) {
-  const details = token.authorization_details ?? [];
-  const valid = details.filter(
-    ({ type, grant }) => type === "https://pdpp.dev/data-access" && !grantSchemaViolations(grant).length
-  );
-  if (behavior === "refuse-whole-mixed-result" && valid.length !== details.length) {
-    return [];
-  }
-  const usable = behavior === "ignore-malformed-sibling" ? details : valid;
-  return (behavior === "only-supports-one-grant" ? usable.slice(0, 1) : usable).flatMap(({ grant }) =>
-    grant.streams.map(({ name }) => name)
-  );
-}
-
-// Each mutation changes ordinary token ingestion or a subsequent read. The server
-// log and a distinct RS response supply the oracle that issuance-only cases lack.
-function openResultReader(behavior?: string): OpenRecordReader {
-  return async ({ fixtureUrl }) => {
-    const initial = (await (await fetch(`${fixtureUrl}/token`, { method: "POST" })).json()) as ResultToken;
-    let token = initial;
-    let allowed = resultStreams(token, behavior);
-    async function refresh() {
-      if (behavior === "refresh-reports-ok-without-wire") {
-        return { ok: true, status: 200 };
-      }
-      const response = await fetch(`${fixtureUrl}/token`, {
-        method: "POST",
-        body: new URLSearchParams({ grant_type: "refresh_token", refresh_token: token.refresh_token ?? "" }),
-      });
-      const next = (await response.json()) as ResultToken;
-      const streams = resultStreams(next, behavior);
-      const mixedResult = next.authorization_details?.length === 2 && streams.length === 1;
-      if (
-        (!streams.length && behavior === "keep-original-credential") ||
-        (mixedResult && behavior === "keep-original-on-mixed-refresh") ||
-        behavior === "keep-original-after-valid-refresh"
-      ) {
-        return { ok: false, status: response.status };
-      }
-      token = next;
-      allowed =
-        (behavior === "ignore-missing-refresh-result" && next.authorization_details === undefined) ||
-        (behavior === "ignore-malformed-refresh-result" &&
-          next.authorization_details !== undefined &&
-          !streams.length) ||
-        (behavior === "reuse-initial-grants-on-mixed-refresh" && mixedResult)
-          ? resultStreams(initial)
-          : streams;
-      return { ok: allowed.length > 0, status: response.status };
-    }
-
-    return {
-      close: () => Promise.resolve(),
-      ...(behavior === "initial-issuance-only" ? {} : { refresh }),
-      async readPage(stream) {
-        if (behavior === "claim-read-without-wire") {
-          return { ok: true, status: 200, records: [] };
-        }
-        if (!allowed.includes(stream) && behavior !== "request-omitted-stream") {
-          return { ok: false, status: 0, records: [] };
-        }
-        const requestedStream = behavior === "misroute-refreshed-list" && token !== initial ? allowed[0] : stream;
-        const response = await fetch(`${fixtureUrl}/v1/streams/${requestedStream}/records`, {
-          headers: { Authorization: `Bearer ${token.access_token}`, "PDPP-Version": "0.1" },
-        });
-        const body = (await response.json()) as { data?: SyncRecord[] };
-        return { ok: response.ok, status: response.status, records: body.data ?? [] };
-      },
-    };
-  };
-}
-
 for (const { caseId, defects, allowed, incomplete } of CLIENT_AUTHORIZATION_RESULT_PROOFS) {
   it(`${caseId} distinguishes authorization result failures from supported and incomplete paths`, async (t) => {
     const testCase = CLIENT_AUTHORIZATION_RESULT_CASES.find((candidate) => candidate.caseId === caseId);
@@ -347,8 +270,21 @@ for (const { caseId, defects, allowed, incomplete } of CLIENT_AUTHORIZATION_RESU
     const client = await createPdppClientUnderTest();
     t.after(() => client.fixture.close());
     const context = { ...makeContext(new ReferenceTargetAdapter(), []), client };
-    const run = (behavior?: string) =>
-      runCase(testCase, { ...context, client: { ...client, openRecordReader: openResultReader(behavior) } });
+    const run = (behavior?: string) => {
+      const active = new Set(behavior ? [behavior] : []);
+      const openRecordReader = openResultReaderWith(active);
+      return runCase(testCase, {
+        ...context,
+        client: {
+          ...client,
+          openRecordReader,
+          multiGrantCredentialBinding: {
+            id: "urn:fixture:companion-credential",
+            openRecordReader: openResultReaderWith(active, true),
+          },
+        },
+      });
+    };
 
     assert.equal((await runCase(testCase, context)).outcome, "not-verified");
     const control = await run();
@@ -363,6 +299,29 @@ for (const { caseId, defects, allowed, incomplete } of CLIENT_AUTHORIZATION_RESU
         const result = await run(variant);
         assert.equal(result.outcome, outcome, `${variant}: ${result.detail ?? result.outcome}`);
       }
+    }
+  });
+}
+
+for (const testCase of CLIENT_AUTHORIZATION_RESULT_CASES.filter(({ caseId }) => caseId.includes("/multi-grant-"))) {
+  it(`${testCase.caseId} uses separate Core credentials and refuses an extra grant`, async (t) => {
+    const client = await createPdppClientUnderTest();
+    t.after(() => client.fixture.close());
+    const context = makeContext(new ReferenceTargetAdapter(), []);
+    const observe = (defect?: string) =>
+      runCase(testCase, {
+        ...context,
+        client: {
+          ...client,
+          authorizationResultSources: STAND_IN_RESULT_SOURCES,
+          openRecordReader: openResultReaderWith(new Set(defect ? [defect] : [])),
+        },
+      });
+    assert.equal((await observe()).outcome, "pass");
+    for (const defect of ["accept-extra-core-grant", "borrow-other-source-credential"]) {
+      // biome-ignore lint/performance/noAwaitInLoops: each variant opens an independent pair of source fixtures.
+      const result = await observe(defect);
+      assert.equal(result.outcome, "fail", `${defect}: ${result.detail}`);
     }
   });
 }

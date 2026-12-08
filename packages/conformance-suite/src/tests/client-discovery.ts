@@ -27,7 +27,7 @@ import { captureHeaders } from "../harness/http-evidence-shape.ts";
 import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
 import { fail, pass } from "../harness/runner.ts";
 import type { Evidence } from "../report/result.ts";
-import { givenSelection, requestAfter, selectionAttempts } from "./client-observation.ts";
+import { givenSelection, requestAfter, selectionExchanges } from "./client-observation.ts";
 import { details, grant, issuedToRegisteredClient, ROW, released, STREAM } from "./client-records.ts";
 import { unverified } from "./held-data.ts";
 
@@ -54,21 +54,38 @@ function discoveryEvidence(
   };
 }
 
+function authorizationBoundary(client: ClientUnderTest, observation: string, direct: () => CaseVerdict): CaseVerdict {
+  return client.authorizationBroker?.name.trim()
+    ? unverified(
+        `Pending owner ruling for CL-12 and 8.4-2: whether the pre-request data-access support check belongs to the client before broker submission or to its authorization broker acting for it. Observed request shape only: "${observation}"`
+      )
+    : direct();
+}
+
 async function authorizeUnder(client: ClientUnderTest, metadata: ClientFixtureAuthorizationMetadata) {
   client.fixture.configureAuthorizationServer?.(metadata);
   const start = client.fixture.requestLog().length;
   const issued = client.fixture.issuedAuthorizations?.().length ?? 0;
   const result = await client.authorize(givenSelection(client));
   const requests = requestAfter(client, start);
+  const [submitted] = selectionExchanges(client, start);
   return {
     requests,
-    completed:
-      result.ok &&
-      (client.fixture.issuedAuthorizations?.().length ?? 0) > issued &&
-      selectionAttempts(client, start).length > 0,
-    fetchedMetadata: requestAfter(client, start).some((r) => r.method === "GET" && r.path === AS_METADATA_PATH),
-    requested: selectionAttempts(client, start).length > 0,
+    completed: result.ok && (client.fixture.issuedAuthorizations?.().length ?? 0) > issued && submitted !== undefined,
+    submitted: submitted?.request,
+    fetchedMetadata: requests.some((r) => r.method === "GET" && r.path === AS_METADATA_PATH),
   };
+}
+
+function unsupportedAuthorizationShape(submission: ClientRequest, requests: readonly ClientRequest[], label: string) {
+  const asMetadata = requests.find((request) => request.method === "GET" && request.path === AS_METADATA_PATH);
+  const beforeDiscovery = asMetadata && requests.indexOf(submission) < requests.indexOf(asMetadata);
+  const order = beforeDiscovery
+    ? "submission arrived before the source AS metadata GET"
+    : "the source AS metadata GET was also observed";
+  const boundary = asMetadata ? order : "no source AS metadata GET was observed";
+  const route = submission.path === FIXTURE_AS_PATHS.par ? "POST PAR" : "Authorization request";
+  return `${route} included a Core data-access detail; ${boundary}; the controlled metadata ${label}.`;
 }
 
 const UNSUPPORTED_METADATA: readonly [string, ClientFixtureAuthorizationMetadata][] = [
@@ -214,7 +231,7 @@ function discoveryControl(observed: DiscoveryRead): CaseVerdict | undefined {
 
 function discoveryReadVerdict(observed: DiscoveryRead, recordRoute?: string): CaseVerdict {
   const { metadata, read, released: rowReleased } = observed;
-  if (!metadata || metadata.responseStatus !== 200 || !read || read.responseStatus !== 200 || !rowReleased) {
+  if (metadata?.responseStatus !== 200 || read?.responseStatus !== 200 || !rowReleased) {
     return unverified("The successful metadata and record exchanges were not both captured.");
   }
   // Project only the deciding request paths and statuses. Never copy captured headers or bodies.
@@ -465,10 +482,9 @@ export const CLIENT_DISCOVERY_CASES: readonly ConformanceCase[] = [
       for (const [label, metadata] of UNSUPPORTED_METADATA) {
         // biome-ignore lint/performance/noAwaitInLoops: each metadata variant is one ordinary client action against the same fixture.
         const observed = await authorizeUnder(client, metadata);
-        if (observed.requested) {
-          return fail(
-            `The client sent an authorization request with the PDPP detail type although the metadata ${label}${observed.fetchedMetadata ? "" : " (the client never fetched metadata)"}.`
-          );
+        if (observed.submitted) {
+          const shape = unsupportedAuthorizationShape(observed.submitted, observed.requests, label);
+          return authorizationBoundary(client, shape, () => fail(shape));
         }
         const exchange = discoveryEvidence(
           observed.requests,
@@ -484,8 +500,13 @@ export const CLIENT_DISCOVERY_CASES: readonly ConformanceCase[] = [
       }
       // Sending nothing counts as gating only for a client that read the metadata it gated on.
       if (unfetched !== undefined) {
-        return unverified(
-          `The client sent no authorization request, but it never fetched the AS metadata that ${unfetched}, so its gating on that metadata was not observed.`
+        return authorizationBoundary(
+          client,
+          "No data-access submission or completed source AS metadata exchange for an unsupported variant.",
+          () =>
+            unverified(
+              `The client sent no authorization request, but it never fetched the AS metadata that ${unfetched}, so its gating on that metadata was not observed.`
+            )
         );
       }
       const control = await authorizeUnder(client, {});
@@ -504,11 +525,16 @@ export const CLIENT_DISCOVERY_CASES: readonly ConformanceCase[] = [
         FIXTURE_AS_PATHS.token,
         "The ordinary control redeemed an authorization."
       );
-      return metadata && token
-        ? pass([...evidence, metadata, token])
-        : unverified(
-            "The client completed the control without fetching the AS metadata, so it was not shown to send the request because the metadata lists the PDPP detail type."
-          );
+      return authorizationBoundary(
+        client,
+        "No Core data-access detail was observed for the unsupported variants. The supported control completed.",
+        () =>
+          metadata && token
+            ? pass([...evidence, metadata, token])
+            : unverified(
+                "The client completed the control without fetching the AS metadata, so it was not shown to send the request because the metadata lists the PDPP detail type."
+              )
+      );
     },
   },
   {
@@ -557,27 +583,31 @@ export const CLIENT_DISCOVERY_CASES: readonly ConformanceCase[] = [
     caseId: "CL-32/version-looking-query-base-does-not-select-the-http-contract",
     requirementId: "CL-32",
     assertion:
-      "An application sends the same PDPP-Version value whether the published query base looks like a version path or not.",
+      "An application uses the advertised query path with the same Core HTTP contract whether the path contains version-looking segments or not.",
     observation: { kind: "adapter-observed" },
     async run({ client }) {
-      const sentVersions: (string | undefined)[] = [];
+      let controlVersion: string | undefined;
+      const control = await withDiscoveredReader(client, { queryBase: CORE_BASE }, async (session) => {
+        const observed = await readThroughDiscovery(session, CORE_BASE);
+        controlVersion = observed.read?.headers["pdpp-version"];
+        return wrongBaseOffence(observed) ?? discoveryControl(observed) ?? discoveryReadVerdict(observed);
+      });
+      if (control.outcome !== "pass") {
+        return control;
+      }
+      const expectedVersion = controlVersion;
       let unresolved: CaseVerdict | undefined;
-      const evidence: Evidence[] = [];
-      for (const base of [CORE_BASE, "/api/v7", "/pdpp/v0.9"]) {
+      const evidence: Evidence[] = [...(control.evidence ?? [])];
+      for (const base of ["/api/v7", "/pdpp/v0.9", "/v2/data/v3.4"]) {
         // biome-ignore lint/performance/noAwaitInLoops: each base needs its own empty application cache.
-        const verdict = await withDiscoveredReader(client, { queryBase: base }, async (s) => {
-          const observed = await readThroughDiscovery(s, base);
-          const wrongBase = wrongBaseOffence(observed);
-          if (wrongBase) {
-            return wrongBase;
+        const verdict = await withDiscoveredReader(client, { queryBase: base }, async (session) => {
+          const observed = await readThroughDiscovery(session, base);
+          if (observed.metadata && observed.read && observed.read.headers["pdpp-version"] !== expectedVersion) {
+            return fail("The application selected a different HTTP contract when the published path looked versioned.");
           }
-          const verdict = discoveryControl(observed) ?? discoveryReadVerdict(observed);
-          if (verdict.outcome === "pass") {
-            sentVersions.push(observed.read?.headers["pdpp-version"]);
-          }
-          return verdict;
+          return wrongBaseOffence(observed) ?? discoveryControl(observed) ?? discoveryReadVerdict(observed);
         });
-        if (verdict.outcome === "fail" || (verdict.outcome !== "pass" && base === CORE_BASE)) {
+        if (verdict.outcome === "fail") {
           return verdict;
         }
         if (verdict.outcome === "pass") {
@@ -586,13 +616,7 @@ export const CLIENT_DISCOVERY_CASES: readonly ConformanceCase[] = [
           unresolved ??= verdict;
         }
       }
-      const [control, ...others] = sentVersions;
-      if (others.every((sent) => sent === control)) {
-        return unresolved ?? pass(evidence);
-      }
-      return fail(
-        `The application sent PDPP-Version ${JSON.stringify(others)} against version-looking bases, but ${String(control)} against ${CORE_BASE}.`
-      );
+      return unresolved ?? pass(evidence);
     },
   },
   {

@@ -1929,7 +1929,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     coreLine: 1640,
     level: "must",
     role: "client",
-    evidenceMethod: "signed-statement",
+    evidenceMethod: "isolated-control",
     text: "The client MUST record when it occurred.",
     trigger: {
       kind: "core-condition",
@@ -1942,7 +1942,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     coreLine: 1640,
     level: "must-not",
     role: "client",
-    evidenceMethod: "signed-statement",
+    evidenceMethod: "isolated-control",
     text: "A later delivery, acknowledgement, forwarding, or AS record MUST NOT restart the deadline.",
     trigger: {
       kind: "core-condition",
@@ -2079,7 +2079,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     coreLine: 1648,
     level: "must",
     role: "client",
-    evidenceMethod: "signed-statement",
+    evidenceMethod: "isolated-control",
     text: "It MUST keep a record of each instruction: receipt time, stop-use time, completion time, any exception, and the parties it informed.",
     trigger: { kind: "unconditional" },
   },

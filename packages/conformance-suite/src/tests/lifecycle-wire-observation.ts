@@ -4,14 +4,20 @@
 // Cases that read a deployment's own sanitized lifecycle records. They send no
 // request. See `harness/lifecycle-wire-trace.ts` for what counts as evidence.
 
+import type { ClientUnderTest, CoreClientFixture } from "../harness/client-adapter.ts";
+import { FIXTURE_AS_PATHS, parseAuthorizationDetails } from "../harness/client-oauth.ts";
+import { DATA_ACCESS, LIFECYCLE_RECOVERY } from "../harness/client-selection.ts";
 import { request } from "../harness/http.ts";
 import type { WireEvaluation, WireGroup } from "../harness/lifecycle-wire-trace.ts";
 import { evaluateWire } from "../harness/lifecycle-wire-trace.ts";
 import type { ConformanceCase } from "../harness/runner.ts";
 import { fail, pass } from "../harness/runner.ts";
+import { givenSelection } from "./client-observation.ts";
 import { unverified } from "./held-data.ts";
+import { registerHeldDataReadback } from "./held-data-readbacks.ts";
 import { deploymentCase, object } from "./lifecycle-case.ts";
 
+const AUTHORITY_SCOPE = /(?:^| )(?:read|processing)(?: |$)/u;
 const SENTENCE_END = /\.$/u;
 
 export function wireVerdict(evaluation: WireEvaluation) {
@@ -57,6 +63,79 @@ const wireCase = (requirementId: string, suffix: string, assertion: string, grou
     );
   });
 
+const AUTHORITY_FIELDS = [
+  "access_mode",
+  "fields",
+  "processing",
+  "processing_permissions",
+  "purpose",
+  "purpose_code",
+  "purposes",
+  "read",
+  "retention",
+  "selection_preset",
+  "source",
+  "streams",
+];
+
+async function observeRecoveryRequest(client: ClientUnderTest): Promise<ReturnType<typeof wireVerdict>> {
+  const fixture = client.fixture as Partial<CoreClientFixture>;
+  if (!(client.requestLifecycleRecovery && fixture.issuedAuthorizations && fixture.endGrant)) {
+    return unverified("The client's outgoing recovery authorization request, as originally sent.");
+  }
+  const issuedBefore = fixture.issuedAuthorizations().length;
+  const authorization = await client.authorize(givenSelection(client));
+  const issued = fixture.issuedAuthorizations().at(issuedBefore);
+  if (!(authorization.ok && issued)) {
+    return unverified("An ordinary grant issued before attempting recovery.");
+  }
+  fixture.endGrant(issued.grant.grant_id, "delete");
+  const start = client.fixture.requestLog().length;
+  const recovery = await client.requestLifecycleRecovery(issued.grant.grant_id);
+  const requests = client.fixture
+    .requestLog()
+    .slice(start)
+    .flatMap((entry) => {
+      if (
+        !(
+          (entry.method === "POST" && entry.path === FIXTURE_AS_PATHS.par) ||
+          (entry.method === "GET" && entry.path === FIXTURE_AS_PATHS.authorization)
+        )
+      ) {
+        return [];
+      }
+      const input = new URLSearchParams(entry.method === "POST" ? entry.rawBody : entry.queryString);
+      if (!input.has("authorization_details")) {
+        return [];
+      }
+      const details = input.getAll("authorization_details");
+      const parsed = details.length === 1 && parseAuthorizationDetails(details[0] ?? "");
+      return [
+        {
+          parsed,
+          declaresAuthority: input.getAll("scope").some((value) => AUTHORITY_SCOPE.test(value)),
+        },
+      ];
+    });
+  if (!requests.length) {
+    return unverified("An observed recovery request carrying an inspectable authorization details field.");
+  }
+  for (const { parsed, declaresAuthority } of requests) {
+    if (
+      !Array.isArray(parsed) ||
+      parsed.length !== 1 ||
+      parsed[0]?.type !== LIFECYCLE_RECOVERY ||
+      declaresAuthority ||
+      parsed.some(
+        (detail) => detail.type === DATA_ACCESS || AUTHORITY_FIELDS.some((field) => Object.hasOwn(detail, field))
+      )
+    ) {
+      return fail("The original recovery request carried another detail or asked for read or processing authority.");
+    }
+  }
+  return recovery.ok ? pass() : unverified("The peer did not complete the correctly shaped recovery control.");
+}
+
 /**
  * Client-role cases judge only what the client's own capture shows it sent.
  * No outbound request is made: the adapter or client hands over records.
@@ -69,7 +148,9 @@ const clientWireCase = (suffix: string, assertion: string, group: WireGroup): Co
   async run({ adapter, client }) {
     const read = client?.lifecycleWireTrace ?? adapter.lifecycleWireTrace;
     if (!read) {
-      return unverified("No passive record reader for the client's lifecycle requests.");
+      return client && group === "client-recovery-request"
+        ? observeRecoveryRequest(client)
+        : unverified("No passive record reader for the client's lifecycle requests.");
     }
     const trace = await read();
     if (!trace?.configuration) {
@@ -78,6 +159,12 @@ const clientWireCase = (suffix: string, assertion: string, group: WireGroup): Co
     const verdict = wireVerdict(
       evaluateWire(trace, { ...trace.configuration, proofWindowMs: trace.proofWindowMs }, group)
     );
+    if (group === "client-recovery-request" && verdict.outcome === "pass") {
+      registerHeldDataReadback(
+        "Captured original recovery authorization request",
+        "The request carried exactly one lifecycle recovery detail and asked for no read or processing authority."
+      );
+    }
     const captureId = trace.provenance?.captureId;
     if (typeof captureId !== "string") {
       return verdict;

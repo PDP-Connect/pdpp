@@ -26,7 +26,7 @@ import {
   selectResourceVersion,
 } from "./client-resources.ts";
 import type { ClientFixtureApproval, Disposition, FixtureGrant } from "./client-selection.ts";
-import { DEFAULT_SOURCES } from "./client-selection.ts";
+import { DEFAULT_SOURCES, LIFECYCLE_RECOVERY } from "./client-selection.ts";
 import type { TokenLifecycleStandIn } from "./families/tokens.ts";
 import { TOKEN_LIFECYCLE_MEMORY_LIMIT } from "./families/tokens.ts";
 import { grantSchemaViolations } from "./grant-schema.ts";
@@ -466,6 +466,9 @@ export interface ClientUnderTest {
 
 type ClientDefect =
   | "omit-purpose-description"
+  | "request-before-detail-discovery"
+  | "recovery-adds-detail"
+  | "recovery-asks-for-processing"
   | "add-selection-display"
   | "assume-source-kind"
   | "introduce-declaration-authority"
@@ -1604,6 +1607,24 @@ export async function createPdppClientUnderTest(
           ? { source: { ...(selection.source as object), declaration_uri: "https://client.invalid/declaration.json" } }
           : {}),
       };
+      const verifier = randomBytes(32).toString("base64url");
+      const redirect = `${fixture.url}/callback`;
+      const params = new URLSearchParams({
+        response_type: "code",
+        client_id: "fixture-client",
+        redirect_uri: redirect,
+        code_challenge_method: "S256",
+        code_challenge: createHash("sha256").update(verifier).digest("base64url"),
+        authorization_details: JSON.stringify(
+          selection.type === LIFECYCLE_RECOVERY && defectSet.has("recovery-adds-detail")
+            ? [requestSelection, FIXTURE_SELECTION]
+            : [requestSelection]
+        ),
+      });
+      if (defectSet.has("request-before-detail-discovery")) {
+        const early = await fetch(`${fixture.url}${FIXTURE_AS_PATHS.par}`, { method: "POST", body: params });
+        await early.body?.cancel();
+      }
       const metadata = (await (await fetch(`${fixture.url}/.well-known/oauth-authorization-server`)).json()) as {
         authorization_details_types_supported?: unknown;
         authorization_endpoint: string;
@@ -1633,29 +1654,20 @@ export async function createPdppClientUnderTest(
       }
       const supportsType =
         Array.isArray(metadata.authorization_details_types_supported) &&
-        metadata.authorization_details_types_supported.includes(FIXTURE_SELECTION.type);
+        metadata.authorization_details_types_supported.includes(selection.type);
       if (!(supportsType || defectSet.has("skip-detail-type-check"))) {
         return { ok: false, status: 0 };
       }
       const { pdpp_processing_permissions_supported: permissions } = metadata;
       const advertised = Array.isArray(permissions) ? permissions : [];
       if (
+        selection.type !== LIFECYCLE_RECOVERY &&
         !defectSet.has("request-unadvertised-permission") &&
         Array.isArray(selection.processing_permissions) &&
         selection.processing_permissions.some((permission) => !advertised.includes(permission))
       ) {
         return { ok: false, status: 0 };
       }
-      const verifier = randomBytes(32).toString("base64url");
-      const redirect = `${fixture.url}/callback`;
-      const params = new URLSearchParams({
-        response_type: "code",
-        client_id: "fixture-client",
-        redirect_uri: redirect,
-        code_challenge_method: "S256",
-        code_challenge: createHash("sha256").update(verifier).digest("base64url"),
-        authorization_details: JSON.stringify([requestSelection]),
-      });
       const approval = await fetch(`${metadata.authorization_endpoint}?${params}`, { redirect: "manual" });
       const location = approval.headers.get("location");
       if (!location) {
@@ -1675,6 +1687,9 @@ export async function createPdppClientUnderTest(
         access_token?: string;
         authorization_details?: { grant?: { source?: { kind?: string } } }[];
       };
+      if (selection.type === LIFECYCLE_RECOVERY) {
+        return { ok: token.ok, status: token.status };
+      }
       // Fail closed: a token is installed only with the covered grant it was issued for.
       const covered = result.authorization_details?.[0]?.grant;
       const sourceKind = covered?.source?.kind;
@@ -1794,6 +1809,14 @@ export async function createPdppClientUnderTest(
   return {
     ...underTest,
     appFacingOutput: () => appOutput.slice(),
+    requestLifecycleRecovery: (grantId) =>
+      underTest.authorize({
+        type: LIFECYCLE_RECOVERY,
+        grant_ids: [grantId],
+        ...(defectSet.has("recovery-asks-for-processing")
+          ? { processing_permissions: [{ permission: "urn:fixture:processing" }] }
+          : {}),
+      }),
     openUngrantedCaller: () =>
       Promise.resolve({
         readPage: async (stream) =>

@@ -14,6 +14,7 @@ import { createHash } from "node:crypto";
 import { createServer } from "node:http";
 import { it } from "node:test";
 import type { TargetAdapter } from "../src/harness/adapter.ts";
+import { createPdppClientUnderTest } from "../src/harness/client-adapter.ts";
 import type {
   AsDecision,
   ClientRevocationRequest,
@@ -24,6 +25,7 @@ import type {
 } from "../src/harness/lifecycle-wire-trace.ts";
 import { claimsDigest, evaluateWire, findCredentialMaterial } from "../src/harness/lifecycle-wire-trace.ts";
 import { makeContext, runCase } from "../src/harness/runner.ts";
+import { ReferenceTargetAdapter } from "../src/targets/reference-adapter.ts";
 import { LIFECYCLE_WIRE_OBSERVATION_CASES } from "../src/tests/lifecycle-wire-observation.ts";
 import { createLifecycleDeployment } from "./fixtures/lifecycle-deployment.ts";
 
@@ -1276,6 +1278,20 @@ it("judges the assertion audience and jti, and the read or processing ask, apart
   );
   const none = edit((t) => Object.assign(t, { recoveryRequests: undefined }));
   assert.equal(states(none, "client-recovery-read")[readFacet], "unobserved");
+});
+
+it("observes the stand-in's original recovery construction independently of peer refusal", async (t) => {
+  const testCase = LIFECYCLE_WIRE_OBSERVATION_CASES.find(({ caseId }) =>
+    caseId.endsWith("recovery-request-carries-only-the-recovery-detail")
+  );
+  assert.ok(testCase);
+  for (const fault of [undefined, "recovery-adds-detail", "recovery-asks-for-processing"] as const) {
+    // biome-ignore lint/performance/noAwaitInLoops: every recovery starts with a newly issued grant in a separate peer.
+    const client = await createPdppClientUnderTest(fault ? [fault] : []);
+    t.after(() => client.fixture.close());
+    const verdict = await runCase(testCase, { ...makeContext(new ReferenceTargetAdapter(), []), client });
+    assert.equal(verdict.outcome, fault ? "fail" : "pass", verdict.detail ?? fault ?? "");
+  }
 });
 
 // Case level: the real cases against a minimal metadata server.

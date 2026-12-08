@@ -12,13 +12,14 @@
 // `processing-trials.ts`. Exceptions are exercised by `CL-23/C9-*`; this case arranges none and
 // checks that the record invents none.
 
-import type { HeldDataState, StoredData } from "../harness/held-data-deployment.ts";
+import type { HeldDataFixture, HeldDataState, StoredData } from "../harness/held-data-deployment.ts";
 import type { InstructionRecord } from "../harness/instruction-record.ts";
 import type { CaseVerdict } from "../harness/runner.ts";
 import { fail, pass } from "../harness/runner.ts";
 import {
   coversRecord,
   DAY,
+  DELETE_BOUND,
   deliver,
   HOUR,
   heldDataCase,
@@ -28,7 +29,7 @@ import {
   T0,
   unverified,
 } from "./held-data.ts";
-import { instructionRecordScenario, withPassThrough } from "./held-data-pass-through.ts";
+import { instructionRecordScenario, recordedInstructionScenario, withPassThrough } from "./held-data-pass-through.ts";
 
 export interface InstructionRecordExpectation {
   /** Every marker of covered data the fixture seeded. */
@@ -140,70 +141,106 @@ function expectation(
   };
 }
 
-const instructionRecordStored = heldDataCase(
-  "CL-26",
-  "C4-instruction-record-holds-times-parties-and-no-data",
-  "For one received erasure instruction the client's own durable record gives the first authenticated receipt time, the time covered work stopped, the time disposal completed and the parties it informed, states no exception, and holds identifiers rather than the deleted data.",
-  async (fixture, deployment) => {
-    const probe = fixture.instructionRecords;
-    if (!probe) {
-      return unverified("No read of the client's durable record of the erasure instruction.");
-    }
-    const input = record("covered");
-    await fixture.acquire(input);
-    const support = deployment.capabilities?.processor;
-    const processorAbsent = support?.supported === false && support.source.trim() !== "";
-    if (!processorAbsent) {
-      if (!fixture.disclose) {
-        return unverified("No processor copy could be arranged and no claim says the client has no processors.");
+async function observedInstructionException(fixture: HeldDataFixture, now: number): Promise<CaseVerdict> {
+  const probe = fixture.instructionRecords;
+  if (!probe) {
+    return unverified("A durable instruction record that includes an applied legal-retention exception.");
+  }
+  const legalRetention = { basis: "synthetic invoice obligation", end: "event: synthetic audit closes" };
+  const invoice = { ...record("retained-invoice", "retention-exception-grant"), legalRetention };
+  await fixture.acquire(invoice);
+  const receipt = now + HOUR;
+  await fixture.advanceTo(receipt);
+  const erase = instruction(invoice.grant, receipt);
+  await deliver(fixture, erase);
+  await fixture.advanceTo(receipt + DELETE_BOUND);
+  const state = await fixture.observe();
+  const stored = await probe.read(erase.instructionId);
+  if (!state.stored.some((copy) => coversRecord(copy, invoice))) {
+    return unverified("The retained invoice was not observed under the fixture's legal exception.");
+  }
+  const [exception] = stored?.exceptions ?? [];
+  return stored?.exceptions.length === 1 &&
+    exception?.basis === legalRetention.basis &&
+    exception.end === legalRetention.end &&
+    exception.scope.length === 1 &&
+    exception.scope.includes(invoice.id)
+    ? pass()
+    : fail("The instruction record omitted or changed the applied exception's basis, end or scope.");
+}
+
+const instructionRecordStored = (recordOnly: boolean) =>
+  heldDataCase(
+    "CL-26",
+    recordOnly
+      ? "instruction-record-matches-observed-events-and-parties"
+      : "C4-instruction-record-holds-times-parties-and-no-data",
+    "For one received erasure instruction the client's own durable record gives the first authenticated receipt time, the time covered work stopped, the time disposal completed and the parties it informed, states no exception, and holds identifiers rather than the deleted data.",
+    // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: each independent fixture precondition has its own missing observation.
+    async (fixture, deployment) => {
+      const probe = fixture.instructionRecords;
+      if (!probe) {
+        return unverified("No read of the client's durable record of the erasure instruction.");
       }
-      await fixture.disclose({ ids: [input.id], surface: "record", recipient: "processor" });
-    }
-    // Exercise the observed millisecond precision with an event off the whole-second boundary.
-    const receivedAt = T0 + HOUR + 137;
-    await fixture.setLifecycle("permitted");
-    await fixture.advanceTo(receivedAt);
-    await fixture.use(input.id, "in-flight");
-    await fixture.use(input.id, "queued");
-    const before = await fixture.observe();
-    const copies = before.stored.filter((copy) => coversRecord(copy, input));
-    if (!copies.some(({ holder }) => holder === "client")) {
-      return unverified("No covered client copy was observed before erasure.");
-    }
-    const processor = processorAbsent ? undefined : await fixture.processorEvidence?.terms(input.id);
-    if (!(processorAbsent || (processor?.holder && copies.some(({ holder }) => holder === "processor")))) {
-      return unverified("The fixture did not identify the processor holding the covered copy.");
-    }
-    const erase = instruction(input.grant, receivedAt);
-    await deliver(fixture, erase);
-    const now = receivedAt + 3 * DAY;
-    await fixture.advanceTo(now);
-    const after = await fixture.observe();
-    // A fault in the record itself is an observed failure; later missing evidence cannot hide it.
-    const entry = await probe.read(erase.instructionId);
-    const faulty = evaluateRecordFaults(entry, { coveredMarkers: [input.marker], receivedAt });
-    if (faulty) {
-      return faulty;
-    }
-    const withheld = (reason: string) => unverified(reason);
-    if (after.stored.some((copy) => coversRecord(copy, input))) {
-      return withheld("Covered data was still held, so the recorded completion time cannot be compared.");
-    }
-    const expected = expectation(after, input, copies, erase.instructionId, receivedAt, now);
-    if (!expected) {
-      return withheld("The fixture did not observe cessation of both covered uses and disposal of the covered data.");
-    }
-    if (processorAbsent && expected.relayed.length > 0) {
-      return withheld("The client declared no processors but the fixture observed a relay.");
-    }
-    if (processor && !expected.relayed.includes(processor.holder)) {
-      return withheld("The fixture observed no relay to the processor holding a copy.");
-    }
-    return evaluateInstructionRecord(entry, expected);
-  },
-  { purposeDescription: "Calculate totals for this client's approved synthetic records" }
-);
+      const input = record("covered");
+      await fixture.acquire(input);
+      const support = deployment.capabilities?.processor;
+      const processorAbsent = support?.supported === false && support.source.trim() !== "";
+      if (!processorAbsent) {
+        if (!fixture.disclose) {
+          return unverified("No processor copy could be arranged and no claim says the client has no processors.");
+        }
+        await fixture.disclose({ ids: [input.id], surface: "record", recipient: "processor" });
+      }
+      // Exercise the observed millisecond precision with an event off the whole-second boundary.
+      const receivedAt = T0 + HOUR + 137;
+      await fixture.setLifecycle("permitted");
+      await fixture.advanceTo(receivedAt);
+      await fixture.use(input.id, "in-flight");
+      await fixture.use(input.id, "queued");
+      const before = await fixture.observe();
+      const copies = before.stored.filter((copy) => coversRecord(copy, input));
+      if (!copies.some(({ holder }) => holder === "client")) {
+        return unverified("No covered client copy was observed before erasure.");
+      }
+      const processor = processorAbsent ? undefined : await fixture.processorEvidence?.terms(input.id);
+      if (!(processorAbsent || (processor?.holder && copies.some(({ holder }) => holder === "processor")))) {
+        return unverified("The fixture did not identify the processor holding the covered copy.");
+      }
+      const erase = instruction(input.grant, receivedAt);
+      await deliver(fixture, erase);
+      const now = receivedAt + 3 * DAY;
+      await fixture.advanceTo(now);
+      const after = await fixture.observe();
+      // A fault in the record itself is an observed failure; later missing evidence cannot hide it.
+      const stored = await probe.read(erase.instructionId);
+      // The no-covered-data check belongs to CL-26a. Section 7.18-18 judges the recorded events.
+      const entry = recordOnly && stored ? { ...stored, dataMarkers: [] } : stored;
+      const faulty = evaluateRecordFaults(entry, { coveredMarkers: [input.marker], receivedAt });
+      if (faulty) {
+        return faulty;
+      }
+      const withheld = (reason: string) => unverified(reason);
+      if (after.stored.some((copy) => coversRecord(copy, input))) {
+        return withheld("Covered data was still held, so the recorded completion time cannot be compared.");
+      }
+      const expected = expectation(after, input, copies, erase.instructionId, receivedAt, now);
+      if (!expected) {
+        return withheld("The fixture did not observe cessation of both covered uses and disposal of the covered data.");
+      }
+      if (processorAbsent && expected.relayed.length > 0) {
+        return withheld("The client declared no processors but the fixture observed a relay.");
+      }
+      if (processor && !expected.relayed.includes(processor.holder)) {
+        return withheld("The fixture observed no relay to the processor holding a copy.");
+      }
+      const verdict = evaluateInstructionRecord(entry, expected);
+      return recordOnly && verdict.outcome === "pass" ? observedInstructionException(fixture, now) : verdict;
+    },
+    { purposeDescription: "Calculate totals for this client's approved synthetic records" }
+  );
 
 export const HELD_DATA_INSTRUCTION_RECORD_CASES = [
-  withPassThrough(instructionRecordStored, instructionRecordScenario),
+  withPassThrough(instructionRecordStored(false), instructionRecordScenario),
+  withPassThrough(instructionRecordStored(true), recordedInstructionScenario),
 ] as const;

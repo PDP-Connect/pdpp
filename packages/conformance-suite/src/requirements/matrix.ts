@@ -7246,13 +7246,14 @@ const SECTION_7: readonly ClauseEntry[] = [
     applicability: "always",
     observable: "black-box-http",
     partial: true,
+    partialRoles: ["authorization-server"],
     caseIds: [
       "AS-47/D3-recovery-only-queries-and-writes-covered-grants",
       "AS-47/rejects-malformed-and-unapproved-recovery-details",
       "CL-21/observed-client-recovery-request-carries-only-the-recovery-detail",
     ],
     gapNote:
-      "The AS refuses mixed ordinary/recovery and recovery with injected processing terms. The client case judges the detail types and read or processing request of the client's own captured recovery authorization requests. Without such records, or with a client that has captured none, the client's construction of recovery details stays unverified.",
+      "The AS refusal cases exercise mixed ordinary/recovery details and injected processing terms. Separately, the client case checks the original outgoing recovery request for all forbidden detail and authority fields.",
   },
   {
     clauseId: "7.22-2b",
@@ -7263,7 +7264,7 @@ const SECTION_7: readonly ClauseEntry[] = [
     specAnchor: "#lifecycle-recovery",
     applicability: "client sends a lifecycle recovery request",
     observable: "client-capture",
-    caseIds: ["CL-21/observed-client-recovery-request-asks-no-read-or-processing"],
+    caseIds: ["CL-21/observed-client-recovery-request-carries-only-the-recovery-detail"],
   },
   {
     clauseId: "7.22-3",
@@ -8749,10 +8750,7 @@ const SECTION_8: readonly ClauseEntry[] = [
     specAnchor: "#protected-resource-metadata",
     applicability: "always",
     observable: "client-capture",
-    partial: true,
     caseIds: ["CL-32/version-looking-query-base-does-not-select-the-http-contract"],
-    gapNote:
-      "Observes the PDPP-Version value on reads under two version-looking published bases against a plain base. Other version-looking forms (query parameters, host labels) and a client with no PDPP-Version header at all are compared only for equality.",
   },
   {
     clauseId: "8.5-8",
@@ -9034,7 +9032,7 @@ const SECTION_8: readonly ClauseEntry[] = [
     partial: true,
     caseIds: ["CL-11/empty-results-and-record-misses-stay-query-local"],
     gapNote:
-      "Observes an empty terminal list and a single-record 404. Tombstones, nonempty terminal pages and freshness displays remain unobserved.",
+      "Observes populated and empty terminal lists and a single-record 404. A tombstone from an incremental sync, evidence about freshness-dependent decisions and claims outside the caller output remain unobserved.",
   },
   {
     clauseId: "8.12-1",

@@ -6,7 +6,7 @@
 // The fixture owns the clock, so expiry is exercised by advancing it, never by waiting.
 
 import type { FamilyCase } from "../harness/runner.ts";
-import { HELD_DATA_CASES } from "./held-data.ts";
+import { HELD_DATA_CASES, HELD_DATA_RECEIPT_RECORD_CASES } from "./held-data.ts";
 import { HELD_DATA_CLOCK_CASES } from "./held-data-clock.ts";
 import { legacyFamilyCase } from "./held-data-family-legacy.ts";
 import type { HeldDataLabel } from "./held-data-family-records.ts";
@@ -18,6 +18,7 @@ import { RETENTION_FORMAT_CASES } from "./retention-format.ts";
 
 const LEGACY = [
   ...HELD_DATA_CASES,
+  ...HELD_DATA_RECEIPT_RECORD_CASES,
   ...HELD_DATA_CLOCK_CASES,
   ...HELD_DATA_RECONCILIATION_CASES,
   ...HELD_DATA_RECORD_CASES,
@@ -41,6 +42,9 @@ const BINDINGS: readonly (readonly [HeldDataLabel, string])[] = [
   ["C2-6+CL-22a", "CL-22/C2-outage-late-receipt-stops-use-at-once"],
   // CL-22c: redelivery keeps the first receipt and its deadline; the instruction is not restarted.
   ["C4-1+C4-2+CL-22c+7-erasure-1637", "CL-22/C4-first-receipt-survives-redelivery"],
+  ["7.18-9", "CL-22/records-first-authenticated-lifecycle-receipt"],
+  ["7.18-9", "CL-22/records-owner-delete-as-first-receipt"],
+  ["7.18-10", "CL-22/receipt-events-do-not-restart-deletion-deadline"],
   ["C6-2+7-erasure-1638", "CL-22/C4-retention-earlier-than-erasure"],
   ["HD-P2", "CL-22/P2-erases-only-withdrawn-child-lineage"],
   ["C5a-1", "CL-23/C5a-restart-older-state"],
@@ -83,10 +87,10 @@ const BINDINGS: readonly (readonly [HeldDataLabel, string])[] = [
   ["C1a-5+7-1608-5+CL-21c+7-reconciliation-1604", "CL-21/C1a-resumed-client-tries-before-ordinary-use"],
   // CL-21d: a failed or unanswered query is no reason to stop use the grant's terms permit.
   ["CL-21d", "CL-21/C1a-failed-query-does-not-stop-permitted-use"],
-  ["CL-20a+7.17-3", "CL-21/assessment-is-associated-with-its-original-request"],
-  ["CL-20a+7.17-3", "CL-21/assessment-redelivered-answer-is-not-a-new-assessment"],
-  ["CL-20a+7.17-3", "CL-21/assessment-retry-returning-earlier-answer-is-not-a-new-assessment"],
-  ["CL-20a+7.17-3", "CL-21/assessment-replay-after-restart-is-not-a-new-assessment"],
+  ["7.17-3", "CL-21/assessment-is-associated-with-its-original-request"],
+  ["7.17-3", "CL-21/assessment-redelivered-answer-is-not-a-new-assessment"],
+  ["7.17-3", "CL-21/assessment-retry-returning-earlier-answer-is-not-a-new-assessment"],
+  ["7.17-3", "CL-21/assessment-replay-after-restart-is-not-a-new-assessment"],
   ["CL-20a+7-1597-0", "CL-20/first-use-requires-a-positive-assessment"],
   ["CL-22b", "CL-22/regeneration-removes-the-old-derivative"],
   ["C9-1+7.18-17", "CL-23/C9-retention-record-and-report-allowed"],
@@ -97,6 +101,7 @@ const BINDINGS: readonly (readonly [HeldDataLabel, string])[] = [
   ["C8-1+C8-2", "CL-24/C8-processor-mixed-derivative-deleted-with-restart-after-receipt"],
   ["C8-2", "CL-22/C8-processor-mixed-derivative-regenerated-after-restart"],
   ["CL-26a", "CL-26/C4-instruction-record-holds-times-parties-and-no-data"],
+  ["7.18-18", "CL-26/instruction-record-matches-observed-events-and-parties"],
   ["CL-6a+7.24-4", "CL-23/invalid-retention-duration-is-already-due"],
   ["7-1648-0", "CL-22/C4-client-reports-receipt-and-deletion-completion"],
   ["C4-3", "CL-22/C4-received-report-gives-first-receipt"],
