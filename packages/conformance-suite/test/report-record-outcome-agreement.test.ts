@@ -17,9 +17,17 @@ import { FIXTURE_AUDITED_REVISION, hostedClientFixtureDeclarations } from "./fix
 
 const subject = { id: "hosted service", version: "0", limits: [] };
 const evidence = [{ source: "stand-in", observation: "observed" }] as const;
-const ROW = /^\s*(?<label>[A-Z][A-Za-z -]*?(?: \([^)]*\))*) · (?<id>[^\s·]+) · Core line \d+/u;
+const ROW = /^(?<label>.+?) · (?<id>\S+) · Core line \d+(?: · |$)/u;
+const OPTIONAL_ROW = /^OPTIONAL · (?<role>[a-z-]+) · (?<id>\S+) · Core line \d+$/u;
+const SHARED_ROW = /^(?<id>\S+) · Core line \d+ · (?<label>[^·]+)$/u;
+const OUTCOME = /^(?:PASS|FAIL|ADVISORY|OTHER PARTY|NOT APPLICABLE|NOT VERIFIED|NOT TESTED|OPTIONAL)$/u;
+const STATEMENT_LABELS = new Set([
+  "Needs the implementer's signed statement",
+  "Attested, not reviewed",
+  "Attested — reviewed",
+]);
 const CASE_ROW = /^CASE (?<seen>[A-Z -]+) \(record: (?<record>[A-Z -]+)\)$/u;
-const QUALIFIER = / \([^)]*\)$/u;
+const QUALIFIER = / \((?:service part|conditional on Account change|Account model)\)$/u;
 const TWO_CASES = [
   { caseId: "case-a", outcome: "pass", evidence },
   { caseId: "case-b", outcome: "not-verified", missingInput: "An input only the app holds", cause: "target" },
@@ -27,35 +35,59 @@ const TWO_CASES = [
 
 const words = (outcome: string) => outcome.replaceAll("-", " ").toUpperCase();
 
-/** Every row of the Markdown that names a record, with the outcome its label states for that record. */
-function printedRows(markdown: string): { id: string; label: string; stated: string }[] {
-  const rows: { id: string; label: string; stated: string }[] = [];
-  for (const line of markdown.split("\n")) {
-    const match = ROW.exec(line.trimEnd());
-    if (!(match?.groups?.label && match.groups.id)) {
+/** Every row that declares a Core-line record is parsed, or fails with its line. */
+type PrintedRow = { id: string; label: string; stated: string; optionalRole?: string };
+
+function printedRows(markdown: string): PrintedRow[] {
+  const rows: PrintedRow[] = [];
+  for (const [index, raw] of markdown.split("\n").entries()) {
+    const line = raw.trim();
+    if (!/ · Core line \d+/u.test(line)) {
       continue;
     }
-    const { label, id } = match.groups;
-    // A case row states its own case result, and names the record's outcome in brackets.
-    const stated = CASE_ROW.exec(label)?.groups?.record ?? label.replace(QUALIFIER, "");
-    rows.push({ id, label, stated: stated.replaceAll("-", " ").replace("NOT TESTED DIRECTLY", "NOT TESTED") });
+    const optional = OPTIONAL_ROW.exec(line)?.groups;
+    const parts = optional ?? ROW.exec(line)?.groups ?? SHARED_ROW.exec(line)?.groups;
+    const id = parts?.id;
+    const label = optional ? "OPTIONAL" : parts?.label;
+    assert.ok(id && label, `Unrecognized record row at Markdown line ${index + 1}: ${line}`);
+    const caseMatch = CASE_ROW.exec(label)?.groups;
+    const normalized = (value: string) =>
+      value.replaceAll("-", " ").toUpperCase().replace("NOT TESTED DIRECTLY", "NOT TESTED");
+    if (caseMatch?.seen !== undefined) {
+      assert.match(normalized(caseMatch.seen), OUTCOME, `Unrecognized case label for ${id}: ${label}`);
+    }
+    const stated = STATEMENT_LABELS.has(label)
+      ? "NOT VERIFIED"
+      : normalized(caseMatch?.record ?? label.replace(QUALIFIER, ""));
+    assert.match(stated, OUTCOME, `Unrecognized record label for ${id}: ${label}`);
+    rows.push({ id, label, stated, ...(optional?.role && { optionalRole: optional.role }) });
   }
   return rows;
 }
 
-function assertEveryPrintedOutcomeIsTheJsonOutcome(report: AssessmentReport) {
-  const markdown = renderAssessmentMarkdown(report);
+function assertEveryPrintedOutcomeIsTheJsonOutcome(
+  report: AssessmentReport,
+  markdown = renderAssessmentMarkdown(report)
+) {
   const json = JSON.parse(JSON.stringify(report)) as AssessmentReport;
   const outcomes = new Map(json.records.map((row) => [row.record.id, words(row.outcome)]));
+  const roles = new Map(json.records.map(({ record }) => [record.id, record.role]));
   const rows = printedRows(markdown);
   assert.ok(rows.length > 0, "the Markdown prints rows");
-  for (const { id, label, stated } of rows) {
-    if (!outcomes.has(id)) {
-      continue;
+  for (const { id, label, stated, optionalRole } of rows) {
+    if (optionalRole !== undefined) {
+      assert.equal(optionalRole, roles.get(id), `${id} is printed under the wrong role`);
     }
+    assert.ok(outcomes.has(id), `${id} is printed but not in JSON`);
     assert.equal(stated, outcomes.get(id), `${id} is printed as "${label}"`);
     if (stated !== "PASS") {
       assert.ok(!label.startsWith("PASS"), `${id}: a PASS label on a record that is ${stated}`);
+    }
+  }
+  const shown = new Set(rows.map(({ id }) => id));
+  for (const { record, outcome } of json.records) {
+    if (outcome !== "optional") {
+      assert.ok(shown.has(record.id), `${record.id} is missing from the Markdown`);
     }
   }
   return { rows, outcomes };
@@ -112,13 +144,7 @@ test("for every record of a full hosted-client report, the printed outcome is th
   for (const wanted of ["pass", "fail", "other-party", "not-applicable", "not-verified"] as const) {
     assert.ok(outcomes.has(wanted), `the fixture report holds a ${wanted} record`);
   }
-  const { rows, outcomes: printed } = assertEveryPrintedOutcomeIsTheJsonOutcome(report);
-  const shown = new Set(rows.map(({ id }) => id));
-  for (const row of report.records) {
-    if (row.outcome !== "optional") {
-      assert.ok(shown.has(row.record.id) || !printed.has(row.record.id), `${row.record.id} is printed`);
-    }
-  }
+  const { rows } = assertEveryPrintedOutcomeIsTheJsonOutcome(report);
   // Other-party duties stay apart: none prints a PASS row, and they are not counted as passes.
   const apart = new Set(
     report.records.filter(({ outcome }) => outcome === "other-party").map(({ record }) => record.id)
@@ -137,4 +163,42 @@ test("a stale hosted statement prints its passing case as a case result, not as 
   const report = assessPlan({ subject, plan, results });
   assert.ok(report.records.some(({ outcome, basis }) => outcome === "not-verified" && basis === "stale-declaration"));
   assertEveryPrintedOutcomeIsTheJsonOutcome(report);
+});
+
+test("guard recognizes optional role columns and signed statements, and rejects unknown or omitted rows", () => {
+  const signed = CORE_RECORDS.find(({ id }) => id === "5.R868-1");
+  const may = CORE_RECORDS.find(({ id }) => id === "4.7-33");
+  assert.ok(signed && may);
+  const optional = { ...may, id: "renderer-optional-fixture" };
+  const plan = buildAssessmentPlan({
+    roles: ["client", signed.role],
+    artifacts: ["source-declaration"],
+    records: [signed, optional],
+    cases: [],
+    notTested: [],
+  });
+  const report = assessPlan({ subject, plan, results: [] });
+  const markdown = renderAssessmentMarkdown(report);
+  assert.match(markdown, /Needs the implementer's signed statement · 5\.R868-1 · Core line 868/u);
+  assert.match(markdown, /OPTIONAL · client · renderer-optional-fixture · Core line 445/u);
+  assertEveryPrintedOutcomeIsTheJsonOutcome(report, markdown);
+  assert.throws(
+    () =>
+      assertEveryPrintedOutcomeIsTheJsonOutcome(
+        report,
+        markdown.replace("Needs the implementer's signed statement ·", "Unsupported statement label ·")
+      ),
+    /Unrecognized record label for 5\.R868-1/u
+  );
+  assert.throws(
+    () =>
+      assertEveryPrintedOutcomeIsTheJsonOutcome(
+        report,
+        markdown
+          .split("\n")
+          .filter((line) => !line.includes(" · 5.R868-1 · Core line "))
+          .join("\n")
+      ),
+    /5\.R868-1 is missing from the Markdown/u
+  );
 });
