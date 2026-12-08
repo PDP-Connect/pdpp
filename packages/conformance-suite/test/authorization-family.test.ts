@@ -158,6 +158,7 @@ const ALSO_OBSERVED_BY: Readonly<Record<string, readonly string[]>> = {
   // The fixture's historical AS-46a switch removes the narrowing disposition disclosure
   // in Core 2562; it is witnessed under AS-46c, not the security-revocation duty AS-46a.
   "AS-46a": ["AS-46a/authorization-family-narrowing-by-revoke-and-reissue"],
+  "7.15-10": ["AS-46a/authorization-family-narrowing-by-revoke-and-reissue"],
   // The AS-14a fault accepts an unsupported permission, which the AS-33 metadata case refuses (Core 6.9).
   "AS-14a": ["AS-33/authorization-family-detail-metadata"],
   // Core 6.R1091-2: a review that omits the purpose description also loses the purpose text the inert-sink case reads.

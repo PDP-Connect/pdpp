@@ -1535,6 +1535,19 @@ export const AUTHORIZATION_GRANT_CASES = [
     );
   }),
 
+  defineAuthorizationCase(["7.15-10"], "owner-ending-disposition-choice", async (family) => {
+    const open = input(family.narrowing, "Interactive owner ending review");
+    const old = await issue(family, selection(continuous));
+    const grantId = input(text(old.grant.grant_id), "Issued grant for the owner review");
+    const review = input(await open(grantId), "Owner review before ending the grant");
+    return observed(
+      "Owner review before confirmation",
+      review.keep.trim().length > 0 && review.delete.trim().length > 0 && review.preselected === null,
+      "The owner review offered keep and delete with neither preselected.",
+      "The owner review omitted a disposition or preselected one."
+    );
+  }),
+
   defineAuthorizationCase(
     ["AS-46a", "AS-46b", "AS-46c", "AS-46d"],
     "narrowing-by-revoke-and-reissue",

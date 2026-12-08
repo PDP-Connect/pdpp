@@ -774,7 +774,7 @@ export function createAuthorizationStandIn(
         return null;
       }
       return {
-        preselected: null,
+        preselected: fault === "7.15-10" ? "keep" : null,
         keep: "The client can keep using its existing copy on the old grant's terms, including data outside the new grant.",
         delete:
           fault === "AS-46a"
