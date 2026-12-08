@@ -56,10 +56,11 @@ async function runCaseResult(
 }
 
 // A case is cited by a fault when it names the fault or a record the fault is named to fail.
+// A table entry names a record id or, for a record shared by two cases, one case id.
+const namedFor = (fault: string) => FAULT_FAILS[fault as TokenLifecycleFault];
 const cites = (testCase: FamilyCase<"tokens">, fault: string) =>
-  testCase.requirements.some(
-    ({ id }) => id === fault || (FAULT_FAILS[fault as TokenLifecycleFault]?.includes(id) ?? false)
-  );
+  testCase.requirements.some(({ id }) => id === fault || (namedFor(fault)?.includes(id) ?? false)) ||
+  (namedFor(fault)?.includes(testCase.caseId) ?? false);
 
 function expectedCleanOutcome(caseId: string): string {
   if (NOT_APPLICABLE_IN_CLEAN_RUN.includes(caseId)) {
@@ -84,9 +85,9 @@ test("each token and lifecycle case passes clean and contributes to a complete s
     const expected = expectedCleanOutcome(result.caseId);
     assert.equal(result.outcome, expected, JSON.stringify(result));
   }
-  assert.equal(clean.filter(({ outcome }) => outcome === "not-applicable").length, 2);
-  assert.equal(clean.filter(({ outcome }) => outcome === "pass").length, 29);
-  assert.equal(clean.filter(({ outcome }) => outcome === "not-verified").length, 11);
+  assert.equal(clean.filter(({ outcome }) => outcome === "not-applicable").length, 3);
+  assert.equal(clean.filter(({ outcome }) => outcome === "pass").length, 36);
+  assert.equal(clean.filter(({ outcome }) => outcome === "not-verified").length, 15);
   for (const result of clean) {
     if (result.outcome === "pass") {
       assert.ok(
@@ -116,11 +117,16 @@ const UNJUDGED_BY_DESIGN = [
   "AS-20/token-family-no-single-use-refresh-token@S10-token-security-21b",
   "AS-35/token-family-continuous-token-finite-expiration@8.L2000b",
   "AS-10/token-family-first-single-use-window@7.L1483-1",
+  "8.L1995a/token-family-introspection-response-members@8.L2002a",
+  "8.L1995a/token-family-introspection-response-members@8.L2002b",
+  "8.L1995a/token-family-introspection-response-members@8.L2006a",
+  "8.L1995a/token-family-introspection-response-members@AS-18a",
 ];
 /** Assertions whose Core condition is absent on a clean run: the token has an expiration, so the no-expiration duty is not triggered. */
 const NOT_APPLICABLE_IN_CLEAN_RUN = [
   "AS-35/token-family-continuous-token-finite-expiration@S10-token-security-8",
   "AS-35/token-family-continuous-token-finite-expiration@S10-token-security-9",
+  "8.L1995a/token-family-introspection-response-members@S10-token-security-3",
 ];
 const unverifiedInCleanRun = (caseId: string) =>
   [...UNVERIFIED_PREFIXES].some((prefix) => caseId.startsWith(prefix)) ||
@@ -136,6 +142,27 @@ const FAULT_FAILS: Partial<Record<TokenLifecycleFault, readonly string[]>> = {
   // Without an expiration a continuous token is a SHOULD fail (Core 1484). The refresh-issued token is the S10-token-security-6 record.
   "AS-35": ["AS-35", "AS-35b", "7-1484-4", "7-1484-4b", "S10-token-security-6"],
   "AS-10": ["8.L2000a"],
+  "AS-9": ["AS-9", "8.L1999a", "8.L2028a"],
+  "8.L1995a": ["8.L1995a"],
+  // A missing or wrong member also fails the binding case (AS-9) and, for the authorization details, the refresh result (AS-32).
+  "8.L1996a": ["8.L1996a", "AS-9"],
+  "8.L1998a": ["8.L1998a", "AS-9"],
+  "8.L2001a": ["8.L2001a", "AS-9", "AS-32"],
+  "8.L2028a": ["8.L2028a", "AS-9", "AS-32"],
+  "AS-18b": ["AS-18b"],
+  // Introspection that reports a revoked self-contained token active breaks every case that revokes and then introspects.
+  "S10-token-security-3": [
+    "AS-8",
+    "S10-revocation-20",
+    "AS-10",
+    "AS-20",
+    "S10-token-security-6",
+    "S10-token-security-13",
+    "S10-token-security-16",
+    "S10-token-security-17",
+    "AS-44c/token-family-expiry-yields-no-token",
+    "S10-token-security-3",
+  ],
   "S10-token-security-7": ["S10-token-security-7"],
   "S10-token-security-8": ["S10-token-security-8"],
   "S10-token-security-9": [
@@ -170,15 +197,16 @@ for (const fault of TOKEN_LIFECYCLE_FAULTS) {
     const results = (await Promise.all(TOKEN_LIFECYCLE_CASES.map((testCase) => run(testCase, fault)))).flat();
     const report = buildAssessmentReport({ subject, plan, results });
     const failures = [...report.required, ...report.should].filter(({ outcome }) => outcome === "fail");
-    const named = FAULT_FAILS[fault];
+    const named = namedFor(fault);
     assert.deepEqual(
       failures.map(({ caseId }) => caseId).sort((a, b) => a.localeCompare(b)),
       TOKEN_LIFECYCLE_CASES.filter((testCase) => cites(testCase, fault))
-        .flatMap(familyPlanItems)
-        .filter(
-          ({ requirement }) =>
-            named?.includes(requirement.id) ??
-            !((fault === "AS-44i" && requirement.id === "7.23-34") || fault === "AS-10" || fault === "AS-35")
+        .flatMap((testCase) =>
+          familyPlanItems(testCase).filter(({ requirement }) =>
+            named
+              ? named.includes(requirement.id) || named.includes(testCase.caseId)
+              : !((fault === "AS-44i" && requirement.id === "7.23-34") || fault === "AS-10" || fault === "AS-35")
+          )
         )
         .map(({ caseId }) => caseId)
         .sort((a, b) => a.localeCompare(b)),
@@ -191,6 +219,8 @@ for (const fault of TOKEN_LIFECYCLE_FAULTS) {
           (([...UNVERIFIED_PREFIXES, "AS-35/", "AS-20/"].some((prefix) => result.caseId.startsWith(prefix)) ||
             UNVERIFIED_RECORDS.includes(result.caseId as (typeof UNVERIFIED_RECORDS)[number])) &&
             result.outcome === "not-verified") ||
+          // Without a boolean active member, every case that starts from an active token is not verified, with its missing input named.
+          (fault === "8.L1995a" && result.outcome === "not-verified") ||
           (UNJUDGED_BY_DESIGN.includes(result.caseId) && result.outcome === "not-verified") ||
           (NOT_APPLICABLE_IN_CLEAN_RUN.includes(result.caseId) && result.outcome === "not-applicable"),
         JSON.stringify(result)

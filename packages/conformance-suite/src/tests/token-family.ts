@@ -1806,6 +1806,168 @@ const inactiveBearer = defineCase("RS-19", "token-family-rejects-unknown-bearer"
   );
 });
 
+const SELF_CONTAINED_SHAPE = /^[\w-]+\.[\w-]+\.[\w-]+$/u;
+const SELF_CONTAINED_CONDITION = {
+  coreLine: 2730,
+  condition: "The deployment uses self-contained JWT access tokens",
+} as const;
+const isGrantElement = (value: unknown) => {
+  const element = object(value);
+  return text(element.type) !== undefined && typeof element.grant === "object" && element.grant !== null;
+};
+
+/**
+ * S10-token-security-3: an opaque token is not a self-contained JWT, so the clause does not apply. A self-contained
+ * token must stop reading active when its grant is revoked, because introspection cannot be the sole mechanism.
+ */
+async function selfContainedRevocation(
+  family: CapturingTokenFamily,
+  granted: { readonly token: string; readonly id: string }
+): Promise<AssertionOutcome> {
+  if (!SELF_CONTAINED_SHAPE.test(granted.token)) {
+    return {
+      outcome: "not-applicable",
+      condition: SELF_CONTAINED_CONDITION,
+      evidence: [
+        {
+          source: "Issued access token",
+          observation: "The access token is opaque: it is not in the three-part shape of a self-contained token.",
+        },
+      ],
+    };
+  }
+  const end = family.controls?.endGrant;
+  if (!end) {
+    return unresolved("Revocation of the self-contained access token", "Synthetic owner revocation control");
+  }
+  await end(granted.id, "keep");
+  const after = tokenObservation(await family.introspect(granted.token).catch(() => undefined));
+  const source = "Introspection after owner revocation of the self-contained token";
+  if (after.active === true) {
+    return observed(
+      source,
+      false,
+      "",
+      "The self-contained access token stayed active after its grant was revoked, so introspection is not the revocation mechanism."
+    );
+  }
+  if (after.active !== false) {
+    return unresolved(source, "A decoded post-revocation active decision");
+  }
+  return observed(
+    source,
+    true,
+    "The self-contained access token was inactive after its grant was revoked.",
+    "Introspection did not report the revoked self-contained token inactive."
+  );
+}
+
+/**
+ * 8.L1995a and its siblings: the members a client-facing introspection response carries, each judged on
+ * one positive response. Bindings (AS-18a, 8.L2002a, 8.L2002b, 8.L2006a) are RS-facing and are not judged here.
+ */
+const introspectionMembers = defineCase(
+  "8.L1995a",
+  "token-family-introspection-response-members",
+  async (family) => {
+    const { capture } = family;
+    const as = await oauth(family);
+    const granted = await issue(family, as);
+    const status = tokenObservation(await family.introspect(granted.token).catch(() => undefined));
+    const { body } = status;
+    const decoded = Object.keys(body).length > 0;
+    const details = rows(body.authorization_details);
+    const source = "Token introspection for the issued client token";
+    const member = (matches: boolean, success: string, failure: string) =>
+      decoded
+        ? observed(source, matches, success, failure)
+        : unresolved(source, "A decoded introspection response for the issued token");
+    const ROUTE = ["Token introspection"] as const;
+    return {
+      byRecord: {
+        "8.L1995a": capture.attach(
+          member(
+            body.active === true,
+            "The introspection response reported the issued token active as a boolean.",
+            "The introspection response for the issued token lacked a boolean active member set to true."
+          ),
+          "case",
+          ROUTE
+        ),
+        "8.L1996a": capture.attach(
+          member(
+            body.pdpp_token_kind === "client",
+            "The introspection response named the token kind client.",
+            "The introspection response did not name the issued client token's kind as client."
+          ),
+          "case",
+          ROUTE
+        ),
+        "8.L1998a": capture.attach(
+          member(
+            text(body.client_id) !== undefined,
+            "The introspection response carried client_id for the client token.",
+            "The introspection response omitted client_id for the client token."
+          ),
+          "case",
+          ROUTE
+        ),
+        "8.L1999a": capture.attach(
+          member(
+            text(body.grant_id) !== undefined,
+            "The introspection response carried grant_id for the client token.",
+            "The introspection response omitted grant_id for the client token."
+          ),
+          "case",
+          ROUTE
+        ),
+        "8.L2001a": capture.attach(
+          member(
+            details.length > 0 && details.every(isGrantElement),
+            "Each authorization_details element carried a type and a grant object.",
+            "An authorization_details element lacked a type or a grant object."
+          ),
+          "case",
+          ROUTE
+        ),
+        "8.L2028a": capture.attach(
+          member(
+            details.length === 1 && body.grant_id === granted.id,
+            "The client token was bound to exactly one grant, the one issued.",
+            "The client token was not bound to exactly the issued grant."
+          ),
+          "case",
+          ROUTE
+        ),
+        "AS-18b": capture.attach(
+          member(
+            !("pdpp_instance_bindings" in body),
+            "The client-facing introspection response carried no pdpp_instance_bindings.",
+            "The client-facing introspection response carried pdpp_instance_bindings, which the AS must not return to a client."
+          ),
+          "case",
+          ROUTE
+        ),
+        "S10-token-security-3": capture.attach(await selfContainedRevocation(family, granted), "case", ROUTE),
+      },
+    };
+  },
+  [
+    "8.L1996a",
+    "8.L1998a",
+    "8.L1999a",
+    "8.L2001a",
+    "8.L2028a",
+    "AS-18a",
+    "AS-18b",
+    "8.L2002a",
+    "8.L2002b",
+    "8.L2006a",
+    "S10-token-security-3",
+  ],
+  "per-record"
+);
+
 export const TOKEN_LIFECYCLE_CASES: readonly FamilyCase<"tokens">[] = [
   revocationStatus,
   binding,
@@ -1822,6 +1984,7 @@ export const TOKEN_LIFECYCLE_CASES: readonly FamilyCase<"tokens">[] = [
   endedByExpiry,
   bindingsKept,
   inactiveBearer,
+  introspectionMembers,
 ].map((testCase) => {
   const assessed = judged(testCase);
   return assessed.caseId === "AS-44i/token-family-ended-grant-bindings-kept-while-erasure-is-owed"
