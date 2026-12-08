@@ -106,6 +106,16 @@ const invalidExcluded = defineCase(
         `A valid record returned ${valid.status}${valid.status === 200 ? " without the record in its envelope" : ""}.`,
         "A protocol decision for the valid resource-server reply"
       );
+      const list = await seen.get(family, `/streams/${entry.stream}/records`, { token, query: { limit: "100" } });
+      seen.expectResponse(
+        list,
+        list.status === 200 &&
+          ids(list).includes(entry.valid) &&
+          entry.invalid.every(({ id }) => !ids(list).includes(id)),
+        "An ordinary list included the valid witness and excluded records with invalid time.",
+        "The time-constrained list lost its valid witness or disclosed a record with invalid time.",
+        "A protocol reply for the time-constrained ordinary list"
+      );
       if (entry.synced) {
         const sync = await seen.get(family, `/streams/${entry.stream}/records`, {
           token,
@@ -120,7 +130,10 @@ const invalidExcluded = defineCase(
         );
       }
     }
-    return seen.outcome();
+    return seen.sampledOutcome(
+      "RS-22c/absent-or-invalid-time-excluded-everywhere",
+      "Ordinary lists, record details and the arranged initial syncs under a frozen time constraint"
+    );
   }
 );
 
@@ -332,10 +345,24 @@ const blobInstance = defineCase("blob-fetch-requires-instance-id", ["RS-23e", "8
       "The blob response without instance_id did not satisfy the required refusal."
     );
   });
+  const uncovered = new Observation("Blob fetch with an uncovered instance selector", true);
+  const uncoveredOutcome = await observeLeg(uncovered, async () => {
+    input(controlPassed, "A working blob URL before substituting an uncovered instance");
+    const wrongUrl = new URL(fetchUrl);
+    wrongUrl.searchParams.set("instance_id", instances.absent);
+    const reply = await uncovered.raw(family, wrongUrl.href, { token });
+    expectBlobRefusal(
+      uncovered,
+      reply,
+      matchesResourceError(reply, "blob_not_found"),
+      "An uncovered instance could not fetch the blob.",
+      "The blob request with an uncovered instance did not return 404 blob_not_found."
+    );
+  });
   return {
     byRecord: {
-      "RS-23e": joinOutcomes([located.outcome(), selectedOutcome, bareOutcome]),
-      "8.15-1": joinOutcomes([selectedOutcome, bareOutcome]),
+      "RS-23e": joinOutcomes([located.outcome(), selectedOutcome, bareOutcome, uncoveredOutcome]),
+      "8.15-1": joinOutcomes([selectedOutcome, bareOutcome, uncoveredOutcome]),
       "8.15-2": bareOutcome,
     },
   };
@@ -352,7 +379,7 @@ const noNulls = defineCase("withheld-members-are-absent", ["RS-26a", "4.3-3", "4
     list,
     list.status === 200 &&
       dataOf(list).length > 0 &&
-      dataOf(list).every((row) => sameSet(keys(row.data), ["id", "title"])),
+      dataOf(list).every((row) => keys(row.data).every((field) => field === "id" || field === "title")),
     "Disclosed data held only granted members, with nothing standing in for withheld ones.",
     "A record carried members beyond the grant.",
     "A protocol decision for the list resource-server reply"
@@ -369,6 +396,12 @@ const requiredFloor = defineCase(
     const { token } = await grantOf(family, [
       { name: names.primary, fields: ["id", "title", "body"], instanceIds: [instances.first] },
     ]);
+    const path = `/streams/${names.primary}/records`;
+    const baseline = await seen.get(family, path, { token, query: { limit: "100" } });
+    const originalById = new Map(dataOf(baseline).map((row) => [row.id, object(row.data)]));
+    if (!decodedListReply(baseline) || originalById.size === 0) {
+      return seen.unobservable("A client list showing the stored members before sparse projection");
+    }
     const list = await seen.get(family, `/streams/${names.primary}/records`, {
       token,
       query: { fields: "title", limit: "100" },
@@ -377,14 +410,25 @@ const requiredFloor = defineCase(
       list,
       list.status === 200 &&
         dataOf(list).length > 0 &&
-        dataOf(list).every(
-          (row) => typeof object(row.data).id === "string" && typeof object(row.data).title === "string"
-        ),
-      "A sparse request kept the grant's required id with the requested title.",
-      "A sparse request dropped the grant's required id or the requested title.",
+        dataOf(list).every((row) => {
+          const original = originalById.get(row.id);
+          const data = object(row.data);
+          return (
+            original !== undefined &&
+            isDeepStrictEqual(
+              data,
+              Object.fromEntries(Object.entries(original).filter(([name]) => name === "id" || name === "title"))
+            )
+          );
+        }),
+      "A sparse request kept the grant's required and requested stored fields.",
+      "A sparse request changed the stored projection or returned an unrequested member.",
       "A protocol decision for the list resource-server reply"
     );
-    return seen.outcome();
+    return seen.sampledOutcome(
+      "RS-30c/required-fields-survive-narrowing",
+      "Record data in a sparse client list compared with the stored fields visible before narrowing"
+    );
   }
 );
 
@@ -545,6 +589,17 @@ const defaultOrder: FamilyCase<"resources"> = {
         "Ascending order did not follow the expected key order.",
         "A protocol decision for the ascending resource-server reply"
       );
+      const descending = await direction.get(family, `/streams/${names.primary}/records`, {
+        token: byKey.token,
+        query: { limit: "100", order: "desc" },
+      });
+      direction.expectResponse(
+        descending,
+        descending.status === 200 && order(descending) === keyDesc,
+        "Explicit order=desc used the same key order as the default.",
+        "Explicit order=desc did not follow descending record-key order.",
+        "A protocol response to explicit order=desc"
+      );
       const withField = await dated.get(family, `/streams/${names.primary}/records`, {
         token: byDate.token,
         query: { limit: "100" },
@@ -664,15 +719,12 @@ const topLevelFields = defineCase("fields-are-top-level-names-only", ["8.L2223c"
     token,
     query: { fields: "id,title.x" },
   });
-  seen.expectDecision(
-    resourceDecision(
-      response,
-      () => response.status === 400 && errorOf(response).code === "invalid_request",
-      "decoded invalid_request or a decoded list response",
-      decodedListReply(response)
-    ),
+  seen.expectResponse(
+    response,
+    matchesResourceError(response, "invalid_request"),
     "A dotted name in fields was refused as invalid_request.",
-    `A dotted name in fields returned ${response.status}; fields names top-level fields only.`
+    `A dotted name in fields returned HTTP ${response.status} without the required 400 invalid_request.`,
+    "A resource response to the dotted field request"
   );
   return seen.outcome();
 });

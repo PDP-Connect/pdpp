@@ -300,3 +300,85 @@ test("the unedited stand-in still passes the cases above", async () => {
     assert.equal(await verdict(id, {}), "pass", id);
   }
 });
+
+test("the time filter excludes an invalid row from the ordinary list as well as the detail read", async () => {
+  const answer = await verdict("RS-22c", (peer) => {
+    const [entry] = peer.fixture.cast.time.constrained;
+    const [excluded] = entry?.invalid ?? [];
+    assert.ok(excluded);
+    return {
+      edit: (exchange, response) => {
+        if (!isList(exchange) || sinceOf(exchange) !== null || response.status !== 200) {
+          return response;
+        }
+        const body = parsed(response);
+        return json(response, { ...body, data: [...rowsOf(body), { id: excluded.id }] });
+      },
+    };
+  });
+  assert.equal(answer, "fail");
+});
+
+test("a client field permitted by the grant can be absent from a stored record", async () => {
+  const outcome = await verdict("RS-26a", {
+    edit: (exchange, response) => {
+      if (!isList(exchange) || response.status !== 200) {
+        return response;
+      }
+      const body = parsed(response);
+      const data = rowsOf(body).map((row) => ({ ...row, data: { id: row.id } }));
+      return json(response, { ...body, data });
+    },
+  });
+  assert.equal(outcome, "pass");
+});
+
+test("a sparse read may not return a granted field the client did not request", async () => {
+  const outcome = await verdict("RS-30c", {
+    edit: (exchange, response) => {
+      if (exchange.url.searchParams.get("fields") !== "title" || response.status !== 200) {
+        return response;
+      }
+      const body = parsed(response);
+      const data = rowsOf(body).map((row) => ({ ...row, data: { ...(row.data as object), body: "unrequested" } }));
+      return json(response, { ...body, data });
+    },
+  });
+  assert.equal(outcome, "fail");
+});
+
+test("order=desc is tested even if the resource server sorts the default request correctly", async () => {
+  const outcome = await verdict("RS-33a", {
+    edit: (exchange, response) => {
+      if (exchange.url.searchParams.get("order") !== "desc" || response.status !== 200) {
+        return response;
+      }
+      const body = parsed(response);
+      return json(response, { ...body, data: rowsOf(body).toReversed() });
+    },
+  });
+  assert.equal(outcome, "fail");
+});
+
+test("the blob selector must not be ignored when it names an uncovered instance", async () => {
+  const outcome = await verdict("RS-23e", (peer) => ({
+    answer: ({ url }) =>
+      BLOB.test(url.pathname) && url.searchParams.get("instance_id") === peer.fixture.cast.instances.absent
+        ? { status: 200, headers: { "content-type": "application/octet-stream" }, body: "unexpected bytes" }
+        : undefined,
+  }));
+  assert.equal(outcome, "fail");
+});
+
+test("a dotted field refusal must use the type assigned to invalid_request", async () => {
+  const outcome = await verdict("8.L2223c", {
+    edit: (exchange, response) => {
+      if (exchange.url.searchParams.get("fields") !== "id,title.x" || response.status !== 400) {
+        return response;
+      }
+      const body = parsed(response);
+      return json(response, { ...body, error: { ...(body.error as object), type: "permission_error" } });
+    },
+  });
+  assert.equal(outcome, "fail");
+});
