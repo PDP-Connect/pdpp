@@ -11,6 +11,7 @@ import type {
 } from "../harness/families/authorization.ts";
 import { grantSchemaViolations } from "../harness/grant-schema.ts";
 import { isNonDecision } from "../harness/http.ts";
+import { captureBodyShape } from "../harness/http-evidence-shape.ts";
 import { MissingFamilyInput } from "../harness/runner.ts";
 import { SELECTION_FIXTURE as FIXTURE, DECLARATION_SELECTION_FIXTURE as SEEDS } from "../harness/selection-fixture.ts";
 import type { AssertionOutcome } from "../report/result.ts";
@@ -1547,6 +1548,78 @@ export const AUTHORIZATION_GRANT_CASES = [
       "The owner review omitted a disposition or preselected one."
     );
   }),
+
+  defineAuthorizationCase(["7.12-1"], "owner-revokes-before-narrower-grant", async (family) => {
+    const open = input(family.narrowing, "Owner withdrawal to narrow a grant");
+    const inspect = input(family.introspect, "Grant activity observation");
+    const old = await issue(family, selection({ ...continuous, streams: [{ ...plain, fields: ["*"] }] }));
+    const id = input(text(old.grant.grant_id), "Original grant");
+    const token = input(text(old.body.access_token), "Original issued access");
+    const review = input(await open(id), "Owner withdrawal decision");
+    const before = record(await inspect(token)).active;
+    await review.finish("keep");
+    const after = record(await inspect(token)).active;
+    if (before === true && after === true) {
+      return observed(
+        "Owner withdrawal and original grant activity",
+        false,
+        "",
+        "The old grant was still active after the owner confirmed withdrawal."
+      );
+    }
+    const outcome = await attempt(family, selection(continuous));
+    const distinct = outcome.issued && outcome.grant.grant_id !== id;
+    const narrower = outcome.issued && isNarrower(old.grant, outcome.grant);
+    const evidence = [
+      {
+        source: "Owner ending action and original grant observation",
+        observation: captureBodyShape({ before, after, distinct, narrower }, true),
+      },
+    ] as const;
+    if (before === true && outcome.issued && !(distinct && narrower)) {
+      return {
+        outcome: "fail",
+        detail: "The owner did not revoke the old grant before issuing a distinct narrower one.",
+        evidence,
+      };
+    }
+    if (before !== true || after !== false || !distinct || !narrower) {
+      return {
+        outcome: "not-verified",
+        missingInput: "An active original grant, its owner ending, and issuance of a distinct narrower grant.",
+      };
+    }
+    return withExchangeEvidence({ outcome: "pass", evidence }, await exchangeEvidence(old.response, outcome.response));
+  }),
+
+  ...(
+    [
+      ["7.12-2", "narrowing-explains-delete", "delete", DELETE_DISCLOSURE],
+      ["7.12-3", "narrowing-explains-keep", "keep", KEEP_DISCLOSURE],
+    ] as const
+  ).map(([id, suffix, option, requiredDisclosure]) =>
+    defineAuthorizationCase([id], suffix, async (family) => {
+      const open = input(family.narrowing, "Owner-facing narrowing review");
+      const old = await issue(family, selection(continuous));
+      const grantId = input(text(old.grant.grant_id), "Original grant for the owner choice");
+      const review = input(await open(grantId), "Owner review before final confirmation");
+      const shown = review[option];
+      const complete = requiredDisclosure.test(shown);
+      const evidence = [
+        {
+          source: "Owner narrowing option before confirmation",
+          observation: `The ${option} disclosure was ${complete ? "complete" : "incomplete"}. ${captureBodyShape({ present: shown.length > 0, complete }, true)}`,
+        },
+      ] as const;
+      return complete
+        ? { outcome: "pass", evidence }
+        : {
+            outcome: "fail",
+            detail: `The owner narrowing review omitted the required ${option} consequence.`,
+            evidence,
+          };
+    })
+  ),
 
   defineAuthorizationCase(
     ["AS-46a", "AS-46b", "AS-46c", "AS-46d"],

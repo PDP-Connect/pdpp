@@ -157,7 +157,13 @@ const ALSO_OBSERVED_BY: Readonly<Record<string, readonly string[]>> = {
   "AS-27c": ["AS-27d/authorization-family-owner-declaration-failure-is-eligibility"],
   // The fixture's historical AS-46a switch removes the narrowing disposition disclosure
   // in Core 2562; it is witnessed under AS-46c, not the security-revocation duty AS-46a.
-  "AS-46a": ["AS-46a/authorization-family-narrowing-by-revoke-and-reissue"],
+  "AS-46a": [
+    "AS-46a/authorization-family-narrowing-by-revoke-and-reissue",
+    "7.12-2/authorization-family-narrowing-explains-delete",
+  ],
+  "7.12-1": ["AS-46a/authorization-family-narrowing-by-revoke-and-reissue"],
+  "7.12-2": ["AS-46a/authorization-family-narrowing-by-revoke-and-reissue"],
+  "7.12-3": ["AS-46a/authorization-family-narrowing-by-revoke-and-reissue"],
   "7.15-10": ["AS-46a/authorization-family-narrowing-by-revoke-and-reissue"],
   // The AS-14a fault accepts an unsupported permission, which the AS-33 metadata case refuses (Core 6.9).
   "AS-14a": ["AS-33/authorization-family-detail-metadata"],

@@ -775,12 +775,18 @@ export function createAuthorizationStandIn(
       }
       return {
         preselected: fault === "7.15-10" ? "keep" : null,
-        keep: "The client can keep using its existing copy on the old grant's terms, including data outside the new grant.",
+        keep:
+          fault === "7.12-3"
+            ? "The client can retain only what the new grant covers."
+            : "The client can keep using its existing copy on the old grant's terms, including data outside the new grant.",
         delete:
-          fault === "AS-46a"
+          fault === "AS-46a" || fault === "7.12-2"
             ? "The new grant replaces your old grant."
             : "The client must delete its old copy subject to the erasure exclusions. Only data in the new grant can return, by reading it again.",
         async finish(disposition) {
+          if (fault === "7.12-1") {
+            return;
+          }
           server.endGrant(grantId, disposition);
           for (const [key, id] of activeGrantByTerms) {
             if (id === grantId) {
