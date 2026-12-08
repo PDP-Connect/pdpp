@@ -6,6 +6,7 @@ import { judged } from "./case-judgements.ts";
 import { ACCESS_CASES } from "./resource-family-access.ts";
 import { BLOB_CASES } from "./resource-family-blobs.ts";
 import { FRESHNESS_CASES } from "./resource-family-freshness.ts";
+import { INTROSPECTION_CASES } from "./resource-family-introspection.ts";
 import { READ_CASES } from "./resource-family-reads.ts";
 import { SUBJECT_CASES } from "./resource-family-subject.ts";
 import { SYNC_CASES } from "./resource-family-sync.ts";
@@ -17,4 +18,5 @@ export const RESOURCE_CASES: readonly FamilyCase<"resources">[] = [
   ...BLOB_CASES,
   ...SUBJECT_CASES,
   ...FRESHNESS_CASES,
+  ...INTROSPECTION_CASES,
 ].map(judged);

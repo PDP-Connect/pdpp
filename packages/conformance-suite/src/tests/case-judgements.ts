@@ -325,6 +325,14 @@ const PER_RECORD_CASES: ReadonlySet<string> = new Set([
   "8.L2195a/client-freshness-is-coarsened-to-one-declared-granularity",
   // A sync session's first page and its repeated snapshot are separate observations.
   "8.L2197a/sync-session-repeats-its-freshness-snapshot",
+  // One introspected read decides the call count, the RS's authentication and the RFC 7662 request form as separate observations.
+  "8.L2006c/rs-resolves-each-request-with-one-authenticated-introspection",
+  // The 60-second bound and the exp bound on cached positive answers are separate reads.
+  "8.L1957b/rs-cached-introspection-ages-out",
+  // Each changed activity or kind answer is its own read; 8.L1961a joins the three unrecognized-kind reads.
+  "8.1-4/rs-enforces-activity-and-kind-from-the-answer",
+  // Each changed grant context is its own read; 8.3-14 joins the two malformed-floor reads.
+  "8.L2006b/rs-enforces-the-grant-context-from-the-answer",
 ]);
 
 /** The case with its judgement declared. A single-record case needs none. */

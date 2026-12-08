@@ -66,6 +66,12 @@ export class Observation {
       this.captured.set(response, captured);
     }
   }
+
+  /** Cite a shape-only capture the target handed back (not a response this observation fetched) as deciding evidence. */
+  cite(capture: string): void {
+    this.deciding.set({}, capture);
+  }
+
   expect(matches: boolean, success: string, failure: string, replies: readonly object[] = []): void {
     for (const response of replies) {
       const captured = this.captured.get(response);
