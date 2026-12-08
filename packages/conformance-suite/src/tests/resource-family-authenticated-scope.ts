@@ -185,6 +185,24 @@ function subjectShift(record: "8.4-4a" | "RS-12a", sync: boolean) {
   );
 }
 
+/** Core 1964 requires a structured refusal, not the expansion-specific code. */
+export function ownerOperationRefused(response: Pick<PdppResponse, "status" | "json">): boolean {
+  const body = object(response.json);
+  const { type, code, message, request_id: requestId } = object(body.error);
+  const category = response.status === 403 ? "permission_error" : response.status === 404 ? "not_found_error" : null;
+  return (
+    category !== null &&
+    type === category &&
+    typeof code === "string" &&
+    code.trim() !== "" &&
+    typeof message === "string" &&
+    message.trim() !== "" &&
+    typeof requestId === "string" &&
+    requestId.trim() !== "" &&
+    !Object.hasOwn(body, "data")
+  );
+}
+
 const ownerScope = ownerCase(
   "8.L1960a",
   "authenticated-owner-subject-source-connection-operation-scope",
@@ -252,9 +270,7 @@ const ownerScope = ownerCase(
       );
     });
     seen.expect(
-      correct &&
-        decodedRecordReply(permitted.response, scope.inside) &&
-        matchesResourceError(forbidden.response, "insufficient_scope"),
+      correct && decodedRecordReply(permitted.response, scope.inside) && ownerOperationRefused(forbidden.response),
       "The protected reads respected each independently authenticated owner scope.",
       "The owner read crossed a subject, source, connection or operation boundary."
     );

@@ -33,6 +33,42 @@ function separatesByOrdering(original: readonly Opaque[], changed: readonly Opaq
   );
 }
 
+/** Recognize readable witnesses, not the relative order of unrelated opaque strings. */
+export function exposesSampledPosition(value: string, count: number, lastRecordId: string): boolean {
+  const cleartext = [value];
+  if (value.length <= 2048 && /^[A-Za-z0-9_-]+={0,2}$/u.test(value)) {
+    const decoded = Buffer.from(value, "base64url");
+    if (decoded.toString("base64url") === value.replace(/[=]+$/u, "")) {
+      cleartext.push(decoded.toString("utf8"));
+    }
+  }
+  return cleartext.some((token) => {
+    if (token === String(count) || token === lastRecordId || token.startsWith(`after-${lastRecordId}-`)) {
+      return true;
+    }
+    if (!token.startsWith("{")) {
+      return false;
+    }
+    try {
+      const fields = object(JSON.parse(token));
+      return fields.offset === count || fields.position === count || fields.record_id === lastRecordId;
+    } catch {
+      return false;
+    }
+  });
+}
+
+/** Corroborate that the wire form tracks the observations at both positions. */
+export function exposesComparedPositions(
+  left: readonly { value: string; count: number; lastRecordId: string }[],
+  right: readonly { value: string; count: number; lastRecordId: string }[]
+): boolean {
+  return (
+    left.some(({ value, count, lastRecordId }) => exposesSampledPosition(value, count, lastRecordId)) &&
+    right.some(({ value, count, lastRecordId }) => exposesSampledPosition(value, count, lastRecordId))
+  );
+}
+
 function separatesByEquality(original: readonly Opaque[], changed: readonly Opaque[]) {
   const before = new Set(original.map(({ value }) => value));
   const after = new Set(changed.map(({ value }) => value));
@@ -198,13 +234,19 @@ export const CURSOR_PRIVACY_CASE = defineCase(
     );
     for (const { original, later } of pagePositions) {
       for (const key of ["page", "syncPage"] as const) {
+        const witness = (group: readonly Opaque[]) =>
+          group.flatMap(({ reply, value }) => {
+            const records = dataOf(reply);
+            const lastRecordId = records.at(-1)?.id;
+            return typeof lastRecordId === "string" ? [{ value, count: records.length, lastRecordId }] : [];
+          });
         for (const { reply } of original[key]) {
           later.seen.adopt(original.seen, reply);
         }
         later.seen.expect(
-          !separatesByOrdering(original[key], later[key]),
-          "Lexical cursor order did not distinguish the two sampled page positions.",
-          "Lexical cursor order perfectly distinguished the two sampled page positions.",
+          !exposesComparedPositions(witness(original[key]), witness(later[key])),
+          "The sampled tokens exposed no recognized readable position or record identifier.",
+          "A cursor exposed a sampled page position or record identifier in readable form.",
           [...original[key], ...later[key]].map(({ reply }) => reply)
         );
       }
