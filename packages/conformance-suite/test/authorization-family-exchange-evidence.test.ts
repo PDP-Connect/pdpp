@@ -227,3 +227,25 @@ test("only an explicit registry-membership refusal decides the extension-purpose
   assert.equal(await resultFor("This purpose code is not listed in Appendix A."), "fail");
   assert.equal(await resultFor("Local policy declines this purpose."), "not-verified");
 });
+
+test("extension-purpose refusal keeps explicit cause from the registered direct callback", async () => {
+  const standIn = createAuthorizationStandIn();
+  const probe = AUTHORIZATION_CASES.find(({ caseId }) => caseId.endsWith("-extension-purpose"));
+  assert.ok(probe);
+  const authorization: AuthorizationFamily = {
+    ...standIn,
+    authorizationEntry: "direct",
+    request(request) {
+      const details = new URL(request.url).searchParams.get("authorization_details");
+      if (request.method === "GET" && details?.includes('"purpose_description":')) {
+        const location = new URL(standIn.client.redirectUri);
+        location.searchParams.set("error", "invalid_authorization_details");
+        location.searchParams.set("error_description", "This purpose code is not listed in Appendix A.");
+        return Promise.resolve(new Response(null, { status: 302, headers: { location: location.href } }));
+      }
+      return standIn.request(request);
+    },
+  };
+  const results = await runFamilyAssertions(probe, { families: { authorization } });
+  assert.equal(results.find(({ caseId }) => caseId.endsWith("@6.R1090-6"))?.outcome, "fail");
+});

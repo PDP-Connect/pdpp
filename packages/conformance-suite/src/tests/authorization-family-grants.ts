@@ -18,6 +18,7 @@ import type { AssertionOutcome } from "../report/result.ts";
 import { requirementRecord } from "../requirements/records/index.ts";
 import {
   accepted,
+  affirmsDisclosure,
   callback,
   defineAuthorizationCase,
   exchangeEvidence,
@@ -88,8 +89,6 @@ const REQUIRED_GRANT_ROWS = [
 const REQUIRED_STREAM_ROWS = ["name", "fields", "required_fields", "instance_ids"] as const;
 const ENVELOPE_DISCLOSURE =
   /(?:envelope identifiers are included in every disclosed record|every disclosed record includes (?:its |the )?envelope identifiers)/iu;
-const NEGATED_DISCLOSURE_CLAUSE = /\b(?:not|never|false)\b/iu;
-const CLAUSE_BREAK = /[.!?;<>]+/u;
 const OUTSIDE_CONTENT = /(?:outside the selected (?:window|period)|outside (?:these|the selected) bounds)/iu;
 const RECORDS_LEAVING = /(?:see records leave|observe records (?:leave|fall outside)|see when records leave)/iu;
 
@@ -110,10 +109,6 @@ function callbackBoundVerdict(
   return [...front.keys()].some((name) => !(KNOWN_OAUTH_CALLBACK_PARAMETERS.has(name) || registered.has(name)))
     ? { outcome: "not-verified", missingInput: "Binding evidence for extra authorization callback parameters" }
     : verdict;
-}
-
-function affirmsDisclosure(wording: string, phrase: RegExp): boolean {
-  return wording.split(CLAUSE_BREAK).some((clause) => phrase.test(clause) && !NEGATED_DISCLOSURE_CLAUSE.test(clause));
 }
 
 function perRecordCase(

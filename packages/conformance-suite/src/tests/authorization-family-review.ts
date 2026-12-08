@@ -9,6 +9,7 @@ import type { IdentityNames } from "../harness/selection-fixture.ts";
 import { SELECTION_FIXTURE as FIXTURE } from "../harness/selection-fixture.ts";
 import type { AssertionOutcome } from "../report/result.ts";
 import {
+  affirmsDisclosure,
   callback,
   defineAuthorizationCase,
   discovery,
@@ -135,7 +136,6 @@ function privacyVerdict(verdict: AssertionOutcome, unproven: boolean): Assertion
 const NEGATED_PREVENTION = /\b(?:does|do|did|can|will) not technically prevent\b|\bcannot technically prevent\b/giu;
 const TECHNICAL_PREVENTION = /\btechnically prevents?\b/iu;
 const INDEPENDENT_RECIPIENT = /(?:does not authorize|does not allow|gives no authority for).+independent recipient/iu;
-const NEGATED_PROCESSOR_ROLE = /\b(?:not|false|never)\b/iu;
 const PROCESSOR_DISTINCTION = /(?:acting for the (?:app|client)|acting on (?:the (?:app|client)'s|its) behalf)/iu;
 /** The access block of the rendered consent output: the streams and fields the review names. */
 const ACCESS_BLOCK = /<pre data-kind="access">(?<body>[\s\S]*?)<\/pre>/u;
@@ -702,13 +702,11 @@ export const AUTHORIZATION_REVIEW_CASES = [
         "Final owner review for ordinary access",
         rows.some(
           ({ facet, text: wording }) =>
-            facet === "independent-recipient-restriction" && INDEPENDENT_RECIPIENT.test(wording)
+            facet === "independent-recipient-restriction" && affirmsDisclosure(wording, INDEPENDENT_RECIPIENT)
         ) &&
           rows.some(
             ({ facet, text: wording }) =>
-              facet === "processor-acting-for-client" &&
-              PROCESSOR_DISTINCTION.test(wording) &&
-              !NEGATED_PROCESSOR_ROLE.test(wording)
+              facet === "processor-acting-for-client" && affirmsDisclosure(wording, PROCESSOR_DISTINCTION)
           ) &&
           rows.every(({ text: wording }) => !TECHNICAL_PREVENTION.test(wording.replaceAll(NEGATED_PREVENTION, ""))),
         "The review distinguishes independent-recipient disclosure from processing on the app's behalf.",

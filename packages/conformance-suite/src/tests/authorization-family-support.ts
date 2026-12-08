@@ -317,8 +317,13 @@ function pushedShape(response: Response, client: AuthorizationFamily["client"]):
   const expected = new URL(client.redirectUri);
   const error = url.origin === expected.origin && url.pathname === expected.pathname && url.searchParams.get("error");
   if (error) {
+    const description = url.searchParams.get("error_description");
     return Response.json(
-      { error, ...(url.searchParams.has("code") ? { code: url.searchParams.get("code") } : {}) },
+      {
+        error,
+        ...(description === null ? {} : { error_description: description }),
+        ...(url.searchParams.has("code") ? { code: url.searchParams.get("code") } : {}),
+      },
       { status: 400 }
     );
   }
@@ -448,4 +453,16 @@ export function shapeCase(
         ),
       }
     : testCase;
+}
+
+const DISCLOSURE_CLAUSE_BREAK = /[.!?;,<>]+/u;
+const DENIES_FOLLOWING_DISCLOSURE =
+  /\b(?:false that|not true that|not the case that)\b|\b(?:not|never)(?:\s+(?:really|actually|technically))?\s*$/iu;
+
+/** Check an observed English phrase with no negation governing it. */
+export function affirmsDisclosure(wording: string, phrase: RegExp): boolean {
+  return wording.split(DISCLOSURE_CLAUSE_BREAK).some((clause) => {
+    const match = phrase.exec(clause);
+    return match !== null && !DENIES_FOLLOWING_DISCLOSURE.test(clause.slice(0, match.index));
+  });
 }

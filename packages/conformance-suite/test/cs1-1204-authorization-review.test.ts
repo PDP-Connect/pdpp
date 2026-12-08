@@ -269,3 +269,27 @@ test("final review cannot deny that a processor acts on the app's behalf", async
   const [result] = await runFamilyAssertions(probe, { families: { authorization } });
   assert.equal(result?.outcome, "fail");
 });
+
+test("final review may affirm the processor's role and say it is not an independent recipient", async () => {
+  const probe = caseNamed("/authorization-family-independent-recipient-disclosure");
+  const standIn = createAuthorizationStandIn();
+  const { review } = standIn;
+  assert.ok(review);
+  const authorization: AuthorizationFamily = {
+    ...standIn,
+    async review(...args) {
+      const result = await review(...args);
+      if (!result?.shown?.disclosureStatements) {
+        return result;
+      }
+      const disclosureStatements = result.shown.disclosureStatements.map((row) =>
+        row.facet === "processor-acting-for-client"
+          ? { ...row, text: "A processor acting on the app's behalf is not an independent recipient." }
+          : row
+      );
+      return { ...result, shown: { ...result.shown, disclosureStatements } };
+    },
+  };
+  const [result] = await runFamilyAssertions(probe, { families: { authorization } });
+  assert.equal(result?.outcome, "pass");
+});
