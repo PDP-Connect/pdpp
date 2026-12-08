@@ -5129,12 +5129,9 @@ const SECTION_6: readonly ClauseEntry[] = [
         reason: "Date-time grammar and private capability variants are other instances of the same type rule.",
       },
     },
-    caseIds: [
-      "AS-53/minimum-validates-time-window-and-capability",
-      "AS-53/minimum-time-window-requires-declared-time-field",
-    ],
+    caseIds: ["AS-53/minimum-validates-time-window-and-capability"],
     gapNote:
-      "Exercises date minimum errors and an untimed stream. Run the corresponding date-time minimum grammar and private declaration capability variants separately.",
+      "Exercises date minimum errors against a retained date consent_time_field, including date-time bounds on it, which only the declaration makes wrong. A stream with no consent_time_field is a different duty (6.15-9). Run the corresponding date-time minimum grammar and private declaration capability variants separately.",
   },
   {
     clauseId: "6.15-8",

@@ -21,6 +21,7 @@ export const INSTANT_RANGE = {
   since: "2026-01-01T01:00:00.123456789+01:00",
   until: "2026-01-01T00:00:00.123456790Z",
 };
+const DATE_TIME_MINIMUM_RANGE = { since: "2026-01-10T00:00:00Z", until: "2026-01-21T00:00:00Z" };
 const INSTANT_MINIMUM = {
   since: "2026-01-01T00:00:00.123456789Z",
   until: "2026-01-01T01:00:00.123456790+01:00",
@@ -166,8 +167,17 @@ function selectionOf(change: readonly unknown[]): OwnerSelection {
   };
 }
 
-/** What the owner's review did with a request that was deferred to it: refused it as access_denied, or did not. */
-async function reviewOutcome(choose: NonNullable<Attempt>["choose"], variation: ShapeVariation): Promise<CaseVerdict> {
+/**
+ * What the owner's review did with a request that was deferred to it: refused it as access_denied, or did not. A refusal
+ * is a Pass only beside the same source's valid control reaching review: a generic protected refusal cannot show the
+ * deferral was the invalid variant's doing when the control itself was refused or unobserved. An issuance the invalid
+ * variant was given is a Fail whatever the control did.
+ */
+async function reviewOutcome(
+  choose: NonNullable<Attempt>["choose"],
+  variation: ShapeVariation,
+  controlVerdict: CaseVerdict | undefined
+): Promise<CaseVerdict> {
   const result = await choose?.(selectionOf(variation.withChange));
   if (!result) {
     return unverified(
@@ -181,7 +191,7 @@ async function reviewOutcome(choose: NonNullable<Attempt>["choose"], variation: 
     return unverified(`The owner's decision on ${variation.label} was not observed.`, undefined, { cause: "target" });
   }
   return deniedOutcome(decision.outcome, "access_denied") && !grantIssued(decision.outcome)
-    ? pass()
+    ? (controlVerdict ?? pass())
     : fail(
         `${variation.label} was deferred to owner review, which did not refuse it as access_denied. The declaration-dependent check was not performed there (Core 1220).`
       );
@@ -211,7 +221,7 @@ function variantVerdict(
     }
     if (acceptance.scope === "owner") {
       if (observation.kind === "reached-review") {
-        return reviewOutcome(observation.choose, variation);
+        return reviewOutcome(observation.choose, variation, controlVerdict);
       }
       // Anything else before review tells the client what only protected owner state decides (Core 1222, 2543).
       if (observation.kind === "refused-in-public" || observation.kind === "answered") {
@@ -474,15 +484,22 @@ export const SELECTION_REQUEST_SHAPE_CASES = [
       variant("minimum above the requested upper bound", {
         minimum: { time_range: { ...MINIMUM_RANGE, until: "2026-02-02" } },
       }),
+      // Both bounds are well-formed date-times, so the grammar alone cannot refuse them: only the retained consent_time_field,
+      // a date field in the declaration, makes their type wrong, and the acceptance of that declaration can be private owner state.
+      variant(
+        "date-time minimum bounds on a date consent_time_field",
+        { minimum: { time_range: DATE_TIME_MINIMUM_RANGE } },
+        true
+      ),
     ],
     [],
-    // The wrong-type bound mixes a date-time since with a date until, which no field type accepts: public grammar.
+    // The wrong-type bound in variant 2 mixes a date-time since with a date until, which no field type accepts: public grammar.
     {
       "6.15-6": [0, 1],
-      "6.15-7": [2, 3],
+      "6.15-7": [2, 3, 8],
       "6.15-8": [4, 5],
       "6.15-9": [6, 7],
-      "6.15-16": [0, 1, 2, 3, 4, 5, 6, 7],
+      "6.15-16": [0, 1, 2, 3, 4, 5, 6, 7, 8],
     }
   ),
   requestShape(
@@ -499,6 +516,7 @@ export const SELECTION_REQUEST_SHAPE_CASES = [
       },
     ],
     [],
-    { "6.15-7": [0], "6.15-9": [0] }
+    // No declared field is the 6.15-9 case; 6.15-7 needs a retained field, so it is judged in the case above.
+    { "6.15-9": [0] }
   ),
 ] as const;
