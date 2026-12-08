@@ -15,7 +15,7 @@ import type { ClientFixtureReport } from "./client-grants.ts";
 import type { OpenIssuerBoundClient } from "./client-issuer.ts";
 import type { ClientFixtureAuthorizationOptions } from "./client-oauth.ts";
 import { createFixtureAuthorization, FIXTURE_AS_PATHS, FIXTURE_SELECTION } from "./client-oauth.ts";
-import type { OpenDiscoveredReader, OpenRecordReader } from "./client-record-reader.ts";
+import type { AuthorizationResultSource, OpenDiscoveredReader, OpenRecordReader } from "./client-record-reader.ts";
 import type { ClientFixtureBlob, ClientFixtureRecord } from "./client-resources.ts";
 import {
   createFixtureResources,
@@ -389,6 +389,10 @@ export interface ClientUnderTest {
    * credentials it must keep. Absent when the client's application output cannot be captured.
    */
   readonly appFacingOutput?: () => readonly string[];
+  /** Named broker that receives the client's authorization request before the source AS exchange. */
+  readonly authorizationBroker?: { readonly name: string };
+  /** Two distinct, independently authorizable sources, each permitting a list of id and title. */
+  readonly authorizationResultSources?: readonly [AuthorizationResultSource, AuthorizationResultSource];
   /** Attempt the supplied selection through the application's normal authorization path, including local refusals. */
   authorize: (selection: ClientSelection) => Promise<ClientActionResult>;
   /** Drive and independently capture the owner-facing flow for a disposable fixture; null means no decision. */
@@ -412,6 +416,8 @@ export interface ClientUnderTest {
   readonly heldDataPassThrough?: HeldDataPassThrough;
   /** Passive, sanitized lifecycle records of this client's own requests. Reading them sends nothing. */
   readonly lifecycleWireTrace?: () => Promise<LifecycleWireTrace | null>;
+  /** Declares and opens a companion binding that supports the fixture's multi-detail result. */
+  readonly multiGrantCredentialBinding?: { readonly id: string; readonly openRecordReader: OpenRecordReader };
   readonly observeLegacyTraining?: ObserveLegacyTraining;
   /** Fresh application that discovers its record base from resource metadata. */
   readonly openDiscoveredReader?: OpenDiscoveredReader;
@@ -430,11 +436,13 @@ export interface ClientUnderTest {
    * What the client needs from a reader fixture the suite starts for it when the client authorizes through its own
    * route rather than taking a token response (the registration it presented and the sources it can name).
    */
-  readonly readerFixture?: () => Promise<{
+  readonly readerFixture?: (selection?: ClientSelection) => Promise<{
     readonly options?: ClientFixtureOptions;
     readonly registration?: ClientFixtureRegistration;
   }>;
   readPage: (stream: string, cursor?: string) => Promise<ClientActionResult>;
+  /** Invoke the client's own construction of a recovery request for an existing grant. */
+  readonly requestLifecycleRecovery?: (grantId: string) => Promise<ClientActionResult>;
   /**
    * The data-access selection this client is given to authorize, when it cannot name the suite's synthetic
    * source because it can request only sources of its own catalog. The fixture's AS must declare that source.

@@ -1,7 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import type { ClientActionResult, SyncRecord } from "./client-adapter.ts";
+import type { ClientActionResult, ClientSelection, SyncRecord } from "./client-adapter.ts";
 
 export interface ClientRecordOutput extends ClientActionResult {
   /** Actual application decision for the configured job after reading the response. */
@@ -72,10 +72,19 @@ export interface IsolatedRecordReader {
  * inputs. Throw PreconditionFailed when the requested setup cannot be arranged.
  * Grant refusals are observable through readPage, including refusals at ingestion.
  */
+export interface AuthorizationResultSource {
+  readonly instanceId: string;
+  readonly selection: ClientSelection;
+  readonly sourceId: string;
+  readonly stream: string;
+}
+
 export type OpenRecordReader = (setup: {
   /** Configure the job to require at least one row with a nonempty title. Omit jobReady if unsupported. */
   readonly requireTitleForJob?: boolean;
   readonly fixtureUrl: string;
+  /** Authorize this source through the same application, leaving other open source readers usable. */
+  readonly selection?: ClientSelection;
   readonly fullSchema?: Readonly<Record<string, unknown>>;
   readonly allowSourceKinds?: readonly string[];
 }) => Promise<IsolatedRecordReader>;
