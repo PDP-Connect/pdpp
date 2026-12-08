@@ -124,3 +124,9 @@ it("a purported acceptance without evidence of fetching the mismatched document 
   const outcome = await run(NEGATIVE, new Scripted(ACCEPT, { accepted: true, status: 200 }, true));
   assert.equal(outcome.outcome, "not-verified");
 });
+
+it("HTTPS acceptance without a fetch observation leaves the valid identity duty unverified", async () => {
+  const result = await run(POSITIVE, new Scripted({ accepted: true, status: 200 }, ACCEPT, true));
+  assert.equal(result.outcome, "not-verified", result.detail ?? "");
+  assert.ok(result.detail?.includes("fetched over HTTPS"));
+});

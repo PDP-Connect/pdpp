@@ -717,11 +717,15 @@ export const AUTHORIZATION_SERVER_CASES: readonly ConformanceCase[] = [
       const body = response.json as
         | (IntrospectionBody & { error?: string | { code?: string; type?: string } | null })
         | undefined;
-      if (
-        (response.status === 200 && body?.active === true) ||
-        body?.pdpp_instance_bindings !== undefined ||
-        body?.authorization_details !== undefined
-      ) {
+      const contextFields = [
+        "subject_id",
+        "grant_id",
+        "client_id",
+        "pdpp_token_kind",
+        "authorization_details",
+        "pdpp_instance_bindings",
+      ];
+      if (body && (body.active === true || contextFields.some((field) => Object.hasOwn(body, field)))) {
         return fail("Introspection returned grant or RS-only context without resource-server authentication.", [
           response.evidence,
         ]);

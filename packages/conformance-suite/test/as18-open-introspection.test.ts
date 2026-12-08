@@ -19,7 +19,7 @@ import { makeContext, runCase } from "../src/harness/runner.ts";
 import { ALL_CASES } from "../src/suite.ts";
 import { ReferenceTargetAdapter } from "../src/targets/reference-adapter.ts";
 
-type Refusal = "oauth" | "reference" | "generic" | "private-context";
+type Refusal = "oauth" | "reference" | "generic" | "private-context" | "private-subject";
 
 const AS18 =
   ALL_CASES.find((c) => c.caseId === "AS-18/introspection-requires-authentication") ??
@@ -57,6 +57,7 @@ class IntrospectionServer {
             oauth: { error: "invalid_client" },
             reference: { error: { type: "authentication_error", code: "context.authentication_failed" } },
             generic: {},
+            "private-subject": { error: "invalid_client", subject_id: "fixture-subject" },
             "private-context": {
               error: "invalid_client",
               pdpp_instance_bindings: [{ instance_id: "fixture-handle", rs_instance: "fixture-store" }],
@@ -167,5 +168,10 @@ describe("AS-18 discriminates an authenticated from an open introspection endpoi
 
 it("AS-18 fails a captured authentication error that still carries RS-only context", async () => {
   const result = await runAgainstIntrospection(true, "private-context");
+  assert.equal(result.outcome, "fail", result.detail ?? "");
+});
+
+it("AS-18 fails a decoded refusal that exposes the private subject identifier", async () => {
+  const result = await runAgainstIntrospection(true, "private-subject");
   assert.equal(result.outcome, "fail", result.detail ?? "");
 });
