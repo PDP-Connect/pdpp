@@ -444,6 +444,9 @@ function json(status: number, value: unknown): Response {
   return Response.json(value, { status, headers: { "Cache-Control": "no-store" } });
 }
 
+/** The header the `early-header` and `refusal-header` faults add: something an ordinary exchange does not carry. */
+const DECLARATION_FAULT_HEADER = { "X-Declaration-Check": "pending" } as const;
+
 const privateVariants = ["declaration-acceptance", "temporal-capability", "view-availability"] as const;
 const allEntryPoints = ["direct", "pushed", "noninteractive"] as const;
 const interactionPath = "/owner/review";
@@ -505,9 +508,21 @@ export interface AuthorizationStandInOptions {
   /**
    * Calibration faults for `declarationAcceptance: "owner"`. `leaks-error` decides the declaration-dependent check in
    * public and tells the client `invalid_authorization_details`. `approves-in-review` defers the check and then lets the
-   * owner approve what the declaration cannot support.
+   * owner approve what the declaration cannot support. The others defer the check correctly and then hide it badly:
+   * `describes-refusal` gives the terminal refusal an `error_description` an owner's decline lacks, `refusal-parameter`
+   * adds a callback parameter, `refusal-header` adds a response header, `early-header` adds a header to the answer the
+   * client sees before the owner is authenticated, and `early-status` answers that step with another status.
    */
-  readonly acceptanceFault?: "leaks-error" | "approves-in-review";
+  readonly acceptanceFault?:
+    | "leaks-error"
+    | "approves-in-review"
+    | "describes-refusal"
+    | "refusal-parameter"
+    | "refusal-header"
+    | "early-header"
+    | "early-status";
+  /** Apply `acceptanceFault` on this entry point only, so the stand-in behaves correctly on the other. */
+  readonly acceptanceFaultEntry?: "direct" | "pushed";
   /**
    * Whose state the acceptance of the fixture source's declaration is. `public` (the default) refuses a request that
    * contradicts the declaration as `invalid_authorization_details`. `owner` keeps acceptance as private owner state, so
@@ -617,10 +632,20 @@ export function createAuthorizationStandIn(
 
   /** Requests whose declaration-dependent check was deferred to the owner's review. */
   const deferredToReview = new WeakSet<Detail>();
-  const defersToOwner = options.declarationAcceptance === "owner" && options.acceptanceFault !== "leaks-error";
+  /** Whether the acceptance fault the options name applies on this entry point. */
+  const faultOn = (
+    entry: PendingReview["entryPoint"],
+    name: NonNullable<AuthorizationStandInOptions["acceptanceFault"]>
+  ) => options.acceptanceFault === name && (options.acceptanceFaultEntry ?? entry) === entry;
+  const defersToOwner = (entry: PendingReview["entryPoint"]) =>
+    options.declarationAcceptance === "owner" && !faultOn(entry, "leaks-error");
 
   // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: Binding envelope and selection checks return one public validity decision.
-  function prepareDetails(params: URLSearchParams, declaration = currentDeclaration): Detail | undefined {
+  function prepareDetails(
+    params: URLSearchParams,
+    declaration = currentDeclaration,
+    entryPoint: PendingReview["entryPoint"] = "pushed"
+  ): Detail | undefined {
     const entries = parseAuthorizationDetails(params.get("authorization_details") ?? "") ?? [];
     const detail = object(entries[0]);
     if (
@@ -669,7 +694,7 @@ export function createAuthorizationStandIn(
     }
     let deferred = false;
     if (fault !== "5.3-7" && requestsUnsupportedParameter(checked, declaration)) {
-      if (!defersToOwner) {
+      if (!defersToOwner(entryPoint)) {
         return;
       }
       deferred = true;
@@ -685,7 +710,9 @@ export function createAuthorizationStandIn(
       object(checked.source)?.id === declaration.id &&
       !meetsPublicCapabilities(checked, declaration, fault === "AS-2a")
     ) {
-      if (!(defersToOwner && meetsPublicCapabilities(checked, widenedToRequest(checked, declaration), false))) {
+      if (
+        !(defersToOwner(entryPoint) && meetsPublicCapabilities(checked, widenedToRequest(checked, declaration), false))
+      ) {
         return;
       }
       deferred = true;
@@ -761,7 +788,8 @@ export function createAuthorizationStandIn(
       return redirect(params, { error: "unsupported_response_type" });
     }
     const declaration = pushedRequest?.declaration ?? currentDeclaration;
-    const detail = prepareDetails(params, declaration);
+    const entry = requestUri === null ? "direct" : "pushed";
+    const detail = prepareDetails(params, declaration, entry);
     if (!detail) {
       return redirect(params, {
         error: fault === "AS-30e" && requestsMinimum(params) ? "access_denied" : "invalid_authorization_details",
@@ -776,13 +804,15 @@ export function createAuthorizationStandIn(
       });
     }
     const handle = randomUUID();
-    interactions.set(handle, { params, detail, declaration, entryPoint: requestUri === null ? "direct" : "pushed" });
+    interactions.set(handle, { params, detail, declaration, entryPoint: entry });
     const reason = leakedDeclarationReason(detail);
+    const deferred = deferredToReview.has(detail);
     return new Response(null, {
-      status: 302,
+      status: deferred && faultOn(entry, "early-status") ? 303 : 302,
       headers: {
         Location: `${ORIGIN}${interactionPath}?request=${handle}${reason ? `&error_description=${encodeURIComponent(reason)}` : ""}`,
         "Cache-Control": "no-store",
+        ...(deferred && faultOn(entry, "early-header") ? DECLARATION_FAULT_HEADER : {}),
       },
     });
   }
@@ -812,7 +842,7 @@ export function createAuthorizationStandIn(
     if (params.get("response_type") !== "code") {
       return json(400, { error: "unsupported_response_type" });
     }
-    const prepared = prepareDetails(params);
+    const prepared = prepareDetails(params, currentDeclaration, "pushed");
     if (!prepared) {
       return json(400, {
         error: fault === "AS-30e" && requestsMinimum(params) ? "access_denied" : "invalid_authorization_details",
@@ -822,11 +852,20 @@ export function createAuthorizationStandIn(
     pushed.set(handle, { params, declaration: currentDeclaration, expiresAt: now + PAR_LIFETIME * 1000 });
     // The owner's private declaration failure is meant for the owner's review; this fault tells the client why.
     const reason = leakedDeclarationReason(prepared);
-    return json(201, {
+    return pushedAnswer(handle, reason, deferredToReview.has(prepared));
+  }
+
+  /** The 201 a pushed request is answered with. A deferred request is answered the same way, unless an early fault says otherwise. */
+  function pushedAnswer(handle: string, reason: string | undefined, deferred: boolean): Response {
+    const answer = json(deferred && faultOn("pushed", "early-status") ? 200 : 201, {
       request_uri: handle,
       expires_in: PAR_LIFETIME,
       ...(reason ? { error_description: reason } : {}),
     });
+    if (deferred && faultOn("pushed", "early-header")) {
+      answer.headers.set("X-Declaration-Check", DECLARATION_FAULT_HEADER["X-Declaration-Check"]);
+    }
+    return answer;
   }
 
   function advertisedDetailTypes(): string[] {
@@ -1033,7 +1072,7 @@ export function createAuthorizationStandIn(
           : approvable;
       // The approves-in-review fault lets the owner approve a deferred request by granting a stream the declaration supports.
       const requested =
-        options.acceptanceFault === "approves-in-review" && deferredToReview.has(detail)
+        faultOn(pending.entryPoint, "approves-in-review") && deferredToReview.has(detail)
           ? { ...asked, streams: [{ name: FIXTURE.stream, fields: [FIXTURE.minimum] }], selection_preset: undefined }
           : asked;
       // The minimum exchange: a request with a minimum, approved by an owner who declined an optional stream.
@@ -1243,6 +1282,23 @@ export function createAuthorizationStandIn(
           const privateVariant = reviewedEligibility === "view-availability";
           const header =
             fault === "6.12-29" && reviewedEligibility === "no-instance" ? { "Retry-After": "1" } : undefined;
+          // A deferred request refused in review tells the client more than an owner's decline does, under these faults.
+          const deferredRefusal = deferredToReview.has(detail) && decision === "approve";
+          const badRefusal = (name: NonNullable<AuthorizationStandInOptions["acceptanceFault"]>) =>
+            deferredRefusal && faultOn(pending.entryPoint, name);
+          if (badRefusal("describes-refusal") || badRefusal("refusal-parameter") || badRefusal("refusal-header")) {
+            return redirect(
+              params,
+              {
+                error: "access_denied",
+                ...(badRefusal("describes-refusal")
+                  ? { error_description: "The selected stream is not part of the accepted declaration." }
+                  : {}),
+                ...(badRefusal("refusal-parameter") ? { declaration_check: "unsupported" } : {}),
+              },
+              badRefusal("refusal-header") ? DECLARATION_FAULT_HEADER : undefined
+            );
+          }
           let error = "access_denied";
           if (
             (fault === "AS-57a" && privateVariant) ||

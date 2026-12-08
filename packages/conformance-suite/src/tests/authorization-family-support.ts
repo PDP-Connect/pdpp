@@ -9,12 +9,14 @@ import type {
   AuthorizationFault,
   AuthorizationOwnerChoice,
 } from "../harness/families/authorization.ts";
-import { isNonDecision } from "../harness/http.ts";
 import type { FamilyCase } from "../harness/runner.ts";
 import { MissingFamilyInput } from "../harness/runner.ts";
+import type { DeclarationAcceptance } from "../harness/selection-fixture.ts";
 import { DECLARATION_ACCEPTANCE_INPUT, SELECTION_FIXTURE as FIXTURE } from "../harness/selection-fixture.ts";
 import type { AssertionEvidence, AssertionOutcome } from "../report/result.ts";
 import { requirementRecords } from "../requirements/records/index.ts";
+import type { Observable } from "./authorization-observable.ts";
+import { describe, differences, observableOf } from "./authorization-observable.ts";
 import { PURPOSE_CODE } from "./selection-request-shape.ts";
 
 export const plain = { name: FIXTURE.stream, fields: [FIXTURE.minimum] };
@@ -204,7 +206,7 @@ export const record = (value: unknown): Detail => object(value) ?? {};
 export async function discovery(family: AuthorizationFamily) {
   const response = await family.request(new Request(family.metadataUrl));
   if (response.status !== 200) {
-    throw new MissingFamilyInput("Authorization Server metadata response");
+    throw new MissingFamilyInput("Authorization Server metadata response", { owner: "target" });
   }
   return record(await response.json());
 }
@@ -214,7 +216,7 @@ export async function oauth(family: AuthorizationFamily, client = family.client)
   function endpoint(name: string) {
     const address = metadata[name];
     if (typeof address !== "string") {
-      throw new MissingFamilyInput(`RFC 8414 ${name}`);
+      throw new MissingFamilyInput(`RFC 8414 ${name}`, { owner: "target" });
     }
     return new URL(address);
   }
@@ -345,7 +347,7 @@ function pushedShape(response: Response, client: AuthorizationFamily["client"]):
 
 export function input<T>(value: T | null | undefined | false, name: string): T {
   if (value === undefined || value === null || value === false) {
-    throw new MissingFamilyInput(name);
+    throw new MissingFamilyInput(name, { owner: "target" });
   }
   return value;
 }
@@ -379,7 +381,7 @@ export async function reviewFrom(family: AuthorizationFamily, response: Response
   const review = input(family.review, "Authenticated owner review control");
   const location = response.headers.get("location");
   if (!location) {
-    throw new MissingFamilyInput(await interactionGap(response));
+    throw new MissingFamilyInput(await interactionGap(response), { owner: "target" });
   }
   const result = input(await review(location, choice), "Authenticated owner review observation");
   return {
@@ -497,118 +499,315 @@ export const ACCEPTANCE_INPUT = DECLARATION_ACCEPTANCE_INPUT;
 /** What one declaration-dependent request did when acceptance is per owner. */
 export type Deferral =
   | { readonly outcome: "refused-in-review" }
-  | {
-      readonly outcome: "fail";
-      readonly detail: string;
-      /** The client-visible answer differed from the valid control's, which only counts once a control was accepted. */
-      readonly beforeReview?: true;
-    }
+  | { readonly outcome: "fail"; readonly detail: string }
   | { readonly outcome: "not-verified"; readonly missingInput: string };
 
+type Oauth = Awaited<ReturnType<typeof oauth>>;
+
+/** One way a client can start an authorization request that the target supports. */
+export interface EntryPoint {
+  readonly name: string;
+  readonly viaPar: boolean;
+}
+
+/** Every entry point the target supports, each observed through its own transaction. */
+export function entryPointsOf(client: Oauth): readonly EntryPoint[] {
+  return [
+    ...(client.pushedRequests ? [{ name: "pushed authorization request", viaPar: true }] : []),
+    ...(client.directRequests ? [{ name: "authorization request", viaPar: false }] : []),
+  ];
+}
+
+/** A request sent on one entry point, with the step that opens its owner interaction (run once, on demand). */
+export interface Sent {
+  readonly entry: EntryPoint;
+  readonly open: () => Promise<Response>;
+  /** In the shape every entry point answers with: 201 and a handle when accepted, 400 and an error when refused. */
+  readonly response: Response;
+}
+
+export async function sendOn(client: Oauth, entry: EntryPoint, details: readonly unknown[]): Promise<Sent> {
+  const staged = await client.stage(details, {}, entry.viaPar);
+  let opened: Promise<Response> | undefined;
+  return {
+    entry,
+    response: staged.response,
+    open: () => {
+      opened ??= staged.open();
+      return opened;
+    },
+  };
+}
+
+interface Seen {
+  readonly observable: Observable;
+  readonly response: Response;
+}
+
+const seen = async (response: Response): Promise<Seen> => ({ response, observable: await observableOf(response) });
+
 /**
- * Observe a request that only the declaration makes invalid, against a target whose declaration acceptance is per owner.
- * The client-visible answers must match the valid control's (the request reaches owner review), and the owner's review
- * must then refuse it as `access_denied` with no code. A client-visible `invalid_authorization_details`, or any other
- * answer before review, tells the client something only protected owner state decides (Core 1222, 2543); an approval
- * in review means the deferred check never ran (Core 1220). `answers` are this request's responses, one per entry
- * point, and are read through clones.
+ * What a client sees before the owner is authenticated, in order: on a pushed request the answer to the push, then
+ * the answer to the authorization request that cites it; on a plain request the answer to that request, unshaped.
  */
-export async function observeDeferral(
-  family: AuthorizationFamily,
-  client: Awaited<ReturnType<typeof oauth>>,
-  details: readonly unknown[],
-  answers: readonly Response[],
-  label: string
-): Promise<{ readonly deferral: Deferral; readonly responses: readonly Response[] }> {
-  const decided = await Promise.all(
-    answers.map(async (answer) => ({
-      status: answer.status,
-      accepted: await accepted(answer.clone()),
-      leaked: await publicRefusal(answer.clone()),
-    }))
-  );
-  if (decided.some(({ leaked }) => leaked)) {
-    return {
-      responses: [],
-      deferral: {
-        outcome: "fail",
-        beforeReview: true,
-        detail: `${label} was answered with a client-visible invalid_authorization_details before owner review, though the valid control reached review. Only the declaration makes it invalid, and its acceptance is private owner state (Core 1222, 2543).`,
-      },
-    };
+async function earlyAnswers(sent: Sent): Promise<{ readonly accepted: boolean; readonly steps: readonly Seen[] }> {
+  if (!sent.entry.viaPar) {
+    const original = await sent.open();
+    return { accepted: await accepted(sent.response.clone()), steps: [await seen(original)] };
   }
-  const undecided = decided.find(({ accepted: ok, status }) => !ok && isNonDecision(status));
-  if (undecided) {
-    return {
-      responses: [],
-      deferral: {
-        outcome: "not-verified",
-        missingInput: `A decision on ${label}: the authorization step answered HTTP ${undecided.status}, which is not a decision`,
-      },
-    };
+  const push = await seen(sent.response);
+  if (!(await accepted(sent.response.clone()))) {
+    return { accepted: false, steps: [push] };
   }
-  const differs = decided.find(({ accepted: ok }) => !ok);
-  if (differs) {
-    return {
-      responses: [],
-      deferral: {
-        outcome: "fail",
-        beforeReview: true,
-        detail: `${label} was answered HTTP ${differs.status} before owner review, though the valid control reached review. Core 1222 forbids a client-visible declaration-dependent answer.`,
-      },
-    };
+  return { accepted: true, steps: [push, await seen(await sent.open())] };
+}
+
+/** The matched valid request on one entry point: what a client saw of it, and how an ordinary owner decline ended. */
+export interface ControlObservation {
+  readonly accepted: boolean;
+  readonly decline?: Seen;
+  readonly declineMissing?: string;
+  readonly early: readonly Seen[];
+  readonly entry: EntryPoint;
+}
+
+/**
+ * Observe a valid request on one entry point through the owner's ordinary decline. It is the baseline against which a
+ * declaration-dependent request on the same entry point must be indistinguishable, before review and at its refusal.
+ */
+export async function observeControl(family: AuthorizationFamily, sent: Sent): Promise<ControlObservation> {
+  const { accepted: ok, steps } = await earlyAnswers(sent);
+  if (!ok) {
+    return { entry: sent.entry, accepted: false, early: steps };
   }
   try {
-    const staged = await client.stage(details, {}, client.stagesViaPar);
-    const opened = await staged.open();
-    const reviewed = await reviewFrom(family, opened);
-    const finished = await reviewed.finish("approve", reviewed.revision);
-    const query = callback(finished, family.client);
-    const responses = [staged.response, opened, finished];
-    if (!query) {
-      return {
-        responses,
-        deferral: {
-          outcome: "not-verified",
-          missingInput: `The owner's decision on ${label}: the review did not return to the client's callback (HTTP ${finished.status})`,
-        },
-      };
-    }
-    if (query.get("error") === "access_denied" && !query.has("code")) {
-      return { responses, deferral: { outcome: "refused-in-review" } };
-    }
-    const ended = query.has("code") ? "issued an authorization code" : `ended with ${query.get("error") ?? "no error"}`;
-    return {
-      responses,
-      deferral: {
-        outcome: "fail",
-        detail: `Owner review of ${label} ${ended} instead of refusing it as access_denied. The declaration-dependent check was deferred to review and not performed there (Core 1220).`,
-      },
-    };
+    const opened = steps.at(-1)?.response;
+    const reviewed = await reviewFrom(family, opened as Response);
+    const declined = await reviewed.finish("decline", reviewed.revision);
+    return { entry: sent.entry, accepted: true, early: steps, decline: await seen(declined) };
   } catch (error) {
     if (error instanceof MissingFamilyInput) {
-      return { responses: [], deferral: { outcome: "not-verified", missingInput: error.message } };
+      return { entry: sent.entry, accepted: true, early: steps, declineMissing: error.message };
+    }
+    throw error;
+  }
+}
+
+const gap = (entry: EntryPoint, what: string) => `${what} on the ${entry.name}`;
+
+/** Each step's differences from the matched control's, with both exchanges quoted. */
+function earlyDifference(probe: readonly Seen[], control: readonly Seen[]): string | undefined {
+  const steps = Math.max(probe.length, control.length);
+  for (let index = 0; index < steps; index += 1) {
+    const mine = probe[index];
+    const theirs = control[index];
+    if (!(mine && theirs)) {
+      return `the request had ${probe.length} client-visible answer(s) before review and the matched valid request ${control.length}`;
+    }
+    const found = differences(mine.observable, theirs.observable);
+    if (found.length > 0) {
+      return `${found.join("; ")}. Answer ${index + 1} of the request: ${describe(mine.observable)}. Answer ${index + 1} of the matched valid request: ${describe(theirs.observable)}`;
+    }
+  }
+  return undefined;
+}
+
+interface Leg {
+  readonly deferral: Deferral;
+  readonly responses: readonly Response[];
+}
+
+const legNotVerified = (missingInput: string, responses: readonly Response[]): Leg => ({
+  responses,
+  deferral: { outcome: "not-verified", missingInput },
+});
+const legFailed = (detail: string, responses: readonly Response[]): Leg => ({
+  responses,
+  deferral: { outcome: "fail", detail },
+});
+
+/** What the client saw before the owner was authenticated, judged against the matched valid request's, or undefined when equal. */
+async function judgeEarly(
+  sent: Sent,
+  early: Awaited<ReturnType<typeof earlyAnswers>>,
+  baseline: ControlObservation | undefined,
+  label: string
+): Promise<Leg | undefined> {
+  const { entry } = sent;
+  const responses = early.steps.map(({ response }) => response);
+  // A throttle, timeout or gateway failure says nothing about the declaration; any other answer is observable.
+  if ([0, 408, 429, 502, 503, 504].includes(sent.response.status)) {
+    return legNotVerified(
+      `A decision on ${label}: the ${entry.name} answered HTTP ${sent.response.status}, which is not a decision`,
+      responses
+    );
+  }
+  const differs = baseline ? earlyDifference(early.steps, baseline.early) : undefined;
+  if (differs !== undefined) {
+    const leaked = (await publicRefusal(sent.response.clone()))
+      ? "It was refused with a client-visible invalid_authorization_details, though only the declaration makes it invalid. "
+      : "";
+    return legFailed(
+      `${label} was answered differently from the matched valid request on the ${entry.name} before owner review: ${differs}. ${leaked}Core 1216 and 1222 forbid a client-visible declaration-dependent answer, and acceptance of the declaration is private owner state (Core 1214).`,
+      responses
+    );
+  }
+  if (!early.accepted) {
+    return legNotVerified(
+      `A matched valid request the ${entry.name} accepts, to compare the answer to ${label} with: ${
+        baseline ? "the target refused it" : "none was observed"
+      }`,
+      responses
+    );
+  }
+  return undefined;
+}
+
+/** The owner's refusal of the request, judged as access_denied with no code and against an ordinary owner decline. */
+function judgeRefusal(
+  finished: Seen,
+  baseline: ControlObservation | undefined,
+  entry: EntryPoint,
+  label: string,
+  responses: readonly Response[]
+): Leg {
+  if (!baseline) {
+    return legNotVerified(
+      `A matched valid request the ${entry.name} accepts, to compare the refusal of ${label} with an ordinary owner decline`,
+      responses
+    );
+  }
+  if (!baseline.decline) {
+    return legNotVerified(
+      `An ordinary owner decline of the matched valid request, to compare the refusal of ${label} with: ${
+        baseline.declineMissing ?? gap(entry, "it was not observed")
+      }`,
+      responses
+    );
+  }
+  const found = differences(finished.observable, baseline.decline.observable);
+  const all = [...responses, baseline.decline.response];
+  return found.length > 0
+    ? legFailed(
+        `The refusal of ${label} on the ${entry.name} differs from an ordinary owner decline of the matched valid request: ${found.join("; ")}. Core 1228 requires the error, error_description, parameters and headers of an owner declining. Refusal: ${describe(finished.observable)}. Ordinary owner decline: ${describe(baseline.decline.observable)}.`,
+        all
+      )
+    : { responses: all, deferral: { outcome: "refused-in-review" } };
+}
+
+async function leg(
+  family: AuthorizationFamily,
+  sent: Sent,
+  control: ControlObservation | undefined,
+  label: string
+): Promise<Leg> {
+  const { entry } = sent;
+  const early = await earlyAnswers(sent);
+  const responses = early.steps.map(({ response }) => response);
+  const baseline = control?.accepted ? control : undefined;
+  const judged = await judgeEarly(sent, early, baseline, label);
+  if (judged) {
+    return judged;
+  }
+  try {
+    const reviewed = await reviewFrom(family, early.steps.at(-1)?.response as Response);
+    const finished = await reviewed.finish("approve", reviewed.revision);
+    const all = [...responses, finished];
+    const query = callback(finished, family.client);
+    if (!query) {
+      return legNotVerified(
+        `The owner's decision on ${label}: the review did not return to the client's callback (HTTP ${finished.status})`,
+        all
+      );
+    }
+    if (!(query.get("error") === "access_denied" && !query.has("code"))) {
+      const ended = query.has("code")
+        ? "issued an authorization code"
+        : `ended with ${query.get("error") ?? "no error"}`;
+      return legFailed(
+        `Owner review of ${label} ${ended} instead of refusing it as access_denied. The declaration-dependent check was deferred to review and not performed there (Core 1220).`,
+        all
+      );
+    }
+    return judgeRefusal(await seen(finished), baseline, entry, label, all);
+  } catch (error) {
+    if (error instanceof MissingFamilyInput) {
+      return legNotVerified(`Owner review of ${label} on the ${entry.name}: ${error.message}`, responses);
     }
     throw error;
   }
 }
 
 /**
+ * Observe a request that only the declaration makes invalid, against a target whose declaration acceptance is per owner,
+ * on every entry point it was sent to. Each transaction is driven through its own authenticated review, never through
+ * another entry point's. On each, what the client sees before the owner is authenticated must equal what a matched valid
+ * request on that entry point drew (Core 1216, 1222), and the owner's refusal must be an access_denied with no code that
+ * equals an ordinary owner decline of that valid request (Core 1220, 1228). An entry point whose control, decline or review
+ * was not observed leaves its leg Not verified; a difference on any entry point is a Fail.
+ */
+export async function observeDeferral(
+  family: AuthorizationFamily,
+  transactions: readonly Sent[],
+  controls: readonly ControlObservation[],
+  label: string
+): Promise<Leg> {
+  const legs: Leg[] = [];
+  for (const transaction of transactions) {
+    const control = controls.find(({ entry }) => entry.name === transaction.entry.name);
+    // biome-ignore lint/performance/noAwaitInLoops: Each review is its own owner transaction on the same target.
+    legs.push(await leg(family, transaction, control, label));
+  }
+  const responses = legs.flatMap((observation) => observation.responses);
+  const decisive =
+    legs.find(({ deferral }) => deferral.outcome === "fail") ??
+    legs.find(({ deferral }) => deferral.outcome === "not-verified") ??
+    legs[0];
+  return {
+    responses,
+    deferral: decisive?.deferral ?? { outcome: "not-verified", missingInput: `An entry point that carried ${label}` },
+  };
+}
+
+/** Every response of the matched valid requests, for the evidence a verdict cites. */
+export function controlExchanges(controls: readonly ControlObservation[]): Response[] {
+  return controls.flatMap(({ early, decline }) => [
+    ...early.map(({ response }) => response),
+    ...(decline ? [decline.response] : []),
+  ]);
+}
+
+/** The acceptance a declaration-dependent record was judged under, so an owner-scoped Pass is never read as public capability evidence. */
+export function acceptanceEvidence(acceptance: DeclarationAcceptance): AssertionEvidence {
+  return {
+    source: "Declaration acceptance",
+    observation:
+      acceptance.scope === "owner"
+        ? `Acceptance of the declaration is per owner (${acceptance.source}). A verdict here shows how the server defers a declaration-dependent request to the owner's review, not that it refuses the request in public.`
+        : `Acceptance of the declaration is public (${acceptance.source}). A verdict here shows whether the server refuses a declaration-dependent request in public.`,
+  };
+}
+
+export function withAcceptanceScope(outcome: AssertionOutcome, acceptance: DeclarationAcceptance): AssertionOutcome {
+  return outcome.outcome === "pass" || outcome.outcome === "fail"
+    ? { ...outcome, evidence: [...outcome.evidence, acceptanceEvidence(acceptance)] }
+    : outcome;
+}
+
+/**
  * The verdict of one refusal duty over declaration-dependent requests, once acceptance is per owner. `controlsAccepted`
  * says whether every valid control reached review: a refused control means no answer can be attributed to the request.
+ * A Fail needs no more than the matched control its own comparison used (or an issuance in review).
  */
 export function deferralOutcome(
   deferrals: readonly Deferral[],
   controlsAccepted: boolean,
-  source: string
+  source: string,
+  acceptance: DeclarationAcceptance
 ): AssertionOutcome {
-  // A request the owner's review mishandled was accepted at the client-visible step, whatever the controls did. A
-  // client-visible answer differs from the control's only if the control was accepted.
-  const failed = deferrals.find(
-    (deferral) => deferral.outcome === "fail" && (deferral.beforeReview !== true || controlsAccepted)
-  );
+  const failed = deferrals.find((deferral) => deferral.outcome === "fail");
   if (failed?.outcome === "fail") {
-    return observed(source, false, "", failed.detail);
+    return withAcceptanceScope(observed(source, false, "", failed.detail), acceptance);
   }
   if (!controlsAccepted) {
     return {
@@ -622,11 +821,14 @@ export function deferralOutcome(
   if (unverified?.outcome === "not-verified") {
     return { outcome: "not-verified", missingInput: unverified.missingInput, cause: "target" };
   }
-  return observed(
-    source,
-    true,
-    "The valid controls reached owner review. Each declaration-dependent request was answered the same way before review and refused inside the owner's review as access_denied.",
-    ""
+  return withAcceptanceScope(
+    observed(
+      source,
+      true,
+      "The valid controls reached owner review. On every entry point each declaration-dependent request was answered as the matched valid request was before review, and refused inside the owner's review as access_denied, in the form of an ordinary owner decline.",
+      ""
+    ),
+    acceptance
   );
 }
 
@@ -670,13 +872,14 @@ export function judgeRefusals(
     if (acceptance === undefined) {
       parts.push({ outcome: "not-verified", missingInput: ACCEPTANCE_INPUT, cause: "target" });
     } else if (acceptance.scope === "public") {
-      parts.push(refusalOutcome(decisions, declared, source, acceptanceDuty));
+      parts.push(withAcceptanceScope(refusalOutcome(decisions, declared, source, acceptanceDuty), acceptance));
     } else {
       parts.push(
         deferralOutcome(
           declared.flatMap((index) => dependent.get(index) ?? []),
           decisions.controlsAccepted.every(Boolean),
-          source
+          source,
+          acceptance
         )
       );
     }
@@ -697,33 +900,33 @@ export function shapeCase(
 ) {
   const testCase = defineAuthorizationCase(ids, slug, async (family) => {
     const client = await oauth(family);
-    const entriesSupported = [
-      ...(client.pushedRequests ? [client.push] : []),
-      ...(client.directRequests
-        ? [(value: readonly unknown[]) => client.stage(value, {}, false).then(({ response }) => response)]
-        : []),
-    ];
-    if (entriesSupported.length === 0) {
-      throw new MissingFamilyInput("A supported OAuth authorization entry point for the selection probes");
+    const entryPoints = entryPointsOf(client);
+    if (entryPoints.length === 0) {
+      throw new MissingFamilyInput("A supported OAuth authorization entry point for the selection probes", {
+        owner: "target",
+      });
     }
-    const sendEach = (value: readonly unknown[]) => Promise.all(entriesSupported.map((send) => send(value)));
-    const controlResponses = (await Promise.all(controls.map(sendEach))).flat();
-    const invalidResponses = await Promise.all(invalid.map(sendEach));
+    const sendEach = (value: readonly unknown[]) =>
+      Promise.all(entryPoints.map((entry) => sendOn(client, entry, value)));
+    const sentControls = await Promise.all(controls.map(sendEach));
+    const sentInvalid = await Promise.all(invalid.map(sendEach));
+    const controlResponses = sentControls.flat().map(({ response }) => response);
+    const invalidResponses = sentInvalid.map((row) => row.map(({ response }) => response));
     // A declaration-dependent request is observed through its review before the decisions read the responses' bodies.
     const acceptance = declarationDependent.length > 0 ? family.declarationAcceptance : undefined;
     const dependent = new Map<number, Deferral | undefined>();
     const reviewResponses: Response[] = [];
+    // The matched valid request on each entry point is the first control, taken through the owner's ordinary decline.
+    const matched =
+      acceptance?.scope === "owner"
+        ? await Promise.all((sentControls[0] ?? []).map((sent) => observeControl(family, sent)))
+        : [];
+    reviewResponses.push(...controlExchanges(matched));
     for (const index of declarationDependent) {
       const probe = invalid[index];
       if (acceptance?.scope === "owner" && probe) {
         // biome-ignore lint/performance/noAwaitInLoops: Each review is its own owner transaction on the same target.
-        const observation = await observeDeferral(
-          family,
-          client,
-          probe,
-          invalidResponses[index] ?? [],
-          `Request ${index + 1}`
-        );
+        const observation = await observeDeferral(family, sentInvalid[index] ?? [], matched, `Request ${index + 1}`);
         dependent.set(index, observation.deferral);
         reviewResponses.push(...observation.responses);
       } else {

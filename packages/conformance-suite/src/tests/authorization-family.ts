@@ -20,12 +20,15 @@ import { AUTHORIZATION_REVIEW_CASES } from "./authorization-family-review.ts";
 import {
   ACCEPTANCE_INPUT,
   accepted,
+  controlExchanges,
   deferralOutcome,
   defineAuthorizationCase,
   discovery,
+  entryPointsOf,
   exchangeEvidence,
   input,
   oauth,
+  observeControl,
   observeDeferral,
   observed,
   plain,
@@ -33,8 +36,10 @@ import {
   record,
   reviewFrom,
   selection,
+  sendOn,
   shapeCase,
   text,
+  withAcceptanceScope,
   withExchangeEvidence,
 } from "./authorization-family-support.ts";
 import {
@@ -347,7 +352,8 @@ export const AUTHORIZATION_CASES: readonly FamilyCase<"authorization">[] = [
         const controlResponse = await client.submit([selection({ processing_permissions: [] })]);
         if (isNonDecision(controlResponse.status)) {
           throw new MissingFamilyInput(
-            `A decoded decision for the ordinary permission control (HTTP ${controlResponse.status})`
+            `A decoded decision for the ordinary permission control (HTTP ${controlResponse.status})`,
+            { owner: "target" }
           );
         }
         const control = await accepted(controlResponse);
@@ -369,7 +375,7 @@ export const AUTHORIZATION_CASES: readonly FamilyCase<"authorization">[] = [
         const decodedWrongRefusal = refused.some((response, index) => response.status === 400 && !rejected[index]);
         const failed = acceptedUnsupported || decodedWrongRefusal;
         if (!failed && refused.some(({ status }) => isNonDecision(status))) {
-          throw new MissingFamilyInput("A decoded decision for each unsupported-permission probe");
+          throw new MissingFamilyInput("A decoded decision for each unsupported-permission probe", { owner: "target" });
         }
         const invalidAdvertisement =
           supported !== undefined &&
@@ -491,50 +497,71 @@ export const AUTHORIZATION_CASES: readonly FamilyCase<"authorization">[] = [
       const { stream, field } = await declare();
       const client = await oauth(family);
       const fieldsOnly = { name: stream, fields: [field] };
-      const controls = await Promise.all(
-        [timed(DATE_RANGE), [selection({ streams: [timeless] })], [selection({ streams: [fieldsOnly] })]].map(
-          (details) => client.submit(details)
-        )
+      const entries = entryPointsOf(client);
+      if (entries.length === 0) {
+        throw new MissingFamilyInput("A supported OAuth authorization entry point for the selection probes", {
+          owner: "target",
+        });
+      }
+      const sendEach = (details: readonly unknown[]) =>
+        Promise.all(entries.map((entry) => sendOn(client, entry, details)));
+      const sentControls = await Promise.all(
+        [timed(DATE_RANGE), [selection({ streams: [timeless] })], [selection({ streams: [fieldsOnly] })]].map(sendEach)
       );
       const probeDetails = [
         timed(DATE_RANGE, timeless),
         [selection({ streams: [{ ...fieldsOnly, resources: ["synthetic-record"] }] })],
       ];
-      const probes = await Promise.all(probeDetails.map((details) => client.submit(details)));
+      const sentProbes = await Promise.all(probeDetails.map(sendEach));
+      const controls = sentControls.flat().map(({ response }) => response);
+      const probes = sentProbes.map((row) => row.map(({ response }) => response));
       // Both probes are invalid only through the stream's declaration: the time_range needs its consent_time_field and
       // `resources` needs its selection capability. Whose state that acceptance is decides where they are refused.
       const acceptance = input(family.declarationAcceptance, ACCEPTANCE_INPUT);
-      const controlsAccepted = (await Promise.all(controls.map((control) => accepted(control.clone())))).every(Boolean);
       const source =
         "Selection requests that use time_range on a stream with no consent_time_field and resources on a fields-only stream";
       let verdict: AssertionOutcome;
       let reviewed: readonly Response[] = [];
       if (acceptance.scope === "owner") {
+        // The matched valid request on each entry point is the first control, taken through the owner's ordinary decline.
+        const matched = await Promise.all((sentControls[0] ?? []).map((sent) => observeControl(family, sent)));
         const observations = await Promise.all(
-          probeDetails.map((details, index) =>
-            observeDeferral(family, client, details, [probes[index] as Response], `Request ${index + 1}`)
-          )
+          sentProbes.map((sent, index) => observeDeferral(family, sent, matched, `Request ${index + 1}`))
         );
-        reviewed = observations.flatMap(({ responses }) => responses);
+        const controlsAccepted = (await Promise.all(controls.map((control) => accepted(control.clone())))).every(
+          Boolean
+        );
+        reviewed = [...controlExchanges(matched), ...observations.flatMap(({ responses }) => responses)];
         verdict = deferralOutcome(
           observations.map(({ deferral }) => deferral),
           controlsAccepted,
-          source
+          source,
+          acceptance
         );
       } else {
-        const [timeRefused, parameterRefused] = await Promise.all(probes.map(publicRefusal));
-        verdict = observed(
-          source,
-          controlsAccepted && timeRefused === true && parameterRefused === true,
-          "The valid controls were accepted, and both the time_range and the unsupported resources request were refused as invalid.",
-          controlsAccepted
-            ? "The AS accepted a time_range on a stream that declares no consent_time_field, or a resources request on a stream whose declaration supports only fields."
-            : "A valid control was refused, so a refusal of the probes cannot be attributed to the unsupported parameter."
+        const controlsAccepted = (await Promise.all(controls.map((control) => accepted(control.clone())))).every(
+          Boolean
+        );
+        const [timeRefused, parameterRefused] = await Promise.all(
+          probes.map(async (row) =>
+            (await Promise.all(row.map((response) => publicRefusal(response.clone())))).every(Boolean)
+          )
+        );
+        verdict = withAcceptanceScope(
+          observed(
+            source,
+            controlsAccepted && timeRefused === true && parameterRefused === true,
+            "The valid controls were accepted on every entry point, and both the time_range and the unsupported resources request were refused as invalid.",
+            controlsAccepted
+              ? "The AS accepted a time_range on a stream that declares no consent_time_field, or a resources request on a stream whose declaration supports only fields."
+              : "A valid control was refused, so a refusal of the probes cannot be attributed to the unsupported parameter."
+          ),
+          acceptance
         );
       }
       return {
         byRecord: {
-          "5.3-7": withExchangeEvidence(verdict, await exchangeEvidence(...controls, ...probes, ...reviewed)),
+          "5.3-7": withExchangeEvidence(verdict, await exchangeEvidence(...controls, ...probes.flat(), ...reviewed)),
         },
       };
     }),

@@ -12,80 +12,30 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { AuthorizationFamily } from "../src/harness/families/authorization.ts";
-import { runFamilyAssertions } from "../src/harness/runner.ts";
 import type { SelectionFixture } from "../src/harness/selection-fixture.ts";
 import { SELECTION_FIXTURE } from "../src/harness/selection-fixture.ts";
-import { createAuthorizationStandIn } from "../src/harness/standins/authorization.ts";
 import { buildAssessmentPlan } from "../src/report/plan.ts";
-import type { AssertionResult } from "../src/report/result.ts";
-import { AUTHORIZATION_CASES } from "../src/tests/authorization-family.ts";
 import { PER_RECORD_LEGACY_CASES } from "../src/tests/case-judgements.ts";
 import { SELECTION_REQUEST_SHAPE_CASES } from "../src/tests/selection-request-shape.ts";
-
-type StandInOptions = NonNullable<Parameters<typeof createAuthorizationStandIn>[1]>;
-
-const TYPED = "AS-27b/authorization-family-typed-time-bounds";
-const CAPABILITIES = "AS-2a/authorization-family-public-capabilities";
-const UNSUPPORTED = "5.3-7/authorization-family-unsupported-selection-parameter";
-const TIME_RECORDS = ["AS-27b", "6.11-16", "6.11-17", "6.R1202-1", "6.11-14"] as const;
-const OWNER = { declarationAcceptance: "owner" } as const satisfies StandInOptions;
-const CLIENT_VISIBLE = /client-visible/u;
-const ACCESS_DENIED = /access_denied/u;
-const DECLARATION = /declaration/u;
-const REVIEW = /review/u;
-const GRAMMAR_ONLY = '"time_range":{}';
-
-const caseNamed = (caseId: string) => {
-  const found = AUTHORIZATION_CASES.find((testCase) => testCase.caseId === caseId);
-  assert.ok(found, caseId);
-  return found;
-};
-
-function family(options: StandInOptions = {}): AuthorizationFamily {
-  return createAuthorizationStandIn(undefined, { supportsProcessingPermission: false, ...options });
-}
-
-async function recordsOf(
-  caseId: string,
-  target: AuthorizationFamily
-): Promise<Record<string, AssertionResult | undefined>> {
-  const testCase = caseNamed(caseId);
-  const results = await runFamilyAssertions(testCase, { families: { authorization: target } });
-  // A case that judges one record keys its result by case id; a case that judges several, by `<case id>@<record id>`.
-  const only = testCase.requirements.length === 1 ? testCase.requirements[0]?.id : undefined;
-  return Object.fromEntries(
-    results.map((result) => [only ?? result.caseId.split("@").at(-1) ?? result.caseId, result])
-  );
-}
-
-const outcomes = (results: Record<string, AssertionResult | undefined>, ids: readonly string[]) =>
-  Object.fromEntries(ids.map((id) => [id, results[id]?.outcome ?? "absent"]));
-const same = (ids: readonly string[], outcome: string) => Object.fromEntries(ids.map((id) => [id, outcome]));
-const reason = (result: AssertionResult | undefined) => JSON.stringify(result);
-
-/** The same target with the stated declaration acceptance removed. */
-function withoutAcceptance(target: AuthorizationFamily): AuthorizationFamily {
-  const { declarationAcceptance: _stated, ...rest } = target as AuthorizationFamily & {
-    declarationAcceptance?: unknown;
-  };
-  return rest as AuthorizationFamily;
-}
-
-/** The target, except that a pushed request whose authorization_details match `accepts` is accepted outright. */
-function acceptingProbes(base: AuthorizationFamily, accepts: (details: string) => boolean): AuthorizationFamily {
-  return {
-    ...base,
-    request: async (request: Request) => {
-      if (request.method === "POST" && new URL(request.url).pathname === "/par") {
-        const details = String((await request.clone().formData()).get("authorization_details") ?? "");
-        if (accepts(details)) {
-          return Response.json({ request_uri: "urn:synthetic", expires_in: 60 }, { status: 201 });
-        }
-      }
-      return base.request(request);
-    },
-  };
-}
+import {
+  ACCESS_DENIED,
+  acceptingProbes,
+  CAPABILITIES,
+  CLIENT_VISIBLE,
+  DECLARATION,
+  family,
+  GRAMMAR_ONLY,
+  OWNER,
+  outcomes,
+  REVIEW,
+  reason,
+  recordsOf,
+  same,
+  TIME_RECORDS,
+  TYPED,
+  UNSUPPORTED,
+  withoutAcceptance,
+} from "./declaration-deferral-kit.ts";
 
 test("the stand-in states the acceptance it implements: public by default, per owner when asked", () => {
   assert.deepEqual(family().declarationAcceptance?.scope, "public");
