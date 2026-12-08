@@ -15,6 +15,7 @@ import { startResourceStandIn } from "../src/harness/standins/resources.ts";
 import { buildAssessmentPlan } from "../src/report/plan.ts";
 import { RESOURCE_CASES } from "../src/tests/resource-family.ts";
 import { FAMILY_AUDIT_PROOFS } from "./fixtures/proof-registry.ts";
+import { bearer, behind, json, parsed } from "./fixtures/resource-front.ts";
 
 const CASES = [
   "8.10-1/freshness-lists-each-authorized-instance-once",
@@ -67,6 +68,55 @@ function freshnessCases(): readonly FamilyCase<"resources">[] {
   });
 }
 
+test("a client freshness failure counter is not a failure timestamp", async () => {
+  const [instanceCase] = freshnessCases();
+  assert.ok(instanceCase);
+  await behind(
+    (peer) => ({
+      edit: (exchange, answer) => {
+        const body = parsed(answer);
+        return bearer(exchange) !== peer.ownerToken && Array.isArray(body.freshness)
+          ? json(answer, {
+              ...body,
+              freshness: body.freshness.map((entry: object) => ({ ...entry, failure_count: 1 })),
+            })
+          : answer;
+      },
+    }),
+    async (family) => {
+      const results = await runFamilyAssertions(instanceCase, { families: { resources: family } });
+      assert.equal(results.find(({ caseId }) => caseId.endsWith("@8.L2193a"))?.outcome, "pass");
+    }
+  );
+});
+
+test("a sync page without optional freshness leaves its snapshot unverified", async () => {
+  const optional = await outcomes("8.L2197a");
+  assert.equal(optional["8.L2197a"], "not-verified");
+  assert.equal(optional["8.L2197b"], "not-verified");
+});
+
+test("unchanged authorized freshness remains valid when an extension property changes", async () => {
+  const [, granularity] = freshnessCases();
+  assert.ok(granularity);
+  let serial = 0;
+  await behind(
+    {
+      edit: (_exchange, answer) => {
+        const body = parsed(answer);
+        serial += 1;
+        return Array.isArray(body.freshness)
+          ? json(answer, { ...body, freshness: body.freshness.map((entry: object) => ({ ...entry, serial })) })
+          : answer;
+      },
+    },
+    async (family) => {
+      const results = await runFamilyAssertions(granularity, { families: { resources: family } });
+      assert.equal(results.find(({ caseId }) => caseId.endsWith("@8.L2187a"))?.outcome, "pass");
+    }
+  );
+});
+
 /** Each cited record's outcome across the freshness cases, on the clean stand-in or under one seeded fault. */
 async function outcomes(fault?: ResourceFault): Promise<Readonly<Record<string, string>>> {
   const peer = await startResourceStandIn();
@@ -95,7 +145,7 @@ test("the clean stand-in passes every judged freshness record", async () => {
   }
 });
 
-for (const fault of JUDGED) {
+for (const fault of JUDGED.filter((id) => id !== "8.L2197a")) {
   test(`the ${fault} fault fails ${fault} and no record that judges other values`, async () => {
     assert.ok((RESOURCE_FAULTS as readonly string[]).includes(fault), `${fault} is a seeded fault`);
     const seen = await outcomes(fault as ResourceFault);
