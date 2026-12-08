@@ -23,6 +23,8 @@ export const SELECTION_FIXTURE = {
   removable: "note",
   outside: "private_note",
   timeField: "event_date",
+  /** The retained format of `timeField`: a bound on it is a date, and a date-time bound is the wrong type. */
+  timeFieldFormat: "date",
   instantField: "event_at",
 } as const;
 
@@ -61,6 +63,14 @@ export interface DeclarationAcceptance {
 /** What the target must say before a deferral to owner review can be told from an accepted invalid request. */
 export const DECLARATION_ACCEPTANCE_INPUT =
   "Whose state the acceptance of the fixture source's declaration is (the authorization family's declarationAcceptance): a request that only the declaration makes invalid is refused in public when acceptance is public, and deferred to the owner's review when it is per owner (Core 1220, 1222, 2543), so without it a deferral cannot be told from an accepted invalid request";
+
+/**
+ * Why a declaration-dependent request that the owner's review deferred is never a Pass. Core 1216, 1228 and 1232 require
+ * the answers a client can observe to equal those of an ordinary owner decline on every supported entry point, including a
+ * noninteractive one; a suite that sees a few entry points cannot show that. `observed` names the entry points it saw.
+ */
+export const privacyEquivalenceGap = (observed: readonly string[]) =>
+  `Privacy equivalence (Core 1216, 1228, 1232) is not established by the suite: it does not show identical observable answers to an ordinary owner decline on every supported entry point, including a noninteractive one. Entry points observed: ${observed.length > 0 ? observed.join(", ") : "none"}.`;
 
 /** A declaration display value exactly as rendered, with the language the AS attributed to it (null for none). */
 export interface DeclarationLabel {

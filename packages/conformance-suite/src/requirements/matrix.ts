@@ -5131,7 +5131,7 @@ const SECTION_6: readonly ClauseEntry[] = [
     },
     caseIds: ["AS-53/minimum-validates-time-window-and-capability"],
     gapNote:
-      "Exercises date minimum errors against a retained date consent_time_field, including date-time bounds on it, which only the declaration makes wrong. A stream with no consent_time_field is a different duty (6.15-9). Run the corresponding date-time minimum grammar and private declaration capability variants separately.",
+      "Exercises date minimum errors against a retained date consent_time_field, including a date-time range and date-time minimum on it, which only the declaration makes wrong, beside a valid date-bounded request. Under per-owner declaration acceptance that variant fails only on a client-visible refusal beside its accepted control or a grant issued in review; otherwise it is Not verified, because the suite does not establish the privacy equivalence of Core 1216, 1228 and 1232. A stream with no consent_time_field is a different duty (6.15-9). Run the corresponding date-time minimum grammar and private declaration capability variants separately.",
   },
   {
     clauseId: "6.15-8",

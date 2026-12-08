@@ -20,7 +20,6 @@ import { AUTHORIZATION_REVIEW_CASES } from "./authorization-family-review.ts";
 import {
   ACCEPTANCE_INPUT,
   accepted,
-  controlExchanges,
   deferralOutcome,
   defineAuthorizationCase,
   discovery,
@@ -28,7 +27,6 @@ import {
   exchangeEvidence,
   input,
   oauth,
-  observeControl,
   observeDeferral,
   observed,
   plain,
@@ -189,8 +187,14 @@ export const AUTHORIZATION_CASES: readonly FamilyCase<"authorization">[] = [
       "AS-2b": "Correlated resolution and grant evidence identifying the same retained SourceDeclaration snapshot",
     },
     undefined,
-    // Each probe needs the source declaration to be invalid: an undeclared stream, field and preset (Core 2515).
-    [0, 1, 2]
+    // Each probe needs the source declaration to be invalid: an undeclared stream, field and preset (Core 2515). Each is
+    // matched with the valid control that names a declared one. Under per-owner acceptance they decide no public invalidity,
+    // so AS-2a (Core 2515's public-invalidity sentence) cannot Pass from them: it is a Fail or Not verified there.
+    [
+      { probe: 0, control: 0 },
+      { probe: 1, control: 0 },
+      { probe: 2, control: 1 },
+    ]
   ),
   shapeCase(
     ["AS-5a", "AS-5b", "AS-5c"],
@@ -483,7 +487,12 @@ export const AUTHORIZATION_CASES: readonly FamilyCase<"authorization">[] = [
     undefined,
     // Probes 2 and 4 are a bound of the wrong type for the field, and probe 7 a time_range on a stream with no
     // consent_time_field. Both need the declaration; the other probes are invalid in their own grammar (Core 2543).
-    [2, 4, 7]
+    // Each is matched with the control that has the same shape and bounds of the field's own type, or no time_range.
+    [
+      { probe: 2, control: 0 },
+      { probe: 4, control: 1 },
+      { probe: 7, control: 3 },
+    ]
   ),
   // Core 5.3-7: the AS rejects a grant that requests time_range on a stream without a consent_time_field, and one that
   // requests a selection parameter the stream's declaration does not support. Each half has its own valid control, so a
@@ -498,11 +507,6 @@ export const AUTHORIZATION_CASES: readonly FamilyCase<"authorization">[] = [
       const client = await oauth(family);
       const fieldsOnly = { name: stream, fields: [field] };
       const entries = entryPointsOf(client);
-      if (entries.length === 0) {
-        throw new MissingFamilyInput("A supported OAuth authorization entry point for the selection probes", {
-          owner: "target",
-        });
-      }
       const sendEach = (details: readonly unknown[]) =>
         Promise.all(entries.map((entry) => sendOn(client, entry, details)));
       const sentControls = await Promise.all(
@@ -523,18 +527,16 @@ export const AUTHORIZATION_CASES: readonly FamilyCase<"authorization">[] = [
       let verdict: AssertionOutcome;
       let reviewed: readonly Response[] = [];
       if (acceptance.scope === "owner") {
-        // The matched valid request on each entry point is the first control, taken through the owner's ordinary decline.
-        const matched = await Promise.all((sentControls[0] ?? []).map((sent) => observeControl(family, sent)));
+        // Each probe is matched with its own valid request: the time_range with the same untimed stream sent without it
+        // (control 1), and `resources` with the same fields-only selection (control 2).
         const observations = await Promise.all(
-          sentProbes.map((sent, index) => observeDeferral(family, sent, matched, `Request ${index + 1}`))
+          sentProbes.map((sent, index) =>
+            observeDeferral(family, sent, sentControls[index + 1] ?? [], `Request ${index + 1}`)
+          )
         );
-        const controlsAccepted = (await Promise.all(controls.map((control) => accepted(control.clone())))).every(
-          Boolean
-        );
-        reviewed = [...controlExchanges(matched), ...observations.flatMap(({ responses }) => responses)];
+        reviewed = observations.flatMap(({ responses }) => responses);
         verdict = deferralOutcome(
           observations.map(({ deferral }) => deferral),
-          controlsAccepted,
           source,
           acceptance
         );

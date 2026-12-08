@@ -121,9 +121,11 @@ export interface AuthorizationFamily extends ConformanceFamily<"authorization", 
    * declaration makes invalid must be deferred to the owner's review and refused there as `access_denied`. With `public`
    * it is refused as `invalid_authorization_details`. Without it those records are Not verified naming this input.
    *
-   * With `owner` the suite compares, on every entry point the target supports, the client-visible answers before review
-   * and the terminal refusal with those of a matched valid request that the owner declines (Core 1216, 1228). It needs
-   * `review` to open and finish an interaction reached from each entry point, with both `approve` and `decline`.
+   * With `owner` the suite sends each such request on every entry point the target offers, beside its own matched valid
+   * request, and fails it only for an observed violation: a client-visible declaration-dependent refusal before review while
+   * the matched request reached review, or a code issued in review. It never passes the deferral: the privacy equivalence of
+   * Core 1216, 1228 and 1232 is not established, so the record is Not verified. It needs `review` to open and approve an
+   * interaction reached from each entry point.
    */
   readonly declarationAcceptance?: DeclarationAcceptance;
   readonly declarations?: {
