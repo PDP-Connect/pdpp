@@ -15,6 +15,7 @@ import {
   idsOf,
   input,
   joinOutcomes,
+  matchesResourceError,
   Observation,
   object,
   observeLeg,
@@ -83,6 +84,10 @@ class OwnerProbe extends Observation {
       `The reply contradicted ${label}.`
     );
   }
+
+  refusal(reply: PdppResponse, matches: boolean, label: string) {
+    this.expectResponse(reply, matches, `Observed ${label}.`, `The reply contradicted ${label}.`, label);
+  }
 }
 
 function ownerCase(
@@ -141,9 +146,9 @@ const mutex: Inspect = async (probe) => {
     "fields-only projection",
     fieldsOnly
   );
-  probe.decision(
+  probe.refusal(
     mixed,
-    mixed.status === 400 && errorOf(mixed).code === "invalid_request",
+    matchesResourceError(mixed, "invalid_request") && dataOf(mixed).length === 0,
     "a refusal of simultaneous view and fields"
   );
 };
@@ -158,11 +163,13 @@ function invalidFilters(requireCode: boolean): Inspect {
     const scalar = { "filter[title]": titles.sharedFirst };
     const accepted = await probe.list(probe.primary, scalar);
     const candidates = [
-      { [`filter[${unknown}]`]: "value" },
-      { "filter[folder]": "value" },
-      { "filter[title][regex]": titles.sharedFirst },
-    ];
-    const refusals = await Promise.all(candidates.map((query) => probe.list(probe.primary, query)));
+      [{ [`filter[${unknown}]`]: "value" }, "unknown_field"],
+      [{ "filter[folder]": "value" }, "invalid_request"],
+      [{ "filter[title][regex]": titles.sharedFirst }, "invalid_request"],
+    ] as const;
+    const refusals = await Promise.all(
+      candidates.map(async ([query, code]) => ({ reply: await probe.list(probe.primary, query), code }))
+    );
     probe.control(
       object(fields.title).type === "string" &&
         object(fields.folder).type === "object" &&
@@ -175,12 +182,11 @@ function invalidFilters(requireCode: boolean): Inspect {
       "the matching exact scalar filter",
       accepted
     );
-    for (const refusal of refusals) {
-      const { code } = errorOf(refusal);
-      probe.decision(
+    for (const { reply: refusal, code } of refusals) {
+      probe.refusal(
         refusal,
-        refusal.status === 400 && (!requireCode || code === "invalid_request" || code === "unknown_field"),
-        requireCode ? "a Core error for an invalid owner filter" : "HTTP 400 for an invalid owner filter shape"
+        requireCode ? matchesResourceError(refusal, code) : refusal.status === 400,
+        requireCode ? `400 ${code} for an invalid owner filter` : "HTTP 400 for an invalid owner filter shape"
       );
     }
   };

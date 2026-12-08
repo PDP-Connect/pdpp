@@ -13,6 +13,30 @@ import { buildAssessmentPlan } from "../src/report/plan.ts";
 import { FAMILY_CASES } from "../src/tests/family-registry.ts";
 import { object, rows } from "../src/tests/resource-family-kit.ts";
 import { OWNER_QUERY_CASES } from "../src/tests/resource-family-owner-query.ts";
+import { behind, json, parsed } from "./fixtures/resource-front.ts";
+
+test("owner filter status and structured error are judged independently", async () => {
+  const testCase = OWNER_QUERY_CASES.find(({ requirements }) => requirements.some(({ id }) => id === "8.L2257a"));
+  assert.ok(testCase);
+  await behind(
+    {
+      edit: ({ url }, answer) => {
+        if (!url.searchParams.has("filter[pdpp_probe_missing]")) {
+          return answer;
+        }
+        const body = parsed(answer);
+        return json(answer, { ...body, error: { ...object(body.error), type: "permission_error" } });
+      },
+    },
+    async (family) => {
+      const results = await runFamilyAssertions(testCase, { families: { resources: family } });
+      assert.deepEqual(
+        results.map(({ outcome }) => outcome),
+        ["pass", "fail"]
+      );
+    }
+  );
+});
 
 test("owner metadata publishes a view that the owner can use to read records", async () => {
   const peer = await startResourceStandIn();
