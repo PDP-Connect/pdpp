@@ -39,6 +39,15 @@ import { TOKEN_LIFECYCLE_CASES } from "../../src/tests/token-lifecycle.ts";
 import { HELD_DATA_PROOFS } from "./held-data-deployment-proofs.ts";
 import { LIFECYCLE_PROOFS } from "./lifecycle-deployment-proofs.ts";
 
+// The focused family tests run these seeds and check the neighboring verdicts.
+export const FAMILY_AUDIT_PROOFS = {
+  pinnedHorizon: {
+    record: "8.L2255a",
+    defect: "leak-insert-on-extra-sync-page",
+    nextSessionDefect: "omit-insert-from-next-sync",
+  },
+} as const;
+
 export const TARGET_DISCRIMINATION_MATRIX: readonly {
   readonly caseId: string;
   readonly defect: Defect;

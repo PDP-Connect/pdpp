@@ -405,6 +405,8 @@ export type ResourceFault =
   | "8.3-14"
   | "8.3-15"
   | "8.L2255a"
+  | "leak-insert-on-extra-sync-page"
+  | "omit-insert-from-next-sync"
   | "8.L2255d"
   | "8.L2255e"
   | "8.L2255f"
@@ -547,6 +549,8 @@ export const RESOURCE_FAULTS = [
   "8.3-14",
   "8.3-15",
   "8.L2255a",
+  "leak-insert-on-extra-sync-page",
+  "omit-insert-from-next-sync",
   "8.L2255d",
   "8.L2255e",
   "8.L2255f",

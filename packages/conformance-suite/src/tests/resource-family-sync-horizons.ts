@@ -24,6 +24,31 @@ const WITHHELD = "Sync horizon unchanged reinsertion";
 const NEW_ROW = "Sync horizon newly written record";
 const STABLE = "Sync horizon ordinary edit control";
 
+const isClientTombstone = (entry: Record<string, unknown> | undefined) =>
+  entry?.deleted === true &&
+  Object.keys(entry).sort(compareCodePoints).join(",") === "deleted,id,instance_id,object,stream";
+
+type ReadSync = (since: string, limit: string, cursor?: string) => Promise<PdppResponse>;
+
+async function readFollowingSession(get: ReadSync, since: string) {
+  const earlierPages: PdppResponse[] = [];
+  const seen = new Set<string>();
+  let terminal = await get(since, "100");
+  while (decodedListReply(terminal) && object(terminal.json).has_more === true) {
+    const next = object(terminal.json).next_cursor;
+    if (typeof next !== "string" || seen.size >= 10 || seen.has(next)) {
+      return;
+    }
+    seen.add(next);
+    earlierPages.push(terminal);
+    // biome-ignore lint/performance/noAwaitInLoops: each cursor selects the next exchange.
+    terminal = await get(since, "100", next);
+  }
+  return decodedListReply(terminal) && object(terminal.json).has_more === false
+    ? { terminal, earlierPages }
+    : undefined;
+}
+
 async function judgeHorizon(family: ResourcesFamily) {
   const { records, instances, streams } = family.fixture.cast;
   const path = `/streams/${streams.primary}/records`;
@@ -48,8 +73,18 @@ async function judgeHorizon(family: ResourcesFamily) {
       ),
     };
   }
-  function expect(id: (typeof HORIZON_RECORDS)[number], reply: PdppResponse, holds: boolean, message: string) {
+  function expect(
+    id: (typeof HORIZON_RECORDS)[number],
+    reply: PdppResponse,
+    holds: boolean,
+    message: string,
+    preceding: readonly PdppResponse[] = []
+  ) {
     const observation = input(observations[id], "The record's sync-horizon observation");
+    for (const page of preceding) {
+      observation.adopt(witness, page);
+      observation.expect(true, "A preceding sync page was captured.", "", [page]);
+    }
     observation.adopt(witness, reply);
     observation.expectDecision(
       resourceDecision(reply, () => holds, "decoded sync list", decodedListReply(reply)),
@@ -82,6 +117,9 @@ async function judgeHorizon(family: ResourcesFamily) {
   ].sort(compareCodePoints) as [string, string, string, string];
   if (![ordinary, deleted, reinserted, leading].every((id) => row(initial, id))) {
     return result("the four seeded client-visible records at the earlier horizon");
+  }
+  if (row(initial, records.added)) {
+    return result("an initially absent record for the post-page-one insert");
   }
   await patch(ordinary, PRE_PAGE);
   await patch(deleted, PRE_PAGE);
@@ -116,6 +154,12 @@ async function judgeHorizon(family: ResourcesFamily) {
     if (!decodedListReply(continuation)) {
       return result("a decoded continuation page");
     }
+    expect(
+      "8.L2255a",
+      continuation,
+      !row(continuation, records.added),
+      "A continuation returned the post-page-one insert before the next session."
+    );
     const old = row(continuation, ordinary);
     if (old) {
       witnessedOrdinary = true;
@@ -154,54 +198,65 @@ async function judgeHorizon(family: ResourcesFamily) {
   if (typeof h1 !== "string") {
     return result("a token at the terminal resumed page");
   }
-  const following = await get(h1, "100");
-  if (!decodedListReply(following)) {
-    return result("the decoded next session");
+  const next = await readFollowingSession(get, h1);
+  if (!next) {
+    return result("a decoded terminal page of the next session");
   }
+  const { terminal: following, earlierPages } = next;
+  const nextRows = [...earlierPages, following].flatMap(dataOf);
+  const nextRow = (id: string) => nextRows.find((entry) => entry.instance_id === instances.first && entry.id === id);
+  expect(
+    "8.L2255a",
+    following,
+    recordTitle(nextRow(records.added)) === NEW_ROW,
+    "The next session did not return the post-page-one insert.",
+    earlierPages
+  );
   expect(
     "8.L2255d",
     following,
-    recordTitle(row(following, reinserted)) === WITHHELD,
-    "The next session omitted the unchanged reinserted record."
+    recordTitle(nextRow(reinserted)) === WITHHELD,
+    "The next session omitted the unchanged reinserted record.",
+    earlierPages
   );
-  const tombstone = row(following, deleted);
-  const isClientTombstone =
-    !!tombstone &&
-    tombstone.deleted === true &&
-    Object.keys(tombstone).sort(compareCodePoints).join(",") === "deleted,id,instance_id,object,stream";
+  const returnedTombstone = isClientTombstone(nextRow(deleted));
   expect(
     "8.L2255e",
     following,
-    isClientTombstone && recordTitle(row(following, reinserted)) === WITHHELD,
-    "The next session did not distinguish deletion from reinsertion."
+    returnedTombstone && recordTitle(nextRow(reinserted)) === WITHHELD,
+    "The next session did not distinguish deletion from reinsertion.",
+    earlierPages
   );
   expect(
     "8.L2255f",
     following,
-    recordTitle(row(following, ordinary)) === POST_PAGE,
-    "The next session did not apply the ordinary edit."
+    recordTitle(nextRow(ordinary)) === POST_PAGE,
+    "The next session did not apply the ordinary edit.",
+    earlierPages
   );
-  const live = dataOf(following).filter((entry) => entry.deleted !== true);
+  const live = nextRows.filter((entry) => entry.deleted !== true);
   expect(
     "8.L2249a",
     following,
-    isClientTombstone &&
+    returnedTombstone &&
       live.length > 0 &&
       live.every(
         (entry) =>
           typeof recordTitle(entry) === "string" &&
           Object.keys(object(entry.data)).every((key) => key === "id" || key === "title")
       ),
-    "The resumed session exceeded the grant projection or did not return its deletion as a client tombstone."
+    "The resumed session exceeded the grant projection or did not return its deletion as a client tombstone.",
+    earlierPages
   );
-  const keys = dataOf(following).map(({ id }) => id);
+  const keys = nextRows.map(({ id }) => id);
   const expected = [ordinary, deleted, reinserted, records.added].sort((a, b) => compareCodePoints(b, a));
   expect(
     "8.L2245e",
     following,
     keys.length === expected.length &&
-      keys.every((id, i) => id === expected[i] && dataOf(following)[i]?.instance_id === instances.first),
-    "The next session did not put the mixed record and tombstone stream in canonical key order."
+      keys.every((id, i) => id === expected[i] && nextRows[i]?.instance_id === instances.first),
+    "The next session did not put the mixed record and tombstone stream in canonical key order.",
+    earlierPages
   );
   return result();
 }

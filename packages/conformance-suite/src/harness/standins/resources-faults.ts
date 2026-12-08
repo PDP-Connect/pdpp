@@ -170,6 +170,12 @@ function horizonFault(id: ResourceFault): Fault {
     if (!entries.some((row) => title(row) === "Sync horizon newly written record")) {
       return;
     }
+    if (id === "omit-insert-from-next-sync" && exchange.query.get("order") === "desc") {
+      return withJson(reply, {
+        ...body,
+        data: entries.filter((row) => title(row) !== "Sync horizon newly written record"),
+      });
+    }
     const edited = entries.map((row) => {
       if (id === "8.L2249a" && row.id === names.records.added) {
         return { ...row, data: { ...object(row.data), body: "ungranted synthetic field" } };
@@ -273,6 +279,41 @@ export const FAULTS: Readonly<Record<ResourceFault, Fault>> = {
     return withJson(reply, { ...body, data: body.data.slice(1) });
   },
   "8.L2255a": horizonFault("8.L2255a"),
+  "leak-insert-on-extra-sync-page": async ({ exchange, forward, names, records, reply }) => {
+    const cursor = exchange.query.get("cursor");
+    const prefix = "extra-sync-page:";
+    if (!isRecordsList(exchange.path) || cursor === null || exchange.query.get("order") !== "desc") {
+      return;
+    }
+    const late = records().find(
+      (row) =>
+        row.stream === names.streams.primary &&
+        row.instance_id === names.instances.first &&
+        row.id === names.records.added &&
+        row.data.title === "Sync horizon newly written record"
+    );
+    if (!late) {
+      return;
+    }
+    if (cursor.startsWith(prefix)) {
+      // Let the real terminal page supply the token so the next session still sees the insert.
+      const query = new URLSearchParams(exchange.query);
+      query.set("cursor", cursor.slice(prefix.length));
+      const terminal = await forward({ query });
+      const { id, instance_id, stream } = late;
+      return withJson(terminal, {
+        ...parsed(terminal),
+        data: [{ object: "record", id, instance_id, stream, data: { id, title: late.data.title } }],
+      });
+    }
+    const body = parsed(reply);
+    if (!(reply.status === 200 && body.has_more === false && typeof body.next_changes_since === "string")) {
+      return;
+    }
+    const { next_changes_since: _delayed, ...page } = body;
+    return withJson(reply, { ...page, has_more: true, next_cursor: prefix + cursor });
+  },
+  "omit-insert-from-next-sync": horizonFault("omit-insert-from-next-sync"),
   "8.L2255d": horizonFault("8.L2255d"),
   "8.L2255e": horizonFault("8.L2255e"),
   "8.L2255f": horizonFault("8.L2255f"),
