@@ -353,13 +353,33 @@ export function text(value: unknown): string | undefined {
   return typeof value === "string" && value.length ? value : undefined;
 }
 
+/**
+ * Why a request reached no owner interaction. A refusal is named with its status and OAuth error, so a
+ * reader sees that the authorization server declined the request before review, not that a hook is absent.
+ */
+async function interactionGap(response: Response): Promise<string> {
+  if (response.status < 400 || response.status >= 500 || response.bodyUsed) {
+    // Name what the authorization step answered, so a refused request is not read as a missing redirect.
+    return `Owner interaction location (the authorization request answered HTTP ${response.status} without one)`;
+  }
+  let body: Record<string, unknown> = {};
+  try {
+    body = record(await response.clone().json());
+  } catch {
+    // An undecodable refusal still names its status below.
+  }
+  const error = text(body.error) ?? text(record(body.error).code);
+  const description = text(body.error_description) ?? text(record(body.error).message);
+  const said = description ? ` and said "${description.slice(0, 240)}"` : "";
+  return `Owner review of this request: the authorization server refused it before owner interaction (HTTP ${response.status}${error ? ` ${error}` : ""})${said}.`;
+}
+
 export async function reviewFrom(family: AuthorizationFamily, response: Response, choice?: AuthorizationOwnerChoice) {
   const review = input(family.review, "Authenticated owner review control");
-  // Name what the authorization step answered, so a refused request is not read as a missing redirect.
-  const location = input(
-    response.headers.get("location"),
-    `Owner interaction location (the authorization request answered HTTP ${response.status} without one)`
-  );
+  const location = response.headers.get("location");
+  if (!location) {
+    throw new MissingFamilyInput(await interactionGap(response));
+  }
   const result = input(await review(location, choice), "Authenticated owner review observation");
   return {
     ...result,

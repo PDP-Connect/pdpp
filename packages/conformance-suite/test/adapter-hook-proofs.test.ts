@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 // Oracle-discrimination proof for cases that need an adapter hook the bundled
-// reference adapter deliberately does not expose to the CLI run.
+// self-test adapter deliberately does not expose to the CLI run.
 //
 // Protected risk: the same as `oracle-discrimination.test.ts` — an oracle that
 // can never fail. AS-4 reads the reviewed grant through `reviewedStreams`, and
@@ -26,16 +26,14 @@ import type {
   StagedApproval,
   TargetAdapter,
 } from "../src/harness/adapter.ts";
-import { PreconditionFailed } from "../src/harness/adapter.ts";
 import { closeLoopback, listenLoopback } from "../src/harness/loopback.ts";
 import { makeContext, runCase } from "../src/harness/runner.ts";
 import { buildRequirementsReport, readSpecText } from "../src/report/requirements.ts";
 import { buildReport } from "../src/report/result.ts";
 import { CLAUSE_MATRIX } from "../src/requirements/matrix.ts";
 import { ALL_CASES } from "../src/suite.ts";
-import { ReferenceTargetAdapter } from "../src/targets/reference-adapter.ts";
-import { ReferenceAsAdapter } from "../src/targets/reference-as-adapter.ts";
-import type { Defect } from "../src/targets/reference-server.ts";
+import { SelfTestAdapter } from "../src/targets/self-test-adapter.ts";
+import type { Defect } from "../src/targets/self-test-server.ts";
 import { HOOKED_DISCRIMINATION_MATRIX } from "./fixtures/proof-registry.ts";
 
 const LABEL_MEMBER = "streams.items.display.label";
@@ -88,7 +86,7 @@ describe("authorization privacy oracles distinguish ordinary synthetic consent t
     it(`${id} passes the control and catches a private diagnostic outside the approved scope`, async () => {
       const conformanceCase = ALL_CASES.find(({ caseId }) => caseId === id);
       assert.ok(conformanceCase);
-      const adapter: TargetAdapter = new ReferenceTargetAdapter();
+      const adapter: TargetAdapter = new SelfTestAdapter();
       adapter.authorizationPrivacyFixture = async () => matching;
       const clean = await runCase(conformanceCase, makeContext(adapter, []));
       assert.equal(clean.outcome, "pass", clean.detail ?? "");
@@ -137,7 +135,7 @@ describe("localized approval oracles use render and retained evidence independen
     it(`${id} skips without a readback, passes matched evidence and fails a changed target observation`, async () => {
       const conformanceCase = ALL_CASES.find(({ caseId }) => caseId === id);
       assert.ok(conformanceCase);
-      const adapter = new ReferenceTargetAdapter() as TargetAdapter;
+      const adapter = new SelfTestAdapter() as TargetAdapter;
       const context = makeContext(adapter, []);
       assert.equal((await runCase(conformanceCase, context)).outcome, "not-verified");
       adapter.renderLocalizedConsent = async (input) => consentObservation(input);
@@ -154,7 +152,7 @@ describe("localized approval oracles use render and retained evidence independen
       ({ caseId }) => caseId === "AS-34/localized-consent-selects-owner-request-or-default-language"
     );
     assert.ok(conformanceCase);
-    const adapter = new ReferenceTargetAdapter() as TargetAdapter;
+    const adapter = new SelfTestAdapter() as TargetAdapter;
     adapter.renderLocalizedConsent = (input) => {
       const review = consentObservation(input);
       return Promise.resolve(
@@ -194,7 +192,7 @@ it("RS-30 sparse-fieldset oracle catches a single-record response that drops the
   try {
     const address = server.address();
     assert.ok(address && typeof address !== "string");
-    const fixture = new ReferenceTargetAdapter();
+    const fixture = new SelfTestAdapter();
     const adapter: TargetAdapter = Object.create(fixture, {
       baseUrl: { value: `http://127.0.0.1:${address.port}` },
       sparseProjectionFixture: {
@@ -222,7 +220,7 @@ it("RS-30 sparse-fieldset oracle catches a single-record response that drops the
 });
 
 /** Exposes the reviewed grant of a staged request, read from its approval artifact. */
-class ReviewReadingAdapter extends ReferenceTargetAdapter {
+class ReviewReadingAdapter extends SelfTestAdapter {
   private readonly reviewed = new Map<string, readonly { name: string; fields: readonly string[] }[]>();
 
   override async setup() {
@@ -252,8 +250,8 @@ class ReviewReadingAdapter extends ReferenceTargetAdapter {
 }
 
 /** Declares refresh-token support, which the bundled target does not. */
-class RefreshableAdapter extends ReferenceTargetAdapter {
-  override readonly capabilities = { ...new ReferenceTargetAdapter().capabilities, refreshTokens: true };
+class RefreshableAdapter extends SelfTestAdapter {
+  override readonly capabilities = { ...new SelfTestAdapter().capabilities, refreshTokens: true };
 }
 
 function build(kind: "review-reading" | "refreshable", defects: readonly Defect[]): TargetAdapter {
@@ -486,7 +484,7 @@ describe("wildcard field checks attribute each defect to the observed surface", 
   ];
   for (const { name, review, issuanceBinding, rawGrant, tokenResponseBody, outcomes, failedClauses } of scenarios) {
     it(name, async () => {
-      const adapter: TargetAdapter = new ReferenceTargetAdapter();
+      const adapter: TargetAdapter = new SelfTestAdapter();
       adapter.reviewedStreams = () => {
         if (review === "unobserved") {
           return Promise.resolve(null);
@@ -556,151 +554,6 @@ describe("wildcard field checks attribute each defect to the observed surface", 
         assert.deepEqual(clause?.role, ["authorization-server"]);
         assert.equal(clause?.cases.find(({ caseId }) => caseId === id)?.outcome, outcomes?.[id] ?? "pass");
       }
-    });
-  }
-
-  const tokenOnlyCases = CLAUSE_MATRIX.filter(({ clauseId }) => clauseId === "7.3-1" || clauseId === "7.3-2");
-  const wrongType = [{ type: "https://fixture.invalid/not-data-access", grant: complete }];
-  const tokenScenarios: readonly {
-    readonly name: string;
-    readonly body: unknown;
-    readonly failure?: "7.3-1" | "7.3-2";
-    readonly precondition?: boolean;
-    readonly usable?: boolean;
-  }[] = [
-    { name: "missing details", body: { access_token: "fixture-token" }, failure: "7.3-1" },
-    // Core 7.3-1 judges successful token responses; an empty 200 is not a decoded decision.
-    { name: "null token body", body: null, precondition: true },
-    {
-      name: "wrong type without a grant ID fallback",
-      body: { access_token: "fixture-token", authorization_details: wrongType },
-      failure: "7.3-2",
-    },
-    {
-      name: "wrong type with a grant ID fallback",
-      body: { access_token: "fixture-token", grant_id: grantId, authorization_details: wrongType },
-      usable: true,
-      failure: "7.3-2",
-    },
-    {
-      name: "missing result grant ID",
-      body: { access_token: "fixture-token", ...oauth({ ...complete, grant_id: undefined }) },
-      failure: "7.3-2",
-    },
-    {
-      name: "wrong result streams type",
-      body: { access_token: "fixture-token", ...oauth({ ...complete, streams: "notes" }) },
-      usable: true,
-      failure: "7.3-2",
-    },
-    {
-      name: "missing access token with valid result shape",
-      body: oauth(complete),
-    },
-    {
-      name: "valid result shape",
-      body: { access_token: "fixture-token", ...oauth(complete) },
-      usable: true,
-    },
-    { name: "refused approval", body: undefined },
-  ];
-  for (const { name, body, failure, precondition, usable } of tokenScenarios) {
-    it(`reports ${name} from the reference AS with one reviewed stream`, async (t) => {
-      const url = "https://as.fixture.invalid";
-      const fetchMock = t.mock.method(globalThis, "fetch", async (input: string, init?: RequestInit) => {
-        const request = new URL(input);
-        assert.equal(request.origin, url);
-        switch (request.pathname) {
-          case "/oauth/register":
-            return Response.json({ client_id: "fixture-client" }, { status: 201 });
-          case "/oauth/authorize":
-            return Response.redirect(`${url}/consent?request_uri=urn:fixture:wildcard`, 302);
-          case "/consent/review":
-            return Response.json({
-              approval_review: {
-                version: "reference.approval-review.v1",
-                client: { client_id: "fixture-client" },
-                subject: { id: "fixture-owner" },
-                resolved_streams: [{ name: stream.name }],
-              },
-              approval_review_revision: "fixture-revision",
-            });
-          case "/consent/approve":
-            assert.deepEqual(await new Request(input, init).json(), {
-              request_uri: "urn:fixture:wildcard",
-              approval_review_revision: "fixture-revision",
-            });
-            return body === undefined
-              ? Response.json({ error: "access_denied" }, { status: 403 })
-              : Response.redirect(`${url}/callback?code=fixture-code`, 302);
-          case "/oauth/token":
-            assert.equal(new URLSearchParams(String(init?.body)).get("code"), "fixture-code");
-            return Response.json(body);
-          default:
-            assert.fail(`Unexpected request to ${request.pathname}`);
-        }
-      });
-      const adapter = new ReferenceAsAdapter({
-        asUrl: url,
-        rsUrl: url,
-        roles: ["authorization-server"],
-        capabilities: new ReferenceTargetAdapter().capabilities,
-        dcrInitialAccessToken: "fixture-dcr",
-        source: { kind: "connector", id: "https://source.fixture.invalid" },
-        streams: [
-          {
-            ...stream,
-            primaryKey: ["id"],
-            recordCount: 0,
-            semantics: "mutable_state",
-            expectedUnnarrowedWildcardFields: fields,
-          },
-        ],
-        subjectId: "fixture-owner",
-        targetId: "fixture",
-        targetVersion: "0",
-      });
-      const { streams } = await adapter.setup();
-      const staged = await adapter.stageApproval({ streams: [{ name: stream.name, fields: ["*"] }] });
-      assert.ok(staged);
-      if (precondition) {
-        await assert.rejects(() => staged.approve(staged.reviewRevision), PreconditionFailed);
-        return;
-      }
-      const issued = await staged.approve(staged.reviewRevision);
-      if (usable) {
-        assert.equal(issued?.grantId, grantId);
-        assert.equal(issued?.accessToken, "fixture-token");
-      } else {
-        assert.equal(issued, null);
-      }
-
-      const context = makeContext(adapter, streams);
-      const cases = await Promise.all(
-        [countCase, tokenCase].map((id) => {
-          const conformanceCase = ALL_CASES.find(({ caseId }) => caseId === id);
-          assert.ok(conformanceCase, id);
-          return runCase(conformanceCase, context);
-        })
-      );
-      const report = buildReport({
-        suite: { name: "wildcard", version: "0" },
-        target: { id: "fixture", version: "0", baseUrl: url, roles: ["authorization-server"] },
-        run: { startedAt: "2026-01-01T00:00:00Z", finishedAt: "2026-01-01T00:00:01Z", timestampsFixed: true },
-        cases,
-      });
-      const { must } = buildRequirementsReport(report, readSpecText(), tokenOnlyCases);
-      assert.deepEqual(
-        must.filter(({ result }) => result === "fail").map(({ clauseId }) => clauseId),
-        failure ? [failure] : []
-      );
-      const countOutcome = failure === "7.3-1" ? "fail" : "pass";
-      assert.equal(cases[0]?.outcome, body === undefined ? "not-verified" : countOutcome);
-      assert.equal(cases[1]?.outcome, failure === "7.3-2" ? "fail" : "not-verified");
-      const tokenCalls = fetchMock.mock.calls.filter(
-        ({ arguments: [input] }) => new URL(String(input)).pathname === "/oauth/token"
-      );
-      assert.equal(tokenCalls.length, body === undefined ? 0 : 3);
     });
   }
 });
@@ -791,7 +644,7 @@ describe("AS-20 reads the replay refusal as structured evidence", () => {
 it("accepts repeated occurrences of exactly the chosen display version", async () => {
   const testCase = ALL_CASES.find(({ caseId }) => caseId === "AS-34/chosen-declaration-label-bound-and-retained");
   assert.ok(testCase);
-  const adapter: TargetAdapter = new ReferenceTargetAdapter();
+  const adapter: TargetAdapter = new SelfTestAdapter();
   adapter.renderLocalizedConsent = (input) => {
     const review = consentObservation(input);
     return Promise.resolve({ ...review, rendered: [...review.rendered, ...review.rendered] });

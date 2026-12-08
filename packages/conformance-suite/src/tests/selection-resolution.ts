@@ -3,6 +3,7 @@
 
 import { isDeepStrictEqual } from "node:util";
 import type { SelectionOutcome } from "../harness/adapter.ts";
+import { unavailableHook } from "../harness/adapter.ts";
 import { capturedExchanges, isNonDecision } from "../harness/http.ts";
 import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
 import { arrange, fail, pass, unverified } from "../harness/runner.ts";
@@ -36,6 +37,18 @@ import {
 
 const optional = { name: FIXTURE.optional, fields: [FIXTURE.floor] };
 const required = { ...mainStream, necessity: "required" };
+const FIRST_COMPONENT_CHARACTER = /^\["(?<first>.)/u;
+
+/** Rewrite the first character of the first array component as a \uXXXX escape the canonical form would not write. */
+function escapeFirstComponentCharacter(canonical: string): string {
+  const match = FIRST_COMPONENT_CHARACTER.exec(canonical);
+  const first = match?.groups?.first;
+  if (match === null || first === undefined) {
+    return canonical;
+  }
+  return `["\\u${first.charCodeAt(0).toString(16).padStart(4, "0")}${canonical.slice(match[0].length)}`;
+}
+
 export const both = detail([required, optional]);
 export const exactMinimum = { name: FIXTURE.stream, fields: [FIXTURE.minimum], timeRange: MINIMUM_RANGE };
 
@@ -67,7 +80,11 @@ export function selectionCase(
     observation: { kind: "adapter-observed" },
     async run({ adapter }) {
       const fixture = await adapter.selectionFixture?.();
-      return fixture ? exercise(fixture) : unverified("Requires the disposable OAuth/RAR selectionFixture.");
+      return fixture
+        ? exercise(fixture)
+        : unverified(
+            unavailableHook(adapter, "selectionFixture", "Requires the disposable OAuth/RAR selectionFixture.")
+          );
     },
   };
 }
@@ -508,10 +525,7 @@ export const SELECTION_RESOLUTION_CASES = [
       // Each spelling breaks one property of the RFC 8785 canonical form Core Section 4 names: insignificant whitespace,
       // a component that is not a string, an escape the canonical serialization would not write, a percent-encoded
       // entry, and a bare component where the array form is required.
-      const escapedFirst = canonical.replace(
-        /^\["(.)/u,
-        (_match, first: string) => `["\\u${first.charCodeAt(0).toString(16).padStart(4, "0")}`
-      );
+      const escapedFirst = escapeFirstComponentCharacter(canonical);
       const noncanonical = [
         JSON.stringify(components, null, 1),
         JSON.stringify([components[0], 2]),

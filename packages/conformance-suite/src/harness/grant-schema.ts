@@ -6,8 +6,9 @@
 //
 // Independent by construction: this reads the spec tables, not any target's
 // validator. AS-3 must not use the implementation under test as its own oracle,
-// and the reference implementation's `toAuthorizationDetail` projection is a
-// narrower view than the grant, so neither is usable here.
+// and an implementation's own projection of a grant (one assessed product's
+// `toAuthorizationDetail`, for example) can be a narrower view than the grant,
+// so neither is usable here.
 //
 // Input is `unknown` because the question under test is whether the artifact has
 // the right shape. Returns every violation, not the first: a report naming one

@@ -8,11 +8,11 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { TargetAdapter } from "../src/harness/adapter.ts";
 import { makeContext, runCase } from "../src/harness/runner.ts";
+import { createLifecycleDeployment } from "../src/harness/standins/lifecycle-deployment.ts";
 import { AUTHORIZATION_SERVER_CASES } from "../src/tests/authorization-server.ts";
 import { exerciseProfileAssertion, PROCESSING_PROFILE_CASES } from "../src/tests/processing-profiles.ts";
 import { PROCESSING_REFUSAL } from "../src/tests/processing-refusal.ts";
 import { PROFILE_ASSERTIONS } from "../src/tests/processing-trials.ts";
-import { createLifecycleDeployment } from "../src/harness/standins/lifecycle-deployment.ts";
 import { ORACLE_ONLY, simulatedProbe } from "./fixtures/processing-profile.ts";
 
 for (const scenario of PROFILE_ASSERTIONS) {

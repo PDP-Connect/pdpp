@@ -46,7 +46,7 @@ test("accepts the structured rejection that actually names unsupported stored st
   assert.equal((await restoredRouteDecision(Response.json(typed, { status: 503 }))).decision, "non-decision");
 });
 
-test("a typed refusal does not require the reference server's private error code", async () => {
+test("a typed refusal does not require the self-test server's private error code", async () => {
   const response = Response.json(
     { error: { type: "authentication_error", code: "state_unsupported" } },
     { status: 401 }

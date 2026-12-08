@@ -10,8 +10,8 @@ import { it } from "node:test";
 import type { TargetAdapter } from "../src/harness/adapter.ts";
 import type { LifecycleFixture } from "../src/harness/lifecycle-deployment.ts";
 import { makeContext, runCase } from "../src/harness/runner.ts";
-import { TOKEN_LIFECYCLE_CASES } from "../src/tests/token-lifecycle.ts";
 import { createLifecycleDeployment } from "../src/harness/standins/lifecycle-deployment.ts";
+import { TOKEN_LIFECYCLE_CASES } from "../src/tests/token-lifecycle.ts";
 
 function targetWithRefusalStatus(status: number): TargetAdapter {
   const deployment = createLifecycleDeployment();

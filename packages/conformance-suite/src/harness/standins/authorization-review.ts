@@ -238,6 +238,58 @@ function omitSeededTerm(shown: AuthorizationReviewTerms, fault?: AuthorizationFa
   }
 }
 
+/**
+ * Core 6.R1030-1: the fault drops the validated names. Core 6.R1029-1: the best available source wins; the fault
+ * prefers the weakest source.
+ */
+function validatedNameFor(names: IdentityNames, fault: AuthorizationFault | undefined): string | undefined {
+  if (fault === "6.R1030-1") {
+    return undefined;
+  }
+  if (fault === "6.R1029-1") {
+    return names.binding ?? names.statement ?? names.registration;
+  }
+  return names.registration ?? names.statement ?? names.binding;
+}
+
+/** The client's declared commitments, Unicode-normalized for display. */
+function normalizedCommitments(detail: Detail): string[] {
+  const claims = object(detail.client_claims)?.commitments;
+  if (!Array.isArray(claims)) {
+    return [];
+  }
+  return claims.filter((value): value is string => typeof value === "string").map((value) => value.normalize("NFC"));
+}
+
+/** Core 6.R1091-2: when the description is present, the review displays it; the fault drops it. */
+function purposeDescriptionTerm(description: string | undefined, fault: AuthorizationFault | undefined) {
+  return description === undefined || fault === "6.R1091-2" ? {} : { purposeDescription: description };
+}
+
+/** The first client commitment, shown with its own treatment, or nothing when the client declared none. */
+function claimTerms(
+  claim: string | undefined,
+  commitments: readonly string[],
+  clientId: string,
+  fault: AuthorizationFault | undefined
+) {
+  if (claim === undefined) {
+    return {};
+  }
+  return {
+    claimPresentation: {
+      claim,
+      attributedTo: fault === "AS-7a" ? null : clientId,
+      // Core 6.R1069: the claim keeps its own treatment, distinct from the enforced and policy categories.
+      claimTreatment: fault === "6.R1069-2" ? "enforced access" : "client assertion",
+      declarationTreatment: "publisher description",
+      fieldTreatment: "enforced access",
+      purposeTreatment: "structured policy",
+    },
+    clientClaims: commitments,
+  };
+}
+
 export function renderReview(
   params: URLSearchParams,
   clientId: string,
@@ -259,20 +311,12 @@ export function renderReview(
   const { names, trusted } = identity;
   // Core 6.R1030-1: the fault drops the validated names, so only the client-supplied name can show.
   // Core 6.R1029-1: the best available source wins; the fault prefers the weakest source.
-  const validatedName =
-    fault === "6.R1030-1"
-      ? undefined
-      : fault === "6.R1029-1"
-        ? (names.binding ?? names.statement ?? names.registration)
-        : (names.registration ?? names.statement ?? names.binding);
+  const validatedName = validatedNameFor(names, fault);
   const resolvedName = validatedName ?? inlineName;
   const requester = requesterFor(resolvedName, clientId, fault);
   const trustLabel = trusted ? "Trust registry member" : null;
   const links = displayLinks(display);
-  const claims = object(detail.client_claims)?.commitments;
-  const normalized = Array.isArray(claims)
-    ? claims.filter((value): value is string => typeof value === "string").map((value) => value.normalize("NFC"))
-    : [];
+  const normalized = normalizedCommitments(detail);
   const [claim] = normalized;
   const localized = localizedLabel(options.language, params.get("ui_locales") ?? "", fault);
   const shownLabel =
@@ -290,9 +334,7 @@ export function renderReview(
       positiveTrustIndicator: trustLabel,
       purposeCode: terms.purpose_code,
       // Core 6.R1091-2: when the description is present, the review displays it; the fault drops it.
-      ...(terms.purpose_description === undefined || fault === "6.R1091-2"
-        ? {}
-        : { purposeDescription: terms.purpose_description }),
+      ...purposeDescriptionTerm(terms.purpose_description, fault),
       expiresAt: options.expiresAt ?? null,
       streams: terms.streams,
       retention: terms.retention ?? null,
@@ -300,20 +342,7 @@ export function renderReview(
       earlierDeclarationLabels: [],
       disclosureStatements: statements,
       ...(timeExplanation ? { timeExplanation, timeExplanationLanguage: "en" } : {}),
-      ...(claim === undefined
-        ? {}
-        : {
-            claimPresentation: {
-              claim,
-              attributedTo: fault === "AS-7a" ? null : clientId,
-              // Core 6.R1069: the claim keeps its own treatment, distinct from the enforced and policy categories.
-              claimTreatment: fault === "6.R1069-2" ? "enforced access" : "client assertion",
-              declarationTreatment: "publisher description",
-              fieldTreatment: "enforced access",
-              purposeTreatment: "structured policy",
-            },
-            clientClaims: normalized,
-          }),
+      ...claimTerms(claim, normalized, clientId, fault),
     },
     fault
   );

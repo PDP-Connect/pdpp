@@ -9,7 +9,7 @@ Run the suite against the source, application, or server you want to assess. Eac
 
 This release uses the October 27 Core v0.1.0 text at commit `2553c73117642b8038fbe9807e65ac327763d87c`. The suite checks the SHA-256 of its [frozen copy](spec/spec-core.md) before scoring. Core §9 has 57 AS items, 33 RS items and 33 client items, including retired AS item 17. The [clause inventory](../../docs/reference/conformance-normative-matrix.md) covers obligations outside that index. The held-data and onward-disclosure tables add 36 named scenarios with distinct variants.
 
-The report records a SHA-256 digest for the suite code, workspace validator sources, deterministic fixture code, reference target configuration and launcher, locked spec and dependency lockfile. Keep the target adapter revision and deployment evidence with the run.
+The report records a SHA-256 digest for the suite code, workspace validator sources, deterministic fixture code, locked spec and dependency lockfile. Keep the target adapter revision and deployment evidence with the run.
 
 ## Run a target
 
@@ -20,12 +20,12 @@ pnpm install --frozen-lockfile
 pnpm --filter @pdpp/conformance-suite verify
 ```
 
-| Subject  | Entry point                                                                                                                            | Evidence                                                                                                                              |
-| -------- | -------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
-| Source   | [Source runner and manifest](SOURCE.md)                                                                                                | The pinned declaration, reachability of inventoried endpoints and unprojected owner records served by each stream                     |
-| Accessor | [First-run guide](CLIENT.md) · A module implementing [ClientUnderTest](src/harness/client-adapter.ts) on a target that claims `client` | Requests emitted by the real application against controlled peers, its handling of responses, and any observable held-data operations |
-| Operator | An [HTTP configuration](targets/http-target.example.json) or [TargetAdapter](src/harness/adapter.ts) module                            | Calls to the claimed AS, RS or both, with independently arranged grants and seeded records                                            |
-| Fixture  | `--target reference`                                                                                                                   | Harness behavior on the bundled loopback AS and RS                                                                                    |
+| Subject   | Entry point                                                                                                                            | Evidence                                                                                                                              |
+| --------- | -------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| Source    | [Source runner and manifest](SOURCE.md)                                                                                                | The pinned declaration, reachability of inventoried endpoints and unprojected owner records served by each stream                     |
+| Accessor  | [First-run guide](CLIENT.md) · A module implementing [ClientUnderTest](src/harness/client-adapter.ts) on a target that claims `client` | Requests emitted by the real application against controlled peers, its handling of responses, and any observable held-data operations |
+| Operator  | An [HTTP configuration](targets/http-target.example.json) or [TargetAdapter](src/harness/adapter.ts) module                            | Calls to the claimed AS, RS or both, with independently arranged grants and seeded records                                            |
+| Self-test | `--target self-test`                                                                                                                   | Harness behavior on the suite's own loopback AS and RS and fault-free family stand-ins                                                |
 
 Before provisioning test records, list the clauses, cases and review procedures for a role with `node --import tsx packages/conformance-suite/src/cli.ts --plan resource-server` from the repository root. This prints a plan and makes no target requests.
 
@@ -37,17 +37,17 @@ node --import tsx src/cli.ts --target /absolute/path/to/target.json \
   --json report.json --requirements-json requirements.json --markdown report.md
 ```
 
-To assess the bundled in-process reference target from a clean clone, with one command, run this from the repository root. It installs the workspace dependencies from the lockfile, runs the suite, and writes `report.json`, `report.md`, `requirements.json`, `assessment.json` and `assessment.md` to the directory you name. Name a directory outside the checkout. The exit code is the suite's: 0 complete pass, 1 observed failure, 2 incomplete evidence (not a failure), 70 the five files could not be written.
+To run the suite's self-test from a clean clone, with one command, run this from the repository root. It installs the workspace dependencies from the lockfile, runs the suite, and writes `report.json`, `report.md`, `requirements.json`, `assessment.json` and `assessment.md` to the directory you name. Name a directory outside the checkout. The exit code is the suite's: 0 complete pass, 1 observed failure, 2 incomplete evidence (not a failure), 70 the five files could not be written.
 
 ```sh
-bash packages/conformance-suite/scripts/assess-bundled-reference.sh --out /absolute/path/outside/checkout/reference-run
+bash packages/conformance-suite/scripts/assess-self-test.sh --out /absolute/path/outside/checkout/self-test-run
 ```
 
-The bundled target needs no external checkout. Its results are a self-test of the suite, not a claim about a deployed implementation.
+The self-test needs no external checkout. Its results show the suite's cases and oracles working on the suite's own stand-ins, not a claim about any deployed implementation. `--target reference` is its former name and still works.
 
 The requirement-level assessment explains what a result does and does not prove.
 Use `assessment.md` to read it or `assessment.json` to process it; the CLI does
-not directly write HTML. The bundled reference only demonstrates the harness;
+not directly write HTML. The self-test only demonstrates the harness;
 it does not establish conformance for a deployed target. An absent family adapter
 means the target fixture did not supply those observations; use a module adapter
 for that family before rerunning. A missing **suite** case needs a suite change
@@ -452,18 +452,19 @@ The [role coverage table](../../docs/reference/conformance-normative-matrix.md#w
 
 Under [PDPP governance](../../GOVERNANCE.md), each status has a role, version, admissions check and accountable party. Source identity and publication rights, accessor legal attestation, and the committee's operator review use the applicable governance process. A run produces evidence for that process.
 
-## Reference implementation and CI
+## Self-test and CI
 
-The launcher builds the pinned DataConnect checkout and starts its AS and RS against a fresh local database. Find the full commit in `PDPP_DC_PIN` in [reference-target.sh](scripts/reference-target.sh). Check out that revision in a separate DataConnect directory.
+CI runs the self-test and compares it with [the checked-in results](targets/self-test.expected.json): every case and clause outcome, including the stand-ins' known gaps. A green comparison means the suite's cases reached the same outcomes on its own stand-ins as the reviewed baseline. A change to a case, an oracle, a stand-in or `spec-core.md` that moves any outcome fails the job until the expected file is regenerated in the same change, so the difference shows in review:
 
 ```sh
-PDPP_DC_REF=/absolute/path/to/data-connect \
-  packages/conformance-suite/scripts/reference-target.sh run --out /absolute/path/to/run
+bash packages/conformance-suite/scripts/assess-self-test.sh --out /absolute/path/outside/checkout/self-test-run
+cd packages/conformance-suite
+node --import tsx scripts/check-expectations.ts /absolute/path/outside/checkout/self-test-run targets/self-test.expected.json
+# after reviewing each difference:
+node --import tsx scripts/check-expectations.ts /absolute/path/outside/checkout/self-test-run targets/self-test.expected.json --update
 ```
 
-Run this command from the repository root. It needs `pnpm` and a DataConnect checkout at `PDPP_DC_PIN`, which is not part of this repository. The launcher installs this repository's workspace (`pnpm install --frozen-lockfile`), installs the pinned DataConnect dependencies, builds the vendored packages, seeds two connections, and stops the server after testing. On hosts with `test-sandbox`, the run uses an isolated network namespace. Use `PDPP_DC_ALLOW_UNPINNED=1` for investigation against another checkout. Such a run has a different target identity.
-
-CI compares the reference run with [the checked-in results](targets/reference-implementation.expected.json). A green comparison means the observed outcomes matched the reviewed baseline, including its failures and coverage gaps. The launcher writes two [reproducible identity manifests](REVIEW.md#reference-launcher-manifests) for clean pinned runs. CI uploads the compact results and the publisher’s classification receipt. The local run directory can contain configuration and server diagnostics. Keep it private.
+PDPP has no reference implementation. A product's own conformance target lives in the product's repository and runs a pinned commit of this suite against the product ([docs/targets/README.md](docs/targets/README.md)). It can compare its runs with its own expected file through the same `scripts/check-expectations.ts`.
 
 ## Revising an assertion
 

@@ -11,7 +11,7 @@ import assert from "node:assert/strict";
 import { it } from "node:test";
 import type { GrantRequest, TargetAdapter } from "../src/harness/adapter.ts";
 import { makeContext, runCase } from "../src/harness/runner.ts";
-import { ReferenceTargetAdapter } from "../src/targets/reference-adapter.ts";
+import { SelfTestAdapter } from "../src/targets/self-test-adapter.ts";
 import { CLIENT_CLAIMS_ENFORCEMENT_CASES } from "../src/tests/client-claims-enforcement.ts";
 
 const [conformanceCase] = CLIENT_CLAIMS_ENFORCEMENT_CASES;
@@ -20,7 +20,7 @@ type Change = "none" | "widen";
 
 async function outcome(change: Change) {
   assert.ok(conformanceCase);
-  const fixture = new ReferenceTargetAdapter();
+  const fixture = new SelfTestAdapter();
   const { streams } = await fixture.setup();
   const stream = streams.find((candidate) => candidate.fields.length >= 2);
   assert.ok(stream);

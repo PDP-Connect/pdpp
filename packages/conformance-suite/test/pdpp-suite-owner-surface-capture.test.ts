@@ -8,6 +8,8 @@ import { runFamilyAssertions } from "../src/harness/runner.ts";
 import { buildAssessmentPlan } from "../src/report/plan.ts";
 import { TOKEN_LIFECYCLE_CASES } from "../src/tests/token-family.ts";
 
+const RECORDED_REQUEST_NOT_PROOF = /The recorded request is not proof/u;
+
 const ID = "7.18-29";
 const CASE = "7.18-29/token-family-owner-erasure-confirmation";
 
@@ -26,7 +28,7 @@ test("owner erasure confirmation distinguishes client duties from proof", async 
         ({ source, observation }) => source === "Owner erasure confirmation" && observation.includes("unproven=true")
       )
     );
-    assert.doesNotMatch(JSON.stringify(pass), /The recorded request is not proof/u);
+    assert.doesNotMatch(JSON.stringify(pass), RECORDED_REQUEST_NOT_PROOF);
 
     family.fault(ID);
     const [fail] = await runFamilyAssertions(scenario, { families: { tokens: family } });

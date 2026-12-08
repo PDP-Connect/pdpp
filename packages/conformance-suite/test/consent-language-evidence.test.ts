@@ -15,7 +15,7 @@ import type {
   RenderedField,
   SelectionFixture,
 } from "../src/harness/selection-fixture.ts";
-import { ReferenceTargetAdapter } from "../src/targets/reference-adapter.ts";
+import { SelfTestAdapter } from "../src/targets/self-test-adapter.ts";
 import { CONSENT_LANGUAGE_CASES } from "../src/tests/consent-language-evidence.ts";
 import { PURPOSE_CODE, PURPOSE_DESCRIPTION, RETENTION } from "../src/tests/selection-request-shape.ts";
 
@@ -285,7 +285,7 @@ function rendered(value: string, defect?: string): RenderedField {
 async function outcome(caseId: string, selection: SelectionFixture) {
   const testCase = CONSENT_LANGUAGE_CASES.find((candidate) => candidate.caseId === caseId);
   assert.ok(testCase, caseId);
-  const adapter: TargetAdapter = new ReferenceTargetAdapter();
+  const adapter: TargetAdapter = new SelfTestAdapter();
   adapter.selectionFixture = async () => selection;
   return runCase(testCase, makeContext(adapter, []));
 }
@@ -397,7 +397,7 @@ for (const facet of Object.keys(WORDING)) {
 it("cases skip without their hooks", async () => {
   for (const testCase of CONSENT_LANGUAGE_CASES) {
     const bare: SelectionFixture = { clientId: "c", instanceId: "i", submit: async () => null };
-    const adapter: TargetAdapter = new ReferenceTargetAdapter();
+    const adapter: TargetAdapter = new SelfTestAdapter();
     adapter.selectionFixture = async () => bare;
     // biome-ignore lint/performance/noAwaitInLoops: one bare fixture per case.
     const result = await runCase(testCase, makeContext(adapter, []));

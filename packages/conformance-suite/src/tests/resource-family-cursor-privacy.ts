@@ -20,6 +20,8 @@ import {
 } from "./resource-family-kit.ts";
 
 const SAMPLES = 16;
+const BASE64URL_TOKEN = /^[A-Za-z0-9_-]+={0,2}$/u;
+const BASE64_PADDING = /[=]+$/u;
 interface Opaque {
   readonly reply: PdppResponse;
   readonly value: string;
@@ -34,15 +36,12 @@ function separatesByOrdering(original: readonly Opaque[], changed: readonly Opaq
   );
 }
 
-const BASE64URL_TOKEN = /^[A-Za-z0-9_-]+={0,2}$/u;
-const TRAILING_PADDING = /[=]+$/u;
-
 /** Recognize readable witnesses, not the relative order of unrelated opaque strings. */
 export function exposesSampledPosition(value: string, count: number, lastRecordId: string): boolean {
   const cleartext = [value];
   if (value.length <= 2048 && BASE64URL_TOKEN.test(value)) {
     const decoded = Buffer.from(value, "base64url");
-    if (decoded.toString("base64url") === value.replace(TRAILING_PADDING, "")) {
+    if (decoded.toString("base64url") === value.replace(BASE64_PADDING, "")) {
       cleartext.push(decoded.toString("utf8"));
     }
   }
@@ -243,9 +242,9 @@ export const CURSOR_PRIVACY_CASE = defineCase(
       for (const key of ["page", "syncPage"] as const) {
         const witness = (group: readonly Opaque[]) =>
           group.flatMap(({ reply, value }) => {
-            const rows = dataOf(reply);
-            const lastRecordId = rows.at(-1)?.id;
-            return typeof lastRecordId === "string" ? [{ value, count: rows.length, lastRecordId }] : [];
+            const page = dataOf(reply);
+            const lastRecordId = page.at(-1)?.id;
+            return typeof lastRecordId === "string" ? [{ value, count: page.length, lastRecordId }] : [];
           });
         for (const { reply } of original[key]) {
           later.seen.adopt(original.seen, reply);

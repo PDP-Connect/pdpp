@@ -8,9 +8,9 @@ import type { TargetAdapter } from "../src/harness/adapter.ts";
 import type { LifecycleFixture, LifecycleReadObservation } from "../src/harness/lifecycle-deployment.ts";
 import { closeLoopback, listenLoopback } from "../src/harness/loopback.ts";
 import { makeContext, runCase } from "../src/harness/runner.ts";
-import { TOKEN_LIFECYCLE_CASES } from "../src/tests/token-lifecycle.ts";
 import type { LifecycleDefect } from "../src/harness/standins/lifecycle-deployment.ts";
 import { createLifecycleDeployment } from "../src/harness/standins/lifecycle-deployment.ts";
+import { TOKEN_LIFECYCLE_CASES } from "../src/tests/token-lifecycle.ts";
 
 const target = (
   defect: LifecycleDefect | undefined,

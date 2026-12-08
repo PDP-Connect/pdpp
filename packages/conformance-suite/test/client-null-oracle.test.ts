@@ -19,7 +19,7 @@ import { describe, it } from "node:test";
 import type { ClientUnderTest } from "../src/harness/client-adapter.ts";
 import { startClientFixture } from "../src/harness/client-adapter.ts";
 import { makeContext, runCase } from "../src/harness/runner.ts";
-import { ReferenceTargetAdapter } from "../src/targets/reference-adapter.ts";
+import { SelfTestAdapter } from "../src/targets/self-test-adapter.ts";
 import { CLIENT_CASES } from "../src/tests/client.ts";
 
 /** A client that performs no action and therefore sends no request. */
@@ -38,7 +38,7 @@ describe("no client case can be satisfied by the absence of a request", () => {
   it("fails or skips every case against a client that sends nothing", async () => {
     const fixture = await startClientFixture();
     try {
-      const context = { ...makeContext(new ReferenceTargetAdapter(), []), client: silentClient(fixture) };
+      const context = { ...makeContext(new SelfTestAdapter(), []), client: silentClient(fixture) };
       const passed: string[] = [];
       for (const conformanceCase of CLIENT_CASES) {
         // Sequential for the same reason runCases is: the cases share one

@@ -72,7 +72,7 @@ export function cleanSourceDeclaration(): Json {
 type Fault = SourceArtifactFault | SourceArtifactPlatformFault;
 const edits: Readonly<Record<Fault, (declaration: Json) => void>> = {
   "4.8-1": (d) => {
-    const properties = d.streams[0].schema.properties;
+    const { properties } = d.streams[0].schema;
     properties.created_at = properties.source_created_at;
     Reflect.deleteProperty(properties, "source_created_at");
   },

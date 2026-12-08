@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { isDeepStrictEqual } from "node:util";
+import { unavailableHook } from "../harness/adapter.ts";
 import { grantSchemaViolations } from "../harness/grant-schema.ts";
 import { capturedExchanges } from "../harness/http.ts";
 import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
@@ -42,7 +43,9 @@ function separatedCase(
         return gate;
       }
       const fixture = await adapter.separatedIntrospectionFixture?.();
-      return fixture ? check(fixture) : unverified(MISSING_FIXTURE);
+      return fixture
+        ? check(fixture)
+        : unverified(unavailableHook(adapter, "separatedIntrospectionFixture", MISSING_FIXTURE));
     },
   };
 }

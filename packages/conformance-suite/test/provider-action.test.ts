@@ -14,7 +14,7 @@ import type {
 import { makeContext, runCase } from "../src/harness/runner.ts";
 import { buildRequirementsReport, readSpecText } from "../src/report/requirements.ts";
 import { runSuite } from "../src/suite.ts";
-import { ReferenceTargetAdapter } from "../src/targets/reference-adapter.ts";
+import { SelfTestAdapter } from "../src/targets/self-test-adapter.ts";
 import { PROVIDER_ACTION_CASES } from "../src/tests/provider-action.ts";
 
 function inMemoryProvider(fault?: string): OpenProviderAction {
@@ -113,7 +113,7 @@ const defects: Record<string, string[]> = {
 for (const testCase of PROVIDER_ACTION_CASES) {
   it(`${testCase.caseId} detects independent provider faults and reports missing observations`, async () => {
     const run = (openProviderAction?: OpenProviderAction) => {
-      const adapter = Object.assign(new ReferenceTargetAdapter(), openProviderAction && { openProviderAction });
+      const adapter = Object.assign(new SelfTestAdapter(), openProviderAction && { openProviderAction });
       return runCase(testCase, makeContext(adapter, []));
     };
     assert.equal((await run()).outcome, "not-verified");
@@ -147,7 +147,7 @@ it("missing permission evidence skips all provider clauses before executing any 
     };
   };
   const report = await runSuite(
-    Object.assign(new ReferenceTargetAdapter(), { openProviderAction: open }),
+    Object.assign(new SelfTestAdapter(), { openProviderAction: open }),
     PROVIDER_ACTION_CASES
   );
   assert.equal(attempts, 0);
@@ -162,7 +162,7 @@ it("missing permission evidence skips all provider clauses before executing any 
 });
 
 it("an absent result and unchanged provider journal are not a refusal", async () => {
-  const target = Object.assign(new ReferenceTargetAdapter(), {
+  const target = Object.assign(new SelfTestAdapter(), {
     openProviderAction: async (rights: StampPermissions) => {
       const fixture = await inMemoryProvider()(rights);
       assert.ok(fixture);

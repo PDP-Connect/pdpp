@@ -13,7 +13,7 @@ import { buildRequirementsReport, readSpecText } from "../src/report/requirement
 import { buildReport } from "../src/report/result.ts";
 import { CLAUSE_MATRIX } from "../src/requirements/matrix.ts";
 import { ALL_CASES } from "../src/suite.ts";
-import { ReferenceTargetAdapter } from "../src/targets/reference-adapter.ts";
+import { SelfTestAdapter } from "../src/targets/self-test-adapter.ts";
 import { OPERATOR_HTTP_CASES } from "../src/tests/operator-http.ts";
 import { outcomeForRecord } from "./fixtures/legacy-record-outcomes.ts";
 
@@ -246,7 +246,7 @@ function caseFor(slug: string) {
 }
 
 function adapterWith(observation: OperatorHttpFixture, properties: Partial<TargetAdapter> = {}): TargetAdapter {
-  const target = new ReferenceTargetAdapter();
+  const target = new SelfTestAdapter();
   return Object.defineProperties(
     target,
     Object.getOwnPropertyDescriptors({
@@ -807,7 +807,7 @@ it("RS-25 attributes freshness timing and frozen instance membership independent
 
 it("judges precise date-time list membership from passive captures on a co-located deployment", async (t) => {
   const testCase = caseFor(TIME_WINDOW_CASE);
-  const capabilities = { ...new ReferenceTargetAdapter().capabilities, separatedDeployment: false };
+  const capabilities = { ...new SelfTestAdapter().capabilities, separatedDeployment: false };
   const scope = { ...GRANT.streams[0], fields: ["title", "event_at"] };
   const window = {
     field: "event_at",

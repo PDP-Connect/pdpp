@@ -19,7 +19,7 @@ import { allApplicableMustsTestedAndPassed, buildReport } from "../src/report/re
 import { CORE_ROLES } from "../src/requirements/catalog.ts";
 import { CLAUSE_MATRIX } from "../src/requirements/matrix.ts";
 import { ALL_CASES, runSuite } from "../src/suite.ts";
-import { ReferenceTargetAdapter } from "../src/targets/reference-adapter.ts";
+import { SelfTestAdapter } from "../src/targets/self-test-adapter.ts";
 import { registeredFamilyCaseList } from "../src/tests/family-registry.ts";
 
 const FORBIDDEN_OUTCOME = /"(?:outcome|result|caseOutcome)":"(?:skip|unsupported|not-tested|partial|untestable)"/u;
@@ -38,7 +38,7 @@ const stub = (run: ConformanceCase["run"], appliesWhen?: ConformanceCase["applie
 });
 
 test("every way a case can end without a verdict reads Not verified, never skip", async () => {
-  const context = makeContext(new ReferenceTargetAdapter(), []);
+  const context = makeContext(new SelfTestAdapter(), []);
   const outcomes = await Promise.all([
     runCase(
       stub(() => Promise.resolve(unverified("No fixture."))),
@@ -93,8 +93,8 @@ test("a legacy report refuses an outcome outside the four", () => {
   }
 });
 
-test("a full run of the reference target contains no skip, unsupported, not-tested or partial result", async () => {
-  const report = await runSuite(new ReferenceTargetAdapter());
+test("a full run of the self-test target contains no skip, unsupported, not-tested or partial result", async () => {
+  const report = await runSuite(new SelfTestAdapter());
   assert.ok(!FORBIDDEN_OUTCOME.test(JSON.stringify(report)), "JSON report");
   for (const result of report.requirements) {
     assert.ok(ALLOWED.has(result.outcome) && ALLOWED.has(result.caseOutcome), result.requirement.id);
@@ -106,7 +106,7 @@ test("a full run of the reference target contains no skip, unsupported, not-test
   assert.ok(!FORBIDDEN_MARKER.test(renderMarkdown(report)), "Markdown report");
   assert.deepEqual(
     [...CLAUSE_RESULTS].sort((a, b) => a.localeCompare(b)),
-    ["advisory", "fail", "not-applicable", "not-verified", "pass"]
+    ["advisory", "fail", "not-applicable", "not-verified", "out-of-scope", "pass"]
   );
   assert.ok(ALL_CASES.length > 0 && CLAUSE_MATRIX.length > 0);
 });

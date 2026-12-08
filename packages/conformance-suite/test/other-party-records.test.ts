@@ -475,7 +475,7 @@ test("a mismatched hosted client statement explains its affected rows and preser
   }
   assert.equal(report.implementationStatement, undefined);
   const markdown = renderAssessmentMarkdown(report);
-  assert.ok(markdown.includes("PASS (case only) · CL-25b"));
+  assert.ok(markdown.includes("CASE PASS (record: NOT VERIFIED) · CL-25b"));
   assert.ok(!markdown.includes("PASS · CL-25b"));
   assert.ok(
     markdown

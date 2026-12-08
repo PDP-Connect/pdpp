@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { SelectionOutcome } from "../harness/adapter.ts";
+import { unavailableHook } from "../harness/adapter.ts";
 import { isNonDecision } from "../harness/http.ts";
 import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
 import { fail, pass, unverified } from "../harness/runner.ts";
@@ -156,7 +157,11 @@ function requestShape(
       const fixture = await adapter.selectionFixture?.();
       if (!fixture) {
         return unverified(
-          "Requires a disposable OAuth/RAR selectionFixture with an independently provisioned public declaration."
+          unavailableHook(
+            adapter,
+            "selectionFixture",
+            "Requires a disposable OAuth/RAR selectionFixture with an independently provisioned public declaration."
+          )
         );
       }
       let control: CaseVerdict | undefined;

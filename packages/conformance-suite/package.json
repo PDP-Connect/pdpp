@@ -18,7 +18,6 @@
   "scripts": {
     "check": "ultracite check",
     "conformance:profile-publisher": "node --import tsx src/profile-publisher-cli.ts",
-    "conformance:ri": "bash scripts/reference-target.sh run",
     "conformance:source": "node --import tsx src/source-cli.ts",
     "fix": "ultracite fix",
     "matrix:md": "node --import tsx scripts/render-matrix-md.ts",

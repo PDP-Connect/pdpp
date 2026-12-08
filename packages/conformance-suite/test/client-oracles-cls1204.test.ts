@@ -8,7 +8,7 @@ import { it } from "node:test";
 import type { ClientUnderTest } from "../src/harness/client-adapter.ts";
 import { createPdppClientUnderTest } from "../src/harness/client-adapter.ts";
 import { makeContext, runCase } from "../src/harness/runner.ts";
-import { ReferenceTargetAdapter } from "../src/targets/reference-adapter.ts";
+import { SelfTestAdapter } from "../src/targets/self-test-adapter.ts";
 import { CLIENT_CASES } from "../src/tests/client.ts";
 
 function caseEndingWith(slug: string) {
@@ -24,7 +24,7 @@ async function runView(wrap: (client: ClientUnderTest) => ClientUnderTest) {
   const client = await createPdppClientUnderTest();
   try {
     return await runCase(caseEndingWith(VIEW_CASE), {
-      ...makeContext(new ReferenceTargetAdapter(), []),
+      ...makeContext(new SelfTestAdapter(), []),
       client: wrap(client),
     });
   } finally {

@@ -74,6 +74,7 @@ for (const [recordId, caseId] of CLOSED) {
 for (const [fault, caseIds, recordId] of FAULTS) {
   test(`the ${fault} fault flips ${recordId} to fail in ${caseIds.map((id) => id.split("/")[0]).join(", ")}`, async () => {
     for (const caseId of caseIds) {
+      // biome-ignore lint/performance/noAwaitInLoops: each iteration is a clean-versus-faulted comparison on its own stand-in; running them in order keeps the first failure deterministic
       const clean = await outcomesFor(caseId);
       const seeded = await outcomesFor(caseId, fault);
       assert.equal(clean[recordId], "pass", `${recordId} passes in ${caseId} with the fault off`);

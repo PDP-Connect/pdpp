@@ -46,7 +46,7 @@ import { evidenceGapNote } from "../src/requirements/evidence-plans.ts";
 import { CLAUSE_MATRIX } from "../src/requirements/matrix.ts";
 import { ALL_CASES, coveredRequirementIds, runSuite } from "../src/suite.ts";
 import { SUITE_SHA256 } from "../src/suite-identity.ts";
-import { ReferenceTargetAdapter } from "../src/targets/reference-adapter.ts";
+import { SelfTestAdapter } from "../src/targets/self-test-adapter.ts";
 
 import { SENTINELS } from "./fixtures/report-publication-target.ts";
 
@@ -76,7 +76,7 @@ describe("the report cannot present a partial run as complete", () => {
       targetVersion: "1",
       roles: ["client"],
       clientUnderTest: client,
-      capabilities: new ReferenceTargetAdapter().capabilities,
+      capabilities: new SelfTestAdapter().capabilities,
       setup: () => Promise.resolve({ streams: [] }),
       teardown: client.fixture.close,
       ownerToken: () => Promise.resolve(null),
@@ -232,7 +232,7 @@ describe("the report cannot present a partial run as complete", () => {
   });
 
   it("keeps the full Section 9 catalogue as the denominator, not the executed cases", async () => {
-    const report = await runSuite(new ReferenceTargetAdapter());
+    const report = await runSuite(new SelfTestAdapter());
 
     // Every catalogue requirement for a scoped role appears in the report, so a
     // requirement with no case is visible as not-tested rather than absent.
@@ -248,7 +248,7 @@ describe("the report cannot present a partial run as complete", () => {
     // The suite does not cover everything, and the report must say so.
     const covered = new Set(coveredRequirementIds());
     const uncovered = expected.filter((id) => !(covered.has(id) || REQUIREMENTS.find((r) => r.id === id)?.retired));
-    const unexecuted = await runSuite(new ReferenceTargetAdapter(), []);
+    const unexecuted = await runSuite(new SelfTestAdapter(), []);
     assert.ok(unexecuted.summary.notVerifiedRequirements.includes("AS-1"));
     for (const id of uncovered) {
       assert.ok(
@@ -265,7 +265,7 @@ describe("the report cannot present a partial run as complete", () => {
   it("does not report all-musts-passed while applicable requirements are untested", async () => {
     const ordinaryRead = ALL_CASES.find(({ caseId }) => caseId === "RS-1/list-streams-envelope");
     assert.ok(ordinaryRead);
-    const report = await runSuite(new ReferenceTargetAdapter(), [ordinaryRead]);
+    const report = await runSuite(new SelfTestAdapter(), [ordinaryRead]);
 
     assert.deepEqual(report.summary.failedRequirements, []);
     assert.equal(
@@ -280,7 +280,7 @@ describe("the report cannot present a partial run as complete", () => {
   });
 
   it("never counts not-applicable or not-verified requirements as passes", async () => {
-    const report = await runSuite(new ReferenceTargetAdapter());
+    const report = await runSuite(new SelfTestAdapter());
     for (const coverage of report.coverage) {
       assert.equal(
         coverage.passed + coverage.failed + coverage.notApplicable + coverage.notVerified,
@@ -363,7 +363,7 @@ describe("the report cannot present a partial run as complete", () => {
   });
 
   it("confers no status and states coverage before any pass count stands alone", async () => {
-    const report = await runSuite(new ReferenceTargetAdapter());
+    const report = await runSuite(new SelfTestAdapter());
     const markdown = renderMarkdown(report);
 
     for (const forbidden of ["certified", "certification", "Verified Operator"]) {

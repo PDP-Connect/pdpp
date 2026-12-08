@@ -616,10 +616,20 @@ export async function startResourceStandIn(
       presented !== undefined &&
       issued.has(presented)
     ) {
+      // Core Errors: "Every 4xx or 5xx response whose HTTP semantics permit a body returns a structured error",
+      // in the shape { error: { type, code, message, param?, request_id } }.
+      const requestId = `stand-in-${randomBytes(4).toString("hex")}`;
       reply = jsonReply(
         403,
-        { error: { type: "permission_error", code: "insufficient_scope", message: "Delete is an owner operation." } },
-        { "PDPP-Version": "0.1" }
+        {
+          error: {
+            type: "permission_error",
+            code: "insufficient_scope",
+            message: "Delete is an owner operation.",
+            request_id: requestId,
+          },
+        },
+        { "PDPP-Version": "0.1", "Request-Id": requestId }
       );
     } else {
       const producerRead = exchange.headers[RESOURCE_PROBE_HEADER] === "producer";

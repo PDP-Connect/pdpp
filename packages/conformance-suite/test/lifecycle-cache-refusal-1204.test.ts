@@ -10,9 +10,9 @@ import { it } from "node:test";
 import type { TargetAdapter } from "../src/harness/adapter.ts";
 import type { LifecycleFixture, LifecycleIntrospectionProbe } from "../src/harness/lifecycle-deployment.ts";
 import { makeContext, runCase } from "../src/harness/runner.ts";
-import { LIFECYCLE_CACHE_CASES } from "../src/tests/lifecycle-cache.ts";
 import type { LifecycleDefect } from "../src/harness/standins/lifecycle-deployment.ts";
 import { createLifecycleDeployment } from "../src/harness/standins/lifecycle-deployment.ts";
+import { LIFECYCLE_CACHE_CASES } from "../src/tests/lifecycle-cache.ts";
 
 type Read = Awaited<ReturnType<LifecycleIntrospectionProbe["read"]>>;
 /** Decide what a read returns. `subject` is the first issued token; `controlReads` counts the earlier reads of any other token. */

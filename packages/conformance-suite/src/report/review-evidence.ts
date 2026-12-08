@@ -42,7 +42,7 @@ export type ReviewEvidence = ReviewScope & {
   readonly reviewedBy: string;
   readonly reviewedOn: string;
   readonly outcome: "pass" | "fail" | "pending" | "not-applicable";
-  /** For N/A: the exact Core condition and the source that shows it does not hold. */
+  /** For N/A: the exact planned condition and the source the reviewer cites for its absence. The Core wording is checked with the record, not here. */
   readonly absence?: { readonly condition: string; readonly source: string };
   /** Matches the supplied production release only when its pins equal the reviewed subject's; production is not observed. */
   readonly deploymentScope: DeploymentScope;
@@ -194,7 +194,7 @@ function readOutcome(
   return { outcome, absence: readAbsence(key, condition, packet.absence) };
 }
 
-/** N/A needs the exact Core condition and a named source for its absence, not only a label. */
+/** N/A needs the exact planned condition and a named source for its absence, not only a label. This does not check the source. */
 function readAbsence(
   key: string,
   condition: string | undefined,
@@ -202,7 +202,7 @@ function readAbsence(
 ): { condition: string; source: string } {
   const absence = value === undefined ? undefined : object(value, "Review absence");
   if (!absence || absence.condition !== condition) {
-    throw new ReviewEvidenceError(`Review evidence "${key}" must state the exact Core condition it finds absent.`);
+    throw new ReviewEvidenceError(`Review evidence "${key}" must state the exact planned condition it finds absent.`);
   }
   return { condition: text(absence.condition, "Absence condition"), source: text(absence.source, "Absence source") };
 }

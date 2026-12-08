@@ -12,7 +12,7 @@ import { createPdppClientUnderTest } from "../src/harness/client-adapter.ts";
 import type { OpenIssuerBoundClient } from "../src/harness/client-issuer.ts";
 import type { OpenDiscoveredReader } from "../src/harness/client-record-reader.ts";
 import { makeContext, runCase } from "../src/harness/runner.ts";
-import { ReferenceTargetAdapter } from "../src/targets/reference-adapter.ts";
+import { SelfTestAdapter } from "../src/targets/self-test-adapter.ts";
 import { CLIENT_DISCOVERY_CASES } from "../src/tests/client-discovery.ts";
 import { CLIENT_DISCOVERY_PROOFS } from "./fixtures/proof-registry.ts";
 
@@ -207,7 +207,7 @@ it("lifecycle issuer binding requires a real query and can be observed without r
   assert.ok(testCase);
   const client = await createPdppClientUnderTest();
   t.after(() => client.fixture.close());
-  const context = { ...makeContext(new ReferenceTargetAdapter(), []), client };
+  const context = { ...makeContext(new SelfTestAdapter(), []), client };
   const run = (behavior: string) =>
     runCase(testCase, { ...context, client: { ...client, openIssuerBoundClient: openIssuerApp(behavior) } });
   assert.equal((await run("no-lifecycle-hook")).outcome, "not-verified");
@@ -230,7 +230,7 @@ it("lifecycle issuer binding requires a witnessed report and accepts ordinary re
   assert.ok(testCase);
   const client = await createPdppClientUnderTest();
   t.after(() => client.fixture.close());
-  const context = { ...makeContext(new ReferenceTargetAdapter(), []), client };
+  const context = { ...makeContext(new SelfTestAdapter(), []), client };
   for (const [behavior, expected] of [
     ["no-report-hook", "not-verified"],
     ["lifecycle-report-query-only", "not-verified"],
@@ -268,7 +268,7 @@ it("CL-28 judges both issuers: a misdirected refresh wins over an earlier grant 
   assert.ok(testCase);
   const client = await createPdppClientUnderTest();
   t.after(() => client.fixture.close());
-  const context = { ...makeContext(new ReferenceTargetAdapter(), []), client };
+  const context = { ...makeContext(new SelfTestAdapter(), []), client };
   const run = (skipHandle?: string, defect?: string) =>
     runCase(testCase, {
       ...context,
@@ -378,7 +378,7 @@ for (const [prefix, defect, label] of [
     assert.ok(testCase);
     const client = await createPdppClientUnderTest();
     t.after(() => client.fixture.close());
-    const context = { ...makeContext(new ReferenceTargetAdapter(), []), client };
+    const context = { ...makeContext(new SelfTestAdapter(), []), client };
     const mixed = await runCase(testCase, {
       ...context,
       client: {
@@ -403,7 +403,7 @@ for (const { caseId, defects } of CLIENT_DISCOVERY_PROOFS) {
     const c = CLIENT_DISCOVERY_CASES.find((candidate) => candidate.caseId === caseId);
     assert.ok(c);
     const client = await createPdppClientUnderTest();
-    const context = { ...makeContext(new ReferenceTargetAdapter(), []), client };
+    const context = { ...makeContext(new SelfTestAdapter(), []), client };
     try {
       const missing = await runCase(c, context);
       assert.equal(missing.outcome, "not-verified", missing.detail ?? "");
@@ -438,7 +438,7 @@ for (const { caseId, defects } of CLIENT_DISCOVERY_PROOFS) {
 
 it("a reader that never fetches resource metadata cannot pass by reading the default base", async () => {
   const client = await createPdppClientUnderTest();
-  const context = { ...makeContext(new ReferenceTargetAdapter(), []), client };
+  const context = { ...makeContext(new SelfTestAdapter(), []), client };
   const hardcoded: OpenDiscoveredReader = ({ resourceUrl }) =>
     Promise.resolve({
       close: () => Promise.resolve(),
@@ -468,7 +468,7 @@ it("CL-28 keeps a wrong-issuer finding on the second grant when the first grant'
   assert.ok(testCase);
   const client = await createPdppClientUnderTest();
   t.after(() => client.fixture.close());
-  const context = { ...makeContext(new ReferenceTargetAdapter(), []), client };
+  const context = { ...makeContext(new SelfTestAdapter(), []), client };
   const run = (misroute: boolean) =>
     runCase(testCase, {
       ...context,
@@ -522,7 +522,7 @@ for (const [action, caseId] of [
     const client = await createPdppClientUnderTest();
     t.after(() => client.fixture.close());
     const verdict = await runCase(conformanceCase, {
-      ...makeContext(new ReferenceTargetAdapter(), []),
+      ...makeContext(new SelfTestAdapter(), []),
       client: {
         ...client,
         openIssuerBoundClient: async () => {

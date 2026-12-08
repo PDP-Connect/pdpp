@@ -41,7 +41,7 @@ import type { WithheldRecordCapture } from "../src/harness/withheld-record-evide
 import { buildRequirementsReport, readSpecText } from "../src/report/requirements.ts";
 import { buildReport } from "../src/report/result.ts";
 import { clauseById } from "../src/requirements/matrix.ts";
-import { ReferenceTargetAdapter } from "../src/targets/reference-adapter.ts";
+import { SelfTestAdapter } from "../src/targets/self-test-adapter.ts";
 import { evidenceVerdict, PASSIVE_OPERATOR_EVIDENCE_CASES } from "../src/tests/passive-operator-evidence.ts";
 
 const sha = (value: string) => createHash("sha256").update(value).digest("hex");
@@ -1099,7 +1099,7 @@ function target(
   evidence: PassiveOperatorEvidence | null | "absent",
   { baseUrl = "https://rs.example", queryBase = "/query" } = {}
 ): TargetAdapter {
-  const base = new ReferenceTargetAdapter();
+  const base = new SelfTestAdapter();
   Object.defineProperties(base, {
     baseUrl: { value: baseUrl },
     queryBase: { value: queryBase },

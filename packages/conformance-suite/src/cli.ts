@@ -10,8 +10,8 @@ import { parseArgs } from "node:util";
 //
 // A target is supplied as a module path exporting a default TargetAdapter
 // factory, which is what keeps the suite black-box: the CLI never knows what it
-// is testing beyond the contract. `--target reference` runs the bundled
-// in-process reference target, which is how the suite demonstrates itself.
+// is testing beyond the contract. `--target self-test` runs the bundled
+// in-process self-test target, which is how the suite demonstrates itself.
 //
 import { runAdmissions } from "./cli/admissions.ts";
 import {
@@ -45,15 +45,12 @@ import { parseApplicabilityDeclarations } from "./requirements/applicability.ts"
 import { isCoreRole, SPEC_SOURCE } from "./requirements/catalog.ts";
 import { ALL_CASES, runAssessedSuite } from "./suite.ts";
 import { SUITE_SHA256 } from "./suite-identity.ts";
-import { withDataConnectFamilies } from "./targets/data-connect-target.ts";
 import type { HttpTargetConfig } from "./targets/http-target.ts";
 import { httpTargetFromConfig } from "./targets/http-target.ts";
-import { ReferenceTargetAdapter } from "./targets/reference-adapter.ts";
-import type { ReferenceAsConfig } from "./targets/reference-as-adapter.ts";
-import { ReferenceAsAdapter } from "./targets/reference-as-adapter.ts";
+import { SelfTestAdapter } from "./targets/self-test-adapter.ts";
 import { vanaTargetFromConfig } from "./targets/vana-personal-server.ts";
 
-const USAGE = `pdpp-conformance --target <reference|config.json|module-path> [options]
+const USAGE = `pdpp-conformance --target <self-test|config.json|module-path> [options]
 
 Options:
   --import-legacy <report.json> --subject <subject.json>
@@ -75,7 +72,7 @@ Options:
                      Check the target against an earlier shareable Core report before cases run.
                      Reproduce the same target and fixture. After a repair, run the new build separately.
   --target <t>       One of:
-                       "reference"  the bundled in-process target (self-test)
+                       "self-test"  the suite's bundled in-process stand-ins (former name "reference")
                        a .json path  an HTTP target config (see README)
                        a module path whose default export returns a TargetAdapter
   --json <path>      Write the machine-readable report to this path.
@@ -160,9 +157,10 @@ function readJsonFile(path: string, label: string): unknown {
 }
 
 async function loadAdapter(target: string): Promise<TargetAdapter> {
-  if (target === "reference") {
+  // "reference" is the self-test's former name, still accepted so existing commands keep working.
+  if (target === "self-test" || target === "reference") {
     // The bundled self-test also runs every family case, each against the suite's fault-free stand-in.
-    return new ReferenceTargetAdapter(undefined, undefined, { families: true });
+    return new SelfTestAdapter(undefined, undefined, { families: true });
   }
   // A JSON config describes a real server over HTTP, so pointing the suite at a
   // deployment is a config change rather than a code change.
@@ -177,15 +175,13 @@ async function loadAdapter(target: string): Promise<TargetAdapter> {
       applicability?: unknown;
       kind?: string;
     };
-    // A config naming an authorization server drives the real consent journey,
-    // so the grant-shape cases can run instead of skipping.
-    const adapter =
-      parsed.kind === "reference-as"
-        ? withDataConnectFamilies(
-            new ReferenceAsAdapter(parsed as unknown as ReferenceAsConfig),
-            parsed as unknown as ReferenceAsConfig
-          )
-        : httpTargetFromConfig(parsed as unknown as HttpTargetConfig);
+    if (parsed.kind !== undefined) {
+      // A product-specific kind (formerly `reference-as`) now runs as a module from the product's own repository.
+      throw new CliError(
+        `Target kind \`${parsed.kind}\` is not a suite target. Run that product's target module from its own repository (docs/targets/README.md).`
+      );
+    }
+    const adapter = httpTargetFromConfig(parsed as unknown as HttpTargetConfig);
     // Evidence for Core conditions that gate duties. A flag in `capabilities` cannot stand in for it.
     try {
       return Object.assign(adapter, { applicability: parseApplicabilityDeclarations(applicability) });
@@ -557,19 +553,18 @@ function candidateForRun(
   ]);
 }
 
-/** Write every requested report, print the run, and return the exit code. */
-function writeRunOutputs(
-  values: RunValues,
-  diagnostics: ConformanceReport,
-  assessment: AssessmentReport | undefined,
-  spec: ReturnType<typeof readSpecText>,
-  candidate: ReturnType<typeof candidateForRun>
-): number {
-  const report = shareableReport(diagnostics);
-  const heading = candidate ? candidate490Heading(candidate) : "";
-  const markdown = renderMarkdown(report);
-  const requirements = values["requirements-json"] ? buildRequirementsReport(report, spec) : undefined;
+type Candidate = ReturnType<typeof candidateForRun>;
 
+/** Write the legacy report files the run was asked for. */
+function writeDiagnosticReports(
+  values: RunValues,
+  report: ReturnType<typeof shareableReport>,
+  diagnostics: ConformanceReport,
+  requirements: ReturnType<typeof buildRequirementsReport> | undefined,
+  candidate: Candidate,
+  heading: string,
+  markdown: string
+): void {
   if (values.json) {
     writePrivateReport(values.json, `${JSON.stringify(attachCandidate490(report, candidate), null, 2)}\n`);
   }
@@ -583,7 +578,16 @@ function writeRunOutputs(
     const privateReport = { ...diagnostics, disclosure: "private-diagnostics" };
     writePrivateReport(values["private-diagnostics"], `${JSON.stringify(privateReport, null, 2)}\n`);
   }
-  const assessmentOptions = { public: values["assessment-public"] === true };
+}
+
+/** Write the assessment report files the run was asked for. */
+function writeAssessmentReports(
+  values: RunValues,
+  assessment: AssessmentReport | undefined,
+  assessmentOptions: { readonly public: boolean },
+  candidate: Candidate,
+  heading: string
+): void {
   if (assessment && values["assessment-json"]) {
     const assessmentJson = assessmentOptions.public ? publicAssessmentReport(assessment) : assessment;
     writePrivateReport(
@@ -597,20 +601,42 @@ function writeRunOutputs(
       heading + renderAssessmentMarkdown(assessment, assessmentOptions)
     );
   }
-  if (!values.quiet) {
-    process.stdout.write(heading + renderRunOutput(report, markdown));
-    if (assessment) {
-      process.stdout.write(`\n${renderAssessmentText(assessment, assessmentOptions)}`);
-    }
-  }
+}
 
-  // A failure in either report is a failure; complete means both are complete.
+/** A failure in either report is a failure; complete means both are complete. */
+function combinedExitCode(report: ReturnType<typeof shareableReport>, assessment: AssessmentReport | undefined) {
   const legacy = exitCodeFor(report);
   const assessed = assessment?.exitCode ?? 0;
   if (legacy === 1 || assessed === 1) {
     return 1;
   }
   return legacy === 0 && assessed === 0 ? 0 : 2;
+}
+
+/** Write every requested report, print the run, and return the exit code. */
+function writeRunOutputs(
+  values: RunValues,
+  diagnostics: ConformanceReport,
+  assessment: AssessmentReport | undefined,
+  spec: ReturnType<typeof readSpecText>,
+  candidate: Candidate
+): number {
+  const report = shareableReport(diagnostics);
+  const heading = candidate ? candidate490Heading(candidate) : "";
+  const markdown = renderMarkdown(report);
+  // Built before any file is written, so a failure here leaves no partial output.
+  const requirements = values["requirements-json"] ? buildRequirementsReport(report, spec) : undefined;
+  const assessmentOptions = { public: values["assessment-public"] === true };
+
+  writeDiagnosticReports(values, report, diagnostics, requirements, candidate, heading, markdown);
+  writeAssessmentReports(values, assessment, assessmentOptions, candidate, heading);
+  if (!values.quiet) {
+    process.stdout.write(heading + renderRunOutput(report, markdown));
+    if (assessment) {
+      process.stdout.write(`\n${renderAssessmentText(assessment, assessmentOptions)}`);
+    }
+  }
+  return combinedExitCode(report, assessment);
 }
 
 main().then(

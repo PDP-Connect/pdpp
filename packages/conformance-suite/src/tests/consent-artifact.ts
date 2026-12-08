@@ -85,7 +85,7 @@ function checkReferenceClaimBinding(
       evidence
     );
   }
-  // DataConnect hashes the whole artifact using JSON with recursively
+  // One assessed product hashes the whole artifact using JSON with recursively
   // sorted object keys. Bind both sibling fields through that digest.
   const canonical = JSON.stringify(review, (_key, value: unknown) => {
     if (value === null || typeof value !== "object" || Array.isArray(value)) {

@@ -9,6 +9,7 @@ import type {
   AuthorizationFault,
   AuthorizationOwnerChoice,
 } from "../harness/families/authorization.ts";
+import { unavailableMember } from "../harness/family.ts";
 import { grantSchemaViolations } from "../harness/grant-schema.ts";
 import { isNonDecision } from "../harness/http.ts";
 import { captureBodyShape } from "../harness/http-evidence-shape.ts";
@@ -357,7 +358,10 @@ const grantorIds = (grant: Detail): string[] =>
  * revision before the client redeems the code, as the representative admission case does.
  */
 async function representativeGrant(family: AuthorizationFamily, identity: AuthorizationFamily["client"]) {
-  const sessions = input(family.representativeSessions, "Authorized representative sessions");
+  const sessions = input(
+    family.representativeSessions,
+    unavailableMember(family, "representativeSessions", "Authorized representative sessions")
+  );
   const staged = await stage(
     family,
     selection(),

@@ -4,16 +4,22 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { startClientFixture } from "../src/harness/client-adapter.ts";
-import { type PdppResponse, request } from "../src/harness/http.ts";
+import type { PdppResponse } from "../src/harness/http.ts";
+import { request } from "../src/harness/http.ts";
 import type { OwnerLifecycleFixture } from "../src/harness/owner-lifecycle.ts";
 import { runFamilyAssertions } from "../src/harness/runner.ts";
 import { OWNER_ENDING_CASES } from "../src/tests/owner-lifecycle-ending.ts";
 import { OWNER_PROCESSING_CASES } from "../src/tests/owner-processing-lifecycle.ts";
 
+const ADVERTISED_PERMISSION = /advertised processing permission/iu;
 const allCases = [...OWNER_ENDING_CASES, ...OWNER_PROCESSING_CASES];
 type FixtureEdit = (fixture: OwnerLifecycleFixture) => OwnerLifecycleFixture;
-type Notice = { outage?: string };
-type Review = { grants: { delete?: Notice }[] };
+interface Notice {
+  outage?: string;
+}
+interface Review {
+  grants: { delete?: Notice }[];
+}
 
 async function judge(recordId: string, change: FixtureEdit, processing = false) {
   const peer = await startClientFixture();
@@ -52,14 +58,17 @@ function changeNotices(change: (notice: Notice) => Notice, selected = false): Fi
             assert.ok(Array.isArray(value.grants) && value.grants.length > 0);
             const grants = value.grants.map((row) => (row.delete ? { ...row, delete: change(row.delete) } : row));
             // The suite captures the synthetic response body itself, rather than editing an already-captured object.
-            return request(reviewEndpoint, reviewEndpoint, { fetch: () => Promise.resolve(Response.json({ ...value, grants })) });
+            return request(reviewEndpoint, reviewEndpoint, {
+              fetch: () => Promise.resolve(Response.json({ ...value, grants })),
+            });
           }
           return {
             ...surface,
             ...(!selected && review && { review: async (scope) => capture(await review(scope)) }),
-            ...(selected && reviewDisposition && {
-              reviewDisposition: async (scope, disposition) => capture(await reviewDisposition(scope, disposition)),
-            }),
+            ...(selected &&
+              reviewDisposition && {
+                reviewDisposition: async (scope, disposition) => capture(await reviewDisposition(scope, disposition)),
+              }),
           };
         }),
       },
@@ -107,8 +116,8 @@ test("a partly prepared processing roster is Not verified, without hiding a know
     });
   });
   const partial: FixtureEdit = (fixture) => {
-    metadataUrl = fixture.metadataUrl;
-    const history = fixture.ownerHistory;
+    ({ metadataUrl } = fixture);
+    const { ownerHistory: history } = fixture;
     assert.ok(history);
     return {
       ...fixture,
@@ -134,7 +143,7 @@ test("a partly prepared processing roster is Not verified, without hiding a know
   const outcome = await judge("AS-41b", partial, true);
   assert.ok(reviewedPartlyPreparedRoster, "the review actually includes an issued processing grant");
   assert.ok(outcome?.outcome === "not-verified", JSON.stringify(outcome));
-  assert.match(outcome.missingInput, /advertised processing permission/iu);
+  assert.match(outcome.missingInput, ADVERTISED_PERMISSION);
   const failed = await judge(
     "AS-41b",
     (fixture) => ({ ...partial(fixture), ownerEnd: () => Promise.resolve({ acknowledged: false, status: 500 }) }),

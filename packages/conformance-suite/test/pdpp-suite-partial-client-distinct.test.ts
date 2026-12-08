@@ -7,7 +7,7 @@ import { createPdppClientUnderTest } from "../src/harness/client-adapter.ts";
 import { makeContext, runCase } from "../src/harness/runner.ts";
 import { openRecordReaderWith } from "../src/harness/standins/client-readers.ts";
 import { CLAUSE_MATRIX, isPartialFor } from "../src/requirements/matrix.ts";
-import { ReferenceTargetAdapter } from "../src/targets/reference-adapter.ts";
+import { SelfTestAdapter } from "../src/targets/self-test-adapter.ts";
 import { CLIENT_CASES } from "../src/tests/client.ts";
 
 const PRIVATE_EXCHANGE_VALUES = /Notebook|row-a|Bearer/u;
@@ -22,7 +22,7 @@ it("attributes CL-33b only to an observable required-field decision", async () =
   assert.ok(check);
   const client = await createPdppClientUnderTest();
   try {
-    const context = { ...makeContext(new ReferenceTargetAdapter(), []), client };
+    const context = { ...makeContext(new SelfTestAdapter(), []), client };
     const run = (defects: string[]) =>
       runCase(check, {
         ...context,

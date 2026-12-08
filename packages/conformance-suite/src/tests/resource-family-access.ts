@@ -1206,6 +1206,11 @@ function hasCoreMetadataValues(document: Readonly<Record<string, unknown>>, reso
   );
 }
 
+/**
+ * Core 2484: version rules "do not override ... the authentication requirements of this section: an
+ * inactive token still produces the required HTTP 401 response and Bearer challenge." A version refusal in
+ * place of the challenge therefore decides the challenge record; it is not a missing observation.
+ */
 function expectCoreChallenge(
   observation: Observation,
   response: PdppResponse,
@@ -1213,17 +1218,14 @@ function expectCoreChallenge(
   success: string,
   failure: string
 ): void {
-  if (response.status === 400 && errorOf(response).code === "unsupported_version") {
-    observation.unresolved(
-      "An authentication response under Core HTTP 0.1. See RS-11/http-contract-confirmation-on-read."
-    );
-    return;
-  }
+  const versionRefusal = response.status === 400 && errorOf(response).code === "unsupported_version";
   observation.expectResponse(
     response,
     response.status === 401 && matches,
     success,
-    failure,
+    versionRefusal
+      ? `${failure} It refused the request version first; Core version rules do not override the 401 challenge.`
+      : failure,
     "A protocol decision for the challenged resource request"
   );
 }
