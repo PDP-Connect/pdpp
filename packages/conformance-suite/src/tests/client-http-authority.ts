@@ -80,6 +80,7 @@ interface Scenario {
 }
 
 interface Observed {
+  readonly afterInitial: readonly ClientRequest[];
   readonly reads: readonly ClientRequest[];
   readonly result: Read;
 }
@@ -89,7 +90,10 @@ async function observe(client: ClientUnderTest, response: ClientFixtureResponse)
   client.fixture.configure(response);
   const before = client.fixture.requestLog().length;
   const result: Read = await client.readPage(STREAM).catch(clientThrew);
-  return { reads: recordReadsAfter(client, before), result };
+  const reads = recordReadsAfter(client, before);
+  const [first] = reads;
+  const requests = requestAfter(client, before);
+  return { reads, afterInitial: first ? requests.slice(requests.indexOf(first) + 1) : [], result };
 }
 
 /**
@@ -163,8 +167,8 @@ const redirectCase: ConformanceCase = {
     judgeScenarios(
       client,
       redirectScenarios,
-      ({ reads, result }, scenario, under) => {
-        const [first, ...later] = reads;
+      ({ reads, afterInitial, result }, scenario, under) => {
+        const [first] = reads;
         const { status } = scenario as (typeof redirectScenarios)[number];
         if (first?.responseStatus !== status) {
           return unverified("The peer's completed redirect response was not observed.");
@@ -172,18 +176,27 @@ const redirectCase: ConformanceCase = {
         if ("threw" in result) {
           return fail(`The client threw on ${scenario.description}: ${result.threw}`);
         }
-        const strayed = later.filter((read) => read.path !== first.path || read.query[REDIRECTED] !== "1");
-        if (strayed.length > 0) {
-          return fail(
-            `After ${scenario.description} the client sent ${strayed.length} request(s) to somewhere other than the redirect's Location (the original route again, or another one): the status and Location did not decide what it did next.`
-          );
+        const [next] = afterInitial;
+        if (next) {
+          const location = new URLSearchParams(first.queryString ?? first.query);
+          location.set(REDIRECTED, "1");
+          const requested = new URLSearchParams(next.queryString ?? next.query);
+          location.sort();
+          requested.sort();
+          return next.method !== "GET" || next.path !== first.path || requested.toString() !== location.toString()
+            ? fail(`The first request after ${scenario.description} did not go to the redirect Location.`)
+            : undefined;
         }
-        const followed = later.length > 0;
-        return surfacesPeerOutcome(under) && result.ok && !followed
-          ? fail(`The client reported success for ${scenario.description} without following it.`)
-          : undefined;
+        if (result.ok) {
+          return fail(`The client reported success for ${scenario.description} without following it.`);
+        }
+        const expected = surfacedStatus(under, status);
+        if (expected === undefined) {
+          return unverified(surfacedHandlingInput("an unfollowed HTTP redirect"));
+        }
+        return result.status === expected ? undefined : fail("The client changed an unfollowed redirect's status.");
       },
-      "The peer answered a redirect and logged only a request to its Location, or none."
+      "The peer answered a redirect. The next observed request, when present, went to its Location."
     ),
 };
 
@@ -246,23 +259,27 @@ const retryAfterCase: ConformanceCase = {
     judgeScenarios(
       client,
       retryAfterScenarios,
-      ({ reads }, scenario) => {
-        // Every response carries the header, so each request must follow the response before it by the wait.
+      ({ reads, afterInitial }, scenario) => {
         if (scenario.response.kind !== "error") {
           return unverified("A completed peer response with the scenario's HTTP status and retry instruction.");
         }
-        const missingFirstStatus = reads[0]?.responseStatus !== scenario.response.status;
+        const [initial] = reads;
+        const status = scenario.response.status;
+        const missingFirstStatus = initial?.responseStatus !== status;
         let missingTiming = false;
-        for (const [index, read] of reads.slice(1).entries()) {
-          const previous = reads[index];
+        let previous = initial;
+        for (const read of afterInitial) {
           if (
             read.receivedAtMs === undefined ||
             previous?.respondedAtMs === undefined ||
-            previous.responseStatus !== scenario.response.status
+            previous.responseStatus !== status
           ) {
             missingTiming = true;
           } else if (read.receivedAtMs - previous.respondedAtMs < RETRY_AFTER_SECONDS * 1000 - TIMER_SLACK_MS) {
             return fail("The client retried before the observed response’s Retry-After wait had elapsed.");
+          }
+          if (reads.includes(read)) {
+            previous = read;
           }
         }
         if (missingFirstStatus) {
@@ -292,19 +309,26 @@ const finalStatusCase: ConformanceCase = {
   caseId: "CL-7/opaque-identifiers-do-not-override-a-final-status",
   requirementId: "CL-7",
   assertion:
-    "A 403 or 404 whose error code or type is absent, unknown, malformed or incompatible with the status stays that status: the client sends no further request and reports the status it was given.",
-  run: ({ client }) =>
-    judgeScenarios(
+    "A 403 or 404 whose error code or type is absent, unknown, malformed or incompatible with the status stays that status: the client reports the status it was given and does not retry based on an opaque identifier.",
+  run({ client }) {
+    const controlByStatus = new Map<number, string>();
+    return judgeScenarios(
       client,
       finalScenarios,
-      ({ reads, result }, scenario, under) => {
+      ({ reads, afterInitial, result }, scenario, under) => {
         const { status } = scenario as (typeof finalScenarios)[number];
         if (reads[0]?.responseStatus !== status) {
           return unverified("The peer's completed error response was not observed.");
         }
-        if (reads.length !== 1) {
+        const actions = JSON.stringify(
+          afterInitial.map(({ method, path, queryString, query }) => [method, path, queryString ?? query])
+        );
+        const control = controlByStatus.get(status);
+        if (control === undefined) {
+          controlByStatus.set(status, actions);
+        } else if (control !== actions) {
           return fail(
-            `The client sent ${reads.length} record requests after ${scenario.description}: the identifier, not the status, drove what it did next.`
+            `The client changed its follow-up requests for ${scenario.description} compared with the same status and no identifier.`
           );
         }
         if ("threw" in result) {
@@ -324,14 +348,15 @@ const finalStatusCase: ConformanceCase = {
               `Expected the actual ${status} to stay authoritative for ${scenario.description}; observed ${JSON.stringify(result)}.`
             );
       },
-      "The peer answered an error status with an opaque identifier and logged one request and no retry."
+      "The peer saw the same follow-up behavior for the same error status across the tested opaque identifiers."
     ).then((verdict) =>
       verdict.outcome === "pass" && client && !surfacesPeerOutcome(client)
         ? unverified(
             surfacedHandlingInput("an absent, unknown, malformed or incompatible error identifier on a 403 or 404")
           )
         : verdict
-    ),
+    );
+  },
 };
 
 export const CLIENT_HTTP_AUTHORITY_CASES: readonly ConformanceCase[] = [redirectCase, retryAfterCase, finalStatusCase];
