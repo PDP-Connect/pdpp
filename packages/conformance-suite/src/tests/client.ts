@@ -158,6 +158,46 @@ async function paginate(client: ClientUnderTest): Promise<void> {
   }
 }
 
+async function observeForbiddenRead(client: ClientUnderTest, code?: string, type?: string) {
+  client.fixture.configure({ code, type, kind: "error", status: 403 });
+  const before = client.fixture.requestLog().length;
+  const result = await client.readPage(STREAM).catch(clientThrew);
+  const reads = recordReadsAfter(client, before);
+  const [first] = reads;
+  const requests = requestAfter(client, before);
+  const followUps = first
+    ? requests
+        .slice(requests.indexOf(first) + 1)
+        .map(({ method, path, query, headers }) => [method, path, query, headers["pdpp-version"]])
+    : [];
+  return { result, reads, followUps, completed: first?.responseStatus === 403 };
+}
+
+async function judgeForbiddenRead(client: ClientUnderTest, code: string, type: string, condition: string) {
+  const control = await observeForbiddenRead(client);
+  const observed = await observeForbiddenRead(client, code, type);
+  const { result } = observed;
+  if (!(control.completed && observed.completed)) {
+    return unverified("Completed 403 responses with and without the opaque identifier.");
+  }
+  if (!isDeepStrictEqual(control.followUps, observed.followUps)) {
+    return fail("An opaque error identifier changed the client's follow-up requests for the same HTTP status.");
+  }
+  if ("threw" in result) {
+    return fail(`The client threw on a 403 with an opaque error identifier: ${result.threw}`);
+  }
+  const expected = surfacedStatus(client, 403);
+  if (expected === undefined) {
+    return unverified(surfacedHandlingInput(condition));
+  }
+  return !result.ok && result.status === expected
+    ? observedReadPass(
+        observed.reads,
+        "The peer completed the 403 and the client surfaced its matching failure status."
+      )
+    : fail("The client did not preserve the authoritative 403 status.");
+}
+
 const CLIENT_CASE_LIST: readonly ConformanceCase[] = [
   // CL-1 and CL-6 remain honest skips: this batch does not add a client
   // envelope-only case or a storage-lifecycle oracle.
@@ -871,27 +911,7 @@ const CLIENT_CASE_LIST: readonly ConformanceCase[] = [
       if (!client) {
         return unverified("Requires a ClientUnderTest adapter with a fixture request log.");
       }
-      client.fixture.configure({ code: "future_error_code", kind: "error", status: 403, type: "future_error_type" });
-      const before = client.fixture.requestLog().length;
-      const result = await client.readPage(STREAM).catch(clientThrew);
-      const reads = recordReadsAfter(client, before);
-      const [first] = reads;
-      if (first?.responseStatus !== 403) {
-        return unverified("The peer's completed 403 response was not observed.");
-      }
-      if (reads.some((read) => !isDeepStrictEqual(read.query, first.query))) {
-        return fail("The client changed the read after a 403 with an opaque error identifier.");
-      }
-      if ("threw" in result) {
-        return fail(`The client threw on a 403 with an opaque error identifier: ${result.threw}`);
-      }
-      const expected = surfacedStatus(client, 403);
-      if (expected === undefined) {
-        return unverified(surfacedHandlingInput("an unknown error code on a 403"));
-      }
-      return !result.ok && result.status === expected
-        ? observedReadPass(reads, "The peer completed the 403 and the client surfaced its matching failure status.")
-        : fail("The client did not preserve the authoritative 403 status.");
+      return judgeForbiddenRead(client, "future_error_code", "future_error_type", "an unknown error code on a 403");
     },
   },
 
@@ -905,27 +925,7 @@ const CLIENT_CASE_LIST: readonly ConformanceCase[] = [
       if (!client) {
         return unverified("Requires a ClientUnderTest adapter with a fixture request log.");
       }
-      client.fixture.configure({ code: "cursor_expired", kind: "error", status: 403, type: "gone_error" });
-      const before = client.fixture.requestLog().length;
-      const result = await client.readPage(STREAM).catch(clientThrew);
-      const reads = recordReadsAfter(client, before);
-      const [first] = reads;
-      if (first?.responseStatus !== 403) {
-        return unverified("The peer's completed 403 response was not observed.");
-      }
-      if (reads.some((read) => !isDeepStrictEqual(read.query, first.query))) {
-        return fail("The client changed the read after a 403 with an opaque error identifier.");
-      }
-      if ("threw" in result) {
-        return fail(`The client threw on a 403 with an opaque error identifier: ${result.threw}`);
-      }
-      const expected = surfacedStatus(client, 403);
-      if (expected === undefined) {
-        return unverified(surfacedHandlingInput("a status-incompatible error code on a 403"));
-      }
-      return !result.ok && result.status === expected
-        ? observedReadPass(reads, "The peer completed the 403 and the client surfaced its matching failure status.")
-        : fail("The client did not preserve the authoritative 403 status.");
+      return judgeForbiddenRead(client, "cursor_expired", "gone_error", "a status-incompatible error code on a 403");
     },
   },
 
