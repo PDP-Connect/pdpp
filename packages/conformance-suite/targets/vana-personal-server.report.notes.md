@@ -6,7 +6,7 @@ the Vana Personal Server (`scripts/vana-target.sh`, personal-server-ts `31958b70
 unity-surfaces `origin/pdpp-conformance` at `dd18fd5b7`) as the owner's consent surface in front of it. Suite revision
 `a43657e9c1` (named in the report's `suite` field). Two full runs on this tree gave the same outcome for every record.
 
-Counts: in scope 1278; pass 218; fail 51; not applicable 34; not verified 903 (target 878, suite 25); optional 69;
+Counts: in scope 1278; pass 218; fail 51 (50 required, 1 recommended: 8.L2052a, a SHOULD); not applicable 34; not verified 903 (target 878, suite 25); optional 69;
 not tested 2; other party 1.
 
 | Role                 | Pass | Fail | Not applicable | Not verified |
@@ -14,6 +14,8 @@ not tested 2; other party 1.
 | authorization-server |  100 |   31 |             21 |          588 |
 | resource-server      |  110 |   20 |              2 |          306 |
 | source-declaration   |    8 |    0 |             11 |            9 |
+
+The resource-server Fail column counts the one recommended Fail, 8.L2052a (SHOULD); 19 of its 20 are required.
 
 ## What changed and why
 
@@ -82,7 +84,7 @@ records it held at Not verified now run), `["*"]` fields (6.11-4), Core-shaped p
 8.L2001a, 8.L2047a) and 7-1692-0.
 
 Still Fail from the old report (18): 6.11-14, 6.R1202-1, 6.11-17, AS-27b, AS-2a, 6.14-1, 6.15-1, 6.15-2, 6.15-3, 6.15-7,
-6.15-9, 6.15-16, 6.15-17, 7.2-7, AS-12, 7.22-1, AS-33, 8.L2052a.
+6.15-9, 6.15-16, 6.15-17, 7.2-7, AS-12, 7.22-1, AS-33 (required), and 8.L2052a (recommended, a SHOULD).
 
 1. **The owner review does not read Core-shaped presets and views.** A declaration with `selection_presets[].id` and
    per-stream `views[].id` is accepted at issuance, then the review answers "selection preset 'basic' is not defined by the
@@ -93,7 +95,8 @@ Still Fail from the old report (18): 6.11-14, 6.R1202-1, 6.11-17, AS-27b, AS-2a,
    accepted and reach review when sent without a view.
 2. **No grant-lifecycle type.** The metadata does not advertise `https://pdpp.dev/grant-lifecycle` (AS-33, 7.22-1). Core 1804:
    "Every AS MUST support this type and advertise it in `authorization_details_types_supported`."
-3. **No `resource_name`.** The protected-resource metadata lacks it (8.L2052a). Core 2052 makes it a SHOULD.
+3. **No `resource_name` (recommended, not required).** The protected-resource metadata lacks it (8.L2052a). Core 2052
+   makes it a SHOULD, so this Fail is a missed recommendation and does not decide the verdict.
 4. **The final approval artifact (7.2-7)** does not carry every resolved term Core 1411 lists.
 
 New Fails, from reads and reviews the old report could not reach (32, listed in the change list above). Core text for each

@@ -12,6 +12,7 @@ import {
   object,
   resourceDecision,
   rows,
+  servedHandle,
 } from "./resource-family-kit.ts";
 
 const PAGE_LIMIT = 20;
@@ -38,9 +39,12 @@ export const lateInsert = defineCase(
     );
     const path = `/streams/${streams.primary}/records`;
     const seen = new Observation("A write between pages of a resumed sync session", true);
-    const { token } = await grantOf(family, [
+    const grant = await grantOf(family, [
       { name: streams.primary, fields: ["id", "title"], instanceIds: [instances.first] },
     ]);
+    const { token } = grant;
+    // The session carries the grant's handle for the instance (Core 2183), which a pairwise server names apart.
+    const handle = servedHandle(grant, instances.first);
     const read = (since: string, limit: string, pageCursor?: string) =>
       seen.get(family, path, { token, query: { changes_since: since, limit, cursor: pageCursor } });
     const initial = await read("beginning", "100");
@@ -48,7 +52,7 @@ export const lateInsert = defineCase(
       decodedListReply(initial) && checkpoint(initial),
       "A decoded terminal checkpoint from the initial sync"
     );
-    if (findRecord(initial, records.added, instances.first)) {
+    if (findRecord(initial, records.added, handle)) {
       return seen.unobservable("An initially absent insertion-witness record");
     }
     const patch = (id: string, title: string) =>
@@ -85,7 +89,7 @@ export const lateInsert = defineCase(
           );
         decide(
           page,
-          () => decodedListReply(page) && findRecord(page, records.added, instances.first) === undefined,
+          () => decodedListReply(page) && findRecord(page, records.added, handle) === undefined,
           "A continuation page omitted the post-horizon insert.",
           "A continuation returned the post-horizon insert or refused the valid continuation."
         );
@@ -101,7 +105,7 @@ export const lateInsert = defineCase(
           decide(
             subsequent,
             () => {
-              const inserted = findRecord(subsequent, records.added, instances.first);
+              const inserted = findRecord(subsequent, records.added, handle);
               return (
                 decodedListReply(subsequent) &&
                 inserted?.object === "record" &&

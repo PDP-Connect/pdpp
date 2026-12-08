@@ -193,9 +193,18 @@ test("the fixture blob is uploaded and the record that references it carries the
   const { cast } = family.fixture;
   const blobbed = server.store.get(`notes/${HANDLE}/${cast.records.blobbed}`) as { blob_ref: { blob_id: string } };
   assert.equal(blobbed.blob_ref.blob_id, "blob_server_minted");
-  assert.deepEqual(family.fixture.blobs, [
-    { id: "blob_server_minted", instanceId: HANDLE, recordId: cast.records.blobbed, contentType: "text/plain" },
-  ]);
+  const [blob, ...more] = family.fixture.blobs;
+  assert.equal(more.length, 0);
+  const { bytes, ...named } = blob ?? {};
+  assert.deepEqual(named, {
+    id: "blob_server_minted",
+    instanceId: HANDLE,
+    recordId: cast.records.blobbed,
+    contentType: "text/plain",
+  });
+  // The witness a blob fetch is compared with is the bytes the family uploaded, never a read-back.
+  const uploaded = server.calls.find(({ path }) => path.startsWith("/v1/blobs/ingest"));
+  assert.equal(Buffer.from(bytes ?? []).toString(), uploaded?.body);
 });
 
 test("a grant goes through the real journey and returns the bearer the token route issued", async () => {
@@ -265,7 +274,7 @@ test("writes go through the owner ingest route, and a patch keeps the fields it 
   assert.ok(ingests.every(({ headers }) => headers.get("authorization") === `Bearer ${OWNER}`));
 });
 
-test("each grant starts from the seeded store: a removed record returns and an added one is gone", async () => {
+test("each case starts from the seeded store: a removed record returns and an added one is gone", async () => {
   const { family, server } = await seeded();
   const { cast } = family.fixture;
   const write = family.controls?.write;
@@ -279,9 +288,28 @@ test("each grant starts from the seeded store: a removed record returns and an a
     data: { title: "Seventh", created_at: "2026-04-01T00:00:00Z" },
   });
   assert.ok(server.store.has(`notes/${HANDLE}/${cast.records.added}`));
-  await family.grant([{ name: cast.streams.primary, fields: ["id"], instanceIds: [HANDLE] }]);
+  await family.beforeCase?.();
   assert.ok(server.store.has(`notes/${HANDLE}/${cast.records.deletable}`));
   assert.equal(server.store.has(`notes/${HANDLE}/${cast.records.added}`), false);
+});
+
+test("a grant keeps the records its case wrote before asking for it", async () => {
+  // A case that seeds its own records and then asks for a grant (4.6-5b) reads those records under the grant.
+  const { family, server } = await seeded();
+  const { cast } = family.fixture;
+  const write = family.controls?.write;
+  assert.ok(write);
+  await write({ kind: "remove", stream: cast.streams.primary, instanceId: HANDLE, id: cast.records.deletable });
+  await write({
+    kind: "upsert",
+    stream: cast.streams.primary,
+    instanceId: HANDLE,
+    id: "Probe-Key",
+    data: { title: "Probe-Key" },
+  });
+  await family.grant([{ name: cast.streams.primary, fields: ["id"], instanceIds: [HANDLE] }]);
+  assert.ok(server.store.has(`notes/${HANDLE}/Probe-Key`));
+  assert.equal(server.store.has(`notes/${HANDLE}/${cast.records.deletable}`), false);
 });
 
 test("a family used before it is prepared names the missing input rather than guessing identities", () => {
@@ -358,7 +386,7 @@ test("a reseed removes every record an earlier case wrote that the fixture does 
     data: { title: "Stray", created_at: "2026-04-01T00:00:00Z" },
   });
   assert.ok(server.store.has(`notes/${HANDLE}/stray-record`));
-  await family.grant([{ name: cast.streams.primary, fields: ["id"], instanceIds: [HANDLE] }]);
+  await family.beforeCase?.();
   assert.equal(server.store.has(`notes/${HANDLE}/stray-record`), false);
 });
 
@@ -436,4 +464,63 @@ test("a patch whose current record could not be read is a missing input, not a p
     }),
     MissingFamilyInput
   );
+});
+
+/** The fake server, with its co-located introspection answering the RS-side bindings given. */
+async function seededWithBindings(bindings: (token: string) => readonly Record<string, unknown>[]) {
+  const server = fakeServer();
+  const http = ((input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+    const request = new Request(input, init);
+    if (new URL(request.url).pathname !== "/pdpp/v1/introspect") {
+      return server.http(request);
+    }
+    return request.text().then((body) => {
+      const token = new URLSearchParams(body).get("token") ?? "";
+      return request.headers.get("authorization") === `Bearer ${OWNER}`
+        ? Response.json({ active: true, pdpp_instance_bindings: bindings(token) })
+        : Response.json({ error: "invalid_client" }, { status: 401 });
+    });
+  }) as typeof fetch;
+  const { family, prepare } = vanaResources(config, http);
+  await prepare();
+  return { family, server };
+}
+
+const notes = (family: { fixture: { cast: { streams: { primary: string }; instances: { first: string } } } }) => [
+  { name: family.fixture.cast.streams.primary, fields: ["id"], instanceIds: [family.fixture.cast.instances.first] },
+];
+
+test("a grant names the pairwise handle its client is served, from the server's own RS-side binding", async () => {
+  const { family } = await seededWithBindings(() => [
+    { source_id: VANA_RESOURCES_SOURCE_ID, stream: "notes", instance_id: "pwi_client", rs_instance: HANDLE },
+  ]);
+  const granted = await family.grant(notes(family));
+  assert.deepEqual(granted.handles, { [HANDLE]: "pwi_client" });
+});
+
+test("a grant names no client handle when the binding is not the cast's instance, or is ambiguous", async () => {
+  for (const bindings of [
+    [{ stream: "notes", instance_id: "pwi_client", rs_instance: "some-other-store" }],
+    [
+      { stream: "notes", instance_id: "pwi_a", rs_instance: HANDLE },
+      { stream: "tags", instance_id: "pwi_b", rs_instance: HANDLE },
+    ],
+    [{ stream: "notes", instance_id: HANDLE, rs_instance: HANDLE }],
+  ]) {
+    // biome-ignore lint/performance/noAwaitInLoops: one fake server per binding set, in order
+    const { family } = await seededWithBindings(() => bindings);
+    const granted = await family.grant(notes(family));
+    assert.equal(granted.handles, undefined, JSON.stringify(bindings));
+  }
+});
+
+test("a selection that names the cast's second instance names the target's one-instance store, and asks nothing", async () => {
+  const { family, server } = await seeded();
+  const { cast } = family.fixture;
+  const before = server.calls.length;
+  await assert.rejects(
+    family.grant([{ name: cast.streams.primary, fields: ["id"], instanceIds: [cast.instances.second] }]),
+    (error: unknown) => error instanceof MissingFamilyInput && error.message.includes("second stored instance")
+  );
+  assert.equal(server.calls.length, before);
 });

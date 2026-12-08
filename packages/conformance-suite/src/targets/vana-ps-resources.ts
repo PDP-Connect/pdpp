@@ -50,7 +50,9 @@ const PKCE_VERIFIER = "pdpp-conformance-verifier-0000000000000000000000000000";
 
 export const VANA_RESOURCES_LIMITS: readonly string[] = [
   "This server derives one instance handle per source, so a grant that names a second instance is refused and the cases that need one read Not verified.",
-  "The family seeds its own fixture through the owner ingest and blob routes and restores it before each grant.",
+  "The family seeds its own fixture through the owner ingest and blob routes and restores it before each case.",
+  "Sampled: every blob's media type is one the run uploaded (text/plain for the family blob, image/jpeg for the configured blob), so a pass on 4.10-1 or 8.L2367a shows the server returns a well-formed type it was given, not that it refuses an invalid one.",
+  "Sampled: the fixture's frozen field floor is its primary key id alone, so a pass on 4.3-1, 8.L2223b or RS-30c shows the floor kept for a key field only.",
 ];
 
 const object = (value: unknown): Json =>
@@ -165,7 +167,7 @@ export function vanaResources(config: VanaResourcesConfig, http: Fetch = fetch):
   let blobId: string | undefined;
   // Keys (stream, instance, id) a case wrote that the seeded fixture does not hold; a reseed deletes them.
   const strayWrites = new Map<string, { stream: string; instance: string; key: string }>();
-  const blobs: { id: string; instanceId: string; recordId: string; contentType: string }[] = [];
+  const blobs: { bytes: Uint8Array; id: string; instanceId: string; recordId: string; contentType: string }[] = [];
 
   const need = <T>(value: T | undefined, name: string): T => {
     if (value === undefined) {
@@ -324,6 +326,8 @@ export function vanaResources(config: VanaResourcesConfig, http: Fetch = fetch):
     }
     blobId = body.blob_id;
     blobs.push({
+      // The bytes the family sent, never read back from the server: the witness a blob fetch is compared with.
+      bytes: Uint8Array.from(fixture.bytes),
       id: body.blob_id,
       instanceId: fixture.instanceId,
       recordId: need(data, "The fixture seeded").cast.records.blobbed,
@@ -346,16 +350,46 @@ export function vanaResources(config: VanaResourcesConfig, http: Fetch = fetch):
     await reseed();
   };
 
-  const grant = async (selections: readonly ResourceStreamSelection[]): Promise<ResourceGrant> => {
-    const bearer = need(owner, "An owner bearer");
-    await reseed();
-    const streams = selections.map((selection) => ({
+  /** The selection as the authorize request carries it. The cast's second instance has no store to grant. */
+  const requestedStreams = (selections: readonly ResourceStreamSelection[]) => {
+    const { second } = need(data, "The fixture seeded").cast.instances;
+    if (selections.some(({ instanceIds }) => instanceIds.includes(second))) {
+      throw new MissingFamilyInput(
+        "A second stored instance of the source (this server keeps one instance per source, and the selection names the case's second instance)"
+      );
+    }
+    return selections.map((selection) => ({
       name: selection.name,
       fields: [...selection.fields],
       instance_ids: [...selection.instanceIds],
       ...(selection.resources ? { resources: [...selection.resources] } : {}),
       ...(selection.timeRange ? { time_range: { ...selection.timeRange } } : {}),
     }));
+  };
+
+  /** Redeem an approved code as the pre-registered client, with the PKCE verifier. */
+  const redeem = async (code: string): Promise<string> => {
+    const exchanged = await http(`${base}/pdpp/v1/token`, {
+      method: "POST",
+      headers: { "content-type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({
+        grant_type: "authorization_code",
+        code,
+        client_id: config.clientId,
+        redirect_uri: config.redirectUri,
+        code_verifier: PKCE_VERIFIER,
+      }).toString(),
+    });
+    const token = object(await exchanged.json().catch(() => undefined));
+    if (!(exchanged.ok && typeof token.access_token === "string")) {
+      throw new MissingFamilyInput(`A token for the approved grant (token ${exchanged.status})`);
+    }
+    return token.access_token;
+  };
+
+  const grant = async (selections: readonly ResourceStreamSelection[]): Promise<ResourceGrant> => {
+    const bearer = need(owner, "An owner bearer");
+    const streams = requestedStreams(selections);
     const session = await authorize(streams, bearer);
     if (session.failed !== undefined) {
       throw new MissingFamilyInput(`A client grant the server issues for this selection (${session.failed})`);
@@ -399,22 +433,47 @@ export function vanaResources(config: VanaResourcesConfig, http: Fetch = fetch):
         `A client grant the server approves for this selection (approve ${approved.status})`
       );
     }
-    const exchanged = await http(`${base}/pdpp/v1/token`, {
+    const token = await redeem(code);
+    const handles = await servedHandles(token);
+    return {
+      grantId: approval.grant_id,
+      token,
+      ...(Object.keys(handles).length > 0 ? { handles } : {}),
+    };
+  };
+
+  /**
+   * The handle the client is served for each cast instance. The server gives a client pairwise handles (Core
+   * 1429), so a client read carries a handle the cast does not name. Its co-located introspection, called with
+   * the owner bearer as the RS would, reports in `pdpp_instance_bindings` the stored instance each handle names
+   * (`rs_instance`, Core 2002). This server names a stored instance by the owner's handle, which is the cast's
+   * own, so a binding maps a cast instance only when its `rs_instance` is exactly that handle, and only when
+   * every binding for it names one handle. Nothing is mapped by position.
+   */
+  const servedHandles = async (clientToken: string): Promise<Record<string, string>> => {
+    const response = await http(`${base}/pdpp/v1/introspect`, {
       method: "POST",
-      headers: { "content-type": "application/x-www-form-urlencoded" },
-      body: new URLSearchParams({
-        grant_type: "authorization_code",
-        code,
-        client_id: config.clientId,
-        redirect_uri: config.redirectUri,
-        code_verifier: PKCE_VERIFIER,
-      }).toString(),
+      headers: {
+        authorization: `Bearer ${need(owner, "An owner bearer")}`,
+        "content-type": "application/x-www-form-urlencoded",
+      },
+      body: new URLSearchParams({ token: clientToken }).toString(),
     });
-    const token = object(await exchanged.json().catch(() => undefined));
-    if (!(exchanged.ok && typeof token.access_token === "string")) {
-      throw new MissingFamilyInput(`A token for the approved grant (token ${exchanged.status})`);
+    const body = object(await response.json().catch(() => undefined));
+    const bindings = response.ok && Array.isArray(body.pdpp_instance_bindings) ? body.pdpp_instance_bindings : [];
+    const cast = new Set(Object.values(need(data, "The fixture seeded").cast.instances));
+    const served = new Map<string, Set<string>>();
+    for (const entry of bindings) {
+      const { instance_id: handle, rs_instance: stored } = object(entry);
+      if (typeof handle === "string" && typeof stored === "string" && cast.has(stored)) {
+        served.set(stored, (served.get(stored) ?? new Set()).add(handle));
+      }
     }
-    return { grantId: approval.grant_id, token: token.access_token };
+    return Object.fromEntries(
+      [...served].flatMap(([instance, handles]) =>
+        handles.size === 1 && !handles.has(instance) ? [[instance, [...handles][0] as string]] : []
+      )
+    );
   };
 
   const write = async (change: ResourceWrite): Promise<void> => {
@@ -458,6 +517,9 @@ export function vanaResources(config: VanaResourcesConfig, http: Fetch = fetch):
   const family: { -readonly [K in keyof ResourcesFamily]: ResourcesFamily[K] } = {
     kind: "resources",
     limits: VANA_RESOURCES_LIMITS,
+    // The server's store lives across cases, so each case starts from the seeded fixture. A grant never reseeds:
+    // a case that writes and then asks for a grant reads its own writes.
+    beforeCase: reseed,
     controls: { write },
     get fixture() {
       const seeded = need(data, "The fixture seeded");

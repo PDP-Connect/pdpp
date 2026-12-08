@@ -255,12 +255,13 @@ function gapView(
   attestation?: string
 ) {
   return {
-    ...(basis === "signed-statement" && reason !== undefined && {
-      statementSlot: {
-        reason: assessmentText(reason),
-        label: attestation ?? "Needs the implementer's signed statement",
-      },
-    }),
+    ...(basis === "signed-statement" &&
+      reason !== undefined && {
+        statementSlot: {
+          reason: assessmentText(reason),
+          label: attestation ?? "Needs the implementer's signed statement",
+        },
+      }),
     requiredStatement: requiredStatement === undefined ? undefined : assessmentText(requiredStatement),
     requirementId: assessmentText(record.id),
     coreLine: record.coreLine,
@@ -403,6 +404,12 @@ export function assessmentView(report: AssessmentReport) {
       otherParty: report.counts.otherParty,
       pass: report.records.filter(({ outcome }) => outcome === "pass").length - scopedPass,
       scopedPass,
+      // A SHOULD Fail is a missed recommendation, not a required failure: the two are counted apart.
+      requiredFail: report.records.filter(({ outcome, record }) => outcome === "fail" && isRequiredLevel(record.level))
+        .length,
+      recommendedFail: report.records.filter(
+        ({ outcome, record }) => outcome === "fail" && !isRequiredLevel(record.level)
+      ).length,
     },
     exitCode: report.exitCode,
     exitCodeDisagrees,

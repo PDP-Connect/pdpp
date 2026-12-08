@@ -20,6 +20,7 @@ import {
   matchesResourceError,
   Observation,
   object,
+  servedHandle,
 } from "./resource-family-kit.ts";
 
 type Probe = ResourceFailureProbe;
@@ -228,7 +229,7 @@ const invalidTime = storageCase(
     const unrestricted = await grantOf(probe, [selection]);
     const stored = await seen.get(probe, `${listPath(probe)}/${encodeURIComponent(records.invalidTime)}`, {
       token: unrestricted.token,
-      query: { instance_id: instances.first },
+      query: { instance_id: servedHandle(unrestricted, instances.first) },
     });
     const value = object(object(stored.json).data)[consent.field];
     input(
@@ -240,7 +241,7 @@ const invalidTime = storageCase(
     );
     const positive = await seen.get(probe, `${listPath(probe)}/${encodeURIComponent(records.shared)}`, {
       token: unrestricted.token,
-      query: { instance_id: instances.first },
+      query: { instance_id: servedHandle(unrestricted, instances.first) },
     });
     const bound = object(object(positive.json).data)[consent.field];
     const since = input(

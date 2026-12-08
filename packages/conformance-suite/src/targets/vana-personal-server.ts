@@ -83,14 +83,12 @@ export function vanaTopology(manifestPath: string | undefined): ApplicabilityDec
 
 export function createVanaTarget(configPath: string, env: NodeJS.ProcessEnv = process.env): TargetAdapter {
   const raw = JSON.parse(readFileSync(configPath, "utf8")) as Record<string, unknown>;
-  const { _comment: _ignored, kind: _kind, declarationPath, ...rest } = raw;
+  const { _comment: _ignored, kind: _kind, ...rest } = raw;
   const config = resolvePlaceholders(rest, env) as unknown as VanaPsConfig;
-  const path = typeof declarationPath === "string" ? (resolvePlaceholders(declarationPath, env) as string) : undefined;
   const [stream] = config.streams;
   if (!stream) {
     throw new Error("The target configuration declares no stream.");
   }
-  const declarationText = path ? readFileSync(path, "utf8") : undefined;
   const adapter = new VanaPsAdapter(config);
   const { otherClientId } = raw as { otherClientId?: unknown };
   // Vana Account as the owner consent surface. Optional: without it the owner steps use the server's own routes.
@@ -107,7 +105,6 @@ export function createVanaTarget(configPath: string, env: NodeJS.ProcessEnv = pr
     ...(config.operatorToken ? { operatorToken: config.operatorToken } : {}),
     ...(typeof otherClientId === "string" && otherClientId ? { otherClientId } : {}),
     ...(accountOrigin && accountSession ? { account: { origin: accountOrigin, sessionCookie: accountSession } } : {}),
-    ...(declarationText === undefined ? {} : { declaration: JSON.parse(declarationText) as unknown, declarationText }),
   });
   const setup = adapter.setup.bind(adapter);
   // The resources family seeds its fixture through the server's routes once, before any case runs.

@@ -28,10 +28,12 @@ AS and RS then read Not applicable.
 Client-role records are out of scope: a Personal Server is not a Core client, so
 the held-data family (`heldData`) is not supplied.
 
-The operator's declaration file is also supplied as the `source-declaration`
-artifact, so that actor's records are assessed against the document the server
-was booted with. That is a statement about the declaration, not about server
-behaviour.
+The server boots only with declarations the launcher writes, and it publishes
+no route that returns a declaration it accepted. Those files are suite
+fixtures, not declarations Vana publishes, so the `source-declaration` records
+read Not verified and name "a source declaration the deployment's publisher
+ships". The fixtures name the suite (`https://pdpp.dev/conformance-suite`) as
+their publisher.
 
 ## Boot needs no secret and no hosted service
 
@@ -68,6 +70,7 @@ What each family control is backed by, as built.
 | `client`                                                | pre-registered `music_recommendations` + exact redirect               | supplied                                      |
 | `metadataUrl`                                           | `/.well-known/oauth-authorization-server/pdpp/v1` (RFC 8414)          | supplied                                      |
 | `introspect`                                            | `POST /pdpp/v1/introspect` with an owner bearer (co-located)          | supplied                                      |
+| `introspectAsClient`                                    | `POST /pdpp/v1/introspect` with the token and `client_id`, no bearer: the client's own call (AS-18b judges this answer) | supplied                                      |
 | `read`                                                  | `GET /v1/streams/top_artists/records` with the token                  | supplied                                      |
 | `ordinaryDetail`                                        | `data-access` detail over `top_artists`                               | supplied                                      |
 | `controls.endGrant` (`keep`)                            | `POST /pdpp/v1/revoke` with the owner bearer and `grant_id`           | supplied                                      |
@@ -82,7 +85,7 @@ What each family control is backed by, as built.
 | Control | Source | Status |
 | --- | --- | --- |
 | `client`, `metadataUrl`, `introspect` | as above | supplied |
-| `request` | plain `fetch`, except a `GET` to the advertised `authorization_endpoint`: the server serves no client `GET` there (clients enter through Vana's Context Gateway, outside this deployment), so the family opens the owner session the way Account's consent client does (`POST /pdpp/v1/authorize` with the owner bearer and the same parameters) and answers with a redirect to the owner review. A request the server refuses is returned unchanged | supplied, entry stated as `authorizationEntry: "direct"` |
+| `request` | plain `fetch`. A client `GET` goes to the advertised `authorization_endpoint` first. When that answers 404 or 405 (clients enter through Vana's Context Gateway, outside this deployment), the family plays the step the way Account's consent client does (`POST /pdpp/v1/authorize` with the owner bearer and the same parameters) and answers with a redirect to the owner review. A request the server refuses is returned unchanged | supplied, entry stated as `authorizationEntry: "direct"`; played exchanges are labelled "Owner-session authorize route", and AS-1 reads Not verified naming "A client-reachable authorization entry in the assessed deployment" |
 | `review` | Account's consent routes (or the server's owner routes); approve sends the review digest, deny sends nothing | supplied |
 | `review` with an owner narrowing, expiry or language choice | none: Account forwards only instance choices and the review digest | missing, named per choice |
 | `representativeSessions` | none | missing |
@@ -114,16 +117,22 @@ ordinary client grants.
 | Source declaration                                              | `scripts/vana-target.sh` writes `conformance-notes.json` from `vanaResourcesDeclaration()` beside the Spotify one and holds one scope row per stream; the server's own `parseDeclaration` accepts it | supplied (boot input, not a server hook)                                                                            |
 | `fixture.cast.instances.first`                                  | the one handle the server's grant review publishes for the source (`<connector>:<owner>`, read from a real review)                                                                                   | supplied                                                                                                            |
 | records                                                         | `POST /v1/streams/:stream/records/ingest` with the owner bearer                                                                                                                                      | supplied                                                                                                            |
-| `fixture.blobs`, the blobbed record's `blob_ref`                | `POST /v1/blobs/ingest`; the server mints the blob id, which the seeded record then carries                                                                                                          | supplied                                                                                                            |
-| `grant(selections)`                                             | authorize, review, approve and PKCE exchange as the pre-registered client, with `instance_ids`, `resources` and `time_range` as requested                                                            | supplied; a selection the server refuses reads Not verified ("A client grant the server issues for this selection") |
+| `fixture.blobs`, the blobbed record's `blob_ref`                | `POST /v1/blobs/ingest`; the server mints the blob id, which the seeded record then carries. `bytes` are the bytes the family sent, never read back                                                  | supplied                                                                                                            |
+| `grant(selections)`                                             | authorize, review, approve and PKCE exchange as the pre-registered client, with `instance_ids`, `resources` and `time_range` as requested. The grant's `handles` name the pairwise handle the client is served (Core 1429), read from the RS-side `pdpp_instance_bindings` of the server's own introspection (`rs_instance` → `instance_id`, Core 2002) | supplied; a selection the server refuses reads Not verified ("A client grant the server issues for this selection"); a selection that names the second instance reads Not verified before any request |
 | `controls.write`                                                | `upsert` and `patch` through ingest (a patch reads the record with the owner bearer, without `instance_id`, and re-ingests the merge); `remove` through ingest `op: "delete"`                        | supplied                                                                                                            |
 | `ownerToken`                                                    | `POST /pdpp/v1/owner/token`                                                                                                                                                                          | supplied                                                                                                            |
 | `queryBase`, `resource`, `protectedUrl`                         | the server origin, `/v1`, `/v1/streams`                                                                                                                                                              | supplied                                                                                                            |
 | `fixture.cast.instances.second` and the records held only there | none: this server derives one instance handle per source (`singleInstanceInventory` in `packages/server/src/pdpp/deployment.ts`) and its owner read covers that one handle                           | missing                                                                                                             |
 
-The family restores the seeded store before every grant (it re-ingests the
-fixture and deletes the record a case added), because the cases run one after
-another against one store and several of them delete or add records.
+The family restores the seeded store before every case (`beforeCase`: it
+re-ingests the fixture and deletes the records earlier cases added), because the
+cases run one after another against one store and several of them delete or add
+records. A grant never restores the store, so a case that writes records and
+then asks for a grant reads its own writes.
+
+The server serves each client pairwise instance handles (`pwi_...`), while the
+owner reads the owner's handle. A client read names the instance by the grant's
+handle, and the cases compare client rows with that handle.
 
 What the missing second instance does to the cases: a selection that names the
 second instance is refused by the server's own eligibility check, so the cases
@@ -138,8 +147,9 @@ server's record read refuses the parameter (`KNOWN_QUERY_PARAMS.getRecord` is
 
 ### `sourceArtifacts`
 
-Supplied: the declaration file the server loaded. Limit: it is the operator's
-file, not a server read-back.
+Offered only to name the missing input: every record reads Not verified with
+"A source declaration the deployment's publisher ships". The declarations the
+server boots with are suite fixtures written by `scripts/vana-target.sh`.
 
 ### `heldData`
 

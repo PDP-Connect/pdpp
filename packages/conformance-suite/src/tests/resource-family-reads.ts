@@ -30,6 +30,7 @@ import {
   object,
   observeBlobDelivery,
   observeLeg,
+  servedHandle,
   worst,
 } from "./resource-family-kit.ts";
 
@@ -439,8 +440,8 @@ async function observeSyncHandles(family: ResourcesFamily, rows: Observation, to
  * Core 2354 puts the instance selector on every `fetch_url` the RS injects, with no surface limit, so the list read
  * is a second injection surface beside the record read. Each surface that carries the reference must name the instance.
  */
-async function listedFetchUrl(family: ResourcesFamily, token: string): Promise<AssertionOutcome> {
-  const { instances, records, streams: names } = family.fixture.cast;
+async function listedFetchUrl(family: ResourcesFamily, token: string, handle: string): Promise<AssertionOutcome> {
+  const { records, streams: names } = family.fixture.cast;
   const listed = new Observation("Blob reference on a record list", true);
   return await observeLeg(listed, async () => {
     const list = await listed.get(family, `/streams/${names.primary}/records`, {
@@ -456,7 +457,7 @@ async function listedFetchUrl(family: ResourcesFamily, token: string): Promise<A
     }
     listed.expectResponse(
       list,
-      URL.parse(fetchUrl)?.searchParams.get("instance_id") === instances.first,
+      URL.parse(fetchUrl)?.searchParams.get("instance_id") === handle,
       "The fetch_url injected on the list read carries the instance_id of the record's instance.",
       "The list read did not supply the expected instance selector in the blob reference.",
       "A protocol decision for the list resource-server reply"
@@ -472,18 +473,21 @@ const blobInstance = defineCase(
     const located = new Observation("Blob reference on a record read", true);
     const selected = new Observation("Blob fetch with instance_id", true);
     const bare = new Observation("Blob fetch without instance_id", true);
-    const { token } = await grantOf(family, [
+    const grant = await grantOf(family, [
       { name: names.primary, fields: ["id", "blob_ref"], instanceIds: [instances.first] },
     ]);
+    const { token } = grant;
+    // The record and its fetch_url carry the grant's handle (Core 2183), which a pairwise server names apart.
+    const handle = servedHandle(grant, instances.first);
     const read = await located.get(family, `/streams/${names.primary}/records/${records.blobbed}`, {
       token,
-      query: instanceQuery(family, instances.first),
+      query: instanceQuery(family, handle),
     });
-    const listedOutcome = await listedFetchUrl(family, token);
+    const listedOutcome = await listedFetchUrl(family, token, handle);
     const fetchUrl = fetchUrlOf(read);
     if (fetchUrl === undefined) {
       const envelope = object(read.json);
-      if (decodedRecordReply(read, records.blobbed) && envelope.instance_id === instances.first) {
+      if (decodedRecordReply(read, records.blobbed) && envelope.instance_id === handle) {
         located.expect(false, "", "The decoded record's blob_ref carried no fetch_url.", [read]);
       } else {
         located.unresolved("A decoded seed record with its fixture blob reference.");
@@ -498,7 +502,7 @@ const blobInstance = defineCase(
     }
     located.expectResponse(
       read,
-      read.status === 200 && new URL(fetchUrl).searchParams.get("instance_id") === instances.first,
+      read.status === 200 && new URL(fetchUrl).searchParams.get("instance_id") === handle,
       "The injected fetch_url carries the instance_id of the record's instance.",
       "The record read did not supply the expected instance selector in the blob reference.",
       "A protocol decision for the read resource-server reply"
