@@ -3,7 +3,8 @@
 
 import type { TargetAdapter } from "../harness/adapter.ts";
 import type { PdppResponse } from "../harness/http.ts";
-import { request } from "../harness/http.ts";
+import { capturedExchanges, request } from "../harness/http.ts";
+import type { CapturedRequest } from "../harness/http-evidence-shape.ts";
 import type {
   FrozenLifecycleReplica,
   LifecycleDeployment,
@@ -11,6 +12,7 @@ import type {
   LifecycleGrantFixture,
 } from "../harness/lifecycle-deployment.ts";
 import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
+import type { Evidence } from "../report/result.ts";
 import { DAY, T0, unverified } from "./held-data.ts";
 
 export type WireObject = Readonly<Record<string, unknown>>;
@@ -70,16 +72,65 @@ export function lifecycleCase(
     if (metadata.status !== 200 || !endpoint) {
       return unverified("Lifecycle discovery did not provide an endpoint for this query.");
     }
+    // A scenario reads the lifecycle endpoint for setup (a control, a precondition) as well as for the
+    // answer its verdict rests on, and it ends on the observation it judges. A pass that cites nothing
+    // itself therefore carries only its last lifecycle read. When the fixture logged an exchange of its
+    // own after that read, the scenario did not end on the endpoint, so which exchange decided is not
+    // known here: the pass stays bare unless the scenario cites the exchange it decided on.
+    let last: { readonly evidence: Evidence; readonly logged: number } | undefined;
     const lifecycle: LifecycleClient = async (grant, fields, token = grant.accessToken) => {
       const auth = await grant.lifecycleAuthentication?.(endpoint.href, token);
-      return request(fixture.metadataUrl, endpoint.href, {
+      const response = await request(fixture.metadataUrl, endpoint.href, {
         method: "POST",
         headers: { ...auth?.headers, "Content-Type": "application/x-www-form-urlencoded" },
         body: new URLSearchParams({ ...auth?.fields, grant_id: grant.grantId, token, ...fields }).toString(),
       });
+      last = { evidence: response.evidence, logged: fixture.exchanges?.().length ?? 0 };
+      return response;
     };
-    return run(fixture, lifecycle, deployment, object(metadata.json));
+    const verdict = await run(fixture, lifecycle, deployment, object(metadata.json));
+    const decided = last?.logged === (fixture.exchanges?.().length ?? 0) ? last.evidence : undefined;
+    return verdict.outcome === "pass" && !verdict.evidence?.length && decided
+      ? { ...verdict, evidence: [decided] }
+      : verdict;
   });
+}
+
+/**
+ * The successful token exchange that issued a grant or package. The contract defines an issued fixture as
+ * the result of a successful exchange, so its status is 200; the request and body are the adapter's.
+ */
+export const issuedExchange = (
+  issued: Pick<LifecycleGrantFixture, "tokenRequest" | "tokenResponseBody">
+): readonly Evidence[] =>
+  capturedExchanges({ status: 200, body: issued.tokenResponseBody, request: issued.tokenRequest });
+
+/** The read a `readObservation`, `introspectionProbe.read` or `readAsRecipient` result recorded: its request and status. */
+export const readExchange = (result: {
+  readonly request?: CapturedRequest | undefined;
+  readonly status: number;
+}): readonly Evidence[] => capturedExchanges({ status: result.status, request: result.request });
+
+/** The refresh exchange an `exchangeRefresh` result recorded: its request, status and token response body. */
+export const refreshExchange = (result: {
+  readonly request?: CapturedRequest | undefined;
+  readonly status: number;
+  readonly tokenResponseBody?: unknown;
+}): readonly Evidence[] =>
+  capturedExchanges({ status: result.status, body: result.tokenResponseBody, request: result.request });
+
+/**
+ * Run one fixture call and return its result with the exchanges the fixture logged while it ran. A
+ * fixture that keeps no `exchanges` log, or a call that made none, yields an empty list, so a verdict
+ * citing it stays bare rather than citing a label.
+ */
+export async function recorded<T>(
+  fixture: LifecycleFixture,
+  call: () => Promise<T>
+): Promise<{ readonly exchanges: readonly Evidence[]; readonly value: T }> {
+  const before = fixture.exchanges?.().length ?? 0;
+  const value = await call();
+  return { value, exchanges: capturedExchanges(...(fixture.exchanges?.().slice(before) ?? [])) };
 }
 
 export function deploymentCase(

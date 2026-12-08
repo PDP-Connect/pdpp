@@ -552,7 +552,8 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     coreLine: 1429,
     level: "must-not",
     role: "authorization-server",
-    evidenceMethod: "exchange",
+    // Slot: whether a client can derive identifiers from its own values depends on the AS's derivation design, which no client exchange shows.
+    evidenceMethod: "signed-statement",
     text: "The identifier MUST NOT be reversible by clients: a client cannot derive the internal identifier, or another client's identifier, from it.",
     trigger: { kind: "unconditional" },
   },
@@ -879,7 +880,8 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     leadInLine: 1371,
     level: "normative-statement",
     role: "authorization-server",
-    evidenceMethod: "exchange",
+    // Slot: uniqueness across every subject the AS has issued to cannot be enumerated from a client exchange; the AS's identifier registry is the evidence.
+    evidenceMethod: "signed-statement",
     text: "The `subject.id` is an opaque string, unique within the issuing AS's namespace.",
     trigger: { kind: "unconditional" },
   },
@@ -1073,7 +1075,8 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     leadInLine: 1371,
     level: "normative-statement",
     role: "authorization-server",
-    evidenceMethod: "exchange",
+    // Slot: uniqueness of an approving person's identifier across the AS namespace cannot be enumerated from a client exchange; the AS's identifier registry is the evidence.
+    evidenceMethod: "signed-statement",
     text: "`id` is an opaque identifier of the approving person, unique within the issuing AS's namespace.",
     trigger: { kind: "core-condition", coreLine: 1390, condition: "The grant has `grantors`." },
   },
@@ -1814,7 +1817,8 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     coreLine: 1608,
     level: "should",
     role: "client",
-    evidenceMethod: "isolated-control",
+    // Slot: The wire shows only attempt times, and any gap sequence at or under the retry interval fits some jittered exponential policy; the suite judges the interval cap (7.17-8) and leaves the policy to the client's statement.
+    evidenceMethod: "signed-statement",
     text: "The client SHOULD space retries by exponential backoff with jitter, capped at the retry interval.",
     trigger: { kind: "core-condition", coreLine: 1608, condition: "The client retries a lifecycle query." },
   },
@@ -2061,7 +2065,8 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     coreLine: 1648,
     level: "should",
     role: "client",
-    evidenceMethod: "isolated-control",
+    // Slot: The owner's next interaction with the client, and the times the client recorded, are the client's own display and storage; the capture shows a recovery request but not when the owner next used the client.
+    evidenceMethod: "signed-statement",
     text: "Such a client SHOULD then ask the owner to approve [lifecycle recovery](#lifecycle-recovery) at the owner's next interaction with it, and report the times it recorded.",
     trigger: {
       kind: "core-condition",

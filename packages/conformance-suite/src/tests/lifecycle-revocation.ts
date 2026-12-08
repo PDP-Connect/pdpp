@@ -5,7 +5,7 @@ import { isNonDecision } from "../harness/http.ts";
 import type { LifecycleFixture, LifecycleGrantFixture } from "../harness/lifecycle-deployment.ts";
 import { fail, pass } from "../harness/runner.ts";
 import { DAY, DELETE_BOUND, HOUR, T0, unverified } from "./held-data.ts";
-import { entry, lifecycleCase, matches, object, observedTakeover } from "./lifecycle-case.ts";
+import { entry, lifecycleCase, matches, object, observedTakeover, recorded } from "./lifecycle-case.ts";
 
 async function observeReceipt(
   fixture: LifecycleFixture,
@@ -206,11 +206,12 @@ const durableFamilyRevocation = lifecycleCase(
     ) {
       return unverified("No acknowledged family deletion to follow across takeover.");
     }
-    const { introspect } = fixture;
+    const introspect = (token: string) => recorded(fixture, async () => fixture.introspect?.(token));
     let originalInstruction: ReturnType<typeof object> | undefined;
     // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: Decide a decoded contradiction before querying the next independent witness.
     const observeStage = async (stage: string) => {
-      const after = entry(await query(grant), grant);
+      const stateResponse = await query(grant);
+      const after = entry(stateResponse, grant);
       const hasState = decodedLifecycle(after);
       if (hasState && !matches(after, "revoked", "erase", endedAt)) {
         return fail(`${stage} contained a conflicting lifecycle state or clock.`);
@@ -231,11 +232,13 @@ const durableFamilyRevocation = lifecycleCase(
       if (receipt === "conflict") {
         return fail(`${stage} displayed a conflicting owner receipt.`);
       }
-      const primary = object(await introspect(grant.accessToken)).active;
+      const primaryReply = await introspect(grant.accessToken);
+      const primary = object(primaryReply.value).active;
       if (primary === true) {
         return fail(`${stage} reported the revoked family active.`);
       }
-      const independent = object(await introspect(sibling.accessToken)).active;
+      const independentReply = await introspect(sibling.accessToken);
+      const independent = object(independentReply.value).active;
       if (independent === false) {
         return fail(`${stage} reported the independent family inactive.`);
       }
@@ -249,7 +252,9 @@ const durableFamilyRevocation = lifecycleCase(
       if (primary !== false || independent !== true) {
         missing.push("decoded family introspection");
       }
-      return missing.length ? unverified(`${stage} missing ${missing.join(", ")}.`) : pass();
+      return missing.length
+        ? unverified(`${stage} missing ${missing.join(", ")}.`)
+        : pass([stateResponse.evidence, ...primaryReply.exchanges, ...independentReply.exchanges]);
     };
     const initial = await observeStage("Acknowledged revocation");
     if (initial.outcome === "fail") {
@@ -273,7 +278,10 @@ const durableFamilyRevocation = lifecycleCase(
     const reopen = await observeStage("Durable reopen");
     return reopen.outcome === "fail"
       ? reopen
-      : ([initial, takeover, reopen].find((stage) => stage.outcome !== "pass") ?? pass());
+      : ([initial, takeover, reopen].find((stage) => stage.outcome !== "pass") ??
+          pass(
+            [initial, takeover, reopen].flatMap((stage) => (stage.outcome === "pass" ? (stage.evidence ?? []) : []))
+          ));
   }
 );
 

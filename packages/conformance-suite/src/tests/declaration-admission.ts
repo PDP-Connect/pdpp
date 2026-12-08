@@ -3,9 +3,10 @@
 
 import { randomUUID } from "node:crypto";
 import type { DeclarationOutcome } from "../harness/adapter.ts";
+import { capturedExchanges, outcomeExchange } from "../harness/http.ts";
 import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
 import { fail, pass, unverified } from "../harness/runner.ts";
-import type { CaseScope } from "../report/result.ts";
+import type { CaseScope, Evidence } from "../report/result.ts";
 
 type Document = Readonly<Record<string, unknown>>;
 type Change = (revision: string) => Document;
@@ -126,6 +127,9 @@ function rejectsDeclaration(
           return verdict;
         }
       }
+      // The deciding exchange is each refusal the adapter's request got. An in-process decision sent no
+      // request, so it adds none and the verdict stays bare.
+      const refusals: Evidence[] = [];
       for (const [description, change] of Object.entries(invalid)) {
         const revision = randomUUID();
         // biome-ignore lint/performance/noAwaitInLoops: Admission is serial within one authority and source.
@@ -133,15 +137,16 @@ function rejectsDeclaration(
         if (!hasDecision(response)) {
           return unverified(`Could not observe a declaration admission decision for ${description}.`);
         }
+        refusals.push(...capturedExchanges(outcomeExchange(response)));
         if (response.accepted) {
-          return fail(`The target accepted the declaration with ${description}.`);
+          return fail(`The target accepted the declaration with ${description}.`, refusals);
         }
         const repaired = await adapter.submitDeclarationDocument(declaration(revision));
         if (!(hasDecision(repaired) && repaired.accepted)) {
           return unverified(`The repaired declaration was not accepted at the same revision after ${description}.`);
         }
       }
-      return pass();
+      return pass(refusals);
     },
   };
 }

@@ -6,9 +6,9 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { runFamilyCase } from "../src/harness/runner.ts";
 import { startResourceStandIn } from "../src/harness/standins/resources.ts";
 import { RESOURCE_CASES } from "../src/tests/resource-family.ts";
+import { collapsedFamilyCase } from "./family-collapse.ts";
 import { resourceFront } from "./fixtures/resource-front.ts";
 
 const BLOB_TEXT = "PDPP resource blob\n";
@@ -26,7 +26,7 @@ async function judge(id: string, edit: Parameters<typeof resourceFront>[1]) {
   const peer = await startResourceStandIn();
   const front = await resourceFront(peer, edit);
   try {
-    return await runFamilyCase(byId(id), { families: { resources: front.family } });
+    return await collapsedFamilyCase(byId(id), { families: { resources: front.family } });
   } finally {
     await front.close();
     await peer.close();
@@ -76,7 +76,7 @@ test("RS-18a keeps a recorded refusal failure when the fixture holds no bytes to
       ...front.family,
       fixture: { ...peer.fixture, blobs: peer.fixture.blobs.map(({ bytes: _bytes, ...rest }) => rest) },
     };
-    const result = await runFamilyCase(byId("RS-18a"), { families: { resources: blind } });
+    const result = await collapsedFamilyCase(byId("RS-18a"), { families: { resources: blind } });
     assert.equal(result.outcome, "fail", JSON.stringify(result));
   } finally {
     await front.close();
@@ -91,7 +91,7 @@ test("RS-18a is not verified when the fixture holds no known bytes to compare", 
       ...peer,
       fixture: { ...peer.fixture, blobs: peer.fixture.blobs.map(({ bytes: _bytes, ...rest }) => rest) },
     };
-    const result = await runFamilyCase(byId("RS-18a"), { families: { resources: blind } });
+    const result = await collapsedFamilyCase(byId("RS-18a"), { families: { resources: blind } });
     assert.equal(result.outcome, "not-verified", JSON.stringify(result));
   } finally {
     await peer.close();

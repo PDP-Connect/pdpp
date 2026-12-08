@@ -28,7 +28,8 @@ import type { DetailExpansionTranscript } from "./detail-expansion-transcript.ts
 import type { FamilyAdapters } from "./family.ts";
 import type { GrantIntegrityEvidence } from "./grant-integrity-audit.ts";
 import type { HeldDataDeployment } from "./held-data-deployment.ts";
-import type { PdppResponse } from "./http.ts";
+import type { InProcessResponse, PdppResponse } from "./http.ts";
+import type { CapturedRequest } from "./http-evidence-shape.ts";
 import type { LifecycleDeployment } from "./lifecycle-deployment.ts";
 import type { LifecycleWireTrace } from "./lifecycle-wire-trace.ts";
 import type { LiveUpstreamScopeEvidence } from "./live-upstream-scope.ts";
@@ -317,6 +318,11 @@ export interface IssuedGrant {
    */
   readonly rawGrant?: unknown;
   /**
+   * The approval request that returned `rawGrant` and the status that answered it. Absent when no
+   * approval request was sent, so a case that judges `rawGrant` cites no request.
+   */
+  readonly rawGrantExchange?: { readonly request: CapturedRequest; readonly status: number };
+  /**
    * Streams and the exact fields frozen into the grant.
    *
    * Adapters that cannot read the issued grant back fall back to the requested
@@ -327,6 +333,16 @@ export interface IssuedGrant {
     readonly name: string;
     readonly fields: readonly string[];
   }[];
+  /**
+   * The request the adapter made to the token endpoint for this token, and the
+   * status that endpoint answered. Method, URL and header NAMES only (see
+   * `CapturedRequest`). Cases that read `tokenResponseBody` or
+   * `tokenResponseHeaders` cite this exchange; without it they pass bare, because
+   * the suite will not invent a request line for an exchange it did not see.
+   * An adapter that builds the call from a library where the URL is not at hand
+   * records the URL it configured for the call.
+   */
+  readonly tokenRequest?: CapturedRequest;
   /**
    * The token endpoint's response BODY for this grant, unparsed and unreshaped.
    *
@@ -359,6 +375,7 @@ export interface IssuedGrant {
    * an absent header map as an absent header.
    */
   readonly tokenResponseHeaders?: Readonly<Record<string, string>>;
+  readonly tokenResponseStatus?: number;
 }
 
 /**
@@ -400,7 +417,13 @@ export interface StagedApproval {
   readonly approveWithTokenResponse?: (revision?: string) => Promise<{
     readonly grant: IssuedGrant | null;
     /** A decoded refusal from the approval endpoint itself, not a later token exchange. */
-    readonly approvalRefusal?: { readonly status: number; readonly code: string; readonly revisionField?: true };
+    readonly approvalRefusal?: {
+      readonly code: string;
+      /** The approval request the adapter sent (method, URL, header names). Absent when none was sent. */
+      readonly request?: CapturedRequest;
+      readonly revisionField?: true;
+      readonly status: number;
+    };
     readonly tokenResponseBody?: unknown;
   }>;
   /** Opaque handle for the pending request (a session id, request_uri, ...). */
@@ -709,6 +732,8 @@ export interface SelectionOutcome {
    * independently known: the suite never infers a cause from response prose.
    */
   readonly refusalReason?: "registry-membership" | "local-policy" | "other";
+  /** The request the adapter actually made for this answer: method, URL and header names, never values. */
+  readonly request?: CapturedRequest;
   readonly status: number;
 }
 
@@ -802,6 +827,13 @@ export interface DeclarationOutcome {
   /** Machine-readable error code, when the refusal carried one. */
   readonly errorCode?: string;
   /**
+   * The request the adapter made to the target's admission surface for this answer: method, URL and
+   * header NAMES only (see `CapturedRequest`). Absent when the decision was made in the adapter's own
+   * process (`decisionSource: "in-process-fixture"`) and no request was sent; the suite then cites no
+   * request rather than inventing one.
+   */
+  readonly request?: CapturedRequest;
+  /**
    * The content the AS retains for this key AFTER the call, when the target can
    * report it. Clause 5.8-4 requires the PREVIOUSLY accepted content to survive
    * a refused equivocation, and only this makes that half observable.
@@ -861,6 +893,12 @@ export interface UrlHostedClientOutcome {
    * conforming server as non-conformant.
    */
   readonly policyDenied?: boolean;
+  /**
+   * The request the adapter made to the AS to offer this identity, when the offer is an HTTP request.
+   * Absent when the AS's answer is computed in the adapter's own process: the document fetch the AS
+   * makes is not the request that decided the identity, so it is not cited in its place.
+   */
+  readonly request?: CapturedRequest;
   readonly status?: number;
 }
 
@@ -1092,9 +1130,14 @@ export interface TargetReviewIdentity {
   readonly deploymentSha256: string;
 }
 
+/** What decided an issuance: the request the adapter sent, or the target's own process, which sent none. */
+export type ConsumedGrantDecision =
+  | { readonly evidence: Evidence; readonly inProcess?: undefined }
+  | { readonly evidence?: undefined; readonly inProcess: true };
+
 export type ConsumedGrantIssuance =
-  | { readonly kind: "issued"; readonly grantId: string; readonly accessToken: string; readonly evidence: Evidence }
-  | { readonly kind: "refused"; readonly grantId: string; readonly evidence: Evidence }
+  | ({ readonly kind: "issued"; readonly grantId: string; readonly accessToken: string } & ConsumedGrantDecision)
+  | ({ readonly kind: "refused"; readonly grantId: string } & ConsumedGrantDecision)
   | { readonly kind: "inconclusive"; readonly detail: string; readonly evidence?: Evidence };
 
 /**
@@ -1154,7 +1197,7 @@ export interface TargetAdapter {
    * 7662 shape. Absent means the target has no such reachable endpoint;
    * AS-9 reports Not verified (missing evidence), not `fail`.
    */
-  coLocatedIntrospect?: (accessToken: string) => Promise<PdppResponse | null>;
+  coLocatedIntrospect?: (accessToken: string) => Promise<PdppResponse | InProcessResponse | null>;
   /** Provision a fresh target for one accessor case, including its private credential and application state. */
   readonly createClientTarget?: () => TargetAdapter | Promise<TargetAdapter>;
 
@@ -1474,6 +1517,13 @@ export interface TargetAdapter {
 
   /** Provision a stored same-source resource_ref and grants that vary target authorization only. */
   resourceReferenceFixture?: () => Promise<ResourceReferenceFixture | null>;
+  /**
+   * The review request this adapter sent for a staged approval and the status that answered it, when
+   * the review is an HTTP exchange. `approvalArtifact` and `reviewedStreams` both read that review, so
+   * a case that judges either cites this. Absent when the review is computed in the adapter's own
+   * process: there is then no request to cite.
+   */
+  reviewExchange?: (handle: string) => { readonly request: CapturedRequest; readonly status: number } | undefined;
 
   /**
    * The streams and fields a staged request resolved to, before approval.

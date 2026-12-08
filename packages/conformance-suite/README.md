@@ -37,14 +37,13 @@ node --import tsx src/cli.ts --target /absolute/path/to/target.json \
   --json report.json --requirements-json requirements.json --markdown report.md
 ```
 
-To inspect all report formats without a deployed system, run the packaged stand-in
-from `packages/conformance-suite` (exit 2 means incomplete evidence, not failure):
+To assess the bundled in-process reference target from a clean clone, with one command, run this from the repository root. It installs the workspace dependencies from the lockfile, runs the suite, and writes `report.json`, `report.md`, `requirements.json`, `assessment.json` and `assessment.md` to the directory you name. Name a directory outside the checkout. The exit code is the suite's: 0 complete pass, 1 observed failure, 2 incomplete evidence (not a failure), 70 the five files could not be written.
 
 ```sh
-node --import tsx src/cli.ts --target reference --json report.json \
-  --markdown report.md --requirements-json requirements.json \
-  --assessment-json assessment.json --assessment-markdown assessment.md
+bash packages/conformance-suite/scripts/assess-bundled-reference.sh --out /absolute/path/outside/checkout/reference-run
 ```
+
+The bundled target needs no external checkout. Its results are a self-test of the suite, not a claim about a deployed implementation.
 
 The requirement-level assessment explains what a result does and does not prove.
 Use `assessment.md` to read it or `assessment.json` to process it; the CLI does
@@ -271,7 +270,7 @@ outcome or stated reason counts for nothing. An AS refusal counts only when
 it departs in exactly one way and the same client and credential kind has an
 accepted valid request, and an ordinary request counts only when the client's
 own capture carries the same claim digest. Synthetic fixture traffic is
-diagnostic and never verifies a deployment (`provenance.origin`). A client-only adapter supplies the same records through `lifecycleWireTrace` on `TargetAdapter` or `ClientUnderTest`, plus the configured endpoint and issuer; the client cases `CL-21/observed-client-...` read only the client's own captures, including `recoveryRequests`, the recovery authorization requests the client sent (detail types and whether read or processing authority was requested). A request's form parameters appear as presence, counts and non-secret values (`LifecycleForm`), never the credential. A condition the
+diagnostic and never verifies a deployment (`provenance.origin`). A client-only adapter supplies the same records through `lifecycleWireTrace` on `TargetAdapter` or `ClientUnderTest`, plus the configured endpoint and issuer; the client cases `CL-21/observed-client-...` read only the client's own captures, including `recoveryRequests`, the recovery authorization requests the client sent (detail types and whether read or processing authority was requested). Two more optional captures serve the client's revocation and report duties: `clientRevocations`, the revocation requests the client sent (the `pdpp_disposition` and `reported_at` they carried, beside the owner's choice and its time as the operator recorded them), and, on a credential control, `expiredAt` with the report `instructionId` of a lifecycle write, which let the suite see a report refused for an expired credential and whether it was sent again once a later credential existed. A request's form parameters appear as presence, counts and non-secret values (`LifecycleForm`), never the credential. A condition the
 records never exercised stays unverified and is named in the result.
 `passiveOperatorEvidence` is also passive. It returns records the operator
 already holds, under the explicit field contracts in
@@ -390,7 +389,7 @@ The case result identifies the observation. The requirements report records each
 
 The numbered item’s `outcome` accounts for the registered cases and the MUST clauses for the claimed role. `caseOutcome` describes its case evidence, and `missingCaseIds` lists registered cases missing from the run.
 
-Missing cases, missing adapter hooks, partial observations and pending judgments remain visible. A deployment claiming an optional capability needs evidence that the preconditions for its cases hold. Read the supplied procedure for each unverified scenario. The [review manifest](REVIEW.md) binds a review outcome to the target, role, locked specification and hashes of the evidence files. An approved human finding is recorded separately from automated proof.
+Missing cases, missing adapter hooks, partial observations and pending judgments remain visible. A requirement stated with MAY that no case observes is listed as optional, not as missing work: it is never a pass, it does not make the run incomplete, and the report counts it apart from the records that need evidence. A deployment claiming an optional capability needs evidence that the preconditions for its cases hold. Read the supplied procedure for each unverified scenario. The [review manifest](REVIEW.md) binds a review outcome to the target, role, locked specification and hashes of the evidence files. An approved human finding is recorded separately from automated proof.
 
 The [role coverage table](../../docs/reference/conformance-normative-matrix.md#what-each-role-can-demonstrate) identifies limits of the published plan before you configure an adapter. Each of the AS, RS and client plans still has unconditional MUSTs with partial coverage. Passing every current case therefore leaves the automated admission result incomplete for those roles. A maintainer can close an executable gap by adding the missing control and case to the versioned suite. The Source runner reports separately under the three Source admission checks.
 
@@ -405,7 +404,7 @@ PDPP_DC_REF=/absolute/path/to/data-connect \
   packages/conformance-suite/scripts/reference-target.sh run --out /absolute/path/to/run
 ```
 
-Run this command from the repository root. The launcher installs the pinned dependencies, builds the vendored packages, seeds two connections, and stops the server after testing. On hosts with `test-sandbox`, the run uses an isolated network namespace. Use `PDPP_DC_ALLOW_UNPINNED=1` for investigation against another checkout. Such a run has a different target identity.
+Run this command from the repository root. It needs `pnpm` and a DataConnect checkout at `PDPP_DC_PIN`, which is not part of this repository. The launcher installs this repository's workspace (`pnpm install --frozen-lockfile`), installs the pinned DataConnect dependencies, builds the vendored packages, seeds two connections, and stops the server after testing. On hosts with `test-sandbox`, the run uses an isolated network namespace. Use `PDPP_DC_ALLOW_UNPINNED=1` for investigation against another checkout. Such a run has a different target identity.
 
 CI compares the reference run with [the checked-in results](targets/reference-implementation.expected.json). A green comparison means the observed outcomes matched the reviewed baseline, including its failures and coverage gaps. The launcher writes two [reproducible identity manifests](REVIEW.md#reference-launcher-manifests) for clean pinned runs. CI uploads the compact results and the publisher’s classification receipt. The local run directory can contain configuration and server diagnostics. Keep it private.
 

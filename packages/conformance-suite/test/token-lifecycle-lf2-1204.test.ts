@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { it } from "node:test";
 import type { TargetAdapter } from "../src/harness/adapter.ts";
-import type { LifecycleFixture } from "../src/harness/lifecycle-deployment.ts";
+import type { LifecycleFixture, LifecycleReadObservation } from "../src/harness/lifecycle-deployment.ts";
 import { makeContext, runCase } from "../src/harness/runner.ts";
 import { TOKEN_LIFECYCLE_CASES } from "../src/tests/token-lifecycle.ts";
 import type { LifecycleDefect } from "./fixtures/lifecycle-deployment.ts";
@@ -819,14 +819,18 @@ it("the synthetic deployment decodes served and refused decisions separately fro
       try {
         const grant = await fixture.issue({ client: "client-a" });
         assert.ok(grant);
-        assert.deepEqual(await fixture.readObservation(grant.accessToken), {
-          status: 200,
-          decodedDecision: defect === undefined,
-        });
-        assert.deepEqual(await fixture.readObservation("synthetic-unrecognized"), {
-          status: 401,
-          decodedDecision: defect === undefined,
-        });
+        // The observation also names the request the read made; the decision facts are what vary by defect.
+        const decisions = async (token: string, status: number) => {
+          const observed: LifecycleReadObservation | undefined = await fixture.readObservation?.(token);
+          assert.ok(observed);
+          assert.deepEqual(
+            { status: observed.status, decodedDecision: observed.decodedDecision },
+            { status, decodedDecision: defect === undefined }
+          );
+          assert.ok(observed.request?.url, "the read records the request it made");
+        };
+        await decisions(grant.accessToken, 200);
+        await decisions("synthetic-unrecognized", 401);
       } finally {
         await fixture.close();
       }

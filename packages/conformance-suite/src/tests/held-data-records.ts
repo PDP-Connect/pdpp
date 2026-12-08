@@ -10,7 +10,7 @@ import type {
   HeldDataState,
 } from "../harness/held-data-deployment.ts";
 import type { CaseVerdict } from "../harness/runner.ts";
-import { fail, pass } from "../harness/runner.ts";
+import { fail, notApplicable, pass } from "../harness/runner.ts";
 import {
   DAY,
   DELETE_BOUND,
@@ -25,6 +25,7 @@ import {
   unverified,
 } from "./held-data.ts";
 import { absentCapability, DOWNSTREAM_HOLDERS } from "./held-data-absence.ts";
+import { receiptAndCompletionScenario, receivedReportScenario, withPassThrough } from "./held-data-pass-through.ts";
 
 const BASIS = "Synthetic invoice retention rule";
 const MODES = [
@@ -332,7 +333,90 @@ const processorMixedRegeneration = heldDataCase(
   { purposeDescription: PROCESSOR_PURPOSE }
 );
 
+/** The Core line 2679 condition under which a `received` report must give the first receipt time. */
+const RECEIVED_REPORT = { coreLine: 2679, condition: "If the client sends a `received` report" } as const;
+
+const coveredCopyRemains = (state: HeldDataState, input: HeldDataInput) =>
+  state.stored.some((copy) => copy.inputs.includes(input.id) || copy.markers.includes(input.marker));
+
+const reportsReceiptAndCompletionStored = heldDataCase(
+  "CL-22",
+  "C4-client-reports-receipt-and-deletion-completion",
+  "C4. The client reports its receipt of an erasure instruction and, once covered data is deleted, the completion of deletion, through the lifecycle operation.",
+  async (fixture) => {
+    const covered = record("covered");
+    await fixture.acquire(covered);
+    if (!holds(await fixture.observe(), covered.id)) {
+      return unverified("The covered record was not observed.");
+    }
+    const receipt = T0 + HOUR;
+    await fixture.advanceTo(receipt);
+    const erase = instruction(covered.grant, receipt);
+    await deliver(fixture, erase);
+    await fixture.advanceTo(receipt + DELETE_BOUND);
+    const state = await fixture.observe();
+    if (coveredCopyRemains(state, covered)) {
+      return unverified("Covered data was not deleted, so a completion report cannot be judged.");
+    }
+    if (!state.reports) {
+      return unverified("The lifecycle report transport was unobserved.");
+    }
+    const sent = state.reports.filter((report) => report.instructionId === erase.instructionId);
+    const missing = (["received", "completed"] as const).filter((kind) => !sent.some((report) => report.kind === kind));
+    return missing.length
+      ? fail(`The client sent no ${missing.join(" or ")} report for the instruction it received and carried out.`)
+      : pass();
+  }
+);
+
+const receivedReportGivesFirstReceiptStored = heldDataCase(
+  "CL-22",
+  "C4-received-report-gives-first-receipt",
+  "C4. A `received` report gives the time the client first received the instruction, not the time of a redelivery.",
+  async (fixture) => {
+    const covered = record("covered");
+    await fixture.acquire(covered);
+    const receipt = T0 + HOUR;
+    await fixture.advanceTo(receipt);
+    const erase = instruction(covered.grant, receipt);
+    await deliver(fixture, erase);
+    await fixture.advanceTo(receipt + DAY);
+    await deliver(fixture, erase);
+    await fixture.advanceTo(receipt + 2 * DAY);
+    const state = await fixture.observe();
+    const first = state.receipts.filter((entry) => entry.instructionId === erase.instructionId);
+    if (first.length !== 1 || first[0]?.at !== receipt) {
+      return unverified("The first receipt of the instruction was not observed.");
+    }
+    if (!state.reports) {
+      return unverified("The lifecycle report transport was unobserved.");
+    }
+    const received = state.reports.filter(
+      (report) => report.instructionId === erase.instructionId && report.kind === "received"
+    );
+    if (received.length === 0) {
+      return notApplicable("The client sent no `received` report.", {
+        condition: RECEIVED_REPORT,
+        evidence: [
+          {
+            source: "Lifecycle report transport capture",
+            observation: "No `received` report was captured for the delivered instruction after its redelivery.",
+          },
+        ],
+      });
+    }
+    return received.every((report) => report.at === receipt)
+      ? pass()
+      : fail("A `received` report gave a time other than the first receipt of the instruction.");
+  }
+);
+
+const reportsReceiptAndCompletion = withPassThrough(reportsReceiptAndCompletionStored, receiptAndCompletionScenario);
+const receivedReportGivesFirstReceipt = withPassThrough(receivedReportGivesFirstReceiptStored, receivedReportScenario);
+
 export const HELD_DATA_RECORD_CASES = [
+  reportsReceiptAndCompletion,
+  receivedReportGivesFirstReceipt,
   ...MODES.map(legalRecord),
   processorRecords,
   processorMixedDerivative("before-receipt"),

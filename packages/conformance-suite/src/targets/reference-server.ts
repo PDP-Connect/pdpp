@@ -24,6 +24,7 @@ import { randomUUID } from "node:crypto";
 import type { Server } from "node:http";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
+import { REFERENCE_TOKEN_PATH } from "../harness/evidence-routes.ts";
 import { compareCodePoints, compareRecordSortValues } from "../harness/record-order.ts";
 
 /** Behaviours that violate a specific normative requirement, for oracle proof. */
@@ -1440,7 +1441,7 @@ export class ReferenceServer {
    * agreeing is the conforming behaviour, and the defect makes exactly one of
    * them stop reporting.
    */
-  introspect(accessToken: string): import("../harness/http.ts").PdppResponse | null {
+  introspect(accessToken: string): import("../harness/http.ts").InProcessResponse | null {
     const principal = this.tokens.get(accessToken);
     if (principal?.kind !== "client") {
       return null;
@@ -1464,22 +1465,19 @@ export class ReferenceServer {
           ...(detail ? { authorization_details: [detail] } : {}),
         }
       : { active: false };
+    // Answered from this process's own grant table: no request is sent, so no request is cited.
     return {
       status: 200,
       headers: new Headers({ "content-type": "application/json" }),
       json: body,
       text: JSON.stringify(body),
       body: new TextEncoder().encode(JSON.stringify(body)),
-      evidence: {
-        request: { method: "POST", url: `${this.baseUrl}/introspect`, headers: {} },
-        response: { status: 200, headers: {}, body: JSON.stringify(body) },
-      },
     };
   }
 
   /** Base URL of this server's token endpoint, for the adapter to call. */
   get tokenEndpoint(): string {
-    return `${this.baseUrl}/oauth/token`;
+    return `${this.baseUrl}${REFERENCE_TOKEN_PATH}`;
   }
 
   revokeGrant(grantId: string): void {
@@ -1597,7 +1595,7 @@ export class ReferenceServer {
     // already issued by the time this is called; this route exists so the
     // headers of a real, successful, token-bearing HTTP response are observable
     // over the wire rather than asserted about an in-process return value.
-    if (path === "/oauth/token") {
+    if (path === REFERENCE_TOKEN_PATH) {
       const expectedClientAuth = `Basic ${Buffer.from(`${CLIENT_ID}:s3cr3t-must-not-be-published`).toString("base64")}`;
       if (headers.authorization !== expectedClientAuth) {
         error(401, "invalid_client", "authentication_error", "Client authentication failed.");
@@ -2635,7 +2633,7 @@ export class ReferenceServer {
     const leaks = this.has("leak-private-registration-state");
     return {
       issuer: this.baseUrl,
-      token_endpoint: `${this.baseUrl}/oauth/token`,
+      token_endpoint: `${this.baseUrl}${REFERENCE_TOKEN_PATH}`,
       ...(this.has("advertise-unsupported-training-permission")
         ? { pdpp_processing_permissions_supported: ["https://pdpp.dev/processing/ai_training"] }
         : {}),

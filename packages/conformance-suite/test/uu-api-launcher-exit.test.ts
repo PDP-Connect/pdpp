@@ -36,15 +36,17 @@ test("clean explicitly unpinned target is recorded and assessment status propaga
     const commit = git("rev-parse", "HEAD");
     writeFileSync(
       join(bin, "test-sandbox"),
-      '#!/bin/sh\nprintf "{}\\n" > "$UU_OUT/uu-api.report.json"\nexit "$STUB_RC"\n',
+      '#!/bin/sh\nprintf "{}\\n" > "$UU_OUT/uu-api.report.json"\nprintf "# Synthetic fixture\\n" > "$UU_OUT/uu-api.report.md"\nexit "$(cat "$(dirname "$0")/status")"\n',
       { mode: 0o700 }
     );
-    const run = (suffix: string, rc: number, allow: boolean) =>
-      spawnSync(
+    const run = (suffix: string, rc: number, allow: boolean) => {
+      writeFileSync(join(bin, "status"), String(rc));
+      return spawnSync(
         "bash",
         [launcher, "run", "--uu-checkout", target, "--out", join(dir, suffix), ...(allow ? ["--allow-unpinned"] : [])],
-        { encoding: "utf8", env: { ...process.env, PATH: bin + delimiter + process.env.PATH, STUB_RC: String(rc) } }
+        { encoding: "utf8", env: { ...process.env, PATH: bin + delimiter + process.env.PATH } }
       );
+    };
     assert.equal(run("pin-refused", 0, false).status, 64);
     for (const status of [0, 1, 2]) {
       const output = run(`rc-${status}`, status, true);

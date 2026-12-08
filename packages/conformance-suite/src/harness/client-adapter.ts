@@ -6,9 +6,10 @@
 // client sends to it. The fixture is deliberately part of the contract: a
 // client case must say which server response made its next request meaningful.
 
+import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash, randomBytes } from "node:crypto";
 import type { IncomingMessage, Server, ServerResponse } from "node:http";
-import { createServer } from "node:http";
+import { createServer, request as httpRequest } from "node:http";
 import type { ClientFixtureRegistration } from "./client-authentication.ts";
 import type { ClientFixtureReport } from "./client-grants.ts";
 import type { OpenIssuerBoundClient } from "./client-issuer.ts";
@@ -30,6 +31,7 @@ import type { TokenLifecycleStandIn } from "./families/tokens.ts";
 import { TOKEN_LIFECYCLE_MEMORY_LIMIT } from "./families/tokens.ts";
 import { grantSchemaViolations } from "./grant-schema.ts";
 import type { HeldDataDeployment } from "./held-data-deployment.ts";
+import type { HeldDataPassThrough } from "./held-data-pass-through.ts";
 import type { LifecycleWireTrace } from "./lifecycle-wire-trace.ts";
 import type { ObserveLegacyTraining } from "./processing-profile.ts";
 
@@ -71,6 +73,121 @@ export interface ClientRequest {
   readonly queryString?: string;
   /** Request body as received, retaining repeated form keys in order. */
   readonly rawBody?: string;
+  /** Milliseconds on the suite's monotonic clock when the peer received this request. */
+  readonly receivedAtMs?: number;
+  /** Milliseconds on the same clock when the peer finished writing the response. */
+  readonly respondedAtMs?: number;
+  /** The loopback peer finished writing this response. An uncompleted exchange has no status. */
+  readonly responseStatus?: number;
+  /**
+   * Shape of the response's PDPP-Version header, never its value: exactly the
+   * 0.1 identifier, absent, repeated, or some other single value.
+   */
+  readonly responseVersion?: "0.1" | "absent" | "other" | "repeated";
+  /** How many `PDPP-Version` field lines the request carried in its header section. */
+  readonly versionFieldLines?: number;
+  /** Whether the request carried a `PDPP-Version` field in its trailer section. */
+  readonly versionInTrailer?: boolean;
+}
+
+/** One peer session whose captured exchanges a running client case consumed. */
+export interface CapturedClientSession {
+  readonly requests: () => readonly ClientRequest[];
+}
+
+const captureScope = new AsyncLocalStorage<CapturedClientSession[]>();
+const localReadbacks = new AsyncLocalStorage<string[]>();
+
+export async function captureClientLocalReadbacks<T>(run: () => Promise<T>) {
+  const observations: string[] = [];
+  const result = await localReadbacks.run(observations, run);
+  return { result, observations };
+}
+
+/** Adapter-authored, sanitized local evidence; does not participate in a case oracle. */
+export function registerClientLocalReadback(observation: string): void {
+  localReadbacks.getStore()?.push(observation);
+}
+
+/**
+ * Register a peer session created while a client case runs, so the case's
+ * verdict can carry the exchanges it consumed as observed evidence. Outside a
+ * capture scope this is a no-op: arranging a client is not an observation.
+ */
+export function registerCapturedClientSession(requests: () => readonly ClientRequest[]): void {
+  captureScope.getStore()?.push({ requests });
+}
+
+/**
+ * Run one client case and collect every peer session it consumed: the direct
+ * fixture the caller registers, plus each fixture or issuer the case itself
+ * starts. Sessions from a nested capture belong to the outer case too, so a
+ * nested scope reuses the outer registry and reports only its own slice.
+ */
+export async function captureClientSessions<T>(
+  run: () => Promise<T>
+): Promise<{ readonly result: T; readonly sessions: readonly CapturedClientSession[] }> {
+  const existing = captureScope.getStore();
+  if (existing) {
+    const start = existing.length;
+    const result = await run();
+    return { result, sessions: existing.slice(start) };
+  }
+  const sessions: CapturedClientSession[] = [];
+  const result = await captureScope.run(sessions, run);
+  return { result, sessions };
+}
+
+/**
+ * Cursor values a scripted page issued, keyed by the captured exchange that
+ * carried them. The values stay inside the harness: evidence may state that
+ * a later request forwarded an issued value unchanged, never the value.
+ */
+const issuedTokens = new WeakMap<ClientRequest, { cursor?: string; changesSince?: string }>();
+
+export function recordIssuedTokens(
+  request: ClientRequest,
+  issued: { readonly cursor?: string | undefined; readonly changesSince?: string | undefined }
+): void {
+  if (issued.cursor !== undefined || issued.changesSince !== undefined) {
+    issuedTokens.set(request, {
+      ...(issued.cursor === undefined ? {} : { cursor: issued.cursor }),
+      ...(issued.changesSince === undefined ? {} : { changesSince: issued.changesSince }),
+    });
+  }
+}
+
+/** Whether `value` is exactly a token of this kind an earlier captured page issued. */
+export function issuedTokenMatches(
+  requests: readonly ClientRequest[],
+  kind: "cursor" | "changesSince",
+  value: string
+): boolean {
+  return requests.some((request) => issuedTokens.get(request)?.[kind] === value);
+}
+
+/** Carry issued-token facts across the immutable replacement of a captured exchange. */
+export function transferIssuedTokens(from: ClientRequest, to: ClientRequest): void {
+  const issued = issuedTokens.get(from);
+  if (issued) {
+    issuedTokens.set(to, issued);
+  }
+}
+
+/** Classify a finished response's PDPP-Version header without copying its value. */
+export function responseVersionShape(
+  value: string | string[] | number | undefined
+): NonNullable<ClientRequest["responseVersion"]> {
+  if (value === undefined) {
+    return "absent";
+  }
+  if (Array.isArray(value)) {
+    return value.length === 1 && value[0] === "0.1" ? "0.1" : "repeated";
+  }
+  if (value === "0.1") {
+    return "0.1";
+  }
+  return typeof value === "string" && value.includes(",") ? "repeated" : "other";
 }
 
 export interface ClientActionResult {
@@ -119,10 +236,26 @@ export type ClientFixtureResponse =
   | ClientFixturePage
   | { readonly kind: "paginated-session"; readonly first: ClientFixturePage; readonly terminal: ClientFixturePage }
   | {
+      /** Answer without a body, so there is no structured error at all. */
+      readonly bodyless?: true;
       readonly challenge?: string;
       readonly code: unknown;
+      /** Further response headers, for example `Retry-After`. */
+      readonly headers?: Readonly<Record<string, string>>;
       readonly kind: "error";
       readonly status: number;
+      readonly type?: unknown;
+    }
+  | {
+      /**
+       * Answer the first read with a redirect status and a `Location` naming the same route, then serve `target`
+       * to the request that follows it. The structured error in the body, when there is one, is the controlled variable.
+       */
+      readonly bodyless?: true;
+      readonly code?: unknown;
+      readonly kind: "redirect";
+      readonly status: number;
+      readonly target?: ClientFixturePage;
       readonly type?: unknown;
     }
   | {
@@ -193,18 +326,55 @@ export type {
  * HTTP outcome and grant provenance needed by cases; they do not expose
  * client internals.
  */
+export interface ClientDisconnectCapture {
+  /** UI controls observed before the owner interacted, not settings returned by configuration. */
+  readonly choices: readonly { readonly choice: "keep" | "delete"; readonly selected: boolean }[];
+  /** Consequences independently decoded from what the flow actually displayed before any choice. */
+  readonly heldDataConsequences?: { readonly keep?: "retained"; readonly delete?: "deleted" } | null;
+  /** Outcome of trying each branch in a separate fresh, equivalent flow; absent is unobserved. */
+  readonly submittedChoices?: { readonly keep?: boolean; readonly delete?: boolean };
+}
+
+/**
+ * The Core resource-server operations beyond the ordinary list-records read that a client's application can invoke
+ * with its client token. An operation the client does not offer is left out; the case that needs it names it.
+ * The owner-authenticated record deletion is not a client operation.
+ */
+export interface ClientCoreOperations {
+  /** `GET` of the stream list. */
+  readonly listStreams?: () => Promise<ClientActionResult>;
+  /** `GET` of one blob by identifier. */
+  readonly readBlob?: (blobId: string, instanceId: string) => Promise<ClientActionResult>;
+  /** `HEAD` of one blob, the size check. */
+  readonly readBlobSize?: (blobId: string, instanceId: string) => Promise<ClientActionResult>;
+  /** `GET` of one record by stream, identifier and instance. */
+  readonly readRecord?: (stream: string, id: string, instanceId: string) => Promise<ClientActionResult>;
+  /** `GET` of one stream's metadata. */
+  readonly readStreamMetadata?: (stream: string) => Promise<ClientActionResult>;
+}
+
 export interface ClientUnderTest {
   /** Attempt the supplied selection through the application's normal authorization path, including local refusals. */
   authorize: (selection: ClientSelection) => Promise<ClientActionResult>;
+  /** Drive and independently capture the owner-facing flow for a disposable fixture; null means no decision. */
+  readonly captureDisconnectFlow?: () => Promise<ClientDisconnectCapture | null>;
+  /** The other Core read operations this client's application offers. Absent means only `readPage` and sync. */
+  readonly coreOperations?: ClientCoreOperations;
   /**
    * Whether the client has local policy that depends on source provenance.
    * Core Section 9 client item 8 binds only such a client ("a client with no
    * provenance-dependent policy has nothing to check"), so the provenance case
-   * is `unsupported` unless this is true. Absent means not declared.
+   * needs policy evidence. False or absent does not independently establish that the condition is inapplicable.
    */
   readonly declaresProvenancePolicy?: boolean;
   readonly fixture: ClientFixture;
   readonly heldDataDeployment?: HeldDataDeployment;
+  /**
+   * Declares that this client holds no record payload: it hands the records it receives to its
+   * application and keeps none. Held-data cases that need a stored copy then judge the client's own
+   * duties from what it serves through its application route and what it asks of the peer.
+   */
+  readonly heldDataPassThrough?: HeldDataPassThrough;
   /** Passive, sanitized lifecycle records of this client's own requests. Reading them sends nothing. */
   readonly lifecycleWireTrace?: () => Promise<LifecycleWireTrace | null>;
   readonly observeLegacyTraining?: ObserveLegacyTraining;
@@ -215,6 +385,12 @@ export interface ClientUnderTest {
   /** Fresh client identity/cache and application output for isolated grant and record reads. */
   readonly openRecordReader?: OpenRecordReader;
   readPage: (stream: string, cursor?: string) => Promise<ClientActionResult>;
+  /**
+   * The data-access selection this client is given to authorize, when it cannot name the suite's synthetic
+   * source because it can request only sources of its own catalog. The fixture's AS must declare that source.
+   * Absent means `FIXTURE_SELECTION`.
+   */
+  readonly selection?: ClientSelection;
   /** Read back the client's actual synchronized copy for this fixture grant and query. */
   storedCopy?: (stream: string) => Promise<readonly SyncRecord[]>;
   /**
@@ -244,6 +420,9 @@ type ClientDefect =
   | "drop-null-fields"
   | "omit-beginning-on-recovery"
   | "omit-sync-context-on-continuation"
+  | "carry-cursor-into-new-context"
+  | "repeat-version-header"
+  | "version-in-trailer"
   | "omit-http-version"
   | "omit-version-on-continuation"
   | "retain-old-baseline"
@@ -255,8 +434,22 @@ type ClientDefect =
   | "reuse-next-cursor-as-changes-since"
   | "retry-expired-cursor"
   | "retry-revoked-grant"
+  | "use-before-positive-assessment"
   | "request-unadvertised-permission"
-  | "throw-on-unknown-error";
+  | "throw-on-unknown-error"
+  | "ignore-retry-after"
+  | "retry-early-on-opaque-code"
+  | "ignore-redirect-location"
+  | "code-overrides-redirect"
+  | "success-from-redirect-status"
+  | "retry-on-rate-limit-code"
+  | "fail-parse-without-code"
+  | "omit-version-on-retry"
+  | "omit-version-after-error"
+  | `omit-version-on-${CoreOperation}`;
+
+/** The Core read operations a client request can be, by route. */
+type CoreOperation = "blob" | "blob-size" | "record-detail" | "stream-list" | "stream-metadata";
 
 interface RsSuccessResponse<Body = unknown> {
   readonly body: Body;
@@ -283,6 +476,132 @@ function viewOnTheWire(view: string, defects: ReadonlySet<ClientDefect>): string
   return defects.has("normalize-view-uri") ? (URL.parse(view)?.href ?? view) : view;
 }
 
+/** Count the request's field lines of one name, from the raw header list Node keeps as received. */
+function fieldLines(raw: readonly string[], name: string): number {
+  return raw.filter((value, index) => index % 2 === 0 && value.toLowerCase() === name).length;
+}
+
+function responseOf(incoming: IncomingMessage, body: Buffer): Response {
+  const headers = new Headers();
+  for (const [name, value] of Object.entries(incoming.headers)) {
+    for (const line of Array.isArray(value) ? value : [value]) {
+      if (line !== undefined) {
+        headers.append(name, line);
+      }
+    }
+  }
+  return new Response(body, { status: incoming.statusCode ?? 0, headers });
+}
+
+/**
+ * A GET whose `PDPP-Version` field goes out as two field lines or, besides one header line, in a trailer.
+ * `fetch` cannot write either; a client that does is the departure these defects stand in for.
+ */
+function fetchWithVersionDeparture(
+  url: URL,
+  headers: Readonly<Record<string, string>>,
+  departure: "repeated-line" | "trailer",
+  method: "GET" | "HEAD" = "GET"
+): Promise<Response> {
+  return new Promise((resolve, reject) => {
+    const outgoing = httpRequest(
+      url,
+      {
+        method,
+        headers: {
+          ...headers,
+          "PDPP-Version": departure === "repeated-line" ? ["0.1", "0.1"] : "0.1",
+          ...(departure === "trailer" && { "Transfer-Encoding": "chunked", Trailer: "PDPP-Version" }),
+        },
+      },
+      (incoming) => {
+        const chunks: Buffer[] = [];
+        incoming.on("data", (chunk: Buffer) => chunks.push(chunk));
+        incoming.on("end", () => resolve(responseOf(incoming, Buffer.concat(chunks))));
+      }
+    );
+    outgoing.on("error", reject);
+    if (departure === "trailer") {
+      outgoing.addTrailers({ "PDPP-Version": "0.1" });
+    }
+    outgoing.end();
+  });
+}
+
+const REDIRECT_STATUSES: ReadonlySet<number> = new Set([301, 302, 303, 307, 308]);
+const MAX_REDIRECT_HOPS = 3;
+const DIGITS = /^\d+$/u;
+
+/** The error codes Core defines, as a client that recognizes them would know them. */
+const RECOGNIZED_ERROR_CODES: ReadonlySet<string> = new Set([
+  "invalid_cursor",
+  "invalid_request",
+  "invalid_expand",
+  "unknown_field",
+  "unsupported_version",
+  "authentication_error",
+  "field_not_granted",
+  "insufficient_scope",
+  "grant_stream_not_allowed",
+  "grant_time_range_exceeded",
+  "grant_expired",
+  "grant_revoked",
+  "grant_invalid",
+  "disclosure_unavailable",
+  "blob_not_found",
+  "not_found",
+  "cursor_expired",
+  "rate_limit_exceeded",
+  "api_error",
+]);
+
+const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+/** The Core read operation a request path is, apart from the ordinary list-records read. */
+function coreOperationOf(pathname: string, method: "GET" | "HEAD"): CoreOperation | undefined {
+  const segments = pathname.split("/").filter(Boolean).slice(1);
+  if (segments[0] === "blobs" && segments.length === 2) {
+    return method === "HEAD" ? "blob-size" : "blob";
+  }
+  if (segments[0] !== "streams") {
+    return undefined;
+  }
+  const routes: Readonly<Record<number, CoreOperation | undefined>> = {
+    1: "stream-list",
+    2: "stream-metadata",
+    3: undefined,
+    4: "record-detail",
+  };
+  return routes[segments.length];
+}
+
+/** The wait a 429 or 503 asks for in `Retry-After` seconds; any other response asks for none. */
+function retryAfterMs(response: Response): number | undefined {
+  const seconds = response.headers.get("retry-after");
+  return (response.status === 429 || response.status === 503) && seconds !== null && DIGITS.test(seconds.trim())
+    ? Number(seconds) * 1000
+    : undefined;
+}
+
+/** The structured error of an error response body, or an empty object when the body carries none. */
+function errorObjectOf(parsed: unknown): Readonly<Record<string, unknown>> {
+  const envelope = parsed && typeof parsed === "object" && "error" in parsed ? parsed.error : parsed;
+  return (envelope && typeof envelope === "object" ? envelope : {}) as Readonly<Record<string, unknown>>;
+}
+
+/** The `error.code` member of a response body, read from a copy so the response stays unread. */
+async function errorCodeOf(response: Response): Promise<unknown> {
+  if (response.ok || !(response.headers.get("content-type") ?? "").includes("application/json")) {
+    return undefined;
+  }
+  const body: unknown = await response
+    .clone()
+    .json()
+    .catch(() => undefined);
+  const error = body && typeof body === "object" ? (body as { error?: unknown }).error : undefined;
+  return error && typeof error === "object" ? (error as { code?: unknown }).code : undefined;
+}
+
 /**
  * A synthetic client written for this suite. It mirrors the response-handling
  * shape of the `@pdpp/mcp-server` client but is NOT that client: a pass here is
@@ -301,7 +620,115 @@ class SyntheticRsClient {
     this.defects = defects;
   }
 
-  async getJson<Body = unknown>(path: string, query: Readonly<Record<string, string>> = {}): Promise<RsResponse<Body>> {
+  /** The status of the last response this client received: the state a defect can carry into its next request. */
+  private lastStatus = 0;
+
+  private send(
+    url: URL,
+    query: Readonly<Record<string, string>>,
+    method: "GET" | "HEAD",
+    retry: boolean
+  ): Promise<Response> {
+    const headers = {
+      Accept: "application/json",
+      Authorization: `Bearer ${this.accessToken}`,
+      "User-Agent": "@pdpp/mcp-server",
+    };
+    if (this.defects.has("repeat-version-header")) {
+      return fetchWithVersionDeparture(url, headers, "repeated-line", method);
+    }
+    if (this.defects.has("version-in-trailer")) {
+      return fetchWithVersionDeparture(url, headers, "trailer", method);
+    }
+    const operation = coreOperationOf(url.pathname, method);
+    const unversioned =
+      this.defects.has("omit-http-version") ||
+      (query.cursor && this.defects.has("omit-version-on-continuation")) ||
+      (operation !== undefined && this.defects.has(`omit-version-on-${operation}`)) ||
+      (retry && this.defects.has("omit-version-on-retry")) ||
+      (this.lastStatus >= 400 && this.defects.has("omit-version-after-error"));
+    // A client following redirects itself keeps its headers on the same origin; `fetch` would follow on its own.
+    return fetch(url, {
+      method,
+      headers: { ...headers, ...(unversioned ? {} : { "PDPP-Version": "0.1" }) },
+      redirect: "manual",
+    });
+  }
+
+  /** The wait before a retry this client makes after a 429 or 503 with `Retry-After`, if it makes one. */
+  private retryDelay(response: Response, code: unknown): number | undefined {
+    const wait = retryAfterMs(response);
+    if (wait === undefined) {
+      return undefined;
+    }
+    const early =
+      this.defects.has("ignore-retry-after") ||
+      (this.defects.has("retry-early-on-opaque-code") && !RECOGNIZED_ERROR_CODES.has(String(code)));
+    return early ? 0 : wait;
+  }
+
+  /** What this client does with a redirect: replay the request, go where `Location` says, or stop at the response. */
+  private redirectDecision(response: Response, code: unknown, from: URL): "replay" | URL | undefined {
+    // The defect takes the redirect itself for the answer and goes no further.
+    if (!REDIRECT_STATUSES.has(response.status) || this.defects.has("success-from-redirect-status")) {
+      return undefined;
+    }
+    if (
+      this.defects.has("ignore-redirect-location") ||
+      (this.defects.has("code-overrides-redirect") && typeof code === "string")
+    ) {
+      return "replay";
+    }
+    const location = response.headers.get("location");
+    const target = location ? URL.parse(location, from) : null;
+    return target?.origin === from.origin ? target : undefined;
+  }
+
+  /**
+   * One operation as this client carries it out: it waits out a `Retry-After` on a 429 or 503 and retries once,
+   * and follows a same-origin redirect to the `Location` it names. Each defect changes exactly one of those decisions.
+   */
+  private async roundTrip(
+    url: URL,
+    query: Readonly<Record<string, string>>,
+    method: "GET" | "HEAD"
+  ): Promise<Response> {
+    let current = url;
+    let retried = false;
+    let hops = 0;
+    // At most one retry and the permitted hops, so the loop settles within this many requests.
+    for (let request = 0; request <= MAX_REDIRECT_HOPS + 1; request += 1) {
+      // biome-ignore lint/performance/noAwaitInLoops: each hop or retry depends on the response before it.
+      const response = await this.send(current, query, method, retried);
+      this.lastStatus = response.status;
+      const code = await errorCodeOf(response);
+      const delay = retried ? undefined : this.retryDelay(response, code);
+      const redirect = this.redirectDecision(response, code, current);
+      if (
+        delay === undefined &&
+        (redirect === undefined || (redirect === "replay" && retried) || hops >= MAX_REDIRECT_HOPS)
+      ) {
+        return response;
+      }
+      await response.body?.cancel();
+      if (delay !== undefined) {
+        retried = true;
+        await sleep(delay);
+      } else if (redirect === "replay") {
+        retried = true;
+      } else if (redirect) {
+        current = redirect;
+        hops += 1;
+      }
+    }
+    throw new Error("The synthetic client round trip did not settle.");
+  }
+
+  async getJson<Body = unknown>(
+    path: string,
+    query: Readonly<Record<string, string>> = {},
+    { method = "GET", bytes = false }: { readonly method?: "GET" | "HEAD"; readonly bytes?: boolean } = {}
+  ): Promise<RsResponse<Body>> {
     if (!this.accessToken) {
       return { error: { code: "no_authorized_grant" }, ok: false, status: 0 };
     }
@@ -309,17 +736,7 @@ class SyntheticRsClient {
     for (const [key, value] of Object.entries(query)) {
       url.searchParams.set(key, value);
     }
-    const response = await fetch(url, {
-      method: "GET",
-      headers: {
-        Accept: "application/json",
-        Authorization: `Bearer ${this.accessToken}`,
-        "User-Agent": "@pdpp/mcp-server",
-        ...(this.defects.has("omit-http-version") || (query.cursor && this.defects.has("omit-version-on-continuation"))
-          ? {}
-          : { "PDPP-Version": "0.1" }),
-      },
-    });
+    const response = await this.roundTrip(url, query, method);
     const confirmed = response.headers.get("pdpp-version");
     const exact =
       confirmed === "0.1" ||
@@ -327,6 +744,10 @@ class SyntheticRsClient {
     if (response.ok && !exact && !this.defects.has("accept-unconfirmed-version")) {
       await response.body?.cancel();
       return { error: { code: "protocol_error" }, ok: false, status: response.status };
+    }
+    if (response.ok && (bytes || method === "HEAD")) {
+      await response.body?.cancel();
+      return { body: {} as Body, ok: true, status: response.status };
     }
     const contentType = response.headers.get("content-type") ?? "";
     const parsed = contentType.includes("application/json") ? await response.json() : await response.text();
@@ -337,12 +758,11 @@ class SyntheticRsClient {
       }
       return { body: parsed as Body, ok: true, status: response.status };
     }
-    const envelope = parsed && typeof parsed === "object" && "error" in parsed ? parsed.error : parsed;
-    return {
-      error: (envelope && typeof envelope === "object" ? envelope : {}) as Readonly<Record<string, unknown>>,
-      ok: false,
-      status: response.status,
-    };
+    const error = errorObjectOf(parsed);
+    if (this.defects.has("fail-parse-without-code") && error.code === undefined) {
+      throw new Error("error body without a code could not be parsed");
+    }
+    return { error, ok: false, status: response.status };
   }
 }
 
@@ -459,6 +879,37 @@ function queryValues(url: URL): Readonly<Record<string, string>> {
   return Object.fromEntries(url.searchParams.entries());
 }
 
+/** Query parameter the fixture adds to the `Location` of a redirect it serves, so the next request is the redirect's target. */
+export const REDIRECTED_QUERY = "fixture_redirected";
+
+/**
+ * Write the status of an error or redirect response with its structured error, or with no body at all. A `code`
+ * or `type` left undefined is omitted from the error object, so the object can carry neither.
+ */
+function writeStructuredError(
+  response: ServerResponse,
+  config: {
+    readonly bodyless?: true;
+    readonly code?: unknown;
+    readonly status: number;
+    readonly type?: unknown;
+  },
+  sequence: number
+): void {
+  if (config.bodyless) {
+    response.writeHead(config.status).end();
+    return;
+  }
+  writeJson(response, config.status, {
+    error: {
+      ...(config.code === undefined ? {} : { code: config.code }),
+      message: "The fixture rejected the read.",
+      request_id: `fixture-read-${sequence}`,
+      ...(config.type === undefined ? {} : { type: config.type }),
+    },
+  });
+}
+
 /**
  * Start the instrumented AS+RS fixture on its own.
  *
@@ -495,6 +946,7 @@ async function startFixture(
     options.blobs
   );
   const requests: ClientRequest[] = [];
+  registerCapturedClientSession(() => requests.slice());
   let respondedWithExpiry = false;
   let tokenIssued = false;
   let refreshIssued = false;
@@ -513,6 +965,8 @@ async function startFixture(
     switch (config.kind) {
       case "page":
         return config;
+      case "redirect":
+        return config.target ?? { kind: "page" };
       case "paginated-session":
         return cursor === config.first.nextCursor ? config.terminal : config.first;
       case "expired-cursor":
@@ -555,8 +1009,24 @@ async function startFixture(
       query: queryValues(url),
       queryString: url.search,
       ...(exchange.rawBody === undefined ? {} : { rawBody: exchange.rawBody }),
+      receivedAtMs: performance.now(),
+      versionFieldLines: fieldLines(request.rawHeaders, "pdpp-version"),
+      versionInTrailer: fieldLines(request.rawTrailers, "pdpp-version") > 0,
     };
     const captureIndex = requests.push(captured) - 1;
+    response.once("finish", () => {
+      const prior = requests[captureIndex];
+      if (prior) {
+        const finished = {
+          ...prior,
+          respondedAtMs: performance.now(),
+          responseStatus: response.statusCode,
+          responseVersion: responseVersionShape(response.getHeader("pdpp-version")),
+        };
+        transferIssuedTokens(prior, finished);
+        requests[captureIndex] = finished;
+      }
+    });
     if (url.origin !== origin) {
       writeJson(response, 400, { error: "invalid_request" });
       return;
@@ -612,7 +1082,9 @@ async function startFixture(
     );
     if (handled) {
       if (handled.pushedRequestUri) {
-        requests[captureIndex] = { ...captured, pushedRequestUri: handled.pushedRequestUri };
+        const pushed = { ...captured, pushedRequestUri: handled.pushedRequestUri };
+        transferIssuedTokens(captured, pushed);
+        requests[captureIndex] = pushed;
       }
       return;
     }
@@ -681,19 +1153,24 @@ async function startFixture(
       return;
     }
 
+    if (configuredResponse.kind === "redirect" && !url.searchParams.has(REDIRECTED_QUERY)) {
+      const location = new URL(url);
+      location.searchParams.set(REDIRECTED_QUERY, "1");
+      response.setHeader("PDPP-Version", "0.1");
+      response.setHeader("Location", `${origin}${location.pathname}${location.search}`);
+      writeStructuredError(response, configuredResponse, requests.length);
+      return;
+    }
+
     if (configuredResponse.kind === "error") {
       response.setHeader("PDPP-Version", "0.1");
       if (configuredResponse.challenge !== undefined) {
         response.setHeader("WWW-Authenticate", configuredResponse.challenge);
       }
-      writeJson(response, configuredResponse.status, {
-        error: {
-          code: configuredResponse.code,
-          message: "The fixture rejected the read.",
-          request_id: `fixture-read-${requests.length}`,
-          ...(configuredResponse.type === undefined ? {} : { type: configuredResponse.type }),
-        },
-      });
+      for (const [name, value] of Object.entries(configuredResponse.headers ?? {})) {
+        response.setHeader(name, value);
+      }
+      writeStructuredError(response, configuredResponse, requests.length);
       return;
     }
 
@@ -734,6 +1211,10 @@ async function startFixture(
       }
       return;
     }
+    recordIssuedTokens(requests[captureIndex] ?? captured, {
+      cursor: page.nextCursor,
+      changesSince: page.nextChangesSince,
+    });
     writeJson(response, 200, {
       url: url.pathname,
       ...page.extraMembers,
@@ -937,6 +1418,12 @@ export async function createPdppClientUnderTest(
     return actionResult(response);
   }
 
+  /** A new context begins without a cursor; the defect carries the previous session's last cursor into it. */
+  function firstQuery(baseline: SyncState | undefined, query: Readonly<Record<string, string>>) {
+    const carried = defectSet.has("carry-cursor-into-new-context") ? baseline?.nextCursor : undefined;
+    return carried === undefined ? query : { ...query, cursor: carried };
+  }
+
   async function sync(
     stream: string,
     baseline: SyncState | undefined,
@@ -944,7 +1431,7 @@ export async function createPdppClientUnderTest(
   ): Promise<ClientActionResult> {
     const records = recordsAtStart(baseline, changesSince);
     const query = changesSince === undefined ? {} : { changes_since: changesSince };
-    let response = await getPage(stream, query);
+    let response = await getPage(stream, firstQuery(baseline, query));
     let nextCursor: string | undefined;
     const pageCursors = new Set<string>();
     let pages = 0;
@@ -988,6 +1475,29 @@ export async function createPdppClientUnderTest(
 
   return {
     declaresProvenancePolicy: options.declaresProvenancePolicy ?? true,
+    coreOperations: {
+      listStreams: async () => actionResult(await client.getJson("/v1/streams")),
+      readBlob: async (blobId, instanceId) =>
+        actionResult(
+          await client.getJson(`/v1/blobs/${encodeURIComponent(blobId)}`, { instance_id: instanceId }, { bytes: true })
+        ),
+      readBlobSize: async (blobId, instanceId) =>
+        actionResult(
+          await client.getJson(
+            `/v1/blobs/${encodeURIComponent(blobId)}`,
+            { instance_id: instanceId },
+            { method: "HEAD" }
+          )
+        ),
+      readRecord: async (stream, id, instanceId) =>
+        actionResult(
+          await client.getJson(`/v1/streams/${encodeURIComponent(stream)}/records/${encodeURIComponent(id)}`, {
+            instance_id: instanceId,
+          })
+        ),
+      readStreamMetadata: async (stream) =>
+        actionResult(await client.getJson(`/v1/streams/${encodeURIComponent(stream)}`)),
+    },
     // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: one synthetic authorization flow carries each seeded defect switch.
     authorize: async (selection) => {
       const selectedStreams = Array.isArray(selection.streams) ? (selection.streams as Record<string, unknown>[]) : [];
@@ -1088,6 +1598,12 @@ export async function createPdppClientUnderTest(
       const sourceKind = covered?.source?.kind;
       const grantViolations = covered ? grantSchemaViolations(covered) : [{ path: "", message: "no grant" }];
       if (!(token.ok && result.access_token && typeof sourceKind === "string" && grantViolations.length === 0)) {
+        if (defectSet.has("use-before-positive-assessment") && token.ok && result.access_token) {
+          // The defect: a token that returned no grant is used as if the grant had been assessed.
+          client.accessToken = result.access_token;
+          await getPage(FIXTURE_SELECTION.streams[0]?.name ?? "fixture_stream", {});
+          return { ok: true, status: token.status };
+        }
         client.accessToken = "";
         grantSourceKind = undefined;
         return { ok: false, status: token.status };
@@ -1111,6 +1627,23 @@ export async function createPdppClientUnderTest(
         response.error.code === "grant_revoked"
       ) {
         return actionResult(await getPage(stream, sentCursor === undefined ? {} : { cursor: sentCursor }));
+      }
+      if (
+        !response.ok &&
+        defectSet.has("retry-on-rate-limit-code") &&
+        response.status !== 429 &&
+        response.error.code === "rate_limit_exceeded"
+      ) {
+        // The defect reads the code as a 429 and tries again at once, though the status says otherwise.
+        return actionResult(await getPage(stream, sentCursor === undefined ? {} : { cursor: sentCursor }));
+      }
+      if (
+        !response.ok &&
+        defectSet.has("success-from-redirect-status") &&
+        response.status >= 300 &&
+        response.status < 400
+      ) {
+        return { ok: true, recordIds: [], status: response.status };
       }
       if (!response.ok && defectSet.has("throw-on-unknown-error") && shouldRetryUnknownError(response)) {
         throw new Error("unknown error code parser failed");

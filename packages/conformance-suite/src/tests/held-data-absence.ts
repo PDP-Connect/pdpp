@@ -18,6 +18,10 @@ export const DOWNSTREAM_HOLDERS = {
   coreLine: 2683,
   condition: "The client has a party acting for it or holds a backup of covered data.",
 } as const;
+export const DISCONNECT_OR_END_ACCESS = {
+  coreLine: 1582,
+  condition: "The client offers the owner a way to disconnect or end access.",
+} as const;
 export const OWN_DISCONNECT = { coreLine: 2644, condition: "The client offers its own disconnect." } as const;
 export const DISCLOSURE_SURFACE = {
   coreLine: 2699,
@@ -51,6 +55,8 @@ function triggerLine(name: Capability): number {
     case "processor":
     case "backup":
       return DOWNSTREAM_HOLDERS.coreLine;
+    case "disconnect-or-end-access":
+      return DISCONNECT_OR_END_ACCESS.coreLine;
     case "client-disconnect":
       return OWN_DISCONNECT.coreLine;
     case "learned-parameters":

@@ -48,6 +48,12 @@ export interface HeldDataFamily extends ConformanceFamily<"heldData", HeldDataCo
  * case from completing never rides along.
  */
 export const HELD_DATA_CASE_DEFECTS = {
+  "CL-25/disconnect-states-held-data-consequences": ["omit-disconnect-consequences"],
+  "CL-25/disconnect-offer-states-and-offers-unselected-choices": [
+    "omit-disconnect-consequences",
+    "preselect-disconnect-keep",
+  ],
+  "CL-25/disconnect-offers-unselected-choices": ["preselect-disconnect-keep"],
   "CL-1/authorization-request-names-only-the-accepted-source": ["introduce-declaration-authority"],
   "CL-1/selected-view-uri-is-sent-as-an-opaque-identifier": ["normalize-view-uri", "resolve-view-identifier"],
   "CL-2/grant-revocation-stops-further-requests": ["retry-revoked-grant"],
@@ -185,6 +191,10 @@ export const HELD_DATA_CASE_DEFECTS = {
     "record-holds-deleted-data",
   ],
   "CL-23/invalid-retention-duration-is-already-due": ["client-defaults-invalid-retention"],
+  "CL-22/C4-client-reports-receipt-and-deletion-completion": ["omit-receipt-report", "omit-completion-report"],
+  "CL-22/C4-received-report-gives-first-receipt": ["report-receipt-at-redelivery"],
+  "CL-21/C1a-failed-query-does-not-stop-permitted-use": ["block-use-after-failed-query"],
+  "CL-30/O5-processor-arrangement-is-not-independent-disclosure": ["classify-processor-as-independent"],
   "CL-29/O1-independent-record-blocked": ["leak-disclosure", "sink-only-disclosure"],
   "CL-30/O2-independent-summary-blocked": ["leak-disclosure"],
   "CL-30/O2-independent-score-blocked": ["leak-disclosure"],
@@ -235,7 +245,28 @@ const every = (cases: readonly string[], defects: readonly string[]): Record<str
 export const HELD_DATA_CELL_DEFECTS: Readonly<Record<string, Readonly<Record<string, readonly string[]>>>> = {
   "C4-1": { "CL-22/C4-first-receipt-survives-redelivery": ["delete-after-31-days"] },
   "C4-2": { "CL-22/C4-first-receipt-survives-redelivery": ["reset-receipt"] },
+  // Client sentences linked to an existing case by a binding; each reuses the defect that breaks the same duty there.
+  "CL-22c": { "CL-22/C4-first-receipt-survives-redelivery": ["reset-receipt"] },
+  "CL-23a": { "CL-23/C5a-overdue-disposal-precedes-use-on-resume": ["defer-resume-disposal-until-after-use"] },
+  "CL-23b": {
+    "CL-23/C8-backup-restore-replays-erasure": ["keep-backup-copy-past-deadline"],
+    "CL-23/C9-event-legal-retention": ["keep-invoice-after-obligation"],
+    "CL-23/C9-unknown-legal-retention": ["keep-invoice-after-obligation"],
+  },
+  // Records a case also judges, each broken by the defect that breaks the same duty in that case.
+  "7-erasure-1637": { "CL-22/C4-first-receipt-survives-redelivery": ["delete-after-31-days"] },
+  "7-erasure-1638": { "CL-22/C4-retention-earlier-than-erasure": ["ignore-retention-on-erasure"] },
+  "7-reconciliation-1603": every(
+    ["CL-9/before-use-after-token-expiry", "CL-9/before-use-after-family-loss", "CL-9/before-use-after-grant-revoked"],
+    ["miss-query-before-held-use"]
+  ),
+  "7-reconciliation-1604": { "CL-21/C1a-resumed-client-tries-before-ordinary-use": ["use-after-resume-before-query"] },
+  "CL-7c": { "CL-7/status-incompatible-code-does-not-override-status": ["override-status-with-error-code"] },
+  "CL-30b": { "CL-30/O5-independent-reuse-is-not-processor-use": ["allow-processor-reuse"] },
+  "CL-31b": { "CL-31/O10-legal-disclosure-is-limited-and-recorded": ["overbroad-legal-release"] },
   "C8-1": every(MIXED_CASES, ["give-processor-new-deadline"]),
+  // O5-2: the party acting for the client gets the client's own deadlines, not later ones.
+  "O5-2": { "CL-24/C8-downstream-absolute-deadlines": ["give-processor-new-deadline"] },
   "C8-2": {
     ...every(PROCESSOR_CASES, ["keep-processor-copy-past-deadline"]),
     // The regenerating client replaces the processor's derivative; the defect leaves the old one behind.
@@ -245,7 +276,15 @@ export const HELD_DATA_CELL_DEFECTS: Readonly<Record<string, Readonly<Record<str
   "C8-3": { "CL-23/C8-backup-restore-replays-erasure": ["restore-before-replay"] },
   "C9-1": every([...LEGAL_RETENTION_RECORD_CASES, ...LEGAL_RETENTION_CASES], ["delete-after-31-days"]),
   "C9-2": every(LEGAL_RETENTION_CASES, ["use-retained-invoice-for-ordinary-use"]),
-  "C9-3": { "CL-23/C9-event-legal-retention": ["wrong-retention-report"] },
+  "C9-3": { "CL-23/C9-retained-report-carries-event-end": ["wrong-retention-report"] },
+  // 7.18-17: the exception report carries its scope and basis. When reporting is allowed the report
+  // must carry them, so a report of the wrong kind fails the case; when reporting is prohibited or
+  // the client has no current authentication, no report is due, so reporting anyway fails it.
+  "7.18-17": {
+    "CL-23/C9-retention-record-and-report-allowed": ["wrong-retention-report"],
+    "CL-23/C9-retention-record-and-report-legally-prohibited": ["ignore-retention-report-restriction"],
+    "CL-23/C9-retention-record-and-report-no-current-authentication": ["ignore-retention-report-restriction"],
+  },
   "CL-6b": { "CL-6/C6-retention-from-first-acquisition": ["reset-acquisition"] },
   // A client that restarts the ceiling does not complete `on_expiry` at the record's own ceiling.
   "7.24-5": { "CL-6/C6-retention-from-first-acquisition": ["reset-acquisition"] },
@@ -288,9 +327,16 @@ export const HELD_DATA_CASE_ALTERNATIVES: Readonly<Record<string, string>> = {
 };
 
 export const HELD_DATA_FAULTS = [
+  "7-1648-0",
+  "C4-3",
+  "CL-21d",
+  "7.16-1",
+  "7.16-2",
+  "7.18-17",
   "CL-1",
   "5.8-4-cl",
   "CL-2",
+  "CL-25a",
   "CL-3a",
   "CL-3b",
   "CL-4",
@@ -366,6 +412,8 @@ export const HELD_DATA_FAULTS = [
   "O2-1",
   "O3-1",
   "O4-1",
+  "O5-1",
+  "O5-2",
   "O5-3",
   "O8-1",
   "O8-2",

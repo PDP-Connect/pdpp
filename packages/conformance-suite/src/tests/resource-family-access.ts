@@ -4,7 +4,7 @@
 // Sub-area 1: endpoints, grant enforcement, request shape, errors, API versioning and metadata.
 
 import type { ResourcesFamily } from "../harness/families/resources.ts";
-import { isNonDecision } from "../harness/http.ts";
+import { isNonDecision, resolveResponseLink } from "../harness/http.ts";
 import type { FamilyCase } from "../harness/runner.ts";
 import {
   dataOf,
@@ -14,10 +14,11 @@ import {
   errorOf,
   grantOf,
   idsOf,
+  input,
   instanceQuery,
+  joinOutcomes,
   Observation,
   object,
-  resolveFetchUrl,
   resourceDecision,
   rows,
 } from "./resource-family-kit.ts";
@@ -37,7 +38,7 @@ async function observeBlobFetch(
   );
   const blobRef = object(object(withBlob?.data).blob_ref);
   const fetchUrl = blobRef.fetch_url;
-  const blobUrl = typeof fetchUrl === "string" ? resolveFetchUrl(fetchUrl, list.evidence.request.url) : undefined;
+  const blobUrl = typeof fetchUrl === "string" ? resolveResponseLink(list, fetchUrl) : undefined;
   const listDecoded = list.status === 200 && Array.isArray(object(list.json).data);
   const blob = listDecoded && blobUrl ? await seen.raw(family, blobUrl, { token }) : undefined;
   const known = family.fixture.blobs.find(({ id }) => id === blobRef.blob_id)?.bytes;
@@ -69,9 +70,9 @@ const keys = (value: unknown) => Object.keys(object(value));
 const sameSet = (a: readonly string[], b: readonly string[]) =>
   a.length === b.length && a.every((value) => b.includes(value));
 
-const endpoints = defineCase("query-endpoints-and-owner-delete", ["RS-1"], async (family) => {
+const endpoints = defineCase("query-endpoints-and-owner-delete", ["RS-1", "8.L2071a"], async (family) => {
   const { instances, records, streams: names } = family.fixture.cast;
-  const seen = new Observation("Core query endpoints and owner delete");
+  const seen = new Observation("Core query endpoints and owner delete", true);
   const { token } = await grantOf(family, [
     { name: names.primary, fields: ["id", "title", "blob_ref"], instanceIds: [instances.first] },
     { name: names.related, fields: ["id", "name"], instanceIds: [instances.first] },
@@ -170,7 +171,7 @@ const endpoints = defineCase("query-endpoints-and-owner-delete", ["RS-1"], async
 
 const enforcement = defineCase("grant-constraints-bound-every-read", ["RS-2a"], async (family) => {
   const { instances, records, streams: names } = family.fixture.cast;
-  const seen = new Observation("Grant enforcement on client reads");
+  const seen = new Observation("Grant enforcement on client reads", true);
   const narrow = await grantOf(family, [
     {
       name: names.primary,
@@ -197,7 +198,7 @@ const enforcement = defineCase("grant-constraints-bound-every-read", ["RS-2a"], 
     list.status === 200 &&
       sameSet(idsOf(list), [`${instances.first}/${records.shared}`, `${instances.first}/${records.blobbed}`]),
     "Only the granted resources were returned.",
-    `The resources filter returned ${idsOf(list).join(", ") || list.status}.`,
+    "The resources filter did not limit the list to its fixture records.",
     "A protocol decision for the list resource-server reply"
   );
   const hidden = await seen.get(family, `/streams/${names.primary}/records/${records.deletable}`, {
@@ -210,7 +211,7 @@ const enforcement = defineCase("grant-constraints-bound-every-read", ["RS-2a"], 
     typeof hiddenError === "string" || (hidden.status === 200 && object(hiddenRecord.data).id === records.deletable);
   seen.expectDecision(
     !isNonDecision(hidden.status) && decoded
-      ? { decision: "decoded", matches: hidden.status === 404 && hiddenError === "not_found" }
+      ? { decision: "decoded", reply: hidden, matches: hidden.status === 404 && hiddenError === "not_found" }
       : { decision: "non-decision", missingInput: "the excluded-record refusal or a decoded disclosure" },
     "A record outside the resources filter read as not found.",
     `A record outside the resources filter returned ${hidden.status}.`
@@ -235,7 +236,7 @@ const enforcement = defineCase("grant-constraints-bound-every-read", ["RS-2a"], 
         `${instances.second}/${records.secondOnly}`,
       ]),
     "Only records of the granted instance were returned.",
-    `A grant for ${instances.second} returned ${idsOf(instanceList).join(", ") || instanceList.status}.`,
+    "The instance-restricted grant did not yield the expected fixture records.",
     "A protocol decision for the instanceList resource-server reply"
   );
   return seen.outcome();
@@ -243,7 +244,7 @@ const enforcement = defineCase("grant-constraints-bound-every-read", ["RS-2a"], 
 
 const oneGrant = defineCase("each-disclosure-under-one-grant", ["RS-2b", "RS-2a"], async (family) => {
   const { instances, streams: names } = family.fixture.cast;
-  const seen = new Observation("Two grants for one client over one stream");
+  const seen = new Observation("Two grants for one client over one stream", true);
   const titles = await grantOf(family, [
     { name: names.primary, fields: ["id", "title"], instanceIds: [instances.first] },
   ]);
@@ -279,35 +280,39 @@ const oneGrant = defineCase("each-disclosure-under-one-grant", ["RS-2b", "RS-2a"
   return seen.outcome();
 });
 
-const predicate = defineCase("client-request-predicates-rejected", ["RS-5b"], async (family) => {
-  const { instances, streams: names } = family.fixture.cast;
-  const seen = new Observation("Client record list with request-time predicates");
-  const { token } = await grantOf(family, [
-    { name: names.primary, fields: ["id", "title", "created_at"], instanceIds: [instances.first] },
-  ]);
-  for (const query of [{ "filter[title]": "Alpha" }, { "filter[created_at][gte]": "2026-02-01T00:00:00Z" }]) {
-    // biome-ignore lint/performance/noAwaitInLoops: each iteration records its exchange on the shared Observation, so the evidence order must follow the probe order.
-    const response = await seen.get(family, `/streams/${names.primary}/records`, { token, query });
-    seen.expectDecision(
-      resourceDecision(
-        response,
-        () =>
-          response.status === 400 &&
-          errorOf(response).code === "invalid_request" &&
-          errorOf(response).type === "invalid_request_error",
-        "decoded invalid_request or a decoded list response",
-        decodedListReply(response)
-      ),
-      `${Object.keys(query)[0]} was rejected.`,
-      `${Object.keys(query)[0]} returned ${response.status}; a client request-time predicate must be rejected.`
-    );
+const predicate = defineCase(
+  "client-request-predicates-rejected",
+  ["RS-5b", "8.L1967a", "8.L2234a"],
+  async (family) => {
+    const { instances, streams: names } = family.fixture.cast;
+    const seen = new Observation("Client record list with request-time predicates", true);
+    const { token } = await grantOf(family, [
+      { name: names.primary, fields: ["id", "title", "created_at"], instanceIds: [instances.first] },
+    ]);
+    for (const query of [{ "filter[title]": "Alpha" }, { "filter[created_at][gte]": "2026-02-01T00:00:00Z" }]) {
+      // biome-ignore lint/performance/noAwaitInLoops: each iteration records its exchange on the shared Observation, so the evidence order must follow the probe order.
+      const response = await seen.get(family, `/streams/${names.primary}/records`, { token, query });
+      seen.expectDecision(
+        resourceDecision(
+          response,
+          () =>
+            response.status === 400 &&
+            errorOf(response).code === "invalid_request" &&
+            errorOf(response).type === "invalid_request_error",
+          "decoded invalid_request or a decoded list response",
+          decodedListReply(response)
+        ),
+        `${Object.keys(query)[0]} was rejected.`,
+        `${Object.keys(query)[0]} returned ${response.status}; a client request-time predicate must be rejected.`
+      );
+    }
+    return seen.outcome();
   }
-  return seen.outcome();
-});
+);
 
 const errors = defineCase("structured-errors", ["RS-6"], async (family) => {
   const { instances, records, streams: names } = family.fixture.cast;
-  const seen = new Observation("Errors from client reads");
+  const seen = new Observation("Errors from client reads", true);
   const { token } = await grantOf(family, [
     { name: names.primary, fields: ["id", "title"], instanceIds: [instances.first] },
   ]);
@@ -364,15 +369,16 @@ const errors = defineCase("structured-errors", ["RS-6"], async (family) => {
         typeof error.message === "string" &&
         typeof error.request_id === "string",
       `The ${probe.label} error carried type, code, message and request_id.`,
-      `The ${probe.label} response was ${response.status} ${JSON.stringify(response.json)}, not ${probe.status} ${probe.type}/${probe.code} with message and request_id.`
+      `The ${probe.label} response had status ${response.status} but did not match the expected error envelope.`,
+      typeof error.code === "string" && typeof error.type === "string" ? [response] : []
     );
   }
   return seen.outcome();
 });
 
-const noFilters = defineCase("filter-rejected-before-declaration", ["RS-9a"], async (family) => {
+const noFilters = defineCase("filter-rejected-before-declaration", ["RS-9a", "RS-9a-lookup-order"], async (family) => {
   const { instances, streams: names } = family.fixture.cast;
-  const seen = new Observation("Client record list with filter parameters");
+  const seen = new Observation("Client record list with filter parameters", true);
   const { token } = await grantOf(family, [
     { name: names.primary, fields: ["id", "title"], instanceIds: [instances.first] },
   ]);
@@ -383,43 +389,66 @@ const noFilters = defineCase("filter-rejected-before-declaration", ["RS-9a"], as
       response,
       response.status === 400 && errorOf(response).code === "invalid_request",
       `${name} was rejected as invalid_request.`,
-      `${name} returned ${response.status} ${String(errorOf(response).code)}; Core requires 400 invalid_request without consulting the declaration.`,
+      `${name} returned ${response.status}; Core requires 400 invalid_request without consulting the declaration.`,
       "A protocol decision for the response resource-server reply"
     );
   }
   return seen.outcome();
 });
 
-const unknownParameters = defineCase("unknown-parameters-and-shapes-rejected", ["RS-10"], async (family) => {
-  const { instances, streams: names } = family.fixture.cast;
-  const seen = new Observation("Client record list with unsupported parameters");
-  const { token } = await grantOf(family, [
-    { name: names.primary, fields: ["id", "title"], instanceIds: [instances.first] },
-  ]);
-  for (const query of [{ bogus: "1" }, { view: "basic" }, { "expand[]": "folder" }, { "expand_limit[folder]": "1" }]) {
-    const name = Object.keys(query)[0] ?? "";
-    // biome-ignore lint/performance/noAwaitInLoops: each iteration records its exchange on the shared Observation, so the evidence order must follow the probe order.
-    const response = await seen.get(family, `/streams/${names.primary}/records`, { token, query });
-    seen.expectDecision(
-      resourceDecision(
-        response,
-        () =>
-          response.status === 400 &&
-          errorOf(response).code === "invalid_request" &&
-          errorOf(response).type === "invalid_request_error",
-        "decoded invalid_request or a decoded list response",
-        decodedListReply(response)
-      ),
-      `${name} was rejected with 400.`,
-      `${name} returned ${response.status}; unknown or unsupported parameters must be rejected, not ignored.`
-    );
+const unknownParameters = defineCase(
+  "unknown-parameters-and-shapes-rejected",
+  ["RS-10", "8.L2230b", "8.L2259a", "8.L2334c", "8.L2222a"],
+  async (family) => {
+    const { instances, streams: names } = family.fixture.cast;
+    // The view probe is its own observation: this fixture declares no view, so a 400 for it may come from the unknown
+    // view and shows nothing about a valid one. Only an accepted view is a finding for 8.L2222a.
+    const parameters = new Observation("Client record list with unsupported parameters", true);
+    const viewProbe = new Observation("Client record list with a view parameter", true);
+    const { token } = await grantOf(family, [
+      { name: names.primary, fields: ["id", "title"], instanceIds: [instances.first] },
+    ]);
+    for (const query of [
+      { bogus: "1" },
+      { view: "basic" },
+      { "expand[]": "folder" },
+      { "expand_limit[folder]": "1" },
+    ]) {
+      const name = Object.keys(query)[0] ?? "";
+      const seen = name === "view" ? viewProbe : parameters;
+      // biome-ignore lint/performance/noAwaitInLoops: each iteration records its exchange on the shared Observation, so the evidence order must follow the probe order.
+      const response = await seen.get(family, `/streams/${names.primary}/records`, { token, query });
+      seen.expectDecision(
+        resourceDecision(
+          response,
+          () =>
+            response.status === 400 &&
+            errorOf(response).code === "invalid_request" &&
+            errorOf(response).type === "invalid_request_error",
+          "decoded invalid_request or a decoded list response",
+          decodedListReply(response)
+        ),
+        `${name} was rejected with 400.`,
+        `${name} returned ${response.status}; unknown or unsupported parameters must be rejected, not ignored.`
+      );
+    }
+    const viewOutcome = viewProbe.outcome();
+    const whole = joinOutcomes([parameters.outcome(), viewOutcome]);
+    // 8.L2222a is left out of the outcomes when the view is refused (it stays Not verified, with its reason in
+    // case-judgements.ts); an accepted view is a failure of it.
+    return {
+      byRecord: {
+        "RS-10": whole,
+        "8.L2230b": whole,
+        ...(viewOutcome.outcome === "fail" ? { "8.L2222a": viewOutcome } : {}),
+      },
+    };
   }
-  return seen.outcome();
-});
+);
 
 const versioning = defineCase("version-selection-and-rejection", ["RS-11a"], async (family) => {
   const { instances, streams: names } = family.fixture.cast;
-  const seen = new Observation("PDPP-Version on client reads");
+  const seen = new Observation("PDPP-Version on client reads", true);
   const { token } = await grantOf(family, [
     { name: names.primary, fields: ["id", "title"], instanceIds: [instances.first] },
   ]);
@@ -430,7 +459,7 @@ const versioning = defineCase("version-selection-and-rejection", ["RS-11a"], asy
     absent,
     absent.status === 200 && absent.headers.get("pdpp-version") === "0.1",
     "An absent header selected 0.1.",
-    `An absent PDPP-Version returned ${absent.status} with version ${absent.headers.get("pdpp-version")}.`,
+    `An absent PDPP-Version returned ${absent.status} without the expected version.`,
     "A protocol decision for the absent resource-server reply"
   );
   const exact = await read({ "PDPP-Version": "0.1" });
@@ -452,7 +481,7 @@ const versioning = defineCase("version-selection-and-rejection", ["RS-11a"], asy
         error.param === "PDPP-Version" &&
         !response.headers.has("pdpp-version"),
       `${alias} was rejected as unsupported without a selected contract.`,
-      `${alias} returned ${response.status} ${String(error.code)}; it is not an alias of 0.1.`,
+      `${alias} returned ${response.status}; it is not an alias of 0.1.`,
       "A protocol decision for the response resource-server reply"
     );
   }
@@ -464,7 +493,7 @@ const versioning = defineCase("version-selection-and-rejection", ["RS-11a"], asy
       response,
       response.status === 400 && error.code === "invalid_request" && error.param === "PDPP-Version",
       `${JSON.stringify(malformed)} was rejected as invalid_request.`,
-      `${JSON.stringify(malformed)} returned ${response.status} ${String(error.code)}, not 400 invalid_request.`,
+      `${JSON.stringify(malformed)} returned ${response.status}, not 400 invalid_request.`,
       "A protocol decision for the response resource-server reply"
     );
   }
@@ -485,43 +514,95 @@ const versioning = defineCase("version-selection-and-rejection", ["RS-11a"], asy
   return seen.outcome();
 });
 
-const clientMetadata = defineCase("client-stream-metadata-is-a-grant-projection", ["RS-15a"], async (family) => {
+const clientMetadata = defineCase(
+  "client-stream-metadata-is-a-grant-projection",
+  ["RS-15a", "8.L2110b", "8.L2110d", "RS-15b", "RS-15c"],
+  async (family) => {
+    const { instances, streams: names } = family.fixture.cast;
+    const seen = new Observation("Stream metadata read with a client token", true);
+    const sorted = await grantOf(family, [
+      { name: names.primary, fields: ["id", "title", "created_at"], instanceIds: [instances.first] },
+    ]);
+    const unsorted = await grantOf(family, [
+      { name: names.primary, fields: ["id", "title"], instanceIds: [instances.first] },
+    ]);
+    const closed = ["object", "name", "schema", "sort_field", "query", "views", "relationships", "freshness"];
+    for (const [label, grant, fields, sortField] of [
+      ["with the frozen sort field", sorted, ["id", "title", "created_at"], "created_at"],
+      ["without it", unsorted, ["id", "title"], undefined],
+    ] as const) {
+      // biome-ignore lint/performance/noAwaitInLoops: each iteration records its exchange on the shared Observation, so the evidence order must follow the probe order.
+      const response = await seen.get(family, `/streams/${names.primary}`, { token: grant.token });
+      const body = object(response.json);
+      const properties = keys(object(body.schema).properties);
+      const capabilities = keys(body.query).length + rows(body.views).length + rows(body.relationships).length;
+      seen.expectResponse(
+        response,
+        response.status === 200 &&
+          body.object === "stream_metadata" &&
+          sameSet(properties, fields) &&
+          body.sort_field === sortField &&
+          capabilities === 0 &&
+          keys(body).every((member) => closed.includes(member)),
+        `The client projection ${label} listed only granted fields and frozen facts.`,
+        `The client stream metadata ${label} was an unexpected decoded projection (HTTP ${response.status}); it must carry only granted fields and frozen facts.`,
+        "A protocol decision for the response resource-server reply"
+      );
+    }
+    return seen.outcome();
+  }
+);
+
+// The owner reads the whole stream: every declared field, and the query, view and relationship capabilities it holds.
+const ownerMetadata = defineCase("owner-stream-metadata-is-whole", ["RS-14", "8.L2109a"], async (family) => {
+  const { streams: names } = family.fixture.cast;
+  const seen = new Observation("Stream metadata read with the owner token", true);
+  const owner = input(family.ownerToken, "Owner token for the store");
+  const declared = input(
+    family.fixture.streams.find(({ name }) => name === names.primary)?.fields,
+    "The declared fields of the primary stream"
+  );
+  const response = await seen.get(family, `/streams/${names.primary}`, { token: owner });
+  const body = object(response.json);
+  seen.expectResponse(
+    response,
+    response.status === 200 &&
+      body.object === "stream_metadata" &&
+      sameSet(keys(object(body.schema).properties), declared) &&
+      typeof body.query === "object" &&
+      body.query !== null &&
+      Array.isArray(body.views) &&
+      Array.isArray(body.relationships),
+    "Owner stream metadata listed every declared field with its query, view and relationship capabilities.",
+    `Owner stream metadata returned ${response.status} without every declared field, or without its query, view and relationship capabilities.`,
+    "A protocol decision for the owner metadata resource-server reply"
+  );
+  return seen.outcome();
+});
+
+// A client grant reads metadata only for the streams it grants: a stream the grant leaves out is refused.
+const clientMetadataScope = defineCase("client-metadata-only-for-granted-streams", ["8.L2107a"], async (family) => {
   const { instances, streams: names } = family.fixture.cast;
-  const seen = new Observation("Stream metadata read with a client token");
-  const sorted = await grantOf(family, [
-    { name: names.primary, fields: ["id", "title", "created_at"], instanceIds: [instances.first] },
-  ]);
-  const unsorted = await grantOf(family, [
+  const seen = new Observation("Stream metadata read for a stream outside the grant", true);
+  const { token } = await grantOf(family, [
     { name: names.primary, fields: ["id", "title"], instanceIds: [instances.first] },
   ]);
-  const closed = ["object", "name", "schema", "sort_field", "query", "views", "relationships", "freshness"];
-  for (const [label, grant, fields, sortField] of [
-    ["with the frozen sort field", sorted, ["id", "title", "created_at"], "created_at"],
-    ["without it", unsorted, ["id", "title"], undefined],
-  ] as const) {
-    // biome-ignore lint/performance/noAwaitInLoops: each iteration records its exchange on the shared Observation, so the evidence order must follow the probe order.
-    const response = await seen.get(family, `/streams/${names.primary}`, { token: grant.token });
-    const body = object(response.json);
-    const properties = keys(object(body.schema).properties);
-    const capabilities = keys(body.query).length + rows(body.views).length + rows(body.relationships).length;
-    seen.expectResponse(
-      response,
-      response.status === 200 &&
-        body.object === "stream_metadata" &&
-        sameSet(properties, fields) &&
-        body.sort_field === sortField &&
-        capabilities === 0 &&
-        keys(body).every((member) => closed.includes(member)),
-      `The client projection ${label} listed only granted fields and frozen facts.`,
-      `The client stream metadata ${label} was an unexpected decoded projection (HTTP ${response.status}); it must carry only granted fields and frozen facts.`,
-      "A protocol decision for the response resource-server reply"
-    );
-  }
+  const response = await seen.get(family, `/streams/${names.unrelated}`, { token });
+  const error = errorOf(response);
+  seen.expectResponse(
+    response,
+    response.status === 403 &&
+      error.code === "grant_stream_not_allowed" &&
+      object(response.json).object !== "stream_metadata",
+    "The metadata of a stream outside the grant was refused as grant_stream_not_allowed.",
+    `The metadata of a stream outside the grant returned ${response.status}; a client may read metadata only for a stream its grant presents.`,
+    "A protocol decision for the metadata resource-server reply"
+  );
   return seen.outcome();
 });
 
 const protectedMetadata = defineCase("protected-resource-metadata-and-challenge", ["RS-16a"], async (family) => {
-  const seen = new Observation("RFC 9728 metadata and unauthenticated request");
+  const seen = new Observation("RFC 9728 metadata and unauthenticated request", true);
   const resource = new URL(family.resource);
   const metadataUrl = new URL(
     `/.well-known/oauth-protected-resource${resource.pathname.replace(TRAILING_SLASH, "")}`,
@@ -559,7 +640,7 @@ const protectedMetadata = defineCase("protected-resource-metadata-and-challenge"
 });
 
 const metadataMembers = defineCase("metadata-names-issuer-and-query-base", ["RS-16a"], async (family) => {
-  const seen = new Observation("RFC 9728 metadata document");
+  const seen = new Observation("RFC 9728 metadata document", true);
   const metadata = await seen.raw(family, new URL("/.well-known/oauth-protected-resource", family.resource).href, {
     headers: { "PDPP-Version": "9.9" },
   });
@@ -580,7 +661,8 @@ const metadataMembers = defineCase("metadata-names-issuer-and-query-base", ["RS-
     rows(document.authorization_servers).length > 0 &&
       rows(document.authorization_servers).every((entry) => typeof entry === "string"),
     "authorization_servers named the issuer.",
-    "Metadata omitted authorization_servers although the issuer set is enumerable."
+    "Metadata omitted authorization_servers although the issuer set is enumerable.",
+    [metadata]
   );
   const base = typeof document.pdpp_core_query_base === "string" ? document.pdpp_core_query_base : "";
   seen.expect(
@@ -589,7 +671,8 @@ const metadataMembers = defineCase("metadata-names-issuer-and-query-base", ["RS-
       typeof document.pdpp_self_export_supported === "boolean" &&
       typeof document.pdpp_provider_connect_version === "string",
     "The Core query base and the other members have their documented types.",
-    "A required pdpp_ member was missing or had the wrong type."
+    "A required pdpp_ member was missing or had the wrong type.",
+    [metadata]
   );
   return seen.outcome();
 });
@@ -604,6 +687,8 @@ export const ACCESS_CASES: readonly FamilyCase<"resources">[] = [
   unknownParameters,
   versioning,
   clientMetadata,
+  ownerMetadata,
+  clientMetadataScope,
   protectedMetadata,
   metadataMembers,
 ];

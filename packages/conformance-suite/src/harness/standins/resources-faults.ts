@@ -7,6 +7,7 @@
 import type { ClientFixtureRecord } from "../client-resources.ts";
 import type { ResourceFault, ResourceStreamFixture } from "../families/resources.ts";
 import { compareRecordSortValues } from "../record-order.ts";
+import type { ResourceNames } from "./resources-data.ts";
 
 export interface Exchange {
   readonly body?: Buffer | undefined;
@@ -34,6 +35,8 @@ export interface FaultContext {
   readonly hasTimeRange: (token: string) => boolean;
   /** Every page cursor and synchronization token this stand-in has issued. */
   readonly issuedTokens: ReadonlySet<string>;
+  /** The names the stand-in was built with, so a fault can name the fixture's own records. */
+  readonly names: ResourceNames;
   /** Whether the presented bearer is the owner token. */
   readonly owner: boolean;
   readonly peerUrl: string;
@@ -78,7 +81,6 @@ const withJson = (reply: Reply, body: unknown): Reply => jsonReply(reply.status,
 const RECORDS_LIST = /^\/v1\/streams\/[^/]+\/records$/u;
 const RECORDS_READ = /^\/v1\/streams\/[^/]+\/records(?:\/[^/]+)?$/u;
 const STREAM_METADATA = /^\/v1\/streams\/[^/]+$/u;
-const SINGLE_RECORD_OR_BLOB = /^\/v1\/(?:streams\/[^/]+\/records\/[^/]+|blobs\/[^/]+)$/u;
 const BLOB_PATH = /^\/v1\/blobs\//u;
 const MESSAGE_PREFIX = /^.*:\s*/u;
 const TRAILING_DOT = /\.$/u;
@@ -175,6 +177,23 @@ export const FAULTS: Readonly<Record<ResourceFault, Fault>> = {
     });
   },
 
+  // Owner stream metadata is projected to the granted fields and loses its query, view and relationship capabilities.
+  "RS-14": ({ exchange, owner, reply }) => {
+    if (!(owner && STREAM_METADATA.test(exchange.path)) || reply.status !== 200) {
+      return;
+    }
+    const { query: _query, views: _views, relationships: _relationships, ...rest } = parsed(reply);
+    return withJson(reply, rest);
+  },
+
+  // Client stream metadata is served for a stream the grant leaves out, by widening the grant to every stream.
+  "8.L2107a": async ({ exchange, forward, owner, reply, token, widen }) => {
+    if (owner || token === undefined || !STREAM_METADATA.test(exchange.path) || reply.status !== 403) {
+      return;
+    }
+    return forward({ token: await widen(token, "scope") });
+  },
+
   // The metadata document keeps its resource and loses a required member.
   "RS-16a": ({ exchange, reply }) => {
     if (!exchange.path.startsWith("/.well-known/oauth-protected-resource")) {
@@ -190,10 +209,20 @@ export const FAULTS: Readonly<Record<ResourceFault, Fault>> = {
       ? forward({ token: await widen(token, "time") })
       : undefined,
 
-  // A missing instance_id on a single read or blob fetch is filled in instead of rejected.
+  // A missing instance_id on a single read is filled in instead of rejected.
   "RS-23a": ({ defaultInstance, exchange, forward, reply }) => {
-    const read = SINGLE_RECORD_OR_BLOB.test(exchange.path);
+    const read = SINGLE_RECORD.test(exchange.path);
     if (!read || reply.status !== 400 || exchange.query.has("instance_id")) {
+      return;
+    }
+    const query = new URLSearchParams(exchange.query);
+    query.set("instance_id", defaultInstance);
+    return forward({ query });
+  },
+
+  // Independently exercise Core 2602's unconditional blob selector requirement.
+  "RS-23e": ({ defaultInstance, exchange, forward, reply }) => {
+    if (!BLOB_PATH.test(exchange.path) || reply.status !== 400 || exchange.query.has("instance_id")) {
       return;
     }
     const query = new URLSearchParams(exchange.query);
@@ -289,6 +318,24 @@ export const FAULTS: Readonly<Record<ResourceFault, Fault>> = {
     return withJson(reply, { ...body, data });
   },
 
+  // A list with the cursor field granted is ordered by key, not by the frozen sort field.
+  "8.L2245b": ({ exchange, reply }) => {
+    const body = parsed(reply);
+    if (
+      !(
+        isRecordsList(exchange.path) &&
+        reply.status === 200 &&
+        Array.isArray(body.data) &&
+        !exchange.query.has("changes_since") &&
+        body.data.some((row) => object(object(row).data).created_at !== undefined)
+      )
+    ) {
+      return;
+    }
+    const key = (entry: unknown) => `${object(entry).instance_id}\u0000${object(entry).id}`;
+    return withJson(reply, { ...body, data: [...body.data].sort((a, b) => (key(a) < key(b) ? 1 : -1)) });
+  },
+
   // Unchanged records are returned again, as if hidden fields had changed.
   "RS-7b": async ({ exchange, forward, reply }) => {
     const since = exchange.query.get("changes_since");
@@ -313,6 +360,25 @@ export const FAULTS: Readonly<Record<ResourceFault, Fault>> = {
     const extra = (Array.isArray(everything.data) ? everything.data : []).filter((entry) => !present.has(key(entry)));
     const data = [...body.data, ...extra].sort((a, b) => (key(a) < key(b) ? 1 : -1));
     return withJson(reply, { ...body, data });
+  },
+
+  // The terminal page of a paged session loses its synchronization token.
+  "4.4-14": ({ exchange, reply }) => {
+    const body = parsed(reply);
+    if (
+      !(
+        isRecordsList(exchange.path) &&
+        exchange.query.has("changes_since") &&
+        exchange.query.has("cursor") &&
+        reply.status === 200 &&
+        body.has_more === false &&
+        "next_changes_since" in body
+      )
+    ) {
+      return;
+    }
+    const { next_changes_since: _token, ...rest } = body;
+    return withJson(reply, rest);
   },
 
   // A non-terminal page carries a synchronization token.
@@ -374,6 +440,99 @@ export const FAULTS: Readonly<Record<ResourceFault, Fault>> = {
     }
     return isRecordsList(exchange.path) && reply.status === 200 ? decorate(reply) : undefined;
   },
+  // A resumed sync session also tombstones a record that no session removed: a tombstone for no other record.
+  "RS-20a": ({ exchange, names, reply }) => {
+    const body = parsed(reply);
+    const data: unknown[] = Array.isArray(body.data) ? body.data : [];
+    const tombstone = data.find((row) => object(row).deleted === true);
+    if (
+      !(
+        isRecordsList(exchange.path) &&
+        reply.status === 200 &&
+        exchange.query.has("changes_since") &&
+        exchange.query.get("changes_since") !== "beginning" &&
+        tombstone !== undefined
+      )
+    ) {
+      return;
+    }
+    return withJson(reply, { ...body, data: [...data, { ...object(tombstone), id: names.records.shared }] });
+  },
+
+  // A resumed sync session withholds the record that became visible after the previous session.
+  "8.L2251a": ({ exchange, names, reply }) => {
+    const body = parsed(reply);
+    if (
+      !(
+        isRecordsList(exchange.path) &&
+        reply.status === 200 &&
+        exchange.query.has("changes_since") &&
+        exchange.query.get("changes_since") !== "beginning" &&
+        Array.isArray(body.data)
+      )
+    ) {
+      return;
+    }
+    const added = `${names.instances.first}\u0000${names.records.added}`;
+    const data = body.data.filter((row) => `${object(row).instance_id}\u0000${object(row).id}` !== added);
+    return withJson(reply, { ...body, data });
+  },
+
+  // A list with the cursor field granted places absent or invalid sort values first instead of last.
+  "8.L2245h": ({ exchange, reply }) => {
+    const body = parsed(reply);
+    if (
+      !(
+        isRecordsList(exchange.path) &&
+        reply.status === 200 &&
+        Array.isArray(body.data) &&
+        !exchange.query.has("changes_since") &&
+        body.data.some((row) => "created_at" in object(object(row).data))
+      )
+    ) {
+      return;
+    }
+    const unsortable = (row: unknown) => {
+      const at = object(object(row).data).created_at;
+      return typeof at !== "string" || Number.isNaN(Date.parse(at));
+    };
+    return withJson(reply, {
+      ...body,
+      data: [...body.data.filter(unsortable), ...body.data.filter((row) => !unsortable(row))],
+    });
+  },
+
+  // A single-record read that names an instance the store holds serves the default instance's record instead.
+  "8.L2336a": ({ defaultInstance, exchange, forward, records }) => {
+    const asked = exchange.query.get("instance_id");
+    if (
+      !SINGLE_RECORD.test(exchange.path) ||
+      asked === null ||
+      asked === defaultInstance ||
+      !records().some((entry) => entry.instance_id === asked)
+    ) {
+      return;
+    }
+    const query = new URLSearchParams(exchange.query);
+    query.set("instance_id", defaultInstance);
+    return forward({ query });
+  },
+
+  // A single-record read that names an instance the store does not hold is served, not refused as not found.
+  "8.13-6": ({ defaultInstance, exchange, forward, records }) => {
+    const asked = exchange.query.get("instance_id");
+    if (
+      !SINGLE_RECORD.test(exchange.path) ||
+      asked === null ||
+      records().some((entry) => entry.instance_id === asked)
+    ) {
+      return;
+    }
+    const query = new URLSearchParams(exchange.query);
+    query.set("instance_id", defaultInstance);
+    return forward({ query });
+  },
+
   // The owner subject is disclosed to a client.
   "RS-12b": ({ exchange, owner, reply }) => {
     const body = parsed(reply);

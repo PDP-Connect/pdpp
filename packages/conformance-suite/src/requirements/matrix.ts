@@ -74,11 +74,39 @@ export interface ClauseEntry {
    * not do this, because the machine-readable result ignores prose.
    */
   readonly partial?: boolean;
+  /**
+   * The roles `partial` applies to, for a clause whose roles are not covered to the same extent. Absent means every
+   * role the clause binds. A role not listed here has full coverage from the cases it links.
+   */
+  readonly partialRoles?: readonly ClauseRole[];
+  /** Report-artifact taxonomy checks; not evidence for all of a clause or a target deployment. */
+  readonly publisherCheckIds?: readonly ("9.4-1" | "9.5-1")[];
   readonly requirementIds: readonly string[];
   readonly role: readonly ClauseRole[];
   readonly specAnchor: string;
   readonly specFile?: string;
+  /** Atomic signed-statement slots; these are not executable checks or score credit. */
+  readonly statementSlotIds?: readonly string[];
   readonly text: string;
+}
+
+/** Whether the clause's linked cases cover only part of the duty for this role. */
+export function isPartialFor(clause: ClauseEntry, role: ClauseRole): boolean {
+  return clause.partial === true && (clause.partialRoles === undefined || clause.partialRoles.includes(role));
+}
+
+const NUMBERED_CLAUSE = /^(?<section>\d+)[.-]/u;
+
+/**
+ * The Core section a clause belongs to: the number before its first "." or "-" (`7.21-9`, `7-1715-0`), and Section 9
+ * for the client conformance items (`CL-20b`). Spec lookup, completeness and reporting group by it.
+ */
+export function clauseSection(clauseId: string): string {
+  const numbered = NUMBERED_CLAUSE.exec(clauseId)?.groups?.section;
+  if (numbered) {
+    return numbered;
+  }
+  return clauseId.startsWith("CL-") ? "9" : (clauseId.split(".")[0] ?? "");
 }
 
 export function specFileOf(clause: ClauseEntry): string {
@@ -1521,6 +1549,7 @@ const SECTION_5: readonly ClauseEntry[] = [
     applicability: "always",
     observable: "review-only",
     caseIds: [],
+    statementSlotIds: ["5.3-10"],
     gapNote:
       "The obligation binds a profile, a registry or an evidence mechanism that Core leaves to a companion document, so no Core wire behavior exists to observe.",
   },
@@ -1632,6 +1661,7 @@ const SECTION_5: readonly ClauseEntry[] = [
     applicability: "always",
     observable: "review-only",
     caseIds: [],
+    statementSlotIds: ["5.5-4"],
     gapNote:
       "The obligation binds a profile, a registry or an evidence mechanism that Core leaves to a companion document, so no Core wire behavior exists to observe.",
   },
@@ -1724,6 +1754,7 @@ const SECTION_5: readonly ClauseEntry[] = [
     applicability: "a source's period or summary records can include data outside their own consent-time value",
     observable: "review-only",
     caseIds: [],
+    statementSlotIds: ["5.6-4"],
     gapNote:
       "The published flag alone does not establish what the records can contain. Review the source's period semantics and representative full records.",
   },
@@ -5920,21 +5951,19 @@ const SECTION_7: readonly ClauseEntry[] = [
     text: "A client that offers the owner a way to disconnect it, or to end its access, MUST state in that flow what happens to held data.",
     specAnchor: "#client-disconnect",
     applicability: "the condition the clause states holds",
-    observable: "review-only",
-    caseIds: [],
-    gapNote:
-      "The obligation governs what the authorization server shows or retains during owner review, which the black-box adapter cannot observe.",
+    observable: "adapter-observed",
+    caseIds: ["CL-25/disconnect-states-held-data-consequences"],
   },
   {
     clauseId: "7.16-2",
-    requirementIds: [],
+    requirementIds: ["CL-25"],
     level: "must",
     role: ["client"],
     text: "It MUST let the owner choose `keep` or `delete`, with neither preselected.",
     specAnchor: "#client-disconnect",
     applicability: "the client offers a way to disconnect or end its access",
-    observable: "black-box-http",
-    caseIds: [],
+    observable: "adapter-observed",
+    caseIds: ["CL-25/disconnect-offers-unselected-choices"],
   },
   {
     clauseId: "7.17-1",
@@ -6301,7 +6330,11 @@ const SECTION_7: readonly ClauseEntry[] = [
     applicability: "always",
     observable: "client-capture",
     partial: true,
-    caseIds: ["CL-23/C9-event-legal-retention", "CL-23/C9-unknown-legal-retention"],
+    caseIds: [
+      "CL-23/C9-event-legal-retention",
+      "CL-23/C9-unknown-legal-retention",
+      "CL-23/C9-retained-report-carries-event-end",
+    ],
     gapNote:
       "Outbound reports preserve the scope, basis, and stated end. Durable client record storage of those terms remains unverified.",
   },
@@ -6339,6 +6372,7 @@ const SECTION_7: readonly ClauseEntry[] = [
       "CL-23/C9-retention-record-and-report-no-current-authentication",
       "CL-23/C9-event-legal-retention",
       "CL-23/C9-unknown-legal-retention",
+      "CL-23/C9-retained-report-carries-event-end",
     ],
     gapNote:
       "An observed lifecycle report contains scope and basis when allowed. The tested prohibition and absence of current authentication produce no valid report. Late reporting after renewed authentication remains unverified.",
@@ -6912,6 +6946,39 @@ const SECTION_7: readonly ClauseEntry[] = [
       "Records of the operator's own DPoP-bound access-token requests cover acceptance with a valid proof and refusals, one departure at a time, for a missing proof, another key, another method, another endpoint and another access token. The client case judges the client's own captured DPoP-bound lifecycle requests for a proof made with the token's bound key, a jti, an asymmetric algorithm and a current time. Proof signatures, refresh-token and recovery-token binding and other key and algorithm variants remain unverified. The verdict rests only on sanitized records the operator already holds. The suite sends no request, so any condition missing from those records stays unverified.",
   },
   {
+    clauseId: "7-1569-2",
+    requirementIds: ["CL-21"],
+    level: "should",
+    role: ["client"],
+    text: "The client SHOULD convey the choice as `pdpp_disposition` on the revocation request (Section 10).",
+    specAnchor: "#ending-paths",
+    applicability: "the owner directs the client to revoke the grant",
+    observable: "client-capture",
+    caseIds: ["CL-21/observed-client-revocation-conveys-the-owner-choice"],
+  },
+  {
+    clauseId: "7-1715-0",
+    requirementIds: ["AS-39", "CL-21"],
+    level: "must",
+    role: ["client"],
+    text: "Assertions and proofs.** A client that authenticates with a JWT assertion ([RFC 7523](https://www.rfc-editor.org/rfc/rfc7523)) MUST set its `aud` to the AS issuer identifier and MUST include a non-empty `jti` string that uniquely identifies the assertion for that client.",
+    specAnchor: "#grant-lifecycle",
+    applicability: "a client authenticates with a JWT assertion",
+    observable: "client-capture",
+    caseIds: ["CL-21/observed-client-assertion-audience"],
+  },
+  {
+    clauseId: "7-1715-0b",
+    requirementIds: ["AS-39", "CL-21"],
+    level: "must",
+    role: ["client"],
+    text: "Assertions and proofs.** A client that authenticates with a JWT assertion ([RFC 7523](https://www.rfc-editor.org/rfc/rfc7523)) MUST set its `aud` to the AS issuer identifier and MUST include a non-empty `jti` string that uniquely identifies the assertion for that client.",
+    specAnchor: "#grant-lifecycle",
+    applicability: "a client authenticates with a JWT assertion",
+    observable: "client-capture",
+    caseIds: ["CL-21/observed-client-assertion-jti"],
+  },
+  {
     clauseId: "7.21-9",
     requirementIds: ["AS-39", "CL-21"],
     level: "must",
@@ -7187,6 +7254,17 @@ const SECTION_7: readonly ClauseEntry[] = [
     ],
     gapNote:
       "The AS refuses mixed ordinary/recovery and recovery with injected processing terms. The client case judges the detail types and read or processing request of the client's own captured recovery authorization requests. Without such records, or with a client that has captured none, the client's construction of recovery details stays unverified.",
+  },
+  {
+    clauseId: "7.22-2b",
+    requirementIds: ["AS-39", "CL-21"],
+    level: "must",
+    role: ["client"],
+    text: "A recovery request MUST contain no other authorization detail and MUST NOT request read or processing authority.",
+    specAnchor: "#lifecycle-recovery",
+    applicability: "client sends a lifecycle recovery request",
+    observable: "client-capture",
+    caseIds: ["CL-21/observed-client-recovery-request-asks-no-read-or-processing"],
   },
   {
     clauseId: "7.22-3",
@@ -9801,13 +9879,16 @@ const SECTION_8: readonly ClauseEntry[] = [
     specAnchor: "#errors",
     applicability: "always",
     observable: "client-capture",
-    partial: true,
     caseIds: [
       "CL-7/status-incompatible-code-does-not-override-status",
       "CL-7/unknown-error-code-preserves-bearer-challenge",
+      "CL-7/opaque-identifiers-keep-the-bearer-challenge",
+      "CL-7/opaque-identifiers-do-not-override-a-final-status",
+      "CL-7/retry-after-stays-authoritative",
+      "CL-7/redirect-status-and-location-stay-authoritative",
     ],
     gapNote:
-      "Observes an incompatible category and an unknown code with a 401 Bearer challenge. Other combinations of absent, malformed or incompatible identifiers and headers remain unobserved.",
+      "Each form the clause lists (an absent code or type, no body, an unknown pair, an object or numeric code, and a recognized code whose status is another) is served against each status and header the duty names: a 401 invalid_token challenge, a 403 and a 404, a 429 or 503 with Retry-After, and a 302 or 307 redirect with Location. A client's own envelope hides the status it reports, so the 403 and 404 case reads Not verified for a client that does not declare surfacesPeerOutcome; the retry and redirect cases judge what the client sends next.",
   },
   {
     clauseId: "8.16-4",
@@ -9928,13 +10009,17 @@ const SECTION_8: readonly ClauseEntry[] = [
     applicability: "always",
     observable: "black-box-http",
     partial: true,
+    partialRoles: ["resource-server"],
     caseIds: [
       "RS-11/implicit-and-explicit-contract-preserve-granted-projection",
       "CL-32/pins-http-version-on-record-read",
       "CL-32/pins-http-version-through-sync-pagination",
+      "CL-32/sends-one-version-field-line-and-none-in-a-trailer",
+      "CL-32/pins-http-version-on-every-core-read-operation",
+      "CL-32/pins-http-version-on-a-retry-after-a-failure",
     ],
     gapNote:
-      "Captures individual response header lines and the trailer section for two ordinary RS list reads. The client cases require the received PDPP-Version value to equal 0.1 exactly, which refuses a request that repeated the field because the HTTP server joins repeated lines. Client request trailers are not observed: list reads carry no body. Other response forms and routes remain unobserved.",
+      "For the resource server: captures individual response header lines and the trailer section for two ordinary RS list reads; other response forms and routes remain unobserved. For a client the cases are complete: the peer counts the field lines and trailers of every request, on the list read, a sync continuation, the stream list, stream metadata, one record, a blob and its size check, a retry after Retry-After and a read after a failure. The refused repeat is also seen at the HTTP server, which joins repeated lines.",
   },
   {
     clauseId: "8.17-4",
@@ -9979,10 +10064,14 @@ const SECTION_8: readonly ClauseEntry[] = [
     specAnchor: "#api-versioning",
     applicability: "always",
     observable: "client-capture",
-    partial: true,
-    caseIds: ["CL-32/pins-http-version-on-record-read", "CL-32/pins-http-version-through-sync-pagination"],
+    caseIds: [
+      "CL-32/pins-http-version-on-record-read",
+      "CL-32/pins-http-version-through-sync-pagination",
+      "CL-32/pins-http-version-on-every-core-read-operation",
+      "CL-32/pins-http-version-on-a-retry-after-a-failure",
+    ],
     gapNote:
-      "Observes an ordinary list read, an initial sync request, and its continuation. Other operations are unobserved.",
+      "Observes the list read, an initial sync request and its continuation, then the stream list, stream metadata, one record, a blob and its size check, a retry after Retry-After and a read after a failure. A client that does not offer one of those operations to its application reads Not verified naming it. The owner-authenticated record deletion is not a client operation.",
   },
   {
     clauseId: "8.17-7",
@@ -10185,6 +10274,94 @@ const SECTION_8: readonly ClauseEntry[] = [
     caseIds: ["CL-32/pins-http-version-through-sync-pagination"],
   },
   {
+    clauseId: "8.L2442b",
+    requirementIds: ["CL-32"],
+    level: "must",
+    role: ["client"],
+    text: "A sender MUST send at most one `PDPP-Version` field line in the header section and MUST NOT send this field in trailers.",
+    specAnchor: "#api-versioning",
+    applicability: "always",
+    observable: "client-capture",
+    caseIds: ["CL-32/sends-one-version-field-line-and-none-in-a-trailer"],
+  },
+  {
+    clauseId: "8.L2247c",
+    requirementIds: ["CL-3"],
+    level: "must",
+    role: ["client"],
+    text: "A client MUST follow a `next_cursor` with the same context that produced it.",
+    specAnchor: "#list-records",
+    applicability: "always",
+    observable: "client-capture",
+    caseIds: ["CL-3/continuation-keeps-the-context-of-its-cursor"],
+  },
+  {
+    clauseId: "8.L2247d",
+    requirementIds: ["CL-3"],
+    level: "must",
+    role: ["client"],
+    text: "To change the context, the client MUST restart pagination without a cursor.",
+    specAnchor: "#list-records",
+    applicability: "always",
+    observable: "client-capture",
+    caseIds: ["CL-3/new-context-restarts-without-a-cursor"],
+    partial: true,
+    gapNote:
+      "The peer's request log shows the first read of a new changes_since context carrying no cursor from the session before it. A change of stream, filter, sort or limit is not exercised, because the client contract has no control that changes one of them in the middle of a pagination.",
+  },
+  {
+    clauseId: "8.L2402a",
+    requirementIds: ["CL-7"],
+    level: "must",
+    role: ["client"],
+    text: "The actual HTTP status code and applicable response headers are authoritative for generic HTTP semantics, including success or failure, authentication challenges, redirection, and retry timing.",
+    specAnchor: "#errors",
+    applicability: "always",
+    observable: "client-capture",
+    caseIds: [
+      "CL-7/unknown-error-code-keeps-http-status-authoritative",
+      "CL-7/status-incompatible-code-does-not-override-status",
+      "CL-7/unknown-error-code-preserves-bearer-challenge",
+      "CL-7/redirect-status-and-location-stay-authoritative",
+      "CL-7/retry-after-stays-authoritative",
+    ],
+    gapNote:
+      "Success or failure, an authentication challenge, redirection and retry timing are each served to a record read with a body that points elsewhere: a 403 with an unknown code, a 401 invalid_token challenge, a 302 or 307 with Location, and a 429 or 503 with Retry-After. The redirect and retry cases judge what the client sends next and when, from the peer's own request log.",
+  },
+  {
+    clauseId: "CL-20b",
+    requirementIds: ["CL-20"],
+    level: "must",
+    role: ["client"],
+    text: "Never treats record delivery, introspection, a read error, or a package read status as an assessment.",
+    specAnchor: "#conformance",
+    applicability: "always",
+    observable: "adapter-observed",
+    caseIds: [
+      "CL-20/first-use-requires-a-positive-assessment",
+      "CL-9/before-use-after-token-expiry",
+      "CL-9/before-use-after-family-loss",
+      "CL-9/before-use-after-grant-revoked",
+    ],
+    partial: true,
+    gapNote:
+      "Record delivery (data returned before any assessment) and a read error (an inactive token, a lost family, a revoked grant) are each shown not to count: the client queries before it uses the data. Introspection and a package read status are not exercised, because the held-data deployment has no control that supplies either.",
+  },
+  {
+    clauseId: "CL-33b",
+    requirementIds: ["CL-33"],
+    level: "must",
+    role: ["client"],
+    text: "Expects those fields in every returned record's `data` when the stored record version has a value for them, and does not infer the set from a declaration.",
+    specAnchor: "#conformance",
+    applicability: "always",
+    observable: "adapter-observed",
+    caseIds: ["CL-33/mandatory-fields-follow-the-issued-grant-before-disclosure"],
+    partial: true,
+    gapNote:
+      "The client's effective required-field set is compared with the grant it received, with a full schema declared beside it, so a set inferred from the declaration fails. The client's reaction to a returned record that lacks a required field is not exercised.",
+  },
+  {
     clauseId: "8.17-20",
     requirementIds: ["RS-11"],
     level: "must",
@@ -10270,6 +10447,8 @@ const SECTION_9: readonly ClauseEntry[] = [
     applicability: "always",
     observable: "artifact-static",
     caseIds: [],
+    publisherCheckIds: ["9.4-1"],
+    partial: true,
     gapNote:
       "Partial. Run --check-classification on the shareable report. It compares the kind and roles of each held-data assertion (scenarios P, C and D) with the pinned plan. It does not check the onward-disclosure assertions (O scenarios), which 9.5-1 covers.",
   },
@@ -10283,6 +10462,8 @@ const SECTION_9: readonly ClauseEntry[] = [
     applicability: "always",
     observable: "artifact-static",
     caseIds: [],
+    publisherCheckIds: ["9.5-1"],
+    partial: true,
     gapNote:
       "Partial. Run --check-classification on the shareable report. It compares the kind and roles of each onward-disclosure assertion (O scenarios) with the pinned plan. It does not check the held-data assertions (P, C and D scenarios), which 9.4-1 covers.",
   },
@@ -10882,6 +11063,7 @@ const ADDITIONAL_CLAUSES: readonly ClauseEntry[] = [
     applicability: "source serves summary records",
     observable: "review-only",
     caseIds: [],
+    statementSlotIds: ["5.L877-1"],
     gapNote: "Compare summary and ordinary record streams in the published declaration and a full export.",
   },
   {
@@ -10958,15 +11140,17 @@ const ADDITIONAL_CLAUSES: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.L1582-1",
-    requirementIds: [],
+    requirementIds: ["CL-21"],
     level: "should",
     role: ["client"],
     text: "The client SHOULD convey it to the AS, with the time of the choice as `reported_at`: as `pdpp_disposition` on the revocation request (Section 10), or through the [grant lifecycle operation](#grant-lifecycle) when no revocation is involved.",
     specAnchor: "#client-disconnect",
-    applicability: "owner chooses a disposition in the client",
-    observable: "review-only",
-    caseIds: [],
-    gapNote: "Compare the authenticated disconnect time and choice with the lifecycle report.",
+    applicability: "owner chooses delete in the client",
+    observable: "client-capture",
+    caseIds: ["CL-21/observed-client-revocation-reports-the-time-of-the-choice"],
+    partial: true,
+    gapNote:
+      "The client's captured revocation request is compared with the owner's delete choice and its time as the operator recorded them: the request must carry `pdpp_disposition` delete and a `reported_at` equal to the time of the choice. A choice conveyed through the grant lifecycle operation when no revocation is involved is not compared, and a delete choice the client never conveyed is not failed, because the capture does not show that every request was captured. Only records the operator already holds are read; the suite sends no request.",
   },
   {
     clauseId: "7.L1608-1",
@@ -11019,15 +11203,14 @@ const ADDITIONAL_CLAUSES: readonly ClauseEntry[] = [
   },
   {
     clauseId: "7.L1808-2",
-    requirementIds: [],
+    requirementIds: ["CL-21"],
     level: "should",
     role: ["client"],
     text: "A client SHOULD resend a report that the AS refused because its credential had expired, once it holds a credential that authenticates the write.",
     specAnchor: "#lifecycle-recovery",
     applicability: "credential expired during reporting",
-    observable: "review-only",
-    caseIds: [],
-    gapNote: "Trigger renewal and compare the new authenticated submission with the refused report.",
+    observable: "client-capture",
+    caseIds: ["CL-21/observed-client-resends-report-refused-for-expired-credential"],
   },
   {
     clauseId: "8.L2232-1",

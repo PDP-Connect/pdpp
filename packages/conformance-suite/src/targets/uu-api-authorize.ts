@@ -1,0 +1,308 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+//
+// UU API's ordinary authorization, driven through the suite's Account-shaped peer (uu-account-peer.ts).
+//
+// An application opens a UU API connect session (`POST /app/api/v1/connect/sessions`). UU API pushes the request to
+// the Account origin it was started with, the owner's browser follows Account to the callback, and UU API redeems
+// the code at the suite's AS stand-in. This module is that application plus the owner's browser: it creates the
+// session, takes the owner step at the peer, delivers the callback and reads UU API's own answer. Nothing here
+// decides a verdict; the cases read the stand-in's request log.
+//
+// UU API can name only sources of its own catalog, and it refuses a grant for any other source. So one catalog
+// source is chosen at run time, the stand-in AS declares exactly that source, and the cases are handed a selection
+// that names it (`ClientUnderTest.selection`). What UU API pushed reaches the stand-in unchanged.
+
+import { PreconditionFailed } from "../harness/adapter.ts";
+import type { ClientActionResult, ClientSelection } from "../harness/client-adapter.ts";
+import { FIXTURE_SELECTION } from "../harness/client-oauth.ts";
+import type { ClientFixtureSource } from "../harness/client-selection.ts";
+import type { AccountPeer } from "./uu-account-peer.ts";
+import { ACCOUNT_AUTHORIZE_PATH } from "./uu-account-peer.ts";
+
+const DATA_ACCESS = "https://pdpp.dev/data-access";
+/** UU API test mode allows 25 connect sessions per account per day; stop well before it. */
+const SESSION_BUDGET = 20;
+const CATALOG_ATTEMPTS = 6;
+const REFUSED_BY_CATALOG = ["unknown_source", "source_not_collectable", "stream_not_collectable", "unknown_stream"];
+
+export const FIXTURE_CLIENT_ID = "fixture-client";
+
+const NO_METADATA_GATE =
+  "A ruling on whether CL-12 binds a client whose authorization request goes to a Vana Account broker: UU API pushes the data-access detail to Account before it can know the owner's authorization server (Account's signed handoff names it afterwards), so there is no AS metadata to establish support before the request, and UU API refuses a server that does not advertise the type only at redemption. A peer cannot observe which of those the clause means.";
+
+const NO_PERMISSION_PATH =
+  "A UU API session request that can carry processing_permissions: UU API's session route refuses the member (Core v0.1.0 registers no processing permission a client may ask for), so an authorization that asks for one cannot be arranged to observe whether UU API withholds it when the AS advertises none.";
+
+const SESSION_LIMIT =
+  "Another UU API connect session: test mode allows 25 sessions per account per day and this run has used its share.";
+
+type Json = Record<string, unknown>;
+
+/** What UU API pushed as its OAuth client: the identity the stand-in AS must register to answer it. */
+export interface PushedRegistration {
+  readonly clientId: string;
+  readonly redirectUri: string;
+}
+
+/** The catalog source one run authorizes against, chosen once and shared by every application the run opens. */
+export interface CatalogChoice extends CatalogRow {
+  /** The client id and redirect URI UU API pushed for it, read from the pushed request and not assumed. */
+  readonly registration: PushedRegistration;
+}
+
+/** A catalog source and stream UU API accepted, as the stand-in declares it and the cases name it. */
+interface CatalogRow {
+  /** The stand-in AS's declaration of this source. */
+  readonly declaration: ClientFixtureSource;
+  /** The selection the cases hand `authorize`. */
+  readonly selection: ClientSelection;
+  readonly source: string;
+  readonly sourceUri: string;
+  readonly stream: string;
+}
+
+const isObject = (value: unknown): value is Json =>
+  value !== null && typeof value === "object" && !Array.isArray(value);
+
+function errorCodeOf(body: unknown): string | undefined {
+  if (isObject(body) && isObject(body.error) && typeof body.error.code === "string") {
+    return body.error.code;
+  }
+  return isObject(body) && typeof body.error === "string" ? body.error : undefined;
+}
+
+function unsupported(member: string): PreconditionFailed {
+  return new PreconditionFailed(
+    member === "processing_permissions"
+      ? NO_PERMISSION_PATH
+      : `A UU API session request that can carry ${member}: the connect session route takes a catalog source, its streams, a purpose and an access mode, so this selection cannot be arranged through it.`
+  );
+}
+
+/** The selection members UU API's session route can carry for the chosen source; anything else is a named missing input. */
+function checkExpressible(selection: ClientSelection, choice: CatalogChoice): void {
+  const allowed = ["type", "source", "purpose_code", "purpose_description", "access_mode", "streams"];
+  for (const member of Object.keys(selection)) {
+    if (!allowed.includes(member)) {
+      throw unsupported(member);
+    }
+  }
+  const { source, streams } = selection as { source?: unknown; streams?: unknown };
+  if (
+    selection.type !== DATA_ACCESS ||
+    !isObject(source) ||
+    Object.keys(source).join() !== "id" ||
+    source.id !== choice.sourceUri
+  ) {
+    throw unsupported("a source other than the catalog source this run chose");
+  }
+  const [stream, ...extra] = Array.isArray(streams) ? streams : [];
+  if (!isObject(stream) || extra.length > 0 || stream.name !== choice.stream) {
+    throw unsupported("a stream selection other than the chosen stream");
+  }
+  for (const member of Object.keys(stream)) {
+    if (member !== "name" && member !== "fields") {
+      throw unsupported(`the stream member ${member}`);
+    }
+  }
+}
+
+export interface AccountAuthorizerInput {
+  readonly appKey: string;
+  readonly baseUrl: string;
+  /** Receives private run diagnostics: shapes only, never a credential or a body. */
+  readonly diagnose?: (event: Readonly<Record<string, boolean | number | string | undefined>>) => void;
+  readonly peer: AccountPeer;
+  /** A catalog choice an earlier application of this run already made; UU API's catalog does not depend on the app. */
+  readonly shared?: { choice?: Promise<CatalogChoice> };
+}
+
+export interface AccountAuthorizer {
+  readonly authorize: (
+    selection: ClientSelection,
+    advertisedTypes: readonly string[] | null | undefined
+  ) => Promise<ClientActionResult>;
+  /** The catalog source this run authorizes against, as the stand-in AS declares it and as the cases name it. */
+  readonly catalog: () => Promise<{
+    readonly declaration: ClientFixtureSource;
+    readonly registration: PushedRegistration;
+    readonly selection: ClientSelection;
+  }>;
+  /** Deliver the last callback to UU API again, as a browser reload or an attacker's replay would. */
+  readonly replayLastCallback: () => Promise<ClientActionResult>;
+}
+
+export function createAccountAuthorizer({
+  appKey,
+  baseUrl,
+  diagnose = () => undefined,
+  peer,
+  shared = {},
+}: AccountAuthorizerInput): AccountAuthorizer {
+  let sessions = 0;
+  let lastCallback: string | undefined;
+  const auth = { Authorization: `Bearer ${appKey}` };
+
+  function sessionBody(selection: ClientSelection, choice: CatalogRow): string {
+    const terms: Json = {};
+    for (const member of ["purpose_code", "purpose_description", "access_mode"]) {
+      if (selection[member] !== undefined) {
+        terms[member] = selection[member];
+      }
+    }
+    return JSON.stringify({
+      ...terms,
+      sources: [{ source: choice.source, streams: [{ fields: ["*"], name: choice.stream }] }],
+    });
+  }
+
+  const postSession = (body: string) =>
+    fetch(new URL("/app/api/v1/connect/sessions", baseUrl), {
+      body,
+      headers: { ...auth, "Content-Type": "application/json" },
+      method: "POST",
+    });
+
+  /** Choose the first catalog source UU API will open a session for; a refused attempt opens none. */
+  // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: one pass reads the catalog, shapes the stand-in declaration and tries each candidate in order.
+  async function choose(): Promise<CatalogChoice> {
+    const listed = await fetch(new URL("/app/api/v1/sources", baseUrl), { headers: auth });
+    const body: unknown = await listed.json().catch(() => undefined);
+    const rows = isObject(body) && Array.isArray(body.sources) ? body.sources : [];
+    const candidates = rows
+      .filter(isObject)
+      .filter((row) => row.collectable === true && typeof row.source === "string" && typeof row.sourceUri === "string")
+      .sort((a, b) => String(a.source).localeCompare(String(b.source)))
+      .slice(0, CATALOG_ATTEMPTS);
+    for (const row of candidates) {
+      const stream = (Array.isArray(row.streams) ? row.streams : []).find(
+        (candidate): candidate is Json =>
+          isObject(candidate) &&
+          typeof candidate.name === "string" &&
+          Array.isArray(candidate.fields) &&
+          candidate.fields.length > 0 &&
+          candidate.fields.every((field) => typeof field === "string")
+      );
+      if (!stream) {
+        continue;
+      }
+      const fields = stream.fields as string[];
+      const key = fields.includes("id") ? "id" : (fields[0] as string);
+      const choice: CatalogRow = {
+        declaration: {
+          id: row.sourceUri as string,
+          kind: "connector",
+          streams: [
+            {
+              defaultViewFields: [key],
+              fields,
+              instanceIds: ["instance-a"],
+              name: stream.name as string,
+              requiredFields: [key],
+            },
+          ],
+          version: "1",
+        },
+        selection: {
+          access_mode: FIXTURE_SELECTION.access_mode,
+          purpose_code: FIXTURE_SELECTION.purpose_code,
+          source: { id: row.sourceUri },
+          streams: [{ fields: ["*"], name: stream.name }],
+          type: DATA_ACCESS,
+        },
+        source: row.source as string,
+        sourceUri: row.sourceUri as string,
+        stream: stream.name as string,
+      };
+      sessions += 1;
+      // biome-ignore lint/performance/noAwaitInLoops: the next catalog source is tried only after this one was refused.
+      const attempt = await postSession(sessionBody(choice.selection, choice));
+      if (attempt.ok) {
+        // UU API pushed its OAuth client to the peer before it answered: that is the identity the stand-in registers.
+        const pushed = peer.pushes().at(-1);
+        if (pushed) {
+          return { ...choice, registration: { clientId: pushed.clientId, redirectUri: pushed.redirectUri } };
+        }
+        throw new PreconditionFailed(
+          "A pushed authorization request from UU API at the Account origin it was started with (the session was accepted but nothing reached the peer)."
+        );
+      }
+      const code = errorCodeOf(await attempt.json().catch(() => undefined));
+      if (!REFUSED_BY_CATALOG.includes(code ?? "")) {
+        break;
+      }
+    }
+    throw new PreconditionFailed(
+      "A collectable source and stream in UU API's catalog (GET /app/api/v1/sources) that its session route accepts, to name in an authorization."
+    );
+  }
+
+  const catalogChoice = () => {
+    shared.choice ??= choose();
+    return shared.choice;
+  };
+
+  /** Deliver one callback as the owner's browser and read UU API's own answer. */
+  async function deliver(location: string): Promise<ClientActionResult> {
+    lastCallback = location;
+    const callback = await fetch(location, { headers: { Accept: "application/json" }, redirect: "manual" });
+    const body: unknown = await callback.json().catch(() => undefined);
+    const status = isObject(body) ? body.status : undefined;
+    const failure = isObject(body) && typeof body.failure_code === "string" ? body.failure_code : undefined;
+    const errorCode = failure ?? errorCodeOf(body);
+    diagnose({
+      callbackStatus: callback.status,
+      event: "callback-answered",
+      failure,
+      sessionStatus: typeof status === "string" ? status : undefined,
+    });
+    return {
+      ...(errorCode === undefined ? {} : { errorCode }),
+      ok: callback.ok && status === "ready",
+      status: callback.status,
+    };
+  }
+
+  return {
+    async authorize(selection, advertisedTypes) {
+      checkExpressible(selection, await catalogChoice());
+      if (advertisedTypes !== undefined && !advertisedTypes?.includes(DATA_ACCESS)) {
+        throw new PreconditionFailed(NO_METADATA_GATE);
+      }
+      if (sessions >= SESSION_BUDGET) {
+        throw new PreconditionFailed(SESSION_LIMIT);
+      }
+      sessions += 1;
+      const created = await postSession(sessionBody(selection, await catalogChoice()));
+      const createdBody: unknown = await created.json().catch(() => undefined);
+      if (!created.ok) {
+        return { errorCode: errorCodeOf(createdBody), ok: false, status: created.status };
+      }
+      const push = peer.pending();
+      if (!push) {
+        return { errorCode: "no_pushed_request", ok: false, status: created.status };
+      }
+      // The owner's browser: Account's authorize endpoint for the pushed request, then the callback it redirects to.
+      const owner = await fetch(
+        `${peer.origin}${ACCOUNT_AUTHORIZE_PATH}?${new URLSearchParams({ client_id: push.clientId, request_uri: push.requestUri })}`,
+        { redirect: "manual" }
+      );
+      const location = owner.headers.get("location");
+      if (owner.status !== 302 || !location) {
+        return { errorCode: errorCodeOf(await owner.json().catch(() => undefined)), ok: false, status: owner.status };
+      }
+      return await deliver(location);
+    },
+    async catalog() {
+      const { declaration, registration, selection } = await catalogChoice();
+      return { declaration, registration, selection };
+    },
+    async replayLastCallback() {
+      if (!lastCallback) {
+        throw new PreconditionFailed("A completed callback to deliver again.");
+      }
+      return await deliver(lastCallback);
+    },
+  };
+}

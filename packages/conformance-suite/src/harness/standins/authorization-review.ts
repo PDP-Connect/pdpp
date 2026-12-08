@@ -12,7 +12,7 @@ const labels = { en: "Fixture library", es: "Biblioteca de prueba", FR: "Bibliot
 const defaultTag = "FR";
 const SPACE = /\s+/u;
 
-function declarationLabel(hints: string): DeclarationLabel {
+function declarationLabel(hints: string, fallback: keyof typeof labels = defaultTag, lookup = true): DeclarationLabel {
   for (const tag of hints.split(SPACE)) {
     if (!(tag && parse(tag).language)) {
       continue;
@@ -20,7 +20,8 @@ function declarationLabel(hints: string): DeclarationLabel {
     for (const key of Object.keys(labels) as Array<keyof typeof labels>) {
       const target = key.toLowerCase();
       let candidate = tag.toLowerCase();
-      while (candidate.length > target.length && candidate.includes("-")) {
+      // Core 6.R1080-1: Lookup shortens each tag from the end until a key matches; the fault matches only the exact tag.
+      while (lookup && candidate.length > target.length && candidate.includes("-")) {
         candidate = candidate.slice(0, candidate.lastIndexOf("-"));
         if (candidate.at(-2) === "-") {
           candidate = candidate.slice(0, -2);
@@ -31,7 +32,7 @@ function declarationLabel(hints: string): DeclarationLabel {
       }
     }
   }
-  return { member: "display.name", language: defaultTag, text: labels[defaultTag] };
+  return { member: "display.name", language: fallback, text: labels[fallback] };
 }
 
 function inlineDisplay(params: URLSearchParams): Detail | undefined {
@@ -162,6 +163,46 @@ function timeDisclosure(streams: readonly FixtureStreamGrant[], showCrossing: bo
     .join(" ");
 }
 
+/** Core 6.R1030: the resolved display name is shown, otherwise the client_id. The fault shows nothing when no name resolves. */
+function requesterFor(resolvedName: string | undefined, clientId: string, fault?: AuthorizationFault): string {
+  if (fault === "6.R1030-2") {
+    return resolvedName ?? "";
+  }
+  return resolvedName ?? clientId;
+}
+
+/** Core 6.R1079 and 6.R1081: the owner's language first, then ui_locales in request order; no match uses default_language. */
+function localizedLabel(language: string | undefined, requested: string, fault?: AuthorizationFault): DeclarationLabel {
+  if (fault === "AS-34a") {
+    return declarationLabel("");
+  }
+  const ordered = fault === "6.R1079-1" ? requested.split(SPACE).reverse().join(" ") : requested;
+  return declarationLabel(
+    `${language ?? ""} ${ordered}`,
+    fault === "6.R1081-1" ? "en" : defaultTag,
+    fault !== "6.R1080-1"
+  );
+}
+
+/** Core 6.R1077: one version of the language map is rendered. The fault renders every version. */
+function chosenLabel(localized: DeclarationLabel, fault?: AuthorizationFault): DeclarationLabel {
+  return fault === "6.R1077-1" ? { ...localized, text: Object.values(labels).join(" | ") } : localized;
+}
+
+/** Core 6.16-11, 6.16-21 and 7.2-6: the final review shows each term the fault names, wrongly. */
+function omitSeededTerm(shown: AuthorizationReviewTerms, fault?: AuthorizationFault): AuthorizationReviewTerms {
+  switch (fault) {
+    case "6.16-11":
+      return { ...shown, retention: null };
+    case "6.16-21":
+      return { ...shown, expiresAt: null };
+    case "7.2-6":
+      return { ...shown, streams: shown.streams.map((stream) => ({ ...stream, instance_ids: [] })) };
+    default:
+      return shown;
+  }
+}
+
 export function renderReview(
   params: URLSearchParams,
   clientId: string,
@@ -181,8 +222,16 @@ export function renderReview(
   const display = inlineDisplay(params);
   const inlineName = typeof display?.name === "string" && display.name.trim() ? display.name : undefined;
   const { names, trusted } = identity;
-  const resolvedName = names.registration ?? names.statement ?? names.binding ?? inlineName;
-  const requester = resolvedName ?? clientId;
+  // Core 6.R1030-1: the fault drops the validated names, so only the client-supplied name can show.
+  // Core 6.R1029-1: the best available source wins; the fault prefers the weakest source.
+  const validatedName =
+    fault === "6.R1030-1"
+      ? undefined
+      : fault === "6.R1029-1"
+        ? (names.binding ?? names.statement ?? names.registration)
+        : (names.registration ?? names.statement ?? names.binding);
+  const resolvedName = validatedName ?? inlineName;
+  const requester = requesterFor(resolvedName, clientId, fault);
   const trustLabel = trusted ? "Trust registry member" : null;
   const links = displayLinks(display);
   const claims = object(detail.client_claims)?.commitments;
@@ -190,68 +239,81 @@ export function renderReview(
     ? claims.filter((value): value is string => typeof value === "string").map((value) => value.normalize("NFC"))
     : [];
   const [claim] = normalized;
-  const localized = declarationLabel(
-    fault === "AS-34a" ? "" : `${options.language ?? ""} ${params.get("ui_locales") ?? ""}`
-  );
+  const localized = localizedLabel(options.language, params.get("ui_locales") ?? "", fault);
   const shownLabel =
-    declarationText === undefined ? localized : { member: "display.name", language: null, text: declarationText };
+    declarationText === undefined
+      ? chosenLabel(localized, fault)
+      : { member: "display.name", language: null, text: declarationText };
   const statements = disclosure(terms.retention, fault);
   const timeExplanation = timeDisclosure(terms.streams, terms.access_mode === "continuous" && fault !== "AS-28a");
-  const shown: AuthorizationReviewTerms = {
-    accessMode: terms.access_mode,
-    clientId,
-    clientDisplay: { name: requester, ...links },
-    requesterLabel: requester,
-    positiveTrustIndicator: trustLabel,
-    purposeCode: terms.purpose_code,
-    ...(terms.purpose_description === undefined ? {} : { purposeDescription: terms.purpose_description }),
-    expiresAt: options.expiresAt ?? null,
-    streams: terms.streams,
-    retention: terms.retention ?? null,
-    declarationLabel: shownLabel,
-    earlierDeclarationLabels: [],
-    disclosureStatements: statements,
-    ...(timeExplanation ? { timeExplanation, timeExplanationLanguage: "en" } : {}),
-    ...(claim === undefined
-      ? {}
-      : {
-          claimPresentation: {
-            claim,
-            attributedTo: fault === "AS-7a" ? null : clientId,
-            claimTreatment: "client assertion",
-            declarationTreatment: "publisher description",
-            fieldTreatment: "enforced access",
-            purposeTreatment: "structured policy",
-          },
-          clientClaims: normalized,
-        }),
-  };
-  return { shown, renderedHtml: renderReviewHtml(shown, links, !resolvedName, fault) };
+  const shown = omitSeededTerm(
+    {
+      accessMode: terms.access_mode,
+      clientId,
+      clientDisplay: { name: requester, ...links },
+      requesterLabel: requester,
+      positiveTrustIndicator: trustLabel,
+      purposeCode: terms.purpose_code,
+      // Core 6.R1091-2: when the description is present, the review displays it; the fault drops it.
+      ...(terms.purpose_description === undefined || fault === "6.R1091-2"
+        ? {}
+        : { purposeDescription: terms.purpose_description }),
+      expiresAt: options.expiresAt ?? null,
+      streams: terms.streams,
+      retention: terms.retention ?? null,
+      declarationLabel: shownLabel,
+      earlierDeclarationLabels: [],
+      disclosureStatements: statements,
+      ...(timeExplanation ? { timeExplanation, timeExplanationLanguage: "en" } : {}),
+      ...(claim === undefined
+        ? {}
+        : {
+            claimPresentation: {
+              claim,
+              attributedTo: fault === "AS-7a" ? null : clientId,
+              // Core 6.R1069: the claim keeps its own treatment, distinct from the enforced and policy categories.
+              claimTreatment: fault === "6.R1069-2" ? "enforced access" : "client assertion",
+              declarationTreatment: "publisher description",
+              fieldTreatment: "enforced access",
+              purposeTreatment: "structured policy",
+            },
+            clientClaims: normalized,
+          }),
+    },
+    fault
+  );
+  // Core 6.R1034-2: the fault renders the client-supplied logo in the consent UI without verification or proxying.
+  const logo = fault === "6.R1034-2" && typeof display?.logo_uri === "string" ? display.logo_uri : undefined;
+  return { shown, renderedHtml: renderReviewHtml(shown, links, !resolvedName, fault, logo) };
 }
 
 function renderReviewHtml(
   shown: AuthorizationReviewTerms,
   links: Readonly<Record<string, string>>,
   missingName: boolean,
-  fault?: AuthorizationFault
+  fault?: AuthorizationFault,
+  logo?: string
 ): string {
   const literal = fault === "5.10-8" ? (value: string) => escapeHtml(escapeHtml(value)) : escapeHtml;
+  // Core 6.5-5: each display value and each client-authored value is isolated in its own direction; the fault drops it.
+  const dir = fault === "6.5-5" ? "" : ' dir="auto"';
   const requester = shown.requesterLabel ?? "";
   const trustLabel = shown.positiveTrustIndicator;
   const declaration = shown.declarationLabel?.text ?? "";
   const label = fault === "AS-49" ? escapeHtml(escapeHtml(declaration)) : escapeHtml(declaration);
   const attribution = shown.claimPresentation?.attributedTo ? `${literal(requester)} says: ` : "";
   return [
-    `<h1 dir="auto">${literal(requester)}</h1>`,
+    `<h1${dir}>${literal(requester)}</h1>`,
     ...(missingName ? ["<p>The app did not provide a display name.</p>"] : []),
     trustLabel ? `<p data-kind="trust">${escapeHtml(trustLabel)}</p>` : "<p>Unverified app</p>",
     `<span data-kind="monogram" aria-hidden="true">${literal(Array.from(requester)[0] ?? "")}</span>`,
     ...Object.entries(links).map(([member, target]) => `<a href="${escapeHtml(target)}">${member}</a>`),
-    `<p data-kind="declaration" dir="auto">${label}</p>`,
-    `<p data-kind="purpose" dir="auto">${literal(shown.purposeDescription ?? shown.purposeCode ?? "")}</p>`,
+    ...(logo === undefined ? [] : [`<img src="${escapeHtml(logo)}" alt="">`]),
+    `<p data-kind="declaration"${dir}>${label}</p>`,
+    `<p data-kind="purpose"${dir}>${literal(shown.purposeDescription ?? shown.purposeCode ?? "")}</p>`,
     `<pre data-kind="access">${escapeHtml(JSON.stringify(shown.streams))}</pre>`,
     "<p>Envelope identifiers are included in every disclosed record.</p>",
-    ...(shown.clientClaims ?? []).map((claim) => `<p data-kind="claim" dir="auto">${attribution}${literal(claim)}</p>`),
+    ...(shown.clientClaims ?? []).map((claim) => `<p data-kind="claim"${dir}>${attribution}${literal(claim)}</p>`),
     ...(shown.timeExplanation ? [`<p>${escapeHtml(shown.timeExplanation)}</p>`] : []),
     ...(shown.disclosureStatements ?? []).map(({ text }) => `<p>${escapeHtml(text)}</p>`),
   ].join("\n");

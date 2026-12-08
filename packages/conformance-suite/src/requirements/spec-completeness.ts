@@ -4,6 +4,7 @@
 import { uncitedSentences } from "./citation-occurrences.ts";
 import { SPEC_RECOMMENDATION_EXCLUSIONS, SPEC_SENTENCE_EXCLUSIONS } from "./exclusions.ts";
 import type { ClauseEntry } from "./matrix.ts";
+import { clauseSection } from "./matrix.ts";
 import type { KeywordFamily, NormativeBlock, SpecSentence } from "./spec-scan.ts";
 import {
   hasKeywordFamily,
@@ -45,7 +46,7 @@ function familyCoverage(
     sentences.filter(({ sentence }) => hasKeywordFamily(sentence.text, family))
   );
   const quotes = clauses
-    .filter((clause) => clause.level === family && clause.clauseId.split(".")[0] === section)
+    .filter((clause) => clause.level === family && clauseSection(clause.clauseId) === section)
     .flatMap((clause) => {
       const locations = locate(clause.text, section, clause.specAnchor);
       return locations ? [{ text: clause.text, locations }] : [];

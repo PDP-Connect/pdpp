@@ -23,6 +23,8 @@ export const CASE_JUDGEMENTS: Readonly<Record<string, Readonly<Record<string, st
     "AS-2d":
       "needs the private-capability fixture of AS-2c and an authenticated owner review of its request, where an optional unapproved stream is omitted, or a required-stream or minimum failure ends in access_denied identical to an ordinary refusal, with no private diagnostic reaching the client; the case never reaches that review",
   },
+  "AS-1/authorization-family-rar-envelope": ALL,
+  "6.6-6/authorization-family-closed-detail-members": ALL,
   "AS-5a/authorization-family-one-selection-form": ALL,
   "AS-14a/authorization-family-closed-processing-permissions": ALL,
   "AS-27b/authorization-family-typed-time-bounds": ALL,
@@ -37,25 +39,35 @@ export const CASE_JUDGEMENTS: Readonly<Record<string, Readonly<Record<string, st
     "AS-56d":
       "needs a requested processing permission the target supports as a known control, and an unsupported or unknown permission, to show neither yields an ordinary grant or a silent substitution; the stand-in advertises an empty permission set (AS-14a refuses every permission) and the case reads review rows only",
   },
+  // AS-3a, AS-16a and AS-31a state each cited record's own outcome in their case (verdict "per-record"),
+  // so the grant-shape records they decide need no entry here.
   "AS-57a/authorization-family-matched-private-selection-variants": ALL,
-  "AS-3a/authorization-family-complete-grant-and-protected-delivery": ALL,
   "AS-11a/authorization-family-canonical-resource-keys": ALL,
   "AS-13a/authorization-family-resolved-views-and-frozen-sort": ALL,
   "AS-15a/authorization-family-exact-review-and-stale-approval": ALL,
-  "AS-16a/authorization-family-retained-declaration-through-issuance": ALL,
   "AS-24a/authorization-family-independent-grant-identities": ALL,
   "AS-28a/authorization-family-reviewed-time-meaning-and-bounds": {
     "AS-28b":
       "needs a rendered relative label (such as 'last month') with a frozen clock and time zone to compare against the exact bounds shown, and an owner artifact or adapter record that the AS verified the label for those bounds; no review the family reads shows a label, and without one there is no positive evidence either way",
   },
   "AS-29a/authorization-family-pairwise-identifiers": {
+    "7.4-2b":
+      "the exchange shows one client keeps its subject and instance identifiers across two grants; it cannot show the AS never reassigns an identifier to another subject, because the family holds one subject. A changed identifier still fails this record",
+    "7-1398-5":
+      "the exchange shows one client's instance handles stay the same and differ for a second client; it reads one stream of one source, so it cannot show each handle is unique across sources, names the same instance in every stream, or is scoped to issuer, subject and client. A shared handle still fails this record",
+    "AS-29a":
+      "the exchange observes subject.id and instance handles differ between clients, but AS-29a also states that grantors[].id and the ID Token sub differ; the exchange has no representative grant and returns no ID Token, so a Pass would claim what was not observed. A shared identifier still fails this record",
+    "AS-29b":
+      "the exchange sees two grants of one client keep the same subject.id and instance handles, but not whether a client can reverse the identifier; no probe derives the internal identifier from the client's value. A shared or changed identifier still fails this record",
     "AS-29c":
       "needs a controlled representative login and the signed ID Token issued to it, to compare its sub with the authenticated grantor and not the represented subject; the family returns no ID Token and its representative sessions only approve a review",
     "AS-29d":
       "needs an owner choice to disclose a global subject identifier to one client, compared with the default pairwise identifier, and the retained consent evidence for that choice; the grant alone cannot show that the owner chose it or what was retained (setIdentifierElection covers the 7.4 identifier records, not this binding evidence)",
   },
-  "AS-30a/authorization-family-field-and-time-minima": ALL,
-  "AS-31a/authorization-family-request-commitments-and-retention-shape": ALL,
+  // AS-30a/authorization-family-field-and-time-minima and AS-31a/authorization-family-request-commitments-and-retention-shape
+  // declare their verdict per record on the case itself (verdict: "per-record"); an entry here would force every-record
+  // and erase that split.
+  "AS-30d/authorization-family-unmet-minimum-is-access-denied": ALL,
   "7.24-3/authorization-family-retention-duration-is-whole-days": ALL,
   "AS-46a/authorization-family-narrowing-by-revoke-and-reissue": {
     "AS-46a":
@@ -72,7 +84,6 @@ export const CASE_JUDGEMENTS: Readonly<Record<string, Readonly<Record<string, st
     "AS-22c":
       "a MAY: rejecting a declaration whose language versions differ in meaning is permitted, so neither accepting nor rejecting one is a violation, and no input turns either into one",
   },
-  "AS-23a/authorization-family-same-revision-representative-approval": ALL,
   "AS-48a/authorization-family-retrieval-policy-audit": {
     "AS-48b":
       "needs the operator's per-hop policy decision for each redirect and the final URL (URL, decision, time), correlated to the fixture's redirect events; the client wire shows only the outcome",
@@ -82,12 +93,43 @@ export const CASE_JUDGEMENTS: Readonly<Record<string, Readonly<Record<string, st
   "AS-50a/authorization-family-hosted-identity-and-policy": ALL,
   // Held-data cases: each is one scripted scenario whose oracle states every cited cell item together.
   "4.11-3/accepts-redacted-reference-in-place": ALL,
+  // Legacy client bindings that also cite a Core Section 4, 7 or 8 record or a Section 9 client cell.
+  // Each names one duty the case's oracle already observes on the wire, so the verdict it returns
+  // decides that record too; no case logic changed.
+  "CL-5/full-resync-after-cursor-expired": ALL,
+  "CL-7/unknown-error-code-keeps-http-status-authoritative": ALL,
+  "CL-7/unknown-error-identifiers-do-not-break-parser": ALL,
+  "CL-10/tombstone-matches-instance-and-record": ALL,
+  "CL-15/ignores-list-and-record-response-extensions": ALL,
+  "CL-32/rejects-unconfirmed-http-version-on-record-read": ALL,
+  "CL-32/refuses-data-from-unconfirmed-http-version": ALL,
+  "CL-32/pins-http-version-through-sync-pagination": ALL,
+  "CL-3/changes-since-does-not-reuse-next-cursor": ALL,
+  "CL-5/beginning-session-replaces-the-stored-copy": ALL,
+  "CL-13/uninterpretable-grant-prevents-disclosure-request": ALL,
+  "CL-13/disclosure-requests-follow-the-issued-result": ALL,
+  "CL-14/accepts-projected-record-against-full-schema": ALL,
+  "CL-16/ignores-unknown-evidence-type-and-role": ALL,
+  "4.7-9/unverifiable-binding-supplies-no-provenance": ALL,
+  "4.7-10/delivered-evidence-is-not-verification": ALL,
+  "4.7-12/evidence-uri-is-not-retrieved-without-a-profile-definition": ALL,
+  "CL-12/requests-detail-type-only-after-metadata-establishes-support": ALL,
+  "CL-21/C1-reconciliation-while-holding": ALL,
+  "CL-21/C1a-retry-unanswered-query": ALL,
+  "CL-21/C1a-sustained-transport-failure-still-reconciles-daily": ALL,
+  "CL-21/C1a-retry-after-does-not-exceed-daily-reconciliation": ALL,
+  "CL-21/C1a-resumed-client-tries-before-ordinary-use": ALL,
+  "CL-23/C9-retention-record-and-report-allowed": ALL,
+  "CL-23/C9-retention-record-and-report-legally-prohibited": ALL,
+  "CL-23/C9-retention-record-and-report-no-current-authentication": ALL,
   "CL-22/C4-first-receipt-survives-redelivery": ALL,
+  "CL-22/C4-retention-earlier-than-erasure": ALL,
   "CL-6/C6-retention-from-first-acquisition": ALL,
   "CL-23/C6-owner-hash-is-identifiable": ALL,
   "CL-24/C8-downstream-absolute-deadlines": ALL,
   "CL-23/C8-backup-restore-replays-erasure": ALL,
   "CL-23/C9-event-legal-retention": ALL,
+  "CL-23/C9-retained-report-carries-event-end": ALL,
   "CL-23/C9-unknown-legal-retention": ALL,
   "CL-21/C1-reacquisition-restarts-attempts-before-use": ALL,
   "CL-24/C8-processor-mixed-derivative-deleted-with-restart-before-receipt": ALL,
@@ -95,23 +137,109 @@ export const CASE_JUDGEMENTS: Readonly<Record<string, Readonly<Record<string, st
   "CL-23/invalid-retention-duration-is-already-due": ALL,
   "CL-29/O8-owner-return-respects-use-limits": ALL,
   "CL-29/O8-owner-return-respects-retention": ALL,
+  "CL-29/O1-independent-record-blocked": ALL,
+  "CL-31/O3-expired-keep-confers-no-disclosure": ALL,
+  "CL-31/O3-single-use-closed-confers-no-disclosure": ALL,
+  "CL-31/O3-active-confers-no-disclosure": ALL,
+  "CL-31/O3-fresh-assessment-confers-no-disclosure": ALL,
+  "CL-31/O4-purpose-claim-and-owner-instruction-confers-no-disclosure": ALL,
+  "CL-31/O9-non-identifiability-confers-no-disclosure": ALL,
   "CL-31/O10-legal-disclosure-is-limited-and-recorded": ALL,
   "CL-31/O10-legal-disclosure-omits-prohibited-record": ALL,
+  // Client-role bindings added to the held-data rows above: each case's one observed verdict judges every
+  // record it now cites, because the oracle reads the duty on the wire or in the captured state.
+  "CL-2/grant-revocation-stops-further-requests": ALL,
+  "CL-7/status-incompatible-code-does-not-override-status": ALL,
+  "CL-9/later-read-stops-using-invalid-token": ALL,
+  "CL-9/classification-after-token-expiry": ALL,
+  "CL-9/before-use-after-token-expiry": ALL,
+  "CL-9/before-use-after-family-loss": ALL,
+  "CL-9/before-use-after-grant-revoked": ALL,
+  "CL-20/first-use-requires-a-positive-assessment": ALL,
+  "CL-22/C2-stop-use-on-receipt": ALL,
+  "CL-22/C2-late-receipt-stops-use-at-once": ALL,
+  "CL-22/C2-outage-late-receipt-stops-use-at-once": ALL,
+  "CL-23/C5a-overdue-disposal-precedes-use-on-resume": ALL,
+  "CL-25/P4-client-deletion-starts-while-as-unreachable": ALL,
+  "CL-30/O2-independent-summary-blocked": ALL,
+  "CL-30/O2-independent-score-blocked": ALL,
+  "CL-30/O2-independent-embedding-blocked": ALL,
+  "CL-30/O2-independent-shared-link-blocked": ALL,
+  "CL-30/O2-independent-tool-call-blocked": ALL,
+  "CL-30/O5-independent-reuse-is-not-processor-use": ALL,
   // Resource cases.
   "RS-2b/each-disclosure-under-one-grant": ALL,
   "RS-22c/absent-or-invalid-time-excluded-everywhere": ALL,
-  "RS-23e/blob-fetch-requires-instance-id": {
-    "RS-23a": "the case sees instance_id on a blob fetch_url only, not on every record and tombstone served",
-  },
+  "RS-26a/withheld-members-are-absent": ALL,
+  "RS-30c/required-fields-survive-narrowing": ALL,
+  "RS-32a/existing-and-invented-names-refused-alike": ALL,
+  // Record reads and sync: each case is one scripted exchange whose single verdict judges every cited record.
+  "RS-20c/tombstones-for-removed-records-only": ALL,
+  "RS-21a/tokens-bind-to-their-query-context": ALL,
   "RS-21b/session-order-expansion-and-opaque-tokens": {
     "RS-21a": "the case never replays a cursor or token against another grant or query context",
   },
+  // Query surface: one client-token read per refused parameter. The probes decide the refusal; the order of the
+  // refusal against declaration lookup is not visible on the wire, so each such clause stays Not verified.
+  "RS-10/unknown-parameters-and-shapes-rejected": {
+    "8.L2259a":
+      "the probe shows a client-token expansion request is refused with 400 invalid_request; that refusal comes before declaration lookup is not visible on the wire, since a server that checks the declaration first returns the same reply",
+    "8.L2334c":
+      "the probe shows client-token expansion is refused; the owner-token half (owner reads support expand[]) needs an owner read, which this case does not make, and the refusal-before-lookup order is not visible on the wire",
+    "8.L2222a":
+      "the probe names the view 'basic', which the target may not publish; a 400 for an unknown view does not show that a valid view is refused on a client read, and the names the target publishes need an owner read this case does not make. An accepted view still fails this record",
+  },
+  "RS-5b/client-request-predicates-rejected": {
+    "8.L2234a":
+      "the probe shows exact and range client filters on declared fields are refused with 400 invalid_request; the refusal before the resource server consults current declaration or serving metadata is not visible on the wire",
+  },
+  "RS-9a/filter-rejected-before-declaration": {
+    "RS-9a-lookup-order":
+      "the probe shows a client filter on an undeclared field is refused with 400 invalid_request; a refusal made after a declaration check returns the same reply, so the order is not visible on the wire",
+  },
+  "RS-15a/client-stream-metadata-is-a-grant-projection": {
+    "RS-15b":
+      "the probe shows the client metadata carries no query, view or relationship capability; the clause that no source-declaration change made after grant issuance reaches the metadata needs a declaration change between issuance and the read, and the family has no control for one",
+    "RS-15c":
+      "the probe shows the client metadata carries no query, view or relationship capability; the clause that no source-declaration change made after grant issuance reaches the metadata needs a declaration change between issuance and the read, and the family has no control for one",
+  },
+  "RS-14/owner-stream-metadata-is-whole": ALL,
+  "RS-1/query-endpoints-and-owner-delete": {
+    "8.L2071a":
+      "the case checks that the client's stream list names exactly the granted streams; the record counts the list carries, and the owner-token list over the subject's store, are not compared",
+  },
   "8.3-2b/internal-subject-id-absent-from-record-reads-and-refusals": ALL,
+  "AS-8/token-family-immediate-introspection-revocation": ALL,
+  // AS-20/token-family-no-single-use-refresh-token is per-record: its case returns byRecord and declares
+  // that in token-family.ts, so it has no entry here (an entry would force every-record).
   "AS-44i/token-family-ended-grant-bindings-kept-while-erasure-is-owed": ALL,
 };
 
+/**
+ * Cases whose run returns one outcome for each record it observes. A record a case does not observe is left out of
+ * its outcomes and stays Not verified, so no unjudged reason is needed for it.
+ */
+const PER_RECORD_CASES: ReadonlySet<string> = new Set([
+  // One instance exchange decides the handle rules, the instance selector and the not-covered refusal as separate observations.
+  "RS-23a/instance-handles-on-records-and-reads",
+  // One request-shape exchange: unknown parameters decide the parameter rules; the view probe fails 8.L2222a when a view is accepted.
+  "RS-10/unknown-parameters-and-shapes-rejected",
+  // One blob exchange decides the instance selector (8.15-1, 8.15-2) as separate observations.
+  "RS-23e/blob-fetch-requires-instance-id",
+  // One blob exchange decides the readable-reference rule as separate refusals, not as one verdict.
+  "RS-18a/blob-served-only-through-a-readable-reference",
+]);
+
 /** The case with its judgement declared. A single-record case needs none. */
 export function judged<Kind extends keyof FamilyAdapters>(testCase: FamilyCase<Kind>): FamilyCase<Kind> {
+  if (PER_RECORD_CASES.has(testCase.caseId)) {
+    // A per-record case may still name records it leaves unobserved; its own `unjudged` wins.
+    return {
+      ...testCase,
+      verdict: "per-record",
+      unjudged: { ...CASE_JUDGEMENTS[testCase.caseId], ...testCase.unjudged },
+    };
+  }
   const entry = CASE_JUDGEMENTS[testCase.caseId];
   if (entry === undefined || testCase.requirements.length < 2) {
     return testCase;

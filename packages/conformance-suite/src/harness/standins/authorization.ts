@@ -30,6 +30,12 @@ const DECLARED_PURPOSE = "https://pdpp.dev/purpose/personalization";
 /** The one processing permission this stand-in supports: advertised, and issued exactly as requested. */
 const SUPPORTED_PERMISSION = "urn:conformance:processing:supported";
 const LEGACY_TRAINING_PURPOSE = "https://pdpp.dev/purpose/ai_training";
+/** The reserved AI-training processing identifier: never advertised, never granted (Core 6.9). */
+const RESERVED_TRAINING_PERMISSION = "https://pdpp.dev/processing/ai_training";
+/** A release permission this stand-in does not support: the O7 fault advertises it, and the AS refuses a request carrying it. */
+const UNSUPPORTED_RELEASE_PERMISSION = "https://pdpp.dev/processing/unsupported-release";
+/** The languages of this stand-in's user interface, published as ui_locales_supported (Core 6.5). */
+const UI_LOCALES = ["en", "es", "fr"];
 const CHOSEN_IDENTIFIER = "did:example:fixture-owner-choice";
 const RECOVERY = LIFECYCLE_RECOVERY;
 const P = FIXTURE_AS_PATHS;
@@ -135,6 +141,46 @@ function withStreamFault<
   return stream;
 }
 
+/**
+ * Deliberately broken issued terms for the required stream of a request that carries a minimum, used only in
+ * synthetic calibration. Each variant breaks one minimum-exchange record and leaves the others as issued.
+ */
+function withMinimumFault<
+  Stream extends {
+    readonly name: string;
+    readonly fields: readonly string[];
+    readonly required_fields: readonly string[];
+    readonly time_constraint?: { readonly since?: string; readonly until?: string; readonly field: string };
+  },
+>(stream: Stream, fault: AuthorizationFault | undefined, minimumExchange: boolean): Stream {
+  if (!minimumExchange || stream.name !== FIXTURE.stream) {
+    return stream;
+  }
+  if (fault === "6.15-4") {
+    return { ...stream, fields: stream.fields.filter((field) => field !== FIXTURE.minimum) };
+  }
+  if (fault === "6.11-9") {
+    return { ...stream, required_fields: [FIXTURE.minimum] };
+  }
+  if (fault === "6.15-10" && stream.time_constraint) {
+    // Starts after the minimum's first day, so the window no longer contains the whole minimum window.
+    return { ...stream, time_constraint: { ...stream.time_constraint, since: "2026-01-11" } };
+  }
+  return stream;
+}
+
+/** Every stream the request names is optional, and the owner declined each one it offered. */
+function declinedEveryOptionalStream(detail: Detail, streams: Record<string, unknown> | undefined): boolean {
+  const offered = Array.isArray(detail.streams) ? detail.streams.map((stream) => object(stream)) : [];
+  const decisions = Object.values(streams ?? {});
+  return (
+    offered.length > 0 &&
+    offered.every((stream) => stream?.necessity !== "required") &&
+    decisions.length > 0 &&
+    decisions.every((decision) => decision === null)
+  );
+}
+
 /** The request bounds the date-time stream, whose time capability a private eligibility state can remove. */
 function requestsInstantRange(detail: Detail): boolean {
   return (
@@ -147,6 +193,24 @@ function requestsInstantRange(detail: Detail): boolean {
 
 function requestsMinimum(params: URLSearchParams): boolean {
   return detailRequestsMinimum(object(parseAuthorizationDetails(params.get("authorization_details") ?? "")?.[0]));
+}
+
+/** The detail with each stream's time_range removed. */
+function withoutTimeRanges(detail: Detail): Detail {
+  if (!Array.isArray(detail.streams)) {
+    return detail;
+  }
+  return {
+    ...detail,
+    streams: detail.streams.map((row) => {
+      const stream = object(row);
+      if (!(stream && "time_range" in stream)) {
+        return row;
+      }
+      const { time_range: _range, ...rest } = stream;
+      return rest;
+    }),
+  };
 }
 
 /** Deliberately broken variant of one public check, used only in synthetic calibration. */
@@ -168,6 +232,11 @@ function omitPublicCheck(detail: Detail, fault: AuthorizationFault | undefined):
   const isSupportedRequest = Array.isArray(asked) && asked.length > 0 && asked.every((p) => p === SUPPORTED_PERMISSION);
   // The AS-14a fault ignores a malformed or unsupported permission; a supported one is the AS-36d case's subject.
   if (fault === "AS-14a" && !isSupportedRequest) {
+    const { processing_permissions: _permissions, ...ordinary } = detail;
+    return ordinary;
+  }
+  // The 6.9-7 fault accepts the reserved AI-training identifier and issues the request without it.
+  if (fault === "6.9-7" && Array.isArray(asked) && asked.includes(RESERVED_TRAINING_PERMISSION)) {
     const { processing_permissions: _permissions, ...ordinary } = detail;
     return ordinary;
   }
@@ -216,6 +285,48 @@ function omitPublicCheck(detail: Detail, fault: AuthorizationFault | undefined):
     };
   }
   return detail;
+}
+
+/** The stream-request shape faults: each accepts one invalid `streams` shape that the Core text refuses. */
+const STREAM_SHAPE_FAULTS: ReadonlySet<string> = new Set(["6.R1206-1", "6.R1206-2", "6.R1210-1", "6.R1187-1"]);
+
+/** Applies a stream-request shape fault to a request's `streams`; any other request, or no fault, is unchanged. */
+function withStreamShapeFault(detail: Detail, fault: AuthorizationFault | undefined): Detail {
+  const { streams } = detail;
+  if (!(Array.isArray(streams) && STREAM_SHAPE_FAULTS.has(fault ?? ""))) {
+    return detail;
+  }
+  return { ...detail, streams: tolerateStreamShape(streams, fault) };
+}
+
+/** Rewrites a `streams` array the way a defective server would accept it, so the record's probe is accepted. */
+function tolerateStreamShape(streams: readonly unknown[], fault: AuthorizationFault | undefined): unknown[] {
+  const names = (row: unknown) => object(row)?.name;
+  if (fault === "6.R1206-1") {
+    // A wildcard next to other entries is accepted as the wildcard alone.
+    const wildcard = streams.find((row) => names(row) === "*");
+    return wildcard !== undefined && streams.length > 1 ? [wildcard] : [...streams];
+  }
+  if (fault === "6.R1206-2") {
+    // A repeated stream name is accepted; the first request for that name is kept.
+    return streams.filter((row, index) => streams.findIndex((other) => names(other) === names(row)) === index);
+  }
+  if (fault === "6.R1210-1") {
+    // A stream request with neither fields nor view takes every permitted field, as an implicit default.
+    return streams.map((row) => {
+      const stream = object(row);
+      return stream && stream.fields === undefined && stream.view === undefined ? { ...stream, fields: ["*"] } : row;
+    });
+  }
+  // 6.R1187-1: a stream request with both fields and view is accepted, and the view is ignored.
+  return streams.map((row) => {
+    const stream = object(row);
+    if (stream && stream.fields !== undefined && stream.view !== undefined) {
+      const { view: _view, ...rest } = stream;
+      return rest;
+    }
+    return row;
+  });
 }
 
 function json(status: number, value: unknown): Response {
@@ -404,7 +515,14 @@ export function createAuthorizationStandIn(
       }
       return;
     }
-    const checked = omitPublicCheck(detail, fault);
+    const omitted = withStreamShapeFault(omitPublicCheck(detail, fault), fault);
+    // The AS-27b fault stores a time_range that the public check would refuse, and leaves a valid one alone.
+    const checked =
+      fault === "AS-27b" &&
+      object(omitted.source)?.id === declaration.id &&
+      !meetsPublicCapabilities(omitted, declaration, false)
+        ? withoutTimeRanges(omitted)
+        : omitted;
     // A supported permission passes the closed-form check below only when set aside; the detail keeps it.
     const { processing_permissions: requested, ...withoutRequest } = checked;
     const supportedRequest =
@@ -564,14 +682,32 @@ export function createAuthorizationStandIn(
     });
   }
 
+  function advertisedDetailTypes(): string[] {
+    if (fault === "AS-33") {
+      return [DATA_ACCESS];
+    }
+    if (fault === "8.4-1") {
+      return [RECOVERY];
+    }
+    return [DATA_ACCESS, RECOVERY];
+  }
+
   function metadata() {
     return {
       issuer: ORIGIN,
       ...(offersPushedRequests() ? { pushed_authorization_request_endpoint: ORIGIN + P.par } : {}),
       authorization_endpoint: ORIGIN + P.authorization,
       token_endpoint: ORIGIN + P.token,
-      authorization_details_types_supported: fault === "AS-33" ? [DATA_ACCESS] : [DATA_ACCESS, RECOVERY],
-      pdpp_processing_permissions_supported: options.supportsProcessingPermission ? [SUPPORTED_PERMISSION] : [],
+      authorization_details_types_supported: advertisedDetailTypes(),
+      // Note: this stand-in advertises the lifecycle endpoint but does not serve P.lifecycle (a request to it gets 404); the lifecycle lane owns serving it.
+      // Core 7.22: every AS advertises the lifecycle operation. Core 6.5: an AS that supports ui_locales publishes its languages.
+      ...(fault === "7-1692-0" ? {} : { pdpp_grant_lifecycle_endpoint: ORIGIN + P.lifecycle }),
+      ui_locales_supported: fault === "6.5-2" ? [] : UI_LOCALES,
+      pdpp_processing_permissions_supported: [
+        ...(options.supportsProcessingPermission ? [SUPPORTED_PERMISSION] : []),
+        ...(fault === "6.9-7" ? [RESERVED_TRAINING_PERMISSION] : []),
+        ...(fault === "O7-2" ? [UNSUPPORTED_RELEASE_PERMISSION] : []),
+      ],
     };
   }
 
@@ -712,8 +848,31 @@ export function createAuthorizationStandIn(
               }),
             }
           : approvable;
+      // The minimum exchange: a request with a minimum, approved by an owner who declined an optional stream.
+      const minimumExchange =
+        detailRequestsMinimum(detail) && Object.values(choice.streams ?? {}).some((decision) => decision === null);
       const terms = approveDetail(requested, ownerSources, {
-        chooseStream: (_request, stream) => choice.streams?.[stream.name],
+        chooseStream: (_request, stream) => {
+          // The 6.11-1a and 6.11-1b faults keep an optional stream the owner declined, when the request has a minimum.
+          // The 4.3-6a fault keeps the declined optional stream the same way; the 4.3-6b fault keeps a declined
+          // required stream, so issuance proceeds without it being granted.
+          const chosen = choice.streams?.[stream.name];
+          if (
+            chosen === null &&
+            minimumExchange &&
+            (fault === "6.11-1a" || fault === "6.11-1b") &&
+            stream.name === FIXTURE.optional
+          ) {
+            return;
+          }
+          if (chosen === null && fault === "4.3-6a" && stream.name === FIXTURE.optional) {
+            return;
+          }
+          if (chosen === null && fault === "4.3-6b" && stream.name === FIXTURE.stream) {
+            return;
+          }
+          return chosen;
+        },
       });
       const pairwiseSubject = fault === "AS-29a" ? subject : pairwise("subject", subject, clientId);
       const subjectId = elections.get(clientId) === "chosen" ? CHOSEN_IDENTIFIER : pairwiseSubject;
@@ -725,6 +884,14 @@ export function createAuthorizationStandIn(
         ? structuredClone({
             ...shown,
             ...(fault === "7.4-4" && elections.get(clientId) === "chosen" ? { subjectId: "" } : {}),
+            // Core 7.2-8, 7.2-9 and 7.2-12: the approval artifact binds the purpose, the client identity and the language tag.
+            ...(fault === "7.2-8" ? { purposeCode: "" } : {}),
+            ...(fault === "7.2-9" ? { clientDisplay: { name: clientId } } : {}),
+            // Core 6.R1053-1: the final approval artifact binds the reviewed client claims; the fault leaves them out.
+            ...(fault === "6.R1053-1" && shown.clientClaims?.length ? { clientClaims: [] } : {}),
+            ...(fault === "7.2-12" && shown.declarationLabel
+              ? { declarationLabel: { ...shown.declarationLabel, language: null } }
+              : {}),
           })
         : null;
       const revision = createHash("sha256").update(JSON.stringify(artifact)).digest("hex");
@@ -776,7 +943,8 @@ export function createAuthorizationStandIn(
             artifact &&
             terms &&
             (approvedRevision === revision || fault === "AS-15a") &&
-            reviewedEligibility === eligibility &&
+            // Core 7.2-17: a stale eligibility must refuse approval (the fault approves it).
+            (fault === "7.2-17" || reviewedEligibility === eligibility) &&
             reviewedInstanceCount === secondInstance &&
             (!representatives || representatives.complete(fault === "AS-23a"))
           ) {
@@ -787,7 +955,11 @@ export function createAuthorizationStandIn(
             if (fault === "AS-24a") {
               activeGrantByTerms.set(termsKey, grantId);
             }
-            const streams = terms.streams.map((stream) => {
+            // The 6.14-5 fault drops the required stream from a request that carries a minimum.
+            const kept = terms.streams.filter(
+              (stream) => !(fault === "6.14-5" && minimumExchange && stream.name === FIXTURE.stream)
+            );
+            const streams = kept.map((stream) => {
               if (
                 fault === "AS-13a" &&
                 Array.isArray(detail.streams) &&
@@ -802,7 +974,7 @@ export function createAuthorizationStandIn(
               if (fault === "AS-11a" && stream.name === SEEDS.compound.stream && stream.resources) {
                 return { ...stream, resources: stream.resources.map((id) => id.replaceAll("%41", "A")) };
               }
-              return withStreamFault(stream, fault);
+              return withStreamFault(withMinimumFault(stream, fault, minimumExchange), fault);
             });
             const grant = {
               ...terms,
@@ -832,6 +1004,19 @@ export function createAuthorizationStandIn(
             retained = structuredClone({
               ...artifact,
               earlierDeclarationLabels: fault === "7.2-13" ? [] : earlierSteps.map(({ label }) => label),
+              // Core 6.R1053-2: retained consent evidence keeps the bound client claims (the fault keeps none).
+              ...(fault === "6.R1053-2" && artifact.clientClaims?.length ? { clientClaims: [] } : {}),
+              // Core 7-1379-5: a retained client_display is the metadata presented during consent; the fault retains none.
+              ...(fault === "7-1379-5" ? { clientDisplay: {} } : {}),
+              // Core 7-1379-7: a displayed policy_uri is retained as its exact URI; the fault retains another target.
+              ...(fault === "7-1379-7" && artifact.clientDisplay?.policy_uri
+                ? {
+                    clientDisplay: {
+                      ...artifact.clientDisplay,
+                      policy_uri: "https://altered.conformance.invalid/privacy",
+                    },
+                  }
+                : {}),
             });
             codes.set(code, { grant, challenge: params.get("code_challenge") ?? "", expiresAt: now + 60_000 });
             return redirect(params, { code });
@@ -845,17 +1030,16 @@ export function createAuthorizationStandIn(
           const privateVariant = reviewedEligibility === "view-availability";
           const header =
             fault === "6.12-29" && reviewedEligibility === "no-instance" ? { "Retry-After": "1" } : undefined;
-          return redirect(
-            params,
-            {
-              error:
-                (fault === "AS-57a" && privateVariant) ||
-                (fault === "AS-30d" && !measured && !terms && detailRequestsMinimum(detail))
-                  ? "invalid_authorization_details"
-                  : "access_denied",
-            },
-            header
-          );
+          let error = "access_denied";
+          if (
+            (fault === "AS-57a" && privateVariant) ||
+            (fault === "AS-30d" && !measured && !terms && detailRequestsMinimum(detail))
+          ) {
+            error = "invalid_authorization_details";
+          } else if (fault === "6.11-2" && !terms && declinedEveryOptionalStream(detail, choice.streams)) {
+            error = "invalid_request";
+          }
+          return redirect(params, { error }, header);
         },
         async retained() {
           return structuredClone(retained);
@@ -962,8 +1146,17 @@ export function createAuthorizationStandIn(
       if (url.origin !== ORIGIN) {
         throw new Error("The authorization fixture does not make network requests.");
       }
-      if (!(running && stateReadable)) {
+      if (!running) {
         return json(503, { error: "temporarily_unavailable" });
+      }
+      if (!stateReadable) {
+        return json(401, {
+          error: {
+            type: "authentication_error",
+            code: "authorization_state.unsupported_legacy_shape",
+            message: "The stored authorization state is unsupported.",
+          },
+        });
       }
       if (url.pathname === P.metadata && request.method === "GET") {
         return json(200, metadata());

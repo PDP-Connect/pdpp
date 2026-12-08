@@ -148,7 +148,11 @@ const signerKeys = keys();
 const reviewerKeys = keys();
 const pem = (key: ReturnType<typeof keys>["publicKey"]) => key.export({ type: "spki", format: "pem" }).toString();
 const NOW = new Date("2026-12-01T00:00:00Z");
-const verifier = ed25519Verifier({ "Operator Inc": pem(signerKeys.publicKey), Committee: pem(reviewerKeys.publicKey) });
+const verifier = ed25519Verifier(
+  { "Operator Inc": pem(signerKeys.publicKey), Committee: pem(reviewerKeys.publicKey) },
+  undefined,
+  { "Operator Inc": SUBJECT.party.id }
+);
 
 function statement(requirementIds: readonly string[], overrides: Partial<AttestedStatement> = {}): AttestedStatement {
   const body = {
@@ -178,12 +182,13 @@ const assess = (plan: AssessmentPlan) =>
   assessPlan({ subject: { id: "operator-app", version: "1", limits: ["synthetic data"] }, plan, results: [] });
 
 describe("a statement is screened before the report shows it", () => {
-  const plan = planFor(["client"]);
+  // The client plan has no duty left without a case or a slot, so an unobserved duty comes from another role.
+  const plan = planFor(["client", "authorization-server"]);
   const slot = plan.entries.find((entry) => entry.kind === "statement-slot");
   const uncased = plan.entries.find(
     (entry) => entry.kind === "gap" && entry.record.evidenceMethod !== "signed-statement"
   );
-  assert.ok(slot && uncased, "the client plan has a statement slot and an unobserved duty");
+  assert.ok(slot && uncased, "the plan has a statement slot and an unobserved duty");
   const report = assess(plan);
 
   it("closes a planned statement slot, counts it as attested, and leaves the outcome and exit code alone", () => {
@@ -251,7 +256,8 @@ describe("a statement is screened before the report shows it", () => {
 });
 
 describe("the rendered report names every unverified duty and why", () => {
-  const report = assess(planFor(["client"]));
+  // The client plan has no duty with no case, so the duty with no case comes from the authorization server.
+  const report = assess(planFor(["client", "authorization-server"]));
   const text = renderAssessmentText(report);
 
   it("lists each in-scope duty with no case and says who must supply what is missing", () => {
@@ -485,8 +491,8 @@ describe("the AS and RS baseline migrates the same way", () => {
   );
   const migrated = importLegacyAssessment(baseline, { id: "reference", version: "baseline", limits: [] });
 
-  it("keeps all 420 cases with their tallies and an incomplete verdict", () => {
-    assert.equal(migrated.rows.length, 420);
+  it("keeps all 422 cases with their tallies and an incomplete verdict", () => {
+    assert.equal(migrated.rows.length, 422);
     assert.deepEqual(
       migrated.rows.map(({ caseId }) => caseId).sort(byCodeUnit),
       Object.keys(baseline.cases).sort(byCodeUnit)
@@ -494,13 +500,13 @@ describe("the AS and RS baseline migrates the same way", () => {
     assert.doesNotThrow(() => assertNoDrops(Object.keys(baseline.cases), migrated));
     assert.ok(migrated.rows.every(({ subject }) => subject === "reference"));
     assert.deepEqual(migrated.legacyTallies, {
-      pass: 15,
+      pass: 16,
       fail: 10,
       advisory: 1,
       skip: 0,
       unsupported: 0,
       "not-tested": 0,
-      "not-verified": 394,
+      "not-verified": 395,
     });
     assert.equal(migrated.exitCode, 1);
     assert.equal(migrated.counts.notApplicable, 0);

@@ -18,7 +18,7 @@ import type { AttestedStatement } from "../src/report/attestation.ts";
 import { statementPayload, subjectSha256 } from "../src/report/attestation.ts";
 import type { AssessmentReport } from "../src/report/result.ts";
 import type { SubjectPins } from "../src/report/subject.ts";
-import { assessFamilies } from "../src/suite.ts";
+import { ALL_CASES, runAssessedSuite } from "../src/suite.ts";
 import startStandIn from "./fixtures/run-report-target.ts";
 
 const NOT_VERIFIED = /Not verified/u;
@@ -46,12 +46,12 @@ async function direct(fault?: string): Promise<AssessmentReport> {
   if (fault) {
     process.env.PDPP_TEST_FAULT = fault;
   }
-  const adapter = startStandIn();
   try {
-    await adapter.setup();
-    return await assessFamilies(adapter, adapter.roles);
+    // The same run the CLI makes: its legacy cases decide the server records the matrix links to them.
+    const { assessment } = await runAssessedSuite(startStandIn(), ALL_CASES, {}, true);
+    assert.ok(assessment);
+    return assessment;
   } finally {
-    await adapter.teardown();
     if (previous === undefined) {
       Reflect.deleteProperty(process.env, "PDPP_TEST_FAULT");
     } else {
@@ -159,7 +159,10 @@ describe("signed statements through the CLI entry point", () => {
       "--statements",
       file("statements.json", statements),
       "--trust-root",
-      file("root.json", { signers: { "Operator Inc": pem(signer.publicKey) } }),
+      file("root.json", {
+        signers: { "Operator Inc": pem(signer.publicKey) },
+        principals: { "Operator Inc": pins.party.id },
+      }),
       "--subject",
       file("pins.json", pins),
       "--revocations",

@@ -1,7 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { isNonDecision, request } from "../harness/http.ts";
+import { capturedExchanges, isNonDecision, request } from "../harness/http.ts";
 import type {
   LifecycleFixture,
   LifecycleGrantFixture,
@@ -9,9 +9,20 @@ import type {
 } from "../harness/lifecycle-deployment.ts";
 import type { CaseVerdict } from "../harness/runner.ts";
 import { fail, pass } from "../harness/runner.ts";
+import type { Evidence } from "../report/result.ts";
 import { DAY, HOUR, T0, unverified } from "./held-data.ts";
 import type { LifecycleClient, WireObject } from "./lifecycle-case.ts";
-import { deploymentCase, entry, lifecycleCase, lifecycleEndpoint, matches, object, time } from "./lifecycle-case.ts";
+import {
+  deploymentCase,
+  entry,
+  issuedExchange,
+  lifecycleCase,
+  lifecycleEndpoint,
+  matches,
+  object,
+  recorded,
+  time,
+} from "./lifecycle-case.ts";
 
 const dataAccess = "https://pdpp.dev/data-access";
 
@@ -65,7 +76,10 @@ const expiry = deploymentCase(
     if (!(first && grant && fixture.introspect && Number.isFinite(time(grant.expires_at)))) {
       return unverified("No first exchange for a single-use grant with an observed grant expiry and introspection.");
     }
-    const status = object(await fixture.introspect(first.accessToken));
+    const { value: introspected, exchanges: introspection } = await recorded(fixture, async () =>
+      fixture.introspect?.(first.accessToken)
+    );
+    const status = object(introspected);
     if (status.active !== true || status.grant_id !== first.grantId) {
       return unverified("The issued bearer did not introspect as active for the same grant.");
     }
@@ -87,7 +101,7 @@ const expiry = deploymentCase(
       }
     }
     return expiresAt > T0 && expiresAt <= time(grant.expires_at)
-      ? pass()
+      ? pass(introspection)
       : fail("The active first token had a non-future expiry or outlasted its grant.");
   }
 );
@@ -147,7 +161,10 @@ const window = lifecycleCase(
     await fixture.advanceTo(expiresAt);
     const controlStatus = object(await fixture.introspect(control.accessToken));
     const controlRead = await fixture.readObservation(control.accessToken);
-    const after = object(await fixture.introspect(first.accessToken));
+    const { value: afterBody, exchanges: afterIntrospection } = await recorded(fixture, async () =>
+      fixture.introspect?.(first.accessToken)
+    );
+    const after = object(afterBody);
     let expiredRead: Awaited<ReturnType<NonNullable<LifecycleFixture["readObservation"]>>> | undefined;
     try {
       expiredRead = await fixture.readObservation(first.accessToken);
@@ -178,7 +195,10 @@ const window = lifecycleCase(
       return unverified("The independent continuous grant could not read at the boundary.");
     }
     return after.active === false && read === 401
-      ? pass()
+      ? pass([
+          ...afterIntrospection,
+          ...capturedExchanges({ status: expiredRead.status, request: expiredRead.request }),
+        ])
       : unverified("The expired token did not produce both inactive introspection and HTTP 401.");
   }
 );
@@ -200,7 +220,7 @@ const eligibility = deploymentCase(
       return fail("The single-use-only token response included a refresh token.");
     }
     return control?.refreshToken && object(control.tokenResponseBody).refresh_token === control.refreshToken
-      ? pass()
+      ? pass([...issuedExchange(first), ...issuedExchange(control)])
       : unverified("Requires observed continuous refresh support and a single-use-only Core exchange.");
   }
 );
@@ -219,7 +239,7 @@ const discovery = deploymentCase(
       return unverified("RFC 8414 metadata was unavailable or undecodable.");
     }
     return sameUrl(object(metadata.json).revocation_endpoint, fixture.revocationUrl)
-      ? pass()
+      ? pass([metadata.evidence])
       : fail("The advertised revocation endpoint did not match the supported RFC 7009 endpoint.");
   }
 );
@@ -236,7 +256,7 @@ const lifecycleDiscovery = deploymentCase(
       return unverified("A decoded OAuth metadata document for the lifecycle discovery duty.");
     }
     return lifecycleEndpoint(metadata.pdpp_grant_lifecycle_endpoint)
-      ? pass()
+      ? pass([response.evidence])
       : fail("Decoded OAuth metadata did not advertise a well-formed lifecycle endpoint.");
   }
 );
@@ -259,7 +279,9 @@ const dispositions = lifecycleCase(
       // biome-ignore-end lint/performance/noAwaitInLoops: Each response is observed before the next family is created.
     }
     return (
-      verdicts.find(({ outcome }) => outcome === "fail") ?? verdicts.find(({ outcome }) => outcome !== "pass") ?? pass()
+      verdicts.find(({ outcome }) => outcome === "fail") ??
+      verdicts.find(({ outcome }) => outcome !== "pass") ??
+      pass(verdicts.flatMap((verdict) => (verdict.outcome === "pass" ? (verdict.evidence ?? []) : [])))
     );
   }
 );
@@ -297,8 +319,10 @@ async function dispositionTrial(
     }
     await fixture.advanceTo(at + HOUR);
     let afterResponse: WireObject | undefined;
+    let stateExchange: Evidence | undefined;
     try {
       const observation = await query(grant);
+      stateExchange = observation.evidence;
       afterResponse = lifecycleDecision(observation, grant);
     } catch {
       return unverified("The post-revocation state query did not produce a decoded decision.");
@@ -339,7 +363,8 @@ async function dispositionTrial(
     if (refreshVerdict?.outcome !== undefined) {
       return unverified("The disposition response or its independent family-state observation was unavailable.");
     }
-    return pass();
+    // The revocation answer and the lifecycle query after it decide the disposition.
+    return pass(stateExchange ? [response.evidence, stateExchange] : [response.evidence]);
   } catch {
     return unverified("The disposition trial did not produce all required independent observations.");
   }
@@ -502,14 +527,18 @@ const upgrade = lifecycleCase(
     if (linkedVerdict) {
       return linkedVerdict;
     }
-    return freshAfterUpgradeVerdict(fixture, missing);
+    const fresh = await freshAfterUpgradeVerdict(fixture, missing);
+    return fresh.outcome === "pass" ? pass([...(unlinkedVerdict.evidence ?? []), ...(fresh.evidence ?? [])]) : fresh;
   }
 );
 
 async function unlinkedFamilyVerdict(fixture: LifecycleFixture, missing: LifecycleGrantFixture): Promise<CaseVerdict> {
   let status: WireObject = {};
+  let introspection: readonly Evidence[] = [];
   try {
-    status = object(await fixture.introspect?.(missing.accessToken));
+    const observed = await recorded(fixture, async () => fixture.introspect?.(missing.accessToken));
+    status = object(observed.value);
+    introspection = observed.exchanges;
   } catch {
     // The status query remains unresolved; keep checking the independent read and refresh observations.
   }
@@ -545,7 +574,13 @@ async function unlinkedFamilyVerdict(fixture: LifecycleFixture, missing: Lifecyc
     !("access_token" in object(exchange.tokenResponseBody)) &&
     !("refresh_token" in object(exchange.tokenResponseBody));
   return status.active === false && read?.decodedDecision && read.status === 401 && refreshRefused
-    ? pass()
+    ? pass([
+        ...introspection,
+        ...capturedExchanges(
+          { status: read.status, request: read.request },
+          { status: exchange?.status ?? 0, body: exchange?.tokenResponseBody, request: exchange?.request }
+        ),
+      ])
     : unverified("Upgrade revocation was not confirmed by inactive introspection, a refused read, and invalid_grant.");
 }
 
@@ -589,9 +624,12 @@ async function freshAfterUpgradeVerdict(
     return fail("A fresh authorization after the upgrade reused the unsupported persisted grant.");
   }
   let status: WireObject = {};
+  let introspection: readonly Evidence[] = [];
   let read: Awaited<ReturnType<NonNullable<LifecycleFixture["readObservation"]>>> | undefined;
   try {
-    status = object(await fixture.introspect?.(fresh.accessToken));
+    const observed = await recorded(fixture, async () => fixture.introspect?.(fresh.accessToken));
+    status = object(observed.value);
+    introspection = observed.exchanges;
   } catch {
     // The fresh token status remains unresolved; inspect the independent read result.
   }
@@ -604,7 +642,7 @@ async function freshAfterUpgradeVerdict(
     return fail("Fresh authorization after the upgrade did not produce an active working grant.");
   }
   return status.active === true && status.grant_id === fresh.grantId && read?.decodedDecision && read.status === 200
-    ? pass()
+    ? pass([...introspection, ...capturedExchanges({ status: read.status, request: read.request })])
     : unverified("Fresh authorization after the upgrade did not produce an observed working grant.");
 }
 
