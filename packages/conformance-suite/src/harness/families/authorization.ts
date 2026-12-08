@@ -53,6 +53,7 @@ export interface AuthorizationReview {
   };
   readonly retained: () => Promise<AuthorizationReviewTerms | null>;
   readonly revision: string;
+  /** A missing disclosureStatements projection means it was not observed. An empty array records an observed absence. */
   readonly shown: AuthorizationReviewTerms | null;
 }
 
