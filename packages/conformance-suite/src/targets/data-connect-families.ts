@@ -36,6 +36,7 @@ import { request as observeRequest } from "../harness/http.ts";
 import type { FixtureRecordWrite } from "../harness/record-operator-fixture.ts";
 import { revisedResourceSource } from "../harness/resource-declaration-fixture.ts";
 import { MissingFamilyInput } from "../harness/runner.ts";
+import type { DisclosureStatement } from "../harness/selection-fixture.ts";
 import { SELECTION_FIXTURE as FIXTURE, DECLARATION_SELECTION_FIXTURE as SEEDS } from "../harness/selection-fixture.ts";
 import { resourceData } from "../harness/standins/resources-data.ts";
 import type { AliasRelay } from "./data-connect-relay.ts";
@@ -53,6 +54,11 @@ export interface DataConnectFamilyConfig {
 }
 
 const CALLBACK = "http://127.0.0.1/conformance-callback";
+/** The one prose line on Data Connect's rendered final review, and how prose is found there. */
+const FINAL_REVIEW_INTRO = "These are the exact facts your server saved when you completed review.";
+const PROSE_ELEMENT = /<(?<tag>p|li|blockquote)\b[^>]*>(?<body>[\s\S]*?)<\/\k<tag>>/giu;
+const MARKUP = /<[^>]+>/gu;
+const SPACES = /\s+/gu;
 const PURPOSE = "https://pdpp.dev/purpose/analytics";
 /** The subject the product assigns to an owner action taken without a session. */
 const OPEN_OWNER = "owner_local";
@@ -881,6 +887,31 @@ export class DataConnectFamilies {
     return this.selectionOnce;
   }
 
+  /**
+   * The disclosure statements Data Connect's rendered final review shows. That page is labelled fact rows
+   * (`dl` pairs), headings and buttons, with one prose line; it carries no statement about held data after the
+   * grant ends or about independent recipients. Any other prose means a statement this target cannot
+   * classify, so the observation is withheld rather than read as an absence.
+   */
+  private async renderedStatements(requestUri: string): Promise<readonly DisclosureStatement[]> {
+    const page = await this.send(`${this.config.asUrl}/consent?${new URLSearchParams({ request_uri: requestUri })}`, {
+      headers: { Accept: "text/html" },
+      redirect: "manual",
+    });
+    if (page.status !== 200) {
+      throw new MissingFamilyInput(`Data Connect's rendered final review (HTTP ${page.status})`);
+    }
+    const prose = [...(await page.text()).matchAll(PROSE_ELEMENT)].map((match) =>
+      (match.groups?.body ?? "").replace(MARKUP, " ").replace(SPACES, " ").trim()
+    );
+    if (prose.some((line) => line && line !== FINAL_REVIEW_INTRO)) {
+      throw new MissingFamilyInput(
+        "Classified disclosure statements: Data Connect's final review shows prose this target does not classify."
+      );
+    }
+    return [];
+  }
+
   private async authorizationFamily(metadataUrl: string): Promise<AuthorizationFamily> {
     const [first, second] = await Promise.all([
       this.registerClient("pdpp-conformance-families-authorization"),
@@ -900,9 +931,10 @@ export class DataConnectFamilies {
       if (!revision || Object.keys(artifact).length === 0) {
         return null;
       }
-      const shown = reviewTerms(artifact);
+      const terms = reviewTerms(artifact);
+      const shown = { ...terms, disclosureStatements: await this.renderedStatements(requestUri) };
       return {
-        artifact: shown,
+        artifact: terms,
         shown,
         revision,
         retained: () => Promise.resolve(null),

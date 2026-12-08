@@ -878,3 +878,31 @@ test("lifecycle and owner-ending cases name the hooks data-connect lacks", async
     await target.teardown();
   }
 });
+
+test("the rendered final review yields no disclosure statement, and unclassified prose withholds the observation", async () => {
+  const page = (extra: string) =>
+    `<main><p class="pdpp-body-lg">These are the exact facts your server saved when you completed review.</p><dl><dt>Client ID</dt><dd>cli_1</dd></dl>${extra}</main>`;
+  let html = page("");
+  const product = fakeProduct();
+  const send: typeof fetch = async (input, init) => {
+    const request = input instanceof Request ? input : new Request(input, init);
+    return new URL(request.url).pathname === "/consent"
+      ? new Response(html, { status: 200, headers: { "content-type": "text/html" } })
+      : product.send(request);
+  };
+  const supply = new DataConnectFamilies(config(send));
+  try {
+    const { authorization } = await supply.start();
+    const location = `${AS}/consent?request_uri=urn:par:1`;
+    const shown = await authorization?.review?.(location);
+    assert.deepEqual(shown?.shown?.disclosureStatements, []);
+    assert.equal(shown?.artifact?.disclosureStatements, undefined);
+    html = page("<p>The app may keep using the data for the approved purpose.</p>");
+    await assert.rejects(
+      async () => authorization?.review?.(location),
+      (error: unknown) => error instanceof MissingFamilyInput && /does not classify/u.test(error.message)
+    );
+  } finally {
+    await supply.stop();
+  }
+});
