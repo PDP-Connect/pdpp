@@ -402,7 +402,7 @@ test("a sampled client case with no recorded examples cannot pass the record", (
   assert.equal(verified.testedOn?.[0]?.exchanges[0]?.operation, "POST /token");
 });
 
-test("the assessment plan leaves 63 authorization-server, 110 resource-server and no client records without cases", () => {
+test("the assessment plan leaves 62 authorization-server, 108 resource-server and no client records without cases", () => {
   // Before the bridge: 635 and 424. The bridge took them to 370 and 305; the family cases that
   // decide records directly took them to 325 and 294. Reporting a MAY record with no case as optional took them to 280
   // and 271. The second round of record groups (selection, request validation, metadata, grant shape, consent display,
@@ -419,10 +419,10 @@ test("the assessment plan leaves 63 authorization-server, 110 resource-server an
   // buildAssessmentPlan with every group merged: 75. The resource-server count is unchanged at 191.
   const gaps = (role: (typeof CORE_ROLES)[number]) =>
     buildAssessmentPlan({ roles: [role] }).entries.filter((entry) => entry.kind === "gap").length;
-  // Three same-grant lifecycle answers decide the keep and expiry records.
-  assert.equal(gaps("authorization-server"), 63);
-  // Exact stored keys and the invalid-expansion response close two more resource-server records.
-  assert.equal(gaps("resource-server"), 110);
+  // The current-authentication lifecycle write has a deciding case.
+  assert.equal(gaps("authorization-server"), 62);
+  // Captured missing bindings decide separate record and list duties.
+  assert.equal(gaps("resource-server"), 108);
   assert.equal(gaps("client"), 0);
 });
 
