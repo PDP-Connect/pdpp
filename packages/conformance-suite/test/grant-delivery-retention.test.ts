@@ -108,9 +108,11 @@ async function wireTarget(defect?: Defect) {
         response.writeHead(302, { location: "/callback?code=fixture-code" });
         response.end();
         return;
-      case "/.well-known/oauth-authorization-server":
-        json(200, { introspection_endpoint: `http://127.0.0.1:${serverPort()}/introspect` });
+      case "/.well-known/oauth-authorization-server": {
+        const issuer = `http://127.0.0.1:${serverPort()}`;
+        json(200, { issuer, introspection_endpoint: `${issuer}/introspect` });
         return;
+      }
       case "/introspect":
         if (defect === "introspection-caller-401") {
           // RFC 7662 section 2.3: a 401 here rejects the caller's own credential, even with a Bearer invalid_token

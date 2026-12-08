@@ -26,6 +26,19 @@ export function requestAfter(client: ClientUnderTest, index: number) {
   return client.fixture.requestLog().slice(index);
 }
 
+/** Compare request actions privately. Credential values never enter the report. */
+export function requestAction(request: ClientRequest) {
+  return [
+    request.method,
+    request.path,
+    request.queryString ?? request.query,
+    request.headers.authorization,
+    request.headers["pdpp-version"],
+    request.versionFieldLines,
+    request.versionInTrailer,
+  ] as const;
+}
+
 /** Core §8 binds the cursor to these query members, the selected version, and the grant. */
 export function cursorContext(request: ClientRequest) {
   const query = new URLSearchParams(request.queryString ?? request.query);
@@ -130,14 +143,20 @@ export function requestParams(request: ClientRequest): URLSearchParams {
   return params;
 }
 
-export function authorizationDetails(request: ClientRequest) {
-  return requestParams(request)
-    .getAll("authorization_details")
-    .flatMap((raw) => parseAuthorizationDetails(raw) ?? []);
-}
-
 export function dataAccessDetails(requests: readonly ClientRequest[]) {
-  return requests.flatMap(authorizationDetails).filter(({ type }) => type === FIXTURE_SELECTION.type);
+  const details: ClientSelection[] = [];
+  let complete = true;
+  for (const request of requests) {
+    const parameters = requestParams(request).getAll("authorization_details");
+    if (parameters.length === 0) {
+      continue;
+    }
+    const decoded = parameters.flatMap((raw) => parseAuthorizationDetails(raw) ?? []);
+    const expected = decoded.filter(({ type }) => type === FIXTURE_SELECTION.type);
+    complete &&= parameters.length === 1 && decoded.length === 1 && expected.length === 1;
+    details.push(...expected);
+  }
+  return { details, complete };
 }
 
 /** The selection a case hands `authorize`: the client's own when it can name only its catalog's sources, else the fixture's. */

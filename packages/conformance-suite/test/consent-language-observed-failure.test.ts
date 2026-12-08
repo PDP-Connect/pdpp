@@ -17,7 +17,15 @@ const DECLARATION = "AS-49/declaration-label-renders-as-data-in-each-sink";
 const VALUES = ["Plain catalogue label", "A & B < 3", "Fish &amp; Chips", "Tom &lt;and&gt; Jerry"];
 
 function field(value: string, context: string, patch: Partial<RenderedField> = {}): RenderedField {
-  return { context, elements: ["span"], raw: `<span>${value}</span>`, value, visibleText: value, ...patch };
+  return {
+    context,
+    elements: ["span"],
+    raw: `<span>${value}</span>`,
+    structure: "<span/>",
+    value,
+    visibleText: value,
+    ...patch,
+  };
 }
 
 async function renderOutcome(entries: readonly RenderedField[]) {

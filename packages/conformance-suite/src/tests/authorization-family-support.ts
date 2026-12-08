@@ -256,8 +256,12 @@ export async function oauth(family: AuthorizationFamily, client = family.client)
    * `response` has the pushed-request shape either way (201 with a request URI when the request
    * is accepted, 400 `{ error }` when it is refused), so one set of decision checks reads both.
    */
-  const stage = async (details: readonly unknown[], changes: Readonly<Record<string, string>> = {}) => {
-    if (stagesViaPar) {
+  const stage = async (
+    details: readonly unknown[],
+    changes: Readonly<Record<string, string>> = {},
+    usePar = stagesViaPar
+  ) => {
+    if (usePar) {
       const response = await push(details, changes);
       const uri = response.status === 201 ? text(record(await response.clone().json()).request_uri) : undefined;
       return { response, open: () => follow(input(uri, "PAR request URI")) };
@@ -272,6 +276,7 @@ export async function oauth(family: AuthorizationFamily, client = family.client)
   };
   return {
     pushedRequests: advertisesPar,
+    directRequests: metadata.require_pushed_authorization_requests !== true,
     stagesViaPar,
     stage,
     submit: async (details: readonly unknown[], changes: Readonly<Record<string, string>> = {}) =>
@@ -312,8 +317,13 @@ function pushedShape(response: Response, client: AuthorizationFamily["client"]):
   const expected = new URL(client.redirectUri);
   const error = url.origin === expected.origin && url.pathname === expected.pathname && url.searchParams.get("error");
   if (error) {
+    const description = url.searchParams.get("error_description");
     return Response.json(
-      { error, ...(url.searchParams.has("code") ? { code: url.searchParams.get("code") } : {}) },
+      {
+        error,
+        ...(description === null ? {} : { error_description: description }),
+        ...(url.searchParams.has("code") ? { code: url.searchParams.get("code") } : {}),
+      },
       { status: 400 }
     );
   }
@@ -384,11 +394,22 @@ export function shapeCase(
 ) {
   const testCase = defineAuthorizationCase(ids, slug, async (family) => {
     const client = await oauth(family);
-    const send = client.pushedRequests ? client.push : client.submit;
-    const controlResponses = await Promise.all(controls.map((value) => send(value)));
-    const invalidResponses = await Promise.all(invalid.map((value) => send(value)));
+    const entriesSupported = [
+      ...(client.pushedRequests ? [client.push] : []),
+      ...(client.directRequests
+        ? [(value: readonly unknown[]) => client.stage(value, {}, false).then(({ response }) => response)]
+        : []),
+    ];
+    if (entriesSupported.length === 0) {
+      throw new MissingFamilyInput("A supported OAuth authorization entry point for the selection probes");
+    }
+    const sendEach = (value: readonly unknown[]) => Promise.all(entriesSupported.map((send) => send(value)));
+    const controlResponses = (await Promise.all(controls.map(sendEach))).flat();
+    const invalidResponses = await Promise.all(invalid.map(sendEach));
     const positive = await Promise.all(controlResponses.map(accepted));
-    const negative = await Promise.all(invalidResponses.map(publicRefusal));
+    const negative = await Promise.all(
+      invalidResponses.map(async (responses) => (await Promise.all(responses.map(publicRefusal))).every(Boolean))
+    );
     const verdict = observed(
       "OAuth authorization requests",
       positive.every(Boolean) && negative.every(Boolean),
@@ -396,7 +417,7 @@ export function shapeCase(
       `Unexpected authorization decisions. Valid accepted: ${positive.join(", ")}. Invalid classified: ${negative.join(", ")}.`
     );
     if (!bindings) {
-      return withExchangeEvidence(verdict, await exchangeEvidence(...controlResponses, ...invalidResponses));
+      return withExchangeEvidence(verdict, await exchangeEvidence(...controlResponses, ...invalidResponses.flat()));
     }
     const entries = await Promise.all(
       Object.entries(bindings).map(async ([id, binding]): Promise<[string, AssertionOutcome]> => {
@@ -414,7 +435,7 @@ export function shapeCase(
           id,
           withExchangeEvidence(
             boundVerdict,
-            await exchangeEvidence(...controlResponses, ...binding.map((index) => invalidResponses[index])),
+            await exchangeEvidence(...controlResponses, ...binding.flatMap((index) => invalidResponses[index] ?? [])),
             id === entryRequirement
           ),
         ];
@@ -432,4 +453,16 @@ export function shapeCase(
         ),
       }
     : testCase;
+}
+
+const DISCLOSURE_CLAUSE_BREAK = /[.!?;,<>]+/u;
+const DENIES_FOLLOWING_DISCLOSURE =
+  /\b(?:false that|not true that|not the case that)\b|\b(?:not|never)(?:\s+(?:really|actually|technically))?\s*$/iu;
+
+/** Check an observed English phrase with no negation governing it. */
+export function affirmsDisclosure(wording: string, phrase: RegExp): boolean {
+  return wording.split(DISCLOSURE_CLAUSE_BREAK).some((clause) => {
+    const match = phrase.exec(clause);
+    return match !== null && !DENIES_FOLLOWING_DISCLOSURE.test(clause.slice(0, match.index));
+  });
 }

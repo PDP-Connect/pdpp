@@ -430,3 +430,17 @@ test("a cursor from the primary stream must be refused on another stream of the 
     }
   );
 });
+
+test("a malformed session page fails the checkpoint probe after a proved grant", async () => {
+  await behind(
+    {
+      edit: (exchange, answer) =>
+        beginsSync(exchange) && parsed(answer).has_more === false ? json(answer, {}) : answer,
+    },
+    async (family) => {
+      const results = await runFamilyAssertions(byId("RS-8"), { families: { resources: family } });
+      assert.equal(results.find(({ caseId }) => caseId.endsWith("@RS-8"))?.outcome, "fail");
+      assert.equal(results.find(({ caseId }) => caseId.endsWith("@4.4-15"))?.outcome, "pass");
+    }
+  );
+});

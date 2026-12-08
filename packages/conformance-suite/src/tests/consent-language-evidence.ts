@@ -13,6 +13,7 @@
 // with the deployer's tested wording for one language. Wording that does not
 // match goes to review, and facets without tested wording stay open.
 
+import { isDeepStrictEqual } from "node:util";
 import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
 import { arrange, fail, pass, unverified } from "../harness/runner.ts";
 import type {
@@ -56,15 +57,16 @@ function languageCase(
 const CONTROL_VALUE = "Plain catalogue label";
 const INERT_VALUES = [CONTROL_VALUE, "A & B < 3", "Fish &amp; Chips", "Tom &lt;and&gt; Jerry"] as const;
 
-const ACTIVE_ELEMENTS = new Set(["script", "iframe", "object", "embed", "link", "style", "form"]);
-
 function renderOffence(entry: RenderedField, control: RenderedField | undefined): string | undefined {
   if (entry.visibleText !== entry.value) {
     return `"${entry.value}" displayed as "${entry.visibleText}" in ${entry.context}.`;
   }
-  const active = entry.elements.find((element) => ACTIVE_ELEMENTS.has(element) && !control?.elements.includes(element));
-  if (active) {
-    return `"${entry.value}" introduced a ${active} element in ${entry.context}.`;
+  if (
+    control &&
+    (!isDeepStrictEqual(entry.elements, control.elements) ||
+      (entry.structure !== undefined && control.structure !== undefined && entry.structure !== control.structure))
+  ) {
+    return `"${entry.value}" changed the parsed structure of ${entry.context}.`;
   }
   return undefined;
 }
@@ -84,12 +86,14 @@ function renderVerdict(entries: readonly RenderedField[]): CaseVerdict {
   // Each sink needs its own control and every inert value; another sink's entries do not stand in.
   const contexts = new Set(entries.map(({ context }) => context));
   const incomplete = [...contexts].filter((context) => {
-    const rendered = new Set(entries.filter((entry) => entry.context === context).map(({ value }) => value));
+    const rendered = new Set(
+      entries.filter((entry) => entry.context === context && entry.structure !== undefined).map(({ value }) => value)
+    );
     return INERT_VALUES.some((value) => !rendered.has(value));
   });
   if (contexts.size === 0 || incomplete.length > 0) {
     return unverified(
-      `The capture lacks the plain-text control or an inert value in ${incomplete.join(", ") || "every sink"}.`
+      `The capture lacks parsed structure for the plain-text control or an inert value in ${incomplete.join(", ") || "every sink"}.`
     );
   }
   return pass();

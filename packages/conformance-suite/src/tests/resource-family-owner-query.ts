@@ -19,7 +19,6 @@ import {
   Observation,
   object,
   observeLeg,
-  resourceDecision,
   rows,
 } from "./resource-family-kit.ts";
 
@@ -78,10 +77,12 @@ class OwnerProbe extends Observation {
   }
 
   decision(reply: PdppResponse, matches: boolean, label: string) {
-    this.expectDecision(
-      resourceDecision(reply, () => matches, label, ownerList(reply)),
+    this.expectResponse(
+      reply,
+      matches && (ownerList(reply) || matchesResourceError(reply)),
       `Observed ${label}.`,
-      `The reply contradicted ${label}.`
+      `The reply contradicted ${label}.`,
+      label
     );
   }
 

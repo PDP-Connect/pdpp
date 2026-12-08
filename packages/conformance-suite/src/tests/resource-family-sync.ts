@@ -21,7 +21,6 @@ import {
   Observation,
   object,
   observeLeg,
-  resourceDecision,
   rows,
   worst,
 } from "./resource-family-kit.ts";
@@ -78,7 +77,7 @@ const delta: FamilyCase<"resources"> = {
         query: { changes_since: "beginning", limit: "100" },
       });
       const resume = next(first);
-      if (first.status !== 200 || typeof resume !== "string" || resume.length === 0) {
+      if (!isSessionList(first) || typeof resume !== "string" || resume.length === 0) {
         seen.unresolved("A successful opening sync page with a terminal checkpoint before the fixture changes");
         return unresolvedDelta(seen.outcome());
       }
@@ -119,15 +118,13 @@ const delta: FamilyCase<"resources"> = {
         const [row] = matching(id);
         return matching(id).length === 1 && row?.deleted !== true && object(row?.data).title === title;
       };
-      const decodedSession =
-        second.status === 200 &&
-        Array.isArray(object(second.json).data) &&
-        typeof object(second.json).has_more === "boolean";
-      if (!decodedSession) {
-        seen.expectDecision(
-          resourceDecision(second, () => false, "decoded resumed session"),
-          "Resumed session.",
-          "The resumed session returned a decoded refusal."
+      if (!isSessionList(second)) {
+        seen.expectResponse(
+          second,
+          false,
+          "",
+          "The resumed session returned no valid changes page after the opening checkpoint.",
+          "A deciding sync page after resuming from the opening checkpoint"
         );
         return unresolvedDelta(seen.outcome());
       }
@@ -215,6 +212,14 @@ const terminalOnly: FamilyCase<"resources"> = {
           query: { changes_since: "beginning", limit: "2", ...(cursor ? { cursor } : {}) },
         });
         if (!isSessionList(page)) {
+          terminal.adopt(paging, page);
+          terminal.expectResponse(
+            page,
+            false,
+            "",
+            "A changes_since session under the issued grant returned no valid page.",
+            "A deciding changes_since page under the issued grant"
+          );
           break;
         }
         const more = object(page.json).has_more;

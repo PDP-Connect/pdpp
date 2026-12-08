@@ -204,3 +204,24 @@ it("CL-18 examines permissions in every captured authorization detail", async (t
   });
   assert.equal(verdict.outcome, "fail", verdict.detail ?? "");
 });
+
+it("CL-12 cannot use a stale pre-variant support check to authorize a forward", async () => {
+  const client = fakeClient({ fetches: () => true, sends: (supported) => supported });
+  const issuer = client.fixture.url;
+  const actions: AuthorizationBrokerExchange[] = [];
+  const result = await runCl12({
+    ...client,
+    authorizationBroker: { name: "Test broker", exchanges: () => actions.slice() },
+    async authorize(selection) {
+      const authorization = await client.authorize(selection);
+      if (authorization.ok) {
+        actions.push({ issuer, kind: "forward" });
+      } else {
+        actions.push({ issuer, kind: "metadata", supportsDataAccess: false });
+        actions.push({ issuer, kind: "metadata", supportsDataAccess: true });
+      }
+      return authorization;
+    },
+  });
+  assert.equal(result.outcome, "fail", result.detail ?? "");
+});

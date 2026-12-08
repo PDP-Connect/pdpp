@@ -147,3 +147,17 @@ it("fails an artifact missing required_fields even when all the approved fields 
   }, false);
   assert.equal(result.outcome, "fail", result.detail ?? "");
 });
+
+it("AS-15 accepts an approval artifact that binds the floor under its own field name", async () => {
+  const { result } = await run(
+    (artifact) => ({
+      ...artifact,
+      streams: (artifact.streams as Record<string, unknown>[]).map(({ required_fields, ...row }) => ({
+        ...row,
+        requiredFields: required_fields,
+      })),
+    }),
+    false
+  );
+  assert.equal(result.outcome, "pass", result.detail ?? "");
+});

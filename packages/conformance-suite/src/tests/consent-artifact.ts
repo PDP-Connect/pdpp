@@ -254,6 +254,22 @@ export function privacyValues(
   return visit(response, []) as PrivacyResponse;
 }
 
+export const PRIVACY_CORRELATION_INPUT =
+  "Independent evidence that the adapter-labelled correlation values carry no protected owner state";
+
+export function usedAdapterCorrelation(transcript: AuthorizationPrivacyTranscript): boolean {
+  const rawHeaders = privacyHeaders({ headers: transcript.headers });
+  const values = {
+    body: transcript.body,
+    callback: transcript.callback,
+    transactionStates: transcript.transactionStates,
+  };
+  return !(
+    isDeepStrictEqual(rawHeaders, privacyHeaders(transcript)) &&
+    isDeepStrictEqual(values, privacyValues(transcript, values))
+  );
+}
+
 /** Match only documented binding correlation values, and only at their own positions. */
 export function normalizeDenial(transcript: AuthorizationPrivacyTranscript): object | null {
   const headers = privacyHeaders(transcript);
@@ -476,11 +492,14 @@ export const CONSENT_ARTIFACT_CASES: readonly ConformanceCase[] = [
       }
       const decline = normalizeDenial(fixture.declined);
       const ineligible = normalizeDenial(fixture.ineligible);
-      return decline && ineligible && isDeepStrictEqual(decline, ineligible)
-        ? pass()
-        : fail(
-            "Private ineligibility and owner decline did not both return equivalent access_denied response, callback, and transaction observations."
-          );
+      if (!(decline && ineligible && isDeepStrictEqual(decline, ineligible))) {
+        return fail(
+          "Private ineligibility and owner decline did not both return equivalent access_denied response, callback, and transaction observations."
+        );
+      }
+      return [fixture.declined, fixture.ineligible].some(usedAdapterCorrelation)
+        ? unverified(PRIVACY_CORRELATION_INPUT)
+        : pass();
     },
   },
   {
@@ -653,13 +672,16 @@ export const CONSENT_ARTIFACT_CASES: readonly ConformanceCase[] = [
         ? artifactRow.find((row) => row?.name === seeded.name)
         : undefined;
       const expectedFloor = seeded.expectedOwnerMetadata?.schemaRequired;
+      if (Array.isArray(artifactRow) && !approvalStream) {
+        return fail("The decoded approval artifact omitted the selected stream and its required floor.", evidence);
+      }
       if (!(approvalStream && expectedFloor)) {
         return unverified(
           "The decoded approval stream row and its independently declared required_fields set.",
           evidence
         );
       }
-      const statedFloor: unknown = approvalStream.required_fields;
+      const statedFloor: unknown = approvalStream.required_fields ?? approvalStream.requiredFields;
       if (
         !(
           Array.isArray(statedFloor) &&

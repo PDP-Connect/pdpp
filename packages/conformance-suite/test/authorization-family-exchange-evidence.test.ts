@@ -133,7 +133,7 @@ test("a structured approval artifact cannot prove the owner disclosure was absen
   );
 });
 
-test("invalid-selection verdicts use the advertised pushed endpoint even when ordinary staging uses direct", async () => {
+test("invalid-selection verdicts exercise PAR and direct requests when both are supported", async () => {
   const standIn = createAuthorizationStandIn();
   const testCase = AUTHORIZATION_CASES.find(({ caseId }) => caseId.endsWith("-stream-request-shape"));
   assert.ok(testCase);
@@ -154,7 +154,10 @@ test("invalid-selection verdicts use the advertised pushed endpoint even when or
   };
   const results = await runFamilyAssertions(testCase, { families: { authorization } });
   assert.ok(results.some(({ outcome }) => outcome === "pass"));
-  assert.deepEqual(negativeMethods, ["POST"]);
+  assert.deepEqual(
+    negativeMethods.toSorted((left, right) => left.localeCompare(right)),
+    ["GET", "POST"]
+  );
 });
 
 test("the closed-permission case accepts an omitted empty advertisement", async () => {
@@ -198,4 +201,51 @@ test("the closed-permission case fails an unregistered permission independently 
   const results = await runFamilyAssertions(testCase, { families: { authorization } });
   assert.equal(results.find(({ caseId }) => caseId.endsWith("@AS-14b"))?.outcome, "fail");
   assert.equal(results.find(({ caseId }) => caseId.endsWith("@AS-14a"))?.outcome, "pass");
+});
+
+test("only an explicit registry-membership refusal decides the extension-purpose requirement", async () => {
+  const standIn = createAuthorizationStandIn();
+  const probe = AUTHORIZATION_CASES.find(({ caseId }) => caseId.endsWith("-extension-purpose"));
+  assert.ok(probe);
+  const resultFor = async (description: string) => {
+    const authorization = {
+      ...standIn,
+      async request(request: Request) {
+        const form = request.method === "POST" ? new URLSearchParams(await request.clone().text()) : undefined;
+        if (form?.get("authorization_details")?.includes('"purpose_description":')) {
+          return Response.json(
+            { error: "invalid_authorization_details", error_description: description },
+            { status: 400 }
+          );
+        }
+        return standIn.request(request);
+      },
+    };
+    const results = await runFamilyAssertions(probe, { families: { authorization } });
+    return results.find(({ caseId }) => caseId.endsWith("@6.R1090-6"))?.outcome;
+  };
+  assert.equal(await resultFor("This purpose code is not listed in Appendix A."), "fail");
+  assert.equal(await resultFor("Local policy declines this purpose."), "not-verified");
+});
+
+test("extension-purpose refusal keeps explicit cause from the registered direct callback", async () => {
+  const standIn = createAuthorizationStandIn();
+  const probe = AUTHORIZATION_CASES.find(({ caseId }) => caseId.endsWith("-extension-purpose"));
+  assert.ok(probe);
+  const authorization: AuthorizationFamily = {
+    ...standIn,
+    authorizationEntry: "direct",
+    request(request) {
+      const details = new URL(request.url).searchParams.get("authorization_details");
+      if (request.method === "GET" && details?.includes('"purpose_description":')) {
+        const location = new URL(standIn.client.redirectUri);
+        location.searchParams.set("error", "invalid_authorization_details");
+        location.searchParams.set("error_description", "This purpose code is not listed in Appendix A.");
+        return Promise.resolve(new Response(null, { status: 302, headers: { location: location.href } }));
+      }
+      return standIn.request(request);
+    },
+  };
+  const results = await runFamilyAssertions(probe, { families: { authorization } });
+  assert.equal(results.find(({ caseId }) => caseId.endsWith("@6.R1090-6"))?.outcome, "fail");
 });

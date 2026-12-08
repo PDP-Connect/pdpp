@@ -143,6 +143,10 @@ export interface RenderedField {
   readonly elements: readonly string[];
   /** The fragment exactly as the AS sent it. */
   readonly raw: string;
+  /** Canonical parsed structure of the value-bearing sink, including attributes.
+   * Mask the submitted value only at its intended text or attribute position.
+   */
+  readonly structure?: string;
   /** The synthetic value submitted. */
   readonly value: string;
   /** The text a user sees for the value after the sink's own parser has run. */

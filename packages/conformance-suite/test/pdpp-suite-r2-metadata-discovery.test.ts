@@ -126,3 +126,28 @@ test("public-client discovery judges only the issuer's own metadata and requires
     globalThis.fetch = originalFetch;
   }
 });
+
+test("public-client discovery cannot attribute metadata without an issuer even at the root", async (t) => {
+  const probe = AUTHORIZATION_SERVER_CASES.find(({ caseId }) =>
+    caseId.endsWith("/pre-registered-public-clients-carry-no-private-state")
+  );
+  assert.ok(probe);
+  const adapter = Object.defineProperty(new ReferenceTargetAdapter(), "authorizationServerUrl", {
+    value: "https://authority.invalid",
+  });
+  t.mock.method(globalThis, "fetch", () =>
+    Promise.resolve(
+      Response.json({
+        pdpp_registration_modes_supported: ["pre_registered_public"],
+        pdpp_pre_registered_public_clients: [
+          {
+            client_id: "fixture",
+            client_name: "Fixture",
+            token_endpoint_auth_method: "none",
+          },
+        ],
+      })
+    )
+  );
+  assert.equal((await runCase(probe, makeContext(adapter, []))).outcome, "not-verified");
+});

@@ -758,3 +758,17 @@ it("warning text dependence is visible even when the follow-up count and release
   assert.equal(verdict.outcome, "not-verified", verdict.detail ?? "");
   assert.match(verdict.detail ?? "", RECOMMENDATION);
 });
+
+it("client source selection cannot pass with an undecoded second authorization attempt", async () => {
+  const result = await runWithClient("CL-1/authorization-request-names-only-the-accepted-source", (client) => ({
+    ...client,
+    async authorize(selection) {
+      const issued = await client.authorize(selection);
+      const query = new URLSearchParams({ authorization_details: JSON.stringify([selection, null]) });
+      const extra = await fetch(`${client.fixture.url}/authorize?${query}`, { redirect: "manual" });
+      await extra.arrayBuffer();
+      return issued;
+    },
+  }));
+  assert.equal(result.outcome, "not-verified", result.detail ?? "");
+});

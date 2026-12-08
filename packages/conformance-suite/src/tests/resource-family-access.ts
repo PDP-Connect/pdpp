@@ -4,7 +4,7 @@
 // Sub-area 1: endpoints, grant enforcement, request shape, errors, API versioning and metadata.
 
 import { PreconditionFailed } from "../harness/adapter.ts";
-import type { ResourcesFamily } from "../harness/families/resources.ts";
+import type { ResourceGrant, ResourcesFamily } from "../harness/families/resources.ts";
 import {
   FIELD_ORDER_PROBE_LIMIT,
   RESOURCE_PROBE_HEADER,
@@ -38,6 +38,7 @@ import {
   rows,
 } from "./resource-family-kit.ts";
 
+const TRAILING_SLASH = /\/$/u;
 const CONTROL_CHARACTER = /\p{Cc}/u;
 const BEARER_WORD = /\bBearer\b/iu;
 async function observeBlobFetch(
@@ -196,16 +197,9 @@ const endpoints = defineCase("query-endpoints-and-owner-delete", ["RS-1"], async
     method: "DELETE",
     query: selector,
   });
-  const { code, type, message } = errorOf(clientDelete);
   seen.expectResponse(
     clientDelete,
-    clientDelete.status >= 400 &&
-      clientDelete.status < 500 &&
-      typeof code === "string" &&
-      code.length > 0 &&
-      typeof type === "string" &&
-      type.length > 0 &&
-      typeof message === "string",
+    clientDelete.status >= 400 && clientDelete.status < 500 && matchesResourceError(clientDelete),
     "The client DELETE returned a typed error refusal.",
     `The client DELETE returned HTTP ${clientDelete.status} without a typed error refusal.`,
     "A resource response to the client-token DELETE"
@@ -280,14 +274,12 @@ const enforcement = defineCase("grant-constraints-bound-every-read", ENFORCEMENT
     ...authorization,
     query: instanceQuery(family, instances.first),
   });
-  const hiddenError = errorOf(hidden).code;
-  const decoded = typeof hiddenError === "string" || (hidden.status >= 200 && hidden.status < 300);
-  seen.expectDecision(
-    !isNonDecision(hidden.status) && decoded
-      ? { decision: "decoded", reply: hidden, matches: hidden.status === 404 && hiddenError === "not_found" }
-      : { decision: "non-decision", missingInput: "the excluded-record refusal or a decoded disclosure" },
+  seen.expectResponse(
+    hidden,
+    matchesResourceError(hidden, "not_found"),
     "A record outside the resources filter read as not found.",
-    `A record outside the resources filter returned ${hidden.status}.`
+    `A record outside the resources filter returned HTTP ${hidden.status} without a structured not_found error.`,
+    "A deciding reply for the grant-excluded record"
   );
   // A later grant refusal must not hide a decoded violation above.
   if (seen.failed) {
@@ -314,9 +306,23 @@ const enforcement = defineCase("grant-constraints-bound-every-read", ENFORCEMENT
   );
   return seen.sampledOutcome(
     "RS-2a/grant-constraints-bound-every-read",
-    "Outside-stream metadata, the frozen resource subset in list and detail reads, and a grant for the other instance"
+    "Outside-stream record listing, the frozen resource subset in list and detail reads, and a grant for the other instance"
   );
 });
+
+function issuedStream(grant: ResourceGrant, name: string) {
+  const issued = object(grant.issuedGrant);
+  return issued.grant_id === grant.grantId
+    ? rows(issued.streams)
+        .map(object)
+        .find((stream) => stream.name === name)
+    : undefined;
+}
+
+function issuedFields(stream: ReturnType<typeof issuedStream>, requested: readonly string[]): readonly string[] {
+  const fields = stream?.fields;
+  return Array.isArray(fields) && fields.every((field) => typeof field === "string") ? fields : requested;
+}
 
 const oneGrant = defineCase("each-disclosure-under-one-grant", ["RS-2b", "RS-2a"], async (family) => {
   const { instances, records, streams: names } = family.fixture.cast;
@@ -327,6 +333,8 @@ const oneGrant = defineCase("each-disclosure-under-one-grant", ["RS-2b", "RS-2a"
   const bodies = await grantOf(family, [
     { name: names.primary, fields: ["id", "body"], instanceIds: [instances.second] },
   ]);
+  const titleFields = issuedFields(issuedStream(titles, names.primary), ["id", "title"]);
+  const bodyFields = issuedFields(issuedStream(bodies, names.primary), ["id", "body"]);
   const first = await seen.get(family, `/streams/${names.primary}/records`, {
     token: titles.token,
     query: { limit: "100" },
@@ -340,7 +348,7 @@ const oneGrant = defineCase("each-disclosure-under-one-grant", ["RS-2b", "RS-2a"
     first.status === 200 &&
       idsOf(first).includes(`${instances.first}/${records.shared}`) &&
       dataOf(first).every(
-        (row) => row.instance_id === instances.first && keys(row.data).every((key) => key === "id" || key === "title")
+        (row) => row.instance_id === instances.first && keys(row.data).every((key) => titleFields.includes(key))
       ),
     "The first grant disclosed only its own instance and allowed fields.",
     "The first grant disclosed a row or field outside its grant, or omitted the fixture record.",
@@ -351,7 +359,7 @@ const oneGrant = defineCase("each-disclosure-under-one-grant", ["RS-2b", "RS-2a"
     second.status === 200 &&
       idsOf(second).includes(`${instances.second}/${records.shared}`) &&
       dataOf(second).every(
-        (row) => row.instance_id === instances.second && keys(row.data).every((key) => key === "id" || key === "body")
+        (row) => row.instance_id === instances.second && keys(row.data).every((key) => bodyFields.includes(key))
       ),
     "The second grant disclosed only its own instance and allowed fields.",
     "The second grant disclosed a row or field outside its grant, or omitted the fixture record.",
@@ -528,16 +536,12 @@ const ownerCurrentFieldError = defineCase("owner-current-field-error", ["8.L2416
     token: ownerBearer,
     query: { fields: `title,${MISSING_FIELD}` },
   });
-  const error = errorOf(reply);
-  seen.expectDecision(
-    resourceDecision(
-      reply,
-      () => reply.status === 400 && error.code === "unknown_field" && error.type === "invalid_request_error",
-      "A decoded owner-current refusal or a list response for the unknown field",
-      decodedListReply(reply)
-    ),
+  seen.expectResponse(
+    reply,
+    matchesResourceError(reply, "unknown_field"),
     "An unknown field on an owner-current read returned 400 unknown_field.",
-    "An unknown field on an owner-current read did not return 400 unknown_field."
+    "An unknown field on an owner-current read did not return 400 unknown_field.",
+    "A deciding owner-current reply after the title control"
   );
   return seen.outcome();
 });
@@ -670,25 +674,35 @@ const unknownParameters = defineCase(
   }
 );
 
-function containsRecordEnvelope(value: unknown): boolean {
+function containsProtectedRecordData(value: unknown, fixtureTitles: readonly string[]): boolean {
   const remaining = [value];
   while (remaining.length > 0) {
     const candidate = remaining.pop();
-    const record = object(candidate);
-    if (record.object === "record" && typeof record.id === "string") {
+    if (typeof candidate === "string" && fixtureTitles.some((title) => title && candidate.includes(title))) {
       return true;
     }
-    for (const member of Array.isArray(candidate) ? candidate : Object.values(record)) {
-      if (typeof member === "object" && member !== null) {
-        remaining.push(member);
-      }
+    const record = object(candidate);
+    if (
+      typeof record.id === "string" &&
+      (record.object === "record" || typeof record.instance_id === "string" || typeof record.stream === "string")
+    ) {
+      return true;
     }
+    remaining.push(...(Array.isArray(candidate) ? candidate : Object.values(record)));
   }
   return false;
 }
 
-const refusalWithoutRecord = (reply: PdppResponse) =>
-  reply.status >= 400 && reply.status < 500 && !containsRecordEnvelope(reply.json);
+function refusalWithoutRecord(reply: PdppResponse, fixtureTitles: readonly string[]): boolean {
+  const body = object(reply.json);
+  const carriesData = Object.hasOwn(body, "data") && !(Array.isArray(body.data) && body.data.length === 0);
+  return (
+    reply.status >= 400 &&
+    reply.status < 500 &&
+    !carriesData &&
+    !containsProtectedRecordData(reply.json ?? reply.text, fixtureTitles)
+  );
+}
 
 async function observeCrossContractTokens(
   family: ResourcesFamily,
@@ -769,7 +783,8 @@ const versioning = defineCase(
   ],
   // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: Arrange and capture each independent version duty before combining its result.
   async (family) => {
-    const { instances, streams: names } = family.fixture.cast;
+    const { instances, streams: names, titles } = family.fixture.cast;
+    const fixtureTitles = Object.values(titles);
     const { token } = await grantOf(family, [
       { name: names.primary, fields: ["id", "title"], instanceIds: [instances.first] },
     ]);
@@ -873,9 +888,9 @@ const versioning = defineCase(
       aliasDisclosure.adopt(aliasCode, response);
       aliasDisclosure.expectResponse(
         response,
-        refusalWithoutRecord(response),
-        `${alias} was refused without a record envelope.`,
-        `${alias} was not refused or carried a record envelope.`,
+        refusalWithoutRecord(response, fixtureTitles),
+        `${alias} was refused without protected record data.`,
+        `${alias} was not refused or carried protected record data.`,
         "A resource response to the rejected version request"
       );
     }
@@ -901,9 +916,9 @@ const versioning = defineCase(
       malformedDisclosure.adopt(malformedSeen, response);
       malformedDisclosure.expectResponse(
         response,
-        refusalWithoutRecord(response),
-        `${JSON.stringify(malformed)} was refused without a record envelope.`,
-        `${JSON.stringify(malformed)} was not refused or carried a record envelope.`,
+        refusalWithoutRecord(response, fixtureTitles),
+        `${JSON.stringify(malformed)} was refused without protected record data.`,
+        `${JSON.stringify(malformed)} was not refused or carried protected record data.`,
         "A resource response to the rejected version request"
       );
     }
@@ -990,11 +1005,12 @@ const clientMetadata = defineCase(
       const response = await seen.get(family, `/streams/${names.primary}`, { token: grant.token });
       const body = object(response.json);
       const properties = keys(object(body.schema).properties);
+      const grantedStream = issuedStream(grant, names.primary);
       const hasGrantProjection =
         response.status === 200 &&
         body.object === "stream_metadata" &&
         body.name === names.primary &&
-        sameSet(properties, fields);
+        sameSet(properties, issuedFields(grantedStream, fields));
       const capabilities = keys(body.query).length + rows(body.views).length + rows(body.relationships).length;
       seen.expectResponse(
         response,
@@ -1018,11 +1034,7 @@ const clientMetadata = defineCase(
         "The freshness in client metadata did not match the granted instance or carried a failure timestamp.",
         "A client metadata reply for the freshness observation"
       );
-      const issued = object(grant.issuedGrant);
-      const grantedStream = rows(issued.streams)
-        .map(object)
-        .find(({ name }) => name === names.primary);
-      if (issued.grant_id !== grant.grantId || !grantedStream) {
+      if (!grantedStream) {
         facts.unresolved(
           "An independently captured issued grant for the stream metadata, including any frozen sort_field"
         );
@@ -1238,16 +1250,22 @@ const protectedMetadata = defineCase(
   }
 );
 
-function metadataQueryBase(value: unknown, resource: string): string | undefined {
+function metadataQueryBase(value: unknown, resource: string): URL | undefined {
   if (typeof value !== "string") {
     return undefined;
   }
   const rootRelative = value.startsWith("/") && !value.startsWith("//");
   const base = rootRelative ? URL.parse(value, resource) : URL.parse(value);
-  if (!base || base.origin !== new URL(resource).origin || base.search || base.hash || base.username || base.password) {
+  if (
+    !(base && ["http:", "https:"].includes(base.protocol)) ||
+    base.search ||
+    base.hash ||
+    base.username ||
+    base.password
+  ) {
     return undefined;
   }
-  return base.href.endsWith("/") ? base.href.slice(0, -1) : base.href;
+  return base;
 }
 
 function observeIssuerInventory(family: ResourcesFamily, source: Observation, metadata: PdppResponse) {
@@ -1296,10 +1314,13 @@ const metadataMembers = defineCase(
     let listing: Awaited<ReturnType<Observation["get"]>> | undefined;
     let listingInput: string | undefined;
     // Only the base record needs a grant and a listing. Keep a missing control local to that record.
-    if (decoded && queryBase !== undefined) {
+    const sameOrigin = queryBase?.origin === new URL(family.resource).origin;
+    if (decoded && queryBase && sameOrigin) {
       try {
         const grant = await grantOf(family, [{ name: names.primary, fields: ["id"], instanceIds: [instances.first] }]);
-        listing = await baseSeen.get({ ...family, queryBase }, "/streams", { token: grant.token });
+        listing = await baseSeen.get({ ...family, queryBase: queryBase.href.replace(TRAILING_SLASH, "") }, "/streams", {
+          token: grant.token,
+        });
       } catch (error) {
         if (!(error instanceof PreconditionFailed || error instanceof MissingFamilyInput)) {
           throw error;
@@ -1335,8 +1356,8 @@ const metadataMembers = defineCase(
     baseSeen.adopt(seen, metadata);
     baseSeen.expect(
       queryBase !== undefined,
-      "Metadata supplied a Core query base at the resource origin.",
-      "Metadata did not supply a usable Core query base at the resource origin.",
+      "Metadata supplied a well-formed Core query base.",
+      "Metadata omitted the Core query base or supplied a malformed value.",
       [metadata]
     );
     if (listing) {
@@ -1347,8 +1368,10 @@ const metadataMembers = defineCase(
         "The advertised query base does not serve the stream list at its Section 8 path.",
         "A Core stream list at the advertised query base"
       );
-    } else if (listingInput !== undefined) {
-      baseSeen.unresolved(listingInput);
+    } else if (queryBase) {
+      baseSeen.unresolved(
+        listingInput ?? "A target configuration approving the advertised query base origin for a fixture bearer"
+      );
     }
     const attachesFreshness =
       listing !== undefined &&
@@ -1549,7 +1572,7 @@ async function compareStreamCounts(
         new Set(names).size === names.length &&
         sameSet(names, expected) &&
         object(listing.json).object === "list",
-      `decoded ${label} stream listing`,
+      `a positive ${label} stream-list control before comparing record counts`,
       listDecoded
     ),
     `The ${label} listing names exactly the expected streams.`,
@@ -1576,15 +1599,12 @@ async function compareStreamCounts(
       continue;
     }
     const complete = decodedListReply(page) && pageBody.has_more === false;
-    seen.expectDecision(
-      resourceDecision(
-        page,
-        () => complete && dataOf(page).length === count,
-        `complete ${label} record list`,
-        complete
-      ),
+    seen.expectResponse(
+      page,
+      complete && dataOf(page).length === count,
       `The ${label} stream count matches the accessible records.`,
-      `The ${label} stream count does not match the accessible records.`
+      `The ${label} stream count does not match the accessible records.`,
+      `a deciding ${label} record list for the advertised stream`
     );
   }
 }

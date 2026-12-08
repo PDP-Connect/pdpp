@@ -26,7 +26,8 @@ import {
 const LEAST_GRANULARITY = 3600;
 const UTC = /(?:Z|\+00:00)$/iu;
 const ZERO_FRACTION = /^0*$/u;
-const FAILURE_MEMBER = /fail|error|outage/iu;
+const FAILURE_MEMBER = /(?:^|[_-])(?:fail(?:ed|ure)?|error|outage|unavailable|down)(?:$|[_-])/iu;
+const INSTANT_MEMBER = /(?:^|[_-])(?:at|timestamp|time|since|until)(?:$|[_-])/iu;
 
 type Entry = Readonly<Record<string, unknown>>;
 interface Carried {
@@ -42,6 +43,22 @@ interface Listed extends Carried {
 function secondsOf(value: unknown): number | undefined {
   const parsed = typeof value === "string" ? parseRfc3339Instant(value) : undefined;
   return parsed === undefined ? undefined : parsed.unixMillis / 1000;
+}
+
+function carriesFailureTime(value: unknown, failureContext = false): boolean {
+  if (Array.isArray(value)) {
+    return value.some((entry) => carriesFailureTime(entry, failureContext));
+  }
+  return Object.entries(object(value)).some(([name, entry]) => {
+    if (name === "last_failure_at") {
+      return true;
+    }
+    const failure = failureContext || FAILURE_MEMBER.test(name);
+    return (
+      (failure && (secondsOf(entry) !== undefined || (INSTANT_MEMBER.test(name) && Number.isFinite(entry)))) ||
+      carriesFailureTime(entry, failure)
+    );
+  });
 }
 
 function usesUtcBoundary(value: unknown, granularity: number): boolean {
@@ -278,15 +295,8 @@ const instancesCase: FamilyCase<"resources"> = {
           ),
           "8.L2193a": each(
             "Failure timestamps in client freshness",
-            (entries) =>
-              entries.every(
-                (entry) =>
-                  !Object.hasOwn(entry, "last_failure_at") &&
-                  Object.entries(entry).every(
-                    ([name, value]) => !FAILURE_MEMBER.test(name) || secondsOf(value) === undefined
-                  )
-              ),
-            "No client freshness entry carried a failure timestamp",
+            (entries) => entries.every((entry) => !carriesFailureTime(entry)),
+            "No recognized failure-time member was found in the observed client freshness",
             "A client freshness entry carried a failure timestamp"
           ),
           "8.L2183a": worst(named.outcome(), owned.sameIds),

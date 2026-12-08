@@ -86,7 +86,7 @@ async function fetchAsMetadata(asBaseUrl: string): Promise<PdppResponse | undefi
   const issuerPath = pathname.replace(TRAILING_SLASH, "");
   const response = await request(origin, `${FIXTURE_AS_PATHS.metadata}${issuerPath}`);
   const issuer = (response.json as { issuer?: unknown } | undefined)?.issuer;
-  if (response.status === 200 && (issuerPath || issuer !== undefined) && issuer !== asBaseUrl) {
+  if (response.status === 200 && issuer !== asBaseUrl) {
     return undefined;
   }
   return response;
@@ -717,11 +717,15 @@ export const AUTHORIZATION_SERVER_CASES: readonly ConformanceCase[] = [
       const body = response.json as
         | (IntrospectionBody & { error?: string | { code?: string; type?: string } | null })
         | undefined;
-      if (
-        (response.status === 200 && body?.active === true) ||
-        body?.pdpp_instance_bindings !== undefined ||
-        body?.authorization_details !== undefined
-      ) {
+      const contextFields = [
+        "subject_id",
+        "grant_id",
+        "client_id",
+        "pdpp_token_kind",
+        "authorization_details",
+        "pdpp_instance_bindings",
+      ];
+      if (body && (body.active === true || contextFields.some((field) => Object.hasOwn(body, field)))) {
         return fail("Introspection returned grant or RS-only context without resource-server authentication.", [
           response.evidence,
         ]);

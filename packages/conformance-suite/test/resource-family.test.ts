@@ -20,7 +20,13 @@ import { RESOURCE_CASES } from "../src/tests/resource-family.ts";
 import { resolveFetchUrl } from "../src/tests/resource-family-kit.ts";
 import { collapsedFamilyCase } from "./family-collapse.ts";
 import { FAMILY_AUDIT_PROOFS } from "./fixtures/proof-registry.ts";
-import { behind, json, parsed as parseAnswer, rowsOf } from "./fixtures/resource-front.ts";
+import {
+  behind,
+  completeFixtureDeleteRefusal,
+  json,
+  parsed as parseAnswer,
+  rowsOf,
+} from "./fixtures/resource-front.ts";
 
 // Owner-query faults are tested per record across the full registered family in pdpp-suite-owner-query.test.ts.
 const LEGACY_RESOURCE_FAULTS = RESOURCE_FAULTS.filter(
@@ -48,6 +54,14 @@ async function run(testCase: FamilyCase<"resources">, fault?: ResourceFault, nam
   const peer = await startResourceStandIn(names);
   try {
     peer.fault(fault);
+    if (testCase.caseId === "RS-1/query-endpoints-and-owner-delete") {
+      const front = await through(peer, {});
+      try {
+        return await collapsedFamilyCase(testCase, { families: { resources: front.family } });
+      } finally {
+        await front.close();
+      }
+    }
     return await collapsedFamilyCase(testCase, { families: { resources: peer } });
   } finally {
     await peer.close();
@@ -95,8 +109,6 @@ test("the cases take every identity from the family's fixture", async () => {
 });
 
 const RS6_MISSING = [
-  ["RS-22c/absent-or-invalid-time-excluded-everywhere", "decoded refusal or served record for invalid time"],
-  ["8.L2416a/owner-current-field-error", "A decoded owner-current refusal"],
   ["8.L2334a/single-read-returns-the-chosen-key", "decoded deciding resource exchange"],
   // A bare 404 cannot establish that a successful delete removed the selected record.
   ["8.L2345c/owner-delete-obeys-instance-selector", "decoded deciding resource exchange"],
@@ -128,7 +140,10 @@ const ALSO_FAILS: Readonly<Partial<Record<ResourceFault, readonly string[]>>> = 
   // These probes require a particular Core refusal, so stripping its type breaks that probe too.
   "RS-6": [
     "RS-1",
+    "RS-2a/grant-constraints-bound-every-read",
     "RS-5b",
+    "8.L2416a",
+    "RS-22c",
     "RS-10",
     "RS-18a",
     "RS-21a",
@@ -158,6 +173,7 @@ const ALSO_FAILS: Readonly<Partial<Record<ResourceFault, readonly string[]>>> = 
   "8.1-4": ["4.7-14b"],
   "8.L2006c": ["8.L2006b"],
   "8.L2223c": ["4.7-14a"],
+  "RS-13": ["8.L2071a"],
   "RS-1": ["8.L2345c"],
   "8.L2336a": ["8.L2345c"],
   // Widening the grant changes both stream and instance scope, and can invalidate a count.
@@ -217,7 +233,6 @@ const MISSING_BY_FAULT: Readonly<Partial<Record<ResourceFault, readonly (readonl
   "RS-14": [["RS-20d/owner-tombstones-say-why", "A current owner query declaring a range over created_at"]],
   "RS-13": [
     ["8.L2045a/metadata-token-kinds-and-self-export-match-reads", "An owner bearer independently authorized"],
-    ["8.L2071a/stream-list-counts-match-token-scope", "complete owner record list"],
     ["8.L2416a/owner-current-field-error", "A successful owner-current read"],
     ["8.L2345c/owner-delete-obeys-instance-selector", "A record in the single-instance owner stream"],
     ["RS-23a/instance-handles-on-records-and-reads", "An independent owner read with the shared key"],
@@ -402,6 +417,35 @@ test("a malformed version refusal cannot carry a protected record under an exten
   );
 });
 
+for (const member of ["data", "extension", "message"] as const) {
+  test(`a malformed version refusal cannot disclose a protected fixture title in ${member}`, async () => {
+    await behind(
+      (peer) => ({
+        edit: ({ headers }, answer) => {
+          if (headers["pdpp-version"] !== '"0.1"' || answer.status !== 400) {
+            return answer;
+          }
+          const body = parseAnswer(answer);
+          const title = peer.fixture.cast.titles.sharedFirst;
+          return json(answer, {
+            ...body,
+            ...(member === "data" && { data: [{ title }] }),
+            ...(member === "extension" && { extension: { title } }),
+            ...(member === "message" && {
+              error: { ...(body.error as object), message: `Refused while reading ${title}` },
+            }),
+          });
+        },
+      }),
+      async (family) => {
+        const results = await runFamilyAssertions(byId("RS-11a"), { families: { resources: family } });
+        assert.equal(results.find(({ caseId }) => caseId.endsWith("@8.L2484c"))?.outcome, "fail");
+        assert.equal(results.find(({ caseId }) => caseId.endsWith("@8.L2442e"))?.outcome, "pass");
+      }
+    );
+  });
+}
+
 test("RS-2b rejects a record member granted only to the other client token", async () => {
   await behind(
     {
@@ -450,7 +494,14 @@ async function through(
       method: incoming.method ?? "GET",
       headers: { authorization: incoming.headers.authorization ?? "" },
     });
-    const upstream = await forwarded.text();
+    const upstream = completeFixtureDeleteRefusal(
+      { method: incoming.method ?? "GET" },
+      {
+        status: forwarded.status,
+        headers: Object.fromEntries(forwarded.headers),
+        body: await forwarded.text(),
+      }
+    ).body;
     // Links the stand-in wrote (a blob's fetch_url) point back through this front.
     const edited = edit.reply ? edit.reply(upstream) : upstream;
     const body = edited.replaceAll(origin, `http://127.0.0.1:${(server.address() as AddressInfo).port}`);
@@ -571,7 +622,7 @@ test("a server that refuses the optional instance_id on a record read is judged 
   }
 });
 
-test("a bare 404 cannot certify a time exclusion or an uncovered instance", async () => {
+test("a bare 404 fails the time and instance exclusion probes with issued grants", async () => {
   const peer = await startResourceStandIn();
   const { cast } = peer.fixture;
   const invalid = new Set(cast.time.constrained.flatMap((entry) => entry.invalid.map(({ id }) => id)));
@@ -588,7 +639,7 @@ test("a bare 404 cannot certify a time exclusion or an uncovered instance", asyn
     for (const id of ["RS-22c", "RS-23a"]) {
       // biome-ignore lint/performance/noAwaitInLoops: exercise each negative oracle in sequence.
       const result = await collapsedFamilyCase(byId(id), { families: { resources: front.family } });
-      assert.equal(result.outcome, "not-verified", JSON.stringify(result));
+      assert.equal(result.outcome, "fail", JSON.stringify(result));
     }
   } finally {
     await front.close();
@@ -647,7 +698,7 @@ test("an unstructured session expansion 400 fails the required refusal body", as
   }
 });
 
-test("a bare resumed sync 200 does not prove a delta or a missing change", async () => {
+test("a bare resumed sync 200 contradicts the change session contract after a valid opening", async () => {
   const peer = await startResourceStandIn();
   const front = await through(peer, {
     request: (url) => {
@@ -660,8 +711,8 @@ test("a bare resumed sync 200 does not prove a delta or a missing change", async
       caseId.endsWith("/session-returns-only-changes-in-the-projection")
     );
     assert.ok(candidate);
-    const outcome = await runFamilyCase(candidate, { families: { resources: front.family } });
-    assert.equal(outcome.outcome, "not-verified", JSON.stringify(outcome));
+    const outcomes = await runFamilyAssertions(candidate, { families: { resources: front.family } });
+    assert.equal(outcomes.find(({ caseId }) => caseId.endsWith("@RS-7b"))?.outcome, "fail", JSON.stringify(outcomes));
   } finally {
     await front.close();
     await peer.close();
@@ -828,15 +879,17 @@ for (const served of ["wrong bytes\n", ""]) {
 
 test("RS-1 is not verified when the fixture holds no known bytes to compare, and names that witness", async () => {
   const peer = await startResourceStandIn();
+  const front = await through(peer, {});
   try {
     const blind = {
-      ...peer,
+      ...front.family,
       fixture: { ...peer.fixture, blobs: peer.fixture.blobs.map(({ bytes: _bytes, ...rest }) => rest) },
     };
     const result = await collapsedFamilyCase(byId("RS-1"), { families: { resources: blind } });
     assert.equal(result.outcome, "not-verified", JSON.stringify(result));
     assert.match(JSON.stringify(result), BYTES_WITNESS);
   } finally {
+    await front.close();
     await peer.close();
   }
 });
@@ -940,12 +993,14 @@ test("8.3-2b does not fail ordinary field text that mentions subject_id", async 
 
 test("RS-1 is not verified, naming the owner token, when nothing failed and the adapter has no owner token", async () => {
   const peer = await startResourceStandIn();
+  const front = await through(peer, {});
   try {
-    const { ownerToken: _ownerToken, ...withoutOwner } = peer;
+    const { ownerToken: _ownerToken, ...withoutOwner } = front.family;
     const result = await collapsedFamilyCase(byId("RS-1"), { families: { resources: withoutOwner } });
     assert.equal(result.outcome, "not-verified", JSON.stringify(result));
     assert.match(JSON.stringify(result), OWNER_WITNESS);
   } finally {
+    await front.close();
     await peer.close();
   }
 });
@@ -1158,4 +1213,90 @@ test("a fault in one blob exchange leaves the other blob case's records passing"
   for (const [id, result] of await perRecordResults(BLOB_INSTANCE, "RS-18a")) {
     assert.equal(result.outcome, "pass", `${id}: ${JSON.stringify(result)}`);
   }
+});
+
+test("client DELETE rejects an error with an invalid Core status and type pair", async () => {
+  await behind(
+    (peer) => ({
+      edit: ({ method, headers }, answer) =>
+        method === "DELETE" && headers.authorization !== `Bearer ${peer.ownerToken}`
+          ? json(
+              { ...answer, status: 400 },
+              {
+                error: {
+                  code: "not_found",
+                  type: "permission_error",
+                  message: "Refused",
+                  request_id: "probe",
+                },
+              }
+            )
+          : answer,
+    }),
+    async (family) => {
+      const result = await runFamilyCase(byId("RS-1"), { families: { resources: family } });
+      assert.equal(result.outcome, "fail", JSON.stringify(result));
+    }
+  );
+});
+
+test("a grant-excluded record needs a structured not_found error", async () => {
+  await behind(
+    (peer) => ({
+      edit: ({ url }, answer) =>
+        answer.status === 404 && url.pathname.endsWith(`/records/${peer.fixture.cast.records.deletable}`)
+          ? json(answer, {
+              error: { code: "not_found", type: "permission_error", message: "Not found", request_id: "probe" },
+            })
+          : answer,
+    }),
+    async (family) => {
+      const result = await runFamilyCase(byId("RS-2a"), { families: { resources: family } });
+      assert.equal(result.outcome, "fail", JSON.stringify(result));
+    }
+  );
+});
+
+test("an owner read rejects a wrongly typed unknown-field error after the title control succeeds", async () => {
+  await behind(
+    {
+      edit: ({ url }, answer) =>
+        answer.status === 400 && url.searchParams.get("fields")?.startsWith("title,")
+          ? json(answer, {
+              error: { code: "unknown_field", type: "permission_error", message: "Unknown", request_id: "probe" },
+            })
+          : answer,
+    },
+    async (family) => {
+      const candidate = RESOURCE_CASES.find(({ caseId }) => caseId.endsWith("/owner-current-field-error"));
+      assert.ok(candidate);
+      const result = await runFamilyCase(candidate, { families: { resources: family } });
+      assert.equal(result.outcome, "fail", JSON.stringify(result));
+    }
+  );
+});
+
+test("RS-2b accepts a projected field frozen by the issued grant's required floor", async () => {
+  await behind({}, async (family) => {
+    const resources = {
+      ...family,
+      grant: (selection: Parameters<typeof family.grant>[0]) =>
+        family.grant(
+          selection.map((row) => ({
+            ...row,
+            fields: [...new Set([...row.fields, "created_at"])],
+          }))
+        ),
+    };
+    const results = await runFamilyAssertions(byId("RS-2b"), { families: { resources } });
+    assert.equal(results.find(({ caseId }) => caseId.endsWith("@RS-2b"))?.outcome, "pass");
+  });
+});
+
+test("the bundled client DELETE refusal fails when its structured error omits request_id", async () => {
+  await behind({}, async (family) => {
+    const result = await runFamilyCase(byId("RS-1"), { families: { resources: family } });
+    assert.equal(result.outcome, "fail");
+    assert.ok(result.detail.includes("client DELETE"));
+  });
 });

@@ -98,8 +98,11 @@ const walkedFields = (read: Walk) => [...new Set(read.pages.flatMap((page) => se
 function recordsOf(read: Walk) {
   return read.pages.flatMap((page) => ((page as Page | null)?.data ?? []) as readonly Record<string, unknown>[]);
 }
-const walkedRecords = (read: Walk) =>
-  recordsOf(read).map((record) => JSON.stringify([record.stream, record.instance_id, record.id]));
+const recordIdentity = (record: Readonly<Record<string, unknown>>) =>
+  JSON.stringify([record.stream, record.instance_id, record.id]);
+const walkedRecords = (read: Walk) => recordsOf(read).map(recordIdentity);
+const byRecordIdentity = (left: Readonly<Record<string, unknown>>, right: Readonly<Record<string, unknown>>) =>
+  byText(recordIdentity(left), recordIdentity(right));
 
 /** Whether any member anywhere in the body is named `name`: a field served outside `record.data` still counts. */
 function carriesMember(value: unknown, name: string): boolean {
@@ -163,7 +166,11 @@ function listDifference(control: Walk, withClaims: Walk, omitted: string): strin
   if (differs) {
     return `The grant whose request carried client claims was served ${claimedRecords.length} records, while the same grant without claims was served ${controlRecords.length}. ${CLAIMS_OUTSIDE_ENFORCEMENT}`;
   }
-  if (control.complete && withClaims.complete && !isDeepStrictEqual(recordsOf(control), recordsOf(withClaims))) {
+  if (
+    control.complete &&
+    withClaims.complete &&
+    !isDeepStrictEqual(recordsOf(control).toSorted(byRecordIdentity), recordsOf(withClaims).toSorted(byRecordIdentity))
+  ) {
     return `The record representations differ under the same authorized projection. ${CLAIMS_OUTSIDE_ENFORCEMENT}`;
   }
   return undefined;

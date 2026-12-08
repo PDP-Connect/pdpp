@@ -23,7 +23,6 @@ import {
   decodedListReply,
   decodedRecordReply,
   defineCase,
-  errorOf,
   grantOf,
   input,
   joinOutcomes,
@@ -31,7 +30,6 @@ import {
   Observation,
   object,
   observeLeg,
-  resourceDecision,
 } from "./resource-family-kit.ts";
 
 const FORM = "application/x-www-form-urlencoded";
@@ -515,7 +513,7 @@ const grantContext = defineCase(
     );
     if (!("missing" in streamDropped)) {
       const { seen, calls } = streamDropped;
-      const answered = calls.findIndex(({ status }) => status === 200);
+      const answered = calls.findIndex(({ status }) => status !== undefined);
       if (answered === -1) {
         seen.unresolved("An answered introspection exchange before judging any extra lookups");
       } else {
@@ -620,15 +618,12 @@ function ownerHandleDecision(family: ResourcesFamily, path: string): Promise<Ass
       decodedRecordReply(reply, records.shared) && object(reply.json).instance_id === instances.first;
     input(servedTarget(before), "An authorized owner response for the exact stored record and handle");
     seen.expect(true, "The original owner binding let the owner read the selected record.", "", [before]);
-    seen.expectDecision(
-      resourceDecision(
-        after,
-        () => after.status === 404 && errorOf(after).code === "not_found",
-        "A decoded refusal or returned record for the withdrawn owner handle",
-        decodedRecordReply(after, records.shared)
-      ),
+    seen.expectResponse(
+      after,
+      matchesResourceError(after, "not_found"),
       "The same owner could no longer read the stored record after its binding was removed.",
-      "The RS did not treat the omitted introspected owner handle as outside the owner scope."
+      "The RS did not treat the omitted introspected owner handle as outside the owner scope.",
+      "A deciding owner read after withdrawing its binding"
     );
   });
 }
@@ -676,15 +671,12 @@ export const OWNER_BINDING_LIST_CASE = defineCase("owner-list-follows-remaining-
       seen.unresolved("the complete owner list after removing one binding");
       return;
     }
-    seen.expectDecision(
-      resourceDecision(
-        after,
-        () => has(after, instances.second) && !leaked,
-        "A decoded owner list after removing one binding",
-        decodedListReply(after)
-      ),
+    seen.expectResponse(
+      after,
+      decodedListReply(after) && has(after, instances.second) && !leaked,
       "The unchanged bound sibling remained visible and no row from the unbound instance was returned.",
-      "The owner list included the unbound instance or lost the unchanged bound sibling."
+      "The owner list included the unbound instance or lost the unchanged bound sibling.",
+      "A deciding owner list after withdrawing one binding"
     );
   });
 });

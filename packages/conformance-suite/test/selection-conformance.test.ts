@@ -1011,7 +1011,7 @@ it("private review permits omitted explanations and rejects every misplaced or l
   );
 });
 
-it("privacy equivalence allows independently identified transaction values while preserving response shape", async () => {
+it("privacy equivalence withholds a verdict on adapter-labelled values encoding owner eligibility", async () => {
   const testCase = AUTHORIZATION_REVIEW_PRIVACY_CASES.find(({ caseId }) =>
     caseId.endsWith("/private-review-finishes-before-client-denial")
   );
@@ -1033,10 +1033,10 @@ it("privacy equivalence allows independently identified transaction values while
       },
     },
   });
-  const declined = [capture("fixture-a"), authenticated, completed, denied];
-  const ineligible = [capture("fixture-b"), authenticated, completed, denied];
+  const declined = [capture("eligible"), authenticated, completed, denied];
+  const ineligible = [capture("ineligible"), authenticated, completed, denied];
   adapter.authorizationPrivacyFixture = async () => ({ reviewBoundary: { declined, ineligible } });
-  assert.equal((await runCase(testCase, makeContext(adapter, []))).outcome, "pass");
+  assert.equal((await runCase(testCase, makeContext(adapter, []))).outcome, "not-verified");
 });
 
 it("ordinary PAR evidence withholds a verdict when differing URIs are unexplained", async () => {

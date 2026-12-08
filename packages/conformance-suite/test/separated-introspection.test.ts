@@ -645,3 +645,24 @@ it("a client subject identifier cannot contain its independently captured intern
   const verdict = await runCase(testCase, makeContext(adapterWith({ ...source, client: changed }), []));
   assert.equal(verdict.outcome, "fail", verdict.detail ?? "");
 });
+it("a client subject identifier cannot contain its independently captured internal identity after a hyphen", async () => {
+  const testCase = caseBySlug("separated-core-client-context-carries-approved-bindings");
+  const source = fixture();
+  const original = source.client;
+  assert.ok(original);
+  const delivered = (original.tokenResult.body as { authorization_details: { grant: Record<string, unknown> }[] })
+    .authorization_details[0]?.grant;
+  assert.ok(delivered);
+  const subject = { id: `fixture-client-${original.approved.internalSubject}` };
+  const rewritten = { ...delivered, subject };
+  const changed = {
+    ...original,
+    tokenResult: { ...original.tokenResult, body: { authorization_details: [{ type: TYPE, grant: rewritten }] } },
+    introspection: {
+      ...original.introspection,
+      body: { ...(original.introspection.body as object), authorization_details: [{ type: TYPE, grant: rewritten }] },
+    },
+  };
+  const verdict = await runCase(testCase, makeContext(adapterWith({ ...source, client: changed }), []));
+  assert.equal(verdict.outcome, "fail", verdict.detail ?? "");
+});

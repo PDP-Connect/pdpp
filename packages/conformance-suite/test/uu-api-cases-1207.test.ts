@@ -409,3 +409,24 @@ test("UU conveys an explicit disposition even when refusal of omission has a dif
   }));
   assert.equal(verdict.outcome, "pass");
 });
+
+test("UU cannot switch the selected instance when continuing a cursor", async () => {
+  const verdict = await runHostedCase("UU/list-preserves-continuation-context", async () => {
+    const client = await testHostedClient();
+    return {
+      ...client,
+      async readPageInContext(stream, query) {
+        const sent = new URLSearchParams(query);
+        if (sent.has("cursor")) {
+          sent.set("instance_id", "different-fixture-instance");
+        }
+        const response = await fetch(`${client.fixture.url}/v1/streams/${stream}/records?${sent}`, {
+          headers: { authorization: `Bearer ${client.fixture.accessToken}`, "pdpp-version": "0.1" },
+        });
+        await response.arrayBuffer();
+        return { ok: response.ok, status: response.status };
+      },
+    };
+  });
+  assert.equal(verdict.outcome, "fail", JSON.stringify(verdict));
+});

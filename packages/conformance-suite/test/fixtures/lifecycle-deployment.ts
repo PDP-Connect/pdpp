@@ -534,6 +534,7 @@ export function createLifecycleDeployment(
         };
         if (req.url === "/.well-known/oauth-authorization-server" && req.method === "GET") {
           answer(200, {
+            issuer: `http://127.0.0.1:${address.port}`,
             ...(advertisedPermissions !== undefined && {
               pdpp_processing_permissions_supported: advertisedPermissions,
             }),
