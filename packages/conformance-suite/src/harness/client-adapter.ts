@@ -36,6 +36,9 @@ import type { HeldDataPassThrough } from "./held-data-pass-through.ts";
 import type { LifecycleWireTrace } from "./lifecycle-wire-trace.ts";
 import { closeLoopback, listenLoopback } from "./loopback.ts";
 import type { ObserveLegacyTraining } from "./processing-profile.ts";
+import { openStandInOwnerLifecycle } from "./standins/owner-lifecycle-adapter.ts";
+import type { OwnerLifecycleFault } from "./standins/owner-lifecycle-faults.ts";
+import { ownerLifecycleRoutes } from "./standins/owner-lifecycle-routes.ts";
 
 const DEFAULT_QUERY_BASE = "/v1";
 const MAX_REQUEST_BODY_BYTES = 1024 * 1024;
@@ -302,6 +305,7 @@ export interface ClientFixture {
 
 export interface ClientFixtureOptions extends ClientFixtureAuthorizationOptions {
   readonly blobs?: readonly ClientFixtureBlob[];
+  readonly ownerHistoryToken?: string;
   readonly records?: readonly ClientFixtureRecord[];
 }
 
@@ -325,9 +329,12 @@ export interface CoreClientFixture extends ClientFixture {
     readonly accessToken: string;
   }[];
   readonly lifecycleReports: () => readonly ClientFixtureReport[];
+  readonly reopenOwnerInstructions: () => void;
   readonly replaceRecords: (records: readonly ClientFixtureRecord[]) => void;
   readonly replaceSource: (source: ClientFixtureSource) => void;
-  readonly tokenLifecycle: TokenLifecycleStandIn;
+  readonly tokenLifecycle: TokenLifecycleStandIn & {
+    readonly ownerLifecycleFault: (fault?: OwnerLifecycleFault) => void;
+  };
 }
 
 export type { ClientFixtureRegistration } from "./client-authentication.ts";
@@ -1024,6 +1031,15 @@ async function startFixture(
   let controlledTime: number | undefined;
   const clock = () => controlledTime ?? (options.clock ?? Date.now)();
   const authorize = createFixtureAuthorization(registration, { ...options, clock });
+  const { ownerHistory } = options;
+  const handleOwnerHistory =
+    ownerHistory && options.ownerHistoryToken
+      ? ownerLifecycleRoutes(
+          authorize.grants.owner,
+          options.ownerHistoryToken,
+          (probe) => ownerHistory.fault() === probe
+        )
+      : undefined;
   const resources = createFixtureResources(
     queryBase,
     options.sources ?? DEFAULT_SOURCES,
@@ -1155,6 +1171,9 @@ async function startFixture(
       return;
     }
 
+    if (handleOwnerHistory?.(captured.method, url, body, response, request.headers.authorization)) {
+      return;
+    }
     const handled = authorize.handle(
       captured.method,
       url,
@@ -1341,7 +1360,8 @@ async function startFixture(
   const url = `http://127.0.0.1:${port}`;
   const id = registration?.clientId ?? "fixture-client";
   const secret = registration?.clientSecret;
-  const tokenLifecycle: TokenLifecycleStandIn = {
+  let ownerLifecycleFault: OwnerLifecycleFault | undefined;
+  const tokenLifecycle: CoreClientFixture["tokenLifecycle"] = {
     kind: "tokens",
     limits: [TOKEN_LIFECYCLE_MEMORY_LIMIT],
     metadataUrl: `${url}${FIXTURE_AS_PATHS.metadata}`,
@@ -1358,6 +1378,10 @@ async function startFixture(
           }),
     },
     ordinaryDetail: structuredClone(FIXTURE_SELECTION),
+    openOwnerLifecycle: () => openStandInOwnerLifecycle(startClientFixture, ownerLifecycleFault),
+    ownerLifecycleFault: (probe) => {
+      ownerLifecycleFault = probe;
+    },
     approve: (authorizationUrl, choice) =>
       authorize.decideAs(choice?.expiresAt === undefined ? {} : { expiresAt: choice.expiresAt }, async () => {
         const response = await fetch(authorizationUrl, { redirect: "manual" });
@@ -1414,6 +1438,7 @@ async function startFixture(
     endGrant: authorize.grants.endGrant,
     disableLifecycleToken: authorize.grants.disableLifecycleToken,
     lifecycleReports: authorize.grants.reports,
+    reopenOwnerInstructions: authorize.grants.owner.reopenInstructions,
     replaceRecords: resources.replaceRecords,
     replaceSource(source) {
       authorize.replaceSource(source);
