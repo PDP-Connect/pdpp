@@ -80,6 +80,11 @@ const JUDGEMENTS: readonly (readonly [caseId: string, defect: ModelDefect])[] = 
   ["UU/list-restarts-without-old-cursor", "send-stale-cursor-on-restart"],
   ["UU/list-restarts-without-old-cursor", "hide-invalid-cursor"],
   ["UU/disconnect-requires-an-explicit-choice", "default-disconnect-choice"],
+  ["UU/disconnect-requires-an-explicit-choice", "omit-disposition-on-revocation"],
+  ["UU/withholds-in-flight-read-on-erasure", "deliver-after-erasure"],
+  ["UU/withholds-in-flight-read-past-deadline", "deliver-after-erasure"],
+  ["UU/withholds-in-flight-read-on-late-erasure", "deliver-after-erasure"],
+  ["UU/withholds-in-flight-read-after-as-outage", "deliver-after-erasure"],
   // T1: the token never leaves UU API, and no other application reads through this application's grant.
   ["3.0-2/token-is-not-given-to-the-application", "echo-token"],
   ["3.0-2/ungranted-caller-cannot-exercise-the-token", "serve-other-app"],

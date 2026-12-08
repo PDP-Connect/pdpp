@@ -84,6 +84,8 @@ export interface PassThroughReapproval {
 export interface HeldDataPassThrough {
   /** The target this declaration belongs to, as a report label. */
   readonly adapterId: string;
+  /** Take a fresh grant through the product's owner approval flow when available. */
+  readonly approveGrant?: () => Promise<PassThroughGrant>;
   /** The grant the client holds at the start, issued by the suite's authorization server peer. */
   readonly grant: () => Promise<PassThroughGrant>;
   /**

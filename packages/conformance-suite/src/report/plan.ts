@@ -177,7 +177,7 @@ function scopedEntry(
   if (!(allocation && app?.kind === "other-party")) {
     return;
   }
-  const found = candidates.filter(({ caseId }) => allocation.caseIds.includes(caseId));
+  const found = [...candidates, ...legacyPlanItems(record)].filter(({ caseId }) => allocation.caseIds.includes(caseId));
   const unregistered = allocation.caseIds.filter((id) => !found.some(({ caseId }) => caseId === id));
   const missingInput = unregistered.length
     ? `Registered assertions for ${unregistered.join(", ")}`

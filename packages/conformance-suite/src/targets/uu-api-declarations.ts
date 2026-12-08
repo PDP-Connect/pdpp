@@ -87,13 +87,17 @@ const STATEMENT: ImplementationStatement = {
       "src/server/connect/reads.ts:181,204,222,245,272; src/server/pdpp/access.ts:264,286,531",
       "The app initiates reads, selects sync checkpoints or restarts and decides how to use delivered data. UU addresses records and blobs, forwards the read context and pagination inputs, and gates delivery on grant state."
     ),
+    inFlightReadCessation: fact(
+      "src/server/connect/reads.ts:204,222,255,262,281; src/server/pdpp/access.ts:531",
+      "UU waits for the upstream read and holds its payload in memory before handing it to the app. The specified cessation point is immediately before that handoff. UU has no read queue. The in-flight read observations determine whether UU withholds data after learning of erasure."
+    ),
     reconciliation: fact(
       "src/server/connect/connections.ts:74; src/server/pdpp/access.ts:489,531; src/server/pdpp/lifecycle.ts:354,949",
       "UU queries lifecycle inline in response to requests or qualifying read and refresh failures. The data-holding app schedules reconciliation and retries, and resumes due attempts after suspension or power-off."
     ),
     erasureAndDisconnect: fact(
       "src/server/connect/connections.ts:156,202,227; src/server/pdpp/lifecycle.ts:643,668,786; src/components/app/connections/disconnect-grant.tsx:9,41",
-      "The app obtains and relays owner choices and acts on held data. UU requires explicit disposition, sends lifecycle or revocation exchanges, and persists the resulting grant state. The developer dashboard has a separate disconnect control."
+      "The app obtains and relays owner choices and acts on held data. UU requires explicit disposition, sends lifecycle or revocation exchanges, and persists the resulting grant state. The developer dashboard offers developers a separate disconnect control. The app owns any disconnect flow it offers the owner."
     ),
     lifecycleRecovery: fact(
       "src/server/connect/sessions.ts:748; src/server/pdpp/lifecycle.ts:584,610; src/app/app/api/v1/connections/[id]/lifecycle-recovery/route.ts:1",

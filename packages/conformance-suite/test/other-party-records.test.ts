@@ -241,10 +241,10 @@ test("a required statement is a slot with its text; an observed failure under it
   assert.equal(assess("CL-8a", declarations, [fail("case-CL-8a")]).records[0]?.outcome, "fail");
 });
 
-test("UU's plan marks 131 records other party and 16 declared not applicable, leaving no duty of its own unnamed", () => {
+test("UU's plan marks 134 records other party and 16 declared not applicable, leaving no duty of its own unnamed", () => {
   const plan = buildAssessmentPlan({ roles: ["client"], declarations: UU_API_DECLARATIONS });
   const report = assessPlan({ subject, plan, results: [] });
-  assert.equal(report.counts.otherParty, 131);
+  assert.equal(report.counts.otherParty, 134);
   assert.equal(report.counts.notApplicable, 16);
   assert.equal(report.counts.pass, 0);
   assert.equal(report.counts.inScope, 278);
@@ -260,42 +260,48 @@ test("UU's plan marks 131 records other party and 16 declared not applicable, le
   assert.equal(uuApiDeclarations("different-build"), undefined);
 });
 
-test("UU's scoped verdict preserves app duty and cannot settle an outstanding owner ruling", () => {
+test("UU judges handoff and relaying a choice while the app owns its copies and disconnect flow", () => {
   const plan = buildAssessmentPlan({ roles: ["client"], declarations: UU_API_DECLARATIONS });
-  const allPassing = assessPlan({ subject, plan, results: plan.cases.map(({ caseId }) => pass(caseId)) });
+  const appFlow = ["7.16-1", "7.16-2", "CL-25a"];
+  const allPassing = assessPlan({
+    subject,
+    plan,
+    results: plan.cases
+      .filter(({ requirement }) => !appFlow.includes(requirement.id))
+      .map(({ caseId }) => pass(caseId)),
+  });
   const assessedById = new Map(allPassing.records.map((row) => [row.record.id, row]));
   const reconciliation = assessedById.get("CL-21c");
   assert.equal(reconciliation?.outcome, "pass");
   assert.equal(reconciliation?.caseIds.length, 3);
   assert.ok(reconciliation?.otherParty?.basis.includes("on resume"));
   assert.ok(reconciliation?.caseIds.every((id) => id.startsWith("CL-9/before-use")));
-  for (const id of [
-    "7.16-1",
-    "7.16-2",
-    "CL-25a",
-    "7-1633-0",
-    "7.18-6",
-    "7.18-7",
-    "CL-22a",
-    "C2-1",
-    "C2-4",
-    "C2-5",
-    "C2-6",
-  ]) {
+  for (const id of ["7-1633-0", "7.18-6", "7.18-7", "CL-22a", "C2-1", "C2-4", "C2-5", "C2-6"]) {
     const row = assessedById.get(id);
-    assert.equal(row?.outcome, "not-verified", id);
-    assert.ok(
-      row?.missingInputs.some((input) => input.startsWith("Owner ruling")),
-      id
-    );
-    assert.ok(row?.otherParty?.basis, id);
+    assert.equal(row?.outcome, "pass", id);
+    assert.ok(row?.assessedPart?.includes("before handing"), id);
+    assert.ok(row?.otherParty?.basis.includes("copy it already holds"), id);
+    const [caseId] = row.caseIds;
+    assert.ok(caseId, id);
+    const failed = assessPlan({ subject, plan, results: [fail(caseId)] });
+    assert.equal(failed.records.find(({ record: requirement }) => requirement.id === id)?.outcome, "fail", id);
   }
-  const failureId = "UU/disconnect-requires-an-explicit-choice@CL-25a";
-  const failed = assessPlan({ subject, plan, results: [fail(failureId)] });
-  assert.equal(failed.records.find((row) => row.record.id === "CL-25a")?.outcome, "fail");
+  for (const id of appFlow) {
+    const row = assessedById.get(id);
+    assert.equal(row?.outcome, "other-party", id);
+    assert.ok(row?.otherParty?.basis.includes("dashboard serves developers"), id);
+  }
+  const disconnect = assessedById.get("7-1569-2");
+  const apiId = "UU/disconnect-requires-an-explicit-choice";
+  const wireId = "CL-21/observed-client-revocation-conveys-the-owner-choice@7-1569-2";
+  assert.equal(disconnect?.outcome, "pass");
+  assert.deepEqual(disconnect?.caseIds, [apiId, wireId]);
+  for (const failureId of [apiId, wireId]) {
+    const failed = assessPlan({ subject, plan, results: [fail(failureId)] });
+    assert.equal(failed.records.find(({ record: requirement }) => requirement.id === "7-1569-2")?.outcome, "fail");
+  }
 
   const markdown = renderAssessmentMarkdown(allPassing);
   assert.ok(markdown.includes("Shared client duties"));
-  assert.ok(markdown.includes("on resume"));
-  assert.ok(markdown.includes("Owner ruling"));
+  assert.ok(markdown.includes("before handing"));
 });
