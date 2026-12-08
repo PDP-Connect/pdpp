@@ -137,7 +137,6 @@
       "command": [
         "node",
         "--test",
-        "--test-concurrency=8",
         "--import",
         "tsx",
         "--test-reporter",
