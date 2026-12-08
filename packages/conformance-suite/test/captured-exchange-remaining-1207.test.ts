@@ -91,7 +91,6 @@ const CASES = [
   "AS-16/key-field-not-declared-in-schema-refused",
   "AS-50/valid-url-hosted-client-identity-accepted",
   "AS-50/malformed-url-hosted-client-identity-refused",
-  "AS-15/final-approval-artifact-carries-resolved-terms",
   "AS-15/rendered-client-claims-bound-with-attribution",
   "AS-3/client-claims-stay-outside-the-resolved-grant",
 ] as const;
@@ -197,3 +196,15 @@ for (const [caseId, method] of [
     }
   });
 }
+
+test("the incomplete reference approval artifact fails with its recorded exchange", async () => {
+  const caseId = "AS-15/final-approval-artifact-carries-resolved-terms";
+  const bare = await run(caseId, new ReferenceTargetAdapter());
+  assert.equal(bare.outcome, "fail");
+  assert.deepEqual(bare.evidence ?? [], []);
+  const adapter: TargetAdapter = new SendingAdapter();
+  adapter.reviewExchange = () => ({ request: sent("/par"), status: 200 });
+  const cited = await run(caseId, adapter as ReferenceTargetAdapter);
+  assert.equal(cited.outcome, "fail");
+  assert.ok(cited.evidence?.some(({ request }) => request.method === "POST"));
+});

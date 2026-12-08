@@ -662,6 +662,17 @@ const unknownParameters = defineCase(
 // PDPP-Version selection. One scripted exchange per refusal class: the absent header, the exact identifier,
 // the unsupported aliases, the malformed values, and the refused reply's disclosure. Each class is its own
 // observation, so a record it decides fails only when that class is wrong.
+function selectedAlternate(response: PdppResponse, alias: string): boolean {
+  const body = object(response.json);
+  return (
+    response.headers.get("pdpp-version") === alias &&
+    response.status >= 200 &&
+    response.status < 300 &&
+    Object.keys(body).length > 0 &&
+    !Object.hasOwn(body, "error")
+  );
+}
+
 const versioning = defineCase(
   "version-selection-and-rejection",
   [
@@ -723,9 +734,16 @@ const versioning = defineCase(
         headers: { "PDPP-Version": alias },
         query: { limit: "1" },
       });
+      if (response.status >= 500) {
+        const missing = "A decoded version decision for the alternate identifier";
+        for (const observation of [alternate, identity, aliasCode, aliasParam, aliasFallback, aliasDisclosure]) {
+          observation.unresolved(missing);
+        }
+        continue;
+      }
       const error = errorOf(response);
       const selected = response.headers.get("pdpp-version");
-      const exactAlternate = selected === alias && error.code !== "unsupported_version";
+      const exactAlternate = selectedAlternate(response, alias);
       alternate.adopt(aliasCode, response);
       alternate.expectResponse(
         response,

@@ -54,10 +54,10 @@ it("a sink without its own control is not compared with another sink's structure
   assert.equal(result.outcome, "not-verified", result.detail ?? "");
 });
 
-it("a structure change in a sink that has its own control fails", async () => {
+it("an active element introduced in a sink with its own control fails", async () => {
   const complete = VALUES.map((value) => field(value, "html-text"));
   const attribute = VALUES.map((value, index) =>
-    field(value, "html-attribute", { elements: index === 2 ? ["span", "b"] : ["span"] })
+    field(value, "html-attribute", { elements: index === 2 ? ["span", "script"] : ["span"] })
   );
   const result = await renderOutcome([...complete, ...attribute]);
   assert.equal(result.outcome, "fail", result.detail ?? "");

@@ -73,9 +73,10 @@ async function run(blankFirstRead: boolean) {
 }
 
 describe("AS-20 successor control is a decoded record list", () => {
-  it("passes when the successor reads a record list before the replay", async () => {
+  it("withholds a family verdict when only the access credentials are observed after reuse", async () => {
     const result = await run(false);
-    assert.equal(result.outcome, "pass", result.detail ?? "");
+    assert.equal(result.outcome, "not-verified", result.detail ?? "");
+    assert.ok(result.detail?.includes("successor refresh"));
   });
 
   it("is not verified when the successor's pre-replay read is a blank 200", async () => {

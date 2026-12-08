@@ -39,6 +39,7 @@ const EXPECTED_UNJUDGED: Readonly<Record<string, readonly string[]>> = {
   "AS-21a/authorization-family-invalid-persisted-state-fails-closed": ["7-1477-1"],
   // Core 2543: acceptance/rejection alone does not compare issued bounds for value and type.
   "AS-27b/authorization-family-typed-time-bounds": ["AS-27e"],
+  "AS-11a/authorization-family-canonical-resource-keys": ["AS-11b"],
   "AS-28a/authorization-family-reviewed-time-meaning-and-bounds": ["AS-28b"],
   // Core 6.R1299-1: the stand-in has no app-offered deletion to review.
   "AS-45/authorization-family-post-ending-disclosure": ["6.R1299-1"],
@@ -554,11 +555,11 @@ test("AS-27d fails a target that leaks the declaration-specific reason to the cl
   assert.equal((await runFamilyCase(OWNER_DECLARATION, { families: { authorization } })).outcome, "fail");
 });
 
-test("AS-27d fails a target that drops the failure from the owner's review", async () => {
+test("AS-27d permits an omitted explanation when the client denial still matches", async () => {
   const authorization = withOwnerDeclaration({
     review: ({ eligibilityExplanation: _dropped, ...kept }) => kept,
   });
-  assert.equal((await runFamilyCase(OWNER_DECLARATION, { families: { authorization } })).outcome, "fail");
+  assert.equal((await runFamilyCase(OWNER_DECLARATION, { families: { authorization } })).outcome, "pass");
 });
 
 test("AS-27d is Not verified without the eligibility control, naming it", async () => {

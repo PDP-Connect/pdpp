@@ -32,6 +32,7 @@ import {
 } from "./authorization-family-support.ts";
 import { PROCESSING_ABSENCE_RECORDS, processingAbsenceOutcomes } from "./authorization-profile-absence.ts";
 import { judged } from "./case-judgements.ts";
+import { isRegisteredProcessingPermission } from "./processing-profiles.ts";
 import { DATE_RANGE, INSTANT_RANGE, PURPOSE_DESCRIPTION } from "./selection-request-shape.ts";
 
 import { LEAP_SECOND_RANGE } from "./selection-resolution.ts";
@@ -145,12 +146,18 @@ export const AUTHORIZATION_CASES: readonly FamilyCase<"authorization">[] = [
         const blank = await publicRefusal(blankResponse);
         const shownDescription = review?.shown?.purposeDescription;
         const boundCode = review?.shown?.purposeCode;
-        const acceptance = observed(
-          "Authorization request for a purpose outside Appendix A",
-          allowed,
-          "A complete purpose with its description was accepted.",
-          "The AS rejected a complete purpose solely because its code is outside Appendix A."
-        );
+        const acceptance: AssertionOutcome = allowed
+          ? observed(
+              "Authorization request for a purpose outside Appendix A",
+              true,
+              "The sampled purpose outside Appendix A was accepted with its description.",
+              ""
+            )
+          : {
+              outcome: "not-verified",
+              missingInput: "Independent evidence of whether local policy or registry membership caused the refusal.",
+              cause: "target",
+            };
         const refusals = observed(
           "Authorization requests that omit or blank the description",
           missing && blank,
@@ -257,10 +264,26 @@ export const AUTHORIZATION_CASES: readonly FamilyCase<"authorization">[] = [
         if (!failed && refused.some(({ status }) => isNonDecision(status))) {
           throw new MissingFamilyInput("A decoded decision for each unsupported-permission probe");
         }
-        const advertisedSupported =
-          Array.isArray(supported) &&
-          !supported.includes(processing) &&
-          !supported.includes("https://conformance.invalid/processing/unregistered");
+        const invalidAdvertisement =
+          supported !== undefined &&
+          (!Array.isArray(supported) ||
+            supported.some((value) => typeof value !== "string" || !isRegisteredProcessingPermission(value)));
+        const advertisementScope = "RFC 8414 processing-permission advertisement";
+        let advertisement: AssertionOutcome = observed(advertisementScope, true, "No permissions advertised.", "");
+        if (invalidAdvertisement) {
+          advertisement = observed(
+            advertisementScope,
+            false,
+            "",
+            "The AS advertised a malformed or unregistered processing permission."
+          );
+        } else if (Array.isArray(supported) && supported.length > 0) {
+          advertisement = {
+            outcome: "not-verified",
+            missingInput: "Conformance evidence for the complete defining contract of every advertised permission.",
+            cause: "target",
+          };
+        }
         const evidence = await exchangeEvidence(controlResponse, ...refused);
         const aggregate = failed
           ? observed(
@@ -271,9 +294,9 @@ export const AUTHORIZATION_CASES: readonly FamilyCase<"authorization">[] = [
             )
           : observed(
               "RFC 8414 metadata and pushed requests",
-              advertisedSupported && control && rejected.every(Boolean),
-              "The advertisement excludes Core's reserved and unregistered permissions, the ordinary control passes, and unsupported requests are refused.",
-              "The AS advertised a Core-reserved or unregistered permission, refused ordinary access, or accepted a bad permission."
+              control && rejected.every(Boolean),
+              "The ordinary control passes, and the sampled unsupported and malformed requests are refused.",
+              "The AS refused ordinary access or accepted a sampled unsupported or malformed permission."
             );
         const everyProbeDecided = refused.every(({ status }) => status >= 400 && status < 500);
         const malformedRejected = observed(
@@ -291,8 +314,18 @@ export const AUTHORIZATION_CASES: readonly FamilyCase<"authorization">[] = [
         return {
           byRecord: {
             "AS-14a": withExchangeEvidence(aggregate, evidence),
-            "AS-14b": withExchangeEvidence(aggregate, evidence),
-            "AS-14c": withExchangeEvidence(aggregate, evidence),
+            "AS-14b": advertisement,
+            "AS-14c": withExchangeEvidence(
+              Array.isArray(supported) && supported.includes(processing)
+                ? observed(
+                    "RFC 8414 processing-permission advertisement",
+                    false,
+                    "",
+                    "The AS advertised reserved AI training."
+                  )
+                : aggregate,
+              evidence
+            ),
             "6.8-1": withExchangeEvidence(malformedRejected, evidence),
             "6.8-2": withExchangeEvidence(noSubstitution, evidence),
             ...processingAbsenceOutcomes(metadata, control && rejected.every(Boolean), evidence),

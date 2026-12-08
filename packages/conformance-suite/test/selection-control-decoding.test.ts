@@ -116,3 +116,20 @@ it("AS-14 training refusal fails an accepted reserved permission even when the c
     assert.equal(result, "fail", JSON.stringify(control));
   }
 });
+
+it("AS-13 withholds an opaque view pass when the declared view also failed", async () => {
+  assert.equal(
+    await outcome(
+      OPAQUE_VIEW,
+      target(() => REFUSED)
+    ),
+    "not-verified"
+  );
+  assert.equal(
+    await outcome(
+      OPAQUE_VIEW,
+      target((request) => (request.streams?.[0]?.view === "basic" ? DECODED : REFUSED))
+    ),
+    "pass"
+  );
+});

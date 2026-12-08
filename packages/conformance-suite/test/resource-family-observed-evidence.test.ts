@@ -76,6 +76,7 @@ test("version checks accept an exact alternate contract and still reject fallbac
   const nativeFetch = globalThis.fetch;
   let selected = "2026-04-06";
   let refuse = false;
+  let status = 200;
   globalThis.fetch = (input, init) => {
     const request = new Request(input, init);
     return request.headers.get("PDPP-Version") === "2026-04-06"
@@ -85,7 +86,10 @@ test("version checks accept an exact alternate contract and still reject fallbac
                 { error: { code: "unsupported_version" } },
                 { status: 400, headers: { "PDPP-Version": selected } }
               )
-            : Response.json({ data: [] }, { headers: { "PDPP-Version": selected } })
+            : Response.json(status === 200 ? { data: [] } : { error: { code: "server_error" } }, {
+                status,
+                headers: { "PDPP-Version": selected },
+              })
         )
       : nativeFetch(input, init);
   };
@@ -96,6 +100,10 @@ test("version checks accept an exact alternate contract and still reject fallbac
     const distinct = await observe();
     assert.equal(distinct.find(({ caseId }) => caseId.endsWith("@8.L2482e"))?.outcome, "pass");
     assert.equal(distinct.find(({ caseId }) => caseId.endsWith("@8.L2417b"))?.outcome, "pass");
+    status = 500;
+    const unavailable = await observe();
+    assert.equal(unavailable.find(({ caseId }) => caseId.endsWith("@8.L2417b"))?.outcome, "not-verified");
+    status = 200;
     selected = "0.1";
     const fallback = await observe();
     assert.equal(fallback.find(({ caseId }) => caseId.endsWith("@8.L2482e"))?.outcome, "fail");

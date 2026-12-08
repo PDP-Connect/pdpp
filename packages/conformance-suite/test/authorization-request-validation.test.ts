@@ -147,10 +147,10 @@ test("a seeded defect that ignores an unknown detail member fails 6.6-5 and 6.6-
   }
 });
 
-test("a seeded defect that refuses complete purpose codes outside Appendix A fails the purpose records", async () => {
+test("a complete purpose refusal without a policy witness leaves the purpose records unverified", async () => {
   const out = await outcomes("AS-6a", standIn("AS-6a"));
   for (const id of ["AS-6a", "6.R1090-6", "SA-1", "SA-1b"]) {
-    assert.equal(out[id], "fail", `${id}: ${JSON.stringify(out)}`);
+    assert.equal(out[id], "not-verified", `${id}: ${JSON.stringify(out)}`);
   }
 });
 

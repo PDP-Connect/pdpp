@@ -125,9 +125,11 @@ const LOCALIZED_LABEL: LocalizedConsentInput = {
 function matchesDisplayLabel(values: readonly ConsentDisplayValue[], language: string): boolean {
   const selected = values.filter(({ member }) => member === LOCALIZED_LABEL.label.member);
   return (
-    selected.length === 1 &&
-    selected[0]?.language?.toLowerCase() === language.toLowerCase() &&
-    selected[0]?.text === LOCALIZED_LABEL.label.values[language]
+    selected.length > 0 &&
+    selected.every(
+      ({ language: actual, text }) =>
+        actual?.toLowerCase() === language.toLowerCase() && text === LOCALIZED_LABEL.label.values[language]
+    )
   );
 }
 
@@ -194,19 +196,67 @@ function containsText(structure: unknown, text: string): boolean {
   return false;
 }
 
+const OBSERVED_CORRELATION = "<observed correlation>";
+
+export function privacyHeaders(
+  transcript: Pick<AuthorizationPrivacyTranscript, "headers" | "responseCorrelation">
+): Partial<Record<string, string>> {
+  const correlation = transcript.responseCorrelation;
+  return Object.fromEntries(
+    Object.entries(transcript.headers).map(([name, value]) => {
+      const key = name.toLowerCase();
+      if (
+        (key === "date" && value === correlation?.date) ||
+        (key === "request-id" && value === correlation?.requestId)
+      ) {
+        return [key, OBSERVED_CORRELATION];
+      }
+      const cookie = correlation?.cookie;
+      if (key === "set-cookie" && cookie) {
+        const prefix = `${cookie.name}=${cookie.value}`;
+        const end = value.indexOf(";");
+        if (value === prefix || (end > 0 && value.slice(0, end) === prefix)) {
+          return [key, `${cookie.name}=${OBSERVED_CORRELATION}${value.slice(prefix.length)}`];
+        }
+      }
+      return [key, value];
+    })
+  );
+}
+
+type PrivacyResponse = Pick<AuthorizationPrivacyTranscript, "body" | "transactionStates"> & {
+  readonly callback: AuthorizationPrivacyTranscript["callback"];
+};
+
+export function privacyValues(
+  transcript: Pick<AuthorizationPrivacyTranscript, "responseCorrelation">,
+  response: PrivacyResponse
+): PrivacyResponse {
+  const values = transcript.responseCorrelation?.transactionValues;
+  if (!values?.length) {
+    return response;
+  }
+  function visit(value: unknown, path: readonly (string | number)[]): unknown {
+    if (
+      typeof value === "string" &&
+      values?.some((entry) => entry.value === value && isDeepStrictEqual(entry.path, path))
+    ) {
+      return OBSERVED_CORRELATION;
+    }
+    if (Array.isArray(value)) {
+      return value.map((entry, index) => visit(entry, [...path, index]));
+    }
+    if (typeof value === "object" && value !== null) {
+      return Object.fromEntries(Object.entries(value).map(([key, entry]) => [key, visit(entry, [...path, key])]));
+    }
+    return value;
+  }
+  return visit(response, []) as PrivacyResponse;
+}
+
 /** Match only documented binding correlation values, and only at their own positions. */
 export function normalizeDenial(transcript: AuthorizationPrivacyTranscript): object | null {
-  const headers = Object.fromEntries(
-    Object.entries(transcript.headers)
-      .map(([name, value]): [string, string] => [name.toLowerCase(), value])
-      .filter(
-        ([name, value]) =>
-          !(
-            (name === "date" && value === transcript.responseCorrelation?.date) ||
-            (name === "request-id" && value === transcript.responseCorrelation?.requestId)
-          )
-      )
-  );
+  const headers = privacyHeaders(transcript);
   let { callback } = transcript;
   if (callback && transcript.requestState !== undefined) {
     if (callback.state !== transcript.requestState) {
@@ -233,9 +283,7 @@ export function normalizeDenial(transcript: AuthorizationPrivacyTranscript): obj
   return {
     status: transcript.status,
     headers,
-    body: transcript.body,
-    callback,
-    transactionStates: transcript.transactionStates,
+    ...privacyValues(transcript, { body: transcript.body, callback, transactionStates: transcript.transactionStates }),
   };
 }
 
@@ -598,6 +646,28 @@ export const CONSENT_ARTIFACT_CASES: readonly ConformanceCase[] = [
           `The final approval artifact does not state the resolved ${missing.join(", ")}. Core Section 7.2: the artifact MUST include the exact resolved instance_ids, stream names, fields, resources, temporal field, since, until, purpose, retention, client identity and grant expiry. What is missing is what the owner was not shown before approving. (Core does not define the artifact's member names, so each fact is looked for by VALUE at any depth, not by key.)`,
           evidence
         );
+      }
+
+      const artifactRow = findKey(staged.artifact, "streams")?.value;
+      const approvalStream = Array.isArray(artifactRow)
+        ? artifactRow.find((row) => row?.name === seeded.name)
+        : undefined;
+      const expectedFloor = seeded.expectedOwnerMetadata?.schemaRequired;
+      if (!(approvalStream && expectedFloor)) {
+        return unverified(
+          "The decoded approval stream row and its independently declared required_fields set.",
+          evidence
+        );
+      }
+      const statedFloor: unknown = approvalStream.required_fields;
+      if (
+        !(
+          Array.isArray(statedFloor) &&
+          statedFloor.length === expectedFloor.length &&
+          isDeepStrictEqual(new Set(statedFloor), new Set(expectedFloor))
+        )
+      ) {
+        return fail("The final approval artifact omitted or changed the stream's exact required_fields set.", evidence);
       }
 
       // Present is not the same as correct: the artifact must describe THIS

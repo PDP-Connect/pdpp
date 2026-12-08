@@ -49,10 +49,10 @@ function wildcardFieldMismatch(surface: string, actual: unknown, expected: reado
   const fields = Array.isArray(actual) ? actual : [];
   const missing = expected.filter((field) => !fields.includes(field));
   const extra = fields.filter((field) => !expected.includes(field));
-  if (!(missing.length || extra.length)) {
+  if (!(missing.length || extra.length) && fields.length === expected.length) {
     return;
   }
-  return `The ${surface} wildcard expansion differs from the permitted fields in the retained declaration. Missing: ${JSON.stringify(missing)}. Unexpected: ${JSON.stringify(extra)}.`;
+  return `The ${surface} wildcard expansion differs from the permitted fields in the retained declaration. Missing: ${JSON.stringify(missing)}. Unexpected: ${JSON.stringify(extra)}. Expected ${expected.length} unique fields and received ${fields.length} entries.`;
 }
 
 async function stageWildcardFields({ adapter, streams }: CaseContext) {
@@ -585,7 +585,10 @@ export const GRANT_INTEGRITY_CASES: readonly ConformanceCase[] = [
           `A family-linked access token was refused, but introspection gave no observed inactive state (${reason}). A refusal alone does not show that the AS revoked the family.`
         );
       }
-      return pass([...introspection.evidence, afterReuse.evidence]);
+      return unverified(
+        "A decoded post-reuse decision for the successor refresh credential. This case observed the family's access credentials become inactive.",
+        [...introspection.evidence, afterReuse.evidence]
+      );
     },
   },
 ];

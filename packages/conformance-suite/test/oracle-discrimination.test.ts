@@ -155,7 +155,12 @@ async function runAgainst(
     REVOCATION_TIMING.ceilingMs = 1500;
   }
   try {
-    const result = await runCase(caseById(caseId), makeContext(adapter, streams));
+    // This synthetic declaration explicitly supports field-by-field selection.
+    const declaredStreams =
+      caseId === "AS-2/declared-field-accepted"
+        ? streams.map((stream) => ({ ...stream, expectedExplicitFieldSelection: true }))
+        : streams;
+    const result = await runCase(caseById(caseId), makeContext(adapter, declaredStreams));
     return result.detail === undefined
       ? { outcome: result.outcome }
       : { outcome: result.outcome, detail: result.detail };
@@ -1603,10 +1608,11 @@ it("AS-15/final-approval-artifact-carries-resolved-terms compares the artifact w
       if (!staged) {
         return staged;
       }
-      const artifact = (await staged.approvalArtifact?.()) as object;
+      const artifact = (await staged.approvalArtifact?.()) as { streams: Record<string, unknown>[] };
+      const streams = artifact.streams.map((row) => ({ ...row, required_fields: ["id", "title"] }));
       return {
         ...staged,
-        approvalArtifact: () => Promise.resolve({ ...artifact, expires_at: STAGED_EXPIRY }),
+        approvalArtifact: () => Promise.resolve({ ...artifact, streams, expires_at: STAGED_EXPIRY }),
         approve: async (...args) => {
           this.expiry = STAGED_EXPIRY;
           try {

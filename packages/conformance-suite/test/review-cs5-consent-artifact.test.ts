@@ -31,7 +31,13 @@ class Reshaped extends ReferenceTargetAdapter {
     if (!staged) {
       return staged;
     }
-    const artifact = (await staged.approvalArtifact?.()) as Record<string, unknown>;
+    const raw = (await staged.approvalArtifact?.()) as Record<string, unknown>;
+    // Known floor of the seeded notes stream. Supply the observed row independently from the grant.
+    const streams = (raw.streams as Record<string, unknown>[]).map((row) => ({
+      ...row,
+      required_fields: ["id", "title"],
+    }));
+    const artifact = { ...raw, streams };
     return {
       ...staged,
       approvalArtifact: () => Promise.resolve(this.mutate(artifact)),
@@ -132,4 +138,12 @@ describe("AS-3 client claims stay outside the resolved grant", () => {
     const result = await runClaims({});
     assert.equal(result.outcome, "pass", result.detail ?? "");
   });
+});
+
+it("fails an artifact missing required_fields even when all the approved fields appear", async () => {
+  const { result } = await run((artifact) => {
+    const streams = (artifact.streams as Record<string, unknown>[]).map(({ required_fields: _floor, ...row }) => row);
+    return { ...artifact, streams };
+  }, false);
+  assert.equal(result.outcome, "fail", result.detail ?? "");
 });

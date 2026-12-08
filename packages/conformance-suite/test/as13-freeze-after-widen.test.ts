@@ -105,3 +105,19 @@ describe("AS-13 freeze after widen needs a witness read before and after", () =>
     });
   });
 });
+
+it("passes when the same record omits an absent optional field on both reads", async () => {
+  const sparse = { id: "r1", data: { id: "r1" } };
+  await withTarget([list(sparse), list(sparse)], async (adapter) => {
+    assert.equal((await run(adapter)).outcome, "pass");
+  });
+});
+
+it("fails a grant that recorded only part of the declared view", async () => {
+  const sparse = { id: "r1", data: { id: "r1" } };
+  await withTarget([list(sparse), list(sparse)], async (adapter) => {
+    adapter.issueGrant = () =>
+      Promise.resolve({ accessToken: "tok", grantId: "g", streams: [{ name: "items", fields: ["id"] }] });
+    assert.equal((await run(adapter)).outcome, "fail");
+  });
+});

@@ -190,9 +190,22 @@ export const VIEW_CASES: readonly ConformanceCase[] = [
       // The grant must record the RESOLVED fields, not the view name. This is
       // the AS-13 obligation proper and is checked before any widening.
       const grantedStream = issued.streams.find((s) => s.name === declared.stream);
-      if (!grantedStream || grantedStream.fields.length === 0) {
+      const floor = seeded.expectedOwnerMetadata?.schemaRequired;
+      const expected = new Set([...declared.fields, ...(floor ?? [])]);
+      if (
+        !grantedStream ||
+        grantedStream.fields.length !== new Set(grantedStream.fields).size ||
+        [...expected].some((field) => !grantedStream.fields.includes(field)) ||
+        (floor !== undefined && grantedStream.fields.length !== expected.size)
+      ) {
         return fail(
-          `The grant issued for view '${declared.view}' carries no resolved field list for '${declared.stream}'. Core Section 5: view names are resolved to field lists at issuance and the resolved \`fields\` are what the StreamGrant stores.`
+          `The grant issued for view '${declared.view}' does not carry the declared view's resolved field set for '${declared.stream}'. Core Section 5: view names are resolved to field lists at issuance and the resolved \`fields\` are what the StreamGrant stores.`
+        );
+      }
+
+      if (floor === undefined && grantedStream.fields.length > expected.size) {
+        return unverified(
+          "The retained declaration's required field set, to account for fields added to the declared view."
         );
       }
 
@@ -259,9 +272,14 @@ export const VIEW_CASES: readonly ConformanceCase[] = [
         );
       }
       const served = Object.keys(afterWitness.payload).sort((a, b) => a.localeCompare(b));
-      if (JSON.stringify(served) !== JSON.stringify(resolved)) {
+      const beforeKeys = Object.keys(witness.payload).sort((a, b) => a.localeCompare(b));
+      if (
+        JSON.stringify(served) !== JSON.stringify(beforeKeys) ||
+        served.some((field) => !resolved.includes(field)) ||
+        floor?.some((field) => !served.includes(field))
+      ) {
         return fail(
-          `After view '${declared.view}' was widened, record '${witness.id}' came back with fields ${JSON.stringify(served)}, not the ${JSON.stringify(resolved)} resolved at issuance. A grant is bound to exactly the field set resolved at issuance.`,
+          `After view '${declared.view}' was widened, record '${witness.id}' came back with fields ${JSON.stringify(served)}, different from the original ${JSON.stringify(beforeKeys)} projection or outside the ${JSON.stringify(resolved)} allowlist. A grant is bound to exactly the field set resolved at issuance.`,
           evidence
         );
       }
@@ -298,6 +316,9 @@ export const VIEW_CASES: readonly ConformanceCase[] = [
       // it and resolves to the real view — granting access the owner never
       // approved under a name the AS does not recognize.
       const opaque = `https://pdpp.dev/views/${declared.view}/v2#${declared.view}`;
+      const control = await adapter.submitSelection?.({
+        streams: [{ name: declared.stream, view: declared.view }],
+      });
       const outcome = await adapter.submitSelection?.({
         streams: [{ name: declared.stream, view: opaque }],
       });
@@ -329,7 +350,10 @@ export const VIEW_CASES: readonly ConformanceCase[] = [
           evidence
         );
       }
-      return pass(evidence);
+      if (!(control && reachedReview(control))) {
+        return unverified("A decoded authorization acceptance for the declared view.", evidence);
+      }
+      return pass([...capturedExchanges(control), ...evidence]);
     },
   },
 
@@ -385,7 +409,7 @@ export const VIEW_CASES: readonly ConformanceCase[] = [
           evidence
         );
       }
-      if (!reachedReview(control)) {
+      if (!(control && reachedReview(control))) {
         return unverified(
           `The positive control was not a decoded pushed-request success (${control.status}): this target gave no evidence that a view-only selection reaches review, so a refusal of view+fields cannot be attributed to the mutual-exclusion rule.`
         );

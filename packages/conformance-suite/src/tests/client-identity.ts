@@ -113,16 +113,21 @@ export const CLIENT_IDENTITY_CASES: readonly ConformanceCase[] = [
       if (!adapter.offerUrlHostedClientIdentity) {
         return unverified(NO_HOOK);
       }
-      if (!trustsLoopback(adapter)) {
+      const httpsFixture = await adapter.openUrlHostedClientDocument?.();
+      if (!(httpsFixture || trustsLoopback(adapter))) {
         return unverified(
           `This deployment fetches client identity documents only from ${JSON.stringify(adapter.urlHostedClientHosts ?? [])}, none of which the suite can serve from. A document served from an untrusted host is refused by the SSRF gate every conforming AS has — a local-policy denial under clause 6.1-3, not evidence about this clause.`
         );
       }
 
-      const hosted = await serveDocument();
+      const hosted = httpsFixture ?? (await serveDocument());
       try {
+        const usingHttps = URL.parse(hosted.url)?.protocol === "https:";
+        if (httpsFixture && !usingHttps) {
+          return unverified("A trusted HTTPS document endpoint whose URL can be used as the client_id.");
+        }
         const document = validDocument(hosted.url, REDIRECT_URI);
-        hosted.setBody(document);
+        await hosted.setBody(document);
         const outcome = await adapter.offerUrlHostedClientIdentity({
           documentUrl: hosted.url,
           document,
@@ -141,8 +146,16 @@ export const CLIENT_IDENTITY_CASES: readonly ConformanceCase[] = [
           );
         }
         if (!outcome.accepted) {
-          return fail(
-            `A valid client ID metadata document, served from a host this deployment trusts and asserting the URL it was retrieved from, was refused (${outcome.status ?? "no status"}, ${outcome.errorCode ?? "no error code"}). Core Section 6: a conforming AS MUST NOT reject a valid client ID metadata document solely because the client is not preregistered, and MUST accept a valid URL-hosted client identity unless local policy denies authorization. A server that requires preregistration is interoperable only with clients it has already met out of band.`,
+          if (usingHttps && outcome.documentFetched === true && outcome.errorCode === "unregistered_client") {
+            return fail(
+              "The AS fetched the valid HTTPS identity document and refused it because the client was not preregistered.",
+              evidence
+            );
+          }
+          return unverified(
+            usingHttps
+              ? "A decoded HTTPS identity decision with evidence that refusal was due to preregistration rather than local policy."
+              : "A document retrieved over HTTPS from its own client_id URL. Refusal of the loopback HTTP fixture does not decide this duty.",
             evidence
           );
         }

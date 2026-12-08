@@ -56,12 +56,13 @@ type Deviate =
   | "wrong-token-kind"
   | "wrong-grant-id"
   | "missing-subject"
-  | "missing-client";
+  | "missing-client"
+  | "missing-details";
 
 class StubIntrospectServer {
   private server?: Server;
   private port = 0;
-  private readonly tokens = new Map<string, { kind: "client"; grantId: string } | { kind: "owner" }>();
+  private readonly tokens = new Map<string, { kind: "client"; grantId: string; grant: unknown } | { kind: "owner" }>();
   private readonly deviate: Deviate | undefined;
 
   constructor(deviate?: Deviate) {
@@ -73,9 +74,9 @@ class StubIntrospectServer {
     return `http://127.0.0.1:${this.port}`;
   }
 
-  issueClientToken(grantId: string): string {
+  issueClientToken(grantId: string, grant?: unknown): string {
     const token = `client-${grantId}`;
-    this.tokens.set(token, { kind: "client", grantId });
+    this.tokens.set(token, { kind: "client", grantId, grant });
     return token;
   }
 
@@ -142,6 +143,9 @@ class StubIntrospectServer {
       active: true,
       pdpp_token_kind: this.deviate === "wrong-token-kind" ? "owner" : "client",
       grant_id: this.deviate === "wrong-grant-id" ? `${resolved.grantId}-wrong` : resolved.grantId,
+      ...(this.deviate === "missing-details"
+        ? {}
+        : { authorization_details: [{ type: "https://pdpp.dev/data-access", grant: resolved.grant }] }),
       ...(this.deviate === "missing-client" ? {} : { client_id: "stub-client" }),
       ...(this.deviate === "missing-subject" ? {} : { subject_id: "stub-subject" }),
     });
@@ -198,7 +202,10 @@ class StubbedAdapter implements TargetAdapter {
     // Bind a stub-recognized token to the same grant id, independent of the
     // reference target's own token: the case must observe the STUB's
     // introspection answer, not the reference server's.
-    const stubToken = this.stub.issueClientToken(issued.grantId);
+    const stubToken = this.stub.issueClientToken(
+      issued.grantId,
+      (issued.tokenResponseBody as { authorization_details: { grant: unknown }[] }).authorization_details[0]?.grant
+    );
     return { ...issued, accessToken: stubToken };
   };
   revokeGrant: TargetAdapter["revokeGrant"] = (grantId) => this.inner.revokeGrant(grantId);
@@ -324,3 +331,15 @@ for (const defect of ["missing-subject", "missing-client"] as const) {
     }
   });
 }
+
+it("AS-9 rejects an active reply with identifiers but no grant context", async () => {
+  const adapter = new StubbedAdapter("missing-details");
+  const { streams } = await adapter.setup();
+  try {
+    const result = await runCase(AS9_CASE, makeContext(adapter, streams));
+    assert.equal(result.outcome, "fail");
+    assert.ok(result.detail?.includes("authorization_details"));
+  } finally {
+    await adapter.teardown();
+  }
+});

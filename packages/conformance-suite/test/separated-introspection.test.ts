@@ -605,3 +605,43 @@ it("an undecodable or unsuccessful client read is not credited with omitting the
     assert.equal(observed.outcome, "fail", observed.detail ?? "");
   });
 });
+
+it("the AS preserves independently approved dates outside the RS boundary fixtures", async () => {
+  const testCase = SEPARATED_INTROSPECTION_CASES.find(({ caseId }) =>
+    caseId.endsWith("/separated-context-includes-exact-approved-time-type-and-bounds")
+  );
+  assert.ok(testCase);
+  const source = fixture();
+  const date = source.timeRead?.date;
+  assert.ok(date);
+  const constraint = { ...date.constraint, since: "2024-01-02", until: "2024-02-08" };
+  const stream = { ...STREAM, time_constraint: { ...constraint, type: "date" } };
+  const changed = read(context(grant(CLIENT, "pairwise-a", SOURCE, stream, "bounded")), date.constrained.result.body);
+  const adapter = adapterWith({
+    ...source,
+    timeRead: { ...source.timeRead, date: { ...date, constraint, constrained: changed } },
+  });
+  assert.equal((await runCase(testCase, makeContext(adapter, []))).outcome, "pass");
+});
+
+it("a client subject identifier cannot contain its independently captured internal identity as a component", async () => {
+  const testCase = caseBySlug("separated-core-client-context-carries-approved-bindings");
+  const source = fixture();
+  const original = source.client;
+  assert.ok(original);
+  const delivered = (original.tokenResult.body as { authorization_details: { grant: Record<string, unknown> }[] })
+    .authorization_details[0]?.grant;
+  assert.ok(delivered);
+  const subject = { id: `fixture-client:${original.approved.internalSubject}` };
+  const rewritten = { ...delivered, subject };
+  const changed = {
+    ...original,
+    tokenResult: { ...original.tokenResult, body: { authorization_details: [{ type: TYPE, grant: rewritten }] } },
+    introspection: {
+      ...original.introspection,
+      body: { ...(original.introspection.body as object), authorization_details: [{ type: TYPE, grant: rewritten }] },
+    },
+  };
+  const verdict = await runCase(testCase, makeContext(adapterWith({ ...source, client: changed }), []));
+  assert.equal(verdict.outcome, "fail", verdict.detail ?? "");
+});

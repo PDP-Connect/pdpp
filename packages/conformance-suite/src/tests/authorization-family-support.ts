@@ -384,8 +384,9 @@ export function shapeCase(
 ) {
   const testCase = defineAuthorizationCase(ids, slug, async (family) => {
     const client = await oauth(family);
-    const controlResponses = await Promise.all(controls.map((value) => client.submit(value)));
-    const invalidResponses = await Promise.all(invalid.map((value) => client.submit(value)));
+    const send = client.pushedRequests ? client.push : client.submit;
+    const controlResponses = await Promise.all(controls.map((value) => send(value)));
+    const invalidResponses = await Promise.all(invalid.map((value) => send(value)));
     const positive = await Promise.all(controlResponses.map(accepted));
     const negative = await Promise.all(invalidResponses.map(publicRefusal));
     const verdict = observed(
