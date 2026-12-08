@@ -3,6 +3,7 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import type { AuthorizationFamily } from "../src/harness/families/authorization.ts";
 import { runFamilyAssertions } from "../src/harness/runner.ts";
 import { createAuthorizationStandIn } from "../src/harness/standins/authorization.ts";
 import { AUTHORIZATION_CASES } from "../src/tests/authorization-family.ts";
@@ -96,4 +97,28 @@ test("a structured approval artifact cannot prove the owner disclosure was absen
       assert.equal(control?.outcome, "pass");
     })
   );
+});
+
+test("invalid-selection verdicts use the advertised pushed endpoint even when ordinary staging uses direct", async () => {
+  const standIn = createAuthorizationStandIn();
+  const testCase = AUTHORIZATION_CASES.find(({ caseId }) => caseId.endsWith("-stream-request-shape"));
+  assert.ok(testCase);
+  const negativeMethods: string[] = [];
+  const authorization: AuthorizationFamily = {
+    ...standIn,
+    authorizationEntry: "direct",
+    async request(request) {
+      const encoded =
+        request.method === "POST"
+          ? new URLSearchParams(await request.clone().text())
+          : new URL(request.url).searchParams;
+      if (encoded.get("authorization_details")?.includes('"view":"summary"')) {
+        negativeMethods.push(request.method);
+      }
+      return standIn.request(request);
+    },
+  };
+  const results = await runFamilyAssertions(testCase, { families: { authorization } });
+  assert.ok(results.some(({ outcome }) => outcome === "pass"));
+  assert.deepEqual(negativeMethods, ["POST"]);
 });

@@ -97,3 +97,14 @@ describe("cache header failures show the received values", () => {
     assert.equal(detail.includes("x".repeat(121)), false);
   });
 });
+
+it("a lookalike or a quoted value does not fulfill Cache-Control: no-store", async () => {
+  const conformanceCase = ALL_CASES.find((c) => c.caseId === "AS-9/token-response-forbids-caching");
+  assert.ok(conformanceCase);
+  for (const value of ["x-no-store", 'other="x, no-store, y"']) {
+    // biome-ignore lint/performance/noAwaitInLoops: Check each independent captured header.
+    const report = await runSuite(new CredentialResponseAdapter(false, value), [conformanceCase]);
+    const result = report.requirements.flatMap((r) => r.cases).find((c) => c.caseId === conformanceCase.caseId);
+    assert.equal(result?.outcome, "fail", value);
+  }
+});

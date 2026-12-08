@@ -34,6 +34,13 @@ import { reachedReview } from "./selection-validation.ts";
 /** Trailing slash on an issuer path, stripped before the well-known suffix. */
 const TRAILING_SLASH = /\/$/u;
 
+// Treat quoted values (including escaped quotes and commas) as part of their directive.
+const CACHE_DIRECTIVES = /(?:[^,",]|"(?:[^"\\]|\\.)*")+/gu;
+
+function hasCacheDirective(value: string, directive: string): boolean {
+  return (value.match(CACHE_DIRECTIVES) ?? []).some((part) => part.trim().toLowerCase() === directive);
+}
+
 /** The RFC 7662 + PDPP introspection response shape (Core Section 8). */
 interface IntrospectionBody {
   active?: boolean;
@@ -836,11 +843,11 @@ export const AUTHORIZATION_SERVER_CASES: readonly ConformanceCase[] = [
       // Case-insensitive on the VALUE too: RFC 9111 directives are
       // case-insensitive, and a server sending `No-Store` is conforming. The
       // suite must not report a spelling preference as a spec violation.
-      const headerEntries = new Map(Object.entries(headers));
+      const headerEntries = new Map(Object.entries(headers).map(([name, value]) => [name.toLowerCase(), value]));
       const cacheControl = headerEntries.get("cache-control") ?? "";
       const pragma = headerEntries.get("pragma") ?? "";
-      const noStore = cacheControl.toLowerCase().includes("no-store");
-      const noCache = pragma.toLowerCase().includes("no-cache");
+      const noStore = hasCacheDirective(cacheControl, "no-store");
+      const noCache = hasCacheDirective(pragma, "no-cache");
       // Only record the facts this check asserts. Token endpoint headers may
       // carry credentials, including in unrelated or malformed header values.
       // The response carries credentials, so only the facts this check asserts are kept, as a shape-only
