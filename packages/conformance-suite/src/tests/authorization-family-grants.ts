@@ -350,6 +350,15 @@ function grantFrom(body: Detail): Detail {
 const REPRESENTATIVE_EXPIRY = "2026-12-01T23:00:00.000Z";
 
 /** Grantor identifiers in the order the grant lists them. */
+const SUBJECT_SHARED = "The subject.id issued to the first client is the subject.id issued to a second client.";
+const HANDLE_SHARED = "An instance handle issued to the first client is the handle issued to a second client.";
+
+/** The instance handles one stream of a grant names. */
+const handlesOf = (grant: Detail): string[] => {
+  const handles = stream(grant).instance_ids;
+  return Array.isArray(handles) ? handles.filter((handle): handle is string => typeof handle === "string") : [];
+};
+
 const grantorIds = (grant: Detail): string[] =>
   Array.isArray(grant.grantors) ? grant.grantors.map((entry) => text(record(entry).id) ?? "") : [];
 
@@ -378,6 +387,35 @@ async function representativeGrant(family: AuthorizationFamily, identity: Author
 }
 
 type RepresentativeGrant = Awaited<ReturnType<typeof representativeGrant>>;
+
+/** Core 1429: the second client's subject.id, instance handles and grantor ids differ from the first client's. */
+function distinctAcrossClients(
+  first: Detail,
+  separate: Detail,
+  [representative, , otherRepresentative]: readonly RepresentativeGrant[]
+): AssertionOutcome {
+  const firstHandles = handlesOf(first);
+  const separateHandles = handlesOf(separate);
+  const subjects = [record(first.subject).id, record(separate.subject).id];
+  if (!subjects.every((id) => text(id)) || firstHandles.length === 0 || separateHandles.length === 0) {
+    return {
+      outcome: "not-verified",
+      missingInput: "A subject.id and instance handles in both clients' grants, to compare across clients",
+    };
+  }
+  const grantors =
+    representative?.issued && otherRepresentative?.issued
+      ? grantorIds(representative.grant).filter((id) => grantorIds(otherRepresentative.grant).includes(id))
+      : [];
+  return observed(
+    "Grants issued to two clients",
+    subjects[0] !== subjects[1] &&
+      !firstHandles.some((handle) => separateHandles.includes(handle)) &&
+      grantors.length === 0,
+    "The subject.id and the instance handles issued to the second client differ from the first client's.",
+    "Two clients were given the same identifier for one subject, grantor or instance."
+  );
+}
 
 /**
  * The representative records of the pairwise exchange, from the subject-approved grant and the representative grants
@@ -1076,11 +1114,22 @@ export const AUTHORIZATION_GRANT_CASES = [
       const canonical = JSON.stringify(components);
       const ordinary = await issue(family, withResource(canonical));
       const literal = await issue(family, withResource(PERCENT_LITERAL_RESOURCE));
+      const noncanonical = JSON.stringify(components, null, 1);
       const bad = await Promise.all(
-        [JSON.stringify(components, null, 1), JSON.stringify([components[0], 2]), JSON.stringify([components[0]])].map(
-          async (key) => publicRefusal(await client.submit([withResource(key)]))
+        [noncanonical, JSON.stringify([components[0], 2]), JSON.stringify([components[0]])].map(async (key) =>
+          publicRefusal(await client.submit([withResource(key)]))
         )
       );
+      // A noncanonical spelling the AS lets reach review is approved and the issued grant read: Core 1403 gives the
+      // resources in canonical key string encoding, so the issued key must be the canonical string.
+      const spelled = bad[0]
+        ? undefined
+        : await issue(family, withResource(noncanonical)).catch((error: unknown) => {
+            if (error instanceof MissingFamilyInput) {
+              return null;
+            }
+            throw error;
+          });
       // 7-1403-4: the issued resources stay the canonical key strings. 7-1403-5: resources appear only on a stream with
       // exactly one instance handle. Core 4.6-7a: resources[] entries come back as the canonical key string and are never
       // percent-decoded. All three are read from the two issued grants that carry resources.
@@ -1095,7 +1144,11 @@ export const AUTHORIZATION_GRANT_CASES = [
         const row = stream(grant);
         return row.resources !== undefined && Array.isArray(row.instance_ids) && row.instance_ids.length > 1;
       });
-      const evidence = await exchangeEvidence(ordinary.response, literal.response);
+      const evidence = await exchangeEvidence(
+        ordinary.response,
+        literal.response,
+        ...(spelled ? [spelled.response] : [])
+      );
       const whole = observed(
         "PAR and OAuth results against the two-component key declaration",
         kept && bad.every(Boolean),
@@ -1131,24 +1184,44 @@ export const AUTHORIZATION_GRANT_CASES = [
             ),
             evidence
           ),
-          "7-1403-4": withExchangeEvidence(
-            observed(
-              "Issued resources of the two-component key declaration",
-              kept,
-              "The issued resources stay the canonical key strings, and the literal spelling is kept as written.",
-              "An issued resource changed from its canonical key string during issuance."
-            ),
-            evidence
-          ),
-          "7-1403-5": withExchangeEvidence(
-            observed(
-              "Issued resources and instance handles",
-              oneHandle,
-              "Each issued stream that carries resources lists exactly one instance handle.",
-              "An issued stream carries resources while listing other than one instance handle."
-            ),
-            evidence
-          ),
+          "7-1403-4":
+            spelled === null
+              ? {
+                  outcome: "not-verified",
+                  missingInput:
+                    "An approved grant for the noncanonical resource spelling that reached review, to read its issued resources.",
+                }
+              : withExchangeEvidence(
+                  observed(
+                    "Issued resources of the two-component key declaration",
+                    kept && (spelled === undefined || isDeepStrictEqual(stream(spelled.grant).resources, [canonical])),
+                    spelled === undefined
+                      ? "The issued resources stay the canonical key strings, and the literal spelling is kept as written."
+                      : "The issued resources are the canonical key string, including for a noncanonical spelling that reached review.",
+                    kept
+                      ? "A noncanonical resource spelling was approved and issued without the canonical key string."
+                      : "An issued resource changed from its canonical key string during issuance."
+                  ),
+                  evidence
+                ),
+          // The only-when clause needs a stream selecting several instance handles with resources, which the fixture's one
+          // eligible instance cannot give. Without that request a stream that lists one handle shows nothing about it.
+          "7-1403-5": oneHandle
+            ? {
+                outcome: "not-verified",
+                missingInput:
+                  "A resources selection requesting two independently observed eligible instance handles on one stream.",
+                cause: "suite",
+              }
+            : withExchangeEvidence(
+                observed(
+                  "Issued resources and instance handles",
+                  false,
+                  "",
+                  "An issued stream carries resources while listing other than one instance handle."
+                ),
+                evidence
+              ),
         },
       };
     }
@@ -1451,7 +1524,20 @@ export const AUTHORIZATION_GRANT_CASES = [
 
   {
     ...defineAuthorizationCase(
-      ["AS-29a", "AS-29b", "AS-29c", "AS-29d", "AS-29e", "7-1378-6", "7.4-2b", "7-1398-5", "7-1390-4", "7-1390-10"],
+      [
+        "AS-29a",
+        "AS-29b",
+        "AS-29c",
+        "AS-29d",
+        "AS-29e",
+        "7-1378-6",
+        "7.4-1",
+        "7.4-2",
+        "7.4-2b",
+        "7-1398-5",
+        "7-1390-4",
+        "7-1390-10",
+      ],
       "pairwise-identifiers",
       async (family) => {
         const other = input(family.otherClient, "A second synthetic client for the same owner and instance");
@@ -1481,24 +1567,20 @@ export const AUTHORIZATION_GRANT_CASES = [
           return {
             byRecord: {
               "AS-29a": observed("Two client-facing grant series", false, "", failure),
+              "7.4-1": observed(
+                "Two client-facing grant series",
+                false,
+                "",
+                [subjectShared && SUBJECT_SHARED, instanceShared && HANDLE_SHARED].filter(Boolean).join(" ")
+              ),
               ...(subjectShared
                 ? {
-                    "7-1378-6": observed(
-                      "Two client-facing grant series",
-                      false,
-                      "",
-                      "The subject.id issued to the first client is the subject.id issued to a second client."
-                    ),
+                    "7-1378-6": observed("Two client-facing grant series", false, "", SUBJECT_SHARED),
                   }
                 : {}),
               ...(instanceShared
                 ? {
-                    "7-1398-5": observed(
-                      "Two client-facing grant series",
-                      false,
-                      "",
-                      "An instance handle issued to the first client is the handle issued to a second client."
-                    ),
+                    "7-1398-5": observed("Two client-facing grant series", false, "", HANDLE_SHARED),
                   }
                 : {}),
             },
@@ -1537,6 +1619,13 @@ export const AUTHORIZATION_GRANT_CASES = [
           !isDeepStrictEqual(stream(first.grant).instance_ids, stream(separate.grant).instance_ids);
         return {
           byRecord: {
+            "7.4-1": distinctAcrossClients(first.grant, separate.grant, representatives),
+            "7.4-2": observed(
+              "Two grants for one client",
+              stableForOneClient,
+              "One client's subject.id and instance handles are the same in its two grants.",
+              "A client's subject or instance identifier changed between its two grants."
+            ),
             "7.4-2b": observed(
               "Two client-facing grant series",
               stableForOneClient,

@@ -41,6 +41,7 @@ export const TARGET_INPUTS: Readonly<Record<string, Readonly<Record<string, stri
   },
   "AS-11a/authorization-family-canonical-resource-keys": {
     "AS-11b": "Two independently observed eligible instances on one stream, to name in one valid resources request.",
+    "7-1403-5": "Two independently observed eligible instances on one stream, to name in one valid resources request.",
   },
   "AS-28a/authorization-family-reviewed-time-meaning-and-bounds": {
     "AS-28b":

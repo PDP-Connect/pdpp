@@ -250,15 +250,54 @@ const endpoints = defineCase("query-endpoints-and-owner-delete", ["RS-1"], async
 });
 
 const ENFORCEMENT_RECORDS = ["RS-2a", "8.L1959b", "8.L1962a"] as const;
+const ENFORCEMENT_CASE = "RS-2a/grant-constraints-bound-every-read";
 
-// One transcript, one predicate per record: the outside-stream refusal decides stream membership (8.L1959b), the
-// list, detail and other-instance reads decide the filtered result (8.L1962a), and RS-2a, which names every
-// constraint, joins both.
+/**
+ * RS-2a's instance leg: a grant for the other instance lists only that instance's records. It needs a second stored
+ * instance; without one the leg is unobserved and the legs read before it still stand.
+ */
+async function observeInstanceLeg(family: ResourcesFamily): Promise<AssertionOutcome> {
+  const { instances, records, streams: names } = family.fixture.cast;
+  const leg = new Observation("Grant enforcement: an instance-restricted grant", true);
+  try {
+    const other = await grantOf(family, [
+      { name: names.primary, fields: ["id", "title", "body"], instanceIds: [instances.second] },
+    ]);
+    const instanceList = await leg.get(family, `/streams/${names.primary}/records`, {
+      token: other.token,
+      query: { limit: "100" },
+    });
+    leg.expectResponse(
+      instanceList,
+      instanceList.status === 200 &&
+        sameSet(idsOf(instanceList), [
+          `${servedHandle(other, instances.second)}/${records.shared}`,
+          `${servedHandle(other, instances.second)}/${records.secondOnly}`,
+        ]),
+      "Only records of the granted instance were returned.",
+      "The instance-restricted grant did not yield the expected fixture records.",
+      "A protocol decision for the instanceList resource-server reply"
+    );
+    return leg.sampledOutcome(
+      `${ENFORCEMENT_CASE}@RS-2a-instance`,
+      "A grant for the other instance lists only that instance's records"
+    );
+  } catch (error) {
+    if (!(error instanceof MissingFamilyInput)) {
+      throw error;
+    }
+    leg.unresolved(`the instance-restricted read (${error.message})`);
+    return leg.outcome();
+  }
+}
+
 const enforcement = {
   ...defineCase("grant-constraints-bound-every-read", ENFORCEMENT_RECORDS, async (family) => {
     const { instances, records, streams: names } = family.fixture.cast;
-    const membership = new Observation("Stream membership on a client read", true);
-    const filtering = new Observation("Grant filters on client reads", true);
+    // Each record is decided by the legs that bear on it: Core 1959 by the outside-stream refusal, Core 1962 by the
+    // filtered reads, and RS-2a by all of them with the instance restriction.
+    const outsideStream = new Observation("Grant enforcement: a stream outside the grant", true);
+    const filtered = new Observation("Grant enforcement: the grant's resources filter", true);
     const narrow = await grantOf(family, [
       {
         name: names.primary,
@@ -268,19 +307,19 @@ const enforcement = {
       },
     ]);
     const authorization = { token: narrow.token };
-    const outside = await membership.get(family, `/streams/${names.unrelated}/records`, authorization);
-    membership.expectResponse(
+    const outside = await outsideStream.get(family, `/streams/${names.unrelated}/records`, authorization);
+    outsideStream.expectResponse(
       outside,
       outside.status === 403 && errorOf(outside).code === "grant_stream_not_allowed",
       "A stream outside the grant was refused as grant_stream_not_allowed.",
       `A stream outside the grant returned ${outside.status}, not 403 grant_stream_not_allowed.`,
       "A protocol decision for the outside resource-server reply"
     );
-    const list = await filtering.get(family, `/streams/${names.primary}/records`, {
+    const list = await filtered.get(family, `/streams/${names.primary}/records`, {
       ...authorization,
       query: { limit: "100" },
     });
-    filtering.expectResponse(
+    filtered.expectResponse(
       list,
       list.status === 200 &&
         sameSet(idsOf(list), [
@@ -291,48 +330,37 @@ const enforcement = {
       "The resources filter did not limit the list to its fixture records.",
       "A protocol decision for the list resource-server reply"
     );
-    const hidden = await filtering.get(family, `/streams/${names.primary}/records/${records.deletable}`, {
+    const hidden = await filtered.get(family, `/streams/${names.primary}/records/${records.deletable}`, {
       ...authorization,
       query: instanceQuery(family, servedHandle(narrow, instances.first)),
     });
-    filtering.expectResponse(
+    filtered.expectResponse(
       hidden,
       matchesResourceError(hidden, "not_found"),
       "A record outside the resources filter read as not found.",
       `A record outside the resources filter returned HTTP ${hidden.status} without a structured not_found error.`,
       "A deciding reply for the grant-excluded record"
     );
-    // A later grant refusal must not hide a decoded violation above.
-    if (!filtering.failed) {
-      const other = await grantOf(family, [
-        { name: names.primary, fields: ["id", "title", "body"], instanceIds: [instances.second] },
-      ]);
-      const instanceList = await filtering.get(family, `/streams/${names.primary}/records`, {
-        token: other.token,
-        query: { limit: "100" },
-      });
-      filtering.expectResponse(
-        instanceList,
-        instanceList.status === 200 &&
-          sameSet(idsOf(instanceList), [
-            `${servedHandle(other, instances.second)}/${records.shared}`,
-            `${servedHandle(other, instances.second)}/${records.secondOnly}`,
-          ]),
-        "Only records of the granted instance were returned.",
-        "The instance-restricted grant did not yield the expected fixture records.",
-        "A protocol decision for the instanceList resource-server reply"
-      );
-    }
-    const caseId = "RS-2a/grant-constraints-bound-every-read";
-    const stream = membership.sampledOutcome(caseId, "Outside-stream record listing");
-    const filtered = filtering.sampledOutcome(
-      caseId,
-      "The frozen resource subset in list and detail reads, and a grant for the other instance"
+
+    const instanceOutcome = await observeInstanceLeg(family);
+    const streamOutcome = outsideStream.sampledOutcome(
+      `${ENFORCEMENT_CASE}@8.L1959b`,
+      "A record listing for a stream outside the grant"
     );
-    return { byRecord: { "RS-2a": joinOutcomes([stream, filtered]), "8.L1959b": stream, "8.L1962a": filtered } };
+    const filterOutcome = filtered.sampledOutcome(
+      `${ENFORCEMENT_CASE}@8.L1962a`,
+      "The frozen resource subset in list and detail reads"
+    );
+    return {
+      byRecord: {
+        "8.L1959b": streamOutcome,
+        "8.L1962a": filterOutcome,
+        "RS-2a": joinOutcomes([streamOutcome, filterOutcome, instanceOutcome]),
+      },
+    };
   }),
-  verdict: "per-record" as const,
-};
+  verdict: "per-record",
+} as const;
 
 function issuedStream(grant: ResourceGrant, name: string) {
   const issued = object(grant.issuedGrant);

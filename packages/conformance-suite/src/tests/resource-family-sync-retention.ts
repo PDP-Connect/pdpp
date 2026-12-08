@@ -15,6 +15,7 @@ import {
   matchesResourceError,
   Observation,
   object,
+  servedHandle,
   settleResourceRequests,
 } from "./resource-family-kit.ts";
 
@@ -227,9 +228,10 @@ const horizonRetention = defineCase(
       "The target supplies no operator control for a visible field edit between horizons."
     );
     const { instances, records, streams } = family.fixture.cast;
-    const { token } = await grantOf(family, [
+    const grant = await grantOf(family, [
       { name: streams.primary, instanceIds: [instances.first], fields: ["id", "title"] },
     ]);
+    const { token } = grant;
     const client = { stream: streams.primary, token };
     const currentOwner = { stream: streams.primary, token: owner };
     const contexts = [
@@ -241,6 +243,12 @@ const horizonRetention = defineCase(
         query: { fields: "id,title", "filter[created_at][gte]": "2026-01-01T00:00:00Z", order: "asc" },
       },
       { ...currentOwner, query: { view } },
+    ];
+    // A client's rows name the handle its grant serves (Core 1429); an owner's rows name the owner's own instance.
+    const handles = [
+      servedHandle(grant, instances.first),
+      servedHandle(grant, instances.first),
+      ...Array.from({ length: 3 }, () => instances.first),
     ];
     const seen = new Observation("Unexpired retained and explicitly pruned visibility horizons", true);
     const scope = { kind: "patch", stream: streams.primary, instanceId: instances.first, id: records.shared } as const;
@@ -258,7 +266,7 @@ const horizonRetention = defineCase(
       const retainedToken = input(kept?.checkpoint, "A complete retained beginning checkpoint for each context.");
       const lostToken = input(lost?.checkpoint, "A complete later checkpoint for each context.");
       const before = (rows: readonly Record<string, unknown>[] | undefined) =>
-        rows?.find((row) => row.instance_id === instances.first && row.id === records.shared);
+        rows?.find((row) => row.instance_id === handles[index] && row.id === records.shared);
       input(
         retainedToken !== lostToken &&
           typeof object(before(kept?.rows)?.data).title === "string" &&
@@ -279,7 +287,7 @@ const horizonRetention = defineCase(
         lost: await read(family, seen, context, lostToken),
       }))
     );
-    for (const { retained, lost } of trials) {
+    for (const [index, { retained, lost }] of trials.entries()) {
       const [row] = retained.rows;
       const last = retained.replies.at(-1);
       if (last) {
@@ -288,7 +296,7 @@ const horizonRetention = defineCase(
           retained.complete &&
             retained.rows.length === 1 &&
             row?.id === records.shared &&
-            row.instance_id === instances.first &&
+            row.instance_id === handles[index] &&
             row.deleted !== true &&
             object(row.data).title === title,
           "The unexpired retained horizon returned the independently written change.",

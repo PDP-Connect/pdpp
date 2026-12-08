@@ -20,7 +20,10 @@ const BINDINGS = [{ source_id: "https://source.example", stream: "s", instance_i
 
 type Channels = Pick<TokenLifecycleFamily, "introspect" | "introspectAsClient">;
 
-async function as18b(channels: (family: TokenLifecycleFamily) => Partial<Channels>): Promise<AssertionResult> {
+async function as18b(
+  channels: (family: TokenLifecycleFamily) => Partial<Channels>,
+  record = "AS-18b"
+): Promise<AssertionResult> {
   const testCase = TOKEN_LIFECYCLE_CASES.find(({ caseId }) => caseId === CASE_ID);
   assert.ok(testCase);
   const peer = await startClientFixture(undefined, undefined, undefined, undefined, {
@@ -30,7 +33,7 @@ async function as18b(channels: (family: TokenLifecycleFamily) => Partial<Channel
     const { introspectAsClient: _clientChannel, ...base } = peer.tokenLifecycle;
     const family: TokenLifecycleFamily = { ...base, ...channels(peer.tokenLifecycle) };
     const results = await runFamilyAssertions(testCase, { families: { tokens: family } });
-    const result = results.find(({ caseId }) => caseId === `${CASE_ID}@AS-18b`);
+    const result = results.find(({ caseId }) => caseId === `${CASE_ID}@${record}`);
     assert.ok(result, JSON.stringify(results));
     return result;
   } finally {
@@ -66,4 +69,29 @@ test("without a client channel AS-18b is Not verified naming it, even when the R
   const result = await as18b((family) => ({ introspect: (token) => withBindings(family.introspect(token)) }));
   assert.equal(result.outcome, "not-verified", JSON.stringify(result));
   assert.match(result.outcome === "not-verified" ? result.missingInput : "", CLIENT_CHANNEL_INPUT);
+});
+
+// Core 2014 repeats Core 2534: 8.3-18 is the same client-facing duty as AS-18b and takes the same observation.
+test("8.3-18 takes the client-channel observation AS-18b takes", async () => {
+  const refused = await as18b(
+    (family) => ({
+      introspect: (token) => withBindings(family.introspect(token)),
+      introspectAsClient: () => Promise.resolve({ status: 401, body: { error: "invalid_client" } }),
+    }),
+    "8.3-18"
+  );
+  assert.equal(refused.outcome, "pass", JSON.stringify(refused));
+  const leaked = await as18b(
+    (family) => ({
+      introspectAsClient: async (token) => ({ status: 200, body: await withBindings(family.introspect(token)) }),
+    }),
+    "8.3-18"
+  );
+  assert.equal(leaked.outcome, "fail", JSON.stringify(leaked));
+  const unobserved = await as18b(
+    (family) => ({ introspect: (token) => withBindings(family.introspect(token)) }),
+    "8.3-18"
+  );
+  assert.equal(unobserved.outcome, "not-verified", JSON.stringify(unobserved));
+  assert.match(unobserved.outcome === "not-verified" ? unobserved.missingInput : "", CLIENT_CHANNEL_INPUT);
 });

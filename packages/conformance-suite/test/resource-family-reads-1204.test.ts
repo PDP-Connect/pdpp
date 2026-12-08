@@ -86,7 +86,7 @@ test("RS-2a fails an unstructured excluded-record 404 after a valid narrow grant
         RECORD_READ.test(exchange.url.pathname) && answer.status === 404 ? { ...answer, body: "" } : answer,
     },
     async (family) => {
-      const result = await runFamilyCase(byId("RS-2a"), { families: { resources: family } });
+      const result = await collapsedFamilyCase(byId("RS-2a"), { families: { resources: family } });
       assert.equal(result.outcome, "fail", JSON.stringify(result));
     }
   );
@@ -112,7 +112,7 @@ test("RS-2a keeps a decoded failure even if the subsequent independent control c
           return family.grant(selection);
         },
       };
-      const result = await runFamilyCase(byId("RS-2a"), { families: { resources: guarded } });
+      const result = await collapsedFamilyCase(byId("RS-2a"), { families: { resources: guarded } });
       assert.equal(result.outcome, "fail", JSON.stringify(result));
     }
   );

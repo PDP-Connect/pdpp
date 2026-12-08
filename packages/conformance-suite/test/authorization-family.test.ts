@@ -41,7 +41,8 @@ const EXPECTED_UNJUDGED: Readonly<Record<string, readonly string[]>> = {
   "AS-5a/authorization-family-one-selection-form": ["AS-5a"],
   // Core 1477: a MUST NOT about rebuilding facts from current configuration; the stand-in's configuration does not change between load and read.
   "AS-21a/authorization-family-invalid-persisted-state-fails-closed": ["7-1477-1"],
-  "AS-11a/authorization-family-canonical-resource-keys": ["AS-11b"],
+  // Core 1403: the fixture holds one eligible instance, so no request pairs resources with several handles (AS-11b, 7-1403-5).
+  "AS-11a/authorization-family-canonical-resource-keys": ["7-1403-5", "AS-11b"],
   "AS-28a/authorization-family-reviewed-time-meaning-and-bounds": ["AS-28b"],
   // Core 2545: grantors[].id and the ID Token sub are not observed by this exchange (AS-29a); AS-29b's reversal clause is not probed.
   "AS-29a/authorization-family-pairwise-identifiers": ["7-1398-5", "7.4-2b", "AS-29a", "AS-29b", "AS-29c", "AS-29d"],

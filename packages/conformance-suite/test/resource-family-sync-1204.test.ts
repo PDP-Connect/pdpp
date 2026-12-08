@@ -213,6 +213,14 @@ test("an unavailable opening sync page leaves the delta checks unverified", asyn
   );
 });
 
+/** The RS-20c record of the tombstone case, which states its records apart. */
+async function rs20c(family: ResourcesFamily) {
+  const results = await runFamilyAssertions(byId("RS-20c"), { families: { resources: family } });
+  const result = results.find(({ caseId }) => caseId.endsWith("@RS-20c"));
+  assert.ok(result, JSON.stringify(results));
+  return result;
+}
+
 test("the client tombstone case needs no checkpoint from the owner", async () => {
   await behind(
     (peer) => ({
@@ -220,7 +228,7 @@ test("the client tombstone case needs no checkpoint from the owner", async () =>
         beginsSync(exchange) && bearer(exchange) === peer.ownerToken ? { ...answer, status: 503, body: "{}" } : answer,
     }),
     async (family) => {
-      const result = await runFamilyCase(byId("RS-20c"), { families: { resources: family } });
+      const result = await rs20c(family);
       assert.equal(result.outcome, "pass", JSON.stringify(result));
     }
   );
@@ -240,7 +248,7 @@ test("RS-20c rejects a tombstone with the right key but the wrong instance", asy
           : answer,
     }),
     async (family) => {
-      const result = await runFamilyCase(byId("RS-20c"), { families: { resources: family } });
+      const result = await rs20c(family);
       assert.equal(result.outcome, "fail", JSON.stringify(result));
     }
   );
@@ -278,7 +286,7 @@ test("the RS-20c case on its own needs no owner token to judge a client tombston
   await behind(
     (peer) => ({ edit: (exchange, answer) => (clientSync(peer, exchange) ? leaking(answer) : answer) }),
     async (family) => {
-      const result = await runFamilyCase(byId("RS-20c"), { families: { resources: withoutOwner(family) } });
+      const result = await rs20c(withoutOwner(family));
       assert.equal(result.outcome, "fail", JSON.stringify(result));
     }
   );

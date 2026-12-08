@@ -119,6 +119,8 @@ export const CASE_JUDGEMENTS: Readonly<Record<string, Readonly<Record<string, st
   "AS-11a/authorization-family-canonical-resource-keys": {
     "AS-11b":
       "needs an otherwise valid resources request naming two independently observed eligible instances on one stream",
+    "7-1403-5":
+      "the clause is that resources appear only when instance_ids has exactly one handle; the fixture's one eligible instance never asks for resources with several, so a stream listing one handle does not show it. A stream that lists resources with other than one handle still fails this record",
   },
   "AS-34a/authorization-family-localized-display-binding": {
     "AS-34d":

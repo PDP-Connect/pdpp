@@ -2775,6 +2775,8 @@ const introspectionMembers = defineCase(
         ? observed(source, matches, success, failure)
         : unresolved(source, "A decoded introspection response for the issued token");
     const ROUTE = ["Token introspection"] as const;
+    // These two Core records describe the same client-facing duty (lines 2014 and 2534).
+    const clientBindings = capture.attach(await bindingsToClient(family, granted), "case", ROUTE);
     return {
       byRecord: {
         "8.L1995a": capture.attach(
@@ -2831,7 +2833,8 @@ const introspectionMembers = defineCase(
           "case",
           ROUTE
         ),
-        "AS-18b": capture.attach(await bindingsToClient(family, granted), "case", ROUTE),
+        "AS-18b": clientBindings,
+        "8.3-18": clientBindings,
         "S10-token-security-3": capture.attach(await selfContainedRevocation(family, granted), "case", ROUTE),
       },
     };
@@ -2844,6 +2847,7 @@ const introspectionMembers = defineCase(
     "8.L2028a",
     "AS-18a",
     "AS-18b",
+    "8.3-18",
     "8.L2002a",
     "8.L2002b",
     "8.L2006a",

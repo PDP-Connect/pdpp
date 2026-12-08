@@ -4,7 +4,7 @@
 // Sub-area 2: reads, projections, field disclosure, time bounds, instances and order.
 
 import { isDeepStrictEqual } from "node:util";
-import type { ResourcesFamily } from "../harness/families/resources.ts";
+import type { ResourceGrant, ResourcesFamily } from "../harness/families/resources.ts";
 import { SPARSE_LIST_PROBE_LIMIT } from "../harness/families/resources.ts";
 import type { PdppResponse } from "../harness/http.ts";
 import { isNonDecision, resolveResponseLink } from "../harness/http.ts";
@@ -296,8 +296,13 @@ const instanceHandles = defineCase(
   ["RS-23a", "RS-23d", "8.L2336a", "8.L2336d", "8.13-6"],
   async (family) => {
     const { instances, records, streams: names, titles } = family.fixture.cast;
-    const listed = [instances.first, instances.second];
-    const { token } = await grantOf(family, [{ name: names.primary, fields: ["id", "title"], instanceIds: listed }]);
+    const grant = await grantOf(family, [
+      { name: names.primary, fields: ["id", "title"], instanceIds: [instances.first, instances.second] },
+    ]);
+    const { token } = grant;
+    // A client read carries the handles its grant serves (Core 1429, 2183), which a pairwise server names apart.
+    const served = (instance: string) => servedHandle(grant, instance);
+    const listed = [served(instances.first), served(instances.second)];
     // One observation per record: the same exchange feeds each, and a record is judged only on the legs it cites.
     const handles = new Observation("Every record of a list over a grant that lists two instances", true);
     const pairing = new Observation("The same key in two instances, each paired with its own handle", true);
@@ -319,7 +324,7 @@ const instanceHandles = defineCase(
     );
     pairing.adopt(handles, list);
     const handleOf = (instance: string) =>
-      dataOf(list).find((row) => row.id === records.shared && row.instance_id === instance);
+      dataOf(list).find((row) => row.id === records.shared && row.instance_id === served(instance));
     pairing.expect(
       object(handleOf(instances.first)?.data).title === titles.sharedFirst &&
         object(handleOf(instances.second)?.data).title === titles.sharedSecond,
@@ -328,7 +333,7 @@ const instanceHandles = defineCase(
       decodedListReply(list) ? [list] : []
     );
 
-    await observeSyncHandles(family, syncRows, tombstone, token);
+    await observeSyncHandles(family, syncRows, tombstone, grant);
 
     // Held in two instances, held in one, and not held at all: selector validation must come before lookup.
     for (const id of [records.shared, records.secondOnly, records.absent]) {
@@ -345,15 +350,15 @@ const instanceHandles = defineCase(
 
     const second = await selected.get(family, `/streams/${names.primary}/records/${records.shared}`, {
       token,
-      query: { instance_id: instances.second },
+      query: { instance_id: served(instances.second) },
     });
     selected.expectResponse(
       second,
       second.status === 200 &&
         object(object(second.json).data).title === titles.sharedSecond &&
-        object(second.json).instance_id === instances.second,
+        object(second.json).instance_id === served(instances.second),
       "The same key in two instances was told apart by instance_id.",
-      `A read of ${records.shared} in ${instances.second} returned HTTP ${second.status} or an unexpected decoded record.`,
+      `A read of ${records.shared} in ${served(instances.second)} returned HTTP ${second.status} or an unexpected decoded record.`,
       "A protocol decision for the second resource-server reply"
     );
 
@@ -398,11 +403,18 @@ const instanceHandles = defineCase(
  * A sync session over the same grant. The rows are judged on the first page; the tombstone of a record removed
  * mid-session, found by resuming from the cursor, is judged on the tombstone observation alone.
  */
-async function observeSyncHandles(family: ResourcesFamily, rows: Observation, tombstone: Observation, token: string) {
+async function observeSyncHandles(
+  family: ResourcesFamily,
+  rows: Observation,
+  tombstone: Observation,
+  grant: ResourceGrant
+) {
+  const { token } = grant;
   const { instances, records, streams: names } = family.fixture.cast;
   const write = family.controls?.write;
   const path = `/streams/${names.primary}/records`;
-  const listed = [instances.first, instances.second];
+  // The session's rows and tombstone name the handles the grant serves, not the owner's spellings (Core 1429).
+  const listed = [servedHandle(grant, instances.first), servedHandle(grant, instances.second)];
   const first = await rows.get(family, path, { token, query: { changes_since: "beginning", limit: "100" } });
   const resume = object(first.json).next_changes_since;
   rows.expectResponse(
@@ -428,7 +440,7 @@ async function observeSyncHandles(family: ResourcesFamily, rows: Observation, to
     const gone = dataOf(second).find((row) => row.deleted === true && row.id === records.deletable);
     tombstone.expectResponse(
       second,
-      second.status === 200 && gone?.instance_id === instances.first,
+      second.status === 200 && gone?.instance_id === servedHandle(grant, instances.first),
       "A tombstone carried the handle of the instance the record was removed from.",
       "The resumed sync did not provide the fixture tombstone with its expected instance handle.",
       "A protocol decision for the second resource-server reply"
@@ -965,19 +977,24 @@ const grantAndRequestedProjection = defineCase(
   async (family) => {
     const { instances, streams, records } = family.fixture.cast;
     const path = `/streams/${encodeURIComponent(streams.primary)}/records`;
-    const { token: broad } = await grantOf(family, [
+    const broadGrant = await grantOf(family, [
       { name: streams.primary, fields: ["id", "title"], instanceIds: [instances.first, instances.second] },
     ]);
-    const { token: narrow } = await grantOf(family, [
+    const narrowGrant = await grantOf(family, [
       { name: streams.primary, fields: ["id", "title"], instanceIds: [instances.first] },
     ]);
+    const { token: broad } = broadGrant;
+    const { token: narrow } = narrowGrant;
+    // Each client's rows name the handles its own grant serves (Core 1429), which a pairwise server gives apart.
+    const firstOf = (grant: ResourceGrant) => servedHandle(grant, instances.first);
+    const secondOf = (grant: ResourceGrant) => servedHandle(grant, instances.second);
     const seen = new Observation("Client stream list with an explicit sparse fieldset", true);
     const both = await seen.get(family, path, { token: broad, query: { limit: SPARSE_LIST_PROBE_LIMIT } });
     const first = await seen.get(family, path, { token: narrow, query: { limit: SPARSE_LIST_PROBE_LIMIT } });
     if (
       object(both.json).has_more !== false ||
       !decodedListReply(both) ||
-      !dataOf(both).some((row) => row.id === records.secondOnly && row.instance_id === instances.second)
+      !dataOf(both).some((row) => row.id === records.secondOnly && row.instance_id === secondOf(broadGrant))
     ) {
       return seen.unobservable("A broad list control showing a fixture row in the other instance");
     }
@@ -986,7 +1003,9 @@ const grantAndRequestedProjection = defineCase(
       !decodedListReply(first) ||
       !dataOf(first).some(
         (row) =>
-          row.id === records.shared && row.instance_id === instances.first && typeof object(row.data).title === "string"
+          row.id === records.shared &&
+          row.instance_id === firstOf(narrowGrant) &&
+          typeof object(row.data).title === "string"
       )
     ) {
       return seen.unobservable("A narrowed control showing the granted title before sparse projection");
@@ -999,7 +1018,7 @@ const grantAndRequestedProjection = defineCase(
       return seen.unobservable("A complete sparse list for the narrowed fixture grant");
     }
     const expected = dataOf(both)
-      .filter((row) => row.instance_id === instances.first)
+      .filter((row) => row.instance_id === firstOf(broadGrant))
       .map((row) => `${row.instance_id}/${row.id}`);
     seen.expect(true, "The broad and instance-restricted controls supplied comparable rows.", "", [both, first]);
     seen.expectResponse(
@@ -1008,7 +1027,7 @@ const grantAndRequestedProjection = defineCase(
         sameSet(idsOf(projected), expected) &&
         dataOf(projected).every(
           (row) =>
-            row.instance_id === instances.first &&
+            row.instance_id === firstOf(narrowGrant) &&
             object(row.data).id === row.id &&
             Object.keys(object(row.data)).every((key) => key === "id")
         ),
