@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { LIFECYCLE_RECOVERY } from "../harness/client-selection.ts";
+import { unavailableMember } from "../harness/family.ts";
 import type { PdppResponse } from "../harness/http.ts";
 import {
   isNonDecision,
@@ -464,7 +465,11 @@ export function ownerFixtureCase(
     async run(family) {
       const open = need(
         family.openOwnerLifecycle,
-        family.ownerLifecycleUnavailable ?? "The target exposes no owner-ending and erasure-history operation."
+        unavailableMember(
+          family,
+          "openOwnerLifecycle",
+          "The target exposes no owner-ending and erasure-history operation."
+        )
       );
       const fixture = await open();
       try {

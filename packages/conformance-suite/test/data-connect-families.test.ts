@@ -18,6 +18,7 @@ import { oauth, reviewFrom, selection } from "../src/tests/authorization-family-
 import { LIFECYCLE_DURABILITY_CASES } from "../src/tests/lifecycle-durability.ts";
 import { OWNER_ENDING_CASES } from "../src/tests/owner-lifecycle-ending.ts";
 import { RESOURCE_CASES } from "../src/tests/resource-family.ts";
+import { SELECTION_RESOLUTION_CASES } from "../src/tests/selection-resolution.ts";
 import { TOKEN_LIFECYCLE_CASES } from "../src/tests/token-family.ts";
 
 const AS = "http://as.test";
@@ -866,6 +867,13 @@ test("lifecycle and owner-ending cases name the hooks data-connect lacks", async
     const verdict = await durability.run({ adapter: target } as never);
     assert.equal(verdict.outcome, "not-verified");
     assert.match(JSON.stringify(verdict), /no controllable clock/u);
+    const [selectionCase] = SELECTION_RESOLUTION_CASES;
+    assert.ok(selectionCase);
+    const selectionVerdict = await selectionCase.run({ adapter: target } as never);
+    assert.equal(selectionVerdict.outcome, "not-verified");
+    assert.match(JSON.stringify(selectionVerdict), /takes no owner stream or field choices/u);
+    assert.match(target.families?.resources?.unavailable?.introspection ?? "", /rsIntrospectionEndpoint/u);
+    assert.match(target.families?.authorization?.unavailable?.representativeSessions ?? "", /no representative/u);
   } finally {
     await target.teardown();
   }

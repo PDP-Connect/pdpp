@@ -240,8 +240,6 @@ export interface TokenLifecycleFamily extends ConformanceFamily<"tokens", TokenL
   readonly openPackageLifecycle?: () => Promise<LifecycleFixture & { readonly now: () => number }>;
   /** A synthetic selection the adapter can arrange through normal OAuth. */
   readonly ordinaryDetail: Readonly<Record<string, unknown>>;
-  /** Why `openOwnerLifecycle` is absent, naming the owner-ending or history hook the target lacks. */
-  readonly ownerLifecycleUnavailable?: string;
   /** Ordinary read with the token under the selected 0.1 contract. */
   read: (token: string) => Promise<Response>;
 }

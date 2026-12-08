@@ -33,6 +33,20 @@ export interface ConformanceFamily<
   readonly kind: Kind;
   /** Observation limits associated with the adapter's subject. */
   readonly limits: readonly string[];
+  /**
+   * The target's statement of why it supplies no given family member, keyed by member name: the product
+   * feature or deployment control it lacks. See unavailableMember.
+   */
+  readonly unavailable?: Readonly<Record<string, string>>;
+}
+
+/** The target's statement for an absent family member, or the case's generic missing input. */
+export function unavailableMember(
+  family: Pick<ConformanceFamily<keyof FamilyAdapters>, "unavailable">,
+  member: string,
+  generic: string
+): string {
+  return family.unavailable?.[member] ?? generic;
 }
 
 export type StandInFamily<

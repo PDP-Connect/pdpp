@@ -63,11 +63,31 @@ const INSTANCE_ALIASES = [FIRST_INSTANCE, SECOND_INSTANCE] as const;
 const REGISTRY = "https://registry.pdpp.dev/connectors/";
 const BLOB_TEXT = "PDPP resource blob\n";
 
-/** The lifecycle hooks data-connect lacks, named for the cases that need them. */
-export const DATA_CONNECT_NO_LIFECYCLE_DEPLOYMENT =
-  "An isolated lifecycle deployment: data-connect has no controllable clock, no backup, restore or crash hook, no grant lifecycle endpoint, and no owner ending that records a disposition or erasure instruction.";
-const NO_OWNER_LIFECYCLE =
-  "An owner-ending and erasure-history fixture: data-connect advertises no grant lifecycle endpoint, its owner revoke (POST /grants/{id}/revoke) takes no disposition, it records no erasure instruction, and it has no controllable clock.";
+/**
+ * The hooks Data Connect lacks, keyed by the target or family member a case needs, each naming the product
+ * feature or deployment control that is missing. See unavailableHook and unavailableMember.
+ */
+const RECORDER =
+  "Data Connect can send its resource server's introspection calls to a recording endpoint (its rsIntrospectionEndpoint server option), but this target runs no recorder there yet, and Data Connect's resource server has no controllable clock";
+export const DATA_CONNECT_UNAVAILABLE = {
+  lifecycleDeployment:
+    "An isolated lifecycle deployment: Data Connect has no controllable clock, no backup, restore or crash hook, no grant lifecycle endpoint, and no owner ending that records a disposition or erasure instruction.",
+  selectionFixture:
+    "A disposable OAuth/RAR selection fixture: Data Connect serves PAR, owner review and approval, but its consent review takes no owner stream or field choices on a single request and it refuses the Core minimum and necessity request members, so this target supplies no selection fixture.",
+  separatedIntrospectionFixture: `Ordinary AS/RS captures from a separated introspection fixture: ${RECORDER}.`,
+} as const;
+const UNAVAILABLE_OWNER_LIFECYCLE = {
+  openOwnerLifecycle:
+    "An owner-ending and erasure-history fixture: Data Connect advertises no grant lifecycle endpoint, its owner revoke (POST /grants/{id}/revoke) takes no disposition, it records no erasure instruction, and it has no controllable clock.",
+} as const;
+const UNAVAILABLE_RESOURCE_CAPTURE = {
+  introspection: `The resource server's RS-to-AS introspection capture: ${RECORDER}.`,
+  openSeparatedResources: `A separated resource fixture with correlated AS lookups and protected HTTP captures: ${RECORDER}.`,
+} as const;
+const UNAVAILABLE_REPRESENTATIVES = {
+  representativeSessions:
+    "Authorized and unauthorized representative sessions. Data Connect has no representative approval.",
+} as const;
 
 export const DATA_CONNECT_LIMITS = [
   "The product is assessed over its HTTP routes, with owner steps taken through its open-owner mode (no owner password).",
@@ -195,22 +215,22 @@ function selectionSource(): ClientFixtureSource {
 }
 
 /**
- * The owner choice a case asked for that data-connect's consent review cannot take, named as the missing
+ * The owner choice a case asked for that Data Connect's consent review cannot take, named as the missing
  * hook. Its consent review accepts per-source narrowing only on batch approvals ("Single approval review
  * does not accept batch choices"), and it has no expiry, language or representative control.
  */
 export function ownerChoiceGap(choice: AuthorizationOwnerChoice | undefined): string | undefined {
   if (choice?.representativeSessions?.length) {
-    return "Representative sessions at owner review: data-connect has no representative approval.";
+    return "Representative sessions at owner review: Data Connect has no representative approval.";
   }
   if (choice?.streams && Object.keys(choice.streams).length > 0) {
-    return "Owner stream and field choices on a single authorization request: data-connect's consent review takes them only on batch approvals.";
+    return "Owner stream and field choices on a single authorization request: Data Connect's consent review takes them only on batch approvals.";
   }
   if (choice?.expiresAt !== undefined) {
-    return "An owner review control that sets the grant expiry: data-connect's consent review has none.";
+    return "An owner review control that sets the grant expiry: Data Connect's consent review has none.";
   }
   if (choice?.language !== undefined) {
-    return "An owner review in a chosen language: data-connect's consent review has no language choice.";
+    return "An owner review in a chosen language: Data Connect's consent review has no language choice.";
   }
   return undefined;
 }
@@ -697,6 +717,7 @@ export class DataConnectFamilies {
     const resources: ResourcesFamily = {
       kind: "resources",
       requireCoreVersion: true,
+      unavailable: UNAVAILABLE_RESOURCE_CAPTURE,
       ...(ownerBearer ? { ownerToken: ownerBearer } : {}),
       limits: DATA_CONNECT_LIMITS,
       get fixture() {
@@ -812,7 +833,7 @@ export class DataConnectFamilies {
         streams: [{ name: "repositories", fields: ["id", "name"] }],
       },
       introspect: this.introspectTokenFamily,
-      ownerLifecycleUnavailable: NO_OWNER_LIFECYCLE,
+      unavailable: UNAVAILABLE_OWNER_LIFECYCLE,
       legacyGrantIdForSetup: (body) => text(body.grant_id),
       read: (token) =>
         this.send(`${this.config.rsUrl}/v1/streams/repositories/records?limit=1`, {
@@ -896,6 +917,7 @@ export class DataConnectFamilies {
     };
     return {
       kind: "authorization",
+      unavailable: UNAVAILABLE_REPRESENTATIVES,
       authorizationEntry: "direct",
       limits: [AUTHORIZATION_MEMORY_LIMIT.startsWith("In-process") ? "" : "", ...DATA_CONNECT_LIMITS].filter(Boolean),
       client: { id: first, redirectUri: CALLBACK },

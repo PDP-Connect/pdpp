@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { TargetAdapter } from "../harness/adapter.ts";
+import { unavailableHook } from "../harness/adapter.ts";
 import type { PdppResponse } from "../harness/http.ts";
 import { capturedExchanges, request } from "../harness/http.ts";
 import type { CapturedRequest } from "../harness/http-evidence-shape.ts";
@@ -133,9 +134,8 @@ export async function recorded<T>(
   return { value, exchanges: capturedExchanges(...(fixture.exchanges?.().slice(before) ?? [])) };
 }
 
-/** The target's own statement of the lifecycle hook it lacks, or the generic absence. */
 const noDeploymentReason = (adapter: TargetAdapter): string =>
-  adapter.lifecycleDeploymentUnavailable ?? "No declared isolated lifecycle deployment and failure domains.";
+  unavailableHook(adapter, "lifecycleDeployment", "No declared isolated lifecycle deployment and failure domains.");
 
 export function deploymentCase(
   requirementId: string,

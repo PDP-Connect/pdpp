@@ -3,6 +3,7 @@
 
 import { isDeepStrictEqual } from "node:util";
 import type { SelectionOutcome } from "../harness/adapter.ts";
+import { unavailableHook } from "../harness/adapter.ts";
 import { capturedExchanges, isNonDecision } from "../harness/http.ts";
 import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
 import { arrange, fail, pass, unverified } from "../harness/runner.ts";
@@ -67,7 +68,11 @@ export function selectionCase(
     observation: { kind: "adapter-observed" },
     async run({ adapter }) {
       const fixture = await adapter.selectionFixture?.();
-      return fixture ? exercise(fixture) : unverified("Requires the disposable OAuth/RAR selectionFixture.");
+      return fixture
+        ? exercise(fixture)
+        : unverified(
+            unavailableHook(adapter, "selectionFixture", "Requires the disposable OAuth/RAR selectionFixture.")
+          );
     },
   };
 }
