@@ -69,42 +69,37 @@ test("fx20 requirement records split duties at their evidence boundaries", () =>
   assert.deepEqual(requirementRecord("RS-19").trigger, {
     kind: "core-condition",
     coreLine: 2036,
-    condition: "The RS receives an unrecognized bearer token.",
+    condition: "when a token was presented and rejected",
   });
   assert.equal(requirementRecord("RS-19-expired").trigger.kind, "core-condition");
   assert.equal(requirementRecord("RS-19-revoked").trigger.kind, "core-condition");
   assert.equal(requirementRecord("RS-15b").trigger.kind, "core-condition");
   assert.equal(requirementRecord("RS-15c").trigger.kind, "core-condition");
-  assert.equal(requirementRecord("RS-9a-lookup-order").trigger.kind, "core-condition");
+  assert.equal(requirementRecord("RS-9a-lookup-order").trigger.kind, "unconditional");
   assert.ok(triggerCondition("RS-15b").includes("client-token"));
   assert.ok(triggerCondition("RS-15c").includes("after grant issuance"));
   assert.equal(requirementRecord("RS-9a").text, requirementRecord("RS-9a-lookup-order").text);
-  assert.ok(triggerCondition("RS-9a-lookup-order").includes("client-token record read"));
   assert.equal(requirementRecord("S10-token-security-21a").trigger.kind, "core-condition");
   assert.equal(requirementRecord("S10-token-security-21b").trigger.kind, "core-condition");
   assert.ok(triggerCondition("5.5-4").includes("language map"));
   assert.ok(triggerCondition("6.11-1a").includes("optional stream"));
-  assert.equal(triggerCondition("6.11-1b"), "The request contains a required stream and grant issuance is attempted.");
+  assert.equal(triggerCondition("6.11-1b"), "a `required` stream");
   assert.ok(triggerCondition("5.R942-3a").includes("remote schema"));
   assert.ok(triggerCondition("5.R942-3b").includes("check fails"));
   assert.ok(triggerCondition("6.R1090-5a").includes("lacks a non-empty"));
-  assert.ok(triggerCondition("6.R1090-5b").includes("purpose_description is supplied"));
-  assert.ok(triggerCondition("6.R1090-5b").includes("reaches owner review"));
+  assert.ok(triggerCondition("6.R1090-5b").includes("outside Appendix A"));
   assert.equal(requirementRecord("5.5-4").role, "declaration-publisher");
   assert.equal(requirementRecord("6.8-12b").role, "client");
   assert.equal(requirementRecord("4.2-2a").role, "collection-runtime");
   assert.equal(requirementRecord("4.2-2b").role, "collection-runtime");
   assert.equal(requirementRecord("4.3-1").trigger.kind, "core-condition");
-  assert.ok(triggerCondition("4.3-1").includes("required_fields"));
   assert.ok(triggerCondition("4.3-1").includes("stored record version has a value"));
-  assert.equal(requirementRecord("8.4-4a").trigger.kind, "core-condition");
-  assert.equal(requirementRecord("8.4-4b").trigger.kind, "core-condition");
-  assert.ok(triggerCondition("8.4-4a").includes("owner-authenticated"));
-  assert.ok(triggerCondition("8.4-4b").includes("outside"));
+  assert.equal(requirementRecord("8.4-4a").trigger.kind, "unconditional");
+  assert.equal(requirementRecord("8.4-4b").trigger.kind, "unconditional");
   assert.equal(requirementRecord("8.3-17a").trigger.kind, "core-condition");
   assert.equal(requirementRecord("8.3-17b").trigger.kind, "core-condition");
-  assert.ok(triggerCondition("8.3-17a").includes("resolves a handle"));
-  assert.ok(triggerCondition("8.3-17b").includes("no binding"));
+  assert.equal(triggerCondition("8.3-17a"), "A separated RS");
+  assert.equal(triggerCondition("8.3-17b"), "A separated RS");
   for (const id of ["8.L1959a", "8.L1959b", "8.L1959c"]) {
     assert.equal(requirementRecord(id).trigger.kind, "core-condition", id);
   }

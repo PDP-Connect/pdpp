@@ -62,10 +62,6 @@ export const UNJUDGED_BY_DESIGN = [
   "8.L1995a/token-family-introspection-response-members@8.L2002b",
   "8.L1995a/token-family-introspection-response-members@8.L2006a",
   "8.L1995a/token-family-introspection-response-members@AS-18a",
-  // The stand-in keeps grant state in memory and cannot crash between two durable steps of a confidential revocation.
-  "AS-25/token-family-retired-refresh-disposition-after-interruption@S10-revocation-16",
-  "AS-25/token-family-retired-refresh-disposition-after-interruption@S10-revocation-17",
-  "AS-25/token-family-retired-refresh-disposition-after-interruption@P4-7",
 ];
 /** Assertions whose Core condition is absent on a clean run: the token has an expiration, so the no-expiration duty is not triggered. */
 export const NOT_APPLICABLE_IN_CLEAN_RUN = [

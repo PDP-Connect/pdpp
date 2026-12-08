@@ -16,16 +16,16 @@ type Capability = keyof NonNullable<HeldDataDeployment["capabilities"]>;
 
 export const DOWNSTREAM_HOLDERS = {
   coreLine: 2683,
-  condition: "The client has a party acting for it or holds a backup of covered data.",
+  condition: "The client relays an erasure instruction to a party acting for it, and holds a backup of covered data",
 } as const;
 export const DISCONNECT_OR_END_ACCESS = {
   coreLine: 1582,
-  condition: "The client offers the owner a way to disconnect or end access.",
+  condition: "A client that offers the owner a way to disconnect it, or to end its access",
 } as const;
-export const OWN_DISCONNECT = { coreLine: 2644, condition: "The client offers its own disconnect." } as const;
+export const OWN_DISCONNECT = { coreLine: 2644, condition: "If it offers its own disconnect" } as const;
 export const DISCLOSURE_SURFACE = {
   coreLine: 2699,
-  condition: "The client supports the disclosure surface under test.",
+  condition: "per supported surface",
 } as const;
 
 const ABSOLUTE_URL = /^https?:\/\/[^\s/]+\S*$/u;
