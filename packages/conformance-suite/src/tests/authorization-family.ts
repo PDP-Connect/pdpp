@@ -100,7 +100,7 @@ export const AUTHORIZATION_CASES: readonly FamilyCase<"authorization">[] = [
       [selection({ streams: [{ name: "*", fields: ["*"] }, plain] })],
       [selection({ streams: [plain, plain] })],
       [selection({ streams: [{ name: FIXTURE.stream }] })],
-      [selection({ streams: [{ ...plain, view: "default" }] })],
+      [selection({ streams: [{ ...plain, view: "summary" }] })],
     ],
     { "6.R1206-1": [0], "6.R1206-2": [1], "6.R1210-1": [2], "6.R1187-1": [3] }
   ),

@@ -699,6 +699,7 @@ export function createAuthorizationStandIn(
       authorization_endpoint: ORIGIN + P.authorization,
       token_endpoint: ORIGIN + P.token,
       authorization_details_types_supported: advertisedDetailTypes(),
+      // Note: this stand-in advertises the lifecycle endpoint but does not serve P.lifecycle (a request to it gets 404); the lifecycle lane owns serving it.
       // Core 7.22: every AS advertises the lifecycle operation. Core 6.5: an AS that supports ui_locales publishes its languages.
       ...(fault === "7-1692-0" ? {} : { pdpp_grant_lifecycle_endpoint: ORIGIN + P.lifecycle }),
       ui_locales_supported: fault === "6.5-2" ? [] : UI_LOCALES,

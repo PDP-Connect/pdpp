@@ -178,6 +178,14 @@ const ALSO_OBSERVED_BY: Readonly<Record<string, readonly string[]>> = {
   "6.R1210-1": ["AS-5a/authorization-family-one-selection-form"],
 };
 
+// Cases that cite a record but read another surface than the fault changes, so the fault leaves them passing: the record
+// is judged by more than one case, and the report fails it when either case fails (see pdpp-suite-r2-integration.test.ts).
+// AS-3a reads the client_display and policy_uri of the issued grant; the consent faults change the retained consent artifact.
+const READS_ANOTHER_SURFACE: Readonly<Record<string, readonly string[]>> = {
+  "7-1379-5": ["AS-3a/authorization-family-complete-grant-and-protected-delivery"],
+  "7-1379-7": ["AS-3a/authorization-family-complete-grant-and-protected-delivery"],
+};
+
 for (const pushedRequests of [true, false]) {
   test(`the selection-form fault is observed only at its judged OAuth duties (PAR: ${pushedRequests})`, async () => {
     const testCase = AUTHORIZATION_CASES.find(
@@ -202,7 +210,9 @@ for (const fault of AUTHORIZATION_FAULTS) {
       // explicitly annotated inputs) are absent in this fixture. A citation alone does not
       // mean an injected fault at that unobserved duty was decided by this case.
       const observes =
-        (cites(testCase, fault) && !expectedUnjudged(testCase).includes(fault)) ||
+        (cites(testCase, fault) &&
+          !expectedUnjudged(testCase).includes(fault) &&
+          READS_ANOTHER_SURFACE[fault]?.includes(testCase.caseId) !== true) ||
         ALSO_OBSERVED_BY[fault]?.includes(testCase.caseId) === true;
       const judgesNone = testCase.requirements.every(({ id }) => expectedUnjudged(testCase).includes(id));
       const baseline = judgesNone ? "not-verified" : "pass";

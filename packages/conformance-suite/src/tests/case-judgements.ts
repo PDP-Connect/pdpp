@@ -174,10 +174,8 @@ export const CASE_JUDGEMENTS: Readonly<Record<string, Readonly<Record<string, st
   "RS-30c/required-fields-survive-narrowing": ALL,
   "RS-32a/existing-and-invented-names-refused-alike": ALL,
   // Record reads and sync: each case is one scripted exchange whose single verdict judges every cited record.
-  "RS-10/unknown-parameters-and-shapes-rejected": ALL,
   "RS-20c/tombstones-for-removed-records-only": ALL,
   "RS-21a/tokens-bind-to-their-query-context": ALL,
-  "RS-23a/instance-handles-on-records-and-reads": ALL,
   "RS-21b/session-order-expansion-and-opaque-tokens": {
     "RS-21a": "the case never replays a cursor or token against another grant or query context",
   },
@@ -189,7 +187,7 @@ export const CASE_JUDGEMENTS: Readonly<Record<string, Readonly<Record<string, st
     "8.L2334c":
       "the probe shows client-token expansion is refused; the owner-token half (owner reads support expand[]) needs an owner read, which this case does not make, and the refusal-before-lookup order is not visible on the wire",
     "8.L2222a":
-      "the probe names the view 'basic', which the target may not publish; a 400 for an unknown view does not show that a valid view is refused on a client read, and the names the target publishes need an owner read this case does not make",
+      "the probe names the view 'basic', which the target may not publish; a 400 for an unknown view does not show that a valid view is refused on a client read, and the names the target publishes need an owner read this case does not make. An accepted view still fails this record",
   },
   "RS-5b/client-request-predicates-rejected": {
     "8.L2234a":
@@ -224,6 +222,8 @@ export const CASE_JUDGEMENTS: Readonly<Record<string, Readonly<Record<string, st
 const PER_RECORD_CASES: ReadonlySet<string> = new Set([
   // One instance exchange decides the handle rules, the instance selector and the not-covered refusal as separate observations.
   "RS-23a/instance-handles-on-records-and-reads",
+  // One request-shape exchange: unknown parameters decide the parameter rules; the view probe fails 8.L2222a when a view is accepted.
+  "RS-10/unknown-parameters-and-shapes-rejected",
   // One blob exchange decides the instance selector (8.15-1, 8.15-2) as separate observations.
   "RS-23e/blob-fetch-requires-instance-id",
   // One blob exchange decides the readable-reference rule as separate refusals, not as one verdict.
@@ -233,7 +233,12 @@ const PER_RECORD_CASES: ReadonlySet<string> = new Set([
 /** The case with its judgement declared. A single-record case needs none. */
 export function judged<Kind extends keyof FamilyAdapters>(testCase: FamilyCase<Kind>): FamilyCase<Kind> {
   if (PER_RECORD_CASES.has(testCase.caseId)) {
-    return { ...testCase, verdict: "per-record" };
+    // A per-record case may still name records it leaves unobserved; its own `unjudged` wins.
+    return {
+      ...testCase,
+      verdict: "per-record",
+      unjudged: { ...CASE_JUDGEMENTS[testCase.caseId], ...testCase.unjudged },
+    };
   }
   const entry = CASE_JUDGEMENTS[testCase.caseId];
   if (entry === undefined || testCase.requirements.length < 2) {

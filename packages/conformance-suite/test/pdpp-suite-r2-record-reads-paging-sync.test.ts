@@ -55,9 +55,16 @@ async function outcomeOf(caseId: string, record: string, fault?: ResourceFault):
   }
 }
 
+/**
+ * Records whose clean pass the suite cannot show: the view probe names a view the fixture does not declare, so a refusal
+ * may come from the unknown view. They stay Not verified on the clean stand-in (named in case-judgements.ts) and fail
+ * when the server accepts the view.
+ */
+const NOT_SHOWN_BY_A_PASS: ReadonlySet<string> = new Set(["8.L2222a"]);
+
 for (const { record, caseId, fault } of CLOSED) {
-  test(`${record} passes on the clean stand-in through ${caseId}`, async () => {
-    assert.equal(await outcomeOf(caseId, record), "pass");
+  test(`${record} ${NOT_SHOWN_BY_A_PASS.has(record) ? "stays Not verified" : "passes"} on the clean stand-in through ${caseId}`, async () => {
+    assert.equal(await outcomeOf(caseId, record), NOT_SHOWN_BY_A_PASS.has(record) ? "not-verified" : "pass");
   });
 
   test(`${record} fails through ${caseId} under the ${fault} fault`, async () => {

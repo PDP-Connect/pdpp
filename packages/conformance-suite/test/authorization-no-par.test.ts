@@ -109,6 +109,22 @@ const ALSO_OBSERVED_BY: Readonly<Record<string, readonly string[]>> = {
   "7.2-12": ["AS-15a/authorization-family-exact-review-and-stale-approval"],
   // AS-5c sends a stream with neither fields nor view, the same invalid shape the 6.R1210-1 fault accepts (Core 6.R1210-1).
   "6.R1210-1": ["AS-5a/authorization-family-one-selection-form"],
+  // Core 6.R1091-2: a review that omits the purpose description also loses the purpose text the inert-sink case reads.
+  // It also changes the reviewed description: the exact-review case sees the review change between approval and retention, and
+  // the commitments case sees a recipient commitment missing from the review.
+  "6.R1091-2": [
+    "5.10-8/authorization-family-inert-client-review-text",
+    "AS-15a/authorization-family-exact-review-and-stale-approval",
+    "AS-31a/authorization-family-request-commitments-and-retention-shape",
+  ],
+  // Core 7-1379-5: a retained client_display that differs from the reviewed one also breaks the exact-review case.
+  "7-1379-5": ["AS-15a/authorization-family-exact-review-and-stale-approval"],
+};
+
+// Cases that cite a record but read another surface than the fault changes (see authorization-family.test.ts).
+const READS_ANOTHER_SURFACE: Readonly<Record<string, readonly string[]>> = {
+  "7-1379-5": ["AS-3a/authorization-family-complete-grant-and-protected-delivery"],
+  "7-1379-7": ["AS-3a/authorization-family-complete-grant-and-protected-delivery"],
 };
 
 for (const fault of AUTHORIZATION_FAULTS.filter((id) => id !== PAR_RECOMMENDATION)) {
@@ -119,7 +135,9 @@ for (const fault of AUTHORIZATION_FAULTS.filter((id) => id !== PAR_RECOMMENDATIO
       assert.ok(testCase);
       // No-PAR does not add the omitted, named controls (for example Core 2515 and 2550).
       const observes =
-        (cites(testCase, fault) && testCase.unjudged?.[fault] === undefined) ||
+        (cites(testCase, fault) &&
+          testCase.unjudged?.[fault] === undefined &&
+          READS_ANOTHER_SURFACE[fault]?.includes(testCase.caseId) !== true) ||
         ALSO_OBSERVED_BY[fault]?.includes(testCase.caseId) === true;
       const judgesNone = testCase.requirements.every(({ id }) => testCase.unjudged?.[id] !== undefined);
       const baseline = judgesNone ? "not-verified" : "pass";
