@@ -266,7 +266,14 @@ export function ownerReads(
   seeded: readonly OwnerRow[],
   blob: ClientFixtureBlob,
   scopeProbeStream: string,
-  primaryStream: string
+  primaryStream: string,
+  cursorFaults: {
+    readonly ignoreView?: boolean;
+    readonly prematureHistoryLoss?: boolean;
+    readonly blobIgnoresReadOperation?: boolean;
+    readonly resolveCrossSource?: boolean;
+  } = {},
+  history?: import("../fixture-sync-history.ts").FixtureSyncHistory
 ) {
   let records = seeded;
   let revision = 0;
@@ -289,13 +296,13 @@ export function ownerReads(
         candidate.stream === folder.stream &&
         candidate.id === folder.record_id &&
         candidate.sourceId === folder.source_id &&
-        candidate.sourceId === row.sourceId &&
+        (cursorFaults.resolveCrossSource || candidate.sourceId === row.sourceId) &&
         candidate.instance_id === row.instance_id &&
         boundInstance(candidate, scope)
     );
     if (typeof folder.stream === "string") {
       data.folder = reference
-        ? { ...folder, instance_id: instance }
+        ? { ...folder, instance_id: boundInstance(reference, scope)?.instance_id }
         : { source_id: folder.source_id, stream: folder.stream, redacted: true };
     }
     return { row, reference, wire: { object: "record", stream: row.stream, id: row.id, instance_id: instance, data } };
@@ -396,7 +403,9 @@ export function ownerReads(
     const direction = order === "asc" ? 1 : -1;
     const asked = positiveLimit(query.get("limit") ?? "25");
     const limit = Math.min(asked, 100);
-    const parameters = [...query].filter(([key]) => !["limit", "cursor", "changes_since", "order"].includes(key));
+    const parameters = [...query].filter(
+      ([key]) => !["limit", "cursor", "changes_since", "order", "view"].includes(key)
+    );
     const context = JSON.stringify([
       scope.subject,
       [...scope.bindings]
@@ -405,12 +414,19 @@ export function ownerReads(
       stream.name,
       "0.1",
       order,
+      since === null ? null : query.get("view"),
       new URLSearchParams(parameters.sort(([left], [right]) => compareCodePoints(left, right))).toString(),
       fault === "8.L2253b" && query.has("view") ? [] : [...fields].sort(compareCodePoints),
     ]);
-    const pageContext = JSON.stringify([context, since]);
+    const pageContext = JSON.stringify([context, since, cursorFaults.ignoreView ? null : query.get("view")]);
     const page = cursor === null ? undefined : pages.get(cursor);
+    if (since !== null && cursor === null && cursorFaults.prematureHistoryLoss && query.has("view")) {
+      history?.discard(since);
+    }
     const prior = since === null || since === "beginning" ? undefined : changes.get(since);
+    if (since !== null && cursor === null && history?.unavailable(since, context)) {
+      throw new QueryError("cursor_expired", undefined, 410);
+    }
     if (
       (cursor !== null && page?.context !== pageContext) ||
       (since !== null && since !== "beginning" && prior?.context !== context)
@@ -488,6 +504,7 @@ export function ownerReads(
     }
     if (nextChanges && outputHorizon) {
       changes.set(nextChanges, outputHorizon);
+      history?.retain(nextChanges, context, () => changes.delete(nextChanges));
     }
     return {
       object: "list",
@@ -541,6 +558,9 @@ export function ownerReads(
         }
         const visible =
           path.id === blob.id &&
+          (scope.operations === undefined ||
+            (scope.operations.includes("blob") &&
+              (cursorFaults.blobIgnoresReadOperation || scope.operations.includes("record")))) &&
           scoped.some(
             (record) =>
               record.sourceId === blob.sourceId &&
@@ -562,6 +582,9 @@ export function ownerReads(
           },
           body: exchange.method === "HEAD" ? undefined : Buffer.from(blob.bytes),
         };
+      }
+      if (scope.operations && !scope.operations.includes("record")) {
+        throw new QueryError("insufficient_scope", undefined, 403);
       }
       const stream = declarations.find(({ name }) => name === path.name);
       const bindings = new Set(bindingsFor(path.name, scope));
@@ -608,7 +631,9 @@ export function ownerReads(
         throw failure;
       }
       const wrongExpandType = fault === "8.L2415a" && failure.code === "invalid_expand";
-      const errorType = failure.status === 404 ? "not_found_error" : "invalid_request_error";
+      const errorType =
+        { 403: "permission_error", 404: "not_found_error", 410: "gone_error" }[failure.status] ??
+        "invalid_request_error";
       return ownerReply(
         failure.status,
         {

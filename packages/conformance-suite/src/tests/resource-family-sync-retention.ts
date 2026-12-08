@@ -1,0 +1,312 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+import { isDeepStrictEqual } from "node:util";
+import type { ResourceSyncHistory, ResourcesFamily } from "../harness/families/resources.ts";
+import type { PdppResponse } from "../harness/http.ts";
+import { compareCodePoints } from "../harness/record-order.ts";
+import {
+  dataOf,
+  decodedListReply,
+  decodedStreamListReply,
+  defineCase,
+  grantOf,
+  input,
+  matchesResourceError,
+  Observation,
+  object,
+  settleResourceRequests,
+} from "./resource-family-kit.ts";
+
+interface Context {
+  readonly query?: Record<string, string>;
+  readonly stream: string;
+  readonly token: string;
+}
+type InventoryStream = ResourceSyncHistory["inventory"][number];
+
+function read(family: ResourcesFamily, seen: Observation, context: Context, since: string, cursor?: string) {
+  return seen.get(family, `/streams/${encodeURIComponent(context.stream)}/records`, {
+    token: context.token,
+    query: { ...context.query, changes_since: since, limit: "2", cursor },
+  });
+}
+
+async function walk(family: ResourcesFamily, seen: Observation, context: Context, since: string) {
+  const replies: PdppResponse[] = [];
+  const cursors = new Set<string>();
+  let cursor: string | undefined;
+  for (let page = 0; page < 100; page += 1) {
+    // biome-ignore lint/performance/noAwaitInLoops: each page supplies the cursor for the next.
+    const reply = await read(family, seen, context, since, cursor);
+    replies.push(reply);
+    if (!decodedListReply(reply)) {
+      break;
+    }
+    const { has_more: more, next_changes_since: checkpoint, next_cursor: next } = object(reply.json);
+    if (more === false && typeof checkpoint === "string" && checkpoint.length > 0 && next === undefined) {
+      return { checkpoint, rows: replies.flatMap(dataOf), replies, complete: true };
+    }
+    if (more !== true || typeof next !== "string" || !next || cursors.has(next) || checkpoint !== undefined) {
+      break;
+    }
+    cursors.add(next);
+    cursor = next;
+  }
+  return { checkpoint: undefined, rows: replies.flatMap(dataOf), replies, complete: false };
+}
+
+async function history(family: ResourcesFamily) {
+  const open = input(
+    family.openSyncHistory,
+    "The target supplies no independent stream inventory and horizon-retention controls."
+  );
+  const fixture = await open();
+  input(
+    Number.isFinite(fixture.retentionSeconds) && fixture.retentionSeconds > 4 && Number.isFinite(fixture.now()),
+    "The target supplies no attributable retention window and clock for the fixture."
+  );
+  return fixture;
+}
+
+const identity = (id: unknown, instance: unknown) => JSON.stringify([instance, id]);
+function inventoryMatches(
+  inventory: InventoryStream,
+  rows: readonly Record<string, unknown>[],
+  includeDisposable: boolean
+) {
+  const expected = [...inventory.records, ...(includeDisposable ? [inventory.disposable] : [])]
+    .map(({ id, instanceId }) => identity(id, instanceId))
+    .sort(compareCodePoints);
+  return (
+    rows.every((row) => row.object === "record" && row.stream === inventory.stream && row.deleted !== true) &&
+    isDeepStrictEqual(rows.map(({ id, instance_id }) => identity(id, instance_id)).sort(compareCodePoints), expected)
+  );
+}
+
+const everyStream = defineCase("complete-sync-walk-and-expiry-on-every-stream", ["RS-7a"], async (family) => {
+  const fixture = await history(family);
+  const token = input(
+    family.ownerToken,
+    "The target supplies no owner credential covering the independent stream inventory."
+  );
+  const write = input(
+    family.controls?.write,
+    "The target supplies no operator control for creating and removing a fixture record per stream."
+  );
+  const seen = new Observation(
+    "Beginning, tombstones, expiry, and restart across the independently inventoried streams",
+    true
+  );
+  const listing = await seen.get(family, "/streams", { token });
+  const names = fixture.inventory.map(({ stream }) => stream);
+  input(names.length > 0 && names.length === new Set(names).size, "A nonempty complete stream inventory.");
+  input(
+    decodedStreamListReply(listing) &&
+      isDeepStrictEqual(
+        dataOf(listing)
+          .map(({ name }) => String(name))
+          .sort(compareCodePoints),
+        [...names].sort(compareCodePoints)
+      ),
+    "An ordinary owner stream listing matching the independently established inventory."
+  );
+
+  const start = fixture.now();
+  const controls = await settleResourceRequests(
+    fixture.inventory.map(async (stream) => {
+      const scope = { ...stream.disposable, stream: stream.stream };
+      await write({ ...scope, kind: "upsert" });
+      return { stream, scope, context: { stream: stream.stream, token } };
+    })
+  );
+  const opens = await settleResourceRequests(
+    controls.map(async (control) => ({
+      ...control,
+      beginning: await walk(family, seen, control.context, "beginning"),
+    }))
+  );
+  await settleResourceRequests(controls.map(({ scope }) => write({ ...scope, kind: "remove" })));
+  const deltas = await settleResourceRequests(
+    opens.map(async (control) => ({
+      ...control,
+      delta:
+        control.beginning.checkpoint === undefined
+          ? undefined
+          : await walk(family, seen, control.context, control.beginning.checkpoint),
+    }))
+  );
+  input(
+    fixture.now() - start < fixture.retentionSeconds,
+    "Opening and resumed reads within the independent retention window."
+  );
+  await fixture.advance(fixture.retentionSeconds + 1);
+  input(
+    fixture.now() - start > fixture.retentionSeconds,
+    "The target clock past the fixture checkpoint retention window."
+  );
+  const final = await settleResourceRequests(
+    deltas.map(async (control) => ({
+      ...control,
+      expired:
+        control.beginning.checkpoint === undefined
+          ? undefined
+          : await read(family, seen, control.context, control.beginning.checkpoint),
+      restart: await walk(family, seen, control.context, "beginning"),
+    }))
+  );
+
+  for (const { stream, beginning, delta, expired, restart } of final) {
+    const first = beginning.replies.at(-1);
+    if (first) {
+      seen.expectResponse(
+        first,
+        beginning.complete && inventoryMatches(stream, beginning.rows, true),
+        "Beginning pagination returned exactly the independent live inventory.",
+        "Beginning pagination did not return the complete independent live inventory.",
+        "an opening sync walk on an inventoried stream"
+      );
+    }
+    if (delta === undefined || expired === undefined) {
+      seen.unresolved("a terminal checkpoint for deletion and expiry on every inventoried stream");
+      continue;
+    }
+    const last = delta.replies.at(-1);
+    const [gone] = delta.rows;
+    if (last) {
+      seen.expectResponse(
+        last,
+        delta.complete &&
+          delta.rows.length === 1 &&
+          gone?.object === "record" &&
+          gone.stream === stream.stream &&
+          gone.id === stream.disposable.id &&
+          gone.instance_id === stream.disposable.instanceId &&
+          gone.deleted === true,
+        "The resumed walk returned the known deletion as its only tombstone.",
+        "An inventoried stream omitted its known tombstone or returned unrelated rows.",
+        "a sync walk after the known deletion"
+      );
+    }
+    seen.expectResponse(
+      expired,
+      matchesResourceError(expired, "cursor_expired"),
+      "The aged checkpoint was refused with 410 cursor_expired.",
+      "A checkpoint beyond retention was not refused as 410 cursor_expired.",
+      "the aged checkpoint refusal"
+    );
+    const restarted = restart.replies.at(-1);
+    if (restarted) {
+      seen.expectResponse(
+        restarted,
+        restart.complete && inventoryMatches(stream, restart.rows, false),
+        "Beginning still returned the independent live inventory after expiry.",
+        "Restarting from beginning after expiry omitted live rows or served tombstones.",
+        "the restarted beginning walk"
+      );
+    }
+  }
+  seen.cite(
+    `Compared complete walks with an independent inventory of ${names.length} streams and advanced the retention clock.`
+  );
+  return seen.outcome();
+});
+
+const horizonRetention = defineCase(
+  "unexpired-sync-horizons-and-controlled-history-loss",
+  ["RS-20b"],
+  async (family) => {
+    const fixture = await history(family);
+    const owner = input(family.ownerToken, "The target supplies no owner credential for horizon-retention checks.");
+    const view = input(
+      family.fixture.ownerQuery?.view,
+      "The target supplies no resolved owner view for horizon retention."
+    );
+    const write = input(
+      family.controls?.write,
+      "The target supplies no operator control for a visible field edit between horizons."
+    );
+    const { instances, records, streams } = family.fixture.cast;
+    const { token } = await grantOf(family, [
+      { name: streams.primary, instanceIds: [instances.first], fields: ["id", "title"] },
+    ]);
+    const client = { stream: streams.primary, token };
+    const currentOwner = { stream: streams.primary, token: owner };
+    const contexts = [
+      client,
+      { ...client, query: { fields: "title", order: "asc" } },
+      currentOwner,
+      {
+        ...currentOwner,
+        query: { fields: "id,title", "filter[created_at][gte]": "2026-01-01T00:00:00Z", order: "asc" },
+      },
+      { ...currentOwner, query: { view } },
+    ];
+    const seen = new Observation("Unexpired retained and explicitly pruned visibility horizons", true);
+    const scope = { kind: "patch", stream: streams.primary, instanceId: instances.first, id: records.shared } as const;
+    const opening = () => settleResourceRequests(contexts.map((context) => walk(family, seen, context, "beginning")));
+    const start = fixture.now();
+    const keep = await opening();
+    const titleAtLostHorizon = "Visible title at the later horizon";
+    await write({ ...scope, data: { title: titleAtLostHorizon } });
+    const lose = await opening();
+    const title = "Visible title after the later horizon";
+    await write({ ...scope, data: { title } });
+    const pairs = contexts.map((context, index) => {
+      const kept = keep[index];
+      const lost = lose[index];
+      const retainedToken = input(kept?.checkpoint, "A complete retained beginning checkpoint for each context.");
+      const lostToken = input(lost?.checkpoint, "A complete later checkpoint for each context.");
+      const before = (rows: readonly Record<string, unknown>[] | undefined) =>
+        rows?.find((row) => row.instance_id === instances.first && row.id === records.shared);
+      input(
+        retainedToken !== lostToken &&
+          typeof object(before(kept?.rows)?.data).title === "string" &&
+          object(before(lost?.rows)?.data).title === titleAtLostHorizon,
+        "Independently visible before and after data with two distinct same-context horizons."
+      );
+      return { context, retainedToken, lostToken };
+    });
+    await fixture.advance(fixture.retentionSeconds - 2);
+    input(
+      fixture.now() - start < fixture.retentionSeconds,
+      "Retained horizons remaining inside their independently declared retention window."
+    );
+    await settleResourceRequests(pairs.map(({ lostToken }) => fixture.loseHistory(lostToken)));
+    const trials = await settleResourceRequests(
+      pairs.map(async ({ context, retainedToken, lostToken }) => ({
+        retained: await walk(family, seen, context, retainedToken),
+        lost: await read(family, seen, context, lostToken),
+      }))
+    );
+    for (const { retained, lost } of trials) {
+      const [row] = retained.rows;
+      const last = retained.replies.at(-1);
+      if (last) {
+        seen.expectResponse(
+          last,
+          retained.complete &&
+            retained.rows.length === 1 &&
+            row?.id === records.shared &&
+            row.instance_id === instances.first &&
+            row.deleted !== true &&
+            object(row.data).title === title,
+          "The unexpired retained horizon returned the independently written change.",
+          "An unexpired retained horizon could not determine the known change.",
+          "a resume from the retained horizon"
+        );
+      }
+      seen.expectResponse(
+        lost,
+        matchesResourceError(lost, "cursor_expired"),
+        "The separately pruned horizon returned 410 cursor_expired.",
+        "The server did not refuse the separately pruned horizon as 410 cursor_expired.",
+        "a resume from the pruned horizon"
+      );
+    }
+    seen.cite("The clock remained inside retention while the operator pruned only the later checkpoints.");
+    return seen.outcome();
+  }
+);
+
+export const SYNC_RETENTION_CASES = [everyStream, horizonRetention];

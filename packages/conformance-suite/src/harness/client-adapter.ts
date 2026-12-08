@@ -307,6 +307,7 @@ export interface ClientFixtureOptions extends ClientFixtureAuthorizationOptions 
   readonly blobs?: readonly ClientFixtureBlob[];
   readonly ownerHistoryToken?: string;
   readonly records?: readonly ClientFixtureRecord[];
+  readonly syncHistory?: import("./fixture-sync-history.ts").FixtureSyncHistory;
 }
 
 export interface ClientFixtureFault {
@@ -1049,7 +1050,8 @@ async function startFixture(
     queryBase,
     options.sources ?? DEFAULT_SOURCES,
     options.records,
-    options.blobs
+    options.blobs,
+    options.syncHistory
   );
   const requests: ClientRequest[] = [];
   registerCapturedClientSession(() => requests.slice());

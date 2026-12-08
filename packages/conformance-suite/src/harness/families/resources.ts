@@ -303,8 +303,29 @@ export interface OwnerScopeWitness {
   readonly subject: string;
 }
 
+export interface OwnerBlobScopeFixture {
+  /** Synthetic owner subject, source, storage connection and permitted operations, independent of the RS reply. */
+  readonly authorized: { readonly identity: OwnerScopeWitness; readonly operations: readonly string[] };
+  readonly restrictions: readonly {
+    readonly dimension: "subject" | "source" | "connection" | "operation";
+    readonly token: string;
+    readonly identity: OwnerScopeWitness;
+    readonly operations: readonly string[];
+    readonly control?: { readonly stream: string; readonly id: string };
+  }[];
+}
+
 export interface OwnerQueryFixture {
+  readonly blobScope?: OwnerBlobScopeFixture;
   readonly changeView?: (fields: readonly string[]) => Promise<void>;
+  readonly crossSourceReference?: {
+    readonly ownerToken: string;
+    readonly source: string;
+    readonly stream: string;
+    readonly id: string;
+    readonly instanceId: string;
+    readonly localTarget: { readonly stream: string; readonly id: string };
+  };
   readonly expansion: {
     readonly stream: string;
     readonly parent: string;
@@ -322,6 +343,13 @@ export interface OwnerQueryFixture {
     readonly ascending: readonly string[];
     readonly descending: readonly string[];
     readonly keyOnly?: { readonly stream: string; readonly descending: readonly string[] };
+  };
+  readonly pageCursor?: {
+    /** Two names resolving to the same explicit field set. */
+    readonly equivalentView: string;
+    /** These owner bearers vary exactly one dimension from the fixture's main owner. */
+    readonly otherSubject: { readonly token: string; readonly visibleId: string };
+    readonly narrowerScope: { readonly token: string; readonly excludedInstance: string };
   };
   readonly scope: {
     readonly stream: string;
@@ -365,6 +393,29 @@ export type OwnerQueryFault = (typeof OWNER_QUERY_FAULTS)[number];
 export interface ResourceTimeRevision {
   readonly field: string;
   readonly version: string;
+}
+
+/** Open only when the fixture can exercise the target's storage redirect with independent verification. */
+export type SignedBlobIntrospectionFacet = ResourceIntrospectionFacet & {
+  readonly signedBlobStorage?: import("../signed-resource-storage.ts").SignedResourceStorage;
+};
+
+export interface ResourceSyncHistory {
+  readonly advance: (seconds: number) => void | Promise<void>;
+  /** Complete owner-accessible stream and row inventory, read independently of the sync endpoint. */
+  readonly inventory: readonly {
+    readonly stream: string;
+    readonly records: readonly { readonly id: string; readonly instanceId: string }[];
+    readonly disposable: {
+      readonly id: string;
+      readonly instanceId: string;
+      readonly data: Readonly<Record<string, unknown>>;
+    };
+  }[];
+  /** Prune the baseline it names, leaving the checkpoint's identity and context checks intact. */
+  readonly loseHistory: (checkpoint: string) => void | Promise<void>;
+  readonly now: () => number;
+  readonly retentionSeconds: number;
 }
 
 export type ResourceFailureKind = "rate-limit";
@@ -443,6 +494,8 @@ export interface ResourcesFamily extends ConformanceFamily<"resources", Resource
    * indicate the limiter's decision independently of the HTTP response encoding.
    */
   readonly openFailureProbe?: (kind: ResourceFailureKind) => Promise<ResourceFailureProbe>;
+  /** Open isolated records, credentials and query state for one case that may change them. */
+  readonly openRecordReads?: () => Promise<{ readonly family: ResourcesFamily; close: () => Promise<void> }>;
   /**
    * Open controls for an isolated, separated deployment. The ordinary resource URLs and bearers on
    * this family must exercise the configured issuer over HTTP and support owner self-export and client
@@ -451,7 +504,11 @@ export interface ResourcesFamily extends ConformanceFamily<"resources", Resource
    * send/receive times, decoded context, and protected response. Mutate only the cooperating AS's
    * replies, and keep the resource store available for independent controls.
    */
-  readonly openSeparatedResources?: () => Promise<ResourceIntrospectionFacet>;
+  readonly openSeparatedResources?: (options?: {
+    readonly signedBlobRedirect?: true;
+  }) => Promise<SignedBlobIntrospectionFacet>;
+  /** Open independently inventoried resources with an isolated horizon-retention clock and loss control. */
+  readonly openSyncHistory?: () => Promise<ResourceSyncHistory>;
   /** Owner bearer for this store, when the adapter issues one. */
   readonly ownerToken?: string;
   /**

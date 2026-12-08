@@ -23,6 +23,7 @@ import { OWNER_BINDING_LIST_CASE, SEPARATED_HANDLE_CASE } from "./resource-famil
 import { OWNER_FILTER_CASE } from "./resource-family-owner-filter.ts";
 import { OWNER_QUERY_CASES } from "./resource-family-owner-query.ts";
 import { PRODUCER_CASES } from "./resource-family-producer.ts";
+import { RECORD_READ_CASES } from "./resource-family-record-reads.ts";
 import { SEPARATED_RESOURCE_CASES } from "./resource-family-separated.ts";
 import { TOKEN_LIFECYCLE_CASES } from "./token-family.ts";
 
@@ -36,6 +37,7 @@ export const FAMILY_CASES: { readonly [Kind in keyof FamilyAdapters]?: readonly 
   heldData: [...HELD_DATA_FAMILY_CASES, ...HOSTED_CLIENT_PROTOCOL_CASES],
   resources: [
     ...RESOURCE_CASES,
+    ...RECORD_READ_CASES,
     ...OWNER_QUERY_CASES,
     OWNER_FILTER_CASE,
     ...PRODUCER_CASES,
