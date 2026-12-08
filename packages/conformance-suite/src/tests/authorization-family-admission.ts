@@ -921,15 +921,35 @@ export const AUTHORIZATION_ADMISSION_CASES = [
       (await accepted(staged.response)) && (valid.stagesViaPar || !!(await reviewFrom(family, await staged.open())));
     const invalid = await mismatch.submit([selection()]);
     const policy = await denied.direct([selection()]);
-    return observed(
-      "Client ID metadata document, PAR and direct policy decisions",
-      control &&
-        invalid.status === (valid.stagesViaPar ? 401 : 400) &&
-        record(await invalid.json()).error === "invalid_client" &&
-        callback(policy, identities.policyDenied)?.get("error") === "access_denied",
-      "An unregistered valid hosted identity is accepted, an ID mismatch is refused, and policy denial remains a distinct decision.",
-      "The AS rejected the valid hosted identity as such or misclassified identity or policy refusal."
-    );
+    const evidenceSource = "Client ID metadata document, PAR and direct policy decisions";
+    // Acceptance of the valid identity decides AS-50a and 6.R1023-1 alone. A refusal answered with the wrong status or a
+    // policy denial that is not access_denied is AS-50b's: whether identity-form refusal stays apart from policy denial.
+    const distinct =
+      invalid.status === (valid.stagesViaPar ? 401 : 400) &&
+      record(await invalid.json()).error === "invalid_client" &&
+      callback(policy, identities.policyDenied)?.get("error") === "access_denied";
+    return {
+      byRecord: {
+        "AS-50a": observed(
+          evidenceSource,
+          control,
+          "An unregistered valid hosted identity is accepted.",
+          "The AS rejected the valid hosted identity as such."
+        ),
+        "6.R1023-1": observed(
+          evidenceSource,
+          control,
+          "The valid client ID metadata document was not rejected for lack of preregistration.",
+          "The AS rejected a valid client ID metadata document for lack of preregistration."
+        ),
+        "AS-50b": observed(
+          evidenceSource,
+          distinct,
+          "An ID mismatch is refused as an identity failure, and policy denial remains a distinct decision.",
+          "The AS misclassified an identity refusal or a policy denial."
+        ),
+      },
+    };
   }),
 
   defineAuthorizationCase(["5.R936-2"], "provider-native-resource-binding", async (family) => {

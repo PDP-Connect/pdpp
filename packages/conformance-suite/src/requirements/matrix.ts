@@ -11519,7 +11519,7 @@ const SECTION_8: readonly ClauseEntry[] = [
       "8.12-17/mutable_state-record-deleted-after-page-one-is-not-served-later",
     ],
     gapNote:
-      "Deletes a not-yet-served record after page one of an owner changes_since session on each stream semantics and checks later pages. Client-token sessions and deletion followed by reinsertion during the session are unobserved. See 8.12-28 for the next session.",
+      "Deletes a not-yet-served record after page one of an owner changes_since session on each stream semantics and checks later pages. A client-token session is observed by the resumed-session horizon case 8.L2255a/resumed-sync-freezes-writes-and-tracks-deletions, which deletes a record after page one and checks the old session's later pages. Deletion followed by reinsertion during the session is judged under 8.L2255d. See 8.12-28 for the next session.",
   },
   {
     clauseId: "8.12-18",

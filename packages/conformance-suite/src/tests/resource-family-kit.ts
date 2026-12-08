@@ -408,6 +408,14 @@ export function resolveFetchUrl(reference: string, responseUrl: string): string 
 export const errorOf = (response: PdppResponse) => object(object(response.json).error);
 
 /**
+ * What an exchange the server expired with 410 `cursor_expired` leaves unobserved. Core 321 and 2599 let a server expire
+ * change history and fail the session with 410 cursor_expired, with no minimum retention period. That answer is
+ * allowed, so the duty the exchange would have judged is unobserved, not failed. The caller tests `isCursorExpired`.
+ */
+export const expiredGap = (what: string) =>
+  `${what}; the server expired it with 410 cursor_expired, which Core allows (lines 321, 2599), so it was not observed`;
+
+/**
  * The instance handle a grant's client is served for a cast instance: the grant's handle (Core 439, 2183),
  * which is the cast's own handle unless the target serves clients pairwise handles (Core 1429).
  */

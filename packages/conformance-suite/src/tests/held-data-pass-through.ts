@@ -1285,7 +1285,7 @@ export function lateCompletionScenario(setPeerTime: (time: number | undefined) =
     } finally {
       setPeerTime(undefined);
     }
-    return lateRecordVerdict(await grant.erasureRecord(), deleteBy, clampedRelay, matchesRequest);
+    return lateRecordVerdict(await grant.erasureRecord(), deleteBy, completedAt, clampedRelay, matchesRequest);
   };
 }
 
@@ -1293,6 +1293,7 @@ export function lateCompletionScenario(setPeerTime: (time: number | undefined) =
 function lateRecordVerdict(
   kept: { readonly deleteBy?: number; readonly completedAt?: number } | undefined,
   deleteBy: number,
+  completedAt: number,
   clampedRelay: boolean,
   matchesRequest: (time: number) => boolean
 ): CaseVerdict {
@@ -1311,6 +1312,9 @@ function lateRecordVerdict(
       { cause: "suite" }
     );
   }
-  readback("The client's record kept its deletion deadline and gave a completion after it.");
+  if (keptTime !== completedAt) {
+    return fail("The client's record gives a completion time other than the one the application reported.");
+  }
+  readback("The client's record kept its deletion deadline and gave the reported completion, which is after it.");
   return pass();
 }

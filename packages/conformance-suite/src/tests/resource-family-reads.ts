@@ -137,29 +137,47 @@ function observeBlobWithInvalidTime(family: ResourcesFamily, seen: Observation) 
   });
 }
 
+/**
+ * An exclusion shown by a refusal means something only beside a record of the same stream that is still served, so a
+ * server that refuses everything cannot pass the exclusion records on the strength of that refusal alone.
+ */
+function withValidControl(excluded: AssertionOutcome, control: AssertionOutcome): AssertionOutcome {
+  return excluded.outcome === "pass" && control.outcome !== "pass"
+    ? {
+        outcome: "not-verified",
+        missingInput: "A valid record served under the same time constraint, as the control for what is excluded",
+      }
+    : excluded;
+}
+
+// Two observations of the same reads. What a read excludes (an absent, null or invalid time, over every surface)
+// decides RS-22c and RS-22b, and the valid record served beside it is its control. That the valid record is served
+// under the frozen type decides RS-22a. A disclosed invalid record never fails RS-22a, and a withheld valid record
+// never fails the exclusion records.
 const invalidExcluded = defineCase(
   "absent-or-invalid-time-excluded-everywhere",
   ["RS-22c", "RS-22a", "RS-22b"],
   async (family) => {
     const { instances, time } = family.fixture.cast;
-    const seen = new Observation("Reads under a time constraint", true);
+    const excluding = new Observation(
+      "Reads of records with an absent, null or invalid time under a time constraint",
+      true
+    );
+    const serving = new Observation("Reads of a valid record under the same time constraint", true);
     for (const entry of time.constrained) {
-      if (seen.failed) {
-        return seen.outcome();
-      }
       // biome-ignore lint/performance/noAwaitInLoops: each iteration records its exchange on the shared Observation, so the evidence order must follow the probe order.
       const { token } = await grantOf(family, [
         { name: entry.stream, fields: ["id", entry.field], instanceIds: [instances.first], timeRange: entry.range },
       ]);
-      const read = (id: string) =>
+      const read = (id: string, seen: Observation) =>
         seen.get(family, `/streams/${entry.stream}/records/${id}`, {
           token,
           query: instanceQuery(family, instances.first),
         });
       for (const { id, why } of entry.invalid) {
         // biome-ignore lint/performance/noAwaitInLoops: each iteration records its exchange on the shared Observation, so the evidence order must follow the probe order.
-        const response = await read(id);
-        seen.expectResponse(
+        const response = await read(id, excluding);
+        excluding.expectResponse(
           response,
           matchesResourceError(response, "not_found"),
           `The record with ${why} read as not found.`,
@@ -167,51 +185,75 @@ const invalidExcluded = defineCase(
           "A deciding detail reply under the constrained grant"
         );
       }
-      const valid = await read(entry.valid);
-      seen.expectResponse(
+      const valid = await read(entry.valid, serving);
+      serving.expectResponse(
         valid,
         valid.status === 200 && object(object(valid.json).data).id === entry.valid,
         "A valid record under the same constraint was readable.",
         `A valid record returned ${valid.status}${valid.status === 200 ? " without the record in its envelope" : ""}.`,
         "A protocol decision for the valid resource-server reply"
       );
-      const list = await seen.get(family, `/streams/${entry.stream}/records`, { token, query: { limit: "100" } });
-      seen.expectResponse(
+      const list = await excluding.get(family, `/streams/${entry.stream}/records`, { token, query: { limit: "100" } });
+      serving.adopt(excluding, list);
+      excluding.expectResponse(
         list,
-        list.status === 200 &&
-          ids(list).includes(entry.valid) &&
-          entry.invalid.every(({ id }) => !ids(list).includes(id)),
-        "An ordinary list included the valid witness and excluded records with invalid time.",
-        "The time-constrained list lost its valid witness or disclosed a record with invalid time.",
+        list.status === 200 && entry.invalid.every(({ id }) => !ids(list).includes(id)),
+        "An ordinary list excluded records with invalid time.",
+        "The time-constrained list disclosed a record with invalid time.",
+        "A protocol reply for the time-constrained ordinary list"
+      );
+      serving.expectResponse(
+        list,
+        list.status === 200 && ids(list).includes(entry.valid),
+        "An ordinary list included the valid witness.",
+        "The time-constrained list lost its valid witness.",
         "A protocol reply for the time-constrained ordinary list"
       );
       if (entry.synced) {
-        const sync = await seen.get(family, `/streams/${entry.stream}/records`, {
+        const sync = await excluding.get(family, `/streams/${entry.stream}/records`, {
           token,
           query: { changes_since: "beginning", limit: "100" },
         });
-        seen.expectResponse(
+        serving.adopt(excluding, sync);
+        const { synced } = entry;
+        excluding.expectResponse(
           sync,
-          sync.status === 200 && sameSet(ids(sync), entry.synced),
-          "An incremental sync disclosed only records with a valid time.",
-          "An incremental sync did not match the expected time-constrained records.",
+          sync.status === 200 && entry.invalid.every(({ id }) => !ids(sync).includes(id)),
+          "An incremental sync disclosed no record with an invalid time.",
+          "An incremental sync disclosed a record with an invalid time.",
+          "A protocol decision for the sync resource-server reply"
+        );
+        serving.expectResponse(
+          sync,
+          sync.status === 200 && synced.every((id) => ids(sync).includes(id)),
+          "An incremental sync returned every expected record with a valid time.",
+          "An incremental sync lost an expected record with a valid time.",
           "A protocol decision for the sync resource-server reply"
         );
       }
     }
-    const reads = seen.sampledOutcome(
-      "RS-22c/absent-or-invalid-time-excluded-everywhere",
+    const caseId = "RS-22c/absent-or-invalid-time-excluded-everywhere";
+    const excludedReads = excluding.sampledOutcome(
+      caseId,
       "Ordinary lists, record details and the arranged initial syncs under a frozen time constraint"
+    );
+    const servedReads = serving.sampledOutcome(
+      caseId,
+      "Valid records read, listed and synced under the same frozen time constraint"
     );
     const blob = new Observation("A blob reference with time outside the frozen grant", true);
     await observeBlobWithInvalidTime(family, blob);
-    return joinOutcomes([
-      reads,
-      blob.sampledOutcome(
-        "RS-22c/absent-or-invalid-time-excluded-everywhere",
-        "Blob fetch under the same frozen time grant before and after its referencing record acquires an invalid time"
-      ),
-    ]);
+    const excluded = withValidControl(
+      joinOutcomes([
+        excludedReads,
+        blob.sampledOutcome(
+          caseId,
+          "Blob fetch under the same frozen time grant before and after its referencing record acquires an invalid time"
+        ),
+      ]),
+      servedReads
+    );
+    return { byRecord: { "RS-22c": excluded, "RS-22b": excluded, "RS-22a": servedReads } };
   }
 );
 

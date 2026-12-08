@@ -150,7 +150,8 @@ class StandInGrantApp {
       return;
     }
     if (report.report === "completed") {
-      erasure.completedAt ??= Date.parse(at);
+      // The defect keeps a late completion that is still late but is not the time the application reported.
+      erasure.completedAt ??= Date.parse(at) + (this.active.has("record-other-late-completion-time") ? 600_000 : 0);
     }
     if (report.report === "retained") {
       const end = report.retainedUntil;

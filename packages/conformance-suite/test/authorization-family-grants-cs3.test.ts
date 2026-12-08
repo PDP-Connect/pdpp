@@ -144,11 +144,11 @@ test("AS-29: a subject shared across clients fails even when the first client's 
 });
 
 // P1-2 (AS-15): a stale revision that issued a code fails the record, even when an isolated control is missing.
-test("AS-15: a code issued on a stale revision fails even when the owner eligibility control is missing", async () => {
+test("AS-15: a code issued on a stale revision fails AS-15c even when the owner eligibility control is missing", async () => {
   const base = standIn("AS-15a");
   const { setEligibility: _removed, ...controls } = base.controls;
   const family = { ...base, controls } as unknown as AuthorizationFamily;
-  assert.equal(await outcome("AS-15a", family), "fail");
+  assert.equal(await outcome("AS-15a", family, "AS-15c"), "fail");
 });
 
 // P1-3 (AS-3): a proof-less redemption that hands out credentials escaped the authenticated exchange.
@@ -347,7 +347,7 @@ test("AS-15 reports an unavailable stale approval as not-verified", async () => 
     finish: async (decision, revision) =>
       revision === review.revision ? review.finish(decision, revision) : new Response(null, { status: 503 }),
   }));
-  assert.equal(await outcome("AS-15a", family), "not-verified");
+  assert.equal(await outcome("AS-15a", family, "AS-15c"), "not-verified");
 });
 
 test("AS-15 leaves a stale-approval redirect without a decoded callback unresolved", async () => {
@@ -356,7 +356,7 @@ test("AS-15 leaves a stale-approval redirect without a decoded callback unresolv
     finish: async (decision, revision) =>
       revision === review.revision ? review.finish(decision, revision) : new Response(null, { status: 302 }),
   }));
-  assert.equal(await outcome("AS-15a", family), "not-verified");
+  assert.equal(await outcome("AS-15a", family, "AS-15c"), "not-verified");
 });
 
 test("AS-3: a decoded proof-less token issuance fails before refusal classification", async () => {
@@ -412,7 +412,7 @@ test("AS-15: a wrong decoded eligibility decision survives a later transient pro
     }),
     controlled
   );
-  assert.equal(await outcome("AS-15a", family), "fail");
+  assert.equal(await outcome("AS-15a", family, "AS-15c"), "fail");
 });
 
 test("AS-15b has no grant to compare when a token response omits the Core result", async () => {

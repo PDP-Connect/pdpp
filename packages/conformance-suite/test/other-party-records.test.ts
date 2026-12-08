@@ -14,6 +14,7 @@ import { renderAssessmentText } from "../src/report/assessment-text.ts";
 import { assessmentView } from "../src/report/assessment-view.ts";
 import { assessPlan, buildAssessmentPlan } from "../src/report/plan.ts";
 import type { AssertionEvidence, AssertionResult } from "../src/report/result.ts";
+import { UNDECLARED_SERVICE_PART } from "../src/report/result.ts";
 import type { RequirementRecord } from "../src/requirements/catalog.ts";
 import type { TargetDeclarations } from "../src/requirements/declared-outcomes.ts";
 import { declarationFor, inapplicabilityProblem } from "../src/requirements/declared-outcomes.ts";
@@ -439,7 +440,8 @@ test("app-allocated disconnect observations retain the app duty when the case pa
     const report = assess(id, SERVICE_DECLARATIONS, [result]);
     const [row] = report.records;
     assert.equal(row?.outcome, "pass", id);
-    assert.equal(row?.assessedPart, "The observed service behavior.", id);
+    // The part is the declared one; with none declared it is the fixed label, never the case's evidence text.
+    assert.equal(row?.assessedPart, UNDECLARED_SERVICE_PART, id);
     assert.equal(row?.otherParty?.dataHolder, FIXTURE_DATA_HOLDER, id);
     const failed = assess(id, SERVICE_DECLARATIONS, [fail(result.caseId)]);
     assert.equal(failed.records[0]?.outcome, "fail");
@@ -496,4 +498,35 @@ test("an all-scoped required verdict names the subject and the remaining duty", 
   assert.ok(
     view.verdict.includes("1 of those passes covers only hosted service's part, and the app owns the rest of each duty")
   );
+});
+
+test("no scoped-pass row prints the case's evidence text as the part assessed", () => {
+  const secret = "EVIDENCE-TEXT-THAT-IS-NOT-A-DECLARED-PART";
+  for (const id of ["CL-25b", "P4-1"]) {
+    const report = assess(id, SERVICE_DECLARATIONS, [
+      {
+        caseId: `case-${id}`,
+        outcome: "pass",
+        evidence: [{ source: "case assertion", observation: secret }],
+      },
+    ]);
+    assert.equal(report.counts.scopedPass, 1, id);
+    assert.equal(report.records[0]?.assessedPart, UNDECLARED_SERVICE_PART, id);
+    const view = assessmentView(report);
+    assert.ok(view.sharedDuties.length > 0, id);
+    for (const duty of view.sharedDuties) {
+      assert.equal(duty.assessedPart, UNDECLARED_SERVICE_PART, id);
+    }
+    // Case evidence is printed in its own section; a scoped-pass row and its "Assessed here" line carry none of it.
+    const rows = (text: string) =>
+      text.split("\n").filter((line) => line.startsWith("PASS (service part)") || line.includes("Assessed here:"));
+    for (const text of [renderAssessmentText(report), renderAssessmentMarkdown(report)]) {
+      const scoped = rows(text);
+      assert.ok(scoped.length > 0, id);
+      assert.ok(
+        scoped.every((line) => !line.includes(secret)),
+        `${id}: a scoped-pass row prints evidence text`
+      );
+    }
+  }
 });

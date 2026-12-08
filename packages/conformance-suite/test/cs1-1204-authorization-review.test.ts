@@ -32,29 +32,42 @@ function withRequest(answer: (request: Request) => Response | undefined): Author
 
 const unregistered = (request: Request) => request.url.includes("unregistered.conformance.invalid");
 
+const recordsOf = async (family: AuthorizationFamily) =>
+  Object.fromEntries(
+    (await runFamilyAssertions(entryPoints, { families: { authorization: family } })).map((result) => [
+      result.caseId.split("@").at(-1),
+      result.outcome,
+    ])
+  );
+
 test("the AS-52 control passes against the stand-in", async () => {
-  const result = await runFamilyCase(entryPoints, { families: { authorization: createAuthorizationStandIn() } });
-  assert.equal(result.outcome, "pass", JSON.stringify(result));
+  assert.deepEqual(await recordsOf(createAuthorizationStandIn()), {
+    "AS-52a": "pass",
+    "AS-52b": "pass",
+    "AS-52c": "pass",
+  });
 });
 
-test("AS-52 does not count a 5xx for an unregistered callback as a refusal", async () => {
-  const result = await runFamilyCase(entryPoints, {
-    families: {
-      authorization: withRequest((request) => (unregistered(request) ? new Response("", { status: 500 }) : undefined)),
-    },
-  });
-  assert.equal(result.outcome, "fail", JSON.stringify(result));
+test("AS-52 does not count a 5xx for an unregistered callback as a refusal, and fails only the binding record", async () => {
+  const found = await recordsOf(
+    withRequest((request) => (unregistered(request) ? new Response("", { status: 500 }) : undefined))
+  );
+  assert.deepEqual(found, { "AS-52a": "pass", "AS-52b": "fail", "AS-52c": "pass" });
 });
 
 test("AS-52 still counts a 4xx for an unregistered callback as a refusal", async () => {
-  const result = await runFamilyCase(entryPoints, {
-    families: {
-      authorization: withRequest((request) =>
-        unregistered(request) ? new Response("<p>Unknown redirect</p>", { status: 400 }) : undefined
-      ),
-    },
-  });
-  assert.equal(result.outcome, "pass", JSON.stringify(result));
+  const found = await recordsOf(
+    withRequest((request) =>
+      unregistered(request) ? new Response("<p>Unknown redirect</p>", { status: 400 }) : undefined
+    )
+  );
+  assert.deepEqual(found, { "AS-52a": "pass", "AS-52b": "pass", "AS-52c": "pass" });
+});
+
+test("AS-52: an ineligible owner told apart on a noninteractive request fails the privacy and deferral records, not binding", async () => {
+  const standIn = createAuthorizationStandIn();
+  standIn.fault("AS-52a");
+  assert.deepEqual(await recordsOf(standIn), { "AS-52a": "fail", "AS-52b": "pass", "AS-52c": "fail" });
 });
 
 function withHtml(html: string): AuthorizationFamily {
@@ -91,14 +104,13 @@ const promptNoneError = () => {
 };
 
 test("AS-52 does not pass a prompt=none 500 that carries a login_required Location", async () => {
-  const result = await runFamilyCase(entryPoints, {
-    families: {
-      authorization: withRequest((request) =>
-        new URL(request.url).searchParams.get("prompt") === "none" ? promptNoneError() : undefined
-      ),
-    },
-  });
-  assert.equal(result.outcome, "fail", JSON.stringify(result));
+  const found = await recordsOf(
+    withRequest((request) =>
+      new URL(request.url).searchParams.get("prompt") === "none" ? promptNoneError() : undefined
+    )
+  );
+  // A noninteractive 500 decides the privacy boundary and the deferral to review; the entry and callback checks stand.
+  assert.deepEqual(found, { "AS-52a": "fail", "AS-52b": "pass", "AS-52c": "fail" });
 });
 
 test("AS-49 accepts a declaration label preserved through numeric character references", async () => {
@@ -149,8 +161,7 @@ test("AS-52 uses the direct owner review as well as PAR when both entry points a
       direct += 1;
     }
   });
-  const result = await runFamilyCase(entryPoints, { families: { authorization } });
-  assert.equal(result.outcome, "pass", JSON.stringify(result));
+  assert.deepEqual(await recordsOf(authorization), { "AS-52a": "pass", "AS-52b": "pass", "AS-52c": "pass" });
   assert.equal(direct, 2);
 });
 

@@ -13,7 +13,7 @@
 import { isDeepStrictEqual } from "node:util";
 import type { SparseProjectionFixture } from "../harness/adapter.ts";
 import type { PdppResponse } from "../harness/http.ts";
-import { requestCore } from "../harness/http.ts";
+import { isCursorExpired, requestCore } from "../harness/http.ts";
 import type {
   FixtureRecordWrite,
   FixtureSemantics,
@@ -593,7 +593,13 @@ async function checkAtomicWrite(context: CaseContext) {
 
 // ------------------------------------------------------ 8.12-17 deletion ---
 
-/** Follow page cursors to the terminal page, returning every later row or a failure message. */
+/** What following the cursors of one session ended with: every later row, a failure message, or the server's expiry. */
+type Followed =
+  | { readonly rows: Record<string, unknown>[] }
+  | { readonly failure: string }
+  | { readonly expired: true };
+
+/** Follow page cursors to the terminal page, returning every later row, a failure message, or that the session expired. */
 async function followToTerminal(
   context: CaseContext,
   fixture: RecordOperatorFixture,
@@ -601,7 +607,7 @@ async function followToTerminal(
   firstCursor: string,
   limit: number,
   evidence: Evidence[]
-): Promise<Record<string, unknown>[] | string> {
+): Promise<Followed> {
   const collected: Record<string, unknown>[] = [];
   let cursor: string | undefined = firstCursor;
   for (let pageNumber = 0; cursor !== undefined && pageNumber < limit; pageNumber += 1) {
@@ -610,26 +616,31 @@ async function followToTerminal(
     evidence.push(response.evidence);
     const data = rows(response.json);
     const envelope = object(response.json);
+    if (isCursorExpired(response)) {
+      return { expired: true };
+    }
     if (response.status !== 200 || !data) {
-      return "A continuation after a mid-session deletion was refused or malformed.";
+      return { failure: "A continuation after a mid-session deletion was refused or malformed." };
     }
     collected.push(...data);
     if (envelope?.has_more === true) {
       // A page that says more follow must say where: a missing cursor is not the end of the session.
       if (typeof envelope.next_cursor !== "string" || envelope.next_cursor === "") {
-        return "A continuation page said more records follow and carried no next_cursor.";
+        return { failure: "A continuation page said more records follow and carried no next_cursor." };
       }
       cursor = envelope.next_cursor;
     } else if (envelope?.has_more === false) {
       if (typeof envelope.next_changes_since !== "string") {
-        return "The terminal page did not carry next_changes_since.";
+        return { failure: "The terminal page did not carry next_changes_since." };
       }
       cursor = undefined;
     } else {
-      return "A continuation page carried no boolean has_more.";
+      return { failure: "A continuation page carried no boolean has_more." };
     }
   }
-  return cursor === undefined ? collected : "The session did not terminate within the number of seeded records.";
+  return cursor === undefined
+    ? { rows: collected }
+    : { failure: "The session did not terminate within the number of seeded records." };
 }
 
 async function checkDeletionAfterPageOne(context: CaseContext, semantics: FixtureSemantics) {
@@ -673,11 +684,17 @@ async function checkDeletionAfterPageOne(context: CaseContext, semantics: Fixtur
   const gone = await read.detail(victim);
   evidence.push(gone.evidence);
   // The later pages are judged whatever the direct read said: a record served after its deletion decides the case.
-  const pages = await followToTerminal(context, fixture, query, body.next_cursor, writes.length, evidence);
-  if (typeof pages === "string") {
-    return fail(pages, evidence);
+  const followed = await followToTerminal(context, fixture, query, body.next_cursor, writes.length, evidence);
+  if ("expired" in followed) {
+    return unverified(
+      "A continuation page of the session; the server expired it with 410 cursor_expired, which Core allows (lines 321, 2599), so no later page was served.",
+      evidence
+    );
   }
-  const later = pages;
+  if ("failure" in followed) {
+    return fail(followed.failure, evidence);
+  }
+  const later = followed.rows;
   if (later.some((row) => row.id === victim)) {
     return fail("A record deleted after page one was served on a later page of the same session.", evidence);
   }
