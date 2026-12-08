@@ -157,3 +157,50 @@ for (const prefix of ["8.5-6/", "CL-32/", "12.4-3/resource"]) {
     assert.equal(result.outcome, "fail", result.detail ?? "");
   });
 }
+
+it("CL-12 accepts a broker's prior observed support check without a fresh fetch on the forward", async () => {
+  const client = fakeClient({ fetches: (supported) => !supported, sends: (supported) => supported });
+  const issuer = client.fixture.url;
+  const actions: AuthorizationBrokerExchange[] = [];
+  const result = await runCl12({
+    ...client,
+    authorizationBroker: { name: "Test broker", exchanges: () => actions.slice() },
+    async authorize(selection) {
+      const authorization = await client.authorize(selection);
+      actions.push({ issuer, kind: "metadata", supportsDataAccess: authorization.ok });
+      if (authorization.ok) {
+        actions.push({ issuer, kind: "forward" });
+      }
+      return authorization;
+    },
+  });
+  assert.equal(result.outcome, "pass", result.detail ?? "");
+});
+
+it("CL-18 examines permissions in every captured authorization detail", async (t) => {
+  const client = await createPdppClientUnderTest();
+  t.after(() => client.fixture.close());
+  const testCase = CLIENT_DISCOVERY_CASES.find(({ caseId }) => caseId.startsWith("CL-18/"));
+  assert.ok(testCase);
+  const verdict = await runCase(testCase, {
+    ...makeContext(new ReferenceTargetAdapter(), []),
+    client: {
+      ...client,
+      async authorize(selection) {
+        const result = await client.authorize(selection);
+        const details = [
+          { ...selection, processing_permissions: [] },
+          {
+            type: "urn:fixture:other-detail",
+            processing_permissions: ["urn:fixture:permission"],
+          },
+        ];
+        const form = new URLSearchParams({ authorization_details: JSON.stringify(details) });
+        const extra = await fetch(`${client.fixture.url}/authorize?${form}`, { redirect: "manual" });
+        await extra.arrayBuffer();
+        return result;
+      },
+    },
+  });
+  assert.equal(verdict.outcome, "fail", verdict.detail ?? "");
+});
