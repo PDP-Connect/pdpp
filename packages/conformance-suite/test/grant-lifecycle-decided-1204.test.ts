@@ -43,6 +43,17 @@ const EXPIRED: Served = {
   headers: { "www-authenticate": 'Bearer error="invalid_token"' },
   json: { error: { type: "authentication_error", code: "grant_expired" } },
 };
+const GENERIC: Served = {
+  ...EXPIRED,
+  json: {
+    error: {
+      type: "authentication_error",
+      code: "authentication_error",
+      message: "The access token is inactive.",
+      request_id: "fixture-inactive",
+    },
+  },
+};
 const conforming: Policy = ({ role, sinceRevokeMs }) => {
   if (role === "expired") {
     return EXPIRED;
@@ -153,6 +164,17 @@ describe("RS-19 positive controls are decoded record lists", () => {
   it("the conforming server passes", async () => {
     assert.equal((await run(REVOKED_CASE, conforming)).outcome, "pass");
     assert.equal((await run(EXPIRED_CASE, conforming)).outcome, "pass");
+  });
+
+  it("accepts Core's generic inactive-token code after observed expiry or revocation", async () => {
+    const generic: Policy = (read) => {
+      const reply = conforming(read);
+      return reply === EXPIRED || reply === REVOKED ? GENERIC : reply;
+    };
+    const expired = await run(EXPIRED_CASE, generic);
+    const revoked = await run(REVOKED_CASE, generic);
+    assert.equal(outcomeForRecord(expired, "RS-19-expired")?.outcome, "pass");
+    assert.equal(outcomeForRecord(revoked, "RS-19-revoked")?.outcome, "pass");
   });
 
   it("attributes wrong expired and revoked codes to their own records", async () => {

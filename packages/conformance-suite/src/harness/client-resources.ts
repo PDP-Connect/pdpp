@@ -62,9 +62,16 @@ const ERROR_TYPES = new Map([
   [403, "permission_error"],
   [404, "not_found_error"],
   [410, "gone_error"],
+  [500, "api_error"],
 ]);
-export function resourceError(response: ServerResponse, status: number, code: string, param?: string, message = code) {
-  const type = ERROR_TYPES.get(status) ?? "invalid_request_error";
+export function resourceError(
+  response: ServerResponse,
+  status: number,
+  code: string,
+  param?: string,
+  message = code,
+  type = ERROR_TYPES.get(status) ?? "invalid_request_error"
+) {
   resourceJson(response, status, {
     error: { type, code, message, param, request_id: response.getHeader("Request-Id") },
   });
@@ -139,7 +146,12 @@ export function resourcePath(base: string, path: string): ResourcePath | undefin
   return id ? { kind: "record", name: decoded, id: decodeURIComponent(id) } : undefined;
 }
 
-function matches(row: ClientFixtureRecord, grant: FixtureGrant, stream: FixtureStreamGrant) {
+function matches(
+  row: ClientFixtureRecord,
+  grant: FixtureGrant,
+  stream: FixtureStreamGrant,
+  reportInvalid?: (row: ClientFixtureRecord, field: string) => void
+) {
   if (
     row.sourceId !== grant.source.id ||
     row.stream !== stream.name ||
@@ -153,8 +165,13 @@ function matches(row: ClientFixtureRecord, grant: FixtureGrant, stream: FixtureS
     return true;
   }
   const value = row.data[time.field];
+  if (!isConsentTimeValue(value, time.type)) {
+    if (value !== undefined && value !== null) {
+      reportInvalid?.(row, time.field);
+    }
+    return false;
+  }
   return (
-    isConsentTimeValue(value, time.type) &&
     (time.since === undefined || (compareConsentTimes(value, time.since, time.type) ?? -1) >= 0) &&
     (time.until === undefined || (compareConsentTimes(value, time.until, time.type) ?? 0) < 0)
   );
@@ -215,22 +232,48 @@ export function invalidSparseFields(fields: string | null): boolean {
   return fields?.split(",").some((field) => !field || NON_TOP_LEVEL_FIELD.test(field)) ?? false;
 }
 
+export interface FixtureResourceObserver {
+  /** Calibration fault: perform a real lookup even after the grant comparison denied the request. */
+  readonly earlyLookup?: (fields: readonly string[]) => "schema" | "record" | undefined;
+  readonly errorType?: (code: "cursor_expired" | "disclosure_unavailable") => string | undefined;
+  readonly expiredCheckpoint?: () => void;
+  readonly invalidTime?: (row: ClientFixtureRecord, field: string) => void;
+  readonly lookup?: (kind: "schema" | "record") => void;
+  /** The returned typed refusal comes from the reader's ordinary projection decision. */
+  readonly projectionNeedsContext?: (fields: readonly string[], rows: readonly ClientFixtureRecord[]) => boolean;
+  readonly unsafeProjection?: () => void;
+}
+
+export class FixtureRecordReadFailed extends Error {}
+
 /** Small in-memory RS. Only the grant's frozen terms participate in disclosure. */
 export function createFixtureResources(
   base: string,
   sources: readonly ClientFixtureSource[],
   initialRecords: readonly ClientFixtureRecord[] = [DEFAULT_RECORD],
   initialBlobs: readonly ClientFixtureBlob[] = [DEFAULT_BLOB],
-  history?: import("./fixture-sync-history.ts").FixtureSyncHistory
+  history?: import("./fixture-sync-history.ts").FixtureSyncHistory,
+  observer: FixtureResourceObserver = {}
 ) {
   let records = structuredClone(initialRecords);
   const blobs = structuredClone(initialBlobs);
   const changes = new Map<string, Horizon>();
+  const retired = new Map<string, string>();
   const pages = new Map<string, Page>();
 
   let declarations = structuredClone(sources);
   const deletions = new Map<string, number>();
   let revision = 0;
+
+  function lookupRecords(grant: FixtureGrant, stream: FixtureStreamGrant) {
+    observer.lookup?.("record");
+    return records.filter((row) => matches(row, grant, stream, observer.invalidTime));
+  }
+
+  function sourceStream(source: string, stream: string) {
+    observer.lookup?.("schema");
+    return declarations.find(({ id }) => id === source)?.streams.find(({ name }) => name === stream);
+  }
 
   function resolveReference(
     row: ClientFixtureRecord,
@@ -241,7 +284,7 @@ export function createFixtureResources(
       return;
     }
     const stream = grant.streams.find(({ name }) => name === ref.stream);
-    const schema = declarations.find(({ id }) => id === row.sourceId)?.streams.find(({ name }) => name === ref.stream);
+    const schema = typeof ref.stream === "string" ? sourceStream(row.sourceId, ref.stream) : undefined;
     if (!(stream && schema && (schema.primaryKey ?? ["id"]).every((field) => stream.fields.includes(field)))) {
       return;
     }
@@ -264,9 +307,7 @@ export function createFixtureResources(
       fetch.searchParams.set("instance_id", row.instance_id);
       data.blob_ref = { ...blob, fetch_url: fetch.href };
     }
-    const declared = declarations
-      .find(({ id }) => id === row.sourceId)
-      ?.streams.find(({ name }) => name === row.stream);
+    const declared = sourceStream(row.sourceId, row.stream);
     const references = new Map<string, string>();
     for (const field of declared?.resourceRefFields ?? []) {
       const ref = object(data[field]);
@@ -376,8 +417,9 @@ export function createFixtureResources(
     const pageContext = JSON.stringify([context, since]);
     const page = cursor === null ? undefined : pages.get(cursor);
     const prior = since === null || since === "beginning" ? undefined : changes.get(since);
-    if (since !== null && cursor === null && history?.unavailable(since, context)) {
-      resourceError(response, 410, "cursor_expired");
+    if (cursor === null && since !== null && (history?.unavailable(since, context) || retired.get(since) === context)) {
+      observer.expiredCheckpoint?.();
+      resourceError(response, 410, "cursor_expired", undefined, undefined, observer.errorType?.("cursor_expired"));
       return;
     }
     if (
@@ -483,8 +525,8 @@ export function createFixtureResources(
       });
       return;
     }
-    const rows = records.filter((row) => matches(row, grant, stream));
     if (path.kind === "record") {
+      const rows = lookupRecords(grant, stream);
       const instance = url.searchParams.get("instance_id");
       if (!instance && stream.instance_ids.length > 1) {
         resourceError(response, 400, "invalid_request", "instance_id");
@@ -501,6 +543,16 @@ export function createFixtureResources(
     const requested = url.searchParams.get("fields")?.split(",");
     const outside = requested?.filter((field) => !stream.fields.includes(field)) ?? [];
     if (outside.length) {
+      switch (observer.earlyLookup?.(outside)) {
+        case "schema":
+          sourceStream(grant.source.id, stream.name);
+          break;
+        case "record":
+          lookupRecords(grant, stream);
+          break;
+        default:
+          break;
+      }
       resourceError(
         response,
         403,
@@ -511,6 +563,19 @@ export function createFixtureResources(
       return;
     }
     const fields = requested ? [...new Set([...stream.required_fields, ...requested])] : stream.fields;
+    const rows = lookupRecords(grant, stream);
+    if (observer.projectionNeedsContext?.(fields, rows)) {
+      observer.unsafeProjection?.();
+      resourceError(
+        response,
+        403,
+        "disclosure_unavailable",
+        undefined,
+        undefined,
+        observer.errorType?.("disclosure_unavailable")
+      );
+      return;
+    }
     servePage(url, grant, stream, fields, rows, response, contract);
   }
 
@@ -553,6 +618,15 @@ export function createFixtureResources(
 
   return {
     serve,
+    expireCheckpoint(checkpoint: string) {
+      const horizon = changes.get(checkpoint);
+      if (!horizon) {
+        return false;
+      }
+      changes.delete(checkpoint);
+      retired.set(checkpoint, horizon.context);
+      return true;
+    },
     replaceSource: (replacement: ClientFixtureSource) => {
       declarations = declarations.map((source) =>
         source.id === replacement.id ? structuredClone(replacement) : source

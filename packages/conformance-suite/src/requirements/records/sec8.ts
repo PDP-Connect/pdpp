@@ -2952,7 +2952,11 @@ export const SEC8_RECORDS: readonly RequirementRecord[] = [
     role: "resource-server",
     evidenceMethod: "exchange",
     text: "Expansion requests a stream not in the grant.",
-    trigger: { kind: "unconditional" },
+    trigger: {
+      kind: "core-condition",
+      coreLine: 2421,
+      condition: "A client expansion reaches a stream outside the grant.",
+    },
   },
   {
     id: "8.L2422a",
@@ -2972,7 +2976,11 @@ export const SEC8_RECORDS: readonly RequirementRecord[] = [
     role: "resource-server",
     evidenceMethod: "exchange",
     text: "Request filters exceed the grant's frozen `time_constraint`.",
-    trigger: { kind: "unconditional" },
+    trigger: {
+      kind: "core-condition",
+      coreLine: 2423,
+      condition: "A client request filter is evaluated against the grant's frozen time constraint.",
+    },
   },
   {
     id: "8.L2424a",

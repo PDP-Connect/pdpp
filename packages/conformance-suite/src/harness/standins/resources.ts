@@ -16,6 +16,7 @@ import type { ClientFixtureRecord, FixtureAlternateContract } from "../client-re
 import { rejectBearer, resourceError, selectResourceVersion } from "../client-resources.ts";
 import type { EvidenceProfileFixture } from "../evidence-profile-fixture.ts";
 import type {
+  ResourceFailureFault,
   ResourceFailureKind,
   ResourceFailureProbe,
   ResourceFault,
@@ -26,7 +27,7 @@ import type {
   ResourcesFamily,
   ResourceWrite,
 } from "../families/resources.ts";
-import { RESOURCE_FAULTS, RESOURCE_PROBE_HEADER } from "../families/resources.ts";
+import { MIXED_INVENTED_FIELD, RESOURCE_FAULTS, RESOURCE_PROBE_HEADER } from "../families/resources.ts";
 import { fixtureSyncHistory } from "../fixture-sync-history.ts";
 import { request as observeRequest } from "../http.ts";
 import { closeLoopback, listenLoopback } from "../loopback.ts";
@@ -38,6 +39,7 @@ import type { ResourceNames } from "./resources-data.ts";
 import { DEFAULT_NAMES, INTERNAL_SUBJECT_ID, resourceData, SOURCE_ID } from "./resources-data.ts";
 import type { EvidenceProfileFault } from "./resources-evidence-profile.ts";
 import { evidenceProfileFront } from "./resources-evidence-profile.ts";
+import { failureControls, VALUE_AND_UNIT } from "./resources-failure-probes.ts";
 import type { Exchange, FaultContext, Reply } from "./resources-faults.ts";
 import { FAULTS, jsonReply } from "./resources-faults.ts";
 import { freshnessFront } from "./resources-freshness.ts";
@@ -132,7 +134,7 @@ export async function startResourceStandIn(
       | "owner-blob-ignores-read-operation"
       | "owner-resolves-cross-source"
       | "checkpoint-equality-follows-store-revision";
-    readonly failureFault?: "8.L2431a" | "8.L2431b";
+    readonly failureFault?: ResourceFailureFault;
   } = {}
 ): Promise<
   ResourceStandIn &
@@ -149,19 +151,40 @@ export async function startResourceStandIn(
   let [declaration] = seeded.sources;
   const issuedVersions = new Map<string, string>();
   let records: ClientFixtureRecord[] = seeded.initialRecords();
-  let separated: ReturnType<typeof separatedIssuer> | undefined;
   let signedStorage: Awaited<ReturnType<typeof startSignedResourceStorage>> | undefined;
+  const failureKind = faults.failureProbe;
+  const failureProbe = failureControls(failureKind, faults.failureFault);
+  if (failureKind === "unsafe-projection" && declaration) {
+    declaration = {
+      ...declaration,
+      streams: declaration.streams.map((stream) =>
+        stream.name === names.streams.primary
+          ? { ...stream, fields: [...stream.fields, VALUE_AND_UNIT.value, VALUE_AND_UNIT.context] }
+          : stream
+      ),
+    };
+    records = records.map((row) =>
+      row.stream === names.streams.primary &&
+      row.instance_id === names.instances.first &&
+      row.id === names.records.shared
+        ? { ...row, data: { ...row.data, [VALUE_AND_UNIT.value]: 37, [VALUE_AND_UNIT.context]: "mL" } }
+        : row
+    );
+  }
+  let separated: ReturnType<typeof separatedIssuer> | undefined =
+    failureKind && failureKind !== "rate-limit" ? separatedIssuer() : undefined;
   let issuerClock = Date.now;
   const clientReads = separatedClientReads(
     QUERY_BASE,
     () => (declaration ? [declaration] : seeded.sources),
     () => records,
-    seeded.blob
+    seeded.blob,
+    failureKind && failureKind !== "rate-limit" ? failureProbe.observer : undefined
   );
   const syncHistory = fixtureSyncHistory(faults.readFault === "checkpoint-equality-follows-store-revision");
   const peer = await startClientFixture(undefined, undefined, undefined, undefined, {
     ...(faults.alternateResourceContract && { alternateResourceContract: faults.alternateResourceContract }),
-    sources: seeded.sources,
+    sources: declaration ? [declaration] : seeded.sources,
     records,
     syncHistory,
     blobs: [seeded.blob],
@@ -478,11 +501,17 @@ export async function startResourceStandIn(
         const { validation, client } = admitted;
         const redirect =
           validation && signedStorage ? signedStorage.redirect(validation, client.grant.expires_at) : undefined;
-        clientReads.serve(url, exchange.method, version, client.grant, client.bindings, response, redirect);
+        const serve = () =>
+          clientReads.serve(url, exchange.method, version, client.grant, client.bindings, response, redirect);
+        if (failureKind) {
+          failureProbe.serve(token, frontUrl, response, serve);
+        } else {
+          serve();
+        }
       } else {
         resourceError(response, 404, "not_found");
       }
-      introspection.served(inbound, exchange.path, response.statusCode, admitted.provenance);
+      introspection.served(inbound, exchange.path, response.statusCode, admitted);
       return;
     }
     // Existing deletes use the main owner's local decision. Reads use the AS's resolved scope.
@@ -989,7 +1018,54 @@ export async function startResourceStandIn(
     },
     openFailureProbe: (kind) => startResourceStandIn(names, undefined, { ...faults, failureProbe: kind }),
     traceFor: (requestId) =>
-      Promise.resolve(limiterDenials.has(requestId) ? { kind: "rate-limit", denied: true } : null),
+      Promise.resolve(
+        limiterDenials.has(requestId) ? { kind: "rate-limit", denied: true } : failureProbe.traceFor(requestId)
+      ),
+    ...(failureKind === "legacy-authorization" && {
+      installLegacyAuthorization: ({ token }: ResourceGrant) => {
+        failureProbe.installLegacyAuthorization(token);
+        return Promise.resolve();
+      },
+    }),
+    ...(failureKind === "expired-checkpoint" && {
+      expireCheckpoint: (checkpoint: string) => Promise.resolve(clientReads.expireCheckpoint(checkpoint)),
+    }),
+    ...(failureKind === "internal-fault" && {
+      failNextRecordLookup: () => {
+        failureProbe.failNextRecordLookup();
+        return Promise.resolve();
+      },
+    }),
+    ...(failureKind === "unsafe-projection" && { projectionMeaning: VALUE_AND_UNIT }),
+    ...(failureKind === "field-lookup" && {
+      setLookupField: (present: boolean) => {
+        if (!declaration) {
+          throw new Error("The disposable source has no declaration.");
+        }
+        declaration = {
+          ...declaration,
+          streams: declaration.streams.map((stream) =>
+            stream.name === names.streams.primary
+              ? {
+                  ...stream,
+                  fields: [
+                    ...stream.fields.filter((field) => field !== MIXED_INVENTED_FIELD),
+                    ...(present ? [MIXED_INVENTED_FIELD] : []),
+                  ],
+                }
+              : stream
+          ),
+        };
+        peer.replaceSource(declaration);
+        clientReads.replaceSource(declaration);
+        const properties = owned.declarations.find(({ name }) => name === names.streams.primary)?.schema.properties;
+        owners.replaceProperties(
+          names.streams.primary,
+          present ? { ...properties, [MIXED_INVENTED_FIELD]: { type: "string" } } : (properties ?? {})
+        );
+        return Promise.resolve();
+      },
+    }),
     publishTimeRevision: (revision) => {
       if (!declaration) {
         throw new Error("The disposable source has no declaration.");
@@ -1137,6 +1213,7 @@ export async function startResourceStandIn(
       return {
         ...introspection.facet,
         ...(signedStorage && { signedBlobStorage: signedStorage.authority }),
+        ownerDetailOnlyToken: owned.detailOnlyToken,
         delayNext: introspection.delayNext,
         unstoredInstance: introspection.unstoredInstance,
         clientTokenFormat: "self-contained-jwt",

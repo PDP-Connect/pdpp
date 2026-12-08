@@ -18,6 +18,7 @@ import type {
 import { AUTHORIZATION_MEMORY_LIMIT } from "../families/authorization.ts";
 import type { IdentifierElection, IdentityNames } from "../selection-fixture.ts";
 import { SELECTION_FIXTURE as FIXTURE, DECLARATION_SELECTION_FIXTURE as SEEDS } from "../selection-fixture.ts";
+import { startClientViewResource } from "./authorization-client-view.ts";
 import { createDeclarationRegistry } from "./authorization-declarations.ts";
 import { prepareRepresentatives, REPRESENTATIVE_SESSIONS } from "./authorization-representatives.ts";
 import { renderReview } from "./authorization-review.ts";
@@ -742,12 +743,19 @@ export function createAuthorizationStandIn(
     };
   }
 
-  return {
+  const family: AuthorizationStandIn = {
     kind: "authorization",
     limits: [AUTHORIZATION_MEMORY_LIMIT],
     client,
     otherClient,
     hostedClients,
+    openClientView: () =>
+      startClientViewResource(
+        currentDeclaration,
+        (token) => family.introspect?.(token),
+        (instance) => pairwise("instance", `${currentDeclaration.id}:${instance}`, client.id),
+        () => fault === "AS-13c"
+      ),
     declarations,
     representativeSessions: REPRESENTATIVE_SESSIONS,
     ...(options.supportsProcessingPermission ? { processingPermission: SUPPORTED_PERMISSION } : {}),
@@ -1223,4 +1231,5 @@ export function createAuthorizationStandIn(
       return json(404, { error: "invalid_request" });
     },
   };
+  return family;
 }

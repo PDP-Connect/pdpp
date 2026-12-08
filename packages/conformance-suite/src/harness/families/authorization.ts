@@ -118,6 +118,16 @@ export interface AuthorizationFamily extends ConformanceFamily<"authorization", 
     readonly preselected: "keep" | "delete" | null;
     readonly finish: (disposition: "keep" | "delete") => Promise<void>;
   } | null>;
+  /**
+   * Open the paired RS that trusts this issuer and serves the same selection fixture. The case reads
+   * owner stream metadata and uses this AS's actual OAuth credential on the companion's normal route.
+   */
+  readonly openClientView?: () => Promise<{
+    readonly queryBase: string;
+    readonly ownerToken: string;
+    readonly view: string;
+    readonly close: () => Promise<void>;
+  }>;
   readonly otherClient?: AuthorizationFamily["client"];
   readonly privacyReport?: () => Promise<readonly AuthorizationPrivacyFinding[]>;
   /**
@@ -172,6 +182,7 @@ export const AUTHORIZATION_FAULTS = [
   "AS-4",
   "AS-11a",
   "AS-13a",
+  "AS-13c",
   "AS-15a",
   "AS-16a",
   "AS-24a",

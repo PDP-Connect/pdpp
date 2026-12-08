@@ -99,6 +99,7 @@ export function ownerData(names: ResourceNames, streams: readonly ResourceStream
     },
   ] as const;
   const subjectTrialId = "cursor-other-subject";
+  const detailOnly = bearer(OWNER, ...fullScope);
   const scopes = new Map<string, OwnerScope>([
     [token, { subject: OWNER, bindings: fullScope, operations: ["record", "blob"] }],
     crossSource,
@@ -110,6 +111,7 @@ export function ownerData(names: ResourceNames, streams: readonly ResourceStream
     otherSubject,
     source,
     connection,
+    [detailOnly[0], { ...detailOnly[1], operations: ["record-detail"] }],
   ]);
 
   const makeStream = (name: string, properties: OwnerStream["schema"]["properties"]): OwnerStream => ({
@@ -319,5 +321,5 @@ export function ownerData(names: ResourceNames, streams: readonly ResourceStream
       keyOnly: { stream: keyOrderStream, descending: [`${second}/key-a`, `${first}/key-z`] },
     },
   };
-  return { fixture, scopes, seeded, local, declarations };
+  return { fixture, scopes, seeded, local, declarations, detailOnlyToken: detailOnly[0] };
 }

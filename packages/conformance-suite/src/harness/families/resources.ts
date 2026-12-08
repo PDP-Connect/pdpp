@@ -198,6 +198,8 @@ export type IntrospectionAnswerChange =
   | "kind-case"
   | "kind-absent"
   | "kind-client"
+  /** Replace the subject in an owner answer with the independently provisioned subject in selector. */
+  | "owner-subject"
   /** Active and of kind client, without `authorization_details`. */
   | "grant-absent"
   /** The grant without the named stream. */
@@ -244,6 +246,13 @@ export interface ResourceIntrospectionCall {
     /** Local digest of the authenticated grant with source.kind removed, for a one-input comparison. */
     readonly grantWithoutSourceKindSha256?: string;
     readonly hasGrant: boolean;
+    /** Whether all Core client-grant members are absent, as observed on the authenticated reply. */
+    readonly grantMembersAbsent?: boolean;
+    readonly subject?: string;
+    /** Deployment-defined operation vocabulary from the authenticated answer. */
+    readonly ownerOperations?: readonly string[];
+    /** Exact frozen stream members from the authenticated response, for local comparison only. */
+    readonly streamGrants?: readonly unknown[];
     readonly streamNames?: readonly string[];
     readonly declarationVersion?: string;
     readonly bindings: readonly {
@@ -276,6 +285,8 @@ export interface ResourceIntrospectionCall {
 export interface ResourceProtectedRequest {
   readonly at: number;
   readonly inbound: number;
+  /** An actual authorization-path trace for an owner request, including grant synthesis if performed. */
+  readonly ownerAuthorization?: { readonly clientGrantConstructed: boolean };
   readonly path: string;
   readonly provenance?: ProvenanceClass;
   readonly status: number;
@@ -294,6 +305,8 @@ export interface ResourceIntrospectionFacet {
   readonly clientTokenFormat?: "opaque" | "self-contained-jwt";
   /** Stall the next answer after validation starts, then change later answers to inactive. */
   delayNext?: (token: string, seconds: number) => void | Promise<void>;
+  /** A bearer for the primary owner scope authorized for record detail and denied record listing. */
+  readonly ownerDetailOnlyToken?: string;
   /** Declare false when this deployment omits owner self-export through client query endpoints. */
   readonly ownerSelfExport?: boolean;
   requests: () => readonly ResourceProtectedRequest[];
@@ -430,14 +443,56 @@ export interface ResourceSyncHistory {
   readonly retentionSeconds: number;
 }
 
-export type ResourceFailureKind = "rate-limit";
+export type ResourceFailureKind =
+  | "rate-limit"
+  | "legacy-authorization"
+  | "field-lookup"
+  | "unsafe-projection"
+  | "expired-checkpoint"
+  | "internal-fault"
+  | "invalid-stored-time";
+
+export type ResourceFailureTrace =
+  | { readonly kind: "rate-limit"; readonly denied: boolean }
+  | { readonly kind: "legacy-authorization"; readonly unsupportedShape: boolean }
+  | { readonly kind: "field-lookup"; readonly schemaLookups: number; readonly recordLookups: number }
+  | { readonly kind: "unsafe-projection"; readonly withheldRequiredContext: boolean }
+  | { readonly kind: "expired-checkpoint"; readonly expired: boolean }
+  | { readonly kind: "internal-fault"; readonly storageFault: boolean }
+  | {
+      readonly kind: "invalid-stored-time";
+      /** Only fixture identifiers; compare locally and omit values from report evidence. */
+      readonly reports: readonly { readonly stream: string; readonly id: string; readonly field: string }[];
+    };
+
+export const MIXED_EXISTING_FIELD = "body";
+export const MIXED_INVENTED_FIELD = "outside_fixture_field";
+
+export type ResourceFailureFault =
+  | "8.L2419a"
+  | "8.L2420b"
+  | "RS-32b"
+  | "8.L2427a"
+  | "8.L2430a"
+  | "8.L2431a"
+  | "8.L2431b"
+  | "8.L2432a"
+  | "7.10-3";
 
 /** A disposable target with a trace keyed by the ordinary read's HTTP Request-Id. */
 export interface ResourceFailureProbe extends ResourcesFamily {
   readonly close: () => Promise<void>;
-  readonly traceFor: (
-    requestId: string
-  ) => Promise<{ readonly kind: ResourceFailureKind; readonly denied: boolean } | null>;
+  /** Retire an issued sync horizon while keeping enough information to recognize its expiry. */
+  readonly expireCheckpoint?: (checkpoint: string) => Promise<boolean>;
+  /** Arrange a failure of the next real record-store read. */
+  readonly failNextRecordLookup?: () => Promise<void>;
+  /** Install an unsupported persisted state for the issued bearer, without changing the request. */
+  readonly installLegacyAuthorization?: (grant: ResourceGrant) => Promise<void>;
+  readonly projectionMeaning?: { readonly value: string; readonly context: string };
+  /** Independent fixture declaration of fields that must be served together to preserve meaning. */
+  /** Change only whether the probe field exists in the live declaration, preserving issued grants. */
+  readonly setLookupField?: (present: boolean) => Promise<void>;
+  readonly traceFor: (requestId: string) => Promise<ResourceFailureTrace | null>;
 }
 
 export type ResourceProcessingRequest = (
@@ -532,7 +587,9 @@ export interface ResourcesFamily extends ConformanceFamily<"resources", Resource
    * A real target must provide a disposable operator control for the requested failure kind and
    * a trace correlated with an ordinary read. For rate-limit, isolate one grant with one available
    * protected read, then reject the next identical read through the actual limiter. The trace must
-   * indicate the limiter's decision independently of the HTTP response encoding.
+   * indicate the triggering decision independently of the HTTP response encoding. Lookup probes
+   * capture actual current-schema and record-store accesses. The invalid-time probe observes
+   * the operator's diagnostic sink; a present trace with reported=false records a complete capture.
    */
   readonly openFailureProbe?: (kind: ResourceFailureKind) => Promise<ResourceFailureProbe>;
   /** Open the complete configured inventory of independently reachable protected sources in one deployment. */

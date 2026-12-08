@@ -6,6 +6,7 @@ import type {
   ResourceGrant,
   ResourceIntrospectionCall,
   ResourceIntrospectionFacet,
+  ResourceProtectedRequest,
   ResourcesFamily,
 } from "../harness/families/resources.ts";
 import type { PdppResponse } from "../harness/http.ts";
@@ -55,7 +56,7 @@ function notApplicable(recordId: string, observation: string): AssertionOutcome 
   };
 }
 
-function open(family: ResourcesFamily): Promise<Facet> {
+export function open(family: ResourcesFamily): Promise<Facet> {
   return input(family.openSeparatedResources?.(), family.resourceTopology === "co-located" ? LOCAL : OPEN);
 }
 
@@ -99,38 +100,55 @@ function denied(response: PdppResponse): boolean {
 
 interface Exchange {
   readonly calls: readonly ResourceIntrospectionCall[];
+  readonly request: ResourceProtectedRequest | undefined;
   readonly response: PdppResponse;
 }
 
-async function read(
+export async function read(
   family: ResourcesFamily,
   facet: Facet,
   seen: Observation,
   token: string,
   options: {
     readonly instance?: string;
+    readonly path?: string;
+    readonly query?: Record<string, string>;
     readonly basic?: true;
-    readonly unsupportedVersion?: string;
+    /** A version string to send, or `true` for the suite's own unsupported version. */
+    readonly unsupportedVersion?: string | true;
     readonly requireTrace?: false;
   } = {}
 ): Promise<Exchange> {
-  const { instance = family.fixture.cast.instances.first, basic, unsupportedVersion, requireTrace = true } = options;
+  const {
+    instance = family.fixture.cast.instances.first,
+    path = detailPath(family),
+    query = { instance_id: instance },
+    basic,
+    unsupportedVersion,
+    requireTrace = true,
+  } = options;
+  let version = "0.1";
+  if (typeof unsupportedVersion === "string") {
+    version = unsupportedVersion;
+  } else if (unsupportedVersion) {
+    version = "9000.1.0";
+  }
   const handle = facet.requests().length;
   const cursor = facet.calls().length;
-  const response = await seen.get(family, detailPath(family), {
+  const response = await seen.get(family, path, {
     ...(!basic && { token }),
-    headers: { [VERSION]: unsupportedVersion ?? "0.1", ...(basic && { Authorization: `Basic ${token}` }) },
-    query: { instance_id: instance },
+    headers: { [VERSION]: version, ...(basic && { Authorization: `Basic ${token}` }) },
+    query,
     ...(unsupportedVersion && { observeVersion: true }),
   });
   const requests = facet.requests().slice(handle);
   const [protectedRequest] = requests;
   if (requireTrace) {
     input(
-      !isNonDecision(response.status) &&
+      (!isNonDecision(response.status) || (response.status === 302 && path.startsWith("/blobs/"))) &&
         requests.length === 1 &&
         protectedRequest?.status === response.status &&
-        protectedRequest.path.endsWith(detailPath(family)),
+        protectedRequest.path === new URL(family.queryBase).pathname + path,
       "A protected HTTP reply with a matching request in the resource server's lookup capture"
     );
   }
@@ -141,7 +159,7 @@ async function read(
   for (const call of calls) {
     seen.cite(describeLookup(call));
   }
-  return { response, calls };
+  return { response, calls, request: protectedRequest };
 }
 
 function describeLookup(call: ResourceIntrospectionCall): string {
@@ -157,7 +175,7 @@ function authenticated(call: ResourceIntrospectionCall): boolean {
   );
 }
 
-function active(exchange: Exchange, kind: "client" | "owner" | "other", witness: string): Context {
+export function active(exchange: Exchange, kind: "client" | "owner" | "other", witness: string): Context {
   const call = exchange.calls.find(
     (entry) => authenticated(entry) && entry.status === 200 && entry.active && entry.kind === kind
   );

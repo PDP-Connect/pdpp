@@ -262,7 +262,7 @@ function checkQuery(kind: string, query: URLSearchParams) {
 
 /** Owner read authority and current declarations. Client grants are absent from this handler (Core 1960, 2107–2110). */
 export function ownerReads(
-  declarations: readonly OwnerStream[],
+  initialDeclarations: readonly OwnerStream[],
   seeded: readonly OwnerRow[],
   blob: ClientFixtureBlob,
   scopeProbeStream: string,
@@ -275,6 +275,7 @@ export function ownerReads(
   } = {},
   history?: import("../fixture-sync-history.ts").FixtureSyncHistory
 ) {
+  let declarations = initialDeclarations;
   let records = seeded;
   let revision = 0;
   const deletions = new Map<string, { revision: number; at: string }>();
@@ -583,7 +584,13 @@ export function ownerReads(
           body: exchange.method === "HEAD" ? undefined : Buffer.from(blob.bytes),
         };
       }
-      if (scope.operations && !scope.operations.includes("record")) {
+      // "record" covers every stream and record path; "record-detail" covers one record's detail only.
+      if (
+        scope.operations &&
+        !scope.operations.some(
+          (operation) => operation === "record" || (path.kind === "record" && operation === "record-detail")
+        )
+      ) {
         throw new QueryError("insufficient_scope", undefined, 403);
       }
       const stream = declarations.find(({ name }) => name === path.name);
@@ -652,6 +659,11 @@ export function ownerReads(
 
   return {
     read,
+    replaceProperties(name: string, properties: OwnerStream["schema"]["properties"]) {
+      declarations = declarations.map((stream) =>
+        stream.name === name ? { ...stream, schema: { ...stream.schema, properties } } : stream
+      );
+    },
     replace(next: readonly OwnerRow[]) {
       revision += 1;
       const keys = new Set(next.map(storageKey));

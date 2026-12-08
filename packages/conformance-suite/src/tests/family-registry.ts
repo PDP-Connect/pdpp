@@ -15,6 +15,7 @@ import { OWNER_PACKAGE_CASES } from "./owner-lifecycle-package.ts";
 import { OWNER_REPORT_CASES } from "./owner-lifecycle-reports.ts";
 import { RESOURCE_CASES } from "./resource-family.ts";
 import { APPEND_ONLY_CONFLICT_CASE } from "./resource-family-append-only-conflict.ts";
+import { AUTHENTICATED_SCOPE_CASES } from "./resource-family-authenticated-scope.ts";
 import { DECLARATION_REVISION_CASE } from "./resource-family-declaration-revision.ts";
 import { EVIDENCE_PROFILE_SHAPE_CASE } from "./resource-family-evidence.ts";
 import { PROFILE_EVIDENCE_CASE } from "./resource-family-evidence-profile.ts";
@@ -25,6 +26,7 @@ import { OWNER_QUERY_CASES } from "./resource-family-owner-query.ts";
 import { PRODUCER_CASES } from "./resource-family-producer.ts";
 import { RECORD_READ_CASES } from "./resource-family-record-reads.ts";
 import { SEPARATED_RESOURCE_CASES } from "./resource-family-separated.ts";
+import { STORAGE_DECISION_CASES } from "./resource-family-storage-decisions.ts";
 import { TOKEN_LIFECYCLE_CASES } from "./token-family.ts";
 
 /**
@@ -48,7 +50,9 @@ export const FAMILY_CASES: { readonly [Kind in keyof FamilyAdapters]?: readonly 
     OWNER_BINDING_LIST_CASE,
     PROFILE_EVIDENCE_CASE,
     ...SEPARATED_RESOURCE_CASES,
+    ...AUTHENTICATED_SCOPE_CASES,
     ...FAILURE_PROBE_CASES,
+    ...STORAGE_DECISION_CASES,
   ],
   sourceArtifacts: SOURCE_ARTIFACT_CASES,
   tokens: [

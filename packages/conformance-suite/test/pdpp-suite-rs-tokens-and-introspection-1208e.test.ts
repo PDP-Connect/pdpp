@@ -10,6 +10,7 @@ import type { SeparatedResourceFault } from "../src/harness/standins/resources-s
 import { buildAssessmentPlan } from "../src/report/plan.ts";
 import type { AssertionResult } from "../src/report/result.ts";
 import { FAMILY_CASES } from "../src/tests/family-registry.ts";
+import { AUTHENTICATED_SCOPE_CASES } from "../src/tests/resource-family-authenticated-scope.ts";
 import { SEPARATED_RESOURCE_CASES } from "../src/tests/resource-family-separated.ts";
 import { bearer, behind, json, parsed, rowsOf } from "./fixtures/resource-front.ts";
 
@@ -339,4 +340,94 @@ test("an owner comparison needs a seeded body outside the granted required field
   const verdict = resultFor(replies, "8.L1958a");
   assert.equal(verdict.outcome, "not-verified");
   assert.ok(verdict.missingInput.includes("body outside the sampled client grant"));
+});
+
+const scopeSiblings = {
+  "8.L1959c": "8.L1960a",
+  "8.L1960a": "8.4-4a",
+  "8.L1960b": "8.L1960a",
+  "8.4-4a": "RS-12a",
+  "8.4-4b": "8.4-4a",
+  "RS-12a": "8.4-4a",
+} as const;
+
+for (const [id, sibling] of Object.entries(scopeSiblings) as [keyof typeof scopeSiblings, string][]) {
+  test(`${id}: the captured authenticated scope decides the correlated protected reads`, async (t) => {
+    const clean = await startResourceStandIn();
+    t.after(clean.close);
+    const broken = await startResourceStandIn(undefined, undefined, { separated: id });
+    t.after(broken.close);
+    const decide = async (record: string, family: ResourcesFamily) => {
+      const planned = AUTHENTICATED_SCOPE_CASES.find(({ requirements }) => requirements[0]?.id === record);
+      assert.ok(planned);
+      const [verdict] = await runSeparated(family, [planned]);
+      assert.ok(verdict);
+      return verdict;
+    };
+    const good = await decide(id, clean);
+    assert.equal(good.outcome, "pass", JSON.stringify(good));
+    const bad = await decide(id, broken);
+    assert.equal(bad.outcome, "fail", JSON.stringify(bad));
+    const other = await decide(sibling, broken);
+    assert.equal(other.outcome, "pass", JSON.stringify(other));
+    const { openSeparatedResources: _open, ...withoutControl } = clean;
+    const missing = await decide(id, withoutControl);
+    assert.equal(missing.outcome, "not-verified");
+    if (missing.outcome === "not-verified") {
+      assert.equal(missing.cause, "target");
+      assert.match(missing.missingInput, MISSING_SEPARATED);
+    }
+  });
+}
+
+test("an owner scope capture that includes the outside source cannot decide RS isolation", async (t) => {
+  const clean = await startResourceStandIn();
+  t.after(clean.close);
+  const open = clean.openSeparatedResources;
+  const scope = clean.fixture.ownerQuery?.scope;
+  const inside = scope?.insideIdentity;
+  const outside = scope?.outside.find(({ boundary }) => boundary === "source")?.identity;
+  assert.ok(open && inside && outside);
+  const family: ResourcesFamily = {
+    ...clean,
+    async openSeparatedResources() {
+      const facet = await open();
+      return {
+        ...facet,
+        calls: () =>
+          facet.calls().map((entry) => {
+            if (
+              entry.context?.subject !== inside.subject ||
+              !entry.context.bindings.some(
+                ({ source_id, rs_instance }) => source_id === inside.source && rs_instance === inside.connection
+              )
+            ) {
+              return entry;
+            }
+            return {
+              ...entry,
+              context: {
+                ...entry.context,
+                bindings: [
+                  ...entry.context.bindings,
+                  {
+                    source_id: outside.source,
+                    rs_instance: outside.connection,
+                    instance_id: "other-authorized-source",
+                  },
+                ],
+              },
+            };
+          }),
+      };
+    },
+  };
+  const probe = AUTHENTICATED_SCOPE_CASES.find(({ requirements }) => requirements[0]?.id === "8.L1960a");
+  assert.ok(probe);
+  const [result] = await runSeparated(family, [probe]);
+  assert.equal(result?.outcome, "not-verified", JSON.stringify(result));
+  if (result?.outcome === "not-verified") {
+    assert.equal(result.cause, "target");
+    assert.ok(result.missingInput.includes("exactly the intended fixture record"));
+  }
 });
