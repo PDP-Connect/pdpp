@@ -475,3 +475,15 @@ test("owner pagination must preserve identity when two instances hold the same k
     }
   );
 });
+
+test("a time-constrained grant cannot fetch a blob after its only referencing record's time becomes invalid", async () => {
+  assert.equal(
+    await verdict("RS-22c", {
+      edit: (exchange, answer) =>
+        exchange.method === "GET" && BLOB.test(exchange.url.pathname) && answer.status === 404
+          ? { ...answer, status: 200, body: "the withheld representation" }
+          : answer,
+    }),
+    "fail"
+  );
+});

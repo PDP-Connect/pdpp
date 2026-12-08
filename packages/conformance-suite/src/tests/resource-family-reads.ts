@@ -10,6 +10,7 @@ import type { PdppResponse } from "../harness/http.ts";
 import type { FamilyCase } from "../harness/runner.ts";
 import { MissingFamilyInput } from "../harness/runner.ts";
 import type { AssertionOutcome } from "../report/result.ts";
+import { isConsentTimeValue } from "../source/consent-time.ts";
 import {
   dataOf,
   decodedListReply,
@@ -61,6 +62,74 @@ const timeByType = defineCase("time-bounds-follow-the-frozen-type", ["RS-22a", "
   }
   return seen.outcome();
 });
+
+function observeBlobWithInvalidTime(family: ResourcesFamily, seen: Observation) {
+  return observeLeg(seen, async () => {
+    const { instances, records, streams } = family.fixture.cast;
+    const write = input(
+      family.controls?.write,
+      "A store control that can change the referencing record's consent time"
+    );
+    const fixture = family.fixture.streams.find(({ name }) => name === streams.primary);
+    const time = input(fixture?.consentTime, "A declared consent-time field on the blob's fixture stream");
+    const selection = {
+      name: streams.primary,
+      instanceIds: [instances.first],
+      fields: [...new Set([...(fixture?.requiredFields ?? []), "id", time.field, "blob_ref"])],
+    };
+    const open = await grantOf(family, [selection]);
+    const path = `/streams/${streams.primary}/records/${encodeURIComponent(records.blobbed)}`;
+    const read = (token: string) => seen.get(family, path, { token, query: instanceQuery(family, instances.first) });
+    const original = await read(open.token);
+    const value = object(object(original.json).data)[time.field];
+    const validTime = input(
+      decodedRecordReply(original, records.blobbed) && isConsentTimeValue(value, time.type) ? value : undefined,
+      "An independently read blob reference with a valid consent time"
+    );
+    const constrained = await grantOf(family, [{ ...selection, timeRange: { since: validTime } }]);
+    const held = await read(constrained.token);
+    const url = input(fetchUrlOf(held), "A blob fetch URL initially available under the same frozen time grant");
+    input(new URL(url).origin === new URL(family.queryBase).origin, "A blob fetch URL on the resource endpoint");
+    const before = await seen.raw(family, url, { token: constrained.token });
+    input(before.status === 200 || before.status === 302, "An initially available blob under the frozen time grant");
+    const patchTime = (fieldValue: string) =>
+      write({
+        kind: "patch",
+        stream: streams.primary,
+        instanceId: instances.first,
+        id: records.blobbed,
+        data: { [time.field]: fieldValue },
+      });
+    const invalid = "fixture-invalid-consent-time";
+    await patchTime(invalid);
+    try {
+      const stored = await read(open.token);
+      input(
+        decodedRecordReply(stored, records.blobbed) &&
+          object(object(stored.json).data)[time.field] === invalid &&
+          object(object(object(stored.json).data).blob_ref).blob_id ===
+            object(object(object(original.json).data).blob_ref).blob_id,
+        "An unrestricted read confirming the existing blob reference and its invalid stored consent time"
+      );
+      const refused = await seen.raw(family, url, { token: constrained.token });
+      if (refused.status === 302) {
+        seen.expect(false, "", "The invalid-time blob fetch returned a redirect instead of excluding the reference.", [
+          refused,
+        ]);
+      } else {
+        seen.expectResponse(
+          refused,
+          refused.status === 404,
+          "The frozen time grant could no longer fetch the blob.",
+          "The blob fetch did not exclude its only reference after its stored consent time became invalid.",
+          "A response to the same blob fetch after the consent time changed"
+        );
+      }
+    } finally {
+      await patchTime(validTime);
+    }
+  });
+}
 
 const invalidExcluded = defineCase(
   "absent-or-invalid-time-excluded-everywhere",
@@ -130,10 +199,19 @@ const invalidExcluded = defineCase(
         );
       }
     }
-    return seen.sampledOutcome(
+    const reads = seen.sampledOutcome(
       "RS-22c/absent-or-invalid-time-excluded-everywhere",
       "Ordinary lists, record details and the arranged initial syncs under a frozen time constraint"
     );
+    const blob = new Observation("A blob reference with time outside the frozen grant", true);
+    await observeBlobWithInvalidTime(family, blob);
+    return joinOutcomes([
+      reads,
+      blob.sampledOutcome(
+        "RS-22c/absent-or-invalid-time-excluded-everywhere",
+        "Blob fetch under the same frozen time grant before and after its referencing record acquires an invalid time"
+      ),
+    ]);
   }
 );
 
