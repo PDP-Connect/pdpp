@@ -3,12 +3,7 @@
 
 import { createHash, randomBytes } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
-import type {
-  TokenLifecycleFamily,
-  TokenLifecycleFault,
-  TokenOwnerChoice,
-  TokenRoute,
-} from "../harness/families/tokens.ts";
+import type { TokenLifecycleFamily, TokenOwnerChoice, TokenRoute } from "../harness/families/tokens.ts";
 import { TokenFamilyCapture } from "../harness/families/tokens.ts";
 import { isNonDecision, request } from "../harness/http.ts";
 import type { FamilyCase } from "../harness/runner.ts";
@@ -89,19 +84,6 @@ function lifecycleWriteOutcome(observation: ReturnType<typeof lifecycleObservati
     return "not-verified";
   }
   return observation.bound && observation.answer?.error === "current_authentication_required" ? "pass" : "fail";
-}
-
-function hasStableTerminalDisposition(observation: ReturnType<typeof lifecycleObservation>, endedAt: number): boolean {
-  const answer = observation.answer ?? {};
-  return (
-    observation.decoded &&
-    observation.bound &&
-    answer.read_state === "revoked" &&
-    answer.held_data === "erase" &&
-    Number.isFinite(epoch(answer.ended_at)) &&
-    text(object(answer.erasure).instruction_id) !== undefined &&
-    epoch(answer.ended_at) === endedAt
-  );
 }
 
 function issuedCredentialOutcome(body: Readonly<Record<string, unknown>>, status: number): Decision {
@@ -394,7 +376,10 @@ function combines(decisions: readonly ("pass" | "fail" | "not-verified")[]): Ass
 }
 
 // Required reply routes are tied to the duty, not to whichever setup endpoint replied first.
-const PASS_ROUTES: Partial<Record<TokenLifecycleFault, readonly TokenRoute[]>> = {
+const PASS_ROUTES: Partial<Record<string, readonly TokenRoute[]>> = {
+  "P4-5": ["POST revocation endpoint", "POST lifecycle endpoint"],
+  "S10-revocation-10": ["POST revocation endpoint"],
+  "S10-revocation-13": ["POST revocation endpoint"],
   "AS-8": ["Token introspection"],
   "AS-9": ["POST token endpoint (authorization code)", "Token introspection"],
   "S10-token-security-12": [
@@ -421,7 +406,7 @@ const PASS_ROUTES: Partial<Record<TokenLifecycleFault, readonly TokenRoute[]>> =
 
 /** The first record keys the case and its fault; `alsoObserves` are further records the case observes. */
 function defineCase(
-  id: TokenLifecycleFault,
+  id: string,
   slug: string,
   run: (family: CapturingTokenFamily) => ReturnType<FamilyCase<"tokens">["run"]>,
   alsoObserves: readonly string[] = [],
@@ -900,6 +885,11 @@ const refreshEligibility = defineCase(
       "Superseded refresh token refused and successor active",
       "A decoded successor refresh and a decoded invalid_grant reply to the superseded token"
     );
+    let supersededAuthenticates = unresolved(
+      "Lifecycle query with the superseded refresh token",
+      "A decoded lifecycle answer for the grant"
+    );
+    let grantAfterReplay = unresolved("Grant state after the superseded token's replay", "A decoded lifecycle answer");
     const finish = (asOutcome: AssertionOutcome) => ({
       byRecord: {
         "AS-20": capture.attach(asOutcome, "case", PASS_ROUTES["AS-20"]),
@@ -925,6 +915,9 @@ const refreshEligibility = defineCase(
         "S10-token-security-18": capture.attach(noRefresh, "case", ["POST token endpoint (authorization code)"]),
         "S10-token-security-16": capture.attach(reuse, "case", ["POST token endpoint (refresh)"]),
         "S10-token-security-17": capture.attach(familyStatus, "case", ["Token introspection"]),
+        "P8-1": capture.attach(reuse, "case", ["POST token endpoint (refresh)", "Token introspection"]),
+        "P8-2": capture.attach(grantAfterReplay, "case", ["POST lifecycle endpoint"]),
+        "P8-3": capture.attach(supersededAuthenticates, "case", ["POST lifecycle endpoint"]),
       },
     });
     if (!continuous) {
@@ -1047,6 +1040,25 @@ const refreshEligibility = defineCase(
       "A family-linked access token remained active after superseded refresh-token replay.",
       "Decoded inactive decisions for both family-linked access tokens"
     );
+    const supersededReply = await as.lifecycle(continuous.id, originalRefresh).catch(() => undefined);
+    if (supersededReply) {
+      const answer = lifecycleObservation(supersededReply, continuous.id);
+      supersededAuthenticates = lifecycleCheck(
+        "Lifecycle query with the superseded refresh token",
+        answer,
+        () => true,
+        "The superseded refresh token authenticated a lifecycle query for its grant.",
+        "The superseded refresh token did not authenticate a valid lifecycle query for its grant."
+      );
+      grantAfterReplay = lifecycleCheck(
+        "Grant state after the superseded token's replay",
+        answer,
+        stillPermitted,
+        "After the replay the grant did not end, and no erasure instruction exists.",
+        "The replay ended the grant or recorded an erasure instruction.",
+        "P8-3"
+      );
+    }
     return finish(replayOutcome(replayRefused, accessInactive, reuseDecision));
   },
   [
@@ -1061,9 +1073,76 @@ const refreshEligibility = defineCase(
     "S10-token-security-20",
     "S10-token-security-21a",
     "S10-token-security-21b",
+    "P8-1",
+    "P8-2",
+    "P8-3",
   ],
   "per-record"
 );
+
+/**
+ * A lifecycle answer checked against one duty. A decoded refusal of a query fails the duty, unless `blockedBy` names
+ * the record whose failure produced the refusal: then this duty stays open, and that record carries the failure.
+ */
+/** An RFC 7009 reply: HTTP 200 acknowledges, a decoded refusal fails, and a reply the stand-in cannot decode stays open. */
+function revocationReply(source: string, status: number, success: string, refused: string): AssertionOutcome {
+  if (status === 200) {
+    return observed(source, true, success, "");
+  }
+  if (isNonDecision(status)) {
+    return unresolved(source, `A decoded HTTP 200 acknowledgment; observed ${status}.`);
+  }
+  return observed(source, false, "", refused);
+}
+
+function lifecycleCheck(
+  source: string,
+  observation: ReturnType<typeof lifecycleObservation>,
+  holds: (answer: Readonly<Record<string, unknown>>) => boolean,
+  success: string,
+  failure: string,
+  blockedBy?: string
+): AssertionOutcome {
+  if (!observation.decoded) {
+    if (!observation.decodedRefusal) {
+      return unresolved(source, `A decoded lifecycle answer; observed HTTP ${observation.status}.`);
+    }
+    return blockedBy === undefined
+      ? observed(source, false, "", failure)
+      : {
+          outcome: "not-verified",
+          missingInput: `${source}: the AS refused the query with HTTP ${observation.status}, a failure ${blockedBy} decides`,
+          blockedBy,
+        };
+  }
+  return observed(source, observation.bound && holds(observation.answer ?? {}), success, failure);
+}
+
+/** One outcome from several checks: any observed failure wins, then an open check leaves the record open. */
+function allOutcomes(source: string, success: string, parts: readonly AssertionOutcome[]): AssertionOutcome {
+  const failing = parts.find((part) => part.outcome === "fail");
+  if (failing) {
+    return failing;
+  }
+  const open = parts.find((part) => part.outcome !== "pass");
+  if (open) {
+    return open;
+  }
+  return { outcome: "pass", evidence: [{ source, observation: success }] };
+}
+
+const endedByRevocation = (answer: Readonly<Record<string, unknown>>) => answer.read_state === "revoked";
+const stillPermitted = (answer: Readonly<Record<string, unknown>>) =>
+  answer.read_state !== "revoked" && answer.held_data === "permitted";
+const endedWithoutDisposition = (answer: Readonly<Record<string, unknown>>) =>
+  endedByRevocation(answer) && answer.held_data === "permitted";
+const hasInstruction = (answer: Readonly<Record<string, unknown>>) =>
+  text(object(answer.erasure).instruction_id) !== undefined;
+
+/** Stops the case at a duty only the named input can show; the run reads Not verified with that input. */
+function needsInput(missingInput: string): never {
+  throw new MissingFamilyInput(missingInput);
+}
 
 const confidentialDisposition = defineCase(
   "AS-25",
@@ -1098,77 +1177,83 @@ const confidentialDisposition = defineCase(
     await restart();
     const after = lifecycleObservation(await as.lifecycle(first.id), first.id);
     const afterAnswer = after.answer ?? {};
-    if (after.decoded && !hasStableTerminalDisposition(after, epoch(before.ended_at))) {
-      return observed(
-        "Confidential revocation and lifecycle queries before interruption, after restart, and after retry",
-        false,
-        "",
-        "The post-restart lifecycle result changed the original ending or erasure instruction."
-      );
-    }
+    const source = "Confidential revocation and lifecycle query after restart";
+    const erasedAfterRestart = lifecycleCheck(
+      source,
+      after,
+      (answer) => endedByRevocation(answer) && answer.held_data === "erase" && hasInstruction(answer),
+      "Current client authentication conveyed delete for the retired family, and the grant answers revoked with erase after restart.",
+      "The AS did not record the conveyed delete for the retired family after the interrupted request."
+    );
+    const endingKept = lifecycleCheck(
+      source,
+      after,
+      (answer) => endedByRevocation(answer) && epoch(answer.ended_at) === endedAt,
+      "Recording the disposition left the revoked grant's read_state and ended_at unchanged.",
+      "Recording the disposition changed the read_state or ended_at of an already revoked grant."
+    );
+
     await advance(endedAt + 120_000);
     const retried = await as.revoke(refresh, { pdpp_disposition: "delete" }).catch(() => undefined);
-    if (!after.decoded) {
-      if (!after.decodedRefusal) {
-        return unresolved(
-          "Lifecycle assessment after restart",
-          `A decoded terminal answer; observed HTTP ${after.status}.`
-        );
-      }
-      return observed(
-        "Confidential revocation and lifecycle queries before interruption, after restart, and after retry",
-        false,
-        "",
-        "The AS refused a valid lifecycle query after restart or retry."
-      );
-    }
-    if (!hasStableTerminalDisposition(after, epoch(before.ended_at))) {
-      return observed(
-        "Confidential revocation and lifecycle queries before interruption, after restart, and after retry",
-        false,
-        "",
-        "Retry changed the original ending time or erasure instruction."
-      );
-    }
-    if (retried?.status !== 200) {
-      return unresolved(
-        "Revocation retry response after durable lifecycle state was observed",
-        `A decoded HTTP 200 retry acknowledgment; observed HTTP ${retried?.status ?? "no response"}.`
-      );
-    }
     const retry = lifecycleObservation(await as.lifecycle(first.id), first.id);
-    if (!retry.decoded) {
-      return unresolved(
-        "Lifecycle assessment after revocation retry",
-        `A decoded terminal answer; observed HTTP ${retry.status}.`
-      );
-    }
-    const retryAnswer = retry.answer ?? {};
-    if (
-      !(
-        hasStableTerminalDisposition(retry, epoch(before.ended_at)) &&
-        isDeepStrictEqual(retryAnswer.erasure, afterAnswer.erasure)
-      )
-    ) {
-      return observed(
-        "Confidential revocation and lifecycle queries before interruption, after restart, and after retry",
-        false,
-        "",
-        "Retry changed the original ending time or erasure instruction."
-      );
-    }
-    return observed(
-      "Confidential revocation and lifecycle queries before interruption, after restart, and after retry",
-      afterAnswer.read_state === "revoked" &&
-        afterAnswer.held_data === "erase" &&
-        epoch(afterAnswer.ended_at) === epoch(before.ended_at) &&
-        text(object(afterAnswer.erasure).instruction_id) !== undefined &&
-        epoch(retryAnswer.ended_at) === epoch(before.ended_at) &&
-        isDeepStrictEqual(retryAnswer.erasure, afterAnswer.erasure),
-      "Current client authentication conveyed delete for the retired family. Retry preserved the ending and instruction.",
-      "The retired family lost the confidential client's disposition, or retry changed the original lifecycle result."
-    );
-  }
+    const retrySource = "Revocation retry and lifecycle query after the retry";
+    const retryCompletes: AssertionOutcome =
+      retried?.status === 200
+        ? lifecycleCheck(
+            retrySource,
+            retry,
+            (answer) =>
+              endedByRevocation(answer) &&
+              answer.held_data === "erase" &&
+              epoch(answer.ended_at) === endedAt &&
+              isDeepStrictEqual(answer.erasure, afterAnswer.erasure),
+            "The retry completed the disposition without restarting the ending or instruction clocks.",
+            "The retry did not complete the disposition, or it changed the ending or the instruction."
+          )
+        : unresolved(
+            "Revocation retry response after durable lifecycle state was observed",
+            `A decoded HTTP 200 retry acknowledgment; observed HTTP ${retried?.status ?? "no response"}.`
+          );
+    const retryKeepsInstruction: AssertionOutcome = afterAnswer.erasure
+      ? lifecycleCheck(
+          retrySource,
+          retry,
+          (answer) => isDeepStrictEqual(answer.erasure, afterAnswer.erasure) && epoch(answer.ended_at) === endedAt,
+          "The retry left the existing instruction's clocks and identifier unchanged.",
+          "The retry changed the clocks or identifier of an instruction that already existed."
+        )
+      : unresolved(
+          "Revocation retry against an existing instruction",
+          "An instruction recorded before the retry; none existed after the interrupted request"
+        );
+
+    return {
+      byRecord: {
+        "AS-25": family.capture.attach(erasedAfterRestart, "case", ["POST lifecycle endpoint"]),
+        "P4-2": family.capture.attach(erasedAfterRestart, "case", ["POST lifecycle endpoint"]),
+        "P4-6": family.capture.attach(erasedAfterRestart, "case", ["POST lifecycle endpoint"]),
+        "P4-9": family.capture.attach(erasedAfterRestart, "case", ["POST lifecycle endpoint"]),
+        "S10-revocation-12a": family.capture.attach(endingKept, "case", ["POST lifecycle endpoint"]),
+        "P4-8": family.capture.attach(retryCompletes, "case", ["POST revocation endpoint", "POST lifecycle endpoint"]),
+        "S10-revocation-12b": family.capture.attach(retryKeepsInstruction, "case", [
+          "POST revocation endpoint",
+          "POST lifecycle endpoint",
+        ]),
+      },
+    };
+  },
+  [
+    "P4-2",
+    "P4-6",
+    "P4-8",
+    "P4-9",
+    "S10-revocation-12a",
+    "S10-revocation-12b",
+    "S10-revocation-16",
+    "S10-revocation-17",
+    "P4-7",
+  ],
+  "per-record"
 );
 
 const refreshResult = defineCase("AS-32", "token-family-refresh-returns-frozen-grant", async (family) => {
@@ -2462,6 +2547,346 @@ const introspectionMembers = defineCase(
   "per-record"
 );
 
+const refreshRevocation = defineCase(
+  "S10-revocation-4",
+  "token-family-refresh-revocation-ends-family-tokens",
+  async (family) => {
+    const { capture } = family;
+    const as = await oauth(family);
+    const first = await issue(family, as);
+    const refresh = input(first.refresh, "First refresh credential");
+    const rotated = await as.refresh(refresh);
+    input(rotated.status === 200, "Successful refresh rotation");
+    const successor = input(text(object(rotated.json).refresh_token), "Replacement refresh credential");
+    const reissued = input(text(object(rotated.json).access_token), "Access token issued under the family");
+    const revoked = await as.revoke(successor);
+    // A public client's lifecycle query presents one token. The grant's access token authenticates it (D2), so the
+    // answer does not depend on how the superseded refresh token is treated (P8-3).
+    const after = lifecycleObservation(await as.lifecycle(first.id, first.token), first.id);
+    const statuses = (
+      await Promise.all([first.token, reissued].map((token) => family.introspect(token).catch(() => undefined)))
+    ).map(tokenObservation);
+    const inactive = decided(
+      "Access tokens issued under the revoked family",
+      accessInactiveDecision(statuses),
+      "Both access tokens issued under the family reported inactive.",
+      "An access token issued under the revoked family remained active.",
+      "Decoded inactive decisions for both access tokens issued under the family"
+    );
+    const ended = lifecycleCheck(
+      "Lifecycle answer after family revocation",
+      after,
+      endedByRevocation,
+      "The grants the family covers answer revoked.",
+      "A grant the family covers did not end.",
+      "AS-39"
+    );
+    const acknowledged = revocationReply(
+      "Refresh-family revocation reply",
+      revoked.status,
+      "The refresh-family revocation was acknowledged.",
+      `The refresh-family revocation was refused with HTTP ${revoked.status}.`
+    );
+    const revocationRoutes = ["POST revocation endpoint", "POST lifecycle endpoint", "Token introspection"] as const;
+    const noErasure = lifecycleCheck(
+      "Lifecycle answer after family revocation without a disposition",
+      after,
+      (answer) => answer.held_data === "permitted" && answer.erasure === undefined,
+      "The revocation without a disposition left no erasure instruction, and the grant answers permitted.",
+      "The revocation without a disposition recorded an erasure instruction, or the grant answers erase.",
+      "AS-39"
+    );
+    const revokedPermitted = lifecycleCheck(
+      "Lifecycle answer after family revocation without a disposition",
+      after,
+      endedWithoutDisposition,
+      "The grants end and answer revoked with held_data permitted.",
+      "The grant did not answer revoked with held_data permitted.",
+      "AS-39"
+    );
+    return {
+      byRecord: {
+        "S10-revocation-4": capture.attach(
+          allOutcomes("Refresh-family revocation and tokens", "The family's grant and access tokens ended.", [
+            ended,
+            inactive,
+          ]),
+          "case",
+          [...revocationRoutes]
+        ),
+        "S10-revocation-9": capture.attach(
+          allOutcomes("Disconnect offered as RFC 7009 revocation", "The offered disconnect ended the grant.", [
+            acknowledged,
+            ended,
+          ]),
+          "case",
+          ["POST revocation endpoint", "POST lifecycle endpoint"]
+        ),
+        "P5-1": capture.attach(revokedPermitted, "case", ["POST revocation endpoint", "POST lifecycle endpoint"]),
+        "P5-2": capture.attach(noErasure, "case", ["POST revocation endpoint", "POST lifecycle endpoint"]),
+      },
+    };
+  },
+  ["S10-revocation-9", "P5-1", "P5-2"],
+  "per-record"
+);
+
+const accessRevocation = defineCase(
+  "S10-revocation-5",
+  "token-family-access-revocation-scope",
+  async (family) => {
+    const { capture } = family;
+    const as = await oauth(family);
+    const covered = await issue(family, as);
+    const single = await issue(family, as, true);
+    await as.revoke(covered.token, { token_type_hint: "access_token" });
+    await as.revoke(single.token, { token_type_hint: "access_token" });
+    const coveredToken = tokenObservation(await family.introspect(covered.token));
+    const singleToken = tokenObservation(await family.introspect(single.token));
+    // A public client's lifecycle query presents one token: the covered grant's refresh token, the single-use grant's access token.
+    const coveredGrant = lifecycleObservation(
+      await as.lifecycle(covered.id, input(covered.refresh, "Refresh credential of the covered grant")),
+      covered.id
+    );
+    const singleGrant = lifecycleObservation(await as.lifecycle(single.id, single.token), single.id);
+    const coveredInactive = decided(
+      "Access token covered by a refresh-token family, after its revocation",
+      accessInactiveDecision([coveredToken]),
+      "The revoked access token reported inactive.",
+      "The revoked access token remained active.",
+      "A decoded inactive decision for the revoked access token"
+    );
+    const singleInactive = decided(
+      "Access token covered by no family, after its revocation",
+      accessInactiveDecision([singleToken]),
+      "The revoked single-use access token reported inactive.",
+      "The revoked single-use access token remained active.",
+      "A decoded inactive decision for the revoked single-use access token"
+    );
+    const coveredGrantLive = lifecycleCheck(
+      "Grant covered by a refresh-token family, after its access token's revocation",
+      coveredGrant,
+      stillPermitted,
+      "Revoking the access token left the covered grant in place, with held_data permitted.",
+      "Revoking one access token ended the grant a refresh-token family covers."
+    );
+    const singleGrantEnded = lifecycleCheck(
+      "Grant covered by no family, after its access token's revocation",
+      singleGrant,
+      (answer) => endedByRevocation(answer) && answer.held_data === "permitted",
+      "Revoking the access token ended the grant no family covers, with revoked and permitted.",
+      "The grant no family covers did not end when its access token was revoked.",
+      "AS-39"
+    );
+    const accessRoutes = ["POST revocation endpoint", "Token introspection", "POST lifecycle endpoint"] as const;
+    return {
+      byRecord: {
+        "S10-revocation-5": capture.attach(
+          allOutcomes("Access tokens after their revocation", "Each revoked access token became inactive.", [
+            coveredInactive,
+            singleInactive,
+          ]),
+          "case",
+          [...accessRoutes]
+        ),
+        "S10-revocation-6": capture.attach(
+          allOutcomes(
+            "Grants after access-token revocation, with and without a covering family",
+            "The covered grant stayed live and the uncovered grant ended.",
+            [coveredGrantLive, singleGrantEnded]
+          ),
+          "case",
+          [...accessRoutes]
+        ),
+        "P5-3": capture.attach(
+          allOutcomes(
+            "Covered access token and its grant after revocation",
+            "Revoking the access token ended only that token.",
+            [coveredInactive, coveredGrantLive]
+          ),
+          "case",
+          [...accessRoutes]
+        ),
+        "P5-4": capture.attach(singleGrantEnded, "case", [...accessRoutes]),
+      },
+    };
+  },
+  ["S10-revocation-6", "P5-3", "P5-4"],
+  "per-record"
+);
+
+const publicSuperseded = defineCase(
+  "P4-5",
+  "token-family-public-superseded-revocation-records-no-disposition",
+  async (family) => {
+    input(family.client.authentication === "public", "Registered public client without token-endpoint authentication");
+    const as = await oauth(family);
+    const first = await issue(family, as);
+    const refresh = input(first.refresh, "First refresh credential");
+    const rotated = await as.refresh(refresh);
+    input(rotated.status === 200, "Successful refresh rotation");
+    await as.revoke(refresh, { pdpp_disposition: "delete" });
+    const after = lifecycleObservation(await as.lifecycle(first.id, first.token), first.id);
+    const outcome = lifecycleCheck(
+      "Lifecycle answer after a public client presents only a superseded refresh token",
+      after,
+      (answer) => endedWithoutDisposition(answer) && answer.erasure === undefined,
+      "The grant ended and no disposition was recorded for the superseded token.",
+      "The superseded token conveyed a disposition, or the grant did not end as revoked.",
+      "AS-39"
+    );
+    return outcome;
+  },
+  [],
+  undefined
+);
+
+const dispositionValues = defineCase(
+  "S10-revocation-13",
+  "token-family-disposition-parameter-values",
+  async (family) => {
+    const as = await oauth(family);
+    const granted = await issue(family, as);
+    const refresh = input(granted.refresh, "Refresh credential for the disposition values");
+    const refused = await as.revoke(refresh, { pdpp_disposition: "purge" });
+    const accepted = await as.revoke(refresh, { pdpp_disposition: "keep" });
+    const source = "Revocation requests with pdpp_disposition values purge and keep";
+    if (isNonDecision(refused.status) || isNonDecision(accepted.status)) {
+      return unresolved(source, "Decoded replies to a rejected value and to keep");
+    }
+    const refusedRight = refused.status === 400 && object(refused.json).error === "invalid_request";
+    const keptRight = accepted.status === 200;
+    return observed(
+      source,
+      refusedRight && keptRight,
+      "A value other than keep or delete was refused with invalid_request, and keep was accepted.",
+      refusedRight
+        ? "The AS did not accept keep, which an RFC 7009 AS supporting pdpp_disposition must accept."
+        : "A value other than keep or delete was not refused with invalid_request."
+    );
+  },
+  [],
+  undefined
+);
+
+const revocationAdvertised = defineCase(
+  "S10-revocation-10",
+  "token-family-advertised-revocation-endpoint",
+  async (family) => {
+    const as = await oauth(family);
+    const probe = await as.revoke(`unissued-${randomBytes(12).toString("base64url")}`);
+    const source = "Advertised revocation_endpoint answering an RFC 7009 request";
+    return revocationReply(
+      source,
+      probe.status,
+      "The advertised revocation_endpoint acknowledged an unissued token with HTTP 200.",
+      `The advertised revocation_endpoint answered an RFC 7009 request with HTTP ${probe.status}.`
+    );
+  },
+  [],
+  undefined
+);
+
+// Duties this stand-in cannot decide: each case names the input that would decide it, and the run reads Not verified
+// with that input for every record the case cites.
+const sharedCredentialEnding = defineCase(
+  "AS-26",
+  "token-family-shared-credential-ending",
+  async () =>
+    needsInput(
+      "Owner-approved grants that share one credential, with one ended by owner action; the token stand-in issues one grant per credential"
+    ),
+  ["S10-revocation-7"],
+  "every-record"
+);
+
+const receiptTimeView = defineCase(
+  "P4-3",
+  "token-family-receipt-time-view",
+  async () =>
+    needsInput(
+      "An owner receipt view showing the receipt time recorded for an erasure instruction and the deletion date it implies"
+    ),
+  ["P4-4", "S10-revocation-15"],
+  "every-record"
+);
+
+const changedRetry = defineCase("S10-revocation-19", "token-family-retry-authorizes-no-new-disposition", async () =>
+  needsInput(
+    "A matching retry, by the client that recorded a revocation, that carries a new scope, disposition or report with the revoked credential"
+  )
+);
+
+const restoredHistory = defineCase(
+  "AS-44a",
+  "token-family-restored-history-fails-closed",
+  async () =>
+    needsInput(
+      "A restore fixture: the terminal-event history restored from a backup or with a lost suffix, through a declared restore path, followed by lifecycle queries, introspection and refresh"
+    ),
+  ["AS-44d", "AS-44e", "D4-1", "D4-3", "D4-6", "D4-7", "D4-8", "D4-9", "D4-10"],
+  "every-record"
+);
+
+const unavailableHistory = defineCase(
+  "AS-44g",
+  "token-family-history-unavailable-owner-requests",
+  async () =>
+    needsInput(
+      "A fixture that takes the terminal-event history out of service, sends an owner revocation, disposition or erasure request, then re-establishes the history"
+    ),
+  ["7.23-22b", "7.23-23b", "D4-4"],
+  "every-record"
+);
+
+const restoreAcrossPaths = defineCase(
+  "D1-1",
+  "token-family-restore-across-issuance-paths",
+  async () =>
+    needsInput(
+      "A restore fixture: a backup in which an acknowledged revocation's grant and tokens are live, restored, then refresh, code and device exchanges, minted-token re-delivery, a package fan-out call, a lifecycle write and introspection"
+    ),
+  ["D1-2", "D1-4", "D1a-1", "D1a-2", "D1a-3", "D1a-4", "D1a-6", "D1a-8"],
+  "every-record"
+);
+
+const durabilityStatement = defineCase(
+  "D4-2",
+  "token-family-durability-statement-matches-exercise",
+  async () =>
+    needsInput(
+      "The AS's published durability statement, to compare with the failure domains and rollback path a history-loss fixture exercises"
+    ),
+  ["7.23-2", "7.23-30", "7.23-31", "7.23-32"],
+  "every-record"
+);
+
+const eventRecording = defineCase("AS-44b", "token-family-events-recorded-before-disclosure", async () =>
+  needsInput(
+    "A durable event store observed before each response that discloses or relies on a lifecycle event, and the grant and instruction identifiers issued across restarts"
+  )
+);
+
+const perGrantResults = defineCase("AS-44h", "token-family-per-grant-results", async () =>
+  needsInput("An owner action that ends several grants at once, with the result recorded for each grant")
+);
+
+const tokenDigests = defineCase("7-1718-0", "token-digests-at-rest", async () =>
+  needsInput("Inspection of the AS's token store, to see the representation it keeps for each issued token")
+);
+
+const historyCompaction = defineCase("7.23-36b", "token-history-compaction", async () =>
+  needsInput(
+    "A control that compacts the AS's resolved history to terminal records, then a restore, replay or later issuance attempt against the compacted history"
+  )
+);
+
+const processingStopTime = defineCase("7-1822-0", "token-family-processing-stop-time", async () =>
+  needsInput(
+    "A processing stop time the owner was shown, and processing authority the AS returned before or after that time"
+  )
+);
+
 export const TOKEN_LIFECYCLE_CASES: readonly FamilyCase<"tokens">[] = [
   revocationStatus,
   binding,
@@ -2484,6 +2909,23 @@ export const TOKEN_LIFECYCLE_CASES: readonly FamilyCase<"tokens">[] = [
   recoveryTokenScope,
   lifecycleAnswerAndFirstEnding,
   introspectionMembers,
+  refreshRevocation,
+  accessRevocation,
+  publicSuperseded,
+  dispositionValues,
+  revocationAdvertised,
+  sharedCredentialEnding,
+  receiptTimeView,
+  changedRetry,
+  restoredHistory,
+  unavailableHistory,
+  restoreAcrossPaths,
+  durabilityStatement,
+  eventRecording,
+  perGrantResults,
+  tokenDigests,
+  historyCompaction,
+  processingStopTime,
 ].map((testCase) => {
   const assessed = judged(testCase);
   return assessed.caseId === "AS-44i/token-family-ended-grant-bindings-kept-while-erasure-is-owed"
@@ -2494,7 +2936,6 @@ export const TOKEN_LIFECYCLE_CASES: readonly FamilyCase<"tokens">[] = [
 /** Duties the token stand-in cannot express, each Not verified with the input it lacks. */
 export const TOKEN_LIFECYCLE_EVIDENCE_GAPS: readonly AssessedAssertion[] = requirementRecords([
   "7.23-36",
-  "7.23-36b",
   "7.23-37",
 ]).map(
   (requirement): AssessedAssertion => ({

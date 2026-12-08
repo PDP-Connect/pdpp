@@ -351,7 +351,10 @@ export function createFixtureAuthorization(
       authorization_endpoint: `${origin}${FIXTURE_AS_PATHS.authorization}`,
       token_endpoint: `${origin}${FIXTURE_AS_PATHS.token}`,
       ...(pushedRequests ? { pushed_authorization_request_endpoint: `${origin}${FIXTURE_AS_PATHS.par}` } : {}),
-      revocation_endpoint: `${origin}${FIXTURE_AS_PATHS.revocation}`,
+      // S10-revocation-10 fault: the metadata advertises a revocation endpoint that does not answer.
+      revocation_endpoint: grants.faultEnabled("S10-revocation-10")
+        ? `${origin}/revoke-unserved`
+        : `${origin}${FIXTURE_AS_PATHS.revocation}`,
       pdpp_grant_lifecycle_endpoint: `${origin}${lifecyclePath}`,
       ...(types === null ? {} : { authorization_details_types_supported: types }),
       pdpp_processing_permissions_supported: [],

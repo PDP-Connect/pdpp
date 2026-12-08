@@ -8,6 +8,7 @@ import type { SeededStream, TargetAdapter } from "../src/harness/adapter.ts";
 import type { AuthorizationFamily } from "../src/harness/families/authorization.ts";
 import { makeContext, runCase, runFamilyAssertions, runFamilyCase } from "../src/harness/runner.ts";
 import { createAuthorizationStandIn } from "../src/harness/standins/authorization.ts";
+import type { AssertionResult } from "../src/report/result.ts";
 import { ReferenceTargetAdapter } from "../src/targets/reference-adapter.ts";
 import { AUTHORIZATION_CASES } from "../src/tests/authorization-family.ts";
 import { AUTHORIZATION_SERVER_CASES } from "../src/tests/authorization-server.ts";
@@ -17,6 +18,26 @@ const found = (id: string) => {
   assert.ok(testCase, id);
   return testCase;
 };
+
+/**
+ * AS-21a judges its records apart, and 7-1477-1 is Not verified by design. The case's answer is the worst of its judged
+ * records: a failure wins, then any open record, then a pass.
+ */
+async function asCase(
+  testCase: NonNullable<ReturnType<typeof found>>,
+  adapter: Parameters<typeof runFamilyAssertions>[1]
+): Promise<AssertionResult> {
+  const judged = (await runFamilyAssertions(testCase, adapter)).filter(({ caseId }) => !caseId.endsWith("@7-1477-1"));
+  return (
+    judged.find(({ outcome }) => outcome === "fail") ??
+    judged.find(({ outcome }) => outcome !== "pass") ??
+    judged[0] ?? {
+      caseId: testCase.caseId,
+      outcome: "not-verified",
+      missingInput: "No judged record",
+    }
+  );
+}
 
 /**
  * The stand-in behind a front that, while the persisted state it was last given is unsupported, answers every
@@ -51,26 +72,26 @@ function blockedWith(status: number, leaks = false, error = "server_error"): Aut
 }
 
 test("AS-21 does not take a server error as a refusal of the route", async () => {
-  const result = await runFamilyCase(found("AS-21a"), { families: { authorization: blockedWith(503) } });
+  const result = await asCase(found("AS-21a"), { families: { authorization: blockedWith(503) } });
   assert.equal(result.outcome, "not-verified", JSON.stringify(result));
 });
 
 test("AS-21 does not treat a temporary outage as a route decision", async () => {
-  const result = await runFamilyCase(found("AS-21a"), {
+  const result = await asCase(found("AS-21a"), {
     families: { authorization: blockedWith(503, false, "temporarily_unavailable") },
   });
   assert.equal(result.outcome, "not-verified", JSON.stringify(result));
 });
 
 test("AS-21 still passes when the route refuses with a client-error decision", async () => {
-  const result = await runFamilyCase(found("AS-21a"), {
+  const result = await asCase(found("AS-21a"), {
     families: { authorization: blockedWith(400, false, "invalid_request") },
   });
   assert.equal(result.outcome, "pass", JSON.stringify(result));
 });
 
 test("AS-21 fails an observed reconstruction of authority even when the route answered with a server error", async () => {
-  const result = await runFamilyCase(found("AS-21a"), { families: { authorization: blockedWith(503, true) } });
+  const result = await asCase(found("AS-21a"), { families: { authorization: blockedWith(503, true) } });
   assert.equal(result.outcome, "fail", JSON.stringify(result));
 });
 
@@ -338,7 +359,7 @@ for (const [status, error] of [
   [302, ""],
 ] as const) {
   test(`AS-21 leaves the route unverified from HTTP ${status} without a decisive response`, async () => {
-    const result = await runFamilyCase(found("AS-21a"), {
+    const result = await asCase(found("AS-21a"), {
       families: { authorization: blockedWith(status, false, error) },
     });
     assert.equal(result.outcome, "not-verified");
@@ -349,7 +370,7 @@ test("AS-21 observes the fixture's structured persisted-state rejection with and
   await Promise.all(
     [true, false].map(async (pushedRequests) => {
       const family = createAuthorizationStandIn(undefined, { pushedRequests });
-      const result = await runFamilyCase(found("AS-21a"), { families: { authorization: family } });
+      const result = await asCase(found("AS-21a"), { families: { authorization: family } });
       assert.equal(result.outcome, "pass", JSON.stringify(result));
     })
   );

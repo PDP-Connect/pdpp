@@ -47,6 +47,8 @@ test("each token and lifecycle case passes on the clean stand-in without PAR", a
   for (const result of results) {
     assert.equal(result.outcome, expectedCleanOutcome(result.caseId), JSON.stringify(result));
   }
+  assert.equal(results.filter(({ outcome }) => outcome === "pass").length, 70);
+  assert.equal(results.filter(({ outcome }) => outcome === "not-verified").length, 57);
 });
 
 for (const fault of TOKEN_LIFECYCLE_FAULTS) {

@@ -330,6 +330,10 @@ export function createFixtureGrants(
       if (!faultEnabled("S10-token-security-16")) {
         credential.family.current = undefined;
       }
+      // P8-2 fault: a replayed superseded token also ends the grant itself.
+      if (faultEnabled("P8-2")) {
+        end(credential.family.state, clock());
+      }
       return;
     }
     const { family } = credential;
@@ -366,12 +370,19 @@ export function createFixtureGrants(
     } else if (faultEnabled("7-1731-0")) {
       // The first ending is kept; the seeded fault lets a later revocation or disposition move it.
       state.ending = { read_state: "revoked", ended_at: at };
+    } else if (disposition && faultEnabled("S10-revocation-12a")) {
+      // S10-revocation-12a fault: recording a disposition moves the ending of a grant that had already ended.
+      state.ending = { ...state.ending, ended_at: at };
     }
     if (disposition && !state.erasure) {
       state.disposition = disposition;
     }
     if (disposition !== "delete") {
       return;
+    }
+    // S10-revocation-12b fault: a retry replaces the instruction an earlier request already recorded.
+    if (faultEnabled("S10-revocation-12b")) {
+      Reflect.deleteProperty(state, "erasure");
     }
     state.erasure ??= {
       instruction_id: randomUUID(),
@@ -485,6 +496,20 @@ export function createFixtureGrants(
     return { staleAssessment, mayWrite };
   }
 
+  /** Faults that hide a valid lifecycle query: AS-39 hides an unexpired access token's grant, P8-3 a superseded refresh token's. */
+  function faultHidesQuery(
+    query: boolean,
+    key: string | undefined,
+    credential: Credential | undefined,
+    isCurrent: boolean
+  ): boolean {
+    return (
+      query &&
+      ((faultEnabled("AS-39") && credential?.kind === "access" && !isCurrent) ||
+        (faultEnabled("P8-3") && credential?.kind === "refresh" && key !== credential.family.current))
+    );
+  }
+
   function lifecycleAnswers(form: URLSearchParams, now: number) {
     const token = form.get("token");
     const key = token === null ? undefined : digest(token);
@@ -494,7 +519,7 @@ export function createFixtureGrants(
     }
     const query = !(form.has("report") || form.has("pdpp_disposition"));
     const isCurrent = !!(credential && key !== undefined && current(credential, key, now));
-    if (query && faultEnabled("AS-39") && credential?.kind === "access" && !isCurrent) {
+    if (faultHidesQuery(query, key, credential, isCurrent)) {
       return;
     }
     const { staleAssessment, mayWrite } = lifecycleAuthority(form, query, credential, isCurrent);
@@ -571,15 +596,37 @@ export function createFixtureGrants(
     response.writeHead(200, { "Cache-Control": "no-store" }).end();
   }
 
+  /** Whether a revocation authenticates the client, the condition for recording its disposition. P4-5 lets a superseded public refresh token count. */
+  function revocationAuthenticated(credential: Credential, key: string, now: number): boolean {
+    return (
+      (client.confidential && !faultEnabled("AS-25")) ||
+      current(credential, key, now) ||
+      (faultEnabled("P4-5") && credential.kind === "refresh")
+    );
+  }
+
+  /** A revocation the stand-in refuses with invalid_request. The S10-revocation-13 fault lets an unknown disposition through. */
+  function invalidRevocationForm(
+    form: URLSearchParams,
+    disposition: string | null,
+    at: string | null,
+    now: number
+  ): boolean {
+    return (
+      badCardinality(form, ["token"], ["token_type_hint", "pdpp_disposition", "reported_at", "client_id"]) ||
+      (!faultEnabled("S10-revocation-13") &&
+        disposition !== null &&
+        disposition !== "keep" &&
+        disposition !== "delete") ||
+      (at !== null && (disposition !== "delete" || !validEventTime(at, iso(now))))
+    );
+  }
+
   function revoke(form: URLSearchParams, response: ServerResponse, header?: string) {
     const now = clock();
     const disposition = form.get("pdpp_disposition");
     const at = form.get("reported_at");
-    if (
-      badCardinality(form, ["token"], ["token_type_hint", "pdpp_disposition", "reported_at", "client_id"]) ||
-      (disposition !== null && disposition !== "keep" && disposition !== "delete") ||
-      (at !== null && (disposition !== "delete" || !validEventTime(at, iso(now))))
-    ) {
+    if (invalidRevocationForm(form, disposition, at, now)) {
       oauthJson(response, 400, { error: "invalid_request" });
       return;
     }
@@ -589,27 +636,50 @@ export function createFixtureGrants(
     }
     const key = digest(form.get("token") ?? "");
     const credential = credentials.get(key);
+    // S10-revocation-9 fault: a family revocation is acknowledged but does nothing.
+    if (credential?.kind === "refresh" && faultEnabled("S10-revocation-9")) {
+      response.writeHead(200, { "Cache-Control": "no-store" }).end();
+      return;
+    }
     if (credential) {
-      const authenticated = (client.confidential && !faultEnabled("AS-25")) || current(credential, key, now);
-      revokeCredential(credential, now, authenticated ? (disposition ?? undefined) : undefined, at ?? undefined);
+      const authenticated = revocationAuthenticated(credential, key, now);
+      const recorded = disposition === "keep" || disposition === "delete" ? disposition : undefined;
+      revokeCredential(credential, now, authenticated ? recorded : undefined, at ?? undefined);
     }
     acknowledgeRevocation(response, credential !== undefined);
   }
 
   function revokeCredential(credential: Credential, now: number, intent?: Disposition, receipt?: string) {
     if (credential.kind === "refresh") {
-      end(credential.family.state, now, intent, receipt);
+      // P5-2 fault: a family revocation with no disposition records an erasure instruction anyway.
+      end(credential.family.state, now, intent ?? (faultEnabled("P5-2") ? "delete" : undefined), receipt);
       credential.family.current = undefined;
     } else if (intent === "delete" && credential.kind === "recovery") {
       for (const state of credential.grants) {
         end(state, now, intent, receipt);
       }
     } else {
-      if (credential.kind === "access" && !credential.family) {
+      // An access token ends its grant only when no refresh-token family covers the grant. Faults: P5-4 leaves an
+      // uncovered grant active; S10-revocation-6 ends a covered grant too.
+      const endsGrant =
+        credential.kind === "access" && (credential.family ? faultEnabled("S10-revocation-6") : !faultEnabled("P5-4"));
+      if (endsGrant) {
         end(credential.state, now, intent, receipt);
       }
       credential.revoked = true;
     }
+  }
+
+  /** An access token that still serves: active and unexpired, and unrevoked unless a fault keeps it live under a current family. */
+  function servesActive(access: Access, readStatus: string, instant: number): boolean {
+    // S10-revocation-5 fault: an access token revoked while its refresh-token family is current keeps working.
+    const revokedButLive = faultEnabled("S10-revocation-5") && !!access.family && access.revoked === true;
+    return (
+      readStatus === "active" &&
+      (!access.revoked || revokedButLive) &&
+      instant < access.expires &&
+      (!access.family || !!access.family.current || faultEnabled("S10-token-security-17"))
+    );
   }
 
   function accessDecision(token: string) {
@@ -621,12 +691,11 @@ export function createFixtureGrants(
     }
     const { state } = credential;
     const { read_state } = readState(state, now);
-    if (
-      read_state === "active" &&
-      !credential.revoked &&
-      now < credential.expires &&
-      (!credential.family || credential.family.current || faultEnabled("S10-token-security-17"))
-    ) {
+    // S10-revocation-4 fault: an access token issued under a family survives that family's revocation.
+    if (faultEnabled("S10-revocation-4") && credential.family && !credential.family.current && !credential.revoked) {
+      return now < credential.expires && read_state !== "expired" ? { credential } : {};
+    }
+    if (servesActive(credential, read_state, now)) {
       return { credential };
     }
     if (read_state === "revoked") {

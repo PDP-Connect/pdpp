@@ -79,7 +79,10 @@ export const CASE_JUDGEMENTS: Readonly<Record<string, Readonly<Record<string, st
   },
   "AS-51a/authorization-family-required-fields-in-review-and-results": ALL,
   "AS-53a/authorization-family-omission-and-required-ineligibility": ALL,
-  "AS-21a/authorization-family-invalid-persisted-state-fails-closed": ALL,
+  "AS-21a/authorization-family-invalid-persisted-state-fails-closed": {
+    "7-1477-1":
+      "a MUST NOT about rebuilding missing facts from current configuration: the stand-in's configuration does not change between the persisted load and the read, so no exchange shows a rebuild from a changed configuration",
+  },
   "AS-22a/authorization-family-closed-declaration-enums-and-languages": {
     "AS-22c":
       "a MAY: rejecting a declaration whose language versions differ in meaning is permitted, so neither accepting nor rejecting one is a violation, and no input turns either into one",
@@ -255,6 +258,15 @@ export const CASE_JUDGEMENTS: Readonly<Record<string, Readonly<Record<string, st
     "S10-token-security-11":
       "the same atomicity atom as AS-19a: two simultaneous redemptions of one code are not sent, so atomic consumption under concurrency is not observed; the sequential refusal of a repeat is judged by S10-token-security-12",
   },
+  // Confidential revocation after an interrupted request: the crash atoms need a durable store between retention and effect.
+  "AS-25/token-family-retired-refresh-disposition-after-interruption": {
+    "S10-revocation-16":
+      "the stand-in keeps grant state in memory and applies a revocation's effects before it drops the reply, so no step between durable retention of the request's grant scope and its first effect exists to observe",
+    "S10-revocation-17":
+      "the conveyed disposition and the family revocation are one step in the stand-in, so a crash cannot fall between them; the write order that this record requires is not observable here",
+    "P4-7":
+      "the stand-in cannot crash after it durably retains a request and before it completes the request's effects: it completes the effects and then drops the reply (its memory limit, TOKEN_LIFECYCLE_MEMORY_LIMIT)",
+  },
 };
 
 /**
@@ -270,6 +282,8 @@ const PER_RECORD_CASES: ReadonlySet<string> = new Set([
   "AS-48a/authorization-family-retrieval-policy-audit",
   // Equivocation under an accepted key (5.10-4) and no ordering from declaration_version (5.10-4-mn) are separate observations.
   "5.10-4/authorization-family-declaration-equivocation",
+  // One confidential interruption and retry decides the disposition, the retry and the ending as separate observations.
+  "AS-25/token-family-retired-refresh-disposition-after-interruption",
   // One instance exchange decides the handle rules, the instance selector and the not-covered refusal as separate observations.
   "RS-23a/instance-handles-on-records-and-reads",
   // One request-shape exchange: unknown parameters decide the parameter rules; the view probe fails 8.L2222a when a view is accepted.

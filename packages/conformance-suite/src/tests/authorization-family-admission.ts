@@ -353,43 +353,47 @@ export const AUTHORIZATION_ADMISSION_CASES = [
     );
   }),
 
-  defineAuthorizationCase(["AS-21a", "AS-21b"], "invalid-persisted-state-fails-closed", async (family) => {
-    const load = input(family.controls?.loadAuthorizationState, "Isolated persisted authorization state loader");
-    const introspect = input(family.introspect, "Authenticated RS state observation");
-    const client = await oauth(family);
-    const before = await issue(family, selection());
-    const previous = input(text(before.body.access_token), "Previously issued access token");
-    const { active } = record(await introspect(previous));
-    const wrongVersion = await load({ version: "unsupported", grants: [before.grant] });
-    const blockedRoutes = await client.submit([selection()]);
-    const route = await restoredRouteDecision(blockedRoutes);
-    const blockedRead = record(await introspect(previous)).active;
-    const wrongShape = await load({ version: "0.1", grants: "malformed" });
-    const recovered = await load({ version: "0.1", grants: [] });
-    const fresh = await issue(family, selection());
-    const verdict = observed(
-      "Restored authorization state, request handling and introspection",
-      active === true &&
-        !wrongVersion &&
-        route.decision !== "accepted" &&
-        blockedRead === false &&
-        !wrongShape &&
-        recovered &&
-        record(await introspect(previous)).active === false &&
-        fresh.response?.status === 200 &&
-        fresh.grant.grant_id !== before.grant.grant_id,
-      "Unsupported version and malformed state fail closed, and a clean replacement requires fresh consent.",
-      "The AS used unsupported authorization facts or reconstructed authority without fresh consent."
-    );
-    if (verdict.outcome === "pass" && (route.decision === "non-decision" || route.decision === "undecodable")) {
-      return {
-        outcome: "not-verified",
-        missingInput: route.missingInput,
-        cause: "target",
-      };
+  defineAuthorizationCase(
+    ["AS-21a", "AS-21b", "7-1477-0", "7-1477-1", "7-1477-2"],
+    "invalid-persisted-state-fails-closed",
+    async (family) => {
+      const load = input(family.controls?.loadAuthorizationState, "Isolated persisted authorization state loader");
+      const introspect = input(family.introspect, "Authenticated RS state observation");
+      const client = await oauth(family);
+      const before = await issue(family, selection());
+      const previous = input(text(before.body.access_token), "Previously issued access token");
+      const { active } = record(await introspect(previous));
+      const wrongVersion = await load({ version: "unsupported", grants: [before.grant] });
+      const blockedRoutes = await client.submit([selection()]);
+      const route = await restoredRouteDecision(blockedRoutes);
+      const blockedRead = record(await introspect(previous)).active;
+      const wrongShape = await load({ version: "0.1", grants: "malformed" });
+      const recovered = await load({ version: "0.1", grants: [] });
+      const fresh = await issue(family, selection());
+      const verdict = observed(
+        "Restored authorization state, request handling and introspection",
+        active === true &&
+          !wrongVersion &&
+          route.decision !== "accepted" &&
+          blockedRead === false &&
+          !wrongShape &&
+          recovered &&
+          record(await introspect(previous)).active === false &&
+          fresh.response?.status === 200 &&
+          fresh.grant.grant_id !== before.grant.grant_id,
+        "Unsupported version and malformed state fail closed, and a clean replacement requires fresh consent.",
+        "The AS used unsupported authorization facts or reconstructed authority without fresh consent."
+      );
+      if (verdict.outcome === "pass" && (route.decision === "non-decision" || route.decision === "undecodable")) {
+        return {
+          outcome: "not-verified",
+          missingInput: route.missingInput,
+          cause: "target",
+        };
+      }
+      return verdict;
     }
-    return verdict;
-  }),
+  ),
 
   defineAuthorizationCase(
     ["AS-22a", "AS-22b", "AS-22c", "5.R798-2"],

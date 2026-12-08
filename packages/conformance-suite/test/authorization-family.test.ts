@@ -28,6 +28,8 @@ const EXPECTED_UNJUDGED: Readonly<Record<string, readonly string[]>> = {
   "AS-5a/authorization-family-one-selection-form": ["AS-5a"],
   "AS-6a/authorization-family-extension-purpose": ["AS-6c"],
   "AS-22a/authorization-family-closed-declaration-enums-and-languages": ["AS-22c"],
+  // Core 1477: a MUST NOT about rebuilding facts from current configuration; the stand-in's configuration does not change between load and read.
+  "AS-21a/authorization-family-invalid-persisted-state-fails-closed": ["7-1477-1"],
   // Core 2543: acceptance/rejection alone does not compare issued bounds for value and type.
   "AS-27b/authorization-family-typed-time-bounds": ["AS-27e"],
   "AS-28a/authorization-family-reviewed-time-meaning-and-bounds": ["AS-28b"],
