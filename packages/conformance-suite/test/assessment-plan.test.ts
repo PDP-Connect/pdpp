@@ -402,7 +402,7 @@ test("a sampled client case with no recorded examples cannot pass the record", (
   assert.equal(verified.testedOn?.[0]?.exchanges[0]?.operation, "POST /token");
 });
 
-test("the assessment plan leaves 62 authorization-server, 108 resource-server and no client records without cases", () => {
+test("the assessment plan leaves 62 authorization-server, 109 resource-server and no client records without cases", () => {
   // Before the bridge: 635 and 424. The bridge took them to 370 and 305; the family cases that
   // decide records directly took them to 325 and 294. Reporting a MAY record with no case as optional took them to 280
   // and 271. The second round of record groups (selection, request validation, metadata, grant shape, consent display,
@@ -421,8 +421,8 @@ test("the assessment plan leaves 62 authorization-server, 108 resource-server an
     buildAssessmentPlan({ roles: [role] }).entries.filter((entry) => entry.kind === "gap").length;
   // The current-authentication lifecycle write has a deciding case.
   assert.equal(gaps("authorization-server"), 62);
-  // Captured missing bindings decide separate record and list duties.
-  assert.equal(gaps("resource-server"), 108);
+  // One current-default read cannot observe whether a later release changed the default.
+  assert.equal(gaps("resource-server"), 109);
   assert.equal(gaps("client"), 0);
 });
 

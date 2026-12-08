@@ -33,6 +33,11 @@ it("a refusal to select Core does not decide whitespace comparison or selected r
   const send = globalThis.fetch;
   t.mock.method(globalThis, "fetch", (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
     const request = new Request(input, init);
+    if (new URL(request.url).pathname === "/.well-known/oauth-protected-resource") {
+      return Promise.resolve(
+        Response.json({ pdpp_core_query_base: "/v1", pdpp_provider_connect_version: "2026-04-06" })
+      );
+    }
     if (request.headers.get("PDPP-Version") === "0.1") {
       return Promise.resolve(
         Response.json({ error: { code: "unsupported_version", param: "PDPP-Version" } }, { status: 400 })
@@ -40,13 +45,53 @@ it("a refusal to select Core does not decide whitespace comparison or selected r
     }
     return send(input, init);
   });
-  const cases = ALL_CASES.filter(({ caseId }) => caseId.startsWith("RS-11/"));
+  const cases = ALL_CASES.filter(({ caseId }) => caseId.startsWith("RS-11/") || caseId.startsWith("8.5-5/"));
   const { assessment } = await runAssessedSuite(new ReferenceTargetAdapter(), cases, {}, true);
   assert.ok(assessment);
   const outcome = (id: string) => assessment.records.find(({ record }) => record.id === id)?.outcome;
   assert.equal(outcome("8.17-4"), "not-verified");
   assert.equal(outcome("8.17-12"), "not-verified");
   assert.equal(outcome("8.17-14"), "pass");
+  assert.equal(outcome("8.5-5"), "fail");
+  assert.equal(outcome("8.17-8"), "not-verified");
+});
+
+it("an unsupported version reply fails if it echoes that identifier as selected", async (t) => {
+  const send = globalThis.fetch;
+  t.mock.method(globalThis, "fetch", (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+    const request = new Request(input, init);
+    const version = request.headers.get("PDPP-Version");
+    return version === "0.1.0"
+      ? Promise.resolve(
+          Response.json(
+            { error: { code: "unsupported_version", param: "PDPP-Version" } },
+            { status: 400, headers: { "PDPP-Version": version } }
+          )
+        )
+      : send(input, init);
+  });
+  const result = await runMetadataCase("RS-11/unsupported-version-is-not-echoed");
+  assert.equal(result.outcome, "fail");
+});
+
+it("a working exact-version control cannot cover a refused padded-version trial", async (t) => {
+  const send = globalThis.fetch;
+  let reads = 0;
+  t.mock.method(globalThis, "fetch", (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+    const request = new Request(input, init);
+    // Fetch removes the padding before network transmission. Refuse the second
+    // leg in the fixture so we can prove the first leg cannot mask its failure.
+    if (new URL(request.url).pathname.endsWith("/records") && request.headers.get("PDPP-Version") === "0.1") {
+      reads += 1;
+      if (reads === 2) {
+        return Promise.resolve(Response.json({ error: { code: "unsupported_version" } }, { status: 400 }));
+      }
+    }
+    return send(input, init);
+  });
+  const result = await runMetadataCase("RS-11/padded-version-keeps-identifier");
+  assert.equal(reads, 2);
+  assert.equal(result.outcome, "fail");
 });
 
 for (const status of [404, 405, 429, 503, 500]) {

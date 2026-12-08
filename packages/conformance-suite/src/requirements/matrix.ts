@@ -12420,7 +12420,7 @@ const SECTION_8: readonly ClauseEntry[] = [
     },
     caseIds: ["RS-11/padded-version-keeps-identifier", "CL-32/confirms-only-the-exact-http-version-identifier"],
     gapNote:
-      "Sends the padded value using Fetch, whose HTTP header processing removes surrounding whitespace before transmission. A raw HTTP binding receipt must show padding at the receiver. The client case compares near-miss identifiers exactly; its HTTP stack removes padding before the application sees the value, so the client's own whitespace handling is unobserved.",
+      "A raw HTTP binding receipt must show padding at the receiver. Fetch removes surrounding whitespace before transmission. The client case compares near-miss identifiers exactly; its HTTP stack removes padding before the application sees the value, so the client's own whitespace handling is unobserved.",
   },
   {
     clauseId: "8.17-5",
@@ -12491,16 +12491,9 @@ const SECTION_8: readonly ClauseEntry[] = [
     specAnchor: "#api-versioning",
     applicability: "always",
     observable: "black-box-http",
-    partial: {
-      "resource-server": {
-        scope: "distinct",
-        reason:
-          "A re-request without PDPP-Version after an additional contract is configured or a later release is installed.",
-      },
-    },
-    caseIds: ["8.5-5/advertised-default-resolves-at-query-base"],
+    caseIds: [],
     gapNote:
-      "Checks the current advertised default. Configure an additional contract or install a later compatible release, then repeat the request without PDPP-Version.",
+      "Observe the same deployment's default before and after an additional contract is configured or a later compatible release is installed.",
   },
   {
     clauseId: "8.17-9",

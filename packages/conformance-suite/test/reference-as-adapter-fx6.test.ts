@@ -479,6 +479,7 @@ test("the token grant verdict compares the same OAuth result and introspected be
     ...(expected.tokenResponseBody as Record<string, unknown>),
     access_token: "fixture-oauth-bearer",
   };
+  let introspectedDetails = tokenBody.authorization_details;
   await withFetch(
     ({ url, init }) => {
       if (url.endsWith("/oauth/register")) {
@@ -519,7 +520,7 @@ test("the token grant verdict compares the same OAuth result and introspected be
       }
       if (url.endsWith("/introspect")) {
         assert.equal(new URLSearchParams(String(init?.body)).get("token"), tokenBody.access_token);
-        return Response.json({ active: true, authorization_details: tokenBody.authorization_details });
+        return Response.json({ active: true, authorization_details: introspectedDetails });
       }
       return Response.json({}, { status: 404 });
     },
@@ -531,6 +532,26 @@ test("the token grant verdict compares the same OAuth result and introspected be
         .find(({ caseId }) => caseId === testCase.caseId);
       assert.equal(verdict?.outcome, "pass", verdict?.detail ?? "No token-grant verdict");
       assert.ok(verdict.evidence?.some((exchange) => exchange.request.url.endsWith("/oauth/token")));
+
+      const [original] = structuredClone(tokenBody.authorization_details) as {
+        grant: { streams: { required_fields: string[] }[] };
+      }[];
+      assert.ok(original);
+      assert.ok(original.grant.streams.some(({ required_fields }) => required_fields.length));
+      for (const stream of original.grant.streams) {
+        stream.required_fields = [];
+      }
+      introspectedDetails = [original];
+      const floor = AUTHORIZATION_SERVER_CASES.find(({ caseId }) =>
+        caseId.endsWith("/token-response-required-fields-agree-with-authenticated-rs")
+      );
+      assert.ok(floor);
+      const drift = await runSuite(new ReferenceAsAdapter(config), [testCase, floor]);
+      const observed = drift.requirements.flatMap(({ cases }) => cases);
+      for (const id of [testCase.caseId, floor.caseId]) {
+        const result = observed.find(({ caseId }) => caseId === id);
+        assert.equal(result?.outcome, "fail", result?.detail ?? id);
+      }
     }
   );
 });

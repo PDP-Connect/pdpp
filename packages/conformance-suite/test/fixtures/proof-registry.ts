@@ -507,6 +507,10 @@ export const TARGET_DISCRIMINATION_MATRIX: readonly {
     caseId: "AS-32/token-response-carries-granted-authorization-details",
     defect: "omit-token-response-authorization-details",
   },
+  {
+    caseId: "AS-32/token-response-element-count",
+    defect: "omit-token-response-authorization-details",
+  },
   // ---- Regression cases for known reference-implementation divergences ----
   //
   // Each defect reproduces the divergent behaviour exactly as the reference
@@ -560,6 +564,8 @@ export const TARGET_DISCRIMINATION_MATRIX: readonly {
   { caseId: "RS-11/unsupported-version-rejected", defect: "ignore-pdpp-version-header" },
   { caseId: "RS-11/exact-version-and-response-confirmation-variants", defect: "accept-combined-http-version" },
   { caseId: "RS-11/exact-version-and-response-confirmation-variants", defect: "omit-http-version-on-selected-error" },
+  { caseId: "RS-11/alternate-identifiers-are-not-coerced", defect: "ignore-pdpp-version-header" },
+  { caseId: "RS-11/selected-errors-and-head-confirm-contract", defect: "omit-http-version-on-selected-error" },
   { caseId: "8.5-5/advertised-default-resolves-at-query-base", defect: "advertise-version-at-missing-base" },
   {
     caseId: "RS-16/metadata-issuer-list-matches-deployment-topology",
@@ -853,6 +859,22 @@ export const CLIENT_AUTHORIZATION_RESULT_PROOFS = [
  * server. `proof` names where the failing run lives.
  */
 export const BESPOKE_PROOFS: readonly { readonly caseId: string; readonly proof: string }[] = [
+  {
+    caseId: "AS-32/token-response-agrees-with-authenticated-rs",
+    proof: "reference-as-adapter-fx6.test.ts: authenticated introspection changes a valid grant's required-field sets",
+  },
+  {
+    caseId: "AS-32/token-response-required-fields-agree-with-authenticated-rs",
+    proof: "reference-as-adapter-fx6.test.ts: authenticated introspection changes a valid grant's required-field sets",
+  },
+  {
+    caseId: "RS-11/unsupported-version-is-not-echoed",
+    proof: "resource-metadata-negatives.test.ts: an unsupported-version refusal echoes the refused identifier",
+  },
+  {
+    caseId: "RS-11/padded-version-keeps-identifier",
+    proof: "resource-metadata-negatives.test.ts: the padded trial is refused after an accepted exact-version read",
+  },
   {
     caseId: "CL-33/required-fields-follow-the-result-and-allow-stored-absence",
     proof:
