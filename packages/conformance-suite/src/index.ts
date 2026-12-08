@@ -43,11 +43,16 @@ export type {
 } from "./harness/detail-expansion-transcript.ts";
 export type {
   EvidenceProfileAudience,
+  EvidenceProfileContext,
   EvidenceProfileFixture,
   EvidenceProfileItem,
   EvidenceProfileReader,
+  EvidenceProfileSourceInput,
   EvidenceProfileSubmission,
+  EvidenceProfileVerification,
+  EvidenceProfileVerificationInput,
   SourceEvidenceProof,
+  TargetEvidenceProfileFixture,
 } from "./harness/evidence-profile-fixture.ts";
 export { EVIDENCE_PROFILE_V1 } from "./harness/evidence-profile-fixture.ts";
 export type {

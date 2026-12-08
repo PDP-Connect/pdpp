@@ -2370,7 +2370,7 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     level: "normative-statement",
     role: "resource-server",
     evidenceMethod: "exchange",
-    trigger: { kind: "unconditional" },
+    trigger: { kind: "core-condition", coreLine: 457, condition: "decide per record whether to deliver an item" },
     text: "Decides per record whether to deliver an item only when that decision is independent of hidden data.",
   },
   {

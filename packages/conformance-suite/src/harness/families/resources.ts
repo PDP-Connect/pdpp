@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { Evidence } from "../../report/result.ts";
-import type { EvidenceProfileFixture } from "../evidence-profile-fixture.ts";
+import type { EvidenceProfileFixture, TargetEvidenceProfileFixture } from "../evidence-profile-fixture.ts";
 import type { ConformanceFamily, FamilyControls, StandInFamily } from "../family.ts";
 import type { PdppResponse } from "../http.ts";
 import { requestUrlOnWire } from "../http.ts";
@@ -431,11 +431,11 @@ export interface ResourcesFamily extends ConformanceFamily<"resources", Resource
     };
   } | null>;
   /**
-   * Provision the pinned synthetic profile through a deployed evidence producer,
-   * ordinary grants and independent key setup. Omit this operation when the
-   * target cannot expose those inputs and normal read/sync observations.
+   * Provision the target's evidence profile or the pinned conformance profile
+   * through a deployed producer, ordinary grants and independent key setup.
+   * A family without this hook is sampled for ordinary no-evidence delivery.
    */
-  readonly openEvidenceProfile?: () => Promise<EvidenceProfileFixture>;
+  readonly openEvidenceProfile?: () => Promise<EvidenceProfileFixture | TargetEvidenceProfileFixture>;
   /**
    * A real target must provide a disposable operator control for the requested failure kind and
    * a trace correlated with an ordinary read. For rate-limit, isolate one grant with one available

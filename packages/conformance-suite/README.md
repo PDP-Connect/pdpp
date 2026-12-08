@@ -204,6 +204,22 @@ only when the unedited record verifies, the verifier rejects a changed covered
 value, and every edit is rejected at the mapping item. An absent item, failed
 control or edit that does not isolate the mapping link leaves the clause
 `skip`. Record the pins in the adapter fixture manifest.
+The resource-family evidence tests use `resources.openEvidenceProfile` to stage
+challenges through the target's evidence producer. Return the pinned synthetic
+fixture or a `TargetEvidenceProfileFixture` for the deployed profile. For a
+target profile, name the local independent verifier and declare the testable
+types and their owner-read support. The suite qualifies the verifier offline
+with fresh genuine, changed-value, wrong-audience and substituted-item vectors.
+Composed profiles also use a disposable mapping key for qualification and a
+separately established target mapping key when verifying returned evidence.
+Keep the signing tools and verifier outside the target. Keep the test
+profile's clock and trust state stable during comparison reads.
+
+If the target serves no evidence type, ordinary reads can show the Core
+no-delivery outcome without an evidence producer fixture. The sync case still
+needs an observed tombstone. An implemented profile with missing inputs stays
+Not verified and the report names the input.
+
 Use `unrecognizedSemanticsFixture` for `4.2-4`: a disposable stream whose stored
 semantics value the RS cannot recognize, arranged through the registration path
 or metadata injection, with the `recordOperatorFixture` write contract.
