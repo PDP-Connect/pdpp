@@ -153,8 +153,9 @@ const ALSO_FAILS: Readonly<Partial<Record<ResourceFault, readonly string[]>>> = 
   "RS-2a": ["4.7-14c", "8.L2071a", "8.L2212a", "7-1398-6", "7-1398-7"],
   "RS-26a": ["8.L2212a", "8.L2255a"],
   "RS-30c": ["8.L2212a"],
-  "RS-20a": ["8.L2255a"],
   "RS-20c": ["8.L2255a"],
+  // A tombstone for an unchanged record also falsifies the exact resumed delta.
+  "RS-20a": ["8.L2255a", "RS-7b"],
   "RS-18a": ["8.L2359a"],
 };
 
@@ -288,6 +289,84 @@ test("a transient reply to a malformed request leaves its structured-error row u
       const results = await runFamilyAssertions(byId("RS-6"), { families: { resources: family } });
       assert.equal(results.find(({ caseId }) => caseId.endsWith("@8.L2414a"))?.outcome, "not-verified");
       assert.equal(results.find(({ caseId }) => caseId.endsWith("@8.L2418a"))?.outcome, "pass");
+    }
+  );
+});
+
+test("a successful Core resource read needs a Request-Id too", async () => {
+  await behind(
+    {
+      edit: (_exchange, answer) => {
+        if (answer.status !== 200) {
+          return answer;
+        }
+        const { "request-id": _omitted, ...headers } = answer.headers;
+        return { ...answer, headers };
+      },
+    },
+    async (family) => {
+      const results = await runFamilyAssertions(byId("RS-6"), { families: { resources: family } });
+      assert.equal(results.find(({ caseId }) => caseId.endsWith("@8.L2500a"))?.outcome, "fail");
+      assert.equal(results.find(({ caseId }) => caseId.endsWith("@8.L2384a"))?.outcome, "pass");
+    }
+  );
+});
+
+test("a client DELETE may return another structured 4xx refusal", async () => {
+  await behind(
+    (peer) => ({
+      edit: ({ method, headers }, answer) =>
+        method === "DELETE" && headers.authorization !== `Bearer ${peer.ownerToken}`
+          ? json(
+              { ...answer, status: 400 },
+              {
+                error: {
+                  code: "invalid_request",
+                  type: "invalid_request_error",
+                  message: "Operation not allowed",
+                  request_id: "probe",
+                },
+              }
+            )
+          : answer,
+    }),
+    async (family) => {
+      const result = await runFamilyCase(byId("RS-1"), { families: { resources: family } });
+      assert.equal(result.outcome, "pass", JSON.stringify(result));
+    }
+  );
+});
+
+test("a successful reply for a grant-excluded record fails even without a record envelope", async () => {
+  await behind(
+    (peer) => ({
+      edit: ({ url }, answer) =>
+        url.pathname.endsWith(`/records/${peer.fixture.cast.records.deletable}`)
+          ? json({ ...answer, status: 200 }, { result: "fixture" })
+          : answer,
+    }),
+    async (family) => {
+      const result = await runFamilyCase(byId("RS-2a"), { families: { resources: family } });
+      assert.equal(result.outcome, "fail", JSON.stringify(result));
+    }
+  );
+});
+
+test("a malformed version refusal cannot carry a protected record under an extension member", async () => {
+  await behind(
+    (peer) => ({
+      edit: ({ headers }, answer) =>
+        headers["pdpp-version"] === '"0.1"' && answer.status === 400
+          ? json(answer, {
+              ...parseAnswer(answer),
+              extension: { record: { object: "record", id: peer.fixture.cast.records.shared } },
+            })
+          : answer,
+    }),
+    async (family) => {
+      const results = await runFamilyAssertions(byId("RS-11a"), { families: { resources: family } });
+      assert.equal(results.find(({ caseId }) => caseId.endsWith("@8.L2484c"))?.outcome, "fail");
+      assert.equal(results.find(({ caseId }) => caseId.endsWith("@8.L2442e"))?.outcome, "pass");
     }
   );
 });

@@ -21,6 +21,7 @@ import type { AssertionOutcome } from "../report/result.ts";
 import {
   dataOf,
   decodedListReply,
+  decodedRecordReply,
   defineCase,
   errorOf,
   grantOf,
@@ -188,28 +189,40 @@ const endpoints = defineCase("query-endpoints-and-owner-delete", ["RS-1"], async
   if (seen.failed) {
     return seen.outcome();
   }
-  const clientDelete = await seen.get(family, `/streams/${names.primary}/records/${records.deletable}`, {
+  const deletePath = `/streams/${names.primary}/records/${records.deletable}`;
+  const selector = instanceQuery(family, instances.first);
+  const clientDelete = await seen.get(family, deletePath, {
     ...authorization,
     method: "DELETE",
-    query: instanceQuery(family, instances.first),
+    query: selector,
   });
+  const { code, type, message } = errorOf(clientDelete);
   seen.expectResponse(
     clientDelete,
-    [401, 403, 404, 405].includes(clientDelete.status) && Object.keys(errorOf(clientDelete)).length > 0,
-    "A client token cannot delete a record.",
-    `A client token's DELETE returned ${clientDelete.status} without a decoded refusal.`,
-    "A decoded refusal of the client-token DELETE"
+    clientDelete.status >= 400 &&
+      clientDelete.status < 500 &&
+      typeof code === "string" &&
+      code.length > 0 &&
+      typeof type === "string" &&
+      type.length > 0 &&
+      typeof message === "string",
+    "The client DELETE returned a typed error refusal.",
+    `The client DELETE returned HTTP ${clientDelete.status} without a typed error refusal.`,
+    "A resource response to the client-token DELETE"
   );
   const { ownerToken } = family;
   if (!ownerToken) {
-    // A failure already observed outranks the missing owner token, which only limits the owner-delete check.
     return seen.unobservable("Owner token for the store");
   }
-  const deleted = await seen.get(family, `/streams/${names.primary}/records/${records.deletable}`, {
-    token: ownerToken,
-    method: "DELETE",
-    query: instanceQuery(family, instances.first),
-  });
+  const before = await seen.get(family, deletePath, { token, query: selector });
+  seen.expectResponse(
+    before,
+    decodedRecordReply(before, records.deletable),
+    "The fixture record was still readable by the granted client after the client DELETE.",
+    "The granted client could not read the fixture record after the client DELETE.",
+    "A granted read between the client and owner DELETE probes"
+  );
+  const deleted = await seen.get(family, deletePath, { token: ownerToken, method: "DELETE", query: selector });
   // Core defines DELETE success as a 204 with no response body; the following read checks the effect.
   seen.expectResponse(
     deleted,
@@ -218,14 +231,11 @@ const endpoints = defineCase("query-endpoints-and-owner-delete", ["RS-1"], async
     `The owner's DELETE returned ${deleted.status}, not 204.`,
     "A completed owner DELETE"
   );
-  const after = await seen.get(family, `/streams/${names.primary}/records/${records.deletable}`, {
-    token: ownerToken,
-    query: instanceQuery(family, instances.first),
-  });
+  const after = await seen.get(family, deletePath, { token, query: selector });
   seen.expectResponse(
     after,
     matchesResourceError(after, "not_found"),
-    "The deleted record is gone for the owner.",
+    "The deleted record is gone for the granted client.",
     `The read after owner deletion returned HTTP ${after.status} without the required 404 not_found error.`,
     "A resource response to the read after owner deletion"
   );
@@ -271,9 +281,7 @@ const enforcement = defineCase("grant-constraints-bound-every-read", ENFORCEMENT
     query: instanceQuery(family, instances.first),
   });
   const hiddenError = errorOf(hidden).code;
-  const hiddenRecord = object(hidden.json);
-  const decoded =
-    typeof hiddenError === "string" || (hidden.status === 200 && object(hiddenRecord.data).id === records.deletable);
+  const decoded = typeof hiddenError === "string" || (hidden.status >= 200 && hidden.status < 300);
   seen.expectDecision(
     !isNonDecision(hidden.status) && decoded
       ? { decision: "decoded", reply: hidden, matches: hidden.status === 404 && hiddenError === "not_found" }
@@ -440,7 +448,7 @@ const errors = defineCase(
       },
     ];
     const structured = new Map<string, AssertionOutcome>();
-    const requestIds: AssertionOutcome[] = [];
+    const requestIds = new Observation("Request-Id on sampled success and error replies", true);
     for (const probe of probes) {
       const seen = new Observation(`Error from the ${probe.label} read`, true);
       // biome-ignore lint/performance/noAwaitInLoops: each probe is one exchange, made in the table's order.
@@ -454,17 +462,26 @@ const errors = defineCase(
         `A resource response to the ${probe.label} probe`
       );
       structured.set(probe.label, seen.outcome());
-      const header = new Observation(`Request-Id header on the ${probe.label} reply`, true);
-      header.adopt(seen, response);
-      header.expectResponse(
+      requestIds.adopt(seen, response);
+      requestIds.expectResponse(
         response,
-        response.headers.has("request-id"),
+        Boolean(response.headers.get("request-id")?.trim()),
         `The ${probe.label} reply carried a Request-Id header.`,
-        `The ${probe.label} reply carried no Request-Id header.`,
+        `The ${probe.label} reply carried no Request-Id header value.`,
         "A protocol decision for the error resource-server reply"
       );
-      requestIds.push(header.outcome());
     }
+    const success = await requestIds.get(family, `/streams/${names.primary}/records`, {
+      token,
+      query: { limit: "1" },
+    });
+    requestIds.expectResponse(
+      success,
+      Boolean(success.headers.get("request-id")?.trim()),
+      "The ordinary records reply carried a Request-Id header.",
+      "The ordinary records reply carried no Request-Id header value.",
+      "An ordinary records response for the Request-Id check"
+    );
     const outcomeOf = (label: string): AssertionOutcome => {
       const outcome = structured.get(label);
       if (outcome === undefined) {
@@ -484,7 +501,10 @@ const errors = defineCase(
         "8.L2434b": auth,
         "8.L2422a": outcomeOf("stream outside the grant"),
         "8.L2429a": outcomeOf("unknown record"),
-        "8.L2500a": joinOutcomes(requestIds),
+        "8.L2500a": requestIds.sampledOutcome(
+          "RS-6/structured-errors",
+          "A granted records read and the sampled malformed, authentication, scope and lookup requests"
+        ),
       },
     };
   }
@@ -644,6 +664,26 @@ const unknownParameters = defineCase(
   }
 );
 
+function containsRecordEnvelope(value: unknown): boolean {
+  const remaining = [value];
+  while (remaining.length > 0) {
+    const candidate = remaining.pop();
+    const record = object(candidate);
+    if (record.object === "record" && typeof record.id === "string") {
+      return true;
+    }
+    for (const member of Array.isArray(candidate) ? candidate : Object.values(record)) {
+      if (typeof member === "object" && member !== null) {
+        remaining.push(member);
+      }
+    }
+  }
+  return false;
+}
+
+const refusalWithoutRecord = (reply: PdppResponse) =>
+  reply.status >= 400 && reply.status < 500 && !containsRecordEnvelope(reply.json);
+
 // PDPP-Version selection. One scripted exchange per refusal class: the absent header, the exact identifier,
 // the unsupported aliases, the malformed values, and the refused reply's disclosure. Each class is its own
 // observation, so a record it decides fails only when that class is wrong.
@@ -754,11 +794,12 @@ const versioning = defineCase(
         "A protocol decision for the refused resource-server reply"
       );
       aliasDisclosure.adopt(aliasCode, response);
-      aliasDisclosure.expect(
-        !Object.hasOwn(object(response.json), "data"),
-        `${alias} refusal carried no record data.`,
-        `${alias} reply carried record data alongside its refusal.`,
-        [response]
+      aliasDisclosure.expectResponse(
+        response,
+        refusalWithoutRecord(response),
+        `${alias} was refused without a record envelope.`,
+        `${alias} was not refused or carried a record envelope.`,
+        "A resource response to the rejected version request"
       );
     }
 
@@ -781,11 +822,12 @@ const versioning = defineCase(
         "A protocol decision for the response resource-server reply"
       );
       malformedDisclosure.adopt(malformedSeen, response);
-      malformedDisclosure.expect(
-        !Object.hasOwn(object(response.json), "data"),
-        `${JSON.stringify(malformed)} refusal carried no record data.`,
-        `${JSON.stringify(malformed)} reply carried record data alongside its refusal.`,
-        [response]
+      malformedDisclosure.expectResponse(
+        response,
+        refusalWithoutRecord(response),
+        `${JSON.stringify(malformed)} was refused without a record envelope.`,
+        `${JSON.stringify(malformed)} was not refused or carried a record envelope.`,
+        "A resource response to the rejected version request"
       );
     }
 
@@ -850,6 +892,7 @@ const clientMetadata = defineCase(
   async (family) => {
     const { instances, streams: names } = family.fixture.cast;
     const seen = new Observation("Stream metadata read with a client token", true);
+    const facts = new Observation("Client stream metadata held against the grant's frozen sort field", true);
     const sorted = await grantOf(family, [
       { name: names.primary, fields: ["id", "title", "created_at"], instanceIds: [instances.first] },
     ]);
@@ -857,29 +900,58 @@ const clientMetadata = defineCase(
       { name: names.primary, fields: ["id", "title"], instanceIds: [instances.first] },
     ]);
     const closed = ["object", "name", "schema", "sort_field", "query", "views", "relationships", "freshness"];
-    for (const [label, grant, fields, sortField] of [
-      ["with the frozen sort field", sorted, ["id", "title", "created_at"], "created_at"],
-      ["without it", unsorted, ["id", "title"], undefined],
+    for (const [label, grant, fields] of [
+      ["with created_at granted", sorted, ["id", "title", "created_at"]],
+      ["without created_at granted", unsorted, ["id", "title"]],
     ] as const) {
       // biome-ignore lint/performance/noAwaitInLoops: each iteration records its exchange on the shared Observation, so the evidence order must follow the probe order.
       const response = await seen.get(family, `/streams/${names.primary}`, { token: grant.token });
       const body = object(response.json);
       const properties = keys(object(body.schema).properties);
+      const hasGrantProjection =
+        response.status === 200 &&
+        body.object === "stream_metadata" &&
+        body.name === names.primary &&
+        sameSet(properties, fields);
       const capabilities = keys(body.query).length + rows(body.views).length + rows(body.relationships).length;
       seen.expectResponse(
         response,
-        response.status === 200 &&
-          body.object === "stream_metadata" &&
-          sameSet(properties, fields) &&
-          body.sort_field === sortField &&
-          capabilities === 0 &&
-          keys(body).every((member) => closed.includes(member)),
+        hasGrantProjection && capabilities === 0 && keys(body).every((member) => closed.includes(member)),
         `The client projection ${label} listed only granted fields and frozen facts.`,
         `The client stream metadata ${label} was an unexpected decoded projection (HTTP ${response.status}); it must carry only granted fields and frozen facts.`,
         "A protocol decision for the response resource-server reply"
       );
+      const issued = object(grant.issuedGrant);
+      const grantedStream = rows(issued.streams)
+        .map(object)
+        .find(({ name }) => name === names.primary);
+      if (issued.grant_id !== grant.grantId || !grantedStream) {
+        facts.unresolved(
+          "An independently captured issued grant for the stream metadata, including any frozen sort_field"
+        );
+        continue;
+      }
+      facts.adopt(seen, response);
+      facts.expectResponse(
+        response,
+        hasGrantProjection && body.sort_field === grantedStream.sort_field,
+        "The metadata named the granted stream and fields and matched its frozen sort_field.",
+        "The metadata did not match the granted stream, fields or frozen sort_field.",
+        "A resource response to the client metadata request"
+      );
     }
-    return seen.outcome();
+    const projection = seen.outcome();
+    const frozen = facts.outcome();
+    return {
+      byRecord: {
+        "RS-15a": joinOutcomes([projection, frozen]),
+        "8.L2110a": projection,
+        "8.L2110b": frozen,
+        "8.L2110c": projection,
+        "8.L2110d": projection,
+        "8.L2110f": projection,
+      },
+    };
   }
 );
 

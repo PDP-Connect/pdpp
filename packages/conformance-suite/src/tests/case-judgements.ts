@@ -302,6 +302,7 @@ const PER_RECORD_CASES: ReadonlySet<string> = new Set([
   "RS-6/structured-errors",
   // The PDPP-Version exchanges: absent, exact, alias and malformed values are separate observations.
   "RS-11a/version-selection-and-rejection",
+  "RS-15a/client-stream-metadata-is-a-grant-projection",
   // One blob exchange decides the instance selector (8.15-1, 8.15-2) as separate observations.
   "RS-23e/blob-fetch-requires-instance-id",
   // One challenge exchange decides the RFC 9728 pointer, scheme and rejected-token clauses as separate observations.
