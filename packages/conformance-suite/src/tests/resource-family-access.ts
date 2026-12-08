@@ -1064,6 +1064,18 @@ const protectedMetadata = defineCase(
   }
 );
 
+function metadataQueryBase(value: unknown, resource: string): string | undefined {
+  if (typeof value !== "string") {
+    return undefined;
+  }
+  const rootRelative = value.startsWith("/") && !value.startsWith("//");
+  const base = rootRelative ? URL.parse(value, resource) : URL.parse(value);
+  if (!base || base.origin !== new URL(resource).origin || base.search || base.hash || base.username || base.password) {
+    return undefined;
+  }
+  return base.href.endsWith("/") ? base.href.slice(0, -1) : base.href;
+}
+
 const metadataMembers = defineCase(
   "metadata-names-issuer-and-query-base",
   ["RS-16a", "8.L2044a", "8.L2054a"],
@@ -1077,15 +1089,15 @@ const metadataMembers = defineCase(
       metadata.json !== null &&
       typeof metadata.json === "object" &&
       !Array.isArray(metadata.json);
-    const base = typeof document.pdpp_core_query_base === "string" ? document.pdpp_core_query_base : "";
+    const queryBase = metadataQueryBase(document.pdpp_core_query_base, family.resource);
     const baseSeen = new Observation("Core query base in RFC 9728 metadata", true);
     let listing: Awaited<ReturnType<Observation["get"]>> | undefined;
     let listingInput: string | undefined;
     // Only the base record needs a grant and a listing. Keep a missing control local to that record.
-    if (decoded && URL.canParse(base)) {
+    if (decoded && queryBase !== undefined) {
       try {
         const grant = await grantOf(family, [{ name: names.primary, fields: ["id"], instanceIds: [instances.first] }]);
-        listing = await baseSeen.get({ ...family, queryBase: base }, "/streams", { token: grant.token });
+        listing = await baseSeen.get({ ...family, queryBase }, "/streams", { token: grant.token });
       } catch (error) {
         if (!(error instanceof PreconditionFailed || error instanceof MissingFamilyInput)) {
           throw error;
@@ -1123,9 +1135,9 @@ const metadataMembers = defineCase(
     );
     baseSeen.adopt(seen, metadata);
     baseSeen.expect(
-      URL.canParse(base),
-      "Metadata supplied an absolute Core query base.",
-      "Metadata did not supply an absolute Core query base.",
+      queryBase !== undefined,
+      "Metadata supplied a Core query base at the resource origin.",
+      "Metadata did not supply a usable Core query base at the resource origin.",
       [metadata]
     );
     if (listing) {

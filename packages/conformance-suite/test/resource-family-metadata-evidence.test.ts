@@ -33,6 +33,32 @@ test("a published issuer is verified independently of the missing Core query bas
   }
 });
 
+test("protected metadata can publish a root-relative Core query base", async (t) => {
+  const peer = await startResourceStandIn();
+  const nativeFetch = globalThis.fetch;
+  const paths: string[] = [];
+  const send: typeof fetch = (input, init) => {
+    const request = new Request(input, init);
+    const path = new URL(request.url).pathname;
+    paths.push(path);
+    return path === "/.well-known/oauth-protected-resource"
+      ? Promise.resolve(
+          Response.json({ authorization_servers: ["https://issuer.example"], pdpp_core_query_base: "/v1" })
+        )
+      : nativeFetch(input, init);
+  };
+  t.mock.method(globalThis, "fetch", send);
+  try {
+    const probe = RESOURCE_CASES.find(({ caseId }) => caseId.endsWith("/metadata-names-issuer-and-query-base"));
+    assert.ok(probe);
+    const result = await runFamilyAssertions(probe, { families: { resources: peer } });
+    assert.equal(result.find(({ caseId }) => caseId.endsWith("@8.L2044a"))?.outcome, "pass");
+    assert.ok(paths.includes("/v1/streams"));
+  } finally {
+    await peer.close();
+  }
+});
+
 test("a refusal to select Core does not act as a missing header on a 401 challenge", async () => {
   const peer = await startResourceStandIn();
   const nativeFetch = globalThis.fetch;
