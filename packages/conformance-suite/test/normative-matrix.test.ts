@@ -159,6 +159,14 @@ test("a partial clause names a registered check and the part it leaves out", () 
       if (!clause.partial) {
         return false;
       }
+      assert.ok(Object.keys(clause.partial).length > 0, clause.clauseId);
+      for (const [role, coverage] of Object.entries(clause.partial)) {
+        assert.ok(
+          clause.role.some((binding) => binding === role),
+          `${clause.clauseId} does not bind ${role}`
+        );
+        assert.ok(coverage.reason.trim(), `${clause.clauseId} lacks the reason for ${role}'s partial coverage`);
+      }
       const artifactChecks = clause.publisherCheckIds ?? [];
       const registeredArtifactCheck =
         clause.observable === "artifact-static" &&
@@ -321,7 +329,7 @@ test("a Source-runner link names the check the Source runner reports for that cl
     assert.ok(clause.role.includes("source-declaration"), clause.clauseId);
     assert.deepEqual(clause.externalCheckIds, [sourceDeclarationCheckId(clause.clauseId)], clause.clauseId);
     assert.deepEqual(clause.caseIds, [], clause.clauseId);
-    assert.notEqual(clause.partial, true, clause.clauseId);
+    assert.equal(clause.partial, undefined, clause.clauseId);
   }
 });
 

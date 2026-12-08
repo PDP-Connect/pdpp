@@ -484,7 +484,7 @@ test("both matrix publisher links classify their own scope and detect a misclass
   for (const id of ["9.4-1", "9.5-1"] as const) {
     const clause = CLAUSE_MATRIX.find(({ clauseId }) => clauseId === id);
     assert.deepEqual(clause?.publisherCheckIds, [id]);
-    assert.equal(clause?.partial, true);
+    assert.ok(clause?.partial);
     assert.equal(control.find(({ clauseId }) => clauseId === id)?.status, "pass");
     const scenario = report.section9Scenarios.find(
       ({ id: label, assertions }) => label.startsWith("O") === (id === "9.5-1") && assertions.length > 0

@@ -717,10 +717,19 @@ it("RS-25 attributes freshness timing and frozen instance membership independent
       }
       if (label === "clean capture") {
         assert.equal(operatorReads, 2);
+        const sampled = ["8.5-4", "8.10-4", "8.10-6"];
         assert.deepEqual(
           clauseIds.map(resultOf),
-          clauseIds.map((id) => (id === "8.10-5" ? "pass" : "not-verified"))
+          clauseIds.map((id) => (id === "8.10-5" || sampled.includes(id) ? "pass" : "not-verified"))
         );
+        for (const id of sampled) {
+          const entry = must.find(({ clauseId }) => clauseId === id);
+          assert.ok(entry?.testedOn?.length, `${id} names its tested examples`);
+          assert.deepEqual(
+            entry.testedOn.map(({ caseId }) => caseId),
+            entry.cases.map(({ caseId }) => caseId)
+          );
+        }
         assert.deepEqual(
           requests,
           new Map([
@@ -732,7 +741,7 @@ it("RS-25 attributes freshness timing and frozen instance membership independent
         );
       }
       if (label === "02:01 in both captures") {
-        assert.equal(resultOf("8.5-4"), "not-verified");
+        assert.equal(resultOf("8.5-4"), "pass");
         assert.equal(resultOf("8.10-3"), "not-verified");
         assert.equal(resultOf("8.10-5"), "pass");
         assert.equal(resultOf("8.10-6"), "not-verified");

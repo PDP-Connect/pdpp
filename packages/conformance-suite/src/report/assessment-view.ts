@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 import type { AssessedAssertion, AssessmentReport, RecordAssessment } from "./result.ts";
+import { describeTestedExample, SAMPLED_PASS_NOTE } from "./tested-example.ts";
 
 // View values are safe as HTML text, and cannot inject terminal control sequences.
 export function assessmentText(value: string): string {
@@ -161,6 +162,10 @@ function assertionView(assertion: AssessedAssertion) {
     case "pass":
       return {
         ...common,
+        ...(assertion.testedOn?.length && {
+          sampleNote: SAMPLED_PASS_NOTE,
+          testedOn: assertion.testedOn.map((example) => assessmentText(describeTestedExample(example))),
+        }),
         evidence: assertion.evidence.map(({ source, observation }) => ({
           source: assessmentText(source),
           observation: assessmentText(observation),

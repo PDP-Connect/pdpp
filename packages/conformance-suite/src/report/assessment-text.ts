@@ -3,6 +3,7 @@
 
 import { assessmentView } from "./assessment-view.ts";
 import type { AssessmentReport } from "./result.ts";
+import { SAMPLED_PASS_NOTE, TESTING_LIMIT, TESTING_STANDARD, TESTING_STANDARD_URL } from "./tested-example.ts";
 
 type View = ReturnType<typeof assessmentView>;
 type Finding = View["roles"][number]["assertions"][number];
@@ -20,6 +21,9 @@ export function findingLines(item: Finding): string[] {
       `  Missing input: ${item.missingInput}`,
       `  Next step: ${fixtureActions.get(item.missingInput) ?? "Supply the named evidence and rerun this case with --case; see README.md → Run a target."}`
     );
+  }
+  if ("testedOn" in item && item.testedOn?.length) {
+    lines.push(`  ${item.sampleNote}`, "  Tested on", ...item.testedOn.map((example) => `    • ${example}`));
   }
   if ("evidence" in item) {
     for (const evidence of item.evidence) {
@@ -153,6 +157,8 @@ export function renderAssessmentText(report: AssessmentReport): string {
     ...suiteLines(view.suite),
     `Core: ${view.spec.document} ${view.spec.version} (${view.spec.revision})`,
     `Verdict: ${view.verdict}`,
+    `${SAMPLED_PASS_NOTE} The Tested on list names the examples for each sampled pass.`,
+    `${TESTING_LIMIT} (${TESTING_STANDARD}, ${TESTING_STANDARD_URL})`,
     `Scope: ${view.scope.inScope} in scope, ${view.scope.outOfScope} belong to unclaimed roles and are listed apart`,
     ...(view.scope.otherParty > 0
       ? [

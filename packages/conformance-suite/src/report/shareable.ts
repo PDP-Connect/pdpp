@@ -2,12 +2,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { createHash } from "node:crypto";
+import { CLAUSE_MATRIX } from "../requirements/matrix.ts";
 import type { CaseResult, ConformanceReport } from "./result.ts";
 import { validateTargetRoles } from "./result.ts";
 import type { ReviewEvidence, ReviewScope } from "./review-evidence.ts";
 import { readTargetReviewIdentity } from "./review-evidence.ts";
 import { section9ProcedureById } from "./section9-scenarios.ts";
 import type { SubjectPins } from "./subject.ts";
+import { recordedExample } from "./tested-example.ts";
 
 export type ReviewReceipt = ReviewScope &
   Pick<ReviewEvidence, "role" | "outcome" | "specSha256" | "suiteSha256"> & {
@@ -112,7 +114,15 @@ export function assertRerunTarget(
   return { fixturePinned: true };
 }
 
+const sampledCaseIds = new Set(
+  CLAUSE_MATRIX.flatMap(({ caseIds, partial }) =>
+    Object.values(partial ?? {}).some(({ scope }) => scope === "sample") ? caseIds : []
+  )
+);
+
 function shareableCase(result: CaseResult): CaseResult {
+  const testedExample =
+    result.outcome === "pass" && sampledCaseIds.has(result.caseId) ? recordedExample(result) : undefined;
   const statuses = [
     ...new Set(
       result.evidence
@@ -135,6 +145,7 @@ function shareableCase(result: CaseResult): CaseResult {
     ...(result.cause ? { cause: result.cause } : {}),
     ...(result.blockedBy ? { blockedBy: result.blockedBy } : {}),
     ...(statuses.length > 0 ? { httpStatuses: statuses } : {}),
+    ...(testedExample && { testedExample }),
     ...(kind === "adapter-observed" || kind === "protocol-visible" ? { observation: { kind } } : {}),
     ...(condition === undefined
       ? {}
@@ -171,6 +182,7 @@ export function shareableReport(report: ConformanceReport): ShareableReport {
     spec: report.spec,
     specVersion: report.specVersion,
     clauseCoverage: report.clauseCoverage,
+    ...(report.sampledPasses && { sampledPasses: report.sampledPasses }),
     unmappedMustClauses: report.unmappedMustClauses,
     target: {
       ...shareableTarget(report.target),

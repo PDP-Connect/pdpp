@@ -1,6 +1,8 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+export const REDACTED_TARGET_ORIGIN = "<target-origin>";
+
 export const FIXTURE_AS_PATHS = {
   metadata: "/.well-known/oauth-authorization-server",
   par: "/par",

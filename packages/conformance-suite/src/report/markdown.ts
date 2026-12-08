@@ -15,6 +15,13 @@
 import type { Outcome, RequirementResult, RoleCoverage } from "./result.ts";
 import { exitCodeFor } from "./result.ts";
 import type { ReportView } from "./shareable.ts";
+import {
+  describeTestedExample,
+  SAMPLED_PASS_NOTE,
+  TESTING_LIMIT,
+  TESTING_STANDARD,
+  TESTING_STANDARD_URL,
+} from "./tested-example.ts";
 
 const OUTCOME_MARKER: Record<Outcome, string> = {
   advisory: "ADVISORY",
@@ -93,7 +100,7 @@ function renderHeader(report: ReportView): string {
       `have at least one case (${formatPercent(report.clauseCoverage.mustWithCase, report.clauseCoverage.mustTotal)}), ` +
       `and ${report.clauseCoverage.mustClausesPassed} roll up to pass, ` +
       `out of ${report.clauseCoverage.total} clauses in force at this revision. ` +
-      `A clause with a case can still be partial or skipped; only "roll up to pass" counts toward completion.`,
+      "The report names sampled passes and the cases that support them.",
     "",
     "Requirement coverage " +
       "counts Section 9 items, which are one-line summaries; clause coverage " +
@@ -116,11 +123,13 @@ function renderLegend(): string {
     "",
     "| Marker | Meaning |",
     "| --- | --- |",
-    "| `PASS` | The target demonstrated the required behaviour. |",
+    `| \`PASS\` | ${SAMPLED_PASS_NOTE} A sampled pass names its examples under Tested on. |`,
     "| `ADVISORY` | The target met every MUST the case checks, but did not follow a SHOULD-level recommendation. Not a conformance failure; see Advisories below. |",
     "| `FAIL` | The target demonstrated a violation. |",
     "| `NOT APPLICABLE` | The Core condition that triggers the duty is absent, shown by evidence such as a role manifest or verified metadata. A capability declaration alone never produces it. |",
     "| `NOT VERIFIED` | The duty could not be judged: an input is missing, a registered case did not run, the item has no case, or the clause has an open evidence slot. The detail names the input and who must supply it. |",
+    "",
+    `${TESTING_LIMIT} [${TESTING_STANDARD}](${TESTING_STANDARD_URL})`,
   ];
   return lines.join("\n");
 }
@@ -438,6 +447,27 @@ function renderSection9Scenarios(report: ReportView): string {
   return lines.join("\n");
 }
 
+function renderSampledPasses(report: ReportView): string {
+  const passes = report.sampledPasses ?? [];
+  if (passes.length === 0) {
+    return "";
+  }
+  return [
+    "## Sampled passes",
+    "",
+    ...passes.flatMap(({ clauseId, role, sampleNote, testedOn }) => [
+      `### ${clauseId} (${role}) · PASS`,
+      "",
+      sampleNote,
+      "",
+      "Tested on",
+      "",
+      ...testedOn.map((example) => `- ${markdownText(describeTestedExample(example))}`),
+      "",
+    ]),
+  ].join("\n");
+}
+
 export function renderMarkdown(report: ReportView): string {
   const sections = [
     renderHeader(report),
@@ -449,8 +479,9 @@ export function renderMarkdown(report: ReportView): string {
     renderNotVerified(report.requirements),
     renderAllResults(report.requirements),
     renderClauseInventory(report),
+    renderSampledPasses(report),
     renderReviewEvidence(report),
     renderSection9Scenarios(report),
   ];
-  return `${sections.join("\n\n")}\n`;
+  return `${sections.filter(Boolean).join("\n\n")}\n`;
 }

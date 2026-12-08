@@ -28,11 +28,13 @@ import {
   evidenceProcedureFor,
 } from "../requirements/evidence-plans.ts";
 import type { ClauseEntry, ClauseRole, ExternalClauseActor, Observable } from "../requirements/matrix.ts";
-import { CLAUSE_MATRIX, clauseById, clauseSection, isPartialFor } from "../requirements/matrix.ts";
+import { CLAUSE_MATRIX, clauseById, clauseSection } from "../requirements/matrix.ts";
 import { makeSpecLocator } from "../requirements/spec-scan.ts";
 import { sourceDeclarationCheckId } from "../source/declaration-evidence.ts";
 import type { CaseObservation, CaseResult, ConformanceReport, Outcome } from "./result.ts";
 import type { ReportView } from "./shareable.ts";
+import type { SampledPass } from "./tested-example.ts";
+import { recordedExample, sampledPass } from "./tested-example.ts";
 
 export const REQUIREMENTS_REPORT_VERSION = "2";
 
@@ -49,7 +51,7 @@ export interface ClauseCaseEntry {
   readonly outcome: ClauseCaseOutcome;
 }
 
-export interface RequirementEntry {
+export interface RequirementEntry extends Partial<SampledPass> {
   readonly applicability: string;
   readonly applicableByRole: readonly RequirementRoleEntry[];
   readonly cases: readonly ClauseCaseEntry[];
@@ -112,7 +114,7 @@ export interface RequirementsReport {
 
 export const CLAUSE_RESULTS: readonly ClauseResult[] = ["pass", "advisory", "fail", "not-applicable", "not-verified"];
 
-export interface ClauseRollUp {
+export interface ClauseRollUp extends Partial<SampledPass> {
   readonly reason?: string;
   readonly result: ClauseResult;
 }
@@ -176,7 +178,11 @@ interface ClauseAssessment extends ClauseRollUp {
 
 const RESULT_PRECEDENCE: readonly ClauseResult[] = ["fail", "not-verified", "advisory", "pass", "not-applicable"];
 
-type CaseFinding = Pick<CaseResult, "detail" | "evidence" | "httpStatuses" | "observation" | "outcome">;
+type CaseFinding = Pick<
+  CaseResult,
+  "detail" | "evidence" | "httpStatuses" | "observation" | "outcome" | "testedExample"
+> &
+  Partial<Pick<CaseResult, "assertion">>;
 export function caseRole(caseId: string): Role | undefined {
   const scope = caseId.split("/")[0] ?? "";
   const roles = clauseById(scope)?.role.filter(isCoreRole);
@@ -192,16 +198,16 @@ export type ReviewFindings = ReadonlyMap<string, string>;
  * A mixed-evidence clause has two slots: the executable observations and a scoped review of
  * what they cannot establish. It passes once both pass.
  * A review-only clause has no executable slot: a failed review fails it, and a passing review is
- * counted as reviewed, not as a tested pass. Any other clause the matrix marks
- * partial has an open executable slot (its gap note) and stays Not verified, naming it. A
- * failed review is a failure; a missing review leaves the clause Not verified.
+ * counted as reviewed, not as a tested pass. A sample needs a same-run record
+ * of every passing case. A distinct gap still requires its own evidence.
  */
 function closeSlots(
   rollUp: ClauseRollUp,
   clause: ClauseEntry,
   role: Role,
   review: string | undefined,
-  gapNote: string | undefined
+  gapNote: string | undefined,
+  sampled: SampledPass | undefined
 ): ClauseRollUp {
   // A review-only clause has no executable slot. A failed scoped review is an observed failure.
   // A passing review stays "reviewed" in the readiness counts (clauseEvidenceOutcome); it is not a tested pass.
@@ -219,7 +225,16 @@ function closeSlots(
   if (rollUp.result !== "pass" && rollUp.result !== "advisory") {
     return rollUp;
   }
-  const gap = gapNote?.trim() || undefined;
+  const partial = clause.partial?.[role];
+  if (partial?.scope === "sample" && rollUp.result === "pass") {
+    return sampled
+      ? { ...rollUp, ...sampled }
+      : {
+          result: "not-verified",
+          reason: "Recorded examples from every passing case are required for this sampled duty.",
+        };
+  }
+  const gap = gapNote?.trim() || partial?.reason;
   if (mixed) {
     return review === "pass" || review === "not-applicable"
       ? rollUp
@@ -228,9 +243,7 @@ function closeSlots(
           reason: gap ?? "A scoped review of the part the cases cannot observe is missing.",
         };
   }
-  return isPartialFor(clause, role)
-    ? { result: "not-verified", reason: gap ?? "The cases exercise only part of this clause." }
-    : rollUp;
+  return partial ? { result: "not-verified", reason: gap ?? "The cases exercise only part of this clause." } : rollUp;
 }
 
 export function assessClause(
@@ -264,15 +277,29 @@ export function assessClause(
       observable: clause.observable,
       ...(gapNote ? { gapNote } : {}),
     });
-    const rollUp = closeSlots(executable, clause, role, reviews.get(`${clause.clauseId}/${role}`), gapNote);
+    let sampled: SampledPass | undefined;
+    if (
+      clause.partial?.[role]?.scope === "sample" &&
+      executable.result === "pass" &&
+      !roleCases.some(({ outcome }) => outcome === "advisory")
+    ) {
+      const passingCases = roleCases.filter(({ outcome }) => outcome === "pass");
+      const examples = passingCases.flatMap(({ caseId }) => recordedExample({ ...results.get(caseId), caseId }) ?? []);
+      if (examples.length === passingCases.length) {
+        sampled = sampledPass(examples);
+      }
+    }
+    const rollUp = closeSlots(executable, clause, role, reviews.get(`${clause.clauseId}/${role}`), gapNote, sampled);
     const reason = decidingDetail(rollUp.result, roleCases, results) ?? rollUp.reason;
-    return { role, result: rollUp.result, ...(reason ? { reason } : {}) };
+    return { ...rollUp, role, ...(reason ? { reason } : {}) };
   });
 
   for (const result of RESULT_PRECEDENCE) {
     const match = applicableByRole.find((entry) => entry.result === result);
     if (match) {
-      return { result, ...(match.reason ? { reason: match.reason } : {}), applicableByRole, cases };
+      const sample =
+        result === "pass" ? sampledPass(applicableByRole.flatMap((entry) => entry.testedOn ?? [])) : undefined;
+      return { result, ...(match.reason ? { reason: match.reason } : {}), ...sample, applicableByRole, cases };
     }
   }
   return {
