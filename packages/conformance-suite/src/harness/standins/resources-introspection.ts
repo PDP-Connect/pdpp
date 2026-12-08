@@ -371,6 +371,7 @@ export interface IntrospectionFront {
     readonly owner?: OwnerScope;
     readonly client?: { readonly grant: FixtureGrant; readonly bindings: Bindings };
     readonly provenance?: ProvenanceClass;
+    readonly validation?: { readonly at: number; readonly receivedAt: number; readonly expiresAt: number };
   }>;
   readonly clearCache: () => void;
   close: () => Promise<void>;
@@ -408,6 +409,7 @@ export async function startIntrospection(options: IntrospectionOptions): Promise
         active: true,
         pdpp_token_kind: "owner",
         subject_id: owner.subject,
+        ...(owner.operations && { scope: owner.operations.join(" ") }),
         pdpp_instance_bindings: owner.bindings,
       };
     }
@@ -686,7 +688,8 @@ export async function startIntrospection(options: IntrospectionOptions): Promise
       }
       bindings.set(instance_id, { source_id, instance_id, rs_instance });
     }
-    return { subject, bindings: [...bindings.values()] };
+    const operations = typeof answer.scope === "string" ? answer.scope.split(" ") : undefined;
+    return { subject, bindings: [...bindings.values()], ...(operations && { operations }) };
   }
 
   /** Mutate only the RS interpretation. The AS exchange has already been recorded. */
@@ -814,7 +817,7 @@ export async function startIntrospection(options: IntrospectionOptions): Promise
       return { refused: unauthorized("The token context expired before it arrived.") };
     }
     remember(token, answer, at);
-    return separatedAdmission(exchange, token, answer);
+    return { ...separatedAdmission(exchange, token, answer), validation: { at, receivedAt, expiresAt: expiry } };
   }
 
   async function admitLegacy(exchange: Exchange, token: string, inbound: number) {

@@ -87,7 +87,8 @@ export function separatedClientReads(
       version: string | undefined,
       grant: FixtureGrant,
       bindings: Bindings,
-      response: ServerResponse
+      response: ServerResponse,
+      redirectBlob?: () => string
     ) {
       response.setHeader("Request-Id", randomUUID());
       if (!selectResourceVersion(version, response)) {
@@ -117,7 +118,7 @@ export function separatedClientReads(
         reader = createFixtureResources(base, sources(), stored, blobs);
         readers.set(key, reader);
       }
-      reader.serve(url, path, grant, response);
+      reader.serve(url, path, grant, response, undefined, redirectBlob);
     },
   };
 }

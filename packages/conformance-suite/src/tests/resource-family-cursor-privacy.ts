@@ -1,0 +1,244 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+import { isDeepStrictEqual } from "node:util";
+import type { PdppResponse } from "../harness/http.ts";
+import type { AssertionOutcome } from "../report/result.ts";
+import {
+  dataOf,
+  decodedListReply,
+  decodedRecordReply,
+  defineCase,
+  grantOf,
+  idsOf,
+  input,
+  joinOutcomes,
+  Observation,
+  object,
+  settleResourceRequests,
+} from "./resource-family-kit.ts";
+
+const SAMPLES = 16;
+interface Opaque {
+  readonly reply: PdppResponse;
+  readonly value: string;
+}
+type Read = (query: Record<string, string>) => Promise<PdppResponse>;
+
+/** Compare on-the-wire strings only. Perfect separation across random 16+16 draws is very unlikely. */
+function separatesByOrdering(original: readonly Opaque[], changed: readonly Opaque[]) {
+  return (
+    original.every((left) => changed.every((right) => left.value < right.value)) ||
+    original.every((left) => changed.every((right) => left.value > right.value))
+  );
+}
+
+function separatesByEquality(original: readonly Opaque[], changed: readonly Opaque[]) {
+  const before = new Set(original.map(({ value }) => value));
+  const after = new Set(changed.map(({ value }) => value));
+  return before.size === 1 && after.size === 1 && original[0]?.value !== changed[0]?.value;
+}
+
+async function samples(read: Read, query: Record<string, string>, kind: "next_cursor" | "next_changes_since") {
+  const replies: PdppResponse[] = [];
+  for (let index = 0; index < SAMPLES; index += 1) {
+    // biome-ignore lint/performance/noAwaitInLoops: bounded sequential samples hold the store and clock fixed.
+    replies.push(await read(query));
+  }
+  return replies.map((reply) => {
+    const value = object(reply.json)[kind];
+    return {
+      reply,
+      value: input(
+        decodedListReply(reply) &&
+          object(reply.json).has_more === (kind === "next_cursor") &&
+          typeof value === "string" &&
+          value,
+        `A complete set of observed ${kind === "next_cursor" ? "page cursors" : "sync checkpoints"}.`
+      ),
+    };
+  });
+}
+
+export const CURSOR_PRIVACY_CASE = defineCase(
+  "opaque-cursors-dont-signal-hidden-changes",
+  ["RS-21c"],
+  async (family) => {
+    const open = input(
+      family.openSyncHistory,
+      "The target supplies no controlled clock for comparing cursor contexts."
+    );
+    const write = input(
+      family.controls?.write,
+      "The target supplies no operator control for a hidden field and excluded-instance edit."
+    );
+    const fullOwner = input(family.ownerToken, "The target supplies no owner credential to verify hidden writes.");
+    const narrowOwner = input(
+      family.fixture.ownerQuery?.pageCursor?.narrowerScope.token,
+      "The target supplies no restricted owner scope for the outside-instance comparison."
+    );
+    const fixture = await open();
+    const { instances, records, streams } = family.fixture.cast;
+    const { token } = await grantOf(family, [
+      {
+        name: streams.primary,
+        instanceIds: [instances.first],
+        fields: ["id", "title"],
+      },
+    ]);
+    const path = `/streams/${encodeURIComponent(streams.primary)}/records`;
+    const observe = (label: string) => new Observation(label, true);
+    const read =
+      (seen: Observation, owner: boolean): Read =>
+      (query) =>
+        seen.get(family, path, {
+          token: owner ? narrowOwner : token,
+          query: { ...query, ...(owner && { fields: "id,title" }) },
+        });
+    const arms = await settleResourceRequests(
+      [false, true].map(async (owner) => {
+        const seen = observe(owner ? "Owner cursor comparisons" : "Client cursor comparisons");
+        const get = read(seen, owner);
+        const initial = await get({ changes_since: "beginning", limit: "100" });
+        const { next_changes_since: checkpoint } = object(initial.json);
+        input(
+          decodedListReply(initial) &&
+            object(initial.json).has_more === false &&
+            dataOf(initial).some(({ id, instance_id }) => id === records.shared && instance_id === instances.first) &&
+            dataOf(initial).every(
+              ({ instance_id, data }) => instance_id === instances.first && !Object.hasOwn(object(data), "body")
+            ) &&
+            typeof checkpoint === "string" &&
+            checkpoint.length > 0,
+          "A complete projected sync with a separately excluded instance and a withheld field."
+        );
+        return { owner, checkpoint: checkpoint as string };
+      })
+    );
+
+    const trial = (label: string) =>
+      settleResourceRequests(
+        arms.map(async ({ owner, checkpoint }) => {
+          const seen = observe(`${owner ? "Owner" : "Client"} cursor trial under ${label}`);
+          const get = read(seen, owner);
+          const [page, syncPage, checkpointSample] = await settleResourceRequests([
+            samples(get, { limit: "1" }, "next_cursor"),
+            samples(get, { limit: "1", changes_since: "beginning" }, "next_cursor"),
+            samples(get, { limit: "100", changes_since: checkpoint }, "next_changes_since"),
+          ]);
+          input(
+            checkpointSample.every(({ reply }) => dataOf(reply).length === 0),
+            "Empty resumed sessions demonstrating that the sampled writes did not change the visible projection."
+          );
+          return { label, seen, page, syncPage, checkpoint: checkpointSample };
+        })
+      );
+    const baseline = await trial("unchanged scope");
+    const position = await settleResourceRequests(
+      arms.map(async ({ owner }) => {
+        const seen = observe(`${owner ? "Owner" : "Client"} first-page position comparison`);
+        const get = read(seen, owner);
+        const [page, syncPage] = await settleResourceRequests([
+          samples(get, { limit: "2" }, "next_cursor"),
+          samples(get, { limit: "2", changes_since: "beginning" }, "next_cursor"),
+        ]);
+        return { seen, page, syncPage };
+      })
+    );
+
+    const attestWrite = async (instanceId: string, id: string, field: "body" | "title", value: string) => {
+      await write({ kind: "patch", stream: streams.primary, instanceId, id, data: { [field]: value } });
+      const control = await observe("Independent owner write readback").get(
+        family,
+        `${path}/${encodeURIComponent(id)}`,
+        {
+          token: fullOwner,
+          query: { instance_id: instanceId },
+        }
+      );
+      input(
+        decodedRecordReply(control, id) &&
+          object(control.json).instance_id === instanceId &&
+          object(object(control.json).data)[field] === value,
+        "An ordinary control read verifying the independently written field."
+      );
+    };
+    await attestWrite(instances.first, records.shared, "body", "Withheld field edited in place");
+    const hidden = await trial("withheld field edit");
+    await attestWrite(instances.second, records.secondOnly, "title", "Edited outside the permitted instance");
+    const outside = await trial("excluded instance edit");
+    const before = fixture.now();
+    await fixture.advance(1);
+    input(
+      fixture.now() > before && fixture.retentionSeconds > 2,
+      "A controlled clock step that does not expire the baseline."
+    );
+    const timed = await trial("elapsed clock time");
+
+    const outcomes: AssertionOutcome[] = [];
+    const pagePositions = baseline.map((original, index) => ({
+      original,
+      later: input(position[index], "A position sample for each credential."),
+    }));
+    input(
+      pagePositions.every(({ original, later }) =>
+        (["page", "syncPage"] as const).every((key) => {
+          const [first] = original[key];
+          const originalIds = first ? idsOf(first.reply) : [];
+          return (
+            originalIds.length === 1 &&
+            later[key].every(({ reply }) => {
+              const ids = idsOf(reply);
+              return ids.length === 2 && ids[0] === originalIds[0];
+            })
+          );
+        })
+      ),
+      "The same first record with controlled, different continuation positions."
+    );
+    for (const { original, later } of pagePositions) {
+      for (const key of ["page", "syncPage"] as const) {
+        for (const { reply } of original[key]) {
+          later.seen.adopt(original.seen, reply);
+        }
+        later.seen.expect(
+          !separatesByOrdering(original[key], later[key]),
+          "Lexical cursor order did not distinguish the two sampled page positions.",
+          "Lexical cursor order perfectly distinguished the two sampled page positions.",
+          [...original[key], ...later[key]].map(({ reply }) => reply)
+        );
+      }
+      outcomes.push(
+        later.seen.sampledOutcome("RS-21c", "First-page cursor strings at two positions of ordinary and sync walks")
+      );
+    }
+    for (const comparisons of [hidden, outside, timed]) {
+      for (const [index, changed] of comparisons.entries()) {
+        const original = baseline[index] as (typeof baseline)[number];
+        for (const key of ["page", "syncPage", "checkpoint"] as const) {
+          const first = original[key][0]?.reply;
+          const sameProjection =
+            first !== undefined &&
+            [...original[key], ...changed[key]].every(({ reply }) => isDeepStrictEqual(dataOf(first), dataOf(reply)));
+          if (!sameProjection) {
+            changed.seen.unresolved(`the same visible projection for the ${changed.label} comparison`);
+            continue;
+          }
+          changed.seen.expect(
+            !(separatesByEquality(original[key], changed[key]) || separatesByOrdering(original[key], changed[key])),
+            `Opaque string equality and ordering did not distinguish the sampled ${changed.label}.`,
+            `Opaque string equality or ordering distinguished the sampled ${changed.label} despite identical visible rows.`,
+            [...original[key], ...changed[key]].map(({ reply }) => reply)
+          );
+        }
+        outcomes.push(
+          changed.seen.sampledOutcome(
+            "RS-21c",
+            `Sixteen repeated page and checkpoint comparisons with only ${changed.label}`
+          )
+        );
+      }
+    }
+    return joinOutcomes(outcomes);
+  }
+);

@@ -190,6 +190,19 @@ export class Observation {
   }
 }
 
+/** Drain every request before a failed arm lets the caller close its disposable fixture. */
+export async function settleResourceRequests<const Runs extends readonly unknown[]>(
+  pending: Runs
+): Promise<{ -readonly [Index in keyof Runs]: Awaited<Runs[Index]> }> {
+  const settled = await Promise.allSettled(pending);
+  return settled.map((result) => {
+    if (result.status === "rejected") {
+      throw result.reason;
+    }
+    return result.value;
+  }) as { -readonly [Index in keyof Runs]: Awaited<Runs[Index]> };
+}
+
 /**
  * One outcome for a record that several observations decide: a failure in any of them wins, then a
  * record not verified in any of them, else the first pass.

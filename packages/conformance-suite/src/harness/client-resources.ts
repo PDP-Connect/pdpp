@@ -220,7 +220,8 @@ export function createFixtureResources(
   base: string,
   sources: readonly ClientFixtureSource[],
   initialRecords: readonly ClientFixtureRecord[] = [DEFAULT_RECORD],
-  initialBlobs: readonly ClientFixtureBlob[] = [DEFAULT_BLOB]
+  initialBlobs: readonly ClientFixtureBlob[] = [DEFAULT_BLOB],
+  history?: import("./fixture-sync-history.ts").FixtureSyncHistory
 ) {
   let records = structuredClone(initialRecords);
   const blobs = structuredClone(initialBlobs);
@@ -314,7 +315,7 @@ export function createFixtureResources(
     });
   }
 
-  function serveBlob(url: URL, id: string, grant: FixtureGrant, response: ServerResponse) {
+  function serveBlob(url: URL, id: string, grant: FixtureGrant, response: ServerResponse, redirect?: () => string) {
     const instance = url.searchParams.get("instance_id");
     if (!(instance && validQuery(url.searchParams, ["instance_id"]))) {
       resourceError(response, 400, "invalid_request", "instance_id");
@@ -336,6 +337,10 @@ export function createFixtureResources(
     );
     if (!blob) {
       resourceError(response, 404, "blob_not_found");
+      return;
+    }
+    if (redirect) {
+      response.writeHead(302, { Location: redirect(), "Cache-Control": "no-store" }).end();
       return;
     }
     response.writeHead(200, {
@@ -371,6 +376,10 @@ export function createFixtureResources(
     const pageContext = JSON.stringify([context, since]);
     const page = cursor === null ? undefined : pages.get(cursor);
     const prior = since === null || since === "beginning" ? undefined : changes.get(since);
+    if (since !== null && cursor === null && history?.unavailable(since, context)) {
+      resourceError(response, 410, "cursor_expired");
+      return;
+    }
     if (
       (cursor !== null && page?.context !== pageContext) ||
       (since !== null && since !== "beginning" && prior?.context !== context)
@@ -391,7 +400,8 @@ export function createFixtureResources(
     const window = items.slice(offset, offset + limit);
     const hasMore = offset + limit < items.length;
     const nextCursor = hasMore ? randomUUID() : undefined;
-    const nextChanges = horizon && !hasMore ? randomUUID() : undefined;
+    const nextChanges =
+      horizon && !hasMore ? (history?.nextCheckpoint(context, atRevision) ?? randomUUID()) : undefined;
     const withheld = new Set(horizon?.withheld);
     const data = pageData(window, atRevision, withheld);
     const revisedHorizon = horizon ? { ...horizon, withheld } : undefined;
@@ -406,6 +416,7 @@ export function createFixtureResources(
     }
     if (nextChanges && revisedHorizon) {
       changes.set(nextChanges, revisedHorizon);
+      history?.retain(nextChanges, context, () => changes.delete(nextChanges));
     }
     resourceJson(response, 200, {
       object: "list",
@@ -503,9 +514,16 @@ export function createFixtureResources(
     servePage(url, grant, stream, fields, rows, response, contract);
   }
 
-  function serve(url: URL, path: ResourcePath, grant: FixtureGrant, response: ServerResponse, contract = "0.1") {
+  function serve(
+    url: URL,
+    path: ResourcePath,
+    grant: FixtureGrant,
+    response: ServerResponse,
+    contract = "0.1",
+    redirectBlob?: () => string
+  ) {
     if (path.kind === "blob") {
-      serveBlob(url, path.id, grant, response);
+      serveBlob(url, path.id, grant, response, redirectBlob);
       return;
     }
     if (!validQuery(url.searchParams, CORE_RESOURCE_QUERY[path.kind])) {

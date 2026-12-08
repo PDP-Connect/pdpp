@@ -27,6 +27,7 @@ import type {
   ResourceWrite,
 } from "../families/resources.ts";
 import { RESOURCE_FAULTS, RESOURCE_PROBE_HEADER } from "../families/resources.ts";
+import { fixtureSyncHistory } from "../fixture-sync-history.ts";
 import { request as observeRequest } from "../http.ts";
 import { closeLoopback, listenLoopback } from "../loopback.ts";
 import { revisedResourceSource } from "../resource-declaration-fixture.ts";
@@ -46,6 +47,7 @@ import { ownerData } from "./resources-owner-data.ts";
 import { providerActions } from "./resources-provider-actions.ts";
 import type { SeparatedResourceFault } from "./resources-separated.ts";
 import { separatedClientReads, separatedIssuer } from "./resources-separated.ts";
+import { startSignedResourceStorage } from "./resources-signed-storage.ts";
 import { forwardSecondResource, secondResource } from "./resources-topology.ts";
 
 const QUERY_BASE = "/v1";
@@ -119,6 +121,17 @@ export async function startResourceStandIn(
     readonly extension?: "core-only" | "registered-evidence";
     readonly collection?: ReturnType<typeof collectionHistory>;
     readonly failureProbe?: ResourceFailureKind;
+    readonly readFault?:
+      | "delete-selector-code"
+      | "floor-tombstone-data"
+      | "unsigned-location"
+      | "redirect-deadline-from-receipt"
+      | "page-cursor-ignores-view"
+      | "omit-stream-tombstone"
+      | "discard-unexpired-horizon"
+      | "owner-blob-ignores-read-operation"
+      | "owner-resolves-cross-source"
+      | "checkpoint-equality-follows-store-revision";
     readonly failureFault?: "8.L2431a" | "8.L2431b";
   } = {}
 ): Promise<
@@ -137,6 +150,7 @@ export async function startResourceStandIn(
   const issuedVersions = new Map<string, string>();
   let records: ClientFixtureRecord[] = seeded.initialRecords();
   let separated: ReturnType<typeof separatedIssuer> | undefined;
+  let signedStorage: Awaited<ReturnType<typeof startSignedResourceStorage>> | undefined;
   let issuerClock = Date.now;
   const clientReads = separatedClientReads(
     QUERY_BASE,
@@ -144,10 +158,12 @@ export async function startResourceStandIn(
     () => records,
     seeded.blob
   );
+  const syncHistory = fixtureSyncHistory(faults.readFault === "checkpoint-equality-follows-store-revision");
   const peer = await startClientFixture(undefined, undefined, undefined, undefined, {
     ...(faults.alternateResourceContract && { alternateResourceContract: faults.alternateResourceContract }),
     sources: seeded.sources,
     records,
+    syncHistory,
     blobs: [seeded.blob],
     clock: () => issuerClock(),
     mintAccessToken: (grant, expires) => separated?.issue(grant, expires) ?? randomUUID(),
@@ -159,7 +175,14 @@ export async function startResourceStandIn(
     [...records.map(owned.local), ...owned.seeded],
     seeded.blob,
     owned.fixture.scope.stream,
-    names.streams.primary
+    names.streams.primary,
+    {
+      ignoreView: faults.readFault === "page-cursor-ignores-view",
+      prematureHistoryLoss: faults.readFault === "discard-unexpired-horizon",
+      blobIgnoresReadOperation: faults.readFault === "owner-blob-ignores-read-operation",
+      resolveCrossSource: faults.readFault === "owner-resolves-cross-source",
+    },
+    syncHistory
   );
   const replaceRecords = () => {
     peer.replaceRecords(records);
@@ -359,6 +382,7 @@ export async function startResourceStandIn(
     return reply;
   }
 
+  const missingSelectorCode = faults.readFault === "delete-selector-code" ? "invalid_cursor" : "invalid_request";
   function applyOwnerDelete(exchange: Exchange): Reply {
     const match = RECORD_PATH.exec(exchange.path);
     const stream = decodeURIComponent(match?.groups?.stream ?? "");
@@ -375,7 +399,7 @@ export async function startResourceStandIn(
       if (active === "8.L2345c" && exchange.headers[RESOURCE_PROBE_HEADER] === "record-blob") {
         return { status: 204, headers: common, body: undefined };
       }
-      return failure(400, "invalid_request_error", "invalid_request", "instance_id");
+      return failure(400, "invalid_request_error", missingSelectorCode, "instance_id");
     }
     const target = records.find((row) => row.stream === stream && row.id === id && row.instance_id === instance);
     if (!target || active === "RS-1") {
@@ -451,7 +475,10 @@ export async function startResourceStandIn(
         response.writeHead(reply.status, reply.headers);
         response.end(reply.body);
       } else if (admitted.client) {
-        clientReads.serve(url, exchange.method, version, admitted.client.grant, admitted.client.bindings, response);
+        const { validation, client } = admitted;
+        const redirect =
+          validation && signedStorage ? signedStorage.redirect(validation, client.grant.expires_at) : undefined;
+        clientReads.serve(url, exchange.method, version, client.grant, client.bindings, response, redirect);
       } else {
         resourceError(response, 404, "not_found");
       }
@@ -574,6 +601,43 @@ export async function startResourceStandIn(
         }
         if (upstream.status === 404 && staleBlob?.key === key) {
           ({ reply } = staleBlob);
+        }
+      }
+      if (
+        faults.readFault === "omit-stream-tombstone" &&
+        owner &&
+        exchange.path === `${QUERY_BASE}/streams/${encodeURIComponent(names.streams.unrelated)}/records` &&
+        exchange.query.has("changes_since") &&
+        reply.status === 200
+      ) {
+        const body = object(parseJson(reply.body));
+        if (Array.isArray(body.data)) {
+          reply = jsonReply(
+            reply.status,
+            { ...body, data: body.data.filter((row: unknown) => object(row).deleted !== true) },
+            reply.headers
+          );
+        }
+      }
+      if (
+        faults.readFault === "floor-tombstone-data" &&
+        !owner &&
+        exchange.query.get("fields") === "created_at" &&
+        exchange.query.has("changes_since") &&
+        reply.status === 200
+      ) {
+        const body = object(parseJson(reply.body));
+        if (Array.isArray(body.data)) {
+          reply = jsonReply(
+            reply.status,
+            {
+              ...body,
+              data: body.data.map((row: unknown) =>
+                object(row).deleted === true ? { ...object(row), data: { id: object(row).id } } : row
+              ),
+            },
+            reply.headers
+          );
         }
       }
       if (attester && !owner && exchange.method === "GET" && RECORD_PATH.test(exchange.path) && reply.status === 200) {
@@ -887,6 +951,42 @@ export async function startResourceStandIn(
       ],
     },
     ownerToken,
+    openRecordReads: async () => {
+      const disposable = await startResourceStandIn(names, evidenceFixture, faults);
+      disposable.fault(active);
+      return { family: disposable, close: disposable.close };
+    },
+    openSyncHistory: () => {
+      const scope = owned.scopes.get(ownerToken);
+      const stored = [...records.map(owned.local), ...owned.seeded].filter(
+        (row) =>
+          row.subject === scope?.subject &&
+          scope.bindings.some(
+            ({ source_id, rs_instance }) => row.sourceId === source_id && row.instance_id === rs_instance
+          )
+      );
+      syncHistory.enable();
+      return Promise.resolve({
+        inventory: owned.declarations.map(({ name }) => {
+          const streamRecords = stored.filter((row) => row.stream === name);
+          const [seed] = streamRecords;
+          const disposableId = "sync-history-disposable";
+          return {
+            stream: name,
+            records: streamRecords.map(({ id, instance_id }) => ({ id, instanceId: instance_id })),
+            disposable: {
+              id: disposableId,
+              instanceId: seed?.instance_id ?? names.instances.first,
+              data: { ...seed?.data, id: disposableId },
+            },
+          };
+        }),
+        retentionSeconds: syncHistory.retention,
+        now: syncHistory.now,
+        advance: syncHistory.advance,
+        loseHistory: syncHistory.discard,
+      });
+    },
     openFailureProbe: (kind) => startResourceStandIn(names, undefined, { ...faults, failureProbe: kind }),
     traceFor: (requestId) =>
       Promise.resolve(limiterDenials.has(requestId) ? { kind: "rate-limit", denied: true } : null),
@@ -1022,14 +1122,21 @@ export async function startResourceStandIn(
     controls: { ...peer.tokenLifecycle.controls, write },
     grant: oauthGrant,
     introspection: introspection.facet,
-    openSeparatedResources: () => {
+    openSeparatedResources: async (options) => {
       if (!separated) {
         separated = separatedIssuer();
         issuerClock = () => introspection.now() * 1000;
         introspection.clearCache();
       }
-      return Promise.resolve({
+      if (options?.signedBlobRedirect && !signedStorage) {
+        signedStorage = await startSignedResourceStorage(seeded.blob.bytes, introspection.now, {
+          unsignedLocation: faults.readFault === "unsigned-location",
+          ageFromReceipt: faults.readFault === "redirect-deadline-from-receipt",
+        });
+      }
+      return {
         ...introspection.facet,
+        ...(signedStorage && { signedBlobStorage: signedStorage.authority }),
         delayNext: introspection.delayNext,
         unstoredInstance: introspection.unstoredInstance,
         clientTokenFormat: "self-contained-jwt",
@@ -1039,10 +1146,11 @@ export async function startResourceStandIn(
           peer.endGrant(grantId, "keep");
           return Promise.resolve();
         },
-      });
+      };
     },
     close: async () => {
       await closeLoopback(server);
+      await signedStorage?.close();
       await introspection.close();
       await peer.close();
     },

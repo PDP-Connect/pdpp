@@ -16,6 +16,7 @@ export interface OwnerBinding {
 
 export interface OwnerScope {
   readonly bindings: readonly OwnerBinding[];
+  readonly operations?: readonly string[];
   readonly subject: string;
 }
 
@@ -57,7 +58,7 @@ export interface OwnerStream {
 
 const OWNER = "stand-in-owner";
 const OTHER_OWNER = "stand-in-second-owner";
-const OTHER_SOURCE = "stand-in-second-source";
+const OTHER_SOURCE = "https://fixture.invalid/owner-alternate-source";
 const EXTRA_CONNECTION = "stand-in-extra-connection";
 const string = { type: "string" } as const;
 const dateTime = { type: "string", format: "date-time" } as const;
@@ -82,8 +83,30 @@ export function ownerData(names: ResourceNames, streams: readonly ResourceStream
   const otherSubject = bearer(OTHER_OWNER, binding(first));
   const source = bearer(OWNER, binding(first, OTHER_SOURCE, "other-source-handle"));
   const connection = bearer(OWNER, binding(EXTRA_CONNECTION));
+  const fullScope = [binding(first), binding(second)];
+  const subjectTrial = bearer(OTHER_OWNER, ...fullScope);
+  const narrower = bearer(OWNER, binding(first));
+  const foreignSourceHandle = "other-source-handle";
+  const crossSource = bearer(OWNER, ...fullScope, binding(first, OTHER_SOURCE, foreignSourceHandle));
+  const restrictedSource = bearer(OWNER, binding(first, OTHER_SOURCE));
+  const restrictedConnection = bearer(OWNER, binding(EXTRA_CONNECTION, SOURCE_ID, first));
+  const restrictedRead = [
+    randomBytes(24).toString("base64url"),
+    {
+      subject: OWNER,
+      bindings: fullScope,
+      operations: ["blob"],
+    },
+  ] as const;
+  const subjectTrialId = "cursor-other-subject";
   const scopes = new Map<string, OwnerScope>([
-    [token, { subject: OWNER, bindings: [binding(first), binding(second)] }],
+    [token, { subject: OWNER, bindings: fullScope, operations: ["record", "blob"] }],
+    crossSource,
+    restrictedSource,
+    restrictedConnection,
+    restrictedRead,
+    subjectTrial,
+    narrower,
     otherSubject,
     source,
     connection,
@@ -97,6 +120,7 @@ export function ownerData(names: ResourceNames, streams: readonly ResourceStream
     relationships: [],
   });
   const view = { id: "basic", label: "Titles", fields: ["title"] as readonly string[] };
+  const equivalentView = { ...view, id: "basic-alias" };
   const declarations = [
     ...streams.map((stream): OwnerStream => {
       const time = stream.consentTime;
@@ -119,7 +143,7 @@ export function ownerData(names: ResourceNames, streams: readonly ResourceStream
           cursor_field: time.field,
           query: { range_filters: { [time.field]: stream.name === primary ? ["gte", "gt", "lt"] : operators } },
         }),
-        ...(stream.name === primary && { views: [view] }),
+        ...(stream.name === primary && { views: [view, equivalentView] }),
       };
     }),
     makeStream(scopeStream, { label: string }),
@@ -156,6 +180,7 @@ export function ownerData(names: ResourceNames, streams: readonly ResourceStream
   const high = "2026-06-02T00:00:00Z";
   const tied = "2026-06-01T00:00:00Z";
   const seeded = [
+    row(primary, first, subjectTrialId, { title: "Other subject cursor control" }, OTHER_OWNER),
     row(scopeStream, first, "inside", { label: "inside" }),
     row(scopeStream, first, "outside-subject", { label: "outside-subject" }, OTHER_OWNER),
     row(scopeStream, first, "outside-source", { label: "outside-source" }, OWNER, OTHER_SOURCE),
@@ -179,6 +204,54 @@ export function ownerData(names: ResourceNames, streams: readonly ResourceStream
   ];
   const fixture: OwnerQueryFixture = {
     view: view.id,
+    blobScope: {
+      authorized: {
+        identity: { subject: OWNER, source: SOURCE_ID, connection: first },
+        operations: ["record", "blob"],
+      },
+      restrictions: [
+        {
+          dimension: "subject",
+          token: subjectTrial[0],
+          identity: { subject: OTHER_OWNER, source: SOURCE_ID, connection: first },
+          operations: ["record", "blob"],
+          control: { stream: scopeStream, id: "outside-subject" },
+        },
+        {
+          dimension: "source",
+          token: restrictedSource[0],
+          identity: { subject: OWNER, source: OTHER_SOURCE, connection: first },
+          operations: ["record", "blob"],
+          control: { stream: scopeStream, id: "outside-source" },
+        },
+        {
+          dimension: "connection",
+          token: restrictedConnection[0],
+          identity: { subject: OWNER, source: SOURCE_ID, connection: EXTRA_CONNECTION },
+          operations: ["record", "blob"],
+          control: { stream: scopeStream, id: "outside-connection" },
+        },
+        {
+          dimension: "operation",
+          token: restrictedRead[0],
+          identity: { subject: OWNER, source: SOURCE_ID, connection: first },
+          operations: ["blob"],
+        },
+      ],
+    },
+    crossSourceReference: {
+      ownerToken: crossSource[0],
+      source: OTHER_SOURCE,
+      stream: scopeStream,
+      id: "outside-source",
+      instanceId: foreignSourceHandle,
+      localTarget: { stream: names.streams.related, id: "f1" },
+    },
+    pageCursor: {
+      equivalentView: equivalentView.id,
+      otherSubject: { token: subjectTrial[0], visibleId: subjectTrialId },
+      narrowerScope: { token: narrower[0], excludedInstance: second },
+    },
     changeView: (fields) => {
       view.fields = [...fields];
       return Promise.resolve();

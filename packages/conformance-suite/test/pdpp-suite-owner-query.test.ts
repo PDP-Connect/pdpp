@@ -231,8 +231,22 @@ for (const fault of OWNER_QUERY_FAULTS) {
     const clean = await cleanExistingOutcomes();
     const counts = "8.L2071a/stream-list-counts-match-token-scope";
     assert.equal(clean[counts], "pass");
-    // An out-of-scope record also makes the owner listing disagree with its reported count.
-    const expected = fault === "8.L2236a" ? { ...clean, [counts]: "fail" } : clean;
+    // Scope leakage also changes the inventoried sync. Projection mistakes affect the
+    // client/owner comparison, and a nonempty hidden-change session cannot test cursor privacy.
+    const expected = { ...clean };
+    const syncInventory = "RS-7a/complete-sync-walk-and-expiry-on-every-stream";
+    const syncProjection = "RS-7c/sync-uses-client-grant-and-owner-projections";
+    const cursorPrivacy = "RS-21c/opaque-cursors-dont-signal-hidden-changes";
+    if (fault === "8.L2236a") {
+      expected[counts] = "fail";
+      expected[syncInventory] = "fail";
+    }
+    if (fault === "8.L2236b" || fault === "8.L2251c") {
+      expected[syncProjection] = "fail";
+    }
+    if (fault === "8.L2251c") {
+      expected[cursorPrivacy] = "not-verified";
+    }
     assert.deepEqual(await existingOutcomes(fault), expected);
   });
 }
