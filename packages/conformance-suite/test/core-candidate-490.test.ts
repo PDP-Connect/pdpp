@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import {
   attachCandidate490,
@@ -84,4 +85,39 @@ test("RS-14 uses only matched nonempty decoded views, and an observed failure wi
   assert.deepEqual(candidate490Report([...locked, { caseId, outcome: "fail" }]).applicability, []);
   assert.equal(JSON.stringify(locked), before);
   assert.deepEqual(candidate490Report(JSON.parse(before)).applicability, []);
+});
+
+const candidateDoc = readFileSync(new URL("../spec/candidates/490-optional-capabilities.md", import.meta.url), "utf8");
+const coreLines = readFileSync(new URL("../spec/spec-core.md", import.meta.url), "utf8").split("\n");
+
+function crosswalkRow(surface: string): string {
+  const row = candidateDoc.split("\n").find((line) => line.startsWith(`| ${surface}:`));
+  assert.ok(row, `Missing candidate crosswalk row: ${surface}`);
+  return row;
+}
+
+function coreContains(first: number, last: number, phrase: string): void {
+  assert.ok(coreLines.slice(first - 1, last).join("\n").includes(phrase), `Core ${first}-${last} does not contain: ${phrase}`);
+}
+
+test("freshness crosswalk cites the optional authority as well as the triggered duties", () => {
+  assert.ok(crosswalkRow("Freshness").includes("2175–2197"));
+  coreContains(2175, 2175, "A resource server MAY attach a `freshness` array");
+  coreContains(2175, 2197, "**Sync sessions.**");
+});
+
+test("processing crosswalk cites closed issuance, discovery, registration, and consent", () => {
+  assert.ok(crosswalkRow("Processing").includes("1126, 1144–1150, 1154–1176"));
+  coreContains(1126, 1126, "**Closed issuance.** The AS MUST reject");
+  coreContains(1144, 1150, "Absent or empty means the AS supports none.");
+  coreContains(1146, 1146, "**Registration.** Only this specification, or a profile registered");
+  coreContains(1154, 1176, "**Consent and evidence.** A client MUST request a processing permission in its own detail");
+});
+
+test("client disconnect separates Core's conditional duty, scenario, and proposed evidence rule", () => {
+  const row = crosswalkRow("Client disconnect");
+  assert.ok(row.includes("normative basis 1582; scenario row 2670"));
+  assert.ok(row.includes("signed-statement evidence slot is proposed by #490, not required by locked Core"));
+  coreContains(1582, 1582, "A client that offers the owner a way to disconnect it, or to end its access, MUST");
+  coreContains(2670, 2670, "| P4. Revocation at the owner's direction |");
 });
