@@ -710,6 +710,7 @@ const versioning = defineCase(
 
     // These identifiers cannot select 0.1. A server may support one as a distinct contract.
     const alternate = new Observation("Exact selection or refusal of alternate HTTP contracts", true);
+    const identity = new Observation("Alternate HTTP contract identifiers do not select 0.1", true);
     const aliasCode = new Observation("PDPP-Version aliases refused as unsupported_version", true);
     const aliasParam = new Observation("PDPP-Version aliases refused with param PDPP-Version", true);
     const aliasFallback = new Observation("PDPP-Version aliases served without a selected contract", true);
@@ -732,6 +733,14 @@ const versioning = defineCase(
         `${alias} selected its own contract or was refused without selection.`,
         `${alias} was neither selected exactly nor refused as unsupported without selection.`,
         "A protocol decision for the alternate HTTP contract"
+      );
+      identity.adopt(aliasCode, response);
+      identity.expectResponse(
+        response,
+        exactAlternate || (response.status === 400 && selected === null),
+        `${alias} did not select a different contract.`,
+        `${alias} was substituted with another contract or was served without confirming the selected identifier.`,
+        "A protocol decision for the alternate HTTP contract identifier"
       );
       if (exactAlternate) {
         continue;
@@ -834,12 +843,12 @@ const versioning = defineCase(
         "8.L2047a": main.outcome(),
         "8.L2482a": absentOutcome,
         "8.L2482c": joinOutcomes([exactOutcome, alternate.outcome()]),
-        "8.L2482e": alternate.outcome(),
+        "8.L2482e": identity.outcome(),
         "8.L2417a": aliasCode.outcome(),
         "8.L2417b": aliasParam.outcome(),
         "8.L2417c": aliasFallback.outcome(),
         "8.L2442e": malformedOutcome,
-        "8.L2498c": alternate.outcome(),
+        "8.L2498c": identity.outcome(),
         "8.L2484c": disclosure,
       },
     };
