@@ -13,7 +13,6 @@ import { PreconditionFailed } from "../harness/adapter.ts";
 import type {
   ClientActionResult,
   ClientCoreOperations,
-  ClientFixtureAuthorizationMetadata,
   PeerOutcomeMapping,
   SyncRecord,
 } from "../harness/client-adapter.ts";
@@ -28,13 +27,15 @@ import type {
   PassThroughErasureRecord,
   PassThroughGrant,
 } from "../harness/held-data-pass-through.ts";
+import type { CredentialControl } from "../harness/lifecycle-wire-trace.ts";
 import type { AccountPeer } from "./uu-account-peer.ts";
 import type { AccountAuthorizer, AccountAuthorizerInput, AuthorizedResult } from "./uu-api-authorize.ts";
 import { createAccountAuthorizer, FIXTURE_CLIENT_ID } from "./uu-api-authorize.ts";
 import { UU_API_DECLARATIONS } from "./uu-api-declarations.ts";
 import type { createUuLocalObserver, UuSeededGrantScope } from "./uu-api-observer.ts";
 import { parseTestCatalog } from "./uu-api-test-catalog.ts";
-import { wireTraceFromPeerLog } from "./uu-api-wire-trace.ts";
+import type { UuWireCapture } from "./uu-api-wire-trace.ts";
+import { issuedCredential, wireTraceFromPeerLog } from "./uu-api-wire-trace.ts";
 
 const IV_BYTES = 12;
 const TAG_BYTES = 16;
@@ -169,6 +170,8 @@ export interface UuApiEnvironment {
    * suite's fixture source, the isolated-reader cases can be arranged through `authorize`; unset, they name the missing input.
    */
   readonly testCatalogSource?: string;
+  /** Sanitized lifecycle fetches recorded independently by the launched UU process. */
+  readonly wireCapture?: () => readonly UuWireCapture[];
 }
 
 const missing = (input: string) => new PreconditionFailed(input);
@@ -196,7 +199,7 @@ const NO_AUTHORIZE =
   "A Vana Account-shaped peer, or a UU API hook that takes an AS directly: UU API starts a flow with a PAR to a Vana Account origin and trusts the callback only through Account's signed handoff, which the suite's PDPP AS peer does not issue.";
 
 const ACCOUNT_LIMIT =
-  "Authorization runs through the suite's Vana Account-shaped peer: UU API pushes its request to the peer, the peer relays the owner's decision from the suite's AS stand-in and signs the handoff UU API verifies, and UU API then discovers and redeems at the stand-in. The authorization request the cases read is the stand-in's copy of what UU API pushed, unchanged. UU API can name only a catalog source, so the cases are handed one catalog source and stream chosen at run time (the stand-in declares it), and field selection is not carried: UU API names its own catalog fields.";
+  "Authorization runs through the suite's Vana Account-shaped peer: UU API pushes its request to the peer, the peer relays the owner's decision from the suite's AS stand-in and signs the handoff UU API verifies, and UU API then discovers and redeems at the stand-in. The authorization request the cases read is the stand-in's copy of what UU API pushed, unchanged. UU API can name only a catalog source, so the cases are handed one catalog source and stream chosen at run time (the stand-in declares it), and explicitly requested fields and supported session terms are passed through to UU API.";
 
 const PASS_THROUGH_SOURCE =
   "UU API keeps grants and tokens, never record payloads: it forwards each page from the resource server to its application in the same request (docs/targets/uu-api.md).";
@@ -260,6 +263,7 @@ function decodeRecordPage(body: unknown): ClientActionResult {
 /** A grant as the peer's own authorization flow issues it: the access token and grant the peer's lifecycle endpoint knows. */
 export interface PeerIssuedGrant {
   readonly accessToken: string;
+  readonly controls: readonly CredentialControl[];
   readonly grantId: string;
   /** What the peer issued with a continuous grant, so the client holds the credential a real continuous grant carries. */
   readonly refreshToken?: string;
@@ -304,15 +308,34 @@ export async function issueGrantAtPeer(
   const issued = (await token.json()) as {
     access_token?: string;
     refresh_token?: string;
-    authorization_details?: { type?: string; grant?: { grant_id?: string } }[];
+    authorization_details?: { type?: string; grant?: { grant_id?: string; issued_at?: string } }[];
   };
-  const grantId = issued.authorization_details?.find((detail) => detail?.type === "https://pdpp.dev/data-access")?.grant
-    ?.grant_id;
+  const grant = issued.authorization_details?.find((detail) => detail?.type === FIXTURE_SELECTION.type)?.grant;
+  const grantId = grant?.grant_id;
   if (!(token.ok && issued.access_token && grantId)) {
     throw new Error(`The suite peer issued no access token for the fixture authorization (HTTP ${token.status}).`);
   }
+  const issuedAt = stampOf(grant?.issued_at);
+  const controls =
+    issuedAt === undefined
+      ? []
+      : [
+          issuedCredential(
+            { clientId, clientType: "public", grantIds: [grantId], issuedAt, kind: "access" },
+            issued.access_token
+          ),
+          ...(typeof issued.refresh_token === "string"
+            ? [
+                issuedCredential(
+                  { clientId, clientType: "public", grantIds: [grantId], issuedAt, kind: "refresh" },
+                  issued.refresh_token
+                ),
+              ]
+            : []),
+        ];
   return {
     accessToken: issued.access_token,
+    controls,
     grantId,
     ...(typeof issued.refresh_token === "string" ? { refreshToken: issued.refresh_token } : {}),
   };
@@ -392,17 +415,12 @@ export function createUuApiAdapter(
         undefined,
         entry ? { sources: fixtureSources(entry.declaration) } : undefined
       );
-      let advertised: ClientFixtureAuthorizationMetadata = {};
       const fixture = account
         ? {
             ...realFixture,
             close: async () => {
               accountPeer?.detach();
               await realFixture.close();
-            },
-            configureAuthorizationServer: (metadata: ClientFixtureAuthorizationMetadata) => {
-              advertised = metadata;
-              realFixture.configureAuthorizationServer?.(metadata);
             },
           }
         : realFixture;
@@ -412,6 +430,7 @@ export function createUuApiAdapter(
       /** One grant the peer issued, stored in UU API's disposable database and read through its own connection. */
       interface SeededGrant {
         readonly connectionId: string;
+        readonly controls?: readonly CredentialControl[];
         readonly grantId: string;
         readonly localScope?: UuSeededGrantScope;
       }
@@ -435,7 +454,7 @@ export function createUuApiAdapter(
             ? undefined
             : encryptUuApiToken(issued.refreshToken, environment.encryptionKey)
         );
-        return { ...stored, grantId: issued.grantId };
+        return { ...stored, controls: issued.controls, grantId: issued.grantId };
       };
       let connection: Promise<SeededGrant> | undefined;
       const seeded = () => {
@@ -654,7 +673,7 @@ export function createUuApiAdapter(
           throw missing(NO_READER);
         }
         accountPeer.attach({ fixtureUrl });
-        const authorized = await account.authorize(entry.selection, undefined);
+        const authorized = await account.authorize(entry.selection);
         return {
           close: () => {
             accountPeer.attach({ fixtureUrl: fixture.url });
@@ -717,6 +736,7 @@ export function createUuApiAdapter(
       const lifecycleWireTrace = async () => {
         const grant = await seedAnother();
         const before = fixture.requestLog().length;
+        const sentBefore = environment.wireCapture?.().length ?? 0;
         await callApp(
           new URL(`/app/api/v1/connections/${encodeURIComponent(grant.connectionId)}/lifecycle`, environment.baseUrl)
         );
@@ -724,7 +744,6 @@ export function createUuApiAdapter(
         const chosenAt = Date.now() - 5000;
         await postJson(grant, "disconnect", { disposition: "delete", reported_at: new Date(chosenAt).toISOString() });
         // The grant has ended, so its tokens can no longer report: ask UU API to recover lifecycle access for it.
-        const recoveriesBefore = accountPeer?.recoveries().length ?? 0;
         await callApp(
           new URL(
             `/app/api/v1/connections/${encodeURIComponent(grant.connectionId)}/lifecycle-recovery`,
@@ -741,16 +760,16 @@ export function createUuApiAdapter(
           clientId: entry?.registration.clientId ?? FIXTURE_CLIENT_ID,
           issuer: fixture.url,
           ownerChoice: { at: chosenAt, disposition: "delete" },
-          recoveries: accountPeer?.recoveries().slice(recoveriesBefore) ?? [],
+          accountOrigin: accountPeer?.origin,
+          clientCapture: environment.wireCapture?.().slice(sentBefore),
+          controls: grant.controls,
           requests: fixture.requestLog().slice(before),
         });
       };
       const { otherApp } = environment;
       return {
         appFacingOutput: () => appOutput.slice(),
-        authorize: account
-          ? (selection) => account.authorize(selection, advertised.detailTypes)
-          : () => Promise.reject(missing(NO_AUTHORIZE)),
+        authorize: account ? account.authorize : () => Promise.reject(missing(NO_AUTHORIZE)),
         coreOperations,
         fixture,
         heldDataPassThrough,

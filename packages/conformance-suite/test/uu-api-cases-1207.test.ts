@@ -7,14 +7,16 @@
 // the product: the judgement must fail with it on, and the same case must pass with it off.
 
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
 import { evaluateWire } from "../src/harness/lifecycle-wire-trace.ts";
 import { makeContext, runFamilyCase } from "../src/harness/runner.ts";
-import type { PushedRecovery } from "../src/targets/uu-account-peer.ts";
 import { createUuApiAdapter } from "../src/targets/uu-api-adapter.ts";
 import { SUITE_TEST_CATALOG_SOURCE, TEST_CATALOG_VARIABLE } from "../src/targets/uu-api-test-catalog.ts";
-import { wireTraceFromPeerLog } from "../src/targets/uu-api-wire-trace.ts";
+import type { UuWireCapture } from "../src/targets/uu-api-wire-trace.ts";
+import { captureUuFetch, readUuWireCapture, wireTraceFromPeerLog } from "../src/targets/uu-api-wire-trace.ts";
 import { CLIENT_CASES } from "../src/tests/client.ts";
 import { HELD_DATA_FAMILY_CASES } from "../src/tests/held-data-family.ts";
 import { LIFECYCLE_WIRE_OBSERVATION_CASES } from "../src/tests/lifecycle-wire-observation.ts";
@@ -26,6 +28,9 @@ const CLIENT_ONLY = /judge only what a client sent/u;
 
 async function outcomeOf(caseId: string, defect?: ModelDefect) {
   const model = await startUuRouteModel(new Set(defect ? [defect] : []));
+  const captureDirectory = mkdtempSync(join(tmpdir(), "uu-wire-"));
+  const capturePath = join(captureDirectory, "requests.jsonl");
+  const restore = captureUuFetch(capturePath);
   const adapter = createUuApiAdapter({
     appKey: MODEL_APP_KEY,
     baseUrl: model.baseUrl,
@@ -33,6 +38,7 @@ async function outcomeOf(caseId: string, defect?: ModelDefect) {
     encryptionKey: MODEL_KEY,
     otherApp: () => Promise.resolve({ appKey: MODEL_OTHER_APP_KEY }),
     seedGrant: model.seedGrant,
+    wireCapture: () => readUuWireCapture(capturePath),
   });
   try {
     const heldData = adapter.families?.heldData;
@@ -55,6 +61,8 @@ async function outcomeOf(caseId: string, defect?: ModelDefect) {
   } finally {
     await adapter.teardown();
     await model.close();
+    restore();
+    rmSync(captureDirectory, { recursive: true });
   }
 }
 
@@ -120,15 +128,21 @@ test("a trace the suite's own peer logged judges client groups only, never what 
   }
 });
 
-test("recovery requests the peer received are judged: one recovery detail passes, extra detail or authority fails", () => {
-  const row = { receivedAtMs: 1000, requestUri: "urn:x" };
+test("captured recovery egress is judged: one recovery detail passes, extra detail or authority fails", () => {
+  const row = {
+    clientId: "client",
+    kind: "recovery",
+    sentAt: 1000,
+    url: "http://account.invalid/api/pdpp/par",
+  } as const;
   const lifecycle = "https://pdpp.dev/grant-lifecycle";
-  const judge = (recoveries: readonly PushedRecovery[]) => {
+  const judge = (clientCapture: readonly UuWireCapture[]) => {
     const trace = wireTraceFromPeerLog({
       captureId: "peer",
       clientId: "client",
       issuer: "http://peer.invalid",
-      recoveries,
+      accountOrigin: "http://account.invalid",
+      clientCapture,
       requests: [],
     });
     const expected = { endpoint: trace.configuration?.endpoint ?? "", issuer: "http://peer.invalid", proofWindowMs: 0 };
@@ -150,4 +164,27 @@ test("recovery requests the peer received are judged: one recovery detail passes
 test("the launcher sets UU API's test catalog source to exactly the suite's fixture source", () => {
   const script = readFileSync(new URL("../scripts/uu-api-target.sh", import.meta.url), "utf8");
   assert.ok(script.includes(`export ${TEST_CATALOG_VARIABLE}='${JSON.stringify(SUITE_TEST_CATALOG_SOURCE)}'`));
+});
+
+test("a peer receipt does not create a client send or infer credential issuance", () => {
+  const trace = wireTraceFromPeerLog({
+    captureId: "receiver-only",
+    clientId: "client",
+    issuer: "http://peer.invalid",
+    requests: [
+      {
+        headers: { "content-type": "application/x-www-form-urlencoded" },
+        method: "POST",
+        path: "/grant-lifecycle",
+        query: {},
+        rawBody: "grant_id=other&token_type_hint=refresh_token",
+        receivedAtMs: 1000,
+        responseStatus: 401,
+      },
+    ],
+  });
+  assert.equal(trace.decisions[0]?.status, 401);
+  assert.deepEqual(trace.decisions[0]?.claims.form?.grantIds, ["other"]);
+  assert.deepEqual(trace.egress, []);
+  assert.deepEqual(trace.controls, []);
 });

@@ -45,7 +45,8 @@ if [[ "${1:-}" == inner ]]; then
     import pg from "pg"; import { drizzle } from "drizzle-orm/node-postgres"; import { migrate } from "drizzle-orm/node-postgres/migrator";
     const client = new pg.Client({ connectionString: process.env.DATABASE_URL }); await client.connect();
     await migrate(drizzle(client), { migrationsFolder: "drizzle" }); await client.end();' > "$UU_DIAGNOSTICS/migrate.log" 2>&1
-  VANA_MOKSHA_ACCOUNT_ORIGIN="http://127.0.0.1:$peer_port" VANA_MOKSHA_PDPP_CLIENT_ID=fixture-client \
+  UU_WIRE_CAPTURE="$UU_DIAGNOSTICS/uu-wire.jsonl" NODE_OPTIONS="--import=$here/src/targets/uu-api-wire-trace.ts" \
+    VANA_MOKSHA_ACCOUNT_ORIGIN="http://127.0.0.1:$peer_port" VANA_MOKSHA_PDPP_CLIENT_ID=fixture-client \
     ./node_modules/.bin/next dev --webpack --hostname 127.0.0.1 --port "$port" > "$UU_DIAGNOSTICS/uu-api.log" 2>&1 &
   uu_pid=$!
   for _ in $(seq 1 120); do

@@ -241,7 +241,7 @@ function shapeOf(details: unknown): string {
  * not a recovery push. A recovery request is accepted whatever else it carries, so a client that asks for more is
  * recorded rather than refused: the judgement belongs to the case, not to the peer.
  */
-function recoveryShapes(body: unknown): Omit<PushedRecovery, "receivedAtMs" | "requestUri">[] | undefined {
+export function recoveryShapes(body: unknown): Omit<PushedRecovery, "receivedAtMs" | "requestUri">[] | undefined {
   if (!(isObject(body) && Array.isArray(body.requests)) || body.requests.length === 0) {
     return;
   }

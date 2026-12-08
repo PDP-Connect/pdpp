@@ -35,7 +35,6 @@ const CATALOG_SOURCE = /catalog source this run chose/u;
 const RECORDS_ROUTE = /^\/app\/api\/v1\/connections\/conn_1\/records\/(?<stream>[^/]+)$/u;
 const NAMES_FIXTURE_SOURCE = /naming the suite's fixture source/u;
 const STREAM_MEMBER = /stream member view/u;
-const ACCOUNT_BROKER = /Account broker/u;
 const VANA_ACCOUNT = /Vana Account/u;
 const LOOPBACK = /loopback/u;
 const KEY = Buffer.alloc(32, 9).toString("base64");
@@ -184,7 +183,7 @@ async function standInUu(
     }
     if (url.pathname === "/app/api/v1/connect/sessions" && request.method === "POST") {
       const input = JSON.parse(await readBody(request)) as Record<string, unknown>;
-      const [source] = input.sources as { source: string }[];
+      const [source] = input.sources as { source: string; streams: readonly Record<string, unknown>[] }[];
       const purpose = (input.purpose_code as string | undefined) ?? "https://pdpp.dev/purpose/personalization";
       const description = input.purpose_description as string | undefined;
       if (input.processing_permissions !== undefined && !defects.has("forward-processing-permissions")) {
@@ -217,7 +216,8 @@ async function standInUu(
           id: catalog.uri,
           ...(defects.has("add-source-member") ? { declaration: "https://x.invalid/d" } : {}),
         },
-        streams: [{ fields: ["*"], name: catalog.stream, necessity: "required" }],
+        ...(input.retention === undefined ? {} : { retention: input.retention }),
+        streams: source.streams.map((stream) => ({ necessity: "required", ...stream })),
         type: "https://pdpp.dev/data-access",
       };
       const par = await fetch(`${accountOrigin}${ACCOUNT_PAR_PATH}`, {
@@ -643,13 +643,34 @@ test("through the peer, the authorization-request records read Pass on observed 
   }
 });
 
-test("CL-12 stays Not verified and names the exact missing input", async () => {
-  const { adapter, close } = await arrange();
+test("UU receives the app's fields, stream necessity, and retention terms", async () => {
+  const { family, close } = await arrange();
+  const client = await family.openClient();
   try {
-    const detail = await runCase(adapter.families ?? {}, CASE_IDS.detailType);
-    assert.equal(detail.outcome, "not-verified");
-    assert.match("missingInput" in detail ? detail.missingInput : "", ACCOUNT_BROKER);
+    const streams = [{ fields: ["id"], name: "items", necessity: "optional" }];
+    const retention = { max_duration: "P1D", on_expiry: "delete" };
+    const result = await client.authorize({ ...selectionOf(client), retention, streams });
+    assert.ok(result.ok);
+    const issued = client.fixture.issuedAuthorizations?.().at(-1)?.selection;
+    assert.deepEqual(issued?.streams, streams);
+    assert.deepEqual(issued?.retention, retention);
   } finally {
+    await client.fixture.close();
+    await close();
+  }
+});
+
+test("the unsupported metadata arm reaches UU and observes its push before discovery", async () => {
+  const { family, peer, close } = await arrange();
+  const client = await family.openClient();
+  try {
+    client.fixture.configureAuthorizationServer?.({ detailTypes: [] });
+    const baseline = peer.pushes().length;
+    await client.authorize(selectionOf(client));
+    assert.equal(peer.pushes().length, baseline + 1);
+    assert.ok(client.fixture.requestLog().some((request) => request.path === "/authorize"));
+  } finally {
+    await client.fixture.close();
     await close();
   }
 });

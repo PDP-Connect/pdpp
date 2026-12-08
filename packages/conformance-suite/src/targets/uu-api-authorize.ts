@@ -37,12 +37,17 @@ export function sessionBudgetFor(baseUrl: string): number {
   return LOOPBACK_HOSTS.has(new URL(baseUrl).hostname) ? Number.POSITIVE_INFINITY : HOSTED_SESSION_BUDGET;
 }
 const CATALOG_ATTEMPTS = 6;
+const SESSION_TERMS = [
+  "purpose_code",
+  "purpose_description",
+  "access_mode",
+  "retention",
+  "processing_permissions",
+] as const;
+const STREAM_MEMBERS = ["name", "fields", "necessity", "time_range", "resources", "processing_permissions"];
 const REFUSED_BY_CATALOG = ["unknown_source", "source_not_collectable", "stream_not_collectable", "unknown_stream"];
 
 export const FIXTURE_CLIENT_ID = "fixture-client";
-
-const NO_METADATA_GATE =
-  "A ruling on whether CL-12 binds a client whose authorization request goes to a Vana Account broker: UU API pushes the data-access detail to Account before it can know the owner's authorization server (Account's signed handoff names it afterwards), so there is no AS metadata to establish support before the request, and UU API refuses a server that does not advertise the type only at redemption. A peer cannot observe which of those the clause means.";
 
 const SESSION_LIMIT =
   "Another UU API connect session: test mode allows 25 sessions per account per day and this application has used its share.";
@@ -98,15 +103,7 @@ function unsupported(member: string): PreconditionFailed {
 
 /** The selection members UU API's session route can carry for the chosen source; anything else is a named missing input. */
 function checkExpressible(selection: ClientSelection, choice: CatalogChoice): void {
-  const allowed = [
-    "type",
-    "source",
-    "purpose_code",
-    "purpose_description",
-    "access_mode",
-    "streams",
-    "processing_permissions",
-  ];
+  const allowed = ["type", "source", "streams", ...SESSION_TERMS];
   for (const member of Object.keys(selection)) {
     if (!allowed.includes(member)) {
       throw unsupported(member);
@@ -130,7 +127,7 @@ function checkExpressible(selection: ClientSelection, choice: CatalogChoice): vo
   }
   for (const stream of chosen as Json[]) {
     for (const member of Object.keys(stream)) {
-      if (member !== "name" && member !== "fields") {
+      if (!STREAM_MEMBERS.includes(member)) {
         throw unsupported(`the stream member ${member}`);
       }
     }
@@ -160,10 +157,7 @@ export interface AccountAuthorizerInput {
 }
 
 export interface AccountAuthorizer {
-  readonly authorize: (
-    selection: ClientSelection,
-    advertisedTypes: readonly string[] | null | undefined
-  ) => Promise<AuthorizedResult>;
+  readonly authorize: (selection: ClientSelection, options?: undefined) => Promise<AuthorizedResult>;
   /** The catalog source this run authorizes against, as the stand-in AS declares it and as the cases name it. */
   readonly catalog: () => Promise<{
     readonly declaration: ClientFixtureSource;
@@ -187,26 +181,13 @@ export function createAccountAuthorizer({
   let lastCallback: string | undefined;
   const auth = { Authorization: `Bearer ${appKey}` };
 
-  /** The streams the selection names, in its order: the session asks for exactly what the case selected. */
-  const selectedStreams = (selection: ClientSelection): string[] =>
-    (selection.streams as readonly { name: string }[]).map(({ name }) => name);
-
   function sessionBody(selection: ClientSelection, choice: CatalogRow): string {
-    const terms: Json = {};
-    for (const member of ["purpose_code", "purpose_description", "access_mode"]) {
-      if (selection[member] !== undefined) {
-        terms[member] = selection[member];
-      }
-    }
-    // A processing permission is carried as given: UU API's own route decides whether to take it.
-    if (selection.processing_permissions !== undefined) {
-      terms.processing_permissions = selection.processing_permissions;
-    }
+    const terms = SESSION_TERMS.flatMap((member) =>
+      selection[member] === undefined ? [] : [[member, selection[member]]]
+    );
     return JSON.stringify({
-      ...terms,
-      sources: [
-        { source: choice.source, streams: selectedStreams(selection).map((name) => ({ fields: ["*"], name })) },
-      ],
+      ...Object.fromEntries(terms),
+      sources: [{ source: choice.source, streams: selection.streams }],
     });
   }
 
@@ -345,16 +326,14 @@ export function createAccountAuthorizer({
   }
 
   return {
-    async authorize(selection, advertisedTypes) {
-      checkExpressible(selection, await catalogChoice());
-      if (advertisedTypes !== undefined && !advertisedTypes?.includes(DATA_ACCESS)) {
-        throw new PreconditionFailed(NO_METADATA_GATE);
-      }
+    async authorize(selection) {
+      const choice = await catalogChoice();
+      checkExpressible(selection, choice);
       if (sessions >= sessionBudget) {
         throw new PreconditionFailed(SESSION_LIMIT);
       }
       sessions += 1;
-      const created = await postSession(sessionBody(selection, await catalogChoice()));
+      const created = await postSession(sessionBody(selection, choice));
       const createdBody: unknown = await created.json().catch(() => undefined);
       if (created.status === 429 && errorCodeOf(createdBody) === SESSION_LIMIT_CODE) {
         throw new PreconditionFailed(SESSION_LIMIT);

@@ -31,6 +31,7 @@ import type { CatalogChoice } from "./uu-api-authorize.ts";
 import { createUuLocalObserver } from "./uu-api-observer.ts";
 import type { RunSql } from "./uu-api-seed.ts";
 import { grantSeeder, runPsql, seedApp, tokenDueMaker } from "./uu-api-seed.ts";
+import { readUuWireCapture } from "./uu-api-wire-trace.ts";
 
 const PORT = /^\d{1,5}$/u;
 const LOCAL_SOCKET_DIRECTORY = /^\/[a-zA-Z0-9/_.-]+$/u;
@@ -114,6 +115,9 @@ async function openTarget(run: RunSql, encryptionKey: string, peerPort: number |
     commit: need("UU_COMMIT"),
     encryptionKey,
     seedGrant: grantSeeder(run, appId),
+    ...(process.env.UU_DIAGNOSTICS
+      ? { wireCapture: () => readUuWireCapture(join(need("UU_DIAGNOSTICS"), "uu-wire.jsonl")) }
+      : {}),
     makeTokenDue: tokenDueMaker(run, appId),
     ...(observerEnabled ? { observer: createUuLocalObserver(run) } : {}),
   });

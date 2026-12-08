@@ -106,6 +106,7 @@ test("peer grant setup resolves relative redirects and selects the data-access d
   try {
     assert.deepEqual(await issueGrantAtPeer(`http://127.0.0.1:${address.port}`), {
       accessToken: "fixture-token",
+      controls: [],
       grantId: "data-grant",
     });
   } finally {
@@ -137,7 +138,7 @@ test("peer grant setup selects a data-access detail after an unrelated detail", 
   assert.ok(address && typeof address !== "string");
   origin = `http://127.0.0.1:${address.port}`;
   try {
-    assert.deepEqual(await issueGrantAtPeer(origin), { accessToken: "fixture-token", grantId: "data-grant" });
+    assert.deepEqual(await issueGrantAtPeer(origin), { accessToken: "fixture-token", controls: [], grantId: "data-grant" });
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
