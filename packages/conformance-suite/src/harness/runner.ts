@@ -422,7 +422,11 @@ export class MissingFamilyInput extends Error {
 
   constructor(message: string, options: ErrorOptions & { readonly owner: MissingInputOwner }) {
     super(message, options);
-    this.owner = options.owner;
+    // The types make every suite thrower state the owner. A target module is plain code loaded at run time, and one written
+    // before the owner existed passes none: it names an input only the target can supply, so a missing owner is the target's.
+    // Reading `options.owner` there threw a TypeError out of the target's own throw, which the runner reported as a harness
+    // error and hid the input the target named.
+    this.owner = (options as { readonly owner?: MissingInputOwner } | undefined)?.owner ?? "target";
   }
 }
 

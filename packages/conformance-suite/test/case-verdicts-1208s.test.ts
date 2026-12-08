@@ -727,6 +727,24 @@ test("RS-17: an unrelated conflict on the unknown stream is ambiguous, and a pro
   assert.equal(clean?.outcome, "pass", JSON.stringify(clean));
 });
 
+test("a target module that names a missing input without an owner is the target's gap, not a harness error", async () => {
+  // A target module is plain code the suite loads at run time: it can be written against an earlier signature that took no
+  // owner. The input it names is one only the target can supply, so the verdict names it and blames the target.
+  const named = (message: string) =>
+    new (MissingFamilyInput as unknown as new (message: string) => MissingFamilyInput)(message);
+  const caseOf = (error: Error): FamilyCase<"resources"> => ({
+    caseId: "synthetic/missing-input-without-owner",
+    family: "resources",
+    requirements: requirementRecords(["RS-1"]),
+    run: () => Promise.reject(error),
+  });
+  const input = "An owner review of the pending request (review answered 403)";
+  const [family] = await runFamilyAssertions(caseOf(named(input)), { families: { resources: {} } } as never);
+  assert.equal(family?.outcome, "not-verified", JSON.stringify(family));
+  assert.equal(family?.outcome === "not-verified" ? family.cause : undefined, "target", JSON.stringify(family));
+  assert.equal(family?.outcome === "not-verified" ? family.missingInput : undefined, input);
+});
+
 test("a missing input's owner is typed: the suite's own gaps and per-record omissions are the suite's", async () => {
   // The runner reads the owner from the error's type, never from its message.
   const throwing = (error: Error): FamilyCase<"resources"> => ({
