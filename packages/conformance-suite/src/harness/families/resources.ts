@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { ConformanceFamily, FamilyControls, StandInFamily } from "../family.ts";
-import type { CapturedRequest } from "../http-evidence-shape.ts";
 import type { PdppResponse } from "../http.ts";
+import type { CapturedRequest } from "../http-evidence-shape.ts";
 
 const METHODS = new Set(["DELETE", "GET", "HEAD", "OPTIONS", "PATCH", "POST", "PUT"]);
 
@@ -207,11 +207,11 @@ export type IntrospectionAnswerChange =
 
 /** One call the resource server made to the authorization server's introspection endpoint, shape only. */
 export interface ResourceIntrospectionCall {
+  readonly active: boolean;
   /** Resource-server clock, in seconds, when the call was made. */
   readonly at: number;
   /** Shape of the decoded answer (captureBodyShape): no body text but closed enums. */
   readonly body: string;
-  readonly active: boolean;
   /** Whole seconds from the call to the answer's `exp`, when it has one. */
   readonly expiresIn?: number;
   /** The protected request this call served. */
@@ -238,10 +238,10 @@ export interface ResourceProtectedRequest {
  * controls a cooperating deployment offers. Absent means the target cannot supply the capture.
  */
 export interface ResourceIntrospectionFacet {
-  /** Change every later introspection answer for this bearer. `stream` names the stream "stream-dropped" drops. */
-  answer: (token: string, change: IntrospectionAnswerChange, stream?: string) => void;
   /** Move the resource server's clock forward, so cached introspection results age. */
   advance: (seconds: number) => void;
+  /** Change every later introspection answer for this bearer. `stream` names the stream "stream-dropped" drops. */
+  answer: (token: string, change: IntrospectionAnswerChange, stream?: string) => void;
   calls: () => readonly ResourceIntrospectionCall[];
   requests: () => readonly ResourceProtectedRequest[];
 }
