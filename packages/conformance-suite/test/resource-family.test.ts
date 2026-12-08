@@ -96,8 +96,6 @@ test("the cases take every identity from the family's fixture", async () => {
 
 const RS6_MISSING = [
   ["RS-22c/absent-or-invalid-time-excluded-everywhere", "decoded refusal or served record for invalid time"],
-  ["RS-21a/tokens-bind-to-their-query-context", "decoded token reused under another order reply"],
-  ["RS-21b/session-order-expansion-and-opaque-tokens", "decoded expansion refusal or returned session"],
   ["8.L2416a/owner-current-field-error", "A decoded owner-current refusal"],
   ["8.L2334a/single-read-returns-the-chosen-key", "decoded deciding resource exchange"],
   // A bare 404 cannot establish that a successful delete removed the selected record.
@@ -601,7 +599,7 @@ test("a missing-instance blob response without a structured error cannot verify 
   }
 });
 
-test("an unstructured session expansion 400 cannot establish refusal", async () => {
+test("an unstructured session expansion 400 fails the required refusal body", async () => {
   const peer = await startResourceStandIn();
   const front = await through(peer, {
     request: (url) =>
@@ -611,7 +609,7 @@ test("an unstructured session expansion 400 cannot establish refusal", async () 
   });
   try {
     const outcome = await collapsedFamilyCase(byId("RS-21b"), { families: { resources: front.family } });
-    assert.equal(outcome.outcome, "not-verified", JSON.stringify(outcome));
+    assert.equal(outcome.outcome, "fail", JSON.stringify(outcome));
   } finally {
     await front.close();
     await peer.close();
@@ -665,7 +663,7 @@ test("an opaque continuation token that holds the digits 2026 by chance is not a
   });
 });
 
-test("a continuation token that carries a stored timestamp still fails RS-21b, raw or encoded", async () => {
+test("a continuation token that carries a stored timestamp fails opacity, raw or encoded", async () => {
   for (const token of [
     "pos-2026-01-10T00:00:00Z",
     Buffer.from("2026-02-10T00:00:00Z").toString("base64url"),
@@ -673,8 +671,9 @@ test("a continuation token that carries a stored timestamp still fails RS-21b, r
   ]) {
     // biome-ignore lint/performance/noAwaitInLoops: one front at a time
     await withTokens(token, async (family) => {
-      const result = await collapsedFamilyCase(byId("RS-21b"), { families: { resources: family } });
-      assert.equal(result.outcome, "fail", `${token}: ${JSON.stringify(result)}`);
+      const results = await runFamilyAssertions(byId("RS-21b"), { families: { resources: family } });
+      const result = results.find(({ caseId }) => caseId.endsWith("@4.4-1"));
+      assert.equal(result?.outcome, "fail", `${token}: ${JSON.stringify(result)}`);
     });
   }
 });

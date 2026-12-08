@@ -21,8 +21,8 @@ test("RS-21a does not pass when the first changes_since page serves no resume to
           : undefined,
     },
     async (family) => {
-      const result = await runFamilyCase(byId("RS-21a"), { families: { resources: family } });
-      assert.equal(result.outcome, "not-verified", JSON.stringify(result));
+      const [result] = await runFamilyAssertions(byId("RS-21a"), { families: { resources: family } });
+      assert.equal(result?.outcome, "not-verified", JSON.stringify(result));
     }
   );
 });
@@ -43,8 +43,8 @@ test("RS-21a still fails an observed binding failure when the sync branch cannot
       },
     },
     async (family) => {
-      const result = await runFamilyCase(byId("RS-21a"), { families: { resources: family } });
-      assert.equal(result.outcome, "fail", JSON.stringify(result));
+      const [result] = await runFamilyAssertions(byId("RS-21a"), { families: { resources: family } });
+      assert.equal(result?.outcome, "fail", JSON.stringify(result));
     }
   );
 });
@@ -100,9 +100,9 @@ test("RS-21a does not take an inert 200 for the same-context sync control", asyn
       },
     },
     async (family) => {
-      const result = await runFamilyCase(byId("RS-21a"), { families: { resources: family } });
+      const [result] = await runFamilyAssertions(byId("RS-21a"), { families: { resources: family } });
       assert.equal(controls, 1);
-      assert.equal(result.outcome, "not-verified", JSON.stringify(result));
+      assert.equal(result?.outcome, "not-verified", JSON.stringify(result));
     }
   );
 });
@@ -127,9 +127,11 @@ test("RS-21a does not take a page cursor that repeats the first page for a conti
       },
     },
     async (family) => {
-      const result = await runFamilyCase(byId("RS-21a"), { families: { resources: family } });
+      const [result] = await runFamilyAssertions(byId("RS-21a"), { families: { resources: family } });
       assert.equal(controls, 1);
-      assert.equal(result.outcome, "fail", JSON.stringify(result));
+      assert.equal(result?.outcome, "not-verified", JSON.stringify(result));
+      const outcomes = await runFamilyAssertions(byId("RS-21a"), { families: { resources: family } });
+      assert.equal(outcomes.find(({ caseId }) => caseId.endsWith("@8.L2253a"))?.outcome, "pass");
     }
   );
 });
@@ -293,6 +295,86 @@ test("RS-21b is not passed by sessions that served nothing, because an absent to
     async (family) => {
       const result = await runFamilyCase(byId("RS-21b"), { families: { resources: family } });
       assert.notEqual(result.outcome, "pass", JSON.stringify(result));
+    }
+  );
+});
+
+test("an owner tombstone must name the same instance as the owner's original record", async () => {
+  await behind(
+    (peer) => ({
+      edit: (exchange, answer) => {
+        if (bearer(exchange) !== peer.ownerToken || !sinceOf(exchange) || beginsSync(exchange)) {
+          return answer;
+        }
+        const page = parsed(answer);
+        return json(answer, {
+          ...page,
+          data: rowsOf(page).map((row) =>
+            row.deleted === true ? { ...row, instance_id: "another-instance", data: {} } : row
+          ),
+        });
+      },
+    }),
+    async (family) => {
+      const results = await runFamilyAssertions(byId("RS-20d"), { families: { resources: family } });
+      assert.equal(results.find(({ caseId }) => caseId.endsWith("@RS-20d"))?.outcome, "fail");
+      assert.equal(results.find(({ caseId }) => caseId.endsWith("@RS-20c"))?.outcome, "pass");
+    }
+  );
+});
+
+test("a terminal sync checkpoint must work when the client starts its next session", async () => {
+  await behind(
+    {
+      edit: (exchange, answer) => {
+        const page = parsed(answer);
+        return beginsSync(exchange) && typeof page.next_changes_since === "string"
+          ? json(answer, { ...page, next_changes_since: "unissued-checkpoint" })
+          : answer;
+      },
+    },
+    async (family) => {
+      const results = await runFamilyAssertions(byId("RS-8"), { families: { resources: family } });
+      assert.equal(results.find(({ caseId }) => caseId.endsWith("@RS-8"))?.outcome, "fail");
+      assert.equal(results.find(({ caseId }) => caseId.endsWith("@4.4-14"))?.outcome, "pass");
+      assert.equal(results.find(({ caseId }) => caseId.endsWith("@4.4-15"))?.outcome, "pass");
+    }
+  );
+});
+
+test("readable token offsets fail the opacity row without deciding session order", async () => {
+  await behind(
+    {
+      edit: (exchange, answer) => {
+        const page = parsed(answer);
+        return beginsSync(exchange) && typeof page.next_changes_since === "string"
+          ? json(answer, { ...page, next_changes_since: "offset=42" })
+          : answer;
+      },
+    },
+    async (family) => {
+      const results = await runFamilyAssertions(byId("RS-21b"), { families: { resources: family } });
+      assert.equal(results.find(({ caseId }) => caseId.endsWith("@4.4-1"))?.outcome, "fail");
+      assert.equal(results.find(({ caseId }) => caseId.endsWith("@RS-21b"))?.outcome, "pass");
+    }
+  );
+});
+
+test("a changed cursor context requires the error type paired with invalid_cursor", async () => {
+  await behind(
+    {
+      edit: (exchange, answer) => {
+        if (!exchange.url.searchParams.has("order") || answer.status !== 400) {
+          return answer;
+        }
+        const body = parsed(answer);
+        return json(answer, { ...body, error: { ...(body.error as object), type: "permission_error" } });
+      },
+    },
+    async (family) => {
+      const results = await runFamilyAssertions(byId("RS-21a"), { families: { resources: family } });
+      assert.equal(results.find(({ caseId }) => caseId.endsWith("@8.L2247e"))?.outcome, "fail");
+      assert.equal(results.find(({ caseId }) => caseId.endsWith("@8.L2253a"))?.outcome, "pass");
     }
   );
 });

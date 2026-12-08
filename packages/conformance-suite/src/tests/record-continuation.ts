@@ -119,6 +119,13 @@ export function tokenDisclosure(token: string, markers: readonly TokenMarker[]):
   )?.kind;
 }
 
+const READABLE_POSITION = /(?:^|[?&{,])\s*"?(?:offset|position)"?\s*[=:]\s*\d+(?:$|[&},\s])/iu;
+
+/** Check for a numeric offset or position named as such in a common token encoding. */
+export function readableTokenPosition(token: string): boolean {
+  return tokenViews(token).some((view) => READABLE_POSITION.test(view.toString("utf8")));
+}
+
 const WITNESSES = [
   {
     key: "ctok-alpha-7f3a91",

@@ -7,18 +7,19 @@ import type { ResourcesFamily } from "../harness/families/resources.ts";
 import type { PdppResponse } from "../harness/http.ts";
 import type { FamilyCase } from "../harness/runner.ts";
 import type { AssertionOutcome } from "../report/result.ts";
-import { timeMarkers, tokenDisclosure } from "./record-continuation.ts";
+import { isConsentTimeValue } from "../source/consent-time.ts";
+import { readableTokenPosition, timeMarkers, tokenDisclosure } from "./record-continuation.ts";
 import { lateInsert } from "./resource-family-horizon.ts";
 import {
   dataOf,
-  decodedListReply,
   defineCase,
-  errorOf,
   grantOf,
   idsOf,
   input,
+  matchesResourceError,
   Observation,
   object,
+  observeLeg,
   resourceDecision,
   worst,
 } from "./resource-family-kit.ts";
@@ -33,6 +34,11 @@ const FULL_INSTANT = /^\d{4}-\d{2}-\d{2}T/u;
 const next = (response: { json?: unknown }) => object(response.json).next_changes_since;
 /** What a page answered, for a failure message: the status and the error code when there is one. */
 const answered = (response: PdppResponse) => response.status;
+const isSessionList = (response: PdppResponse) =>
+  response.status === 200 &&
+  object(response.json).object === "list" &&
+  Array.isArray(object(response.json).data) &&
+  typeof object(response.json).has_more === "boolean";
 
 /** The members a client tombstone carries, sorted, as one string. */
 const clientTombstoneShape = (row: Record<string, unknown>) =>
@@ -161,6 +167,31 @@ const delta: FamilyCase<"resources"> = {
   verdict: "per-record",
 };
 
+async function observeCheckpoint(family: ResourcesFamily, path: string, token: string, checkpoint: string | undefined) {
+  const seen = new Observation("Using the terminal checkpoint in the next changes_since session", true);
+  if (checkpoint === undefined) {
+    return {
+      outcome: "not-verified",
+      missingInput: "a terminal checkpoint to start the next changes_since session",
+    } as const;
+  }
+  const reply = await seen.get(family, path, { token, query: { changes_since: checkpoint, limit: "2" } });
+  if (matchesResourceError(reply, "cursor_expired")) {
+    return {
+      outcome: "not-verified",
+      missingInput: "a terminal checkpoint still within the target's history retention",
+    } as const;
+  }
+  seen.expectResponse(
+    reply,
+    isSessionList(reply),
+    "The reader started its next session with the terminal checkpoint.",
+    "The terminal checkpoint could not start a new session.",
+    "a response to the next session using its terminal checkpoint"
+  );
+  return seen.outcome();
+}
+
 const terminalOnly: FamilyCase<"resources"> = {
   ...defineCase(
     "continuation-token-on-the-terminal-page-only",
@@ -170,26 +201,21 @@ const terminalOnly: FamilyCase<"resources"> = {
       const paging = new Observation("Pages of a changes_since session", true);
       const terminal = new Observation("Terminal page of a changes_since session", true);
       const interim = new Observation("Non-terminal page of a changes_since session", true);
+      const path = `/streams/${names.primary}/records`;
       const { token } = await grantOf(family, [primaryGrant(family)]);
       let cursor: string | undefined;
-      let sawTerminal = false;
+      let terminalCheckpoint: string | undefined;
       let sawInterim = false;
       for (let pages = 0; pages < 10; pages += 1) {
         // biome-ignore lint/performance/noAwaitInLoops: each iteration records its exchange on the shared Observation, so the evidence order must follow the probe order.
-        const page = await paging.get(family, `/streams/${names.primary}/records`, {
+        const page = await paging.get(family, path, {
           token,
           query: { changes_since: "beginning", limit: "2", ...(cursor ? { cursor } : {}) },
         });
-        const body = object(page.json);
-        if (
-          page.status !== 200 ||
-          body.object !== "list" ||
-          !Array.isArray(body.data) ||
-          typeof body.has_more !== "boolean"
-        ) {
+        if (!isSessionList(page)) {
           break;
         }
-        const more = body.has_more;
+        const more = object(page.json).has_more;
         if (more) {
           sawInterim = true;
           interim.adopt(paging, page);
@@ -200,11 +226,11 @@ const terminalOnly: FamilyCase<"resources"> = {
             [page]
           );
         } else {
-          sawTerminal = true;
           terminal.adopt(paging, page);
           const checkpoint = next(page);
+          terminalCheckpoint = typeof checkpoint === "string" && checkpoint.length > 0 ? checkpoint : undefined;
           terminal.expect(
-            typeof checkpoint === "string" && checkpoint.length > 0,
+            terminalCheckpoint !== undefined,
             `Page ${pages + 1} was terminal and carried next_changes_since.`,
             `Page ${pages + 1} was terminal but carried no next_changes_since.`,
             [page]
@@ -216,7 +242,7 @@ const terminalOnly: FamilyCase<"resources"> = {
         }
         cursor = nextCursor;
       }
-      if (!sawTerminal) {
+      if (terminalCheckpoint === undefined && !terminal.failed) {
         terminal.unresolved("the terminal page of the session");
       }
       if (!sawInterim) {
@@ -226,7 +252,7 @@ const terminalOnly: FamilyCase<"resources"> = {
       const continuing = interim.outcome();
       return {
         byRecord: {
-          "RS-8": worst(ending, continuing),
+          "RS-8": worst(ending, continuing, await observeCheckpoint(family, path, token, terminalCheckpoint)),
           "4.4-14": ending,
           "8.12-19": ending,
           "4.4-15": continuing,
@@ -291,23 +317,43 @@ const ownerTombstones: FamilyCase<"resources"> = {
     const clientFirst = await sync(clients, token, "beginning");
     const ownerResume = next(ownerFirst ?? {});
     const clientResume = next(clientFirst);
-    await write({ kind: "remove", stream: names.primary, instanceId: instances.first, id: records.deletable });
-    if (owner && ownerFirst?.status === 200 && typeof ownerResume === "string" && ownerResume.length > 0) {
-      const second = await sync(owned, owner, ownerResume);
-      const gone = dataOf(second).find((row) => row.deleted === true);
-      owned.expect(
-        gone?.removal === "deleted",
-        "The owner tombstone named the removal as deleted.",
-        "The owner tombstone did not name the required removal reason.",
-        second.status === 200 && Array.isArray(object(second.json).data) ? [second] : []
+    const ownerRecord =
+      ownerFirst &&
+      dataOf(ownerFirst).find(
+        (row) => row.id === records.deletable && row.stream === names.primary && row.deleted !== true
       );
-      owned.expect(
-        typeof gone?.deleted_at === "string" && typeof gone?.emitted_at === "string",
-        "A deletion carried deleted_at and emitted_at.",
-        "A deletion did not carry deleted_at and emitted_at."
+    await write({ kind: "remove", stream: names.primary, instanceId: instances.first, id: records.deletable });
+    if (
+      owner &&
+      ownerFirst &&
+      isSessionList(ownerFirst) &&
+      typeof ownerRecord?.instance_id === "string" &&
+      typeof ownerResume === "string" &&
+      ownerResume.length > 0
+    ) {
+      const second = await sync(owned, owner, ownerResume);
+      const gone = dataOf(second).filter((row) => row.deleted === true);
+      owned.expectResponse(
+        second,
+        isSessionList(second) &&
+          gone.length === 1 &&
+          gone.every(
+            (row) =>
+              row.object === "record" &&
+              row.id === ownerRecord.id &&
+              row.instance_id === ownerRecord.instance_id &&
+              row.stream === names.primary &&
+              row.removal === "deleted" &&
+              !("data" in row) &&
+              isConsentTimeValue(row.deleted_at, "date-time") &&
+              isConsentTimeValue(row.emitted_at, "date-time")
+          ),
+        "The deleted record produced one owner tombstone, with the same identity and both deletion times.",
+        "The owner deletion did not produce exactly one correctly shaped tombstone for the same record.",
+        "a resumed owner session after deleting a record visible at its opening horizon"
       );
     } else if (ownerFirst) {
-      owned.unresolved("A successful opening owner sync page with a terminal checkpoint before deletion");
+      owned.unresolved("An opening owner session with the record to be deleted and a terminal checkpoint");
     }
     if (clientFirst.status === 200 && typeof clientResume === "string" && clientResume.length > 0) {
       const second = await sync(clients, token, clientResume);
@@ -333,107 +379,118 @@ const ownerTombstones: FamilyCase<"resources"> = {
       clients.unresolved("A successful opening client sync page with a terminal checkpoint before deletion");
     }
     const ownerOutcome: AssertionOutcome = owner
-      ? owned.outcome()
+      ? owned.sampledOutcome("RS-20d", "Owner tombstone after deletion of a record visible at the previous horizon")
       : { outcome: "not-verified", missingInput: "Owner token for the store" };
     return { byRecord: { "RS-20d": ownerOutcome, "RS-20c": clients.outcome() } };
   }),
   verdict: "per-record",
 };
 
-const binding = defineCase(
-  "tokens-bind-to-their-query-context",
-  ["RS-21a", "8.L2247e", "8.L2253c", "8.L2253a"],
-  // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: Keep independent cursor and sync decisions in one ordered Observation.
-  async (family) => {
-    const { streams: names } = family.fixture.cast;
-    const seen = new Observation("Reusing continuation tokens", true);
-    const path = `/streams/${names.primary}/records`;
-    const selection = { ...primaryGrant(family), fields: ["id", "title", "created_at"] };
-    const { token } = await grantOf(family, [selection]);
-    /** Only attributable list/error replies may decide comparisons. */
-    const isList = (response: PdppResponse) =>
-      response.status === 200 &&
-      Array.isArray(object(response.json).data) &&
-      typeof object(response.json).has_more === "boolean";
-    const isError = (response: PdppResponse) =>
-      response.status >= 400 &&
-      response.status < 500 &&
-      ![408, 429].includes(response.status) &&
-      typeof errorOf(response).code === "string" &&
-      typeof errorOf(response).type === "string";
-    const compare = (response: PdppResponse, matches: boolean, label: string) =>
-      seen.expectDecision(
-        isList(response) || isError(response)
-          ? { decision: "decoded", matches, reply: response }
-          : { decision: "missing", missingInput: `a decoded ${label} reply` },
-        `The ${label} matched its protocol requirement.`,
-        `The decoded ${label} contradicted its protocol requirement.`
+async function rejectReuse(
+  seen: Observation,
+  family: ResourcesFamily,
+  path: string,
+  what: string,
+  request: Parameters<Observation["get"]>[2]
+) {
+  const response = await seen.get(family, path, request);
+  seen.expectResponse(
+    response,
+    matchesResourceError(response, "invalid_cursor"),
+    `The server refused the token reused ${what} as invalid_cursor.`,
+    `The server did not answer invalid_cursor for the token reused ${what}.`,
+    `a reply to the token reused ${what}`
+  );
+}
+
+const binding: FamilyCase<"resources"> = {
+  ...defineCase(
+    "tokens-bind-to-their-query-context",
+    ["RS-21a", "8.L2247e", "8.L2253c", "8.L2253a"],
+    async (family) => {
+      const path = `/streams/${family.fixture.cast.streams.primary}/records`;
+      const page = new Observation("Reusing a page cursor", true);
+      const sync = new Observation("Reusing an incremental sync checkpoint", true);
+      const selection = { ...primaryGrant(family), fields: ["id", "title", "created_at"] };
+      const { token } = await grantOf(family, [selection]);
+      await observeLeg(page, async () => {
+        const query = { limit: "2" };
+        const first = await page.get(family, path, { token, query });
+        const value = object(first.json).next_cursor;
+        if (!isSessionList(first) || typeof value !== "string" || value.length === 0) {
+          page.unresolved("an opening client list with a page cursor");
+          return;
+        }
+        const cursor = value;
+        const control = await page.get(family, path, { token, query: { ...query, cursor } });
+        const firstIds = new Set(idsOf(first));
+        if (!(isSessionList(control) && dataOf(control).length) || idsOf(control).some((id) => firstIds.has(id))) {
+          page.unresolved("a same-context page cursor that reaches a subsequent page");
+          return;
+        }
+        const mismatch = (what: string, request: Parameters<Observation["get"]>[2]) =>
+          rejectReuse(page, family, path, what, request);
+        await mismatch("under another order", { token, query: { ...query, cursor, order: "asc" } });
+        await mismatch("with other fields", { token, query: { ...query, cursor, fields: "id" } });
+        await mismatch("as a changes_since token", { token, query: { ...query, changes_since: cursor } });
+        const other = await grantOf(family, [selection]);
+        await mismatch("under another grant", { token: other.token, query: { ...query, cursor } });
+        const owner = family.ownerToken;
+        const ownerFirst = owner ? await page.get(family, path, { token: owner, query }) : undefined;
+        const ownerCursor = object(ownerFirst?.json).next_cursor;
+        if (owner && ownerFirst && isSessionList(ownerFirst) && typeof ownerCursor === "string") {
+          const ownerControl = await page.get(family, path, { token: owner, query: { ...query, cursor: ownerCursor } });
+          const ownerIds = new Set(idsOf(ownerFirst));
+          if (
+            isSessionList(ownerControl) &&
+            dataOf(ownerControl).length &&
+            idsOf(ownerControl).every((id) => !ownerIds.has(id))
+          ) {
+            await mismatch("under the owner's scope", { token: owner, query: { ...query, cursor } });
+            await mismatch("by a client, from the owner's scope", { token, query: { ...query, cursor: ownerCursor } });
+          }
+        }
+      });
+      await observeLeg(sync, async () => {
+        const query = { limit: "100" };
+        const first = await sync.get(family, path, { token, query: { ...query, changes_since: "beginning" } });
+        const resume = next(first);
+        if (!isSessionList(first) || typeof resume !== "string" || resume.length === 0) {
+          sync.unresolved("an opening client sync list with a terminal checkpoint");
+          return;
+        }
+        const control = await sync.get(family, path, { token, query: { ...query, changes_since: resume } });
+        if (!isSessionList(control) || typeof next(control) !== "string") {
+          sync.unresolved("a same-context checkpoint that starts a subsequent changes_since session");
+          return;
+        }
+        const mismatch = (what: string, request: Parameters<Observation["get"]>[2]) =>
+          rejectReuse(sync, family, path, what, request);
+        await mismatch("with other fields", { token, query: { ...query, changes_since: resume, fields: "id" } });
+        await mismatch("as a page cursor", { token, query: { ...query, cursor: resume } });
+        const other = await grantOf(family, [selection]);
+        await mismatch("under another grant", { token: other.token, query: { ...query, changes_since: resume } });
+      });
+      const pageOutcome = page.sampledOutcome(
+        "RS-21a",
+        "Page cursor reuse with changed order, fields, token space, and grant"
       );
-    const mismatch = async (what: string, request: Parameters<typeof seen.get>[2]) => {
-      const response = await seen.get(family, path, request);
-      compare(response, response.status === 400 && errorOf(response).code === "invalid_cursor", `token reused ${what}`);
-    };
-    const firstPage = await seen.get(family, path, { token, query: { limit: "2" } });
-    const cursor = object(firstPage.json).next_cursor;
-    if (typeof cursor === "string") {
-      // The control: the same context continues, so a refusal below is a decision about the changed dimension.
-      const same = await seen.get(family, path, { token, query: { limit: "2", cursor } });
-      // A continuation is a decoded list that goes on from the first page, not an empty page or a repeat of it.
-      const firstIds = new Set(idsOf(firstPage));
-      const continued = isList(same) && dataOf(same).length > 0 && idsOf(same).every((id) => !firstIds.has(id));
-      compare(same, continued, "same-context page continuation");
-      if (!continued) {
-        return seen.outcome();
-      }
-      await mismatch("under another order", { token, query: { limit: "2", cursor, order: "asc" } });
-      await mismatch("with other fields", { token, query: { limit: "2", cursor, fields: "id" } });
-      await mismatch("as a changes_since token", { token, query: { limit: "2", changes_since: cursor } });
-      if (seen.failed) {
-        return seen.outcome();
-      }
-      const other = await grantOf(family, [selection]);
-      await mismatch("under another grant", { token: other.token, query: { limit: "2", cursor } });
-      // The owner scope is judged only where the owner can read the list at all; that is RS-13's subject.
-      const ownerPage = family.ownerToken
-        ? await seen.get(family, path, { token: family.ownerToken, query: { limit: "2" } })
-        : undefined;
-      const ownerCursor = object(ownerPage?.json).next_cursor;
-      if (family.ownerToken && ownerPage?.status === 200 && typeof ownerCursor === "string") {
-        await mismatch("under the owner's scope", { token: family.ownerToken, query: { limit: "2", cursor } });
-        await mismatch("by a client, from the owner's scope", { token, query: { limit: "2", cursor: ownerCursor } });
-      }
-    } else {
-      if (!isList(firstPage)) {
-        return seen.unobservable("a decoded opening client page");
-      }
-      seen.expect(false, "", "The decoded first page carried no next_cursor.");
-    }
-    const session = await seen.get(family, path, { token, query: { changes_since: "beginning", limit: "100" } });
-    const resume = next(session);
-    if (typeof resume === "string") {
-      const same = await seen.get(family, path, { token, query: { changes_since: resume, limit: "100" } });
-      // A continued session is a decoded list that ends in a checkpoint of its own; a bare 200 shows neither.
-      const continued = isList(same) && typeof next(same) === "string";
-      compare(same, continued, "same-context sync continuation");
-      if (!continued) {
-        return seen.outcome();
-      }
-      await mismatch("with other fields", { token, query: { changes_since: resume, fields: "id", limit: "100" } });
-      await mismatch("as a page cursor", { token, query: { cursor: resume, limit: "100" } });
-      if (seen.failed) {
-        return seen.outcome();
-      }
-      const other = await grantOf(family, [selection]);
-      await mismatch("under another grant", { token: other.token, query: { changes_since: resume, limit: "100" } });
-    } else {
-      // No sync token to reuse: what was seen on the page cursors stands, and otherwise the sync binding is unobserved.
-      return seen.unobservable(
-        `A first changes_since page that carries next_changes_since (the first sync page returned ${answered(session)})`
+      const syncOutcome = sync.sampledOutcome(
+        "RS-21a",
+        "Sync checkpoint reuse with changed fields, token space, and grant"
       );
+      return {
+        byRecord: {
+          "RS-21a": worst(pageOutcome, syncOutcome),
+          "8.L2247e": pageOutcome,
+          "8.L2253a": syncOutcome,
+          "8.L2253c": syncOutcome,
+        },
+      };
     }
-    return seen.outcome();
-  }
-);
+  ),
+  verdict: "per-record",
+};
 
 // One exchange, four observations: the session's order decides RS-21b; its refusal of expand[] decides
 // 8.12-27; the readable-position check on each token decides 4.4-1 and 4.4-3.
@@ -463,23 +520,21 @@ const sessionShape: FamilyCase<"resources"> = {
         `The session order was ${order || `empty (${answered(session)})`}.`,
         "A protocol decision for the session resource-server reply"
       );
-      const expanded = await expansion.get(family, `/streams/${names.primary}/records`, {
-        token,
-        query: { changes_since: "beginning", "expand[]": "folder" },
-      });
-      expansion.expectDecision(
-        resourceDecision(
+      for (const query of [{ "expand[]": "folder" }, { "expand_limit[folder]": "1" }]) {
+        // biome-ignore lint/performance/noAwaitInLoops: keep each independent exchange in receipt order.
+        const expanded = await expansion.get(family, `/streams/${names.primary}/records`, {
+          token,
+          query: { changes_since: "beginning", ...query },
+        });
+        const parameter = Object.keys(query).join("");
+        expansion.expectResponse(
           expanded,
-          () =>
-            expanded.status === 400 &&
-            errorOf(expanded).code === "invalid_request" &&
-            errorOf(expanded).type === "invalid_request_error",
-          "decoded expansion refusal or returned session",
-          decodedListReply(expanded)
-        ),
-        "expand[] on changes_since was refused.",
-        `expand[] on changes_since returned ${expanded.status}.`
-      );
+          matchesResourceError(expanded, "invalid_request"),
+          `${parameter} on changes_since was refused.`,
+          `${parameter} on changes_since did not return invalid_request.`,
+          `a reply to ${parameter} on changes_since`
+        );
+      }
       const resume = next(session);
       const plain = await pageCursor.get(family, `/streams/${names.primary}/records`, { token, query: { limit: "2" } });
       // The instants this store actually holds, read from what it returned: a bare year is not a disclosure.
@@ -499,7 +554,7 @@ const sessionShape: FamilyCase<"resources"> = {
           ...(decoded ? [decoded] : []),
         ];
         syncToken.expect(
-          leaks.length === 0,
+          leaks.length === 0 && !readableTokenPosition(resume),
           "next_changes_since carried no readable position or value.",
           "next_changes_since revealed readable position or value.",
           [session]
@@ -516,7 +571,7 @@ const sessionShape: FamilyCase<"resources"> = {
           ...(decoded ? [decoded] : []),
         ];
         pageCursor.expect(
-          leaks.length === 0,
+          leaks.length === 0 && !readableTokenPosition(cursor),
           "next_cursor carried no readable position or value.",
           "next_cursor revealed readable position or value.",
           [plain]
@@ -529,7 +584,7 @@ const sessionShape: FamilyCase<"resources"> = {
       const cursorOutcome = pageCursor.outcome();
       return {
         byRecord: {
-          "RS-21b": worst(sessionSeen.outcome(), expansionOutcome, syncOutcome, cursorOutcome),
+          "RS-21b": worst(sessionSeen.outcome(), expansionOutcome),
           "8.12-27": expansionOutcome,
           "4.4-1": syncOutcome,
           "4.4-3": cursorOutcome,
