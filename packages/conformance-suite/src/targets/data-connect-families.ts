@@ -82,7 +82,9 @@ export const DATA_CONNECT_UNAVAILABLE = {
     "A disposable OAuth/RAR selection fixture: Data Connect serves PAR, owner review and approval, but its consent review takes no owner stream or field choices on a single request and it refuses the Core minimum and necessity request members, so this target supplies no selection fixture.",
   separatedIntrospectionFixture: `Ordinary AS/RS captures from a separated introspection fixture: ${RECORDER}.`,
 } as const;
-const UNAVAILABLE_OWNER_LIFECYCLE = {
+const UNAVAILABLE_TOKENS = {
+  confidentialClient:
+    "A registered confidential client with token-endpoint authentication. Data Connect's dynamic client registration refuses client_secret_basic, client_secret_post and private_key_jwt, so it registers only public clients.",
   openOwnerLifecycle:
     "An owner-ending and erasure-history fixture: Data Connect advertises no grant lifecycle endpoint, its owner revoke (POST /grants/{id}/revoke) takes no disposition, it records no erasure instruction, and it has no controllable clock.",
 } as const;
@@ -90,9 +92,11 @@ const UNAVAILABLE_RESOURCE_CAPTURE = {
   introspection: `The resource server's RS-to-AS introspection capture: ${RECORDER}.`,
   openSeparatedResources: `A separated resource fixture with correlated AS lookups and protected HTTP captures: ${RECORDER}.`,
 } as const;
-const UNAVAILABLE_REPRESENTATIVES = {
+const UNAVAILABLE_AUTHORIZATION = {
   representativeSessions:
     "Authorized and unauthorized representative sessions. Data Connect has no representative approval.",
+  setClientIdentityNames:
+    "Isolated requester metadata and trust control. Data Connect verifies a client only from the metadata document served at the client's own https client_id, which this sandboxed run cannot host, and its server reads no operator-registered names or trust.",
 } as const;
 
 export const DATA_CONNECT_LIMITS = [
@@ -839,7 +843,7 @@ export class DataConnectFamilies {
         streams: [{ name: "repositories", fields: ["id", "name"] }],
       },
       introspect: this.introspectTokenFamily,
-      unavailable: UNAVAILABLE_OWNER_LIFECYCLE,
+      unavailable: UNAVAILABLE_TOKENS,
       legacyGrantIdForSetup: (body) => text(body.grant_id),
       read: (token) =>
         this.send(`${this.config.rsUrl}/v1/streams/repositories/records?limit=1`, {
@@ -949,7 +953,7 @@ export class DataConnectFamilies {
     };
     return {
       kind: "authorization",
-      unavailable: UNAVAILABLE_REPRESENTATIVES,
+      unavailable: UNAVAILABLE_AUTHORIZATION,
       authorizationEntry: "direct",
       limits: [AUTHORIZATION_MEMORY_LIMIT.startsWith("In-process") ? "" : "", ...DATA_CONNECT_LIMITS].filter(Boolean),
       client: { id: first, redirectUri: CALLBACK },

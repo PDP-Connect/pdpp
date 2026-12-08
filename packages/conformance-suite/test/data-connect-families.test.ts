@@ -874,6 +874,18 @@ test("lifecycle and owner-ending cases name the hooks data-connect lacks", async
     assert.match(JSON.stringify(selectionVerdict), /takes no owner stream or field choices/u);
     assert.match(target.families?.resources?.unavailable?.introspection ?? "", /rsIntrospectionEndpoint/u);
     assert.match(target.families?.authorization?.unavailable?.representativeSessions ?? "", /no representative/u);
+    assert.match(
+      target.families?.authorization?.unavailable?.setClientIdentityNames ?? "",
+      /reads no operator-registered names or trust/u
+    );
+    const disposition = TOKEN_LIFECYCLE_CASES.find(({ caseId }) => caseId.includes("retired-refresh-disposition"));
+    assert.ok(disposition);
+    const dispositionResults = await runFamilyAssertions(disposition, target);
+    assert.ok(dispositionResults.length > 0);
+    for (const result of dispositionResults) {
+      assert.equal(result.outcome, "not-verified");
+      assert.match(result.missingInput ?? "", /registers only public clients/u);
+    }
   } finally {
     await target.teardown();
   }

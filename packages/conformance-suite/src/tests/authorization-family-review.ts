@@ -9,6 +9,7 @@ import type {
   AuthorizationReviewTerms,
   OwnerEligibility,
 } from "../harness/families/authorization.ts";
+import { unavailableMember } from "../harness/family.ts";
 import type { IdentityNames } from "../harness/selection-fixture.ts";
 import { SELECTION_FIXTURE as FIXTURE } from "../harness/selection-fixture.ts";
 import type { AssertionOutcome } from "../report/result.ts";
@@ -306,7 +307,10 @@ export const AUTHORIZATION_REVIEW_CASES = [
   defineAuthorizationCase(ATTRIBUTED_CLAIMS_RECORDS, "attributed-claims-and-requester-display", async (family) => {
     const client = await oauth(family);
     const policy = "https://client.conformance.invalid/privacy";
-    const setNames = input(family.controls?.setClientIdentityNames, "Isolated requester metadata and trust control");
+    const setNames = input(
+      family.controls?.setClientIdentityNames,
+      unavailableMember(family, "setClientIdentityNames", "Isolated requester metadata and trust control")
+    );
     const detail = selection({ client_claims: { commitments: claims } });
     const decorate = async (names: IdentityNames, trusted: boolean, inline = true) => {
       await setNames(names, trusted);
@@ -840,7 +844,7 @@ export const AUTHORIZATION_REVIEW_CASES = [
         const client = await oauth(family);
         const setNames = input(
           family.controls?.setClientIdentityNames,
-          "Isolated requester metadata and trust control"
+          unavailableMember(family, "setClientIdentityNames", "Isolated requester metadata and trust control")
         );
         const logo = "https://logo.conformance.invalid/uncached.png";
         const display = JSON.stringify({ name: "Fixture Reader", logo_uri: logo });

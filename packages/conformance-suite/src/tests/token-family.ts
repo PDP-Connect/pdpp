@@ -5,6 +5,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import type { TokenLifecycleFamily, TokenOwnerChoice, TokenRoute } from "../harness/families/tokens.ts";
 import { TokenFamilyCapture } from "../harness/families/tokens.ts";
+import { unavailableMember } from "../harness/family.ts";
 import { isNonDecision, request } from "../harness/http.ts";
 import type { FamilyCase } from "../harness/runner.ts";
 import { MissingFamilyInput } from "../harness/runner.ts";
@@ -1248,7 +1249,11 @@ const confidentialDisposition = defineCase(
   async (family) => {
     input(
       family.client.authentication === "confidential",
-      "Registered confidential client with token-endpoint authentication"
+      unavailableMember(
+        family,
+        "confidentialClient",
+        "Registered confidential client with token-endpoint authentication"
+      )
     );
     const crash = input(family.controls?.crashAfterNextRevocation, "Revocation interruption before response");
     const restart = input(family.controls?.restart, "Restart in the fixture's declared failure domain");
