@@ -79,8 +79,7 @@ test("a scoped review failure shows even when the executable slot is absent or i
 });
 
 test("a failed scoped review fails a review-only clause; a passing review is reviewed, not a tested pass", () => {
-  const clause = clauseWith((c) => c.clauseId === "3.0-2");
-  assert.equal(clause.observable, "review-only");
+  const clause = clauseWith((c) => c.observable === "review-only" && c.caseIds.length === 0);
   const roles = asRoles(clause);
   const [role] = roles;
   assert.ok(role);
