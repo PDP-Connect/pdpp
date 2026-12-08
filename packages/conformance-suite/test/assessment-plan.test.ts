@@ -339,7 +339,7 @@ for (const { role, full, partial } of SERVER_ROWS) {
   });
 }
 
-test("server legacy links and family cases leave 72 authorization-server and 158 resource-server records as suite gaps", () => {
+test("server legacy links and family cases leave 72 authorization-server and 141 resource-server records as suite gaps", () => {
   // Before the bridge: 635 and 424. The bridge took them to 370 and 305; the family cases that
   // decide records directly took them to 325 and 294. Reporting a MAY record with no case as optional took them to 280
   // and 271. The second round of record groups (selection, request validation, metadata, grant shape, consent display,
@@ -357,5 +357,6 @@ test("server legacy links and family cases leave 72 authorization-server and 158
   const gaps = (role: "authorization-server" | "resource-server") =>
     buildAssessmentPlan({ roles: [role] }).entries.filter((entry) => entry.kind === "gap").length;
   assert.equal(gaps("authorization-server"), 72);
-  assert.equal(gaps("resource-server"), 158);
+  // The owner-query family closes seventeen records, including both owner sync arms.
+  assert.equal(gaps("resource-server"), 141);
 });

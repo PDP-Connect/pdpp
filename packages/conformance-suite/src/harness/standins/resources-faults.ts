@@ -137,6 +137,24 @@ const servesAliasAs01: Fault = ({ exchange, forward, reply }) =>
     : undefined;
 
 export const FAULTS: Readonly<Record<ResourceFault, Fault>> = {
+  // These faults act inside the owner's query engine, before a reply exists.
+  "8.L2222b": () => undefined,
+  "8.L2235a": () => undefined,
+  "8.L2236a": () => undefined,
+  "8.L2236b": () => undefined,
+  "8.L2241a": () => undefined,
+  "8.L2241b": () => undefined,
+  "8.L2243a": () => undefined,
+  "8.L2243b": () => undefined,
+  "8.L2243c": () => undefined,
+  "8.L2245a": () => undefined,
+  "8.L2251c": () => undefined,
+  "8.L2253b": () => undefined,
+  "8.L2257a": () => undefined,
+  "8.L2259b": () => undefined,
+  "8.L2259c": () => undefined,
+  "RS-22d": () => undefined,
+
   // Applied by the freshness step (resources-freshness.ts), which runs on the reply after this table.
   ...FRESHNESS_FAULTS,
   // Applied by the introspection gate (resources-introspection.ts), which runs before this table.

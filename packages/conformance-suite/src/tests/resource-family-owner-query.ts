@@ -1,0 +1,676 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+import type { ResourcesFamily } from "../harness/families/resources.ts";
+import type { PdppResponse } from "../harness/http.ts";
+import { compareCodePoints } from "../harness/record-order.ts";
+import type { FamilyCase } from "../harness/runner.ts";
+import { MissingFamilyInput } from "../harness/runner.ts";
+import {
+  dataOf,
+  decodedListReply,
+  defineCase,
+  errorOf,
+  grantOf,
+  idsOf,
+  input,
+  joinOutcomes,
+  Observation,
+  object,
+  observeLeg,
+  resourceDecision,
+  rows,
+} from "./resource-family-kit.ts";
+
+type Query = Record<string, string>;
+type Inspect = (probe: OwnerProbe) => Promise<void>;
+
+const listPath = (stream: string) => `/streams/${encodeURIComponent(stream)}/records`;
+const rowWith = (reply: PdppResponse, id: string) => dataOf(reply).find((row) => row.id === id);
+const ownerList = (reply: PdppResponse) => decodedListReply(reply) && object(reply.json).object === "list";
+const same = (a: readonly string[], b: readonly string[]) => JSON.stringify(a) === JSON.stringify(b);
+const hasExactlyIds = (reply: PdppResponse, expected: readonly string[]) =>
+  same(
+    dataOf(reply)
+      .map(({ id }) => String(id))
+      .sort(compareCodePoints),
+    [...expected].sort(compareCodePoints)
+  );
+
+class OwnerProbe extends Observation {
+  readonly family: ResourcesFamily;
+  private readonly owner: string;
+
+  constructor(family: ResourcesFamily, owner: string, source: string) {
+    super(source, true);
+    this.family = family;
+    this.owner = owner;
+  }
+
+  get primary() {
+    return this.family.fixture.cast.streams.primary;
+  }
+
+  get fixture() {
+    return input(this.family.fixture.ownerQuery, "Disposable fixture with independently arranged owner query controls");
+  }
+
+  list(stream: string, query: Query = {}, token = this.owner) {
+    return this.get(this.family, listPath(stream), { token, query: { limit: "100", ...query } });
+  }
+
+  async metadata(stream: string) {
+    const response = await this.get(this.family, `/streams/${encodeURIComponent(stream)}`, { token: this.owner });
+    this.control(
+      response.status === 200 && object(response.json).name === stream,
+      "published owner stream metadata",
+      response
+    );
+    return { reply: response, document: object(response.json) };
+  }
+
+  control(matches: boolean, label: string, reply: PdppResponse) {
+    if (!matches) {
+      throw new MissingFamilyInput(`A positive control for ${label}`);
+    }
+    this.expect(true, `Observed the positive control for ${label}.`, "", [reply]);
+  }
+
+  decision(reply: PdppResponse, matches: boolean, label: string) {
+    this.expectDecision(
+      resourceDecision(reply, () => matches, label, ownerList(reply)),
+      `Observed ${label}.`,
+      `The reply contradicted ${label}.`
+    );
+  }
+}
+
+function ownerCase(
+  slug: string,
+  checks: readonly [readonly [string, Inspect], ...(readonly [string, Inspect])[]]
+): FamilyCase<"resources"> {
+  const ids: [string, ...string[]] = [checks[0][0], ...checks.slice(1).map(([id]) => id)];
+  return {
+    ...defineCase(slug, ids, async (family) => {
+      const owner = input(family.ownerToken, "An owner bearer for the disposable query fixture");
+      const checksByRecord = await Promise.all(
+        checks.map(async ([id, inspect]) => {
+          const probe = new OwnerProbe(family, owner, `Owner query (${id})`);
+          return [id, await observeLeg(probe, () => inspect(probe))] as const;
+        })
+      );
+      return { byRecord: Object.fromEntries(checksByRecord) };
+    }),
+    verdict: "per-record",
+  };
+}
+
+// Core 2222–2223. Each form has to work independently before a mixed request can decide either clause.
+const mutex: Inspect = async (probe) => {
+  const id = probe.family.fixture.cast.records.shared;
+  const { reply, document } = await probe.metadata(probe.primary);
+  const fields = "created_at";
+  const configuredView = probe.family.fixture.ownerQuery?.view;
+  const definition = rows(document.views)
+    .map(object)
+    .find(
+      (item) =>
+        typeof item.id === "string" &&
+        (!configuredView || item.id === configuredView) &&
+        rows(item.fields).length > 0 &&
+        !rows(item.fields).includes(fields)
+    );
+  const view = input(
+    typeof definition?.id === "string" && definition.id,
+    "A published view distinct from the plain field selection"
+  );
+  const required = rows(object(document.schema).required).filter((field): field is string => typeof field === "string");
+  const viewFields = rows(definition?.fields).filter((field): field is string => typeof field === "string");
+  probe.control(viewFields.length > 0, "a published distinct named view", reply);
+  const viewOnly = await probe.list(probe.primary, { view });
+  const fieldsOnly = await probe.list(probe.primary, { fields });
+  const mixed = await probe.list(probe.primary, { view, fields });
+  const keys = (response: PdppResponse) => Object.keys(object(rowWith(response, id)?.data)).sort(compareCodePoints);
+  probe.control(
+    ownerList(viewOnly) && same(keys(viewOnly), [...new Set([...required, ...viewFields])].sort(compareCodePoints)),
+    "view-only projection",
+    viewOnly
+  );
+  probe.control(
+    ownerList(fieldsOnly) && same(keys(fieldsOnly), [...new Set([...required, fields])].sort(compareCodePoints)),
+    "fields-only projection",
+    fieldsOnly
+  );
+  probe.decision(
+    mixed,
+    mixed.status === 400 && errorOf(mixed).code === "invalid_request",
+    "a refusal of simultaneous view and fields"
+  );
+};
+
+// Core 2235 and 2257 separate the HTTP status duty from the error-code duty.
+function invalidFilters(requireCode: boolean): Inspect {
+  return async (probe) => {
+    const { records, titles } = probe.family.fixture.cast;
+    const { reply, document } = await probe.metadata(probe.primary);
+    const fields = object(object(document.schema).properties);
+    const unknown = "pdpp_probe_missing";
+    const scalar = { "filter[title]": titles.sharedFirst };
+    const accepted = await probe.list(probe.primary, scalar);
+    const candidates = [
+      { [`filter[${unknown}]`]: "value" },
+      { "filter[folder]": "value" },
+      { "filter[title][regex]": titles.sharedFirst },
+    ];
+    const refusals = await Promise.all(candidates.map((query) => probe.list(probe.primary, query)));
+    probe.control(
+      object(fields.title).type === "string" &&
+        object(fields.folder).type === "object" &&
+        !Object.hasOwn(fields, unknown),
+      "declarations distinguishing scalar, non-scalar, and absent fields",
+      reply
+    );
+    probe.control(
+      ownerList(accepted) && hasExactlyIds(accepted, [records.shared]),
+      "the matching exact scalar filter",
+      accepted
+    );
+    for (const refusal of refusals) {
+      const { code } = errorOf(refusal);
+      probe.decision(
+        refusal,
+        refusal.status === 400 && (!requireCode || code === "invalid_request" || code === "unknown_field"),
+        requireCode ? "a Core error for an invalid owner filter" : "HTTP 400 for an invalid owner filter shape"
+      );
+    }
+  };
+}
+
+const ownerScope: Inspect = async (probe) => {
+  const { stream, inside, outside } = probe.fixture.scope;
+  const boundaries = [...new Set(outside.map(({ boundary }) => boundary))];
+  input(boundaries.length === 3, "Independent subject, source, and connection controls");
+  const local = await probe.list(stream);
+  const controls = await Promise.all(
+    outside.map(async ({ token, id, boundary }) => ({ id, boundary, response: await probe.list(stream, {}, token) }))
+  );
+  probe.control(ownerList(local) && Boolean(rowWith(local, inside)), "the in-scope record", local);
+  for (const { id, boundary, response } of controls) {
+    probe.control(
+      ownerList(response) && Boolean(rowWith(response, id)),
+      `a record visible under its own ${boundary} context`,
+      response
+    );
+  }
+  probe.decision(local, hasExactlyIds(local, [inside]), "an owner list restricted by subject, source, and connection");
+};
+
+const noClientProjection: Inspect = async (probe) => {
+  const { instances, records } = probe.family.fixture.cast;
+  const { token } = await grantOf(probe.family, [
+    { name: probe.primary, fields: ["id", "title"], instanceIds: [instances.first] },
+  ]);
+  const client = await probe.list(probe.primary, {}, token);
+  const baseline = await probe.list(probe.primary);
+  const sparse = await probe.list(probe.primary, { fields: "body" });
+  const clientData = object(rowWith(client, records.shared)?.data);
+  const { body } = object(rowWith(baseline, records.shared)?.data);
+  probe.control(
+    ownerList(client) && typeof clientData.title === "string" && !Object.hasOwn(clientData, "body"),
+    "a narrow client grant",
+    client
+  );
+  probe.control(ownerList(baseline) && typeof body === "string", "a populated owner read", baseline);
+  probe.decision(
+    sparse,
+    ownerList(sparse) &&
+      dataOf(sparse).some(
+        (row) =>
+          row.id === records.shared &&
+          object(row.data).body === body &&
+          same(Object.keys(object(row.data)).sort(compareCodePoints), ["body", "id"])
+      ),
+    "an owner field selection outside the client grant"
+  );
+};
+
+// Core 2241 uses the current published per-field operator list.
+const declaredRange: Inspect = async (probe) => {
+  const { reply, document } = await probe.metadata(probe.primary);
+  const ranges = object(object(document.query).range_filters);
+  const { records } = probe.family.fixture.cast;
+  const lower = "2026-02-10T00:00:00Z";
+  const baseline = await probe.list(probe.primary);
+  const declared = await probe.list(probe.primary, { "filter[created_at][gte]": lower });
+  const undeclared = await probe.list(probe.primary, { "filter[title][gte]": "Bravo" });
+  const unlistedOperator = await probe.list(probe.primary, { "filter[created_at][lte]": lower });
+  probe.control(
+    rows(ranges.created_at).includes("gte") &&
+      !rows(ranges.created_at).includes("lte") &&
+      !rows(ranges.title).includes("gte"),
+    "a range operator declared for exactly the positive field",
+    reply
+  );
+  probe.control(
+    ownerList(baseline) && Boolean(rowWith(baseline, records.shared)) && Boolean(rowWith(baseline, records.blobbed)),
+    "rows on both sides of the declared range",
+    baseline
+  );
+  probe.control(
+    ownerList(declared) && hasExactlyIds(declared, [records.blobbed, records.deletable, records.secondOnly]),
+    "the declared range with its inclusive boundary",
+    declared
+  );
+  probe.decision(
+    undeclared,
+    undeclared.status === 400 && errorOf(undeclared).code === "invalid_request",
+    "a refused range on an undeclared scalar field"
+  );
+  probe.decision(
+    unlistedOperator,
+    unlistedOperator.status === 400 && errorOf(unlistedOperator).code === "invalid_request",
+    "a refused range operator absent from the field's declaration"
+  );
+};
+
+// Core 1499–1515, 2241 and 2601. Use independent frozen expectations and separate valid and invalid bounds.
+const typedRange: Inspect = async (probe) => {
+  const { probes, constrained } = probe.family.fixture.cast.time;
+  input(
+    probes.length > 0 && constrained.length > 0,
+    "Synthetic date and date-time rows with independent comparison expectations"
+  );
+  const formats = new Set<string>();
+  const comparisons: { combined: PdppResponse; expected: readonly string[] }[] = [];
+  const invalid: PdppResponse[] = [];
+  const boundaryChecks: { reply: PdppResponse; expected: readonly string[] }[] = [];
+  for (const { stream, field, range, expected } of probes) {
+    // biome-ignore lint/performance/noAwaitInLoops: read the declaration before building this stream's range controls.
+    const { reply, document } = await probe.metadata(stream);
+    const { format } = object(object(object(document.schema).properties)[field]);
+    const ops = rows(object(object(document.query).range_filters)[field]);
+    probe.control(
+      (format === "date" || format === "date-time") && ops.includes("gte") && ops.includes("lt"),
+      "a typed range declaration",
+      reply
+    );
+    formats.add(String(format));
+    if (format === "date") {
+      probe.control(
+        ops.includes("gt") && ops.includes("lte"),
+        "declared strict lower and inclusive upper operators",
+        reply
+      );
+      const [equal, greater] = await Promise.all([
+        probe.list(stream, { [`filter[${field}][gte]`]: range.since, [`filter[${field}][lte]`]: range.since }),
+        probe.list(stream, { [`filter[${field}][gt]`]: range.since, [`filter[${field}][lt]`]: range.until }),
+      ]);
+      boundaryChecks.push(
+        { reply: equal, expected: expected.slice(0, 1) },
+        { reply: greater, expected: expected.slice(1) }
+      );
+    }
+    const baseline = await probe.list(stream);
+    const lower = await probe.list(stream, { [`filter[${field}][gte]`]: range.since });
+    const upper = await probe.list(stream, { [`filter[${field}][lt]`]: range.until });
+    const combined = await probe.list(stream, {
+      [`filter[${field}][gte]`]: range.since,
+      [`filter[${field}][lt]`]: range.until,
+    });
+    probe.control(
+      ownerList(baseline) &&
+        expected.every((id) => Boolean(rowWith(baseline, id))) &&
+        dataOf(baseline).length > expected.length,
+      "a populated typed stream with included and excluded rows",
+      baseline
+    );
+    probe.control(ownerList(lower) && ownerList(upper), "independently accepted lower and upper bounds", lower);
+    probe.control(ownerList(upper), "the upper bound alone", upper);
+    comparisons.push({ combined, expected });
+  }
+  input(formats.size === 2, "Both a date and a date-time range declaration");
+  for (const sample of constrained) {
+    const { stream, field, range, valid } = sample;
+    const isDate = range.since.length === 10;
+    const values = isDate ? ["2026-02-30", "2026-03-01T00:00:00Z"] : ["2016-12-30T23:59:60Z", "2026-05-05"];
+    // biome-ignore lint/performance/noAwaitInLoops: confirm a valid bound for this format before testing invalid bounds.
+    const clean = await probe.list(stream, { [`filter[${field}][gte]`]: range.since });
+    const baseline = await probe.list(stream);
+    probe.control(ownerList(clean) && Boolean(rowWith(clean, valid)), "a valid bound for the declared format", clean);
+    probe.control(
+      ownerList(baseline) && sample.invalid.every(({ id }) => Boolean(rowWith(baseline, id))),
+      "invalid or null stored values before filtering",
+      baseline
+    );
+    invalid.push(
+      ...(await Promise.all(values.map((value) => probe.list(stream, { [`filter[${field}][gte]`]: value }))))
+    );
+  }
+  for (const { combined, expected } of comparisons) {
+    probe.decision(
+      combined,
+      hasExactlyIds(combined, expected),
+      "calendar-date or exact-instant comparisons over the bounded rows"
+    );
+  }
+  for (const { reply, expected } of boundaryChecks) {
+    probe.decision(reply, hasExactlyIds(reply, expected), "strict lower and inclusive upper boundaries");
+  }
+  for (const response of invalid) {
+    probe.decision(
+      response,
+      response.status === 400 && errorOf(response).code === "invalid_request",
+      "a refused invalid typed bound"
+    );
+  }
+};
+
+const expandedIds = (response: PdppResponse, parent: string, relation: string) =>
+  rows(object(rowWith(response, parent)?.expanded)[relation]).map((row) => object(row).id);
+
+type ExpansionCheck = "structural" | "limit" | "instance" | "undeclared" | "scope";
+
+function relationship(check: ExpansionCheck): Inspect {
+  // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: the expansion checks share the declared positive join and branch by Core duty.
+  return async (probe) => {
+    const { fixture } = probe;
+    const { stream, parent, many, one, structuralOnly, undeclared, sameInstance, otherInstance, outsideScope } =
+      fixture.expansion;
+    const { reply, document } = await probe.metadata(stream);
+    const relationships = rows(document.relationships).map(object);
+    const expansions = rows(object(document.query).expand).map(object);
+    const capability = (name: string) => expansions.some((entry) => entry.name === name);
+    const relation = (name: string) => relationships.find((entry) => entry.name === name);
+    const manyQuery = { "expand[]": many };
+    const expanded = await probe.list(stream, manyQuery);
+    const joined = expandedIds(expanded, parent, many);
+    probe.control(
+      relation(many)?.cardinality === "has_many" && capability(many),
+      "a declared has-many expansion",
+      reply
+    );
+    probe.control(
+      ownerList(expanded) && sameInstance.every((id) => joined.includes(id)),
+      "ordinary declared expansion of known related records",
+      expanded
+    );
+    if (check === "instance" || check === "scope") {
+      const related = relation(many)?.stream;
+      const relatedStream = input(typeof related === "string" && related, "The declared expansion target stream");
+      if (check === "instance") {
+        const visible = await probe.list(relatedStream);
+        probe.control(
+          ownerList(visible) && Boolean(rowWith(visible, otherInstance)),
+          "a related same-key record visible directly in another instance",
+          visible
+        );
+        probe.decision(
+          expanded,
+          !joined.includes(otherInstance),
+          "an expansion confined to the parent record's instance"
+        );
+      } else {
+        const witnesses = fixture.scope.outside.filter(({ boundary }) => boundary !== "connection");
+        input(
+          witnesses.length === outsideScope.length && witnesses.length > 0,
+          "Independently scoped owners of the out-of-scope expansion witnesses"
+        );
+        for (const [index, { token }] of witnesses.entries()) {
+          // biome-ignore lint/performance/noAwaitInLoops: each witness is read with a separate owner credential.
+          const visible = await probe.list(relatedStream, {}, token);
+          const id = outsideScope[index] ?? "";
+          probe.control(
+            ownerList(visible) && Boolean(rowWith(visible, id)),
+            "a related row visible in its own scope",
+            visible
+          );
+        }
+        probe.decision(
+          expanded,
+          outsideScope.every((id) => !joined.includes(id)),
+          "an expansion that preserves owner scope"
+        );
+      }
+      return;
+    }
+    if (check === "limit") {
+      const allowed = await probe.list(stream, { ...manyQuery, [`expand_limit[${many}]`]: "1" });
+      const oneOnly = await probe.list(stream, { "expand[]": one });
+      const denied = await probe.list(stream, { "expand[]": one, [`expand_limit[${one}]`]: "1" });
+      probe.control(
+        relation(one)?.cardinality === "has_one" && capability(one),
+        "a separately declared has-one expansion",
+        reply
+      );
+      probe.control(
+        ownerList(oneOnly) && object(object(rowWith(oneOnly, parent)?.expanded)[one]).id === sameInstance[0],
+        "the has-one expansion without a limit",
+        oneOnly
+      );
+      probe.control(
+        ownerList(allowed) && expandedIds(allowed, parent, many).length === 1,
+        "a working limit on the has-many expansion",
+        allowed
+      );
+      probe.decision(
+        denied,
+        denied.status === 400 && ["invalid_request", "invalid_expand"].includes(String(errorOf(denied).code)),
+        "a refusal of a limit on the has-one expansion"
+      );
+      return;
+    }
+    const target = check === "structural" ? structuralOnly : undeclared;
+    probe.control(
+      Boolean(relation(target)) === (check === "structural") && !capability(target),
+      check === "structural" ? "a listed relation absent from query.expand" : "an undeclared relation name",
+      reply
+    );
+    const refused = await probe.list(stream, { "expand[]": target });
+    probe.decision(
+      refused,
+      refused.status === 400 && errorOf(refused).code === "invalid_expand",
+      "a refusal to expand a relation absent from query.expand"
+    );
+  };
+}
+
+const currentSort: Inspect = async (probe) => {
+  const { stream, field, ascending, descending } = probe.fixture.order;
+  const { reply, document } = await probe.metadata(stream);
+  probe.control(document.cursor_field === field, "the published current cursor field", reply);
+  for (const [order, expected] of [
+    ["asc", ascending],
+    ["desc", descending],
+  ] as const) {
+    // biome-ignore lint/performance/noAwaitInLoops: traverse each order from its own initial page.
+    const baseline = await probe.list(stream, { order });
+    probe.control(
+      ownerList(baseline) && same([...idsOf(baseline)].sort(compareCodePoints), [...expected].sort(compareCodePoints)),
+      "the owner sort witnesses across instances",
+      baseline
+    );
+    const items: string[] = [];
+    const pages: PdppResponse[] = [];
+    let cursor: string | undefined;
+    for (const _expectedRecord of expected) {
+      // biome-ignore lint/performance/noAwaitInLoops: each request depends on the previous page cursor.
+      const page = await probe.list(stream, { order, limit: "1", ...(cursor && { cursor }) });
+      if (!ownerList(page)) {
+        probe.decision(page, false, "a usable owner continuation under the same sort");
+        return;
+      }
+      pages.push(page);
+      items.push(...idsOf(page));
+      const next = object(page.json).next_cursor;
+      cursor = typeof next === "string" && next ? next : undefined;
+      if (!cursor) {
+        break;
+      }
+    }
+    probe.expect(
+      same(items, expected) &&
+        cursor === undefined &&
+        pages.every(
+          (page, index) => dataOf(page).length === 1 && object(page.json).has_more === index < pages.length - 1
+        ),
+      "The owner traversed the current cursor field order, using instance and key for ties.",
+      "The owner pages diverged from the current cursor field and its tie-breakers.",
+      [baseline, ...pages]
+    );
+  }
+};
+
+const checkpoint = (reply: PdppResponse) => {
+  const value = object(reply.json).next_changes_since;
+  return ownerList(reply) && object(reply.json).has_more === false && typeof value === "string" && value
+    ? value
+    : undefined;
+};
+
+async function projectionArm(probe: OwnerProbe, query: Query, label: string) {
+  const { records, titles, instances } = probe.family.fixture.cast;
+  const write = input(
+    probe.family.controls?.write,
+    "A control that changes visible and hidden fixture fields between owner sessions"
+  );
+  const patch = (data: Record<string, unknown>) =>
+    write({ kind: "patch", stream: probe.primary, instanceId: instances.first, id: records.shared, data });
+  const current = await probe.list(probe.primary, query);
+  const full = await probe.list(probe.primary, { fields: "title,body" });
+  const baseline = dataOf(full).find(
+    (row) => row.id === records.shared && object(row.data).title === titles.sharedFirst
+  );
+  const { body } = object(object(baseline).data);
+  probe.control(ownerList(full) && typeof body === "string", "the original disposable record", full);
+  const before = dataOf(current).find(
+    (row) => row.id === records.shared && object(row.data).title === titles.sharedFirst
+  );
+  probe.control(
+    ownerList(current) && same(Object.keys(object(before?.data)).sort(compareCodePoints), ["id", "title"]),
+    "the current owner projection by itself",
+    current
+  );
+  const start = await probe.list(probe.primary, { ...query, changes_since: "beginning" });
+  const token = input(checkpoint(start), "A terminal owner checkpoint for the projection control");
+  const first = dataOf(start).find((row) => row.id === records.shared && row.instance_id === before?.instance_id);
+  probe.control(
+    same(Object.keys(object(first?.data)).sort(compareCodePoints), ["id", "title"]) &&
+      object(first?.data).title === titles.sharedFirst,
+    "an initial owner sync with the same projected field set",
+    start
+  );
+  await patch({ body: `hidden owner edit ${label}` });
+  try {
+    const hidden = await probe.list(probe.primary, { ...query, changes_since: token });
+    const resume = checkpoint(hidden);
+    if (!resume) {
+      probe.decision(hidden, false, "a usable owner checkpoint after a hidden edit");
+      return;
+    }
+    const title = `visible owner edit ${label}`;
+    await patch({ title });
+    const visible = await probe.list(probe.primary, { ...query, changes_since: resume });
+    probe.decision(
+      hidden,
+      dataOf(hidden).length === 0,
+      "omission of the unchanged owner projection after a hidden edit"
+    );
+    probe.decision(
+      visible,
+      checkpoint(visible) !== undefined &&
+        hasExactlyIds(visible, [records.shared]) &&
+        object(rowWith(visible, records.shared)?.data).title === title,
+      "disclosure of a changed owner projection"
+    );
+  } finally {
+    await patch({ title: titles.sharedFirst, body });
+  }
+}
+
+const syncProjectionCase = {
+  ...defineCase("owner-sync-projection", ["8.L2251c"], async (family) => {
+    const owner = input(family.ownerToken, "An owner bearer for the disposable query fixture");
+    const fields = new OwnerProbe(family, owner, "Owner sync projection with fields");
+    const view = new OwnerProbe(family, owner, "Owner sync projection with a view");
+    const fieldsOutcome = await observeLeg(fields, () => projectionArm(fields, { fields: "title" }, "fields"));
+    const viewOutcome = await observeLeg(view, () => projectionArm(view, { view: view.fixture.view }, "view"));
+    return { byRecord: { "8.L2251c": joinOutcomes([fieldsOutcome, viewOutcome]) } };
+  }),
+  verdict: "per-record",
+} as const;
+
+const syncViewBinding: Inspect = async (probe) => {
+  const { view, changeView } = probe.fixture;
+  const change = input(changeView, "A disposable control that changes the published field set of the same view");
+  const id = probe.family.fixture.cast.records.shared;
+  const before = await probe.list(probe.primary, { view, changes_since: "beginning" });
+  const old = input(checkpoint(before), "A terminal checkpoint bound to the original owner view");
+  const stable = await probe.list(probe.primary, { view, changes_since: old });
+  await change(["body"]);
+  try {
+    const { reply, document } = await probe.metadata(probe.primary);
+    const viewFields = rows(
+      rows(document.views)
+        .map(object)
+        .find((item) => item.id === view)?.fields
+    );
+    const restarted = await probe.list(probe.primary, { view, changes_since: "beginning" });
+    const resumed = await probe.list(probe.primary, { view, changes_since: old });
+    probe.control(
+      same(Object.keys(object(rowWith(before, id)?.data)).sort(compareCodePoints), ["id", "title"]),
+      "the original resolved view in its own session",
+      before
+    );
+    probe.control(
+      checkpoint(stable) !== undefined && dataOf(stable).length === 0,
+      "a usable checkpoint before the view changes",
+      stable
+    );
+    probe.control(
+      viewFields.includes("body") && !viewFields.includes("title"),
+      "a published change to the same view's field set",
+      reply
+    );
+    probe.control(
+      checkpoint(restarted) !== undefined &&
+        same(Object.keys(object(rowWith(restarted, id)?.data)).sort(compareCodePoints), ["body", "id"]),
+      "a fresh successful session with the newly resolved view",
+      restarted
+    );
+    probe.decision(
+      resumed,
+      resumed.status === 400 && errorOf(resumed).code === "invalid_cursor",
+      "a refusal to resume after the view field set changed"
+    );
+  } finally {
+    await change(["title"]);
+  }
+};
+
+export const OWNER_QUERY_CASES = [
+  ownerCase("owner-view-fields-mutex", [
+    ["8.L2222b", mutex],
+    ["8.L2223d", mutex],
+  ]),
+  ownerCase("owner-filter-shapes", [
+    ["8.L2235a", invalidFilters(false)],
+    ["8.L2257a", invalidFilters(true)],
+  ]),
+  ownerCase("owner-current-read-context", [
+    ["8.L2236a", ownerScope],
+    ["8.L2236b", noClientProjection],
+  ]),
+  ownerCase("owner-declared-range", [["8.L2241a", declaredRange]]),
+  ownerCase("owner-typed-range", [
+    ["8.L2241b", typedRange],
+    ["RS-22d", typedRange],
+  ]),
+  ownerCase("owner-relationship-capabilities", [["8.L2243a", relationship("structural")]]),
+  ownerCase("owner-expansion-cardinality", [["8.L2243b", relationship("limit")]]),
+  ownerCase("owner-same-instance-join", [["8.L2243c", relationship("instance")]]),
+  ownerCase("owner-current-cursor-sort", [["8.L2245a", currentSort]]),
+  syncProjectionCase,
+  ownerCase("owner-sync-view-binding", [["8.L2253b", syncViewBinding]]),
+  ownerCase("owner-expansion-declaration", [["8.L2259b", relationship("undeclared")]]),
+  ownerCase("owner-current-expansion-scope", [["8.L2259c", relationship("scope")]]),
+] as const;

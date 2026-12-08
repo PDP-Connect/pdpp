@@ -247,6 +247,59 @@ export interface ResourceIntrospectionFacet {
   requests: () => readonly ResourceProtectedRequest[];
 }
 
+/** Witnesses in a disposable owner-query store. Each scoped bearer is supplied by the adapter. */
+export interface OwnerQueryFixture {
+  readonly changeView?: (fields: readonly string[]) => Promise<void>;
+  readonly expansion: {
+    readonly stream: string;
+    readonly parent: string;
+    readonly many: string;
+    readonly one: string;
+    readonly structuralOnly: string;
+    readonly undeclared: string;
+    readonly sameInstance: readonly string[];
+    readonly otherInstance: string;
+    readonly outsideScope: readonly string[];
+  };
+  readonly order: {
+    readonly stream: string;
+    readonly field: string;
+    readonly ascending: readonly string[];
+    readonly descending: readonly string[];
+  };
+  readonly scope: {
+    readonly stream: string;
+    readonly inside: string;
+    readonly outside: readonly {
+      readonly boundary: "subject" | "source" | "connection";
+      readonly id: string;
+      readonly token: string;
+    }[];
+  };
+  readonly view: string;
+}
+
+export const OWNER_QUERY_FAULTS = [
+  "8.L2222b",
+  "8.L2235a",
+  "8.L2236a",
+  "8.L2236b",
+  "8.L2241a",
+  "8.L2241b",
+  "8.L2243a",
+  "8.L2243b",
+  "8.L2243c",
+  "8.L2245a",
+  "8.L2251c",
+  "8.L2253b",
+  "8.L2257a",
+  "8.L2259b",
+  "8.L2259c",
+  "RS-22d",
+] as const;
+
+export type OwnerQueryFault = (typeof OWNER_QUERY_FAULTS)[number];
+
 export interface ResourcesFamily extends ConformanceFamily<"resources", ResourceControls> {
   /** What the store holds, as the adapter declares it. */
   readonly fixture: {
@@ -263,6 +316,7 @@ export interface ResourcesFamily extends ConformanceFamily<"resources", Resource
     /** Positive detail-read control that independently declares its evidence type. */
     readonly evidenceProfile?: { readonly type: string };
     readonly sourceId: string;
+    readonly ownerQuery?: OwnerQueryFixture;
     /**
      * The instances this store really holds, when it holds fewer than the cast names (a server with one
      * instance per source holds only `cast.instances.first`). Absent means every instance in the cast.
@@ -302,6 +356,7 @@ export const UNISSUED_TOKEN_PROBE = "pdpp-not-issued-token";
 export const SYNC_LATE_INSERT_TITLE = "synthetic write after page one";
 
 export type ResourceFault =
+  | OwnerQueryFault
   | "8.L1957a"
   | "8.3-1"
   | "8.L2006b"
@@ -418,6 +473,7 @@ export type ResourceStandIn = StandInFamily<ResourcesFamily, ResourceControls, R
   close: () => Promise<void>;
 };
 export const RESOURCE_FAULTS = [
+  ...OWNER_QUERY_FAULTS,
   "8.L1957a",
   "8.3-1",
   "8.L2006b",

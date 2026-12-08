@@ -24,6 +24,7 @@ import type {
 } from "../families/resources.ts";
 import { captureBodyShape, captureHeaders } from "../http-evidence-shape.ts";
 import type { Exchange, Reply } from "./resources-faults.ts";
+import type { OwnerBinding, OwnerScope } from "./resources-owner-data.ts";
 
 type Json = Record<string, unknown>;
 
@@ -38,7 +39,6 @@ export const POSITIVE_CACHE_SECONDS = 60;
 /** A kind no Core profile defines: an absolute URI of a companion profile the stand-in does not know. */
 export const COMPANION_KIND = "https://kinds.conformance.invalid/companion";
 const UNGRANTED_FIELD = "pdpp-not-granted-field";
-const OWNER_SUBJECT = "stand-in-owner";
 const FORM = "application/x-www-form-urlencoded";
 const STREAM_PATH = /^\/v1\/streams\/(?<stream>[^/]+)(?:\/|$)/u;
 
@@ -139,6 +139,7 @@ function withStreams(answer: Json, change: (streams: readonly Json[]) => readonl
 function applyChange(answer: Json, { change, stream }: Change, now: number): Json {
   const bindings = rows(answer.pdpp_instance_bindings).map(object);
   const [first] = bindings;
+  // biome-ignore lint/style/useDefaultSwitchClause: Change is exhaustive and a new variant must be handled explicitly.
   switch (change) {
     case "inactive":
       return { active: false };
@@ -154,11 +155,17 @@ function applyChange(answer: Json, { change, stream }: Change, now: number): Jso
       return withStreams(answer, (streams) => streams.filter(({ name }) => name !== stream));
     case "binding-conflict":
       return first
-        ? { ...answer, pdpp_instance_bindings: [...bindings, { ...first, rs_instance: `${String(first.rs_instance)}-elsewhere` }] }
+        ? {
+            ...answer,
+            pdpp_instance_bindings: [...bindings, { ...first, rs_instance: `${String(first.rs_instance)}-elsewhere` }],
+          }
         : answer;
     case "binding-cross-source":
       return first
-        ? { ...answer, pdpp_instance_bindings: [...bindings, { ...first, source_id: `${String(first.source_id)}-other` }] }
+        ? {
+            ...answer,
+            pdpp_instance_bindings: [...bindings, { ...first, source_id: `${String(first.source_id)}-other` }],
+          }
         : answer;
     case "binding-missing":
       return {
@@ -202,7 +209,13 @@ function send(response: ServerResponse, status: number, body: unknown, headers: 
   response.end(JSON.stringify(body));
 }
 
-function refusal(status: number, type: string, code: string, message: string, extra: Record<string, string> = {}): Reply {
+function refusal(
+  status: number,
+  type: string,
+  code: string,
+  message: string,
+  extra: Record<string, string> = {}
+): Reply {
   const requestId = `stand-in-${randomBytes(4).toString("hex")}`;
   return {
     status,
@@ -228,15 +241,18 @@ export interface IntrospectionOptions {
   readonly active: () => ResourceFault | undefined;
   /** The authorization server's own answer for a client token, without RS-only members. */
   readonly introspect: (token: string) => Promise<unknown>;
-  readonly owner: { readonly token: string };
-  readonly sourceId: string;
+  readonly owners: ReadonlyMap<string, OwnerScope>;
   /** Every instance the store holds, which is also every owner handle. */
   readonly stored: readonly string[];
 }
 
 export interface IntrospectionFront {
-  /** Resolve the bearer of one protected request. A reply is the RS's refusal; undefined lets the store serve it. */
-  admit: (exchange: Exchange, token: string, inbound: number) => Promise<Reply | undefined>;
+  /** Resolve the bearer of one protected request to a refusal, an owner scope, or ordinary client forwarding. */
+  admit: (
+    exchange: Exchange,
+    token: string,
+    inbound: number
+  ) => Promise<{ readonly refused?: Reply; readonly owner?: OwnerScope }>;
   close: () => Promise<void>;
   readonly facet: ResourceIntrospectionFacet;
   /** The next protected request's sequence number. */
@@ -259,16 +275,13 @@ export async function startIntrospection(options: IntrospectionOptions): Promise
   const now = () => Date.now() / 1000 + skew;
 
   async function resolve(token: string): Promise<Json> {
-    if (token === options.owner.token) {
+    const owner = options.owners.get(token);
+    if (owner) {
       return {
         active: true,
         pdpp_token_kind: "owner",
-        subject_id: OWNER_SUBJECT,
-        pdpp_instance_bindings: options.stored.map((instance) => ({
-          source_id: options.sourceId,
-          instance_id: instance,
-          rs_instance: instance,
-        })),
+        subject_id: owner.subject,
+        pdpp_instance_bindings: owner.bindings,
       };
     }
     const answer = object(await options.introspect(token));
@@ -336,7 +349,9 @@ export async function startIntrospection(options: IntrospectionOptions): Promise
     }
     const answer = object(json);
     const kind = answer.pdpp_token_kind;
-    const media = headers["content-type"] === undefined ? undefined : captureHeaders(headers)["content-type"];
+    const shapedHeaders: Partial<Record<string, string>> = captureHeaders(headers);
+    const media = shapedHeaders["content-type"];
+    const classified = kind === undefined ? "absent" : "other";
     calls.push({
       at,
       inbound,
@@ -346,7 +361,7 @@ export async function startIntrospection(options: IntrospectionOptions): Promise
       status: response.status,
       body: captureBodyShape(json, text.length > 0),
       active: response.status === 200 && answer.active === true,
-      kind: kind === "client" || kind === "owner" ? kind : kind === undefined ? "absent" : "other",
+      kind: kind === "client" || kind === "owner" ? kind : classified,
       ...(typeof answer.exp === "number" ? { expiresIn: Math.round(answer.exp - at) } : {}),
     });
     return response.status === 200 && json !== undefined ? { answer, at } : { at };
@@ -441,7 +456,8 @@ export async function startIntrospection(options: IntrospectionOptions): Promise
       return grantInvalid("Bindings for one instance name different storage instances.");
     }
     const selector = exchange.query.get("instance_id");
-    const needed = stream ? (selector === null ? rows(stream.instance_ids) : [selector]) : [];
+    const selected = selector === null ? rows(stream?.instance_ids) : [selector];
+    const needed = stream ? selected : [];
     const sourceId = object(grant.source).id;
     for (const handle of needed) {
       const [bound] = bindings.filter((binding) => binding.instance_id === handle && binding.source_id === sourceId);
@@ -458,22 +474,48 @@ export async function startIntrospection(options: IntrospectionOptions): Promise
     return undefined;
   }
 
+  // Core 1960, 2002–2004, 2014 and 2026. Only the AS answer supplies owner authority.
+  function resolveOwner(answer: Json): OwnerScope | undefined {
+    const subject = answer.subject_id;
+    if (answer.active !== true || typeof subject !== "string" || !subject) {
+      return;
+    }
+    const bindings = new Map<string, OwnerBinding>();
+    for (const entry of rows(answer.pdpp_instance_bindings)) {
+      const { source_id, instance_id, rs_instance } = object(entry);
+      if (typeof source_id !== "string" || typeof instance_id !== "string" || typeof rs_instance !== "string") {
+        return;
+      }
+      const existing = bindings.get(instance_id);
+      if (existing && (existing.source_id !== source_id || existing.rs_instance !== rs_instance)) {
+        return;
+      }
+      bindings.set(instance_id, { source_id, instance_id, rs_instance });
+    }
+    return { subject, bindings: [...bindings.values()] };
+  }
+
   return {
     async admit(exchange, token, inbound) {
       let answer = cached(token);
       if (!answer) {
-        const resolved = await call(token, inbound);
+        const { answer: received, at } = await call(token, inbound);
         if (options.active() === "8.L2006c") {
           await call(token, inbound);
         }
-        if (!resolved.answer) {
+        if (!received) {
           // No answer to enforce: the store decides, as it did before this boundary existed.
-          return undefined;
+          return {};
         }
-        answer = resolved.answer;
-        remember(token, answer, resolved.at);
+        answer = received;
+        remember(token, answer, at);
       }
-      return changes.has(token) ? enforce(exchange, answer) : undefined;
+      if (answer.pdpp_token_kind === "owner" && answer.active === true) {
+        const owner = resolveOwner(answer);
+        return owner ? { owner } : { refused: grantInvalid("The owner context is invalid.") };
+      }
+      const refused = changes.has(token) || options.owners.has(token) ? enforce(exchange, answer) : undefined;
+      return refused ? { refused } : {};
     },
     inbound: () => {
       sequence += 1;

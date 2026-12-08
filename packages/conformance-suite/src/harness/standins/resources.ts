@@ -4,7 +4,7 @@
 // A conforming in-process Resource Server for the resources family. A fresh
 // instance owns its own store and its own authorization server. The records,
 // grants and projections come from the Core client peer; this module fronts it
-// so that it can add the owner DELETE the peer lacks, and so that each
+// so that it can add owner operations and so that each
 // requirement's fault changes one observed behavior and nothing else.
 
 import { createHash, generateKeyPairSync, randomBytes, sign } from "node:crypto";
@@ -27,6 +27,8 @@ import type { Exchange, FaultContext, Reply } from "./resources-faults.ts";
 import { FAULTS, jsonReply } from "./resources-faults.ts";
 import { freshnessFront } from "./resources-freshness.ts";
 import { startIntrospection } from "./resources-introspection.ts";
+import { ownerReads } from "./resources-owner.ts";
+import { ownerData } from "./resources-owner-data.ts";
 
 const QUERY_BASE = "/v1";
 const BEARER = /^Bearer (?<token>[^\s]+)$/iu;
@@ -70,6 +72,18 @@ export async function startResourceStandIn(
     blobs: [seeded.blob],
   });
   const ownerToken = randomBytes(24).toString("base64url");
+  const owned = ownerData(names, seeded.streamFixtures, ownerToken);
+  const owners = ownerReads(
+    owned.declarations,
+    [...records.map(owned.local), ...owned.seeded],
+    seeded.blob,
+    owned.fixture.scope.stream,
+    names.streams.primary
+  );
+  const replaceRecords = () => {
+    peer.replaceRecords(records);
+    owners.replace([...records.map(owned.local), ...owned.seeded]);
+  };
   const issued = new Map<string, readonly ResourceStreamSelection[]>();
   const widened = new Map<string, Promise<string>>();
   const issuedTokens = new Set<string>();
@@ -80,8 +94,7 @@ export async function startResourceStandIn(
   const introspection = await startIntrospection({
     active: () => active,
     introspect: peer.tokenLifecycle.introspect,
-    owner: { token: ownerToken },
-    sourceId: SOURCE_ID,
+    owners: owned.scopes,
     stored: [...new Set(seeded.streamFixtures.flatMap(({ instanceIds }) => instanceIds))],
   });
 
@@ -228,21 +241,6 @@ export async function startResourceStandIn(
     return reply;
   }
 
-  /** An owner's tombstone also says why the record left, and when it was deleted. */
-  function ownerTombstones(reply: Reply): Reply {
-    const body = object(parseJson(reply.body));
-    if (reply.status !== 200 || !Array.isArray(body.data)) {
-      return reply;
-    }
-    const now = new Date().toISOString();
-    const data = body.data.map((entry) =>
-      object(entry).deleted === true
-        ? { ...object(entry), removal: "deleted", deleted_at: now, emitted_at: now }
-        : entry
-    );
-    return jsonReply(200, { ...body, data }, reply.headers);
-  }
-
   function applyOwnerDelete(exchange: Exchange): Reply {
     const match = RECORD_PATH.exec(exchange.path);
     const stream = decodeURIComponent(match?.groups?.stream ?? "");
@@ -263,10 +261,11 @@ export async function startResourceStandIn(
       return failure(404, "not_found_error", "not_found");
     }
     records = records.filter((row) => row !== target);
-    peer.replaceRecords(records);
+    replaceRecords();
     return { status: 204, headers: common, body: undefined };
   }
 
+  // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: HTTP admission, forwarding and reply-side faults share the same exchange.
   const server = createServer(async (request, response) => {
     const url = new URL(request.url ?? "/", frontUrl);
     const exchange: Exchange = {
@@ -278,21 +277,20 @@ export async function startResourceStandIn(
       ),
       body: await readBody(request),
     };
-    // biome-ignore lint/suspicious/noUnnecessaryConditions: the header index can be missing at runtime (noUncheckedIndexedAccess); Biome types the record as always present.
-    const presented = BEARER.exec(exchange.headers.authorization ?? "")?.groups?.token;
-    const owner = presented === ownerToken;
-    // Record deletes keep their own owner/client decision; every other protected request is introspected first.
+    const presented = BEARER.exec(request.headers.authorization ?? "")?.groups?.token;
+    // Existing deletes use the main owner's local decision. Reads use the AS's resolved scope.
     const deleting = exchange.method === "DELETE" && RECORD_PATH.test(exchange.path);
     const inbound = presented === undefined || deleting ? undefined : introspection.inbound();
-    const refused =
+    const admission =
       presented === undefined || inbound === undefined
         ? undefined
         : await introspection.admit(exchange, presented, inbound);
+    const owner = admission?.owner !== undefined || (deleting && presented === ownerToken);
     let reply: Reply;
     if (owner && exchange.method === "DELETE" && RECORD_PATH.test(exchange.path)) {
       reply = applyOwnerDelete(exchange);
-    } else if (refused) {
-      reply = refused;
+    } else if (admission?.refused) {
+      reply = admission.refused;
     } else if (
       exchange.method === "DELETE" &&
       RECORD_PATH.test(exchange.path) &&
@@ -305,11 +303,10 @@ export async function startResourceStandIn(
         { "PDPP-Version": "0.1" }
       );
     } else {
-      const ownerGrant = owner ? await widen("", "scope") : undefined;
       const call = async (change: Partial<Exchange>): Promise<Reply> => {
         const next = { ...exchange, ...change };
-        const answered = await forward(ownerGrant ? { ...next, token: ownerGrant } : next);
-        const served = ownerGrant ? ownerTombstones(answered) : answered;
+        const served =
+          (admission?.owner && owners.read(next, admission.owner, frontUrl, active)) ?? (await forward(next));
         const body = object(parseJson(served.body));
         for (const member of ["next_cursor", "next_changes_since"]) {
           if (typeof body[member] === "string") {
@@ -339,7 +336,7 @@ export async function startResourceStandIn(
       reply = (active ? await FAULTS[active](context) : undefined) ?? upstream;
       if (attester && !owner && exchange.method === "GET" && RECORD_PATH.test(exchange.path) && reply.status === 200) {
         const body = object(parseJson(reply.body));
-        const title = object(body.data).title;
+        const { title } = object(body.data);
         if (body.stream === names.streams.primary && body.id === names.records.shared && typeof title === "string") {
           const publicKey = attester.publicKey.export({ type: "spki", format: "der" });
           const assertion = {
@@ -412,7 +409,7 @@ export async function startResourceStandIn(
               data: { ...(change.kind === "patch" ? previous?.data : {}), ...change.data },
             },
           ];
-    peer.replaceRecords(records);
+    replaceRecords();
     freshness.wrote(active);
   }
 
@@ -427,6 +424,7 @@ export async function startResourceStandIn(
     ],
     fixture: {
       sourceId: SOURCE_ID,
+      ownerQuery: owned.fixture,
       ...(attester ? { evidenceProfile: { type: SHAPE_PROFILE } } : {}),
       cast: seeded.cast,
       streams: seeded.streamFixtures,
