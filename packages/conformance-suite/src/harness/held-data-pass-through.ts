@@ -70,12 +70,14 @@ export interface PassThroughGrant {
 export interface PassThroughReapproval {
   readonly beforeGrantId?: string | undefined;
   readonly beforeRead?: ClientActionResult | undefined;
+  readonly beforeRecordId: string;
   readonly keptStream: string;
   readonly removedAfter?: ClientActionResult | undefined;
   readonly removedStream: string;
   readonly replacementFields?: readonly string[] | undefined;
   readonly replacementGrantId?: string | undefined;
   readonly replacementRead?: ClientActionResult | undefined;
+  readonly replacementRecordId: string;
 }
 
 /** A client's declaration that it holds no record payload, and how the suite plays its application. */

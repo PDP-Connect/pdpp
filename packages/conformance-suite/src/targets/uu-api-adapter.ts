@@ -693,6 +693,24 @@ export function createUuApiAdapter(
         }
         const keptStream = FIXTURE_STREAM;
         const removedStream = "other_stream";
+        const beforeRecordId = "row-before-reapproval";
+        const replacementRecordId = "row-after-reapproval";
+        realFixture.replaceRecords([
+          {
+            data: { id: beforeRecordId },
+            id: beforeRecordId,
+            instance_id: "instance-a",
+            sourceId: entry.declaration.id,
+            stream: removedStream,
+          },
+          {
+            data: { id: replacementRecordId, title: "Record on the retained stream" },
+            id: replacementRecordId,
+            instance_id: "instance-a",
+            sourceId: entry.declaration.id,
+            stream: keptStream,
+          },
+        ]);
         const kept = { name: keptStream, fields: ["id"] };
         const before = await authorizeGrant({
           ...entry.selection,
@@ -708,12 +726,14 @@ export function createUuApiAdapter(
         return {
           beforeGrantId: before?.grantId,
           beforeRead,
+          beforeRecordId,
           keptStream,
           removedStream,
           removedAfter: before && (await readThrough(before, removedStream)),
           replacementFields: replacementGrant?.streams.find(({ name }) => name === keptStream)?.fields,
           replacementGrantId: replacement?.grantId,
           replacementRead: replacement && (await readThrough(replacement, keptStream)),
+          replacementRecordId,
         };
       };
       const heldDataPassThrough = {

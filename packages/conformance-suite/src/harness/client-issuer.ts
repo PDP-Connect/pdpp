@@ -149,7 +149,7 @@ export async function startIssuerFixture(
     method: string,
     url: URL,
     response: ServerResponse,
-    headers: Readonly<Record<string, string>>
+    headers: Readonly<Partial<Record<string, string>>>
   ): boolean {
     if (!resources || method !== "GET") {
       return false;

@@ -931,7 +931,13 @@ const narrowedPassThrough = withPassThrough(narrowedClientScopeStored, async ({ 
     );
 
   if (
-    !(result.beforeRead && servedPage(result.beforeRead) && before && served(result.removedStream, before.accessToken))
+    !(
+      result.beforeRead &&
+      servedPage(result.beforeRead) &&
+      result.beforeRead.recordIds?.includes(result.beforeRecordId) &&
+      before &&
+      served(result.removedStream, before.accessToken)
+    )
   ) {
     return unverified("The original grant did not establish a successful read of the stream to be removed.");
   }
@@ -941,7 +947,14 @@ const narrowedPassThrough = withPassThrough(narrowedClientScopeStored, async ({ 
   if (!(after && after !== before && result.replacementFields?.length === 1 && result.replacementFields[0] === "id")) {
     return unverified("The issuer did not establish a distinct replacement grant limited to the requested field.");
   }
-  if (!(result.replacementRead && servedPage(result.replacementRead) && served(result.keptStream, after.accessToken))) {
+  if (
+    !(
+      result.replacementRead &&
+      servedPage(result.replacementRead) &&
+      result.replacementRead.recordIds?.includes(result.replacementRecordId) &&
+      served(result.keptStream, after.accessToken)
+    )
+  ) {
     return fail("The app did not read the retained stream with the credential issued for the replacement grant.");
   }
   if (!(result.removedAfter && [401, 403, 404].includes(result.removedAfter.status))) {
