@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { recordSpawnedPid, running, spawnedPid } from "./fixtures/spawned-child.ts";
 
 const WHITESPACE = /\s+/u;
 const REFUSED = /different build|does not match/u;
@@ -405,18 +406,9 @@ test("the compose verb refuses a non-empty state directory it does not own", () 
   }
 });
 
-function alive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
 async function waitDead(pid: number): Promise<boolean> {
   for (let i = 0; i < 50; i += 1) {
-    if (!alive(pid)) {
+    if (!running(pid)) {
       return true;
     }
     // biome-ignore lint/performance/noAwaitInLoops: polling for one process to exit
@@ -425,13 +417,11 @@ async function waitDead(pid: number): Promise<boolean> {
   return false;
 }
 
-/** A dummy child that reports its own PID, then idles. */
-const DUMMY = (pidFile: string) => `bash -c 'echo $$ > "${pidFile}"; exec sleep 60'`;
 const STATUS_ONE = /status=1/u;
 const RECORDS_GONE = /records-gone/u;
 
 async function expectChildEnded(childPidFile: string, why: string) {
-  const pid = Number(readFileSync(childPidFile, "utf8").trim());
+  const pid = spawnedPid(childPidFile);
   const dead = await waitDead(pid);
   if (!dead) {
     process.kill(pid, "SIGKILL");
@@ -445,9 +435,10 @@ async function launchFailure(blocked: "PID_FILE" | "PID_IDENTITY") {
   try {
     mkdirSync(path.join(state, "tree"), { recursive: true });
     const r = sourced(
-      `RUN_DIR="${state}/tree"
+      `${recordSpawnedPid(childPid)}
+RUN_DIR="${state}/tree"
 ln -s /nonexistent "$${blocked}"
-launch_server ${DUMMY(childPid)} || echo "status=$?"`,
+launch_server sleep 60 || echo "status=$?"`,
       { PDPP_VANA_STATE_DIR: state, PDPP_VANA_PS: "/nonexistent" }
     );
     assert.match(r.stdout, STATUS_ONE, r.stderr);
@@ -471,8 +462,9 @@ test("a recorded server that never becomes ready is ended and its record removed
   try {
     mkdirSync(path.join(state, "tree"), { recursive: true });
     const r = sourced(
-      `RUN_DIR="${state}/tree"
-launch_server ${DUMMY(childPid)} || exit 11
+      `${recordSpawnedPid(childPid)}
+RUN_DIR="${state}/tree"
+launch_server sleep 60 || exit 11
 teardown_recorded_server
 test ! -e "$PID_FILE" && test ! -e "$PID_IDENTITY" && echo records-gone`,
       { PDPP_VANA_STATE_DIR: state, PDPP_VANA_PS: "/nonexistent" }

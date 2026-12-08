@@ -11,6 +11,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { recordSpawnedPid, running, spawnedPid } from "./fixtures/spawned-child.ts";
 
 const SCRIPT = fileURLToPath(new URL("../scripts/vana-target.sh", import.meta.url));
 const SCRATCH = tmpdir();
@@ -26,15 +27,6 @@ function ownedScratch(prefix: string): string {
   return dir;
 }
 
-const alive = (pid: number) => {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
-  }
-};
-
 /** Launch a dummy child, break the record the teardown trusts, tear down, and report whether the child lived. */
 function teardownAfter(breakRecord: string): { lived: boolean; stdout: string; stderr: string } {
   const state = ownedScratch("vsh-teardown-");
@@ -46,8 +38,9 @@ function teardownAfter(breakRecord: string): { lived: boolean; stdout: string; s
       [
         "-c",
         `source "${SCRIPT}"
+${recordSpawnedPid(childPid)}
 RUN_DIR="${state}/tree"
-launch_server bash -c 'echo $$ > "${childPid}"; exec sleep 60' || exit 11
+launch_server sleep 60 || exit 11
 ${breakRecord}
 teardown_recorded_server
 echo done`,
@@ -58,8 +51,8 @@ echo done`,
         timeout: 30_000,
       }
     );
-    const pid = Number(readFileSync(childPid, "utf8").trim());
-    const lived = alive(pid);
+    const pid = spawnedPid(childPid);
+    const lived = running(pid);
     if (lived) {
       process.kill(pid, "SIGKILL");
     }
