@@ -7,7 +7,7 @@
     "roles": "authorization-server,resource-server",
     "specSha256": "176e0a2c1fd6a0e8cd5d13185d11172bb2ed315de256b8bf06505ef9b8bd6297",
     "suiteVersion": "0.2.0",
-    "suiteSha256": "cd4bc57b51d8db61051dd28e1e8aad6641578faad7b58bc558744cd4e2a6efd5",
+    "suiteSha256": "9e687449fd66a50660dc66db2ab26e795c162e9fbe6a63a86f9500fae53d3754",
     "reportVersion": "2"
   },
   "numbered": {
