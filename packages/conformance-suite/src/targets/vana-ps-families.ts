@@ -12,7 +12,7 @@
 import { createHash } from "node:crypto";
 import type { AuthorizationFamily } from "../harness/families/authorization.ts";
 import type { SourceArtifactsFamily } from "../harness/families/source-artifacts.ts";
-import type { TokenLifecycleFamily } from "../harness/families/tokens.ts";
+import type { TokenLifecycleFamily, TokenOwnerChoice } from "../harness/families/tokens.ts";
 import type { FamilyAdapters } from "../harness/family.ts";
 import { MissingFamilyInput } from "../harness/runner.ts";
 import { vanaResources } from "./vana-ps-resources.ts";
@@ -77,12 +77,57 @@ function introspector(config: VanaFamilyConfig, http: Fetch) {
   };
 }
 
+async function approveTokenRequest(config: VanaFamilyConfig, http: Fetch, url: string, choice?: TokenOwnerChoice) {
+  if (choice?.expiresAt !== undefined) {
+    throw new MissingFamilyInput("An owner review control that sets the grant expiry");
+  }
+  const endpoint = new URL(`${config.baseUrl}/pdpp/v1/authorize`);
+  const authorization = new URL(url);
+  if (authorization.origin !== endpoint.origin || authorization.pathname !== endpoint.pathname) {
+    throw new MissingFamilyInput("The Personal Server's owner-session authorization endpoint");
+  }
+  const { authorization_details: details, ...parameters } = Object.fromEntries(authorization.searchParams);
+  if (details === undefined) {
+    throw new MissingFamilyInput("Authorization details for the owner session");
+  }
+  const owner = await ownerBearer(config, http);
+  const headers = { authorization: `Bearer ${owner}`, "content-type": "application/json" };
+  const opened = await http(endpoint, {
+    method: "POST",
+    headers,
+    redirect: "manual",
+    body: JSON.stringify({ ...parameters, authorization_details: JSON.parse(details) }),
+  });
+  const session = (await opened.json().catch(() => undefined)) as { session_id?: unknown } | undefined;
+  if (opened.status !== 201 || typeof session?.session_id !== "string" || !session.session_id) {
+    throw new MissingFamilyInput(`An owner authorization session for token setup (HTTP ${opened.status})`);
+  }
+  const sessionUrl = `${endpoint.href}/${encodeURIComponent(session.session_id)}`;
+  const reviewed = await http(`${sessionUrl}/review`, { headers, redirect: "manual" });
+  const body = (await reviewed.json().catch(() => undefined)) as { review?: { review_digest?: unknown } } | undefined;
+  const digest = body?.review?.review_digest;
+  if (!reviewed.ok || typeof digest !== "string" || !digest) {
+    throw new MissingFamilyInput(`An owner review with the approval digest for token setup (HTTP ${reviewed.status})`);
+  }
+  const approved = await http(`${sessionUrl}/approve`, {
+    method: "POST",
+    headers,
+    redirect: "manual",
+    body: JSON.stringify({ review_digest: digest }),
+  });
+  const approval = (await approved.json().catch(() => undefined)) as { redirect_uri?: unknown } | undefined;
+  return approved.ok && typeof approval?.redirect_uri === "string" ? approval.redirect_uri : null;
+}
+
 function tokenFamily(config: VanaFamilyConfig, http: Fetch): TokenLifecycleFamily {
   return {
     kind: "tokens",
     limits: VANA_SERVER_LIMITS,
+    authorizationEntry: "direct",
+    approve: (url, choice) => approveTokenRequest(config, http, url, choice),
     client: { id: config.clientId, redirectUri: config.redirectUri, authentication: "public" },
     introspect: introspector(config, http),
+    legacyGrantIdForSetup: ({ grant_id }) => (typeof grant_id === "string" && grant_id ? grant_id : undefined),
     metadataUrl: `${config.baseUrl}${METADATA_PATH}`,
     ordinaryDetail: {
       type: DATA_ACCESS_TYPE,
