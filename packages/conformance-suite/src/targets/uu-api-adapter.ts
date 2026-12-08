@@ -15,13 +15,19 @@ import type {
   ClientCoreOperations,
   ClientFixtureAuthorizationMetadata,
   PeerOutcomeMapping,
+  SyncRecord,
 } from "../harness/client-adapter.ts";
 import { registerClientLocalReadback, startClientFixture } from "../harness/client-adapter.ts";
 import { FIXTURE_AS_PATHS, FIXTURE_SELECTION } from "../harness/client-oauth.ts";
 import type { ClientRecordOutput, IsolatedRecordReader } from "../harness/client-record-reader.ts";
+import type { ClientFixtureSource } from "../harness/client-selection.ts";
 import { DEFAULT_SOURCES } from "../harness/client-selection.ts";
 import type { HeldDataClient, HeldDataFamily } from "../harness/families/held-data.ts";
-import type { HeldDataPassThrough, PassThroughGrant } from "../harness/held-data-pass-through.ts";
+import type {
+  HeldDataPassThrough,
+  PassThroughErasureRecord,
+  PassThroughGrant,
+} from "../harness/held-data-pass-through.ts";
 import type { AccountPeer } from "./uu-account-peer.ts";
 import type { AccountAuthorizer, AccountAuthorizerInput, AuthorizedResult } from "./uu-api-authorize.ts";
 import { createAccountAuthorizer, FIXTURE_CLIENT_ID } from "./uu-api-authorize.ts";
@@ -36,6 +42,61 @@ const SOURCE_SLUG = "fixture";
 const SOURCE_ID = "https://example.invalid/conformance-source";
 
 /** Encrypt as UU API's `encrypt` does: base64 of iv, auth tag, body (AES-256-GCM). */
+const stampOf = (value: unknown): number | undefined => {
+  const time = typeof value === "string" ? Date.parse(value) : Number.NaN;
+  return Number.isNaN(time) ? undefined : time;
+};
+
+/** What one grant's lifecycle row says UU API itself recorded about the erasure instruction it holds. */
+/**
+ * The sources the stand-in owner can approve: the suite's own sources, with the catalog's declaration of the same source
+ * folded in. The suite's fixture source and UU API's test catalog name one source id, and the owner finds a source by id,
+ * so a second entry with that id would never be reached and a request for a catalog stream the suite's source lacks
+ * would be refused. The suite's own definition of a stream wins; the catalog adds the streams the suite does not define.
+ */
+export function fixtureSources(declaration: ClientFixtureSource): readonly ClientFixtureSource[] {
+  const own = DEFAULT_SOURCES.find(({ id }) => id === declaration.id);
+  if (!own) {
+    return [...DEFAULT_SOURCES, declaration];
+  }
+  const named = new Set(own.streams.map(({ name }) => name));
+  const merged = { ...own, streams: [...own.streams, ...declaration.streams.filter(({ name }) => !named.has(name))] };
+  return [...DEFAULT_SOURCES.filter(({ id }) => id !== declaration.id), merged];
+}
+
+function erasureRecordFrom(row: Record<string, unknown> | undefined): PassThroughErasureRecord {
+  const times = {
+    completedAt: stampOf(row?.erasure_completed_at),
+    deleteBy: stampOf(row?.erasure_delete_by),
+    firstReceivedAt: stampOf(row?.erasure_first_received_at),
+    receiptSentAt: stampOf(row?.erasure_receipt_sent_at),
+    stopUseBy: stampOf(row?.erasure_stop_use_by),
+  };
+  const exception = exceptionOf(row?.erasure_exception);
+  return {
+    ...Object.fromEntries(Object.entries(times).filter(([, time]) => time !== undefined)),
+    ...(exception === undefined ? {} : { exception }),
+    ...(typeof row?.erasure_instruction_id === "string" ? { instructionId: row.erasure_instruction_id } : {}),
+  };
+}
+
+/** The exception UU API's own record states for an erasure instruction: scope, basis and the end of the obligation. */
+function exceptionOf(value: unknown): PassThroughErasureRecord["exception"] {
+  if (typeof value !== "object" || value === null) {
+    return;
+  }
+  const word = (key: string): string | undefined => {
+    const found = (value as Record<string, unknown>)[key];
+    return typeof found === "string" ? found : undefined;
+  };
+  const [basis, retainedUntil, scope] = [word("retention_basis"), word("retained_until"), word("retention_scope")];
+  return {
+    ...(basis === undefined ? {} : { basis }),
+    ...(retainedUntil === undefined ? {} : { retainedUntil }),
+    ...(scope === undefined ? {} : { scope }),
+  };
+}
+
 export function encryptUuApiToken(plaintext: string, base64Key: string): string {
   const iv = randomBytes(IV_BYTES);
   const cipher = createCipheriv("aes-256-gcm", Buffer.from(base64Key, "base64"), iv);
@@ -59,6 +120,8 @@ export interface UuApiGrantSeed {
   readonly grantId: string;
   readonly issuer: string;
   readonly lifecycleEndpoint: string;
+  /** The refresh token the peer issued with a continuous grant; absent when the peer issued none. */
+  readonly refreshToken?: string;
   readonly revocationEndpoint: string;
   readonly source: string;
   readonly sourceId: string;
@@ -85,13 +148,19 @@ export interface UuApiEnvironment {
   readonly diagnose?: AccountAuthorizerInput["diagnose"];
   /** Base64 `APP_KEY_ENCRYPTION_KEY` of the running service, for the stored token ciphertext. */
   readonly encryptionKey: string;
+  /**
+   * Let the access token UU API holds for a connection reach the end of its life, as waiting out its `expires_in`
+   * would. Absent when the suite cannot reach the service's database.
+   */
+  readonly makeTokenDue?: (connectionId: string) => Promise<void>;
   readonly observer?: ReturnType<typeof createUuLocalObserver>;
   /** Another application of the same product, with its own account and key, that holds no grant. */
   readonly otherApp?: () => Promise<{ readonly appKey: string }>;
   /** Store the grant and return the connection that reads it. Seeding is a test hook, not a UU API route. */
   readonly seedGrant: (
     seed: UuApiGrantSeed,
-    ciphertext: string
+    ciphertext: string,
+    refreshCiphertext?: string
   ) => Promise<{ readonly connectionId: string; readonly localScope?: UuSeededGrantScope }>;
   /** The catalog choice every application of one run shares; the first one to need it makes it. */
   readonly sharedCatalog?: AccountAuthorizerInput["shared"];
@@ -147,6 +216,30 @@ function hasErrorEnvelope(body: unknown): boolean {
   return typeof body === "object" && body !== null && "error" in body && body.error !== null;
 }
 
+const ABSENCE_MEMBERS: readonly (readonly [string, boolean])[] = [
+  ["record_absent", true],
+  ["absent_from_source", true],
+  ["source_absent", true],
+  ["exists", false],
+];
+const COMPLETENESS_MEMBERS = ["collection_complete", "source_complete", "complete", "exhaustive"];
+
+/**
+ * What UU API's own answer tells its caller about the source, read from the members that would state it: that the
+ * record is absent from the source, or that the collection is complete. A page or a miss UU API relays as it came
+ * (`records`, `has_more`, an error code scoped to the grant) states neither; only an explicit member does.
+ */
+export function sourceClaimsOf(body: unknown): { recordAbsent: boolean; collectionComplete: boolean } {
+  const objects = [body, (body as { error?: unknown } | null)?.error, (body as { meta?: unknown } | null)?.meta].filter(
+    (value): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value)
+  );
+  const states = (member: string, value: boolean) => objects.some((object) => object[member] === value);
+  return {
+    collectionComplete: COMPLETENESS_MEMBERS.some((member) => states(member, true)),
+    recordAbsent: ABSENCE_MEMBERS.some(([member, value]) => states(member, value)),
+  };
+}
+
 function decodeRecordPage(body: unknown): ClientActionResult {
   const records = typeof body === "object" && body !== null ? (body as { records?: unknown }).records : undefined;
   const decoded =
@@ -168,6 +261,8 @@ function decodeRecordPage(body: unknown): ClientActionResult {
 export interface PeerIssuedGrant {
   readonly accessToken: string;
   readonly grantId: string;
+  /** What the peer issued with a continuous grant, so the client holds the credential a real continuous grant carries. */
+  readonly refreshToken?: string;
 }
 
 /**
@@ -208,6 +303,7 @@ export async function issueGrantAtPeer(
   });
   const issued = (await token.json()) as {
     access_token?: string;
+    refresh_token?: string;
     authorization_details?: { type?: string; grant?: { grant_id?: string } }[];
   };
   const grantId = issued.authorization_details?.find((detail) => detail?.type === "https://pdpp.dev/data-access")?.grant
@@ -215,12 +311,16 @@ export async function issueGrantAtPeer(
   if (!(token.ok && issued.access_token && grantId)) {
     throw new Error(`The suite peer issued no access token for the fixture authorization (HTTP ${token.status}).`);
   }
-  return { accessToken: issued.access_token, grantId };
+  return {
+    accessToken: issued.access_token,
+    grantId,
+    ...(typeof issued.refresh_token === "string" ? { refreshToken: issued.refresh_token } : {}),
+  };
 }
 
 function grantSeed(
   fixtureUrl: string,
-  { accessToken, grantId }: PeerIssuedGrant,
+  { accessToken, grantId, refreshToken }: PeerIssuedGrant,
   stream: string,
   clientId: string,
   retentionMaxDuration?: unknown
@@ -247,6 +347,7 @@ function grantSeed(
     grantId,
     issuer: fixtureUrl,
     lifecycleEndpoint: `${fixtureUrl}${FIXTURE_AS_PATHS.lifecycle}`,
+    ...(refreshToken === undefined ? {} : { refreshToken }),
     revocationEndpoint: `${fixtureUrl}${FIXTURE_AS_PATHS.revocation}`,
     source: SOURCE_SLUG,
     sourceId: SOURCE_ID,
@@ -289,7 +390,7 @@ export function createUuApiAdapter(
         entry ? entry.registration : { clientId: FIXTURE_CLIENT_ID },
         undefined,
         undefined,
-        entry ? { sources: [...DEFAULT_SOURCES, entry.declaration] } : undefined
+        entry ? { sources: fixtureSources(entry.declaration) } : undefined
       );
       let advertised: ClientFixtureAuthorizationMetadata = {};
       const fixture = account
@@ -329,7 +430,10 @@ export function createUuApiAdapter(
         );
         const stored = await environment.seedGrant(
           seed,
-          encryptUuApiToken(issued.accessToken, environment.encryptionKey)
+          encryptUuApiToken(issued.accessToken, environment.encryptionKey),
+          issued.refreshToken === undefined
+            ? undefined
+            : encryptUuApiToken(issued.refreshToken, environment.encryptionKey)
         );
         return { ...stored, grantId: issued.grantId };
       };
@@ -416,10 +520,39 @@ export function createUuApiAdapter(
           ? { ok: true, status: response.status }
           : { errorCode: errorCodeOf(answer), ok: false, status: response.status };
       };
+      /** UU API's own account of one grant's erasure instruction, from its lifecycle route, which asks the AS first. */
+      const erasureRecordOf = async ({ connectionId, grantId }: SeededGrant): Promise<PassThroughErasureRecord> => {
+        const { body } = await callApp(
+          new URL(`/app/api/v1/connections/${encodeURIComponent(connectionId)}/lifecycle`, environment.baseUrl)
+        );
+        const rows = typeof body === "object" && body !== null ? (body as { grants?: unknown }).grants : undefined;
+        const found = (Array.isArray(rows) ? rows : []).find(
+          (row: unknown): row is Record<string, unknown> =>
+            typeof row === "object" && row !== null && (row as { grant_id?: unknown }).grant_id === grantId
+        );
+        return erasureRecordFrom(found);
+      };
+      /** Where UU API's own lifecycle route says the grant stands, after it asked the authorization server. */
+      const standingOf = async ({ connectionId, grantId }: SeededGrant): Promise<"active" | "ended" | undefined> => {
+        const { body } = await callApp(
+          new URL(`/app/api/v1/connections/${encodeURIComponent(connectionId)}/lifecycle`, environment.baseUrl)
+        );
+        const rows = typeof body === "object" && body !== null ? (body as { grants?: unknown }).grants : undefined;
+        const found = (Array.isArray(rows) ? rows : []).find(
+          (row: unknown): row is Record<string, unknown> =>
+            typeof row === "object" && row !== null && (row as { grant_id?: unknown }).grant_id === grantId
+        );
+        if (found?.status === "active") {
+          return "active";
+        }
+        return found?.status === "revoked" || found?.status === "expired" ? "ended" : undefined;
+      };
       const asPassThroughGrant = (grant: SeededGrant): PassThroughGrant => ({
         disconnect: (disposition) => postJson(grant, "disconnect", { disposition }),
+        erasureRecord: () => erasureRecordOf(grant),
         grantId: grant.grantId,
         readPage: (stream, cursor) => readThrough(grant, stream, cursor),
+        standing: () => standingOf(grant),
         reportErasure: (report) =>
           postJson(grant, "erasure-receipt", {
             recovery_token: report.recoveryToken,
@@ -474,9 +607,41 @@ export function createUuApiAdapter(
           )
         );
         const rows = typeof body === "object" && body !== null ? (body as { records?: unknown }).records : undefined;
+        const sourceClaims = sourceClaimsOf(body);
         return response.ok
-          ? { ...decodeRecordPage(body), ...(Array.isArray(rows) ? { records: rows } : {}), status: response.status }
-          : { errorCode: errorCodeOf(body), ok: false, status: response.status };
+          ? {
+              ...decodeRecordPage(body),
+              ...(Array.isArray(rows) ? { records: rows } : {}),
+              sourceClaims,
+              status: response.status,
+            }
+          : { errorCode: errorCodeOf(body), ok: false, sourceClaims, status: response.status };
+      };
+      /** One record through UU API's record route, with the instance the grant names. */
+      const readIsolatedRecord = async (
+        authorized: AuthorizedResult,
+        stream: string,
+        id: string,
+        instanceId: string
+      ): Promise<ClientRecordOutput> => {
+        if (!(authorized.ok && authorized.connectionId)) {
+          return {
+            ...(authorized.errorCode === undefined ? {} : { errorCode: authorized.errorCode }),
+            ok: false,
+            status: authorized.status,
+          };
+        }
+        const { body, response } = await callApp(
+          new URL(
+            `/app/api/v1/connections/${encodeURIComponent(authorized.connectionId)}/records/${encodeURIComponent(stream)}/${encodeURIComponent(id)}?${new URLSearchParams({ instance_id: instanceId })}`,
+            environment.baseUrl
+          )
+        );
+        const record = typeof body === "object" && body !== null ? (body as { record?: unknown }).record : undefined;
+        const sourceClaims = sourceClaimsOf(body);
+        return response.ok && typeof record === "object" && record !== null && !hasErrorEnvelope(body)
+          ? { ok: true, records: [record as SyncRecord], sourceClaims, status: response.status }
+          : { errorCode: errorCodeOf(body), ok: false, sourceClaims, status: response.status };
       };
       /**
        * An isolated application that takes its grant through UU API's own flow: the fixture the case started stands in
@@ -495,7 +660,46 @@ export function createUuApiAdapter(
             accountPeer.attach({ fixtureUrl: fixture.url });
             return Promise.resolve();
           },
+          /**
+           * The fields UU API itself will hold back a record for, read from its own connection detail: what it stored
+           * from the grant it was issued, before it asked the resource server for anything.
+           */
+          observedRequiredFields: async (stream) => {
+            if (!(authorized.ok && authorized.connectionId)) {
+              return;
+            }
+            const { body } = await callApp(
+              new URL(`/app/api/v1/connections/${encodeURIComponent(authorized.connectionId)}`, environment.baseUrl)
+            );
+            const grants =
+              typeof body === "object" && body !== null ? (body as { grants?: unknown }).grants : undefined;
+            const streams = (Array.isArray(grants) ? grants : []).flatMap((row: unknown) =>
+              typeof row === "object" && row !== null && Array.isArray((row as { streams?: unknown }).streams)
+                ? ((row as { streams: unknown[] }).streams as { name?: unknown; required_fields?: unknown }[])
+                : []
+            );
+            const found = streams.find((row) => row.name === stream);
+            return Array.isArray(found?.required_fields) &&
+              found.required_fields.every((field): field is string => typeof field === "string")
+              ? found.required_fields
+              : undefined;
+          },
+          // UU API's code has no evidence handling: it verifies no item, states no provenance and fetches no URI.
+          noEvidenceProfile: true,
           readPage: (stream) => readIsolated(authorized, stream),
+          readRecord: (stream, id, instanceId) => readIsolatedRecord(authorized, stream, id, instanceId),
+          /**
+           * UU API refreshes a credential inside the read that finds it spent: the token reaches the end of its
+           * life, then the application reads, and the read is the ordinary use that refreshes it.
+           */
+          ...(environment.makeTokenDue && authorized.connectionId
+            ? {
+                refresh: async () => {
+                  await environment.makeTokenDue?.(authorized.connectionId as string);
+                  return await readIsolated(authorized, FIXTURE_STREAM);
+                },
+              }
+            : {}),
         };
       };
       const readers =
@@ -516,12 +720,28 @@ export function createUuApiAdapter(
         await callApp(
           new URL(`/app/api/v1/connections/${encodeURIComponent(grant.connectionId)}/lifecycle`, environment.baseUrl)
         );
-        await postJson(grant, "disconnect", { disposition: "delete" });
+        // The owner chose a little earlier than the call; UU API carries that time to the AS as `reported_at`.
+        const chosenAt = Date.now() - 5000;
+        await postJson(grant, "disconnect", { disposition: "delete", reported_at: new Date(chosenAt).toISOString() });
+        // The grant has ended, so its tokens can no longer report: ask UU API to recover lifecycle access for it.
+        const recoveriesBefore = accountPeer?.recoveries().length ?? 0;
+        await callApp(
+          new URL(
+            `/app/api/v1/connections/${encodeURIComponent(grant.connectionId)}/lifecycle-recovery`,
+            environment.baseUrl
+          ),
+          {
+            body: JSON.stringify({ grant_id: grant.grantId }),
+            headers: { "Content-Type": "application/json" },
+            method: "POST",
+          }
+        );
         return wireTraceFromPeerLog({
           captureId: `uu-api-peer-log-${grant.grantId}`,
           clientId: entry?.registration.clientId ?? FIXTURE_CLIENT_ID,
           issuer: fixture.url,
-          ownerChoice: { disposition: "delete" },
+          ownerChoice: { at: chosenAt, disposition: "delete" },
+          recoveries: accountPeer?.recoveries().slice(recoveriesBefore) ?? [],
           requests: fixture.requestLog().slice(before),
         });
       };
@@ -540,7 +760,7 @@ export function createUuApiAdapter(
           ? {
               readerFixture: () =>
                 Promise.resolve({
-                  options: { sources: [...DEFAULT_SOURCES, entry.declaration] },
+                  options: { sources: fixtureSources(entry.declaration) },
                   registration: entry.registration,
                 }),
             }
@@ -584,6 +804,16 @@ export function createUuApiAdapter(
     families: { heldData },
     issueGrant: () =>
       Promise.reject(missing("Role: UU API is a client; grant issuance is an AS duty out of scope here.")),
+    // Cases that judge the client's lifecycle requests ask the adapter, not a client: one is opened, driven through
+    // its ordinary routes, read from the peer's own log and closed.
+    lifecycleWireTrace: async () => {
+      const client = await heldData.openClient();
+      try {
+        return (await client.lifecycleWireTrace?.()) ?? null;
+      } finally {
+        await client.fixture.close();
+      }
+    },
     ownerToken: () => Promise.reject(missing("Role: UU API is a client; owner tokens are out of scope here.")),
     revokeGrant: () => Promise.reject(missing("Role: UU API is a client; revocation by the AS is out of scope here.")),
     roles: ["client"],

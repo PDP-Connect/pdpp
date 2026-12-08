@@ -21,8 +21,21 @@ import type { AccountPeer } from "./uu-account-peer.ts";
 import { ACCOUNT_AUTHORIZE_PATH } from "./uu-account-peer.ts";
 
 const DATA_ACCESS = "https://pdpp.dev/data-access";
-/** UU API test mode allows 25 connect sessions per account per day; stop well before it. */
-const SESSION_BUDGET = 20;
+/** UU API test mode allows 25 connect sessions per account per day; a hosted target is stopped well before it. */
+const HOSTED_SESSION_BUDGET = 20;
+/** The answer UU API gives when an account has used its day's test connect sessions (src/server/connect/test-connect-limit.ts). */
+const SESSION_LIMIT_CODE = "test_session_limit_reached";
+const LOOPBACK_HOSTS: ReadonlySet<string> = new Set(["127.0.0.1", "[::1]", "localhost"]);
+
+/**
+ * How many sessions the suite lets one application open before asking UU API. A hosted target keeps a margin under
+ * the daily limit because its account is shared and its count outlives the run. A target on this machine has a
+ * database made for the run, so its own count is the whole truth: the suite opens sessions until UU API says the
+ * day's are used, and that answer is a named missing input, never a verdict.
+ */
+export function sessionBudgetFor(baseUrl: string): number {
+  return LOOPBACK_HOSTS.has(new URL(baseUrl).hostname) ? Number.POSITIVE_INFINITY : HOSTED_SESSION_BUDGET;
+}
 const CATALOG_ATTEMPTS = 6;
 const REFUSED_BY_CATALOG = ["unknown_source", "source_not_collectable", "stream_not_collectable", "unknown_stream"];
 
@@ -32,7 +45,7 @@ const NO_METADATA_GATE =
   "A ruling on whether CL-12 binds a client whose authorization request goes to a Vana Account broker: UU API pushes the data-access detail to Account before it can know the owner's authorization server (Account's signed handoff names it afterwards), so there is no AS metadata to establish support before the request, and UU API refuses a server that does not advertise the type only at redemption. A peer cannot observe which of those the clause means.";
 
 const SESSION_LIMIT =
-  "Another UU API connect session: test mode allows 25 sessions per account per day and this run has used its share.";
+  "Another UU API connect session: test mode allows 25 sessions per account per day and this application has used its share.";
 
 type Json = Record<string, unknown>;
 
@@ -57,6 +70,8 @@ interface CatalogRow {
   readonly source: string;
   readonly sourceUri: string;
   readonly stream: string;
+  /** Every stream the catalog offers for the source: one authorization request names them all. */
+  readonly streams: readonly string[];
 }
 
 const isObject = (value: unknown): value is Json =>
@@ -106,13 +121,18 @@ function checkExpressible(selection: ClientSelection, choice: CatalogChoice): vo
   ) {
     throw unsupported("a source other than the catalog source this run chose");
   }
-  const [stream, ...extra] = Array.isArray(streams) ? streams : [];
-  if (!isObject(stream) || extra.length > 0 || stream.name !== choice.stream) {
-    throw unsupported("a stream selection other than the chosen stream");
+  const chosen = Array.isArray(streams) ? streams : [];
+  if (
+    chosen.length === 0 ||
+    !chosen.every((stream) => isObject(stream) && choice.streams.includes(stream.name as string))
+  ) {
+    throw unsupported("a stream selection other than streams the catalog offers for the chosen source");
   }
-  for (const member of Object.keys(stream)) {
-    if (member !== "name" && member !== "fields") {
-      throw unsupported(`the stream member ${member}`);
+  for (const stream of chosen as Json[]) {
+    for (const member of Object.keys(stream)) {
+      if (member !== "name" && member !== "fields") {
+        throw unsupported(`the stream member ${member}`);
+      }
     }
   }
 }
@@ -162,9 +182,14 @@ export function createAccountAuthorizer({
   shared = {},
   testSource,
 }: AccountAuthorizerInput): AccountAuthorizer {
+  const sessionBudget = sessionBudgetFor(baseUrl);
   let sessions = 0;
   let lastCallback: string | undefined;
   const auth = { Authorization: `Bearer ${appKey}` };
+
+  /** The streams the selection names, in its order: the session asks for exactly what the case selected. */
+  const selectedStreams = (selection: ClientSelection): string[] =>
+    (selection.streams as readonly { name: string }[]).map(({ name }) => name);
 
   function sessionBody(selection: ClientSelection, choice: CatalogRow): string {
     const terms: Json = {};
@@ -179,7 +204,9 @@ export function createAccountAuthorizer({
     }
     return JSON.stringify({
       ...terms,
-      sources: [{ source: choice.source, streams: [{ fields: ["*"], name: choice.stream }] }],
+      sources: [
+        { source: choice.source, streams: selectedStreams(selection).map((name) => ({ fields: ["*"], name })) },
+      ],
     });
   }
 
@@ -203,7 +230,7 @@ export function createAccountAuthorizer({
       .sort((a, b) => String(a.source).localeCompare(String(b.source)))
       .slice(0, CATALOG_ATTEMPTS);
     for (const row of candidates) {
-      const stream = (Array.isArray(row.streams) ? row.streams : []).find(
+      const offered = (Array.isArray(row.streams) ? row.streams : []).filter(
         (candidate): candidate is Json =>
           isObject(candidate) &&
           typeof candidate.name === "string" &&
@@ -211,36 +238,34 @@ export function createAccountAuthorizer({
           candidate.fields.length > 0 &&
           candidate.fields.every((field) => typeof field === "string")
       );
+      const [stream] = offered;
       if (!stream) {
         continue;
       }
-      const fields = stream.fields as string[];
-      const key = fields.includes("id") ? "id" : (fields[0] as string);
+      const declared = offered.map((candidate) => {
+        const fields = candidate.fields as string[];
+        const key = fields.includes("id") ? "id" : (fields[0] as string);
+        return {
+          defaultViewFields: [key],
+          fields,
+          instanceIds: ["instance-a"],
+          name: candidate.name as string,
+          requiredFields: [key],
+        };
+      });
       const choice: CatalogRow = {
-        declaration: {
-          id: row.sourceUri as string,
-          kind: "connector",
-          streams: [
-            {
-              defaultViewFields: [key],
-              fields,
-              instanceIds: ["instance-a"],
-              name: stream.name as string,
-              requiredFields: [key],
-            },
-          ],
-          version: "1",
-        },
+        declaration: { id: row.sourceUri as string, kind: "connector", streams: declared, version: "1" },
         selection: {
           access_mode: FIXTURE_SELECTION.access_mode,
           purpose_code: FIXTURE_SELECTION.purpose_code,
           source: { id: row.sourceUri },
-          streams: [{ fields: ["*"], name: stream.name }],
+          streams: offered.map((candidate) => ({ fields: ["*"], name: candidate.name })),
           type: DATA_ACCESS,
         },
         source: row.source as string,
         sourceUri: row.sourceUri as string,
         stream: stream.name as string,
+        streams: offered.map((candidate) => candidate.name as string),
       };
       sessions += 1;
       // biome-ignore lint/performance/noAwaitInLoops: the next catalog source is tried only after this one was refused.
@@ -325,12 +350,15 @@ export function createAccountAuthorizer({
       if (advertisedTypes !== undefined && !advertisedTypes?.includes(DATA_ACCESS)) {
         throw new PreconditionFailed(NO_METADATA_GATE);
       }
-      if (sessions >= SESSION_BUDGET) {
+      if (sessions >= sessionBudget) {
         throw new PreconditionFailed(SESSION_LIMIT);
       }
       sessions += 1;
       const created = await postSession(sessionBody(selection, await catalogChoice()));
       const createdBody: unknown = await created.json().catch(() => undefined);
+      if (created.status === 429 && errorCodeOf(createdBody) === SESSION_LIMIT_CODE) {
+        throw new PreconditionFailed(SESSION_LIMIT);
+      }
       if (!created.ok) {
         return {
           errorCode: errorCodeOf(createdBody),

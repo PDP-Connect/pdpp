@@ -19,16 +19,47 @@ export interface PassThroughErasureReport {
   readonly retentionScope?: string;
 }
 
+/** What the client itself records about the erasure instruction it learned of for one grant, as epoch milliseconds. */
+export interface PassThroughErasureRecord {
+  /** When the application reported its deletion complete, as the client recorded it. */
+  readonly completedAt?: number;
+  /** When the client must have deleted: the first receipt plus the deletion bound. */
+  readonly deleteBy?: number;
+  /** The exception the application reported, as the client recorded it: scope, basis and the end of the obligation. */
+  readonly exception?: {
+    readonly basis?: string;
+    readonly retainedUntil?: string;
+    readonly scope?: string;
+  };
+  /** The first time the client received the instruction from the authorization server. */
+  readonly firstReceivedAt?: number;
+  readonly instructionId?: string;
+  /** When the client first told the authorization server it had the instruction. */
+  readonly receiptSentAt?: number;
+  /** When the client must have stopped using the data. */
+  readonly stopUseBy?: number;
+}
+
 /** One grant the client reads through, with the routes its application uses for that grant. */
 export interface PassThroughGrant {
   /** End the grant at the client with the owner's explicit choice, through the application route. */
   readonly disconnect?: (disposition: "keep" | "delete") => Promise<ClientActionResult>;
+  /**
+   * Ask the client where the grant's erasure instruction stands. The client asks the authorization server first,
+   * so this is also how an instruction the server holds reaches it. Absent when the client shows no such record.
+   */
+  readonly erasureRecord?: () => Promise<PassThroughErasureRecord | undefined>;
   /** The grant's identifier at the suite's authorization server peer. */
   readonly grantId: string;
   /** One application read of a stream through this grant. A served page is the client's use of data. */
   readonly readPage: (stream: string, cursor?: string) => Promise<ClientActionResult>;
   /** Hand the client an erasure report to convey to the authorization server. */
   readonly reportErasure?: (report: PassThroughErasureReport) => Promise<ClientActionResult>;
+  /**
+   * Ask the client where the grant stands now: it asks the authorization server first. `undefined` is a client
+   * that could not say, such as one whose query went unanswered.
+   */
+  readonly standing?: () => Promise<"active" | "ended" | undefined>;
 }
 
 /** A client's declaration that it holds no record payload, and how the suite plays its application. */

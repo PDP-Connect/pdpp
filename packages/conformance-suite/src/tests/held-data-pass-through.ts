@@ -72,6 +72,7 @@ class Peer {
   /** Every authorization-server call the client could make to end or report on a grant fails at transport. */
   authorizationServerDown: boolean;
   lifecycleDown: boolean;
+  private readonly gates: { readonly grantId: string; readonly opens: Promise<void> }[] = [];
   private refusal: Refusal | undefined;
   /** The next code exchange answers 200 with a token and no authorization result. */
   withholdResult: boolean;
@@ -96,7 +97,18 @@ class Peer {
   }
 
   release(): void {
+    this.gates.length = 0;
     this.fixture.configureFault(undefined);
+  }
+
+  /** Lifecycle questions about this grant wait for the returned release before the peer answers them. */
+  holdLifecycle(grantId: string): () => void {
+    let open: () => void = () => undefined;
+    const opens = new Promise<void>((resolve) => {
+      open = resolve;
+    });
+    this.gates.push({ grantId, opens });
+    return open;
   }
 
   log(): readonly ClientRequest[] {
@@ -112,7 +124,12 @@ class Peer {
     return this.fixture.issuedAuthorizations().find(({ grant }) => grant.grant_id === grantId)?.accessToken;
   }
 
-  private fault(request: ClientRequest): ClientFixtureFault | undefined {
+  private fault(request: ClientRequest): ClientFixtureFault | undefined | Promise<ClientFixtureFault | undefined> {
+    const gate = this.gates.find(({ grantId }) => lifecycleQuery(request, grantId));
+    if (gate) {
+      this.gates.splice(this.gates.indexOf(gate), 1);
+      return gate.opens.then(() => this.fault(request));
+    }
     if (this.lifecycleDown && request.path === FIXTURE_AS_PATHS.lifecycle) {
       return { status: 503, body: { error: "temporarily_unavailable" } };
     }
@@ -526,11 +543,162 @@ export const receiptAndCompletionScenario: PassThroughScenario = async (scene) =
 
 const LEGAL_RETENTION = {
   basis: "synthetic tax fixture",
-  end: "event: synthetic audit closes",
+  event: "event: synthetic audit closes",
   scope: "invoice",
 } as const;
 
-export const retainedEventReportScenario: PassThroughScenario = async (scene) => {
+/** A retention the application reports as ending on `end`: an event, or a time that is still ahead. */
+const retainedReportScenario =
+  (end: () => string): PassThroughScenario =>
+  async (scene) => {
+    const ended = await endedWithInstruction(scene);
+    if (!isEnded(ended)) {
+      return ended;
+    }
+    const { grant, recoveryToken } = ended;
+    const retainedUntil = end();
+    await grant.reportErasure({
+      recoveryToken,
+      report: "received",
+      reportedAt: new Date(Date.now() - MINUTE).toISOString(),
+    });
+    const answered = await grant.reportErasure({
+      recoveryToken,
+      report: "retained",
+      reportedAt: new Date(Date.now() - MINUTE / 2).toISOString(),
+      retainedUntil,
+      retentionBasis: LEGAL_RETENTION.basis,
+      retentionScope: LEGAL_RETENTION.scope,
+    });
+    const sent = reportsFor(scene.peer, grant.grantId, "retained");
+    readback(
+      `The application reported a legal retention ending at ${retainedUntil}; the client answered HTTP ${answered.status}; the peer recorded ${sent.length} retained reports.`
+    );
+    if (sent.length === 0) {
+      return answered.status === 0 || answered.status >= 500
+        ? unverified(
+            "The client's answer to the application's retained report was a transport failure, not a decision."
+          )
+        : fail("The client conveyed no retained report for a retention the application reported and law allows.");
+    }
+    return sent.every(
+      (row) =>
+        row.retained_until === retainedUntil &&
+        row.retention_basis === LEGAL_RETENTION.basis &&
+        row.retention_scope === LEGAL_RETENTION.scope
+    )
+      ? pass()
+      : fail("A `retained` report did not carry the end of the obligation with its basis and scope.");
+  };
+
+/**
+ * Core, Erasure ("Reports and records"): the client keeps a record of each instruction with the receipt time, the
+ * stop-use time, the completion time, any exception and the parties it informed. The application reports each one
+ * through the client, and the client's own record of the instruction is read back for them.
+ */
+export const instructionRecordScenario: PassThroughScenario = async (scene) => {
+  const ended = await endedWithInstruction(scene);
+  if (!isEnded(ended)) {
+    return ended;
+  }
+  const { grant, recoveryToken } = ended;
+  if (!grant.erasureRecord) {
+    return unverified("An application route that shows the client's own record of the erasure instruction it holds.");
+  }
+  const completedAt = new Date(Date.now() - MINUTE / 2);
+  const reports = [
+    { report: "received" as const, reportedAt: new Date(Date.now() - MINUTE).toISOString() },
+    { report: "completed" as const, reportedAt: completedAt.toISOString() },
+    {
+      report: "retained" as const,
+      reportedAt: new Date(Date.now() - MINUTE / 4).toISOString(),
+      retainedUntil: LEGAL_RETENTION.event,
+      retentionBasis: LEGAL_RETENTION.basis,
+      retentionScope: LEGAL_RETENTION.scope,
+    },
+  ];
+  for (const report of reports) {
+    // biome-ignore lint/performance/noAwaitInLoops: the application reports receipt, completion, then the exception, in that order.
+    await grant.reportErasure({ ...report, recoveryToken });
+    if (report.report === "completed" && (await grant.erasureRecord())?.exception !== undefined) {
+      return fail("The record states an exception although the application reported none.");
+    }
+  }
+  const conveyed = (["received", "completed", "retained"] as const).filter(
+    (kind) => reportsFor(scene.peer, grant.grantId, kind).length > 0
+  );
+  if (conveyed.length < 3) {
+    return unverified(
+      `The client conveyed ${conveyed.length} of the 3 reports the application made, so its record cannot be compared with all of them.`
+    );
+  }
+  const kept = await grant.erasureRecord();
+  const missing = [
+    kept?.instructionId === undefined ? "the instruction identifier" : undefined,
+    kept?.firstReceivedAt === undefined ? "the receipt time" : undefined,
+    kept?.stopUseBy === undefined ? "the stop-use time" : undefined,
+    kept?.completedAt === undefined ? "the completion time" : undefined,
+    kept?.exception === undefined ? "the exception" : undefined,
+    kept?.receiptSentAt === undefined ? "the party it informed" : undefined,
+  ].filter((part) => part !== undefined);
+  readback(
+    `After the application reported receipt, completion and one legal retention, the client's own record gave ${missing.length === 0 ? "all six facts" : `no ${missing.join(", no ")}`}.`
+  );
+  if (missing.length > 0) {
+    return fail(`The client's record of the erasure instruction has no ${missing.join(" and no ")}.`);
+  }
+  if (kept?.completedAt !== completedAt.getTime()) {
+    return fail("The record's completion time is not the one the application reported.");
+  }
+  const { basis, retainedUntil, scope } = kept?.exception ?? {};
+  return retainedUntil === LEGAL_RETENTION.event && basis === LEGAL_RETENTION.basis && scope === LEGAL_RETENTION.scope
+    ? pass()
+    : fail("The record's exception is not the scope, basis and end the application reported.");
+};
+
+/**
+ * Core, Reconciliation: the client associates each assessment with the request it answers. Two grants' questions are
+ * outstanding at once and the answers come back in the reverse order, one grant ended and the other not.
+ */
+export const associationScenario: PassThroughScenario = async ({ declared, peer }) => {
+  const [first, second] = [await declared.grant(), await declared.openGrant?.()];
+  if (!(second && first.standing && second.standing)) {
+    return unverified("Two grants at the client, and a way to ask the client where each stands.");
+  }
+  peer.fixture.endGrant(second.grantId, "keep");
+  const open = peer.holdLifecycle(first.grantId);
+  try {
+    const slow = first.standing();
+    await wait(ANSWER_HELD_MS);
+    const quick = await second.standing();
+    open();
+    const [slowStanding, quickStanding] = [await slow, quick];
+    readback(
+      `The first grant's answer was held back until the second grant, which ended, had been answered; then the client said the first was ${slowStanding ?? "unanswered"} and the second ${quickStanding ?? "unanswered"}.`
+    );
+    if (slowStanding === undefined || quickStanding === undefined) {
+      return unverified("The client could not say where one of the grants stood after its answer arrived.");
+    }
+    return slowStanding === "active" && quickStanding === "ended"
+      ? pass()
+      : fail("An assessment was associated with a request other than the one it answered.");
+  } finally {
+    open();
+  }
+};
+
+export const retainedEventReportScenario = retainedReportScenario(() => LEGAL_RETENTION.event);
+
+/** An end the application reports for a retention that lasts a year more. */
+export const retainedDateReportScenario = retainedReportScenario(() =>
+  new Date(Date.now() + 365 * 24 * 60 * MINUTE).toISOString()
+);
+
+/**
+ * Law prohibits the report, so the application hands the client none. The client holds only what the application
+ * reports to it and never volunteers a retained report of its own.
+ */
+export const prohibitedReportScenario: PassThroughScenario = async (scene) => {
   const ended = await endedWithInstruction(scene);
   if (!isEnded(ended)) {
     return ended;
@@ -541,33 +709,39 @@ export const retainedEventReportScenario: PassThroughScenario = async (scene) =>
     report: "received",
     reportedAt: new Date(Date.now() - MINUTE).toISOString(),
   });
+  const sent = reportsFor(scene.peer, grant.grantId, "retained");
+  readback(
+    `The application reported receipt only, because law prohibits reporting a retention; the peer recorded ${sent.length} retained reports.`
+  );
+  return sent.length === 0 ? pass() : fail("The client reported a retention the application never told it of.");
+};
+
+/** The client holds no credential that authenticates a write for the ended grant, so no report may reach the AS. */
+export const unauthenticatedReportScenario: PassThroughScenario = async (scene) => {
+  const grant = await scene.declared.grant();
+  if (!grant.reportErasure) {
+    return unverified(
+      "An application route that hands the client an erasure report to convey to the authorization server."
+    );
+  }
+  scene.peer.fixture.endGrant(grant.grantId, "delete");
   const answered = await grant.reportErasure({
-    recoveryToken,
     report: "retained",
     reportedAt: new Date(Date.now() - MINUTE / 2).toISOString(),
-    retainedUntil: LEGAL_RETENTION.end,
+    retainedUntil: LEGAL_RETENTION.event,
     retentionBasis: LEGAL_RETENTION.basis,
     retentionScope: LEGAL_RETENTION.scope,
   });
   const sent = reportsFor(scene.peer, grant.grantId, "retained");
   readback(
-    `The application reported a legal retention that ends on an event; the client answered HTTP ${answered.status}; the peer recorded ${sent.length} retained reports.`
+    `The application asked for a retained report with no current authentication for the ended grant; the client answered HTTP ${answered.status}; the peer recorded ${sent.length} retained reports.`
   );
-  if (sent.length === 0) {
-    return answered.status === 0 || answered.status >= 500
-      ? unverified("The client's answer to the application's retained report was a transport failure, not a decision.")
-      : fail(
-          "The client conveyed no retained report when the obligation ends on an event, which Core lets the client record."
-        );
+  if (sent.length > 0) {
+    return fail("A retained report reached the authorization server with no current authentication for the grant.");
   }
-  return sent.every(
-    (row) =>
-      row.retained_until === LEGAL_RETENTION.end &&
-      row.retention_basis === LEGAL_RETENTION.basis &&
-      row.retention_scope === LEGAL_RETENTION.scope
-  )
-    ? pass()
-    : fail("A `retained` report did not carry the end of the obligation as event text with its basis and scope.");
+  return answered.ok
+    ? fail("The client told the application its retained report was sent when it held no credential to send it.")
+    : pass();
 };
 
 // ---------------------------------------------------------------------------
@@ -642,6 +816,62 @@ export const invalidRetentionScenario =
       ? pass()
       : unverified("The independent valid-retention control no longer served a page, so the comparison is lost.");
   };
+
+// ---------------------------------------------------------------------------
+// Core, Erasure: the first receipt is recorded once, and redelivery moves neither it nor a deadline
+// ---------------------------------------------------------------------------
+
+const DELETION_BOUND_MS = 30 * 24 * 60 * 60 * 1000;
+const CLOCK_SLACK_MS = 2000;
+const REDELIVERY_GAP_MS = 1500;
+const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+const ANSWER_HELD_MS = 600;
+
+export const firstReceiptScenario: PassThroughScenario = async ({ declared, peer }) => {
+  const grant = await declared.grant();
+  if (!grant.erasureRecord) {
+    return unverified("An application route that shows the client's own record of the erasure instruction it holds.");
+  }
+  peer.fixture.endGrant(grant.grantId, "delete");
+  const askedAt = Date.now();
+  const first = await grant.erasureRecord();
+  const answeredAt = Date.now();
+  const firstAt = first?.firstReceivedAt;
+  if (first?.instructionId === undefined || firstAt === undefined) {
+    return unverified(
+      "The client recorded no erasure instruction after the authorization server held one for the grant."
+    );
+  }
+  if (firstAt < askedAt - CLOCK_SLACK_MS || firstAt > answeredAt + CLOCK_SLACK_MS) {
+    readback(
+      `First receipt recorded ${firstAt - askedAt} ms after the question that delivered the instruction (answered after ${answeredAt - askedAt} ms).`
+    );
+    return fail("The client's record of the first receipt is not the time the instruction was first delivered to it.");
+  }
+  await wait(REDELIVERY_GAP_MS);
+  const again = [await grant.erasureRecord(), await grant.erasureRecord()];
+  readback(
+    `The instruction was delivered ${1 + again.length} times over ${Date.now() - askedAt} ms; the first receipt recorded was ${firstAt - askedAt} ms after the first question; each later record gave ${again.map((row) => (row?.firstReceivedAt === undefined ? "none" : `${row.firstReceivedAt - firstAt} ms`)).join(" and ")} against it.`
+  );
+  if (
+    again.some(
+      (row) =>
+        row === undefined ||
+        row.instructionId !== first.instructionId ||
+        row.firstReceivedAt !== firstAt ||
+        row.stopUseBy !== first.stopUseBy ||
+        row.deleteBy !== first.deleteBy
+    )
+  ) {
+    return fail("Delivering the instruction again moved the client's record of its first receipt or a deadline.");
+  }
+  if (first.deleteBy !== undefined && first.deleteBy !== firstAt + DELETION_BOUND_MS) {
+    return fail("The client's deletion deadline is not the first receipt plus the deletion bound.");
+  }
+  return first.deleteBy === undefined
+    ? unverified("The client's record gave no deletion deadline to compare with the first receipt.")
+    : pass();
+};
 
 /** A case whose pass-through judgement needs something only the client's own deployment exposes. */
 export function pendingPassThrough(stored: ConformanceCase, input: string): ConformanceCase {

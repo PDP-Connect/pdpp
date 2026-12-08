@@ -506,6 +506,42 @@ test("the peer refuses a malformed push and an unknown or reused request_uri", a
   }
 });
 
+test("the peer records a recovery request by shape, keeps it apart from data-access pushes, and records one that asks for more", async () => {
+  const peer = await startAccountPeer();
+  try {
+    const push = (details: unknown[]) =>
+      fetch(`${peer.origin}${ACCOUNT_PAR_PATH}`, {
+        body: JSON.stringify({
+          client_id: "c",
+          redirect_uri: "https://app.example/cb",
+          requests: [{ authorization_details: details, code_challenge: "x".repeat(43), source_id: "s" }],
+          state: "st",
+        }),
+        headers: { "Content-Type": "application/json" },
+        method: "POST",
+      });
+    const lifecycle = { grant_ids: ["g1"], type: "https://pdpp.dev/grant-lifecycle" };
+    assert.equal((await push([lifecycle])).status, 201);
+    assert.equal((await push([lifecycle, { streams: [], type: "https://pdpp.dev/data-access" }])).status, 201);
+    assert.equal((await push([{ ...lifecycle, streams: [{ name: "a" }] }])).status, 201);
+    const rows = peer.recoveries();
+    assert.deepEqual(
+      rows.map(({ detailTypes, requestsReadOrProcessing }) => ({ detailTypes, requestsReadOrProcessing })),
+      [
+        { detailTypes: ["https://pdpp.dev/grant-lifecycle"], requestsReadOrProcessing: false },
+        {
+          detailTypes: ["https://pdpp.dev/grant-lifecycle", "https://pdpp.dev/data-access"],
+          requestsReadOrProcessing: true,
+        },
+        { detailTypes: ["https://pdpp.dev/grant-lifecycle"], requestsReadOrProcessing: true },
+      ]
+    );
+    assert.deepEqual(peer.pushes(), []);
+  } finally {
+    await peer.close();
+  }
+});
+
 test("the peer never publishes or logs key material, and its key set lists one P-256 signing key", async () => {
   const peer = await startAccountPeer();
   try {

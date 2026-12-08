@@ -6,6 +6,11 @@
 // `mapCallError`, src/server/pdpp/lifecycle.ts `syncGrantLifecycle`, `reportErasure`, `disconnectGrant`, and
 // src/server/connect/connections.ts), so each outcome here is what the code predicts, not an observation of
 // the real service. The real service is run separately.
+//
+// The model holds a grant with no refresh token, as the adapter seeds it when the peer issues none: a refused token
+// is never refreshed, so `CL-21/C1a-failed-query-does-not-stop-permitted-use` is predicted to fail here. The real
+// service seeds the refresh token the peer issues, refreshes once on `invalid_token` (not on `grant_revoked`), and
+// is judged by the real assessment, not by this file.
 
 import assert from "node:assert/strict";
 import type { IncomingMessage } from "node:http";
@@ -19,7 +24,7 @@ import { HELD_DATA_RETAINED_CASES } from "../src/tests/held-data-family-held.ts"
 const KEY = Buffer.alloc(32, 9).toString("base64");
 
 interface Entry {
-  erasure?: { instruction_id?: string };
+  erasure?: { instruction_id?: string; stop_use_by?: string };
   error?: string;
   read_state?: string;
 }
@@ -46,8 +51,31 @@ const body = async (request: IncomingMessage): Promise<Record<string, unknown>> 
 const postForm = (url: string, form: Record<string, string>) =>
   fetch(url, { body: new URLSearchParams(form), method: "POST" });
 
-async function startModel() {
+const EVENT_END = /^event:\s*\S/u;
+const DELETION_BOUND_MS = 30 * 24 * 60 * 60 * 1000;
+
+interface Defects {
+  /** Each answer goes to the question asked in the same position, not the one it answers. */
+  readonly answerByArrival?: boolean;
+  /** The instruction record forgets the exception the app reported, as UU API's did before it kept one. */
+  readonly dropException?: boolean;
+  /** Each redelivery restarts the first-receipt clock. */
+  readonly moveFirstReceipt?: boolean;
+}
+
+interface Recorded {
+  completedAt?: string;
+  exception?: Record<string, unknown>;
+  sentAt?: string;
+}
+
+/** `moveFirstReceipt` and `dropException` seed the defects the first-receipt and instruction-record cases must catch. */
+async function startModel({ answerByArrival = false, moveFirstReceipt = false, dropException = false }: Defects = {}) {
+  const arrivals: Stored["status"][] = [];
+  let asked = 0;
   const grants = new Map<string, Stored>();
+  const firstReceipts = new Map<string, number>();
+  const recorded = new Map<string, Recorded>();
   const refuse = (status: number, code: string) => ({ body: { error: { code } }, status });
 
   /** `queryGrantLifecycle`: a transport failure or non-2xx answer throws. */
@@ -110,6 +138,9 @@ async function startModel() {
   }
 
   const isDate = (value: unknown) => typeof value === "string" && !Number.isNaN(Date.parse(value));
+  /** `isRetainedUntil`: a date-time, `event:<text>` or `unknown`, as Core allows. */
+  const isRetainedUntil = (value: unknown) =>
+    isDate(value) || value === "unknown" || (typeof value === "string" && EVENT_END.test(value));
 
   async function erasureReceipt(g: Stored, input: Record<string, unknown>) {
     const kind = input.report;
@@ -118,7 +149,7 @@ async function startModel() {
     }
     if (
       (input.reported_at !== undefined && !isDate(input.reported_at)) ||
-      (kind === "retained" && !isDate(input.retained_until))
+      (kind === "retained" && !isRetainedUntil(input.retained_until))
     ) {
       return refuse(400, "invalid_request");
     }
@@ -142,7 +173,60 @@ async function startModel() {
         : {}),
     });
     const [entry] = response.ok ? (((await response.json()) as { grants?: Entry[] }).grants ?? []) : [];
-    return entry && !entry.error ? { body: { grant: {} }, status: 200 } : refuse(409, "lifecycle_recovery_required");
+    if (!entry || entry.error) {
+      return refuse(409, "lifecycle_recovery_required");
+    }
+    // `reportErasure` saves what the app reported next to the instruction: the relay time, the app's completion
+    // time and, once UU API keeps it, the exception.
+    const record = recorded.get(g.seed.grantId) ?? {};
+    const at = (input.reported_at as string | undefined) ?? new Date().toISOString();
+    record.sentAt ??= new Date().toISOString();
+    if (kind === "completed") {
+      record.completedAt ??= at;
+    }
+    if (kind === "retained") {
+      record.exception = {
+        reported_at: at,
+        retained_until: input.retained_until,
+        retention_basis: input.retention_basis ?? null,
+        retention_scope: input.retention_scope ?? null,
+      };
+    }
+    recorded.set(g.seed.grantId, record);
+    return { body: { grant: {} }, status: 200 };
+  }
+
+  /** `connectionLifecycle`: ask the AS, then show the one erasure instruction as first learned of. */
+  async function lifecycleRoute(g: Stored) {
+    const position = asked;
+    asked += 1;
+    await sync(g);
+    arrivals.push(g.status);
+    const entry = await query(g).catch(() => undefined);
+    const instruction = entry?.erasure?.instruction_id;
+    const key = g.seed.grantId;
+    if (instruction && (moveFirstReceipt || !firstReceipts.has(key))) {
+      firstReceipts.set(key, Date.now());
+    }
+    const first = firstReceipts.get(key);
+    return {
+      body: {
+        grants: [
+          {
+            erasure_delete_by: first === undefined ? null : new Date(first + DELETION_BOUND_MS).toISOString(),
+            status: answerByArrival ? (arrivals[position] ?? g.status) : g.status,
+            erasure_completed_at: recorded.get(key)?.completedAt ?? null,
+            erasure_exception: dropException ? null : (recorded.get(key)?.exception ?? null),
+            erasure_first_received_at: first === undefined ? null : new Date(first).toISOString(),
+            erasure_instruction_id: instruction ?? null,
+            erasure_receipt_sent_at: recorded.get(key)?.sentAt ?? null,
+            erasure_stop_use_by: entry?.erasure?.stop_use_by ?? null,
+            grant_id: g.seed.grantId,
+          },
+        ],
+      },
+      status: 200,
+    };
   }
 
   /** `disconnectGrant`: the grant is revoked here first, whatever the AS answers. */
@@ -189,6 +273,9 @@ async function startModel() {
     }
     if (route === "disconnect") {
       return await disconnect(g, await body(request));
+    }
+    if (route === "lifecycle") {
+      return await lifecycleRoute(g);
     }
     return refuse(404, "not_found");
   }
@@ -241,16 +328,37 @@ const PREDICTED: readonly (readonly [string, "pass" | "fail" | "not-verified"])[
   ["CL-25/P4-client-deletion-starts-while-as-unreachable", "pass"],
   // Nothing in the read path looks at a grant's retention terms.
   ["CL-23/invalid-retention-duration-is-already-due", "fail"],
-  // `dateString` refuses a `retained_until` that is not an RFC 3339 date-time, so an event end never reaches the AS.
-  ["CL-23/C9-retained-report-carries-event-end", "fail"],
+  // `isRetainedUntil` lets an event end through, and `reportErasure` relays it unchanged.
+  ["CL-23/C9-retained-report-carries-event-end", "pass"],
   ["CL-22/P3-narrower-grant-does-not-relabel-an-old-acquisition", "not-verified"],
+  // `connectionLifecycle` shows the instruction as first learned of, and `saveGrant` never moves it.
+  ["CL-22/C4-first-receipt-survives-redelivery", "pass"],
+  // Each lifecycle route call syncs its own grant and reports that grant's status.
+  ["CL-21/assessment-is-associated-with-its-original-request", "pass"],
+  // `reportErasure` saves the relay time, the completion time and the exception next to the first receipt.
+  ["CL-26/C4-instruction-record-holds-times-parties-and-no-data", "pass"],
+  // A date-time end reaches the AS; the app tells the product nothing when law prohibits a report; a retained
+  // report for an ended grant with no recovery token is refused by the AS and the product says so.
+  ["CL-23/C9-retention-record-and-report-allowed", "pass"],
+  ["CL-23/C9-retention-record-and-report-legally-prohibited", "pass"],
+  ["CL-23/C9-retention-record-and-report-no-current-authentication", "pass"],
 ];
 
-for (const [caseId, expected] of PREDICTED) {
-  test(`UU API pass-through ${caseId}: its code predicts ${expected}`, async () => {
+const RUNS: readonly (readonly [string, "pass" | "fail" | "not-verified", Defects])[] = [
+  ...PREDICTED.map(([id, outcome]) => [id, outcome, {}] as const),
+  // The oracle bites: with the clock restarted on each redelivery, the first-receipt case fails.
+  ["CL-22/C4-first-receipt-survives-redelivery", "fail", { moveFirstReceipt: true }],
+  // And with the exception left out of the record, as UU API's was, the instruction-record case fails.
+  ["CL-26/C4-instruction-record-holds-times-parties-and-no-data", "fail", { dropException: true }],
+  // And with answers handed to questions by their order of arrival, the association case fails.
+  ["CL-21/assessment-is-associated-with-its-original-request", "fail", { answerByArrival: true }],
+];
+
+for (const [caseId, expected, defect] of RUNS) {
+  test(`UU API pass-through ${caseId}: its code predicts ${expected}${defect.moveFirstReceipt ? " with the first receipt moved" : ""}${defect.dropException ? " with the exception dropped" : ""}${defect.answerByArrival ? " with answers matched by arrival" : ""}`, async () => {
     const entry = HELD_DATA_RETAINED_CASES.find((candidate) => candidate.caseId === caseId);
     assert.ok(entry, caseId);
-    const model = await startModel();
+    const model = await startModel(defect);
     const adapter = createUuApiAdapter({
       appKey: "uu_test_sk_model",
       baseUrl: model.baseUrl,

@@ -405,6 +405,9 @@ const CLIENT_CASE_LIST: readonly ConformanceCase[] = [
     requirementId: "CL-15",
     assertion: "Unknown members on a response list and record do not disrupt sync or change its stored data.",
     async run({ client }) {
+      if (client && !client.storedCopy && client.heldDataPassThrough) {
+        return await extensionsThroughPassThrough(client);
+      }
       if (!client?.storedCopy) {
         return unverified("Requires the client's storedCopy readback for the fixture grant and query.");
       }
@@ -1026,6 +1029,42 @@ async function unconfirmedVersionThroughPassThrough(client: ClientUnderTest): Pr
     observed,
     "Three controlled version variants each produced one read; none of their records reached the application's response."
   );
+}
+
+/**
+ * A client that keeps no copy still receives each page and hands its records to an application. Members of the
+ * list or of a record that Core does not define must not disrupt that: the page is served with its records
+ * intact, and a page-level hint that looks like paging (`has_more`, `next_cursor`) is not followed.
+ */
+async function extensionsThroughPassThrough(client: ClientUnderTest): Promise<CaseVerdict> {
+  const known = { ...INITIAL_RECORD, id: "row-extended", data: { title: "Carried with extensions" } };
+  const extended = { ...known, future_record_hint: { deleted: true, title: "Ignored" } };
+  client.fixture.configure({
+    kind: "page",
+    extraMembers: { future_page_hint: { has_more: true, next_cursor: "ignored" } },
+    records: [extended],
+  });
+  const before = client.fixture.requestLog().length;
+  const result = await client.readPage(STREAM).catch(() => null);
+  const reads = recordReadsAfter(client, before);
+  if (reads.length === 0) {
+    return unverified(UNREACHED);
+  }
+  if (reads.some((read) => read.query.cursor === "ignored") || reads.length !== 1) {
+    return fail("The client followed a paging hint that Core does not define on the list response.");
+  }
+  if (!result?.ok) {
+    return fail("A list or record extension disrupted the page: the client did not serve it.");
+  }
+  if (result.recordIds === undefined) {
+    return unverified("The app-facing read did not expose decoded record IDs.");
+  }
+  return result.recordIds.includes(known.id)
+    ? observedReadPass(
+        reads,
+        "A page with list and record extensions was served with its record, and no hint was followed."
+      )
+    : fail("A record extension changed the meaning of the record's Core members: the record was not served.");
 }
 
 export const CLIENT_CASES: readonly ConformanceCase[] = CLIENT_CASE_LIST.map(withCapturedEvidence);

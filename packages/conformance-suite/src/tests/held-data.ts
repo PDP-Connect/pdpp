@@ -16,6 +16,7 @@ import { fail, unverified as notVerified, pass } from "../harness/runner.ts";
 import { absentCapability, DOWNSTREAM_HOLDERS, OWN_DISCONNECT } from "./held-data-absence.ts";
 import {
   disconnectDeleteScenario,
+  firstReceiptScenario,
   pendingPassThrough,
   retainedEventReportScenario,
   withPassThrough,
@@ -982,7 +983,7 @@ export const HELD_DATA_CASES = [
   stopUse(T0 + HOUR, "stop-use-on-receipt"),
   stopUse(T0 + 3 * DAY, "late-receipt-stops-use-at-once"),
   stopUse(T0 + 3 * DAY, "outage-late-receipt-stops-use-at-once", true),
-  deletion("redelivery"),
+  withPassThrough(deletion("redelivery"), firstReceiptScenario),
   deletion("retention-first"),
   laterRetentionCeiling,
   deletion("package-child"),

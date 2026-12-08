@@ -17,10 +17,14 @@ import type { Evidence } from "../report/result.ts";
 import { surfacedStatus, surfacesPeerOutcome } from "./client-observation.ts";
 
 export const STREAM = "fixture_stream";
+/** The stream a record's `target` reference points at in the reference-in-place case. */
+export const TARGET_STREAM = "media";
 export const SOURCE = "https://fixture.invalid/source";
 export const INSTANCE = "instance-a";
 export const PATH = `/v1/streams/${STREAM}/records`;
 const KNOWN_KINDS = ["connector", "provider_native"];
+/** The client the suite's own grants name when the client under test has not registered one. */
+const READER_CLIENT = "reader-client";
 const UNKNOWN_KIND = "https://fixture.invalid/future-provenance";
 export const ROW = { id: "row-a", instance_id: INSTANCE, data: { id: "row-a", title: "Notebook" } };
 const FULL_SCHEMA = {
@@ -36,7 +40,7 @@ export function grant(sourceKind = "connector") {
     grant_id: "reader-grant",
     issued_at: "2026-01-01T00:00:00Z",
     subject: { id: "reader-subject" },
-    client: { client_id: "reader-client" },
+    client: { client_id: READER_CLIENT },
     source: { id: SOURCE, kind: sourceKind },
     source_declaration: { version: "1" },
     purpose_code: "https://pdpp.dev/purpose/export",
@@ -47,6 +51,28 @@ export function grant(sourceKind = "connector") {
 
 export function details(value: unknown) {
   return [{ type: "https://pdpp.dev/data-access", grant: value }];
+}
+
+const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null;
+
+/**
+ * A grant is issued to a client, and a client that registered under its own identifier (a hosted service
+ * runs the protocol under one client id for the apps it serves) refuses a grant that names another. The
+ * suite's controlled grants name `reader-client`; when the client under test says what it registered, the
+ * grant names that instead. Nothing else about the grant changes, and a grant naming any other client is
+ * handed over as it is.
+ */
+export function issuedToRegisteredClient(authorizationDetails: unknown, registered: string | undefined): unknown {
+  if (registered === undefined || !Array.isArray(authorizationDetails)) {
+    return authorizationDetails;
+  }
+  return authorizationDetails.map((detail) => {
+    const issued = isRecord(detail) && isRecord(detail.grant) ? detail.grant : undefined;
+    const client = issued && isRecord(issued.client) ? issued.client : undefined;
+    return issued && client?.client_id === READER_CLIENT
+      ? { ...detail, grant: { ...issued, client: { ...client, client_id: registered } } }
+      : detail;
+  });
 }
 
 export interface ReadSession {
@@ -74,7 +100,9 @@ export async function withReader(
     {
       access_token: token,
       token_type: "Bearer",
-      ...(authorizationDetails === undefined ? {} : { authorization_details: authorizationDetails }),
+      ...(authorizationDetails === undefined
+        ? {}
+        : { authorization_details: issuedToRegisteredClient(authorizationDetails, prepared?.registration?.clientId) }),
       ...(refreshResponse ? { refresh_token: randomUUID() } : {}),
     },
     prepared?.registration,
@@ -429,7 +457,7 @@ export const CLIENT_RECORD_CASES: readonly ConformanceCase[] = [
     assertion: "A list reader accepts a redacted resource_ref in place after reading a resolved reference.",
     run({ client }) {
       const ordinary = grant();
-      const targetStream = "media";
+      const targetStream = TARGET_STREAM;
       const sourceStream = { ...ordinary.streams[0], fields: ["id", "title", "target"] };
       const targetGrant = { name: targetStream, instance_ids: [INSTANCE], fields: ["id"], required_fields: ["id"] };
       return withReader(client, details({ ...ordinary, streams: [sourceStream, targetGrant] }), {}, async (session) => {

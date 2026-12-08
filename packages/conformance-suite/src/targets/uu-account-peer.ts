@@ -26,6 +26,9 @@ export const ACCOUNT_AUTHORIZE_PATH = "/pdpp/authorize";
 export const MIXUP_PREFIX = "/mixup";
 
 const DATA_ACCESS = "https://pdpp.dev/data-access";
+const GRANT_LIFECYCLE = "https://pdpp.dev/grant-lifecycle";
+/** Members that ask for authority to read or process data; a recovery detail names grants and nothing else. */
+const AUTHORITY_MEMBERS = ["fields", "processing", "purpose", "purposes", "read", "retention", "streams"];
 const PKCE_CHALLENGE = /^[A-Za-z0-9_-]{43}$/u;
 const REQUEST_URI_SECONDS = 600;
 const HANDOFF_SECONDS = 300;
@@ -89,6 +92,14 @@ export interface AccountPeerExchange {
   readonly status: number;
 }
 
+/** One recovery request the peer received, by shape only: which detail types it carried, and whether any asks for authority. */
+export interface PushedRecovery {
+  readonly detailTypes: readonly string[];
+  readonly receivedAtMs: number;
+  readonly requestsReadOrProcessing: boolean;
+  readonly requestUri: string;
+}
+
 export interface AccountPeer {
   readonly attach: (binding: AccountPeerBinding) => void;
   readonly close: () => Promise<void>;
@@ -102,6 +113,8 @@ export interface AccountPeer {
   readonly pending: () => PushedAuthorization | undefined;
   /** Every pushed request the peer accepted. */
   readonly pushes: () => readonly PushedAuthorization[];
+  /** Every lifecycle recovery request the peer accepted, one per source, in order. */
+  readonly recoveries: () => readonly PushedRecovery[];
   readonly setFault: (fault: HandoffFault | undefined) => void;
 }
 
@@ -126,6 +139,7 @@ function safeHost(value: string): string {
   }
 }
 
+const byName = (a: string, b: string) => a.localeCompare(b);
 const b64 = (value: unknown) => Buffer.from(JSON.stringify(value)).toString("base64url");
 
 function handoffTimes(fault: HandoffFault | undefined, now: number) {
@@ -209,6 +223,42 @@ function parsePush(body: unknown): Omit<StoredPush, "expiresAt" | "requestUri"> 
   };
 }
 
+/** The member names of a pushed detail and of each stream it asks for, never a value: enough to see why a request was refused. */
+function shapeOf(details: unknown): string {
+  const detail = Array.isArray(details) ? details[0] : details;
+  if (!isObject(detail)) {
+    return "not-an-object";
+  }
+  const streams = Array.isArray(detail.streams) ? detail.streams : [];
+  const each = streams.map((stream) =>
+    isObject(stream) ? `${String(stream.name)}(${Object.keys(stream).sort(byName).join("+")})` : "?"
+  );
+  return `${Object.keys(detail).sort(byName).join("+")} streams=${each.join(",")}`;
+}
+
+/**
+ * The shape of each source request in a push that carries a lifecycle recovery detail, or undefined when the push is
+ * not a recovery push. A recovery request is accepted whatever else it carries, so a client that asks for more is
+ * recorded rather than refused: the judgement belongs to the case, not to the peer.
+ */
+function recoveryShapes(body: unknown): Omit<PushedRecovery, "receivedAtMs" | "requestUri">[] | undefined {
+  if (!(isObject(body) && Array.isArray(body.requests)) || body.requests.length === 0) {
+    return;
+  }
+  const rows = body.requests.map((entry) => {
+    const details: unknown[] =
+      isObject(entry) && Array.isArray(entry.authorization_details) ? entry.authorization_details : [];
+    const objects = details.filter(isObject);
+    return {
+      detailTypes: objects.map((detail) => String(detail.type)),
+      requestsReadOrProcessing: objects.some(
+        (detail) => detail.type === DATA_ACCESS || AUTHORITY_MEMBERS.some((member) => member in detail)
+      ),
+    };
+  });
+  return rows.some((row) => row.detailTypes.includes(GRANT_LIFECYCLE)) ? rows : undefined;
+}
+
 interface Decision {
   readonly code?: string;
   readonly error?: string;
@@ -255,6 +305,7 @@ async function relay(
     code: code !== null,
     error: result.get("error") ?? undefined,
     event: "relay-decided",
+    ...(code === null ? { requested: shapeOf(request.details) } : {}),
     status: approval.status,
   });
   return code
@@ -274,11 +325,23 @@ export async function startAccountPeer(
   const jwk = { ...published.publicKey.export({ format: "jwk" }), alg: "ES256", kid, use: "sig" };
   const pushes = new Map<string, StoredPush>();
   const accepted: PushedAuthorization[] = [];
+  const recovered: PushedRecovery[] = [];
   const log: AccountPeerExchange[] = [];
   const mixups: string[] = [];
   let binding: AccountPeerBinding | undefined;
   let fault: HandoffFault | undefined;
   let origin = "";
+
+  /** Keep each recovery source request's shape and answer as the AS would a pushed request. */
+  function recordRecovery(shapes: readonly Omit<PushedRecovery, "receivedAtMs" | "requestUri">[]) {
+    const requestUri = `urn:ietf:params:oauth:request_uri:${randomUUID()}`;
+    const receivedAtMs = Date.now();
+    for (const shape of shapes) {
+      recovered.push({ ...shape, receivedAtMs, requestUri });
+    }
+    diagnose({ event: "recovery-pushed", sources: shapes.length });
+    return { expires_in: REQUEST_URI_SECONDS, request_uri: requestUri };
+  }
 
   function handoff(push: StoredPush, issuer: string, resource: string): string | undefined {
     if (fault === "omit") {
@@ -346,6 +409,39 @@ export async function startAccountPeer(
     return 302;
   }
 
+  /** Accept a pushed request, a recovery request, or refuse a malformed one. Returns the status it answered. */
+  async function acceptPush(request: IncomingMessage, response: ServerResponse): Promise<number> {
+    const body = await readJson(request).catch(() => undefined);
+    const recovery = recoveryShapes(body);
+    if (recovery) {
+      writeJson(response, 201, recordRecovery(recovery));
+      return 201;
+    }
+    const parsed = parsePush(body);
+    if (!parsed) {
+      writeJson(response, 400, { error: "invalid_request" });
+      return 400;
+    }
+    const requestUri = `urn:ietf:params:oauth:request_uri:${randomUUID()}`;
+    const stored: StoredPush = { ...parsed, expiresAt: Date.now() + REQUEST_URI_SECONDS * 1000, requestUri };
+    pushes.set(requestUri, stored);
+    accepted.push({
+      clientId: stored.clientId,
+      redirectUri: stored.redirectUri,
+      requestUri,
+      sourceIds: stored.sourceIds,
+      state: stored.state,
+    });
+    diagnose({
+      clientIdIsFixture: stored.clientId === "fixture-client",
+      event: "pushed",
+      redirectHost: safeHost(stored.redirectUri),
+      sources: stored.sourceIds.length,
+    });
+    writeJson(response, 201, { expires_in: REQUEST_URI_SECONDS, request_uri: requestUri });
+    return 201;
+  }
+
   const server: Server = createServer(async (request, response) => {
     response.setHeader("Connection", "close");
     const url = new URL(request.url ?? "/", origin);
@@ -359,30 +455,7 @@ export async function startAccountPeer(
         writeJson(response, 200, { keys: [jwk] });
         finish(200);
       } else if (request.method === "POST" && url.pathname === ACCOUNT_PAR_PATH) {
-        const parsed = parsePush(await readJson(request).catch(() => undefined));
-        if (!parsed) {
-          writeJson(response, 400, { error: "invalid_request" });
-          finish(400);
-          return;
-        }
-        const requestUri = `urn:ietf:params:oauth:request_uri:${randomUUID()}`;
-        const stored: StoredPush = { ...parsed, expiresAt: Date.now() + REQUEST_URI_SECONDS * 1000, requestUri };
-        pushes.set(requestUri, stored);
-        accepted.push({
-          clientId: stored.clientId,
-          redirectUri: stored.redirectUri,
-          requestUri,
-          sourceIds: stored.sourceIds,
-          state: stored.state,
-        });
-        diagnose({
-          clientIdIsFixture: stored.clientId === "fixture-client",
-          event: "pushed",
-          redirectHost: safeHost(stored.redirectUri),
-          sources: stored.sourceIds.length,
-        });
-        writeJson(response, 201, { expires_in: REQUEST_URI_SECONDS, request_uri: requestUri });
-        finish(201);
+        finish(await acceptPush(request, response));
       } else if (request.method === "GET" && url.pathname === ACCOUNT_AUTHORIZE_PATH) {
         finish(await authorize(url, response));
       } else {
@@ -423,6 +496,7 @@ export async function startAccountPeer(
     origin,
     pending: () => [...pushes.keys()].map((uri) => accepted.find(({ requestUri }) => requestUri === uri)).at(-1),
     pushes: () => accepted.slice(),
+    recoveries: () => recovered.slice(),
     setFault: (next) => {
       fault = next;
     },

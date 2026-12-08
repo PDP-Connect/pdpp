@@ -28,7 +28,7 @@ import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
 import { fail, pass } from "../harness/runner.ts";
 import type { Evidence } from "../report/result.ts";
 import { givenSelection, requestAfter, selectionAttempts } from "./client-observation.ts";
-import { details, grant, ROW, released, STREAM } from "./client-records.ts";
+import { details, grant, issuedToRegisteredClient, ROW, released, STREAM } from "./client-records.ts";
 import { unverified } from "./held-data.ts";
 
 const AS_METADATA_PATH = "/.well-known/oauth-authorization-server";
@@ -143,7 +143,11 @@ async function withDiscoveredReader(
   const token = randomUUID();
   const prepared = await client.readerFixture?.();
   const fixture = await startClientFixture(
-    { access_token: token, token_type: "Bearer", authorization_details: details(grant()) },
+    {
+      access_token: token,
+      token_type: "Bearer",
+      authorization_details: issuedToRegisteredClient(details(grant()), prepared?.registration?.clientId),
+    },
     prepared?.registration,
     discovery,
     undefined,

@@ -24,7 +24,7 @@ import {
   withReader,
 } from "./client-records.ts";
 
-const OTHER_STREAM = "other_stream";
+export const OTHER_STREAM = "other_stream";
 const STREAM_READ = /^\/v1\/streams\/(?<stream>[^/]+)\/records$/u;
 const EVIDENCE_PATH_PREFIX = "/evidence/";
 
@@ -122,26 +122,58 @@ async function withEvidence(
   client: Parameters<typeof withReader>[0],
   observe: (session: ReadSession, examples: Examples) => Promise<CaseVerdict>
 ) {
+  return await withReader(client, details(grant()), {}, (session) => profiledEvidence(session, observe));
+}
+
+async function profiledEvidence(
+  session: ReadSession,
+  observe: (session: ReadSession, examples: Examples) => Promise<CaseVerdict>
+): Promise<CaseVerdict> {
+  if (!session.reader.evidenceExamples) {
+    return unverified("Requires a trusted profile fixture, valid proofs and an application evidence decision.");
+  }
+  const absent = await readRow(session, ROW);
+  if (!(absent.read && absent.result.verifiedEvidenceIds !== undefined)) {
+    return unverified("The application did not expose its evidence decision for a record with no evidence.");
+  }
+  const examples = await session.reader.evidenceExamples(ROW);
+  const trusted = await readRow(session, { ...ROW, evidence: [examples.known] });
+  if (
+    !(
+      trusted.read &&
+      released(trusted.result, ROW) &&
+      isDeepStrictEqual(trusted.result.verifiedEvidenceIds, [examples.known.id])
+    )
+  ) {
+    return unverified("The recognized profile and role did not produce the control claim.");
+  }
+  return await observe(session, examples);
+}
+
+/** An evidence item of a type no profile defines. Its proof is never checked: the case only asks whether its URI is fetched. */
+const UNPROFILED_ITEM: ClientEvidenceItem = {
+  attester: { id: "urn:suite:attester", role: "urn:suite:role" },
+  covers: ["data"],
+  id: "evidence-unprofiled",
+  proof: { kind: "none" },
+  type: "urn:suite:unprofiled-type",
+};
+
+/**
+ * The evidence cases that need a recognized profile run through `withEvidence`. A case about a type no profile defines
+ * also runs for an application that has no profile at all, where there is no recognized-profile control to take:
+ * the record still has to reach the caller, and the URI still must not be fetched.
+ */
+async function withUnprofiledEvidence(
+  client: Parameters<typeof withReader>[0],
+  observe: (session: ReadSession, examples: Pick<Examples, "unknownType">) => Promise<CaseVerdict>
+) {
   return await withReader(client, details(grant()), {}, async (session) => {
-    if (!session.reader.evidenceExamples) {
-      return unverified("Requires a trusted profile fixture, valid proofs and an application evidence decision.");
+    if (session.reader.noEvidenceProfile !== true) {
+      return await profiledEvidence(session, observe);
     }
-    const absent = await readRow(session, ROW);
-    if (!(absent.read && absent.result.verifiedEvidenceIds !== undefined)) {
-      return unverified("The application did not expose its evidence decision for a record with no evidence.");
-    }
-    const examples = await session.reader.evidenceExamples(ROW);
-    const trusted = await readRow(session, { ...ROW, evidence: [examples.known] });
-    if (
-      !(
-        trusted.read &&
-        released(trusted.result, ROW) &&
-        isDeepStrictEqual(trusted.result.verifiedEvidenceIds, [examples.known.id])
-      )
-    ) {
-      return unverified("The recognized profile and role did not produce the control claim.");
-    }
-    return await observe(session, examples);
+    const control = controlOutcome(await readRow(session, ROW), ROW);
+    return control.outcome === "pass" ? await observe(session, { unknownType: UNPROFILED_ITEM }) : control;
   });
 }
 
@@ -300,7 +332,7 @@ export const CLIENT_READ_DECISION_CASES: readonly ConformanceCase[] = [
       "An item of a type the application has no profile for, whose refs name an absolute URI, causes no request to that URI.",
     observation: { kind: "adapter-observed" },
     run: ({ client }) =>
-      withEvidence(client, async (session, { unknownType }) => {
+      withUnprofiledEvidence(client, async (session, { unknownType }) => {
         const uri = `${session.fixture.url}${EVIDENCE_PATH_PREFIX}claim.json`;
         const observed = await readRow(session, { ...ROW, evidence: [{ ...unknownType, refs: [uri] }] });
         const delivered = observed.requests.some((r) => r.method === "GET" && r.path.endsWith(`/${STREAM}/records`));
