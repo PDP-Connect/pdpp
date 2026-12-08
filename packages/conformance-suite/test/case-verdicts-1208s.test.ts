@@ -19,17 +19,20 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { redactCredentials } from "../src/harness/adapter.ts";
+import { startClientFixture } from "../src/harness/client-adapter.ts";
 import type { AuthorizationFamily } from "../src/harness/families/authorization.ts";
 import { runFamilyAssertions } from "../src/harness/runner.ts";
 import type { SelectionFixture } from "../src/harness/selection-fixture.ts";
 import { SELECTION_FIXTURE as FIXTURE } from "../src/harness/selection-fixture.ts";
 import { createAuthorizationStandIn } from "../src/harness/standins/authorization.ts";
+import { startResourceStandIn } from "../src/harness/standins/resources.ts";
 import { buildAssessmentPlan, legacyAssertionResults } from "../src/report/plan.ts";
 import type { AssertionResult } from "../src/report/result.ts";
 import { AUTHORIZATION_CASES } from "../src/tests/authorization-family.ts";
 import { RESOURCE_CASES } from "../src/tests/resource-family.ts";
 import { listsResource } from "../src/tests/resource-protected-sources.ts";
 import { SELECTION_REQUEST_SHAPE_CASES } from "../src/tests/selection-request-shape.ts";
+import { TOKEN_LIFECYCLE_CASES } from "../src/tests/token-family.ts";
 import type { Answer, Exchange } from "./fixtures/edit-proxy.ts";
 import { behind, json, parsed } from "./fixtures/resource-front.ts";
 
@@ -371,4 +374,224 @@ test("a legacy failure keeps its assertion text through credential redaction", (
   ]).find((result) => result.outcome === "fail");
   assert.ok(failed && failed.outcome === "fail");
   assert.match(redactCredentials(failed.detail), PATTERN_7);
+});
+
+/** A front that removes `instance_id` from the `fetch_url` the RS injects on the reads `pick` selects. */
+const strippingFetchUrl = (pick: (exchange: Exchange) => boolean) => ({
+  edit: (exchange: Exchange, answer: Answer) => {
+    if (!(pick(exchange) && answer.status === 200)) {
+      return answer;
+    }
+    const strip = (row: unknown) => {
+      const record = row as Record<string, unknown>;
+      const data = (record.data ?? {}) as Record<string, unknown>;
+      const ref = data.blob_ref as Record<string, unknown> | undefined;
+      if (typeof ref?.fetch_url !== "string") {
+        return row;
+      }
+      const url = new URL(ref.fetch_url, exchange.url);
+      url.searchParams.delete("instance_id");
+      return { ...record, data: { ...data, blob_ref: { ...ref, fetch_url: url.href } } };
+    };
+    const body = parsed(answer);
+    return json(answer, Array.isArray(body.data) ? { ...body, data: body.data.map(strip) } : strip(body));
+  },
+});
+
+test("8.15-3 fails when the record read injects a fetch_url without instance_id, even if the list read carries it", async () => {
+  // Core 2354 puts no surface limit on the injected fetch_url: one surface that drops the selector breaks the duty.
+  const detail = await resourceResults(
+    "RS-23e/blob-fetch-requires-instance-id",
+    strippingFetchUrl((exchange) => exchange.method === "GET" && !exchange.url.pathname.endsWith("/records"))
+  );
+  assert.equal(outcome(detail["8.15-3"]), "fail", missing(detail["8.15-3"]));
+  const list = await resourceResults("RS-23e/blob-fetch-requires-instance-id", strippingFetchUrl(isList));
+  assert.equal(outcome(list["8.15-3"]), "fail", missing(list["8.15-3"]));
+  assert.equal(outcome(list["RS-23e"]), "pass", missing(list["RS-23e"]));
+  const intact = await resourceResults(
+    "RS-23e/blob-fetch-requires-instance-id",
+    strippingFetchUrl(() => false)
+  );
+  assert.equal(outcome(intact["8.15-3"]), "pass", missing(intact["8.15-3"]));
+});
+
+const WHOLE_CONTRACT = /contract served under PDPP-Version 0\.1.*\(suite\)/u;
+const PATTERN_9 = /returns the in-projection change, against which the unchanged record's absence is read/u;
+
+test("an unchanged record's absence decides nothing in a resumed session that also dropped a required change", async () => {
+  // The front drops every row from the resumed page: an empty delta omits the unchanged record too.
+  const results = await resourceResults("RS-7b/session-returns-only-changes-in-the-projection", {
+    edit: (exchange: Exchange, answer: Answer) => {
+      const since = exchange.url.searchParams.get("changes_since");
+      if (!(isList(exchange) && since && since !== "beginning" && answer.status === 200)) {
+        return answer;
+      }
+      return json(answer, { ...parsed(answer), data: [] });
+    },
+  });
+  for (const id of ["8.L2251d", "8.L2226b"]) {
+    assert.equal(outcome(results[id]), "not-verified", missing(results[id]));
+    assert.match(missing(results[id]), PATTERN_9);
+  }
+  assert.equal(outcome(results["RS-7b"]), "fail", missing(results["RS-7b"]));
+  const intact = await resourceResults("RS-7b/session-returns-only-changes-in-the-projection", { edit: (_e, a) => a });
+  assert.equal(outcome(intact["8.L2251d"]), "pass", missing(intact["8.L2251d"]));
+});
+
+test("RS-21b fails when a record deleted after a session's first page is served on a later page", async () => {
+  // Core 2600: RS-21b's deletion clause is observed in the paginated horizon case, which deletes a record after page one.
+  const horizon = "8.L2255a/resumed-sync-freezes-writes-and-tracks-deletions";
+  const results = await resourceResults(horizon, (peer) => {
+    const { records } = peer.fixture.cast;
+    const [, deleted] = [records.shared, records.blobbed, records.deletable, records.nullTime].sort((a, b) =>
+      a < b ? -1 : Number(a > b)
+    );
+    return {
+      edit: (exchange: Exchange, answer: Answer) => {
+        const later = exchange.url.searchParams.has("cursor") && exchange.url.searchParams.has("changes_since");
+        const body = parsed(answer);
+        const [row] = Array.isArray(body.data) ? (body.data as Record<string, unknown>[]) : [];
+        if (!(isList(exchange) && later && answer.status === 200 && row && row.deleted !== true)) {
+          return answer;
+        }
+        const served = { ...row, id: deleted, data: { ...(row.data as object), id: deleted } };
+        return json(answer, { ...body, data: [...(body.data as unknown[]), served] });
+      },
+    };
+  });
+  assert.equal(outcome(results["RS-21b"]), "fail", missing(results["RS-21b"]));
+  const intact = await resourceResults(horizon, { edit: (_exchange, answer) => answer });
+  assert.equal(outcome(intact["RS-21b"]), "pass", missing(intact["RS-21b"]));
+});
+
+const PATTERN_10 = /rendered final owner review \(the page the owner sees\).*\(target\)/u;
+const PURPOSE_DISPLAY = ["6.R1091-2", "AS-6b", "6.R1090-5a", "6.R1090-5b"];
+
+test("the purpose display records need the rendered review; the review terms alone do not show what the owner sees", async () => {
+  const purpose = "AS-6a/authorization-family-extension-purpose";
+  const unrendered = await authorization(
+    purpose,
+    withoutReviewInputs(() => ({ renderedHtml: undefined }))
+  );
+  for (const id of PURPOSE_DISPLAY) {
+    assert.equal(outcome(unrendered[id]), "not-verified", `${id}: ${missing(unrendered[id])}`);
+    assert.match(missing(unrendered[id]), PATTERN_10, id);
+  }
+  assert.equal(outcome(unrendered["AS-6a"]), "pass", missing(unrendered["AS-6a"]));
+  const dropped = await authorization(
+    purpose,
+    withoutReviewInputs((review) => ({
+      renderedHtml: review.renderedHtml?.replaceAll("Organize the selected synthetic records", "Records"),
+    }))
+  );
+  for (const id of PURPOSE_DISPLAY) {
+    assert.equal(outcome(dropped[id]), "fail", `${id}: ${missing(dropped[id])}`);
+  }
+  const shown = await authorization(purpose);
+  for (const id of PURPOSE_DISPLAY) {
+    assert.equal(outcome(shown[id]), "pass", `${id}: ${missing(shown[id])}`);
+  }
+});
+
+test("8.L2498c is not decided by the alias probes that decide 8.L2482e", async () => {
+  const results = await resourceResults("RS-11a/version-selection-and-rejection", { edit: (_e, answer) => answer });
+  assert.equal(outcome(results["8.L2482e"]), "pass", missing(results["8.L2482e"]));
+  assert.equal(outcome(results["8.L2498c"]), "not-verified", missing(results["8.L2498c"]));
+  assert.match(missing(results["8.L2498c"]), WHOLE_CONTRACT);
+});
+
+test("a page cursor that decodes to a page number fails 4.4-3, and a clean token pass says it was sampled", async () => {
+  const sessionShape = "RS-21b/session-order-expansion-and-opaque-tokens";
+  const results = await resourceResults(sessionShape, {
+    edit: (exchange: Exchange, answer: Answer) => {
+      const body = parsed(answer);
+      if (!(isList(exchange) && answer.status === 200 && typeof body.next_cursor === "string")) {
+        return answer;
+      }
+      return json(answer, { ...body, next_cursor: Buffer.from(JSON.stringify({ page: 2 })).toString("base64url") });
+    },
+  });
+  assert.equal(outcome(results["4.4-3"]), "fail", missing(results["4.4-3"]));
+  const intact = await resourceResults(sessionShape, { edit: (_exchange, answer) => answer });
+  for (const id of ["4.4-1", "4.4-3"]) {
+    const result = intact[id];
+    assert.equal(outcome(result), "pass", missing(result));
+    assert.ok(result?.outcome === "pass" && result.sampleNote !== undefined, `${id} carries no sample note`);
+  }
+});
+
+const PATTERN_11 = /reports the blob's size in Content-Length/u;
+
+test("HEAD without a size leaves 8.L2380a Not verified, and a wrong size fails it", async () => {
+  const blobCase = "RS-18a/blob-served-only-through-a-readable-reference";
+  const head = (change: (headers: Answer["headers"]) => Answer["headers"]) => ({
+    edit: (exchange: Exchange, answer: Answer) =>
+      exchange.method === "HEAD" && answer.status === 200 ? { ...answer, headers: change(answer.headers) } : answer,
+  });
+  const sizeless = await resourceResults(
+    blobCase,
+    head(({ "content-length": _length, ...rest }) => rest)
+  );
+  assert.equal(outcome(sizeless["8.L2380a"]), "not-verified", missing(sizeless["8.L2380a"]));
+  assert.match(missing(sizeless["8.L2380a"]), PATTERN_11);
+  const wrong = await resourceResults(
+    blobCase,
+    head((headers) => ({ ...headers, "content-length": "1" }))
+  );
+  assert.equal(outcome(wrong["8.L2380a"]), "fail", missing(wrong["8.L2380a"]));
+  // The edit proxy drops Content-Length as a hop header, so the clean control reads the stand-in directly.
+  const peer = await startResourceStandIn();
+  try {
+    const intact = byRecord(await runFamilyAssertions(resourceCase(blobCase), { families: { resources: peer } }));
+    assert.equal(outcome(intact["8.L2380a"]), "pass", missing(intact["8.L2380a"]));
+  } finally {
+    await peer.close();
+  }
+});
+
+test("the error-table rows say a pass covers only the probes they name", async () => {
+  const results = await resourceResults("RS-6/structured-errors", { edit: (_exchange, answer) => answer });
+  for (const id of ["RS-6", "8.L1963a", "8.L2384a", "8.L2414a", "8.L2418a", "8.L2429a"]) {
+    const result = results[id];
+    assert.equal(outcome(result), "pass", missing(result));
+    assert.ok(result?.outcome === "pass" && result.sampleNote !== undefined, `${id} carries no sample note`);
+  }
+});
+
+const SEQUENTIAL = /not tested by concurrent refreshes/u;
+
+test("the atomic refresh supersession pass says it was shown by sequential exchanges only", async () => {
+  const refresh = TOKEN_LIFECYCLE_CASES.find(
+    ({ caseId }) => caseId === "AS-20/token-family-no-single-use-refresh-token"
+  );
+  assert.ok(refresh);
+  const peer = await startClientFixture();
+  try {
+    const results = byRecord(await runFamilyAssertions(refresh, { families: { tokens: peer.tokenLifecycle } }));
+    const result = results["S10-token-security-15"];
+    assert.equal(outcome(result), "pass", missing(result));
+    assert.ok(result?.outcome === "pass" && result.sampleNote !== undefined, "no sample note");
+    assert.match(result.testedOn?.[0]?.assertion ?? "", SEQUENTIAL);
+    assert.ok((result.testedOn?.[0]?.exchanges.length ?? 0) > 0);
+  } finally {
+    await peer.close();
+  }
+});
+
+const PRESENCE_ONLY = /presence and type only/u;
+const CLAUSE_NOT_EXERCISED = /current declaration never decides the comparison is not exercised/u;
+
+test("owner capability members and the frozen-type clause are disclosed as not compared or not exercised", async () => {
+  const owner = await resourceResults("RS-14/owner-stream-metadata-is-whole", { edit: (_exchange, answer) => answer });
+  for (const id of ["RS-14", "8.L2109a"]) {
+    const result = owner[id];
+    assert.equal(outcome(result), "pass", missing(result));
+    assert.match(result?.outcome === "pass" ? (result.testedOn?.[0]?.assertion ?? "") : "", PRESENCE_ONLY, id);
+  }
+  const time = await resourceResults("RS-22a/time-bounds-follow-the-frozen-type", {
+    edit: (_exchange, answer) => answer,
+  });
+  const result = time["RS-22a"];
+  assert.equal(outcome(result), "pass", missing(result));
+  assert.match(result?.outcome === "pass" ? (result.testedOn?.[0]?.assertion ?? "") : "", CLAUSE_NOT_EXERCISED);
 });

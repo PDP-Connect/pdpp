@@ -257,7 +257,12 @@ export const CASE_JUDGEMENTS: Readonly<Record<string, Readonly<Record<string, st
     "RS-2a":
       "the paired reads exercise only the grants' instance and field isolation, without other frozen constraints",
   },
-  "RS-11a/version-selection-and-rejection": ALL,
+  // Core 2498 is about the whole contract served under 0.1, which the alias probes do not read: they show only that
+  // other identifiers do not select 0.1 (8.L2482e). The resource-server records judge that contract piece by piece.
+  "RS-11a/version-selection-and-rejection": {
+    "8.L2498c":
+      "a comparison of the whole HTTP contract served under PDPP-Version 0.1 with Core 0.1; the alias probes show only that other identifiers do not select 0.1",
+  },
   "RS-16a/metadata-names-issuer-and-query-base": ALL,
   "RS-22c/absent-or-invalid-time-excluded-everywhere": ALL,
   // One time-bounded read per probe decides both the inclusive lower bound and the exclusive upper bound.

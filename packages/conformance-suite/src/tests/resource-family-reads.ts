@@ -7,7 +7,7 @@ import { isDeepStrictEqual } from "node:util";
 import type { ResourcesFamily } from "../harness/families/resources.ts";
 import { SPARSE_LIST_PROBE_LIMIT } from "../harness/families/resources.ts";
 import type { PdppResponse } from "../harness/http.ts";
-import { isNonDecision } from "../harness/http.ts";
+import { isNonDecision, resolveResponseLink } from "../harness/http.ts";
 import type { FamilyCase } from "../harness/runner.ts";
 import { MissingFamilyInput } from "../harness/runner.ts";
 import type { AssertionOutcome } from "../report/result.ts";
@@ -60,7 +60,12 @@ const timeByType = defineCase("time-bounds-follow-the-frozen-type", ["RS-22a", "
       "A protocol decision for the list resource-server reply"
     );
   }
-  return seen.outcome();
+  // Core 2601 also says the bounds follow the frozen type "never a current declaration". No declaration changes
+  // between issuance and these reads, so the pass names that clause as not exercised.
+  return seen.sampledOutcome(
+    "RS-22a/time-bounds-follow-the-frozen-type",
+    "Time-bounded reads of each fixture probe (inclusive lower bound, exclusive upper bound, leap second, UTC offset) under a declaration unchanged since issuance; the clause that a later current declaration never decides the comparison is not exercised."
+  );
 });
 
 function observeBlobWithInvalidTime(family: ResourcesFamily, seen: Observation) {
@@ -430,98 +435,135 @@ async function observeSyncHandles(family: ResourcesFamily, rows: Observation, to
   });
 }
 
-const blobInstance = defineCase("blob-fetch-requires-instance-id", ["RS-23e", "8.15-1", "8.15-2"], async (family) => {
+/**
+ * Core 2354 puts the instance selector on every `fetch_url` the RS injects, with no surface limit, so the list read
+ * is a second injection surface beside the record read. Each surface that carries the reference must name the instance.
+ */
+async function listedFetchUrl(family: ResourcesFamily, token: string): Promise<AssertionOutcome> {
   const { instances, records, streams: names } = family.fixture.cast;
-  const located = new Observation("Blob reference on a record read", true);
-  const selected = new Observation("Blob fetch with instance_id", true);
-  const bare = new Observation("Blob fetch without instance_id", true);
-  const { token } = await grantOf(family, [
-    { name: names.primary, fields: ["id", "blob_ref"], instanceIds: [instances.first] },
-  ]);
-  const read = await located.get(family, `/streams/${names.primary}/records/${records.blobbed}`, {
-    token,
-    query: instanceQuery(family, instances.first),
-  });
-  const fetchUrl = fetchUrlOf(read);
-  if (fetchUrl === undefined) {
-    const envelope = object(read.json);
-    if (decodedRecordReply(read, records.blobbed) && envelope.instance_id === instances.first) {
-      located.expect(false, "", "The decoded record's blob_ref carried no fetch_url.", [read]);
-    } else {
-      located.unresolved("A decoded seed record with its fixture blob reference.");
-    }
-    const blocked: AssertionOutcome = {
-      outcome: "not-verified",
-      missingInput: "A blob fetch_url to test, from the record read",
-    };
-    return { byRecord: { "RS-23e": located.outcome(), "8.15-1": blocked, "8.15-2": blocked } };
-  }
-  located.expectResponse(
-    read,
-    read.status === 200 && new URL(fetchUrl).searchParams.get("instance_id") === instances.first,
-    "The injected fetch_url carries the instance_id of the record's instance.",
-    "The record read did not supply the expected instance selector in the blob reference.",
-    "A protocol decision for the read resource-server reply"
-  );
-  // The intact URL must fetch the blob, or a refusal of the bare URL shows nothing about the selector.
-  const blobId = object(object(object(read.json).data).blob_ref).blob_id;
-  const expectedBlob = family.fixture.blobs.find(
-    ({ recordId, instanceId }) => recordId === records.blobbed && instanceId === instances.first
-  );
-  const known = expectedBlob?.bytes;
-  let controlPassed = false;
-  const selectedOutcome = await observeLeg(selected, async () => {
-    if (!expectedBlob || known === undefined) {
-      throw new MissingFamilyInput("The independently named blob fixture and its bytes.");
-    }
-    const control = await selected.raw(family, fetchUrl, { token });
-    if (blobId !== expectedBlob.id) {
-      selected.expect(false, "", "The fixture record did not reference its expected blob.", [read]);
+  const listed = new Observation("Blob reference on a record list", true);
+  return await observeLeg(listed, async () => {
+    const list = await listed.get(family, `/streams/${names.primary}/records`, {
+      token,
+      query: { limit: "100" },
+    });
+    const row = dataOf(list).find(({ id }) => id === records.blobbed);
+    const reference = object(object(row?.data).blob_ref).fetch_url;
+    const fetchUrl = typeof reference === "string" ? resolveResponseLink(list, reference) : undefined;
+    if (!(decodedListReply(list) && fetchUrl)) {
+      listed.unresolved("A decoded list page carrying the seed record's blob reference with a fetch_url.");
       return;
     }
-    if (control.status === 200 && control.body.length === 0 && known.length > 0) {
-      throw new MissingFamilyInput("A working blob URL control with the known bytes and instance handle.");
-    }
-    observeBlobDelivery(selected, control, known);
-    controlPassed = selected.outcome().outcome === "pass";
-  });
-  const bareOutcome = await observeLeg(bare, async () => {
-    if (!controlPassed || known === undefined) {
-      throw new MissingFamilyInput("A working blob URL control with the known bytes and instance handle.");
-    }
-    const bareUrl = new URL(fetchUrl);
-    bareUrl.searchParams.delete("instance_id");
-    const response = await bare.raw(family, bareUrl.href, { token });
-    expectBlobRefusal(
-      bare,
-      response,
-      matchesResourceError(response, "invalid_request"),
-      "A blob request without instance_id was rejected.",
-      "The blob response without instance_id did not satisfy the required refusal."
+    listed.expectResponse(
+      list,
+      URL.parse(fetchUrl)?.searchParams.get("instance_id") === instances.first,
+      "The fetch_url injected on the list read carries the instance_id of the record's instance.",
+      "The list read did not supply the expected instance selector in the blob reference.",
+      "A protocol decision for the list resource-server reply"
     );
   });
-  const uncovered = new Observation("Blob fetch with an uncovered instance selector", true);
-  const uncoveredOutcome = await observeLeg(uncovered, async () => {
-    input(controlPassed, "A working blob URL before substituting an uncovered instance");
-    const wrongUrl = new URL(fetchUrl);
-    wrongUrl.searchParams.set("instance_id", instances.absent);
-    const reply = await uncovered.raw(family, wrongUrl.href, { token });
-    expectBlobRefusal(
-      uncovered,
-      reply,
-      matchesResourceError(reply, "blob_not_found"),
-      "An uncovered instance could not fetch the blob.",
-      "The blob request with an uncovered instance did not return 404 blob_not_found."
+}
+
+const blobInstance = defineCase(
+  "blob-fetch-requires-instance-id",
+  ["RS-23e", "8.15-1", "8.15-2", "8.15-3"],
+  async (family) => {
+    const { instances, records, streams: names } = family.fixture.cast;
+    const located = new Observation("Blob reference on a record read", true);
+    const selected = new Observation("Blob fetch with instance_id", true);
+    const bare = new Observation("Blob fetch without instance_id", true);
+    const { token } = await grantOf(family, [
+      { name: names.primary, fields: ["id", "blob_ref"], instanceIds: [instances.first] },
+    ]);
+    const read = await located.get(family, `/streams/${names.primary}/records/${records.blobbed}`, {
+      token,
+      query: instanceQuery(family, instances.first),
+    });
+    const listedOutcome = await listedFetchUrl(family, token);
+    const fetchUrl = fetchUrlOf(read);
+    if (fetchUrl === undefined) {
+      const envelope = object(read.json);
+      if (decodedRecordReply(read, records.blobbed) && envelope.instance_id === instances.first) {
+        located.expect(false, "", "The decoded record's blob_ref carried no fetch_url.", [read]);
+      } else {
+        located.unresolved("A decoded seed record with its fixture blob reference.");
+      }
+      const blocked: AssertionOutcome = {
+        outcome: "not-verified",
+        missingInput: "A blob fetch_url to test, from the record read",
+      };
+      return {
+        byRecord: { "RS-23e": located.outcome(), "8.15-1": blocked, "8.15-2": blocked, "8.15-3": listedOutcome },
+      };
+    }
+    located.expectResponse(
+      read,
+      read.status === 200 && new URL(fetchUrl).searchParams.get("instance_id") === instances.first,
+      "The injected fetch_url carries the instance_id of the record's instance.",
+      "The record read did not supply the expected instance selector in the blob reference.",
+      "A protocol decision for the read resource-server reply"
     );
-  });
-  return {
-    byRecord: {
-      "RS-23e": joinOutcomes([located.outcome(), selectedOutcome, bareOutcome, uncoveredOutcome]),
-      "8.15-1": joinOutcomes([selectedOutcome, bareOutcome, uncoveredOutcome]),
-      "8.15-2": bareOutcome,
-    },
-  };
-});
+    // The intact URL must fetch the blob, or a refusal of the bare URL shows nothing about the selector.
+    const blobId = object(object(object(read.json).data).blob_ref).blob_id;
+    const expectedBlob = family.fixture.blobs.find(
+      ({ recordId, instanceId }) => recordId === records.blobbed && instanceId === instances.first
+    );
+    const known = expectedBlob?.bytes;
+    let controlPassed = false;
+    const selectedOutcome = await observeLeg(selected, async () => {
+      if (!expectedBlob || known === undefined) {
+        throw new MissingFamilyInput("The independently named blob fixture and its bytes.");
+      }
+      const control = await selected.raw(family, fetchUrl, { token });
+      if (blobId !== expectedBlob.id) {
+        selected.expect(false, "", "The fixture record did not reference its expected blob.", [read]);
+        return;
+      }
+      if (control.status === 200 && control.body.length === 0 && known.length > 0) {
+        throw new MissingFamilyInput("A working blob URL control with the known bytes and instance handle.");
+      }
+      observeBlobDelivery(selected, control, known);
+      controlPassed = selected.outcome().outcome === "pass";
+    });
+    const bareOutcome = await observeLeg(bare, async () => {
+      if (!controlPassed || known === undefined) {
+        throw new MissingFamilyInput("A working blob URL control with the known bytes and instance handle.");
+      }
+      const bareUrl = new URL(fetchUrl);
+      bareUrl.searchParams.delete("instance_id");
+      const response = await bare.raw(family, bareUrl.href, { token });
+      expectBlobRefusal(
+        bare,
+        response,
+        matchesResourceError(response, "invalid_request"),
+        "A blob request without instance_id was rejected.",
+        "The blob response without instance_id did not satisfy the required refusal."
+      );
+    });
+    const uncovered = new Observation("Blob fetch with an uncovered instance selector", true);
+    const uncoveredOutcome = await observeLeg(uncovered, async () => {
+      input(controlPassed, "A working blob URL before substituting an uncovered instance");
+      const wrongUrl = new URL(fetchUrl);
+      wrongUrl.searchParams.set("instance_id", instances.absent);
+      const reply = await uncovered.raw(family, wrongUrl.href, { token });
+      expectBlobRefusal(
+        uncovered,
+        reply,
+        matchesResourceError(reply, "blob_not_found"),
+        "An uncovered instance could not fetch the blob.",
+        "The blob request with an uncovered instance did not return 404 blob_not_found."
+      );
+    });
+    return {
+      byRecord: {
+        "RS-23e": joinOutcomes([located.outcome(), selectedOutcome, bareOutcome, uncoveredOutcome]),
+        "8.15-1": joinOutcomes([selectedOutcome, bareOutcome, uncoveredOutcome]),
+        "8.15-2": bareOutcome,
+        "8.15-3": joinOutcomes([located.outcome(), listedOutcome]),
+      },
+    };
+  }
+);
 
 const noNulls = defineCase("withheld-members-are-absent", ["RS-26a", "4.3-3", "4.7-20"], async (family) => {
   const { instances, streams: names } = family.fixture.cast;

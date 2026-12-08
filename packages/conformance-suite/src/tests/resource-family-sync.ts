@@ -8,7 +8,7 @@ import type { PdppResponse } from "../harness/http.ts";
 import type { FamilyCase } from "../harness/runner.ts";
 import type { AssertionOutcome } from "../report/result.ts";
 import { isConsentTimeValue } from "../source/consent-time.ts";
-import { readableTokenPosition, timeMarkers, tokenDisclosure } from "./record-continuation.ts";
+import { POSITION_NAMES, readableTokenPosition, timeMarkers, tokenDisclosure } from "./record-continuation.ts";
 import { lateInsert } from "./resource-family-horizon.ts";
 import {
   dataOf,
@@ -146,12 +146,21 @@ const delta: FamilyCase<"resources"> = {
         "The deleted record did not appear.",
         [second]
       );
-      unchanged.expect(
-        !ids.includes(`${instances.first}/${records.blobbed}`),
-        "A record visible at both horizons with an unchanged projection was omitted.",
-        "A record visible at both horizons whose projection did not change was returned again.",
-        [second]
-      );
+      // An absence shows nothing from a session that also drops changes it must return, so the omission is read only
+      // against a page that returned the in-projection change. Returning the unchanged record fails either way.
+      const returnedAgain = ids.includes(`${instances.first}/${records.blobbed}`);
+      if (returnedAgain || liveWithTitle(records.shared, "Alpha again")) {
+        unchanged.expect(
+          !returnedAgain,
+          "A record visible at both horizons with an unchanged projection was omitted, beside the in-projection change the same page returned.",
+          "A record visible at both horizons whose projection did not change was returned again.",
+          [second]
+        );
+      } else {
+        unchanged.unresolved(
+          "a resumed session that returns the in-projection change, against which the unchanged record's absence is read"
+        );
+      }
       return {
         byRecord: {
           "RS-7b": worst(seen.outcome(), unchanged.outcome(), arrived.outcome(), vanished.outcome()),
@@ -649,6 +658,10 @@ const binding: FamilyCase<"resources"> = {
   verdict: "per-record",
 };
 
+const SESSION_SHAPE_CASE = "RS-21b/session-order-expansion-and-opaque-tokens";
+const tokenSample = (token: string) =>
+  `The ${token} token, read raw and through percent, base64, base64url and hex decodings, checked for the fixture's record ids, a title, the instance handle, the stored created_at instants, and a numeric ${POSITION_NAMES.join(", ")} member.`;
+
 // One exchange, four observations: the session's order decides RS-21b; its refusal of expand[] decides
 // 8.12-27; the readable-position check on each token decides 4.4-1 and 4.4-3.
 const sessionShape: FamilyCase<"resources"> = {
@@ -737,8 +750,9 @@ const sessionShape: FamilyCase<"resources"> = {
         pageCursor.unresolved(`A next_cursor issued to the client (the page answered ${answered(plain)})`);
       }
       const expansionOutcome = expansion.outcome();
-      const syncOutcome = syncToken.outcome();
-      const cursorOutcome = pageCursor.outcome();
+      // Core 294 forbids any readable position, time or value; the check reads only the markers it knows.
+      const syncOutcome = syncToken.sampledOutcome(SESSION_SHAPE_CASE, tokenSample("next_changes_since"));
+      const cursorOutcome = pageCursor.sampledOutcome(SESSION_SHAPE_CASE, tokenSample("next_cursor"));
       return {
         byRecord: {
           "RS-21b": worst(sessionSeen.outcome(), expansionOutcome),

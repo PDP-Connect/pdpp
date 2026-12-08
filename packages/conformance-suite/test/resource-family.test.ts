@@ -211,7 +211,8 @@ const ALSO_FAILS: Readonly<Partial<Record<ResourceFault, readonly string[]>>> = 
     "RS-10",
     "RS-18a",
     "RS-21a",
-    "RS-21b",
+    // The expansion refusal is typed; the horizon case that also cites RS-21b judges no error type.
+    "RS-21b/session-order-expansion-and-opaque-tokens",
     "RS-23a",
     "RS-23e",
     "RS-31a",
@@ -580,8 +581,11 @@ async function through(
     const edited = edit.reply ? edit.reply(upstream) : upstream;
     const body = edited.replaceAll(origin, `http://127.0.0.1:${(server.address() as AddressInfo).port}`);
     // The reply keeps the stand-in's headers (Request-Id, PDPP-Version) but not the length of the body edited here.
+    // A HEAD reply's Content-Length describes the GET representation, so it is kept.
     const kept = [...forwarded.headers].filter(
-      ([name]) => !["content-length", "transfer-encoding", "connection"].includes(name)
+      ([name]) =>
+        !["content-length", "transfer-encoding", "connection"].includes(name) ||
+        (incoming.method === "HEAD" && name === "content-length")
     );
     outgoing.writeHead(forwarded.status, Object.fromEntries(kept));
     outgoing.end(body);

@@ -40,7 +40,10 @@ export async function resourceFront(peer: Awaited<ReturnType<typeof startResourc
     // The reply keeps the stand-in's headers (Request-Id, PDPP-Version, Cache-Control) except the hop-by-hop ones and
     // the length of the body this front may have edited.
     const kept = [...forwarded.headers].filter(
-      ([name]) => !["content-length", "transfer-encoding", "connection"].includes(name)
+      // A HEAD reply's Content-Length describes the GET representation, not an edited body, so it is kept.
+      ([name]) =>
+        !["content-length", "transfer-encoding", "connection"].includes(name) ||
+        (incoming.method === "HEAD" && name === "content-length")
     );
     outgoing.writeHead(forwarded.status, Object.fromEntries(kept));
     outgoing.end(body);

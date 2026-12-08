@@ -119,9 +119,14 @@ export function tokenDisclosure(token: string, markers: readonly TokenMarker[]):
   )?.kind;
 }
 
-const READABLE_POSITION = /(?:^|[?&{,])\s*"?(?:offset|position)"?\s*[=:]\s*\d+(?:$|[&},\s])/iu;
+/** Member names a token encoding commonly gives a readable position. */
+export const POSITION_NAMES = ["offset", "position", "page", "seq", "sequence", "index", "skip"] as const;
+const READABLE_POSITION = new RegExp(
+  `(?:^|[?&{,])\\s*"?(?:${POSITION_NAMES.join("|")})"?\\s*[=:]\\s*\\d+(?:$|[&},\\s])`,
+  "iu"
+);
 
-/** Check for a numeric offset or position named as such in a common token encoding. */
+/** Check for a numeric position member (offset, position, page, seq, index, skip) in a common token encoding. */
 export function readableTokenPosition(token: string): boolean {
   return tokenViews(token).some((view) => READABLE_POSITION.test(view.toString("utf8")));
 }

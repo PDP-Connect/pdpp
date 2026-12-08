@@ -16,7 +16,17 @@ import {
   resourceDecision,
 } from "./resource-family-kit.ts";
 
-export const HORIZON_RECORDS = ["8.L2255a", "8.L2255d", "8.L2255e", "8.L2255f", "8.L2249a", "8.L2245e"] as const;
+// RS-21b's deletion clause (Core 2600, "does not serve a record deleted after the session's first page") is observed
+// here, where a record is deleted after page one; its order and expansion clauses are observed by the session-order case.
+export const HORIZON_RECORDS = [
+  "8.L2255a",
+  "8.L2255d",
+  "8.L2255e",
+  "8.L2255f",
+  "8.L2249a",
+  "8.L2245e",
+  "RS-21b",
+] as const;
 
 const PRE_PAGE = "Sync horizon before page one";
 const POST_PAGE = "Sync horizon after page one";
@@ -304,6 +314,12 @@ async function judgeHorizon(family: ResourcesFamily) {
       "A deleted-and-reinserted record appeared in the old session."
     );
     expect("8.L2255e", continuation, !row(continuation, deleted), "A deleted record appeared in the old session.");
+    expect(
+      "RS-21b",
+      continuation,
+      !row(continuation, deleted),
+      "A record deleted after the session's first page was served on a later page."
+    );
     if (object(continuation.json).has_more === false) {
       terminal = continuation;
       break;

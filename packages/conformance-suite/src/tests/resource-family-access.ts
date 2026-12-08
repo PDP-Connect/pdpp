@@ -482,7 +482,11 @@ const errors = defineCase(
         `The ${probe.label} response had status ${response.status} but did not match the expected error envelope.`,
         `A resource response to the ${probe.label} probe`
       );
-      structured.set(probe.label, seen.outcome());
+      // Each row of the error table is tested on one of the conditions it lists, so each pass names its probe.
+      structured.set(
+        probe.label,
+        seen.sampledOutcome("RS-6/structured-errors", `The ${probe.label} probe, refused ${probe.status} ${probe.code}`)
+      );
       requestIds.adopt(seen, response);
       requestIds.expectResponse(
         response,
@@ -1001,7 +1005,6 @@ const versioning = defineCase(
         "8.L2417b": aliasParam.outcome(),
         "8.L2417c": aliasFallback.outcome(),
         "8.L2442e": malformedSeen.sampledOutcome(caseId, "A quoted, empty, and comma-separated HTTP version value"),
-        "8.L2498c": identity.outcome(),
         "8.L2484c": disclosure,
         "8.17-18": binding,
       },
@@ -1129,7 +1132,12 @@ const ownerMetadata = defineCase(
       `Owner stream metadata for the related stream returned ${related.status}.`,
       "A protocol decision for the related owner metadata resource-server reply"
     );
-    return seen.outcome();
+    // The stream fixture carries no declared capabilities to compare with, so the capability members are read for
+    // presence and type only, and the pass says so.
+    return seen.sampledOutcome(
+      "RS-14/owner-stream-metadata-is-whole",
+      "Owner metadata of two streams: schema fields and required list compared with the declaration; query, views and relationships checked for presence and type only, not compared with a declaration."
+    );
   }
 );
 
