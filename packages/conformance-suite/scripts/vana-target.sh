@@ -134,6 +134,15 @@ set -euo pipefail
 # -- a wildcard time_range silently dropped on time-incapable streams, a
 # selection_preset that could not reach the owner's instance-choice step, and
 # malformed selection JSON answering 500 instead of 400.
+# 31958b7054fc6f023ce714453452943aa7e005d7 is personal-server-ts `main` of
+# 2026-12-07. `main` now carries both PDPP halves (routes/pdpp-auth.ts,
+# pdpp/bootstrap.ts) and the PDPP-Version negotiation, so the composed branch
+# above is no longer the tree Vana ships; this pins the SHA main is at, never a
+# branch name. Booting main differs from the old pin in four ways the launcher
+# handles: owner tokens are per source, a write names its source's method and a
+# binding generation, the server refuses reads and writes until it hears the
+# account mode (give_account_mode), and records are checked against their
+# declaration at write time.
 VANA_REF="${PDPP_VANA_REF:-31958b7054fc6f023ce714453452943aa7e005d7}"
 # Empty on the supported path. See the header before setting it.
 EXTRA_REF="${PDPP_VANA_RS_REF:-}"
