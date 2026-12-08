@@ -32,7 +32,7 @@ import { startResourceStandIn } from "../src/harness/standins/resources.ts";
 import { buildAssessmentPlan, legacyAssertionResults } from "../src/report/plan.ts";
 import type { AssertionResult } from "../src/report/result.ts";
 import { requirementRecords } from "../src/requirements/records/index.ts";
-import { ReferenceTargetAdapter } from "../src/targets/reference-adapter.ts";
+import { SelfTestAdapter } from "../src/targets/self-test-adapter.ts";
 import { AUTHORIZATION_CASES } from "../src/tests/authorization-family.ts";
 import { carriedValues } from "../src/tests/record-continuation.ts";
 import { RESOURCE_CASES } from "../src/tests/resource-family.ts";
@@ -625,7 +625,7 @@ const UNDECLARED_QUERY = /expectedOwnerMetadata\.query declares it/u;
 test("8.12-7 is Not verified, not passed, when the target declares no query power to compare", async () => {
   const legacy = RESOURCE_SERVER_CASES.find(({ caseId }) => caseId === "RS-14/owner-metadata-full-current-document");
   assert.ok(legacy);
-  const adapter = new ReferenceTargetAdapter();
+  const adapter = new SelfTestAdapter();
   const { streams } = await adapter.setup();
   try {
     const declared = await runCase(legacy, makeContext(adapter, streams));
