@@ -4,9 +4,10 @@
 import { appendFileSync, readFileSync } from "node:fs";
 
 export interface JournalRecord {
+  readonly disposition?: "keep" | "delete";
   readonly ending?: { readonly ended_at: string; readonly read_state: "revoked" | "expired" };
   readonly grantId: string;
-  readonly instruction: {
+  readonly instruction?: {
     readonly instruction_id: string;
     readonly accepted_at: string;
     readonly effective_at: string;
@@ -14,26 +15,31 @@ export interface JournalRecord {
   };
 }
 
-/** The owner lane uses a flushed journal so the write and reload probe cross a persistence boundary. */
+export function journalEntries(bytes: string): readonly JournalRecord[] {
+  return bytes
+    .trim()
+    .split("\n")
+    .filter(Boolean)
+    .map((line) => JSON.parse(line) as JournalRecord);
+}
+
+/** A flushed journal keeps owner acknowledgements and reload probes on the same storage boundary. */
 export function ownerInstructionJournal(path: string) {
   let failNext = false;
+  const bytes = () => readFileSync(path, "utf8");
+  const entries = () => journalEntries(bytes());
   return {
     write(record: JournalRecord) {
-      if (failNext) {
+      if (failNext && record.instruction) {
         failNext = false;
         return false;
       }
       appendFileSync(path, `${JSON.stringify(record)}\n`, { flush: true, mode: 0o600 });
       return true;
     },
-    read(): ReadonlyMap<string, JournalRecord> {
-      const records = new Map<string, JournalRecord>();
-      for (const line of readFileSync(path, "utf8").trim().split("\n").filter(Boolean)) {
-        const record = JSON.parse(line) as JournalRecord;
-        records.set(record.grantId, record);
-      }
-      return records;
-    },
+    bytes,
+    entries,
+    read: (): ReadonlyMap<string, JournalRecord> => new Map(entries().map((record) => [record.grantId, record])),
     failNext() {
       failNext = true;
     },

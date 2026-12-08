@@ -114,6 +114,8 @@ export type { LiveUpstreamScopeEvidence } from "./harness/live-upstream-scope.ts
 export type { OperatorHttpFixture } from "./harness/operator-http.ts";
 export type { OwnerDeleteTranscript } from "./harness/owner-delete-transcript.ts";
 export type {
+  DirectHistoryDecision,
+  OwnerDirectReadHistory,
   OwnerEndingScope,
   OwnerEndingSurface,
   OwnerHistoryView,

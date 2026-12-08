@@ -48,7 +48,7 @@ import { ownerReads } from "./resources-owner.ts";
 import { ownerData } from "./resources-owner-data.ts";
 import { providerActions } from "./resources-provider-actions.ts";
 import type { SeparatedResourceFault } from "./resources-separated.ts";
-import { separatedClientReads, separatedIssuer } from "./resources-separated.ts";
+import { separatedClientReads, separatedIssuer, signedBlobDelivery } from "./resources-separated.ts";
 import { startSignedResourceStorage } from "./resources-signed-storage.ts";
 import { forwardSecondResource, secondResource } from "./resources-topology.ts";
 
@@ -174,6 +174,9 @@ export async function startResourceStandIn(
   let separated: ReturnType<typeof separatedIssuer> | undefined =
     failureKind && failureKind !== "rate-limit" ? separatedIssuer() : undefined;
   let issuerClock = Date.now;
+  let signBlobs = false;
+  const signed = signedBlobDelivery(seeded.blob);
+  const refreshByGrant = new Map<string, string>();
   const clientReads = separatedClientReads(
     QUERY_BASE,
     () => (declaration ? [declaration] : seeded.sources),
@@ -278,7 +281,7 @@ export async function startResourceStandIn(
   }
 
   async function oauthGrant(streams: readonly ResourceStreamSelection[]): Promise<ResourceGrant> {
-    const { client, metadata, post, verifier, pushed } = await pushAuthorization(streams);
+    const { client, metadata, verifier, pushed } = await pushAuthorization(streams);
     const requestUri = object(pushed.json).request_uri;
     const approval = new URL(String(metadata.authorization_endpoint));
     approval.searchParams.set("client_id", client.id);
@@ -288,12 +291,16 @@ export async function startResourceStandIn(
     if (!code) {
       throw new Error("The stand-in authorization server did not approve the requested selection.");
     }
-    const tokenResponse = await post(metadata.token_endpoint, {
-      grant_type: "authorization_code",
-      client_id: client.id,
-      redirect_uri: client.redirectUri,
-      code,
-      code_verifier: verifier,
+    const tokenResponse = await observeRequest(peer.url, String(metadata.token_endpoint), {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({
+        grant_type: "authorization_code",
+        client_id: client.id,
+        redirect_uri: client.redirectUri,
+        code,
+        code_verifier: verifier,
+      }).toString(),
     });
     const token = object(tokenResponse.json);
     const grant = object(
@@ -309,9 +316,12 @@ export async function startResourceStandIn(
       throw new Error("The stand-in token response did not include an issued grant.");
     }
     const accessToken = token.access_token;
+    if (typeof token.refresh_token === "string") {
+      refreshByGrant.set(grant.grant_id, token.refresh_token);
+    }
     issued.set(accessToken, streams);
     issuedVersions.set(accessToken, String(object(grant.source_declaration).version));
-    return { token: accessToken, grantId: String(grant.grant_id), issuedGrant: grant };
+    return { token: accessToken, grantId: String(grant.grant_id), issuedGrant: grant, issuanceCapture: tokenResponse };
   }
 
   /**
@@ -438,6 +448,9 @@ export async function startResourceStandIn(
   // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: HTTP admission, forwarding and reply-side faults share the same exchange.
   const server = createServer(async (request, response) => {
     const url = new URL(request.url ?? "/", frontUrl);
+    if (signBlobs && signed.serve(url, request.method ?? "GET", introspection.now(), response)) {
+      return;
+    }
     const exchange: Exchange = {
       method: request.method ?? "GET",
       path: url.pathname,
@@ -499,8 +512,13 @@ export async function startResourceStandIn(
         response.end(reply.body);
       } else if (admitted.client) {
         const { validation, client } = admitted;
-        const redirect =
-          validation && signedStorage ? signedStorage.redirect(validation, client.grant.expires_at) : undefined;
+        const { validUntil } = client;
+        let redirect: (() => string) | undefined;
+        if (validation && signedStorage) {
+          redirect = signedStorage.redirect(validation, client.grant.expires_at);
+        } else if (signBlobs && validUntil !== undefined) {
+          redirect = () => signed.location(frontUrl, validUntil);
+        }
         const serve = () =>
           clientReads.serve(url, exchange.method, version, client.grant, client.bindings, response, redirect);
         if (failureKind) {
@@ -511,7 +529,13 @@ export async function startResourceStandIn(
       } else {
         resourceError(response, 404, "not_found");
       }
-      introspection.served(inbound, exchange.path, response.statusCode, admitted);
+      const requestId = response.getHeader("Request-Id");
+      const { ownerAuthorization, provenance } = admitted;
+      introspection.served(inbound, exchange.path, response.statusCode, {
+        ...(typeof requestId === "string" && { requestId }),
+        ...(provenance && { provenance }),
+        ...(ownerAuthorization && { ownerAuthorization }),
+      });
       return;
     }
     // Existing deletes use the main owner's local decision. Reads use the AS's resolved scope.
@@ -1215,6 +1239,28 @@ export async function startResourceStandIn(
         ...(signedStorage && { signedBlobStorage: signedStorage.authority }),
         ownerDetailOnlyToken: owned.detailOnlyToken,
         delayNext: introspection.delayNext,
+        holdPositivePair: introspection.holdPositivePair,
+        issuerMetadata: () => observeRequest(peer.url, peer.tokenLifecycle.metadataUrl),
+        useSignedBlobDelivery() {
+          signBlobs = true;
+          return Promise.resolve();
+        },
+        revokeWithReceipt: ({ grantId }) => {
+          const refresh = refreshByGrant.get(grantId);
+          if (!refresh) {
+            return Promise.reject(new Error("The fixture grant has no issued refresh credential."));
+          }
+          return observeRequest(peer.url, FIXTURE_AS_PATHS.revocation, {
+            method: "POST",
+            headers: { "Content-Type": "application/x-www-form-urlencoded" },
+            body: new URLSearchParams({
+              client_id: peer.tokenLifecycle.client.id,
+              token: refresh,
+              token_type_hint: "refresh_token",
+              pdpp_disposition: "keep",
+            }).toString(),
+          });
+        },
         unstoredInstance: introspection.unstoredInstance,
         clientTokenFormat: "self-contained-jwt",
         ownerSelfExport: true,

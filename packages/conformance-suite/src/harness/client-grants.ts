@@ -9,11 +9,12 @@ import type { Disposition, FixtureGrant } from "./client-selection.ts";
 import { DATA_ACCESS, LIFECYCLE_RECOVERY } from "./client-selection.ts";
 import type { TokenLifecycleFault } from "./families/tokens.ts";
 import { TOKEN_LIFECYCLE_FAULTS } from "./families/tokens.ts";
-import type { OwnerInstructionJournal } from "./standins/owner-instruction-journal.ts";
+import type { JournalRecord, OwnerInstructionJournal } from "./standins/owner-instruction-journal.ts";
 import type { OwnerLifecycleFault } from "./standins/owner-lifecycle-faults.ts";
 
 const STOP_USE_MS = 48 * 60 * 60 * 1000;
 const ACCESS_SECONDS = 300;
+const QUERY_RETRY_SECONDS = 10;
 
 interface Ended {
   readonly ended_at: string;
@@ -64,6 +65,7 @@ interface Access {
 interface Recovery {
   readonly expires: number;
   readonly grants: readonly GrantState[];
+  readonly issuedAt: number;
   readonly kind: "recovery";
   revoked?: boolean;
 }
@@ -217,6 +219,7 @@ export function createFixtureGrants(
   mintToken: (kind: "access" | "refresh") => string = () => randomUUID(),
   ownerHistory?: {
     readonly journal: OwnerInstructionJournal;
+    readonly queryLimitEnabled?: () => boolean;
     readonly fault: () => OwnerLifecycleFault | undefined;
   },
   encodeAccessToken?: (grant: FixtureGrant, expires: number) => string
@@ -227,6 +230,7 @@ export function createFixtureGrants(
   const grants = new Map<string, GrantState>();
   const credentials = new Map<string, Credential>();
   const disabled = new Set<string>();
+  const queriedUntil = new Map<string, number>();
   const reports: ClientFixtureReport[] = [];
   let answeredQueries = 0;
   let acceptedReports = 0;
@@ -242,6 +246,13 @@ export function createFixtureGrants(
     }
     if (credential.kind === "refresh") {
       return credential.family.current === key && readState(credential.family.state, now).read_state === "active";
+    }
+    if (
+      credential.kind === "recovery" &&
+      ownerFault("recovery-deadline-from-issuance") &&
+      now >= credential.issuedAt + 30 * 24 * 60 * 60 * 1000
+    ) {
+      return false;
     }
     return (
       !credential.revoked &&
@@ -321,7 +332,12 @@ export function createFixtureGrants(
       return;
     }
     const accessToken = randomUUID();
-    credentials.set(digest(accessToken), { kind: "recovery", grants: states, expires: Number.POSITIVE_INFINITY });
+    credentials.set(digest(accessToken), {
+      kind: "recovery",
+      grants: states,
+      issuedAt: clock(),
+      expires: Number.POSITIVE_INFINITY,
+    });
     const recovery = { type: LIFECYCLE_RECOVERY, grant_ids: ids };
     return {
       access_token: accessToken,
@@ -333,10 +349,15 @@ export function createFixtureGrants(
     };
   }
 
-  function refresh(token: string) {
+  function refresh(token: string, clientId = client.id) {
     const key = digest(token);
     const credential = credentials.get(key);
-    if (credential?.kind !== "refresh" || !credential.family.current || disabled.has(key)) {
+    if (
+      credential?.kind !== "refresh" ||
+      credential.family.state.grant.client.client_id !== clientId ||
+      !credential.family.current ||
+      disabled.has(key)
+    ) {
       return;
     }
     if (key !== credential.family.current) {
@@ -407,6 +428,7 @@ export function createFixtureGrants(
       ownerHistory.journal.write({
         grantId: state.grant.grant_id,
         instruction: erasure,
+        disposition: "delete",
         ...(ending && { ending }),
       })
     );
@@ -447,8 +469,21 @@ export function createFixtureGrants(
     promoteAdvance(state, now);
     const ending = "ended_at" in status ? status : { read_state: "revoked" as const, ended_at: at };
     const shouldErase = disposition === "delete" || state.advanceErasure !== undefined;
-    if (shouldErase && !state.erasure && !recordEndingInstruction(state, ending, now)) {
+    const needsInstruction = shouldErase && !state.erasure;
+    if (needsInstruction && !recordEndingInstruction(state, ending, now)) {
       return ownerFault("ack-failed-write");
+    }
+    if (
+      ownerHistory &&
+      !needsInstruction &&
+      !ownerHistory.journal.write({
+        grantId: state.grant.grant_id,
+        ending,
+        ...(disposition && { disposition }),
+        ...(state.erasure && { instruction: state.erasure }),
+      })
+    ) {
+      return false;
     }
     if (state.ending === undefined && !ownerFault("immediate-keeps-active")) {
       state.ending = ending;
@@ -525,16 +560,16 @@ export function createFixtureGrants(
   }
 
   /** The faulty AS drops an ended grant's bindings a month after the ending, whatever is still owed. */
-  function lifecycleGrant(id: string, credential: Credential | undefined): GrantState | undefined {
-    const state = boundGrant(id, credential);
+  function lifecycleGrant(id: string, credential: Credential | undefined, clientId: string): GrantState | undefined {
+    const state = boundGrant(id, credential, clientId);
     const forgotten = state?.ending && clock() - Date.parse(state.ending.ended_at) > FORGET_AFTER_MS;
     return faultEnabled("AS-44i") && forgotten ? undefined : state;
   }
 
-  function boundGrant(id: string, credential: Credential | undefined): GrantState | undefined {
+  function boundGrant(id: string, credential: Credential | undefined, clientId: string): GrantState | undefined {
     if (!credential) {
       const state = grants.get(id);
-      return state?.grant.client.client_id === client.id ? state : undefined;
+      return state?.grant.client.client_id === clientId ? state : undefined;
     }
     if (credential.kind === "recovery") {
       // The seeded fault lets a recovery token answer for any grant, not only the approved ones.
@@ -571,7 +606,8 @@ export function createFixtureGrants(
     form: URLSearchParams,
     query: boolean,
     credential: Credential | undefined,
-    isCurrent: boolean
+    isCurrent: boolean,
+    confidential: boolean
   ) {
     // The seeded fault echoes a write's entry from before the write was applied.
     const writeEcho = form.has("pdpp_disposition") && faultEnabled("7-1748-6");
@@ -580,7 +616,7 @@ export function createFixtureGrants(
     const refusedRecovery = faultEnabled("D3-2") && credential?.kind === "recovery";
     // The seeded fault lets an ended or revoked access token authenticate a write.
     const endedWriteAccepted = faultEnabled("7-1714-3") && credential !== undefined;
-    const mayWrite = (client.confidential || isCurrent || endedWriteAccepted) && !refusedRecovery;
+    const mayWrite = (confidential || isCurrent || endedWriteAccepted) && !refusedRecovery;
     return { staleAssessment, mayWrite };
   }
 
@@ -598,20 +634,82 @@ export function createFixtureGrants(
     );
   }
 
-  function lifecycleAnswers(form: URLSearchParams, now: number) {
-    const token = form.get("token");
-    const key = token === null ? undefined : digest(token);
-    const credential = key === undefined ? undefined : credentials.get(key);
-    if (key !== undefined && (!credential || disabled.has(key))) {
+  function credentialClient(credential: Credential | undefined) {
+    switch (credential?.kind) {
+      case "access":
+        return credential.state.grant.client.client_id;
+      case "refresh":
+        return credential.family.state.grant.client.client_id;
+      case "recovery":
+        return credential.grants[0]?.grant.client.client_id;
+      default:
+        return;
+    }
+  }
+
+  function queryRetry(
+    grantsAsked: readonly { id: string; state: GrantState | undefined }[],
+    clientId: string,
+    now: number
+  ): number | undefined {
+    if (!ownerHistory?.queryLimitEnabled?.()) {
       return;
     }
+    const keys = grantsAsked.flatMap(({ id, state }) =>
+      state ? [JSON.stringify(ownerFault("share-lifecycle-query-quota") ? [clientId] : [clientId, id])] : []
+    );
+    const ends = keys.map((key) => queriedUntil.get(key) ?? 0);
+    if (ends.length > 0 && ends.every((until) => until > now)) {
+      return Math.ceil((Math.min(...ends) - now) / 1000);
+    }
+    for (const key of keys) {
+      if ((queriedUntil.get(key) ?? 0) <= now) {
+        queriedUntil.set(key, now + QUERY_RETRY_SECONDS * 1000);
+      }
+    }
+    return undefined;
+  }
+
+  function lifecycleCredential(token: string | null, clientId: string) {
+    if (token === null) {
+      return {};
+    }
+    const key = digest(token);
+    const credential = credentials.get(key);
+    if (!credential || disabled.has(key)) {
+      return;
+    }
+    if (credentialClient(credential) !== clientId) {
+      return ownerFault("distinguish-foreign-lifecycle-token") ? ("foreign_token" as const) : undefined;
+    }
+    return { key, credential };
+  }
+
+  function lifecycleAnswers(form: URLSearchParams, now: number, registeredClient: typeof client) {
+    const authentication = lifecycleCredential(form.get("token"), registeredClient.id);
+    if (!authentication || authentication === "foreign_token") {
+      return authentication;
+    }
+    const { key, credential } = authentication;
     const query = !(form.has("report") || form.has("pdpp_disposition"));
     const isCurrent = !!(credential && key !== undefined && current(credential, key, now));
     if (faultHidesQuery(query, key, credential, isCurrent)) {
       return;
     }
-    const { staleAssessment, mayWrite } = lifecycleAuthority(form, query, credential, isCurrent);
-    const grantsAsked = form.getAll("grant_id").map((id) => ({ id, state: lifecycleGrant(id, credential) }));
+    const { staleAssessment, mayWrite } = lifecycleAuthority(
+      form,
+      query,
+      credential,
+      isCurrent,
+      registeredClient.confidential
+    );
+    const grantsAsked = form
+      .getAll("grant_id")
+      .map((id) => ({ id, state: lifecycleGrant(id, credential, registeredClient.id) }));
+    const retryAfter = query ? queryRetry(grantsAsked, registeredClient.id, now) : undefined;
+    if (retryAfter !== undefined) {
+      return retryAfter;
+    }
     if (mayWrite && grantsAsked.some(({ state }) => invalidReportOrder(form, state))) {
       return "invalid_request" as const;
     }
@@ -638,18 +736,27 @@ export function createFixtureGrants(
   }
 
   // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: The endpoint distinguishes request, authentication and persistence failures.
-  function lifecycle(form: URLSearchParams, response: ServerResponse, header?: string) {
+  function lifecycle(form: URLSearchParams, response: ServerResponse, header?: string, registeredClient = client) {
     const now = clock();
-    if (invalidLifecycleForm(form, now, client.confidential, ownerFault("accept-invalid-retained-end"))) {
+    if (invalidLifecycleForm(form, now, registeredClient.confidential, ownerFault("accept-invalid-retained-end"))) {
       // The seeded fault labels the JSON error reply as text, which RFC 6749 Section 5.2 forbids.
       oauthJson(response, 400, { error: "invalid_request" }, faultEnabled("7-1739-0") ? "text/plain" : undefined);
       return;
     }
-    if (!client.authenticate(form, header, true)) {
+    if (!registeredClient.authenticate(form, header, true)) {
       refuseLifecycleClient(response, header);
       return;
     }
-    const answers = lifecycleAnswers(form, now);
+    const answers = lifecycleAnswers(form, now, registeredClient);
+    if (typeof answers === "number") {
+      response.setHeader("Retry-After", String(answers));
+      oauthJson(response, 429, { error: "temporarily_unavailable" });
+      return;
+    }
+    if (answers === "foreign_token") {
+      oauthJson(response, 400, { error: "invalid_request" });
+      return;
+    }
     if (answers === "invalid_request") {
       oauthJson(response, 400, { error: "invalid_request" });
       return;
@@ -690,9 +797,9 @@ export function createFixtureGrants(
   }
 
   /** Whether a revocation authenticates the client, the condition for recording its disposition. P4-5 lets a superseded public refresh token count. */
-  function revocationAuthenticated(credential: Credential, key: string, now: number): boolean {
+  function revocationAuthenticated(credential: Credential, key: string, now: number, confidential: boolean): boolean {
     return (
-      (client.confidential && !faultEnabled("AS-25")) ||
+      (confidential && !faultEnabled("AS-25")) ||
       current(credential, key, now) ||
       (faultEnabled("P4-5") && credential.kind === "refresh")
     );
@@ -715,7 +822,7 @@ export function createFixtureGrants(
     );
   }
 
-  function revoke(form: URLSearchParams, response: ServerResponse, header?: string) {
+  function revoke(form: URLSearchParams, response: ServerResponse, header?: string, registeredClient = client) {
     const now = clock();
     const disposition = form.get("pdpp_disposition");
     const at = form.get("reported_at");
@@ -723,19 +830,20 @@ export function createFixtureGrants(
       oauthJson(response, 400, { error: "invalid_request" });
       return;
     }
-    if (!client.authenticate(form, header)) {
+    if (!registeredClient.authenticate(form, header)) {
       invalidClient(response, header);
       return;
     }
     const key = digest(form.get("token") ?? "");
-    const credential = credentials.get(key);
+    const presented = credentials.get(key);
+    const credential = credentialClient(presented) === registeredClient.id ? presented : undefined;
     // S10-revocation-9 fault: a family revocation is acknowledged but does nothing.
     if (credential?.kind === "refresh" && faultEnabled("S10-revocation-9")) {
       response.writeHead(200, { "Cache-Control": "no-store" }).end();
       return;
     }
     if (credential) {
-      const authenticated = revocationAuthenticated(credential, key, now);
+      const authenticated = revocationAuthenticated(credential, key, now, registeredClient.confidential);
       const recorded = disposition === "keep" || disposition === "delete" ? disposition : undefined;
       revokeCredential(credential, now, authenticated ? recorded : undefined, at ?? undefined);
     }
@@ -775,15 +883,14 @@ export function createFixtureGrants(
     );
   }
 
-  function accessDecision(token: string) {
+  function accessDecision(token: string, stateForRead: (state: GrantState) => GrantState = (state) => state) {
     const key = digest(token);
     const credential = credentials.get(key);
     const now = clock();
     if (credential?.kind !== "access" || disabled.has(key)) {
       return {};
     }
-    const { state } = credential;
-    const { read_state } = readState(state, now);
+    const { read_state } = readState(stateForRead(credential.state), now);
     // S10-revocation-4 fault: an access token issued under a family survives that family's revocation.
     if (faultEnabled("S10-revocation-4") && credential.family && !credential.family.current && !credential.revoked) {
       return now < credential.expires && read_state !== "expired" ? { credential } : {};
@@ -800,8 +907,24 @@ export function createFixtureGrants(
     return {};
   }
 
-  function readAccess(token: string): { readonly grant?: FixtureGrant; readonly error?: string | undefined } {
-    const { credential, error } = accessDecision(token);
+  function readAccess(
+    token: string,
+    history?: ReadonlyMap<string, JournalRecord>
+  ): {
+    readonly grant?: FixtureGrant;
+    readonly error?: string | undefined;
+  } {
+    if (ownerFault("read-with-lifecycle-recovery")) {
+      const recovery = credentials.get(digest(token));
+      const state = recovery?.kind === "recovery" ? recovery.grants[0] : undefined;
+      if (state && readState(state, clock()).read_state === "active") {
+        return { grant: state.grant };
+      }
+    }
+    const { credential, error } = accessDecision(
+      token,
+      history && ((state) => ({ ...state, ending: history.get(state.grant.grant_id)?.ending }))
+    );
     return credential ? { grant: credential.state.grant } : { error };
   }
 
@@ -900,6 +1023,15 @@ export function createFixtureGrants(
     storedInstruction(id: string) {
       return ownerHistory?.journal.read().get(id)?.instruction;
     },
+    terminalLedger() {
+      return ownerHistory?.journal.entries().map(({ grantId, ending, disposition, instruction: erasure }, index) => ({
+        grantId,
+        position: index + 1,
+        ...(ending && { ending: ending.read_state }),
+        ...(disposition && { disposition }),
+        ...(erasure && { instructionId: erasure.instruction_id }),
+      }));
+    },
     reportsFor(id: string) {
       return reports.filter((report) => report.grant_id === id);
     },
@@ -913,7 +1045,7 @@ export function createFixtureGrants(
         state.advanceErasure = undefined;
         state.ending = undefined;
         const persisted = records?.get(id);
-        if (persisted && !ownerFault("lose-persisted-instruction")) {
+        if (persisted?.instruction && !ownerFault("lose-persisted-instruction")) {
           if (persisted.ending) {
             state.erasure = persisted.instruction;
             state.ending = persisted.ending;
@@ -949,6 +1081,7 @@ export function createFixtureGrants(
       interruptRevocation = interrupt;
     },
     ownsGrant: (id: string) => grants.has(id),
+    ownsClientGrant: (id: string, clientId: string) => grants.get(id)?.grant.client.client_id === clientId,
     ownerErasureConfirmation(id: string) {
       if (!grants.get(id)?.erasure) {
         return null;

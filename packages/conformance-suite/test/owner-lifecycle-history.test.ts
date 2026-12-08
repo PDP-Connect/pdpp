@@ -8,11 +8,19 @@ import type { OwnerEndingScope, OwnerLifecycleFixture } from "../src/harness/own
 import { runFamilyAssertions } from "../src/harness/runner.ts";
 import type { OwnerLifecycleFault } from "../src/harness/standins/owner-lifecycle-faults.ts";
 import { FAMILY_CASES } from "../src/tests/family-registry.ts";
+import { OWNER_DIRECT_READ_CASES } from "../src/tests/owner-direct-reads.ts";
+import { OWNER_LIFECYCLE_AUTHORITY_CASES } from "../src/tests/owner-lifecycle-authority.ts";
 import { OWNER_ENDING_CASES } from "../src/tests/owner-lifecycle-ending.ts";
 import { OWNER_INSTRUCTION_CASES } from "../src/tests/owner-lifecycle-instructions.ts";
 import { OWNER_REPORT_CASES } from "../src/tests/owner-lifecycle-reports.ts";
 
-const cases = [...OWNER_ENDING_CASES, ...OWNER_INSTRUCTION_CASES, ...OWNER_REPORT_CASES];
+const cases = [
+  ...OWNER_ENDING_CASES,
+  ...OWNER_LIFECYCLE_AUTHORITY_CASES,
+  ...OWNER_DIRECT_READ_CASES,
+  ...OWNER_INSTRUCTION_CASES,
+  ...OWNER_REPORT_CASES,
+];
 const MISSING_OWNER_OPERATION = /owner-ending and erasure-history operation/u;
 
 for (const scenario of cases) {
@@ -101,10 +109,12 @@ const mutations: readonly {
   {
     fault: "arrival-as-receipt",
     fails: ["P9-2", "7-1748-1", "AS-42d", "AS-43b", "AS-43c", "C4-4", "D5-3", "D5-4", "D5-5", "D5-6"],
+    unverified: ["7.L1808-1"],
   },
   {
     fault: "infer-client-receipt",
     fails: ["P9-2", "7-1748-1", "AS-42d", "AS-43b", "AS-43c", "C4-4", "D5-3", "D5-4", "D5-6"],
+    unverified: ["7.L1808-1"],
   },
   { fault: "deadline-from-acceptance", fails: ["AS-43b", "D5-4", "D5-5"] },
   { fault: "deadline-from-first-return", fails: ["AS-43b", "D5-5"] },
@@ -113,6 +123,14 @@ const mutations: readonly {
   { fault: "ack-failed-write", fails: ["AS-42a"] },
   { fault: "lose-persisted-instruction", fails: ["AS-42a"] },
   { fault: "accept-pending-write", fails: [] },
+  { fault: "recovery-deadline-from-issuance", fails: ["7.L1808-1"] },
+  { fault: "distinguish-foreign-lifecycle-token", fails: ["7-1739-2"] },
+  { fault: "share-lifecycle-query-quota", fails: ["7.21-21b"] },
+  { fault: "read-with-lifecycle-recovery", fails: ["7.22-9b"] },
+  { fault: "omit-latest-terminal-event", fails: ["7.23-6b"] },
+  { fault: "skip-direct-history-check", fails: ["7.23-9"] },
+  { fault: "trust-restored-history", fails: ["7.23-14b"] },
+  { fault: "read-with-unknown-history", fails: ["7.23-16b"] },
 ];
 
 for (const { fault, fails, unverified = [] } of mutations) {
@@ -286,4 +304,60 @@ test("owner keep terms require the actual issued grant as their independent comp
   assert.equal(outcomes["P1-1"]?.outcome, "pass");
   assert.equal(outcomes["7.15-11"]?.outcome, "not-verified");
   assert.ok(outcomes["7.15-11"].missingInput.includes("issued grant"));
+});
+
+test("an adapter cannot supply direct read currency by editing the captured trace", async () => {
+  const outcomes = await runWithOwnerFixture("7.23-9", (fixture) => {
+    const history = fixture.ownerHistory;
+    const open = history?.openDirectReads;
+    assert.ok(history && open);
+    return {
+      ...fixture,
+      ownerHistory: {
+        ...history,
+        openDirectReads: async () => {
+          const direct = await open();
+          return {
+            ...direct,
+            trace: async (id) => {
+              const reply = await direct.trace(id);
+              return { ...reply, json: { ...(reply.json as object), usedPositions: [101] } };
+            },
+          };
+        },
+      },
+    };
+  });
+  assert.equal(outcomes["7.23-9"]?.outcome, "not-verified");
+  assert.ok(outcomes["7.23-9"].missingInput.includes("capture of the enforcement decision"));
+});
+
+test("projected grants cannot establish the two-client lifecycle control without OAuth captures", async () => {
+  const outcomes = await runWithOwnerFixture("7-1739-2", (fixture) => ({
+    ...fixture,
+    issue: async (options) => {
+      const grant = await fixture.issue(options);
+      if (!grant) {
+        return null;
+      }
+      const { issuanceCapture: _capture, ...projected } = grant;
+      return projected;
+    },
+  }));
+  assert.equal(outcomes["7-1739-2"]?.outcome, "not-verified");
+  assert.ok(outcomes["7-1739-2"].missingInput.includes("captured OAuth issue"));
+});
+
+test("inactive recovery introspection must actually submit the issued recovery token", async () => {
+  const outcomes = await runWithOwnerFixture("7.22-9b", (fixture) => {
+    const history = fixture.ownerHistory;
+    const introspect = history?.introspect;
+    assert.ok(history && introspect);
+    return {
+      ...fixture,
+      ownerHistory: { ...history, introspect: () => introspect("unrelated-synthetic-credential") },
+    };
+  });
+  assert.equal(outcomes["7.22-9b"]?.outcome, "not-verified");
+  assert.ok(outcomes["7.22-9b"].missingInput.includes("matching inactive introspection"));
 });

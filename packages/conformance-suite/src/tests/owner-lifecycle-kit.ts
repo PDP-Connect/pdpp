@@ -1,11 +1,13 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { LIFECYCLE_RECOVERY } from "../harness/client-selection.ts";
 import type { PdppResponse } from "../harness/http.ts";
 import {
   isNonDecision,
   matchesCapturedResponse,
   request,
+  requestFieldOnWire,
   requestHeaderOnWire,
   requestUrlOnWire,
 } from "../harness/http.ts";
@@ -91,7 +93,7 @@ function bindOwnerCapture(history: OwnerLifecycleHistory): OwnerLifecycleHistory
     endpoint: string | undefined,
     method: string,
     label: string,
-    binding?: { bearer?: string; grantId?: string }
+    binding?: { bearer?: string; grantId?: string; matches?: (reply: PdppResponse) => boolean }
   ) {
     const reply = await action;
     const bound =
@@ -100,7 +102,8 @@ function bindOwnerCapture(history: OwnerLifecycleHistory): OwnerLifecycleHistory
       matchesCapturedResponse(reply, method) &&
       (binding?.bearer === undefined ||
         requestHeaderOnWire(reply.evidence, "authorization") === `Bearer ${binding.bearer}`) &&
-      (binding?.grantId === undefined || reply.status !== 200 || body(reply).grantId === binding.grantId);
+      (binding?.grantId === undefined || reply.status !== 200 || body(reply).grantId === binding.grantId) &&
+      (binding?.matches?.(reply) ?? true);
     if (reply.evidence) {
       used.add(reply.evidence);
     }
@@ -109,6 +112,7 @@ function bindOwnerCapture(history: OwnerLifecycleHistory): OwnerLifecycleHistory
     return snapshot;
   }
   const inventory = captures?.endingInventory;
+  const { introspect, openDirectReads } = history;
   return {
     ...history,
     ...(captures && {
@@ -117,6 +121,41 @@ function bindOwnerCapture(history: OwnerLifecycleHistory): OwnerLifecycleHistory
         ...(inventory && {
           endingInventory: () => captured(inventory(), endpoints?.inventory, "GET", "ending interface inventory"),
         }),
+      },
+    }),
+    ...(introspect && {
+      introspect: (token) =>
+        captured(introspect(token), endpoints?.introspection, "POST", "recovery introspection", {
+          matches: (reply) => requestFieldOnWire(reply.evidence, "token") === token,
+        }),
+    }),
+    ...(openDirectReads && {
+      async openDirectReads() {
+        const direct = await openDirectReads();
+        const { durability } = direct;
+        return {
+          ...direct,
+          inventory: () =>
+            captured(direct.inventory(), direct.endpoints.inventory, "GET", "direct read path inventory"),
+          ledger: () => captured(direct.ledger(), direct.endpoints.ledger, "GET", "acknowledged terminal ledger"),
+          ...(durability && {
+            durability: () =>
+              captured(durability(), direct.endpoints.durability, "GET", "direct-read durability statement"),
+          }),
+          trace: (requestId) =>
+            captured(direct.trace(requestId), direct.endpoints.trace, "GET", "direct read decision trace", {
+              matches: (reply) =>
+                body(reply).requestId === requestId &&
+                URL.parse(requestUrlOnWire(reply.evidence) ?? "")?.searchParams.get("request_id") === requestId,
+            }),
+          paths: direct.paths.map((path) => ({
+            ...path,
+            read: (grant) =>
+              captured(path.read(grant), path.endpoint, "GET", "ordinary direct read", {
+                bearer: grant.accessToken,
+              }),
+          })),
+        };
       },
     }),
     endingSurfaces: history.endingSurfaces.map((surface) => {
@@ -207,6 +246,12 @@ function capturedValues(reply: PdppResponse): string {
   }
   if (Array.isArray(data.reports)) {
     shape.push(`${data.reports.length} stored reports`);
+  }
+  if (Array.isArray(data.events)) {
+    shape.push(`${data.events.length} acknowledged terminal positions`);
+  }
+  if (Array.isArray(data.usedPositions) && ["current", "unknown", "unchecked"].includes(String(data.currency))) {
+    shape.push(`history currency ${data.currency}, ${data.usedPositions.length} positions used`);
   }
   const choices = rows.filter(hasChoices).length;
   if (rows.some((row) => row.choices !== undefined)) {
@@ -323,6 +368,68 @@ export const issue = async (
   fixture: OwnerLifecycleFixture,
   options: Parameters<OwnerLifecycleFixture["issue"]>[0] = {}
 ) => need(await fixture.issue(options), "An ordinarily issued disposable OAuth grant for the owner lifecycle");
+
+export async function recordedEnding(
+  fixture: OwnerHistoryFixture,
+  grant: LifecycleGrantFixture,
+  choice: "keep" | "delete"
+) {
+  const surface = need(
+    fixture.ownerHistory.endingSurfaces.find(({ kind }) => kind === "interactive"),
+    "The owner operation that acknowledges a recorded terminal event"
+  );
+  const reply = await surface.submit({ grantId: grant.grantId }, { [grant.grantId]: choice });
+  return need(
+    !unboundCapture(reply) &&
+      reply.status === 200 &&
+      body(reply).complete === true &&
+      stage(ownerRow(reply, grant.grantId).stage) === "recorded" &&
+      reply,
+    "A matching capture of the owner's acknowledgement for the tested grant"
+  );
+}
+
+export function noSeparateClientAuthentication(reply: PdppResponse) {
+  return (
+    requestHeaderOnWire(reply.evidence, "authorization") === null &&
+    requestFieldOnWire(reply.evidence, "client_secret") === undefined &&
+    requestFieldOnWire(reply.evidence, "client_assertion") === undefined
+  );
+}
+
+export async function capturedRecovery(fixture: OwnerHistoryFixture, clientId: string, grantIds: readonly string[]) {
+  const reply = await need(fixture.recoverWithCapture, "A captured OAuth exchange for lifecycle recovery")(
+    clientId,
+    grantIds
+  );
+  need(
+    reply &&
+      matchesEndpoint(reply, fixture.ownerHistory.captures?.endpoints.issuance) &&
+      matchesCapturedResponse(reply, "POST") &&
+      requestFieldOnWire(reply.evidence, "client_id") === clientId &&
+      noSeparateClientAuthentication(reply),
+    "A matching HTTP capture from the configured recovery token endpoint for the requesting client"
+  );
+  const capture = need(reply, "A recovery token response");
+  const response = body(capture);
+  const details = list(response.authorization_details);
+  const [detail] = details;
+  const ids = detail?.grant_ids;
+  const token = need(
+    capture.status === 200 &&
+      details.length === 1 &&
+      detail?.type === LIFECYCLE_RECOVERY &&
+      Array.isArray(ids) &&
+      ids.length === grantIds.length &&
+      grantIds.every((id) => ids.includes(id)) &&
+      typeof response.access_token === "string" &&
+      response.access_token &&
+      response.refresh_token === undefined &&
+      response.access_token,
+    "A captured lifecycle-only token issued for exactly the approved grant set"
+  );
+  return { capture, token };
+}
 
 export async function recover(fixture: OwnerLifecycleFixture, grant: LifecycleGrantFixture) {
   const reply = await fixture.recover?.(grant.clientId, [grant.grantId]);

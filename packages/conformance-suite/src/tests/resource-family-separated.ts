@@ -10,7 +10,13 @@ import type {
   ResourcesFamily,
 } from "../harness/families/resources.ts";
 import type { PdppResponse } from "../harness/http.ts";
-import { isNonDecision } from "../harness/http.ts";
+import {
+  isNonDecision,
+  matchesCapturedResponse,
+  requestFieldOnWire,
+  requestHeaderOnWire,
+  requestUrlOnWire,
+} from "../harness/http.ts";
 import type { FamilyCase } from "../harness/runner.ts";
 import { MissingFamilyInput } from "../harness/runner.ts";
 import type { AssertionOutcome } from "../report/result.ts";
@@ -23,6 +29,7 @@ import {
   grantOf,
   input,
   joinOutcomes,
+  matchesResourceError,
   Observation,
   object,
   observeLeg,
@@ -844,3 +851,184 @@ export const SEPARATED_RESOURCE_CASES: readonly FamilyCase<"resources">[] = [
   jwt,
   lifetime,
 ];
+
+async function revocationWitness(facet: Facet, candidate: ResourceGrant) {
+  const discover = input(facet.issuerMetadata, "Captured issuer metadata for the revocation and token endpoints");
+  const metadata = await discover();
+  const { token_endpoint: tokenUrl, revocation_endpoint: revokeUrl, issuer } = object(metadata.json);
+  const issuance = candidate.issuanceCapture;
+  const tokenBody = object(issuance?.json);
+  const clientId = issuance && requestFieldOnWire(issuance.evidence, "client_id");
+  const refresh = tokenBody.refresh_token;
+  input(
+    metadata.status === 200 &&
+      matchesCapturedResponse(metadata, "GET") &&
+      typeof issuer === "string" &&
+      URL.parse(issuer)?.origin === URL.parse(requestUrlOnWire(metadata.evidence) ?? "")?.origin &&
+      typeof tokenUrl === "string" &&
+      typeof revokeUrl === "string" &&
+      issuance?.status === 200 &&
+      matchesCapturedResponse(issuance, "POST") &&
+      requestUrlOnWire(issuance.evidence) === tokenUrl &&
+      tokenBody.access_token === candidate.token &&
+      typeof clientId === "string" &&
+      typeof refresh === "string" &&
+      Array.isArray(tokenBody.authorization_details) &&
+      tokenBody.authorization_details.some((entry) => {
+        const grant = object(object(entry).grant);
+        return grant.grant_id === candidate.grantId && object(grant.client).client_id === clientId;
+      }),
+    "Matching issuer metadata and OAuth issuance captures binding the access and refresh credentials to the tested grant"
+  );
+  return (reply: PdppResponse) =>
+    reply.status === 200 &&
+    matchesCapturedResponse(reply, "POST") &&
+    requestUrlOnWire(reply.evidence) === revokeUrl &&
+    requestFieldOnWire(reply.evidence, "token") === refresh &&
+    requestFieldOnWire(reply.evidence, "client_id") === clientId;
+}
+
+export const HELD_REVOCATION_RESPONSE_CASE = defineCase(
+  "shared-pre-revocation-answer-expires-before-read-or-signed-blob",
+  ["D1a-7"],
+  async (family) => {
+    const facet = await open(family);
+    const hold = input(facet.holdPositivePair, "One held positive AS reply correlated to both protected requests");
+    const revoke = input(
+      facet.revokeWithReceipt,
+      "A captured successful AS revocation of the grant while the answer is held"
+    );
+    const enableSigned = input(facet.useSignedBlobDelivery, "An ordinary signed-blob authorization path");
+    const blob = input(family.fixture.blobs[0], "A seeded blob referenced by an authorized fixture record");
+    const bytes = input(blob.bytes, "Independently seeded bytes for the signed blob control");
+    const { streams } = family.fixture.cast;
+    const stream = input(
+      family.fixture.streams.find(({ name }) => name === streams.primary),
+      "The seeded fixture stream"
+    );
+    const selection = [
+      {
+        name: streams.primary,
+        fields: [...new Set([...(stream.requiredFields ?? []), "id", "title", "blob_ref"])],
+        instanceIds: [blob.instanceId],
+      },
+    ];
+    await enableSigned();
+    const sibling = await grantOf(family, selection);
+    const candidate = await grantOf(family, selection);
+    const isCandidateRevocation = await revocationWitness(facet, candidate);
+    const records = detailPath(family);
+    const blobs = `/blobs/${encodeURIComponent(blob.id)}`;
+    const seen = phase("A shared authenticated positive AS response held across revocation");
+    const readPair = (token: string) =>
+      Promise.all([
+        seen.get(family, records, { token, headers: { [VERSION]: "0.1" }, query: { instance_id: blob.instanceId } }),
+        seen.raw(family, `${family.queryBase}${blobs}`, {
+          token,
+          headers: { [VERSION]: "0.1" },
+          query: { instance_id: blob.instanceId },
+          redirect: "manual",
+        }),
+      ]);
+    const [controlRecord, controlBlob] = await readPair(sibling.token);
+    const location = controlBlob.status === 302 ? controlBlob.headers.get("location") : null;
+    const target = location ? URL.parse(location, family.queryBase) : null;
+    const signed = input(
+      target && (target.protocol === "http:" || target.protocol === "https:") && target,
+      "A signed URL issued by the normal blob authorization path"
+    );
+    const fetched = await seen.raw(family, signed.href, { redirect: "manual" });
+    input(
+      detail(family, controlRecord) && fetched.status === 200 && Buffer.from(bytes).equals(fetched.body),
+      "The independent grant's normal read and a signed URL delivery matching the independently seeded bytes"
+    );
+    const requestCursor = facet.requests().length;
+    const lookupCursor = facet.calls().length;
+    const held = await hold(candidate.token);
+    const pending = readPair(candidate.token).catch(() => null);
+    let group: string;
+    let revocation: PdppResponse;
+    let replies: Awaited<typeof pending>;
+    try {
+      group = input(await held.ready, "Both requests awaiting the same computed positive AS result before revocation");
+      revocation = await revoke(candidate);
+      input(
+        isCandidateRevocation(revocation),
+        "A matching HTTP capture of the tested grant's successful revocation before release"
+      );
+      await facet.advance(MAX_AGE + 1);
+    } finally {
+      await held.release();
+      replies = await pending;
+    }
+    const [staleRecord, staleBlob] = input(replies, "The two protected replies after the delayed AS result");
+    const requests = facet.requests().slice(requestCursor);
+    const lookups = facet.calls().slice(lookupCursor);
+    const arms = [
+      {
+        path: records,
+        response: staleRecord,
+        decodedSuccess: staleRecord.status === 200 && object(staleRecord.json).object === "record",
+        surface: "ordinary record",
+      },
+      {
+        path: blobs,
+        response: staleBlob,
+        decodedSuccess: staleBlob.status === 302 && !!staleBlob.headers.get("location"),
+        surface: "signed blob",
+      },
+    ];
+    const age = arms.map(({ path, response }) => {
+      const requestId = response.headers.get("request-id");
+      const matching = requests.filter(
+        (request) =>
+          request.requestId === requestId && request.path.endsWith(path) && request.status === response.status
+      );
+      const protectedRequest = input(
+        matchesCapturedResponse(response, "GET") &&
+          requestHeaderOnWire(response.evidence, "authorization") === `Bearer ${candidate.token}` &&
+          requestId !== null &&
+          requestId.length > 0 &&
+          matching.length === 1 &&
+          matching[0],
+        "A matching protected request, bearer, and Request-Id tied to the held lookup and its actual response"
+      );
+      const calls = lookups.filter(({ inbound }) => inbound === protectedRequest.inbound);
+      const call = input(
+        calls.find(
+          (entry) => authenticated(entry) && entry.status === 200 && entry.active && entry.heldAnswer === group
+        ),
+        "The same pre-revocation positive result captured for both authenticated AS calls"
+      );
+      const elapsed = input(call.receivedAt, "The time the resource server received the held answer") - call.at;
+      input(
+        elapsed > MAX_AGE &&
+          call.expiresIn !== undefined &&
+          elapsed < call.expiresIn &&
+          !calls.some((entry) => entry !== call && entry.active),
+        "A result received past 60 seconds, before its token expiry, with no replacement positive answer"
+      );
+      seen.cite(describeLookup(call));
+      return elapsed;
+    });
+    const [currentRecord, currentBlob] = await readPair(sibling.token);
+    input(
+      detail(family, currentRecord) && currentBlob.status === 302 && currentBlob.headers.has("location"),
+      "The independent grant still authorizes both surfaces after release"
+    );
+    seen.cite(
+      `The AS acknowledged revocation with HTTP ${revocation.status} before releasing the result. The two authenticated lookups received the same result after ${age.map(Math.floor).join(" and ")} seconds.`
+    );
+    for (const { response, decodedSuccess, surface } of arms) {
+      const decoded = decodedSuccess || matchesResourceError(response);
+      seen.expectDecision(
+        decoded
+          ? { decision: "decoded", matches: !decodedSuccess && denied(response), reply: response }
+          : { decision: "missing", missingInput: `A decoded ${surface} authorization result after the held response` },
+        `The ${surface} request was refused when the held result arrived too late.`,
+        `The expired held AS result authorized the ${surface} request.`
+      );
+    }
+    return seen.outcome();
+  }
+);

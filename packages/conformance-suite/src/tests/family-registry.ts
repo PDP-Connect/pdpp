@@ -9,6 +9,8 @@ import { SOURCE_ARTIFACT_CASES } from "../source/family.ts";
 import { AUTHORIZATION_CASES } from "./authorization-family.ts";
 import { HELD_DATA_FAMILY_CASES } from "./held-data-family.ts";
 import { HOSTED_CLIENT_PROTOCOL_CASES } from "./hosted-client-protocol.ts";
+import { OWNER_DIRECT_READ_CASES } from "./owner-direct-reads.ts";
+import { OWNER_LIFECYCLE_AUTHORITY_CASES } from "./owner-lifecycle-authority.ts";
 import { OWNER_ENDING_CASES } from "./owner-lifecycle-ending.ts";
 import { OWNER_INSTRUCTION_CASES } from "./owner-lifecycle-instructions.ts";
 import { OWNER_PACKAGE_CASES } from "./owner-lifecycle-package.ts";
@@ -25,7 +27,7 @@ import { OWNER_FILTER_CASE } from "./resource-family-owner-filter.ts";
 import { OWNER_QUERY_CASES } from "./resource-family-owner-query.ts";
 import { PRODUCER_CASES } from "./resource-family-producer.ts";
 import { RECORD_READ_CASES } from "./resource-family-record-reads.ts";
-import { SEPARATED_RESOURCE_CASES } from "./resource-family-separated.ts";
+import { HELD_REVOCATION_RESPONSE_CASE, SEPARATED_RESOURCE_CASES } from "./resource-family-separated.ts";
 import { STORAGE_DECISION_CASES } from "./resource-family-storage-decisions.ts";
 import { TOKEN_LIFECYCLE_CASES } from "./token-family.ts";
 
@@ -51,6 +53,7 @@ export const FAMILY_CASES: { readonly [Kind in keyof FamilyAdapters]?: readonly 
     PROFILE_EVIDENCE_CASE,
     ...SEPARATED_RESOURCE_CASES,
     ...AUTHENTICATED_SCOPE_CASES,
+    HELD_REVOCATION_RESPONSE_CASE,
     ...FAILURE_PROBE_CASES,
     ...STORAGE_DECISION_CASES,
   ],
@@ -58,6 +61,8 @@ export const FAMILY_CASES: { readonly [Kind in keyof FamilyAdapters]?: readonly 
   tokens: [
     ...TOKEN_LIFECYCLE_CASES,
     ...OWNER_ENDING_CASES,
+    ...OWNER_LIFECYCLE_AUTHORITY_CASES,
+    ...OWNER_DIRECT_READ_CASES,
     ...OWNER_INSTRUCTION_CASES,
     ...OWNER_REPORT_CASES,
     ...OWNER_PACKAGE_CASES,

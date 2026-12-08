@@ -5,6 +5,8 @@ import type { ServerResponse } from "node:http";
 import type { createFixtureGrants } from "../client-grants.ts";
 import { oauthJson } from "../client-grants.ts";
 import { object } from "../client-selection.ts";
+import type { DirectReadHistory } from "./owner-direct-history.ts";
+import { HISTORY_RESTORE_PATH } from "./owner-direct-history.ts";
 import type { OwnerLifecycleFault } from "./owner-lifecycle-faults.ts";
 
 const DAY = 86_400_000;
@@ -140,7 +142,12 @@ function historyRow(owner: Owner, state: Row, view: string, hasFault: HasFault) 
   };
 }
 
-export function ownerLifecycleRoutes(owner: Owner, token: string, hasFault: HasFault) {
+export function ownerLifecycleRoutes(
+  { owner, introspect }: ReturnType<typeof createFixtureGrants>,
+  token: string,
+  hasFault: HasFault,
+  direct?: DirectReadHistory
+) {
   function submit(scope: readonly Row[], body: unknown, response: ServerResponse, route: string) {
     const choices = object(body) ?? {};
     const defaultMissing =
@@ -178,7 +185,30 @@ export function ownerLifecycleRoutes(owner: Owner, token: string, hasFault: HasF
     const clientId = url.searchParams.get("client_id");
     const grants = owner.knownGrants();
     const scope = grants.filter(({ grant }) => grant.grant_id === id || grant.client.client_id === clientId);
-    if (method === "GET" && route === "inventory") {
+    if (method === "POST" && route === "introspection" && typeof object(body)?.token === "string") {
+      oauthJson(response, 200, introspect(String(object(body)?.token)));
+    } else if (method === "GET" && route === "direct-read-paths" && direct) {
+      oauthJson(response, 200, {
+        paths: [
+          {
+            id: "ordinary-record",
+            kind: "ordinary",
+            endpoint: new URL("/v1/streams/fixture_stream/records", url).href,
+          },
+        ],
+      });
+    } else if (method === "GET" && route === "direct-read-trace" && direct) {
+      const trace = direct.trace(url.searchParams.get("request_id") ?? "");
+      oauthJson(response, trace ? 200 : 404, trace ?? { error: "not_found" });
+    } else if (method === "GET" && route === "terminal-ledger") {
+      oauthJson(response, 200, { events: owner.terminalLedger() });
+    } else if (method === "GET" && route === "durability") {
+      oauthJson(response, 200, {
+        detectedPaths: [HISTORY_RESTORE_PATH],
+        mechanism:
+          "Compare the restored direct-read journal with the authoritative journal outside the restored store.",
+      });
+    } else if (method === "GET" && route === "inventory") {
       oauthJson(response, 200, {
         interfaces: [
           { id: "owner-review", kind: "interactive" },

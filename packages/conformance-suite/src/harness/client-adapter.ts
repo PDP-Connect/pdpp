@@ -36,6 +36,7 @@ import type { HeldDataPassThrough } from "./held-data-pass-through.ts";
 import type { LifecycleWireTrace } from "./lifecycle-wire-trace.ts";
 import { closeLoopback, listenLoopback } from "./loopback.ts";
 import type { ObserveLegacyTraining } from "./processing-profile.ts";
+import type { DirectReadHistory } from "./standins/owner-direct-history.ts";
 import { openStandInOwnerLifecycle } from "./standins/owner-lifecycle-adapter.ts";
 import type { OwnerLifecycleFault } from "./standins/owner-lifecycle-faults.ts";
 import { ownerLifecycleRoutes } from "./standins/owner-lifecycle-routes.ts";
@@ -306,8 +307,10 @@ export interface ClientFixture {
 export interface ClientFixtureOptions extends ClientFixtureAuthorizationOptions {
   readonly alternateResourceContract?: () => import("./client-resources.ts").FixtureAlternateContract | undefined;
   readonly blobs?: readonly ClientFixtureBlob[];
+  readonly directReadHistory?: DirectReadHistory;
   readonly ownerHistoryToken?: string;
   readonly records?: readonly ClientFixtureRecord[];
+  readonly secondLifecycleClient?: ClientFixtureRegistration;
   readonly syncHistory?: import("./fixture-sync-history.ts").FixtureSyncHistory;
 }
 
@@ -1038,13 +1041,33 @@ async function startFixture(
   let controlledTime: number | undefined;
   const clock = () => controlledTime ?? (options.clock ?? Date.now)();
   const authorize = createFixtureAuthorization(registration, { ...options, clock });
-  const { ownerHistory } = options;
+  const { ownerHistory, secondLifecycleClient } = options;
+  const secondAuthorization = secondLifecycleClient
+    ? createFixtureAuthorization(
+        secondLifecycleClient,
+        { ...options, clock },
+        {
+          lifecyclePath: FIXTURE_AS_PATHS.lifecycle,
+          sharedGrants: authorize.grants,
+        }
+      )
+    : undefined;
+
+  const authorizationFor = (target: URL, body?: unknown) => {
+    if (!secondAuthorization) {
+      return authorize;
+    }
+    const clientId =
+      typeof body === "string" ? new URLSearchParams(body).get("client_id") : target.searchParams.get("client_id");
+    return clientId === secondLifecycleClient?.clientId ? secondAuthorization : authorize;
+  };
   const handleOwnerHistory =
     ownerHistory && options.ownerHistoryToken
       ? ownerLifecycleRoutes(
-          authorize.grants.owner,
+          authorize.grants,
           options.ownerHistoryToken,
-          (probe) => ownerHistory.fault() === probe
+          (probe) => ownerHistory.fault() === probe,
+          options.directReadHistory
         )
       : undefined;
   const resources = createFixtureResources(
@@ -1182,7 +1205,7 @@ async function startFixture(
     if (handleOwnerHistory?.(captured.method, url, body, response, request.headers.authorization)) {
       return;
     }
-    const handled = authorize.handle(
+    const handled = authorizationFor(url, body).handle(
       captured.method,
       url,
       body,
@@ -1216,7 +1239,8 @@ async function startFixture(
       return;
     }
 
-    response.setHeader("Request-Id", `fixture-read-${requests.length}`);
+    const requestId = `fixture-read-${captureIndex + 1}`;
+    response.setHeader("Request-Id", requestId);
     let path: ReturnType<typeof resourcePath>;
     try {
       path = resourcePath(queryBase, url.pathname);
@@ -1237,7 +1261,17 @@ async function startFixture(
       (refreshIssued &&
         typeof refreshResponse?.access_token === "string" &&
         presented === refreshResponse.access_token);
-    const active = presented ? authorize.grants.readAccess(presented) : {};
+    const direct =
+      presented && options.directReadHistory
+        ? await options.directReadHistory.authorization(requestId, clock)
+        : undefined;
+    if (direct && !direct.allowDecision) {
+      response.setHeader("PDPP-Version", "0.1");
+      response.setHeader("Retry-After", "1");
+      resourceError(response, 503, "temporarily_unavailable");
+      return;
+    }
+    const active = presented ? authorize.grants.readAccess(presented, direct?.history) : {};
     if (!(legacyToken || active.grant)) {
       const version = request.headers["pdpp-version"];
       if (version === undefined || version === "0.1") {
@@ -1399,10 +1433,13 @@ async function startFixture(
       ownerLifecycleFault = probe;
     },
     approve: (authorizationUrl, choice) =>
-      authorize.decideAs(choice?.expiresAt === undefined ? {} : { expiresAt: choice.expiresAt }, async () => {
-        const response = await fetch(authorizationUrl, { redirect: "manual" });
-        return response.status === 302 ? response.headers.get("location") : null;
-      }),
+      authorizationFor(new URL(authorizationUrl)).decideAs(
+        choice?.expiresAt === undefined ? {} : { expiresAt: choice.expiresAt },
+        async () => {
+          const response = await fetch(authorizationUrl, { redirect: "manual" });
+          return response.status === 302 ? response.headers.get("location") : null;
+        }
+      ),
     introspect: (token) => Promise.resolve(structuredClone(authorize.grants.introspect(token))),
     observeOwnerErasureConfirmation: (grantId) => Promise.resolve(authorize.grants.ownerErasureConfirmation(grantId)),
     read: (token) =>

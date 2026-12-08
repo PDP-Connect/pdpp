@@ -269,6 +269,29 @@ for (const { fault, fails, sibling } of faults) {
   });
 }
 
+for (const fault of [undefined, "accept-late-held-answer-for-record", "accept-late-held-answer-for-blob"] as const) {
+  test(`D1a-7 judges both surfaces after the same held AS answer (${fault ?? "clean"})`, async (t) => {
+    const fixture = await startResourceStandIn(undefined, undefined, fault ? { separated: fault } : {});
+    t.after(fixture.close);
+    const scenario = FAMILY_CASES.resources?.find(({ requirements }) => requirements.some(({ id }) => id === "D1a-7"));
+    assert.ok(scenario);
+    const decisions = await runSeparated(fixture, [...SEPARATED_RESOURCE_CASES, scenario]);
+    const result = resultFor(decisions, "D1a-7");
+    assert.equal(result.outcome, fault ? "fail" : "pass", JSON.stringify(result));
+    assert.deepEqual(
+      decisions.filter(({ outcome }) => outcome === "fail").map(({ caseId }) => caseId),
+      fault ? [result.caseId] : []
+    );
+    if (!fault) {
+      const { openSeparatedResources: _open, ...absent } = fixture;
+      const [missing] = await runFamilyAssertions(scenario, { families: { resources: absent } });
+      assert.equal(missing?.outcome, "not-verified");
+      assert.equal(missing.cause, "target");
+      assert.match(missing.missingInput, MISSING_SEPARATED);
+    }
+  });
+}
+
 test("independent version controls use the configured unsupported values", async (t) => {
   const fixture = await startResourceStandIn();
   t.after(fixture.close);
@@ -430,4 +453,36 @@ test("an owner scope capture that includes the outside source cannot decide RS i
     assert.equal(result.cause, "target");
     assert.ok(result.missingInput.includes("exactly the intended fixture record"));
   }
+});
+
+test("the held-answer case requires a captured revocation of the tested grant", async (t) => {
+  const fixture = await startResourceStandIn();
+  t.after(fixture.close);
+  const open = fixture.openSeparatedResources;
+  const scenario = FAMILY_CASES.resources?.find(({ requirements }) => requirements.some(({ id }) => id === "D1a-7"));
+  assert.ok(open && scenario);
+  const { streams, instances } = fixture.fixture.cast;
+  const stream = fixture.fixture.streams.find(({ name }) => name === streams.primary);
+  const [result] = await runFamilyAssertions(scenario, {
+    families: {
+      resources: {
+        ...fixture,
+        openSeparatedResources: async () => {
+          const facet = await open();
+          const revoke = facet.revokeWithReceipt;
+          assert.ok(revoke);
+          const other = await fixture.grant([
+            {
+              name: streams.primary,
+              fields: [...new Set([...(stream?.requiredFields ?? []), "id", "title"])],
+              instanceIds: [instances.first],
+            },
+          ]);
+          return { ...facet, revokeWithReceipt: () => revoke(other) };
+        },
+      },
+    },
+  });
+  assert.equal(result?.outcome, "not-verified");
+  assert.ok(result.missingInput.includes("tested grant's successful revocation"));
 });

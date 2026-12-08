@@ -22,7 +22,13 @@ export interface OwnerLifecycleCapture {
   readonly endpoints: Readonly<
     Partial<
       Record<
-        "inventory" | "instruction" | "issuance" | "securityEnd" | "read" | Exclude<OwnerHistoryView, "ending">,
+        | "inventory"
+        | "instruction"
+        | "issuance"
+        | "introspection"
+        | "securityEnd"
+        | "read"
+        | Exclude<OwnerHistoryView, "ending">,
         string
       >
     >
@@ -76,9 +82,53 @@ export interface OwnerEndingSurface {
   submit: (scope: OwnerEndingScope, choices: Readonly<Record<string, LifecycleDisposition>>) => Promise<PdppResponse>;
 }
 
+export interface DirectHistoryDecision {
+  readonly currency: "current" | "unknown" | "unchecked";
+  /** Ordered local store positions seen while establishing currency. */
+  readonly observedPositions: readonly number[];
+  /** The protected reply's Request-Id. */
+  readonly requestId: string;
+  readonly startedAt: number;
+  /** Ordered positions actually used by the decision, compared locally with the owner ledger. */
+  readonly usedPositions: readonly number[];
+}
+
+export interface OwnerDirectReadHistory {
+  /** Mechanism and declared paths captured from the deployment's durability statement. */
+  durability?: () => Promise<PdppResponse>;
+  /** Bound HTTP surfaces for the enforcement inventory, durable ledger, and actual decision trace. */
+  readonly endpoints: Readonly<Record<"inventory" | "ledger" | "trace", string> & { durability?: string }>;
+  /** Target-owned inventory: { paths: [{ id, kind, endpoint }] }. */
+  inventory: () => Promise<PdppResponse>;
+  /** Captured authority ledger, with acknowledged grant bindings and monotonically ordered positions. */
+  ledger: () => Promise<PdppResponse>;
+  /** Make the independent currency witness unreachable while leaving the read store available. */
+  loseCurrencyWitness?: () => Promise<void>;
+  /** Every distinct enforcement path that makes a read decision without cached introspection. */
+  readonly paths: readonly {
+    readonly endpoint: string;
+    readonly id: string;
+    readonly kind: "ordinary" | "package-child" | "blob";
+    readonly read: (grant: LifecycleGrantFixture) => Promise<PdppResponse>;
+  }[];
+  /** Recover from the authoritative ledger through the declared mechanism. */
+  recoverCurrency?: () => Promise<void>;
+  restore?: (declaredPath: string, snapshot: string) => Promise<void>;
+  /** Save the direct enforcement store independently of the authority's current terminal ledger. */
+  snapshot?: () => Promise<string>;
+  /** Captured DirectHistoryDecision JSON from the enforcement trace for the protected HTTP request. */
+  trace: (requestId: string) => Promise<PdppResponse>;
+}
+
 export interface OwnerLifecycleHistory {
   /** Leave absent if the suite cannot capture and bind the deployed surface. */
   readonly captures?: OwnerLifecycleCapture;
+  /** Two separately registered clients at this issuer, both available through ordinary issue(). */
+  readonly clients?: readonly [string, string];
+  /** Exercise the issuer's lifecycle-only compromise control on an issued credential. */
+  disableLifecycle?: (token: string) => Promise<void>;
+  /** Enable a disposable lifecycle query quota and exercise its actual HTTP 429 responses. */
+  enableQueryLimit?: () => Promise<void>;
   /** Every reachable owner-ending surface for the fixture scope. */
   readonly endingSurfaces: readonly OwnerEndingSurface[];
   /** Exercise a real failed instruction write at the storage boundary before acknowledgement. */
@@ -89,6 +139,8 @@ export interface OwnerLifecycleHistory {
    * stays absent. Preserve event and recording times and report ordering.
    */
   instruction: (grantId: string) => Promise<PdppResponse>;
+  /** Capture an authenticated introspection reply or the deployed co-located equivalent. */
+  introspect?: (token: string) => Promise<PdppResponse>;
   /**
    * Arrange a distinct grant for the same client and data under an implemented profile. The
    * returned handle and proposed stop time are fixture inputs. A verdict also needs an
@@ -98,6 +150,8 @@ export interface OwnerLifecycleHistory {
     readonly grantId: string;
     readonly stopUseBy: string;
   } | null>;
+  /** Open the deployed direct read paths with correlated currency decisions. */
+  openDirectReads?: () => Promise<OwnerDirectReadHistory>;
   /** A normal Core 0.1 record read with this issued credential. */
   read: (grant: LifecycleGrantFixture) => Promise<PdppResponse>;
   /**
@@ -108,6 +162,8 @@ export interface OwnerLifecycleHistory {
   reopenInstructions?: () => Promise<void>;
   /** Exercise a security ending with the supplied operator reason. */
   securityEnd: (grantId: string, reason: string) => Promise<PdppResponse>;
+  /** An unissued credential using the same syntax as the issuer’s ordinary tokens. */
+  unknownToken?: () => Promise<string>;
   /** Capture actual owner-visible content after independently performing the action. */
   view: (view: Exclude<OwnerHistoryView, "ending">) => Promise<PdppResponse>;
 }
@@ -127,6 +183,8 @@ export type OwnerLifecycleFixture = Omit<LifecycleFixture, "issue"> & {
   readonly issue: (options: Parameters<LifecycleFixture["issue"]>[0]) => Promise<OwnerLifecycleGrant | null>;
   readonly ownerHistory?: OwnerLifecycleHistory;
   readonly now: () => number;
+  /** Captured OAuth token exchange after ordinary owner approval of the recovery detail. */
+  readonly recoverWithCapture?: (clientId: string, grants: readonly string[]) => Promise<PdppResponse | null>;
 };
 
 export type OwnerHistoryFixture = OwnerLifecycleFixture & { readonly ownerHistory: OwnerLifecycleHistory };

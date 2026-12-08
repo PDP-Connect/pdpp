@@ -402,7 +402,7 @@ test("a sampled client case with no recorded examples cannot pass the record", (
   assert.equal(verified.testedOn?.[0]?.exchanges[0]?.operation, "POST /token");
 });
 
-test("the assessment plan leaves 12 authorization-server, 9 resource-server and no client records without cases", () => {
+test("the assessment plan pins the records without cases by role", () => {
   // Before the bridge: 635 and 424. The bridge took them to 370 and 305; the family cases that
   // decide records directly took them to 325 and 294. Reporting a MAY record with no case as optional took them to 280
   // and 271. The second round of record groups (selection, request validation, metadata, grant shape, consent display,
@@ -422,15 +422,18 @@ test("the assessment plan leaves 12 authorization-server, 9 resource-server and 
   // The current-authentication lifecycle write has a deciding case.
   // Existing lifecycle and grant-issuance cases now supply nine independent record outcomes.
   // A companion resource read under the assessed issuer closes the query-time view refusal.
-  assert.equal(gaps("authorization-server"), 12);
+  // Lifecycle query quota, invalid-token refusals and recovery write lifetime decide three more records.
+  assert.equal(gaps("authorization-server"), 9);
   // Producer writes, declaration revisions and owner filters decide twelve more resource-server records.
   // Separated token authority and enforceable bindings give thirteen more records a deciding case.
   // A correlated limiter denial now decides the rate-limit response and Retry-After records independently.
   // Existing read, producer, discovery, blob and freshness cases now supply twenty independent record outcomes.
+  // Inactive recovery reads, direct terminal history and the delayed read and blob response decide six more.
+
   // Topology, profile, contract-change, provenance, collection and provider-action cases decide fourteen more records.
   // Independent record reads, sync horizons, cursors and blob scopes decide eleven additional records.
   // Authenticated scope, correlated read decisions and Core 0.1 applicability decide fifteen more.
-  assert.equal(gaps("resource-server"), 9);
+  assert.equal(gaps("resource-server"), 3);
   assert.equal(gaps("client"), 0);
 });
 
