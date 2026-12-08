@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { evidenceFault } from "./record-wire.ts";
 import { defineCase, grantOf, input, instanceQuery, Observation, object } from "./resource-family-kit.ts";
 
 /** A verification marker inside the opaque profile proof is not an envelope marker. */
@@ -32,9 +33,17 @@ export const EVIDENCE_PROFILE_SHAPE_CASE = defineCase(
     ) {
       return seen.unobservable("A decoded detail response for the evidence-serving control");
     }
+    if (row.evidence === undefined) {
+      return seen.unobservable("A served item from the fixture's declared evidence profile");
+    }
     const items: readonly unknown[] = Array.isArray(row.evidence) ? row.evidence : [];
     if (hasEvidenceVerificationMarker(items)) {
       seen.expect(false, "", "A served item marked its own verification state.", [reply]);
+      return seen.outcome();
+    }
+    const malformed = evidenceFault(row);
+    if (malformed !== undefined) {
+      seen.expect(false, "", `The record served invalid evidence: ${malformed}.`, [reply]);
       return seen.outcome();
     }
     const hasControl = items.some((item) => {
@@ -55,7 +64,10 @@ export const EVIDENCE_PROFILE_SHAPE_CASE = defineCase(
     if (!hasControl) {
       return seen.unobservable("At least one served item of the control's declared evidence type");
     }
-    seen.expect(true, "Served evidence items omitted verification markers.", "", [reply]);
-    return seen.outcome();
+    seen.expect(true, "Each served evidence item followed the closed Core shape.", "", [reply]);
+    return seen.sampledOutcome(
+      "4.7-29b/profile-evidence-items-have-no-verification-marker",
+      "Client detail read of the configured profile, with structurally checkable evidence items and no extra envelope members"
+    );
   }
 );
