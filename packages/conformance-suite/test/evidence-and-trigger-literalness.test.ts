@@ -15,8 +15,6 @@ import { CORE_RECORDS, requirementRecord } from "../src/requirements/records/ind
 import { normalizeSpecText } from "../src/requirements/spec-scan.ts";
 import { PROFILE_EVIDENCE_CASE } from "../src/tests/resource-family-evidence-profile.ts";
 
-const REPLY_EQUALITY_NOTE = /reply-equality duty, RS-32a, not the lookup-order duty, RS-32b/u;
-
 const CORE = readFileSync(new URL("../spec/spec-core.md", import.meta.url), "utf8").split("\n");
 const REPLY_EQUALITY_NOTE = /reply-equality duty, RS-32a, not the lookup-order duty, RS-32b/u;
 const STORE = "instance-fixture";
