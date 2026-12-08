@@ -49,11 +49,26 @@ async function outcome(t: { after: (fn: () => Promise<void>) => void }, behavior
   await listenLoopback(server);
   t.after(() => closeLoopback(server));
 
+  const issue = (accessToken: "plain" | "claimed") => {
+    const grantId = `grant-${accessToken}`;
+    const stream = { name: STREAM.name, fields: ["id"], required_fields: ["id"] };
+    return {
+      grantId,
+      accessToken,
+      streams: [{ name: STREAM.name, fields: ["id"] }],
+      tokenResponseBody: { authorization_details: [{ grant: { grant_id: grantId, streams: [stream] } }] },
+    };
+  };
   const adapter = {
     baseUrl: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
     capabilities: {},
-    issueGrant: (request: { clientClaims?: unknown }) =>
-      Promise.resolve({ accessToken: request.clientClaims ? "claimed" : "plain", grantId: "g", streams: [] }),
+    issueGrant: () => Promise.resolve(issue("plain")),
+    stageApproval: (request: { clientClaims?: unknown }) =>
+      Promise.resolve({
+        handle: "fixture-review",
+        approvalArtifact: () => Promise.resolve({ client_claims: request.clientClaims }),
+        approve: () => Promise.resolve(issue("claimed")),
+      }),
   } as unknown as TargetAdapter;
   const result = await runCase(conformanceCase, makeContext(adapter, [STREAM]));
   return { outcome: result.outcome, detail: result.detail ?? "" };
