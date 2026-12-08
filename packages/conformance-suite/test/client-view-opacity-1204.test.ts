@@ -9,7 +9,7 @@ import assert from "node:assert/strict";
 import { it } from "node:test";
 import { createPdppClientUnderTest } from "../src/harness/client-adapter.ts";
 import { makeContext, runCase } from "../src/harness/runner.ts";
-import { ReferenceTargetAdapter } from "../src/targets/reference-adapter.ts";
+import { SelfTestAdapter } from "../src/targets/self-test-adapter.ts";
 import { CLIENT_CASES } from "../src/tests/client.ts";
 
 const CASE_ID = "CL-1/selected-view-uri-is-sent-as-an-opaque-identifier";
@@ -36,7 +36,7 @@ async function run(drop: (view: string) => "keep" | "strip" | "refuse") {
     },
   };
   try {
-    return await runCase(viewCase(), { ...makeContext(new ReferenceTargetAdapter(), []), client });
+    return await runCase(viewCase(), { ...makeContext(new SelfTestAdapter(), []), client });
   } finally {
     await base.fixture.close();
   }

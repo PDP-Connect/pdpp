@@ -20,13 +20,7 @@ import { RESOURCE_CASES } from "../src/tests/resource-family.ts";
 import { resolveFetchUrl } from "../src/tests/resource-family-kit.ts";
 import { collapsedFamilyCase } from "./family-collapse.ts";
 import { FAMILY_AUDIT_PROOFS } from "./fixtures/proof-registry.ts";
-import {
-  behind,
-  completeFixtureDeleteRefusal,
-  json,
-  parsed as parseAnswer,
-  rowsOf,
-} from "./fixtures/resource-front.ts";
+import { behind, json, parsed as parseAnswer, rowsOf } from "./fixtures/resource-front.ts";
 
 // Owner-query faults are tested per record across the full registered family in pdpp-suite-owner-query.test.ts.
 // A fault that leaves the wire undecided turns no case red; review-p1-1208q.test.ts proves it Not verified.
@@ -56,14 +50,6 @@ async function run(testCase: FamilyCase<"resources">, fault?: ResourceFault, nam
   const peer = await startResourceStandIn(names);
   try {
     peer.fault(fault);
-    if (testCase.caseId === "RS-1/query-endpoints-and-owner-delete") {
-      const front = await through(peer, {});
-      try {
-        return await collapsedFamilyCase(testCase, { families: { resources: front.family } });
-      } finally {
-        await front.close();
-      }
-    }
     return await collapsedFamilyCase(testCase, { families: { resources: peer } });
   } finally {
     await peer.close();
@@ -556,14 +542,7 @@ async function through(
       method: incoming.method ?? "GET",
       headers: { authorization: incoming.headers.authorization ?? "" },
     });
-    const upstream = completeFixtureDeleteRefusal(
-      { method: incoming.method ?? "GET" },
-      {
-        status: forwarded.status,
-        headers: Object.fromEntries(forwarded.headers),
-        body: await forwarded.text(),
-      }
-    ).body;
+    const upstream = await forwarded.text();
     // Links the stand-in wrote (a blob's fetch_url) point back through this front.
     const edited = edit.reply ? edit.reply(upstream) : upstream;
     const body = edited.replaceAll(origin, `http://127.0.0.1:${(server.address() as AddressInfo).port}`);
@@ -1355,10 +1334,29 @@ test("RS-2b accepts a projected field frozen by the issued grant's required floo
   });
 });
 
-test("the bundled client DELETE refusal fails when its structured error omits request_id", async () => {
+// Core Errors: every 4xx with a body "returns a structured error" of { type, code, message, param?, request_id }.
+test("the bundled stand-in refuses a client DELETE with a complete structured error", async () => {
   await behind({}, async (family) => {
     const result = await runFamilyCase(byId("RS-1"), { families: { resources: family } });
-    assert.equal(result.outcome, "fail");
-    assert.ok(result.detail.includes("client DELETE"));
+    assert.equal(result.outcome, "pass");
   });
+});
+
+test("a client DELETE refusal fails RS-1 when its structured error omits request_id", async () => {
+  await behind(
+    {
+      edit: ({ method }, answer) => {
+        if (method !== "DELETE" || answer.status !== 403) {
+          return answer;
+        }
+        const { request_id: _omitted, ...error } = parseAnswer(answer).error as Record<string, unknown>;
+        return json(answer, { error });
+      },
+    },
+    async (family) => {
+      const result = await runFamilyCase(byId("RS-1"), { families: { resources: family } });
+      assert.equal(result.outcome, "fail");
+      assert.ok(result.detail.includes("client DELETE"));
+    }
+  );
 });

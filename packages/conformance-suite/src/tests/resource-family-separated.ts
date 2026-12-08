@@ -11,6 +11,7 @@ import type {
   ResourceProtectedRequest,
   ResourcesFamily,
 } from "../harness/families/resources.ts";
+import { unavailableMember } from "../harness/family.ts";
 import type { PdppResponse } from "../harness/http.ts";
 import {
   isNonDecision,
@@ -66,7 +67,10 @@ function notApplicable(recordId: string, observation: string): AssertionOutcome 
 }
 
 export function open(family: ResourcesFamily): Promise<Facet> {
-  return input(family.openSeparatedResources?.(), family.resourceTopology === "co-located" ? LOCAL : OPEN);
+  return input(
+    family.openSeparatedResources?.(),
+    family.resourceTopology === "co-located" ? LOCAL : unavailableMember(family, "openSeparatedResources", OPEN)
+  );
 }
 
 function detailPath(family: ResourcesFamily): string {

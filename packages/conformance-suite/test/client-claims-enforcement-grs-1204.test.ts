@@ -1,7 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 //
-// RS-2 compares what two grants are served. These runs put a proxy in front of the reference
+// RS-2 compares what two grants are served. These runs put a proxy in front of the self-test
 // target and change only what the claims-bearing grant is served, in the three places a
 // first-page `record.data` key comparison cannot see: the list envelope, a later page, and an
 // extra record.
@@ -13,7 +13,7 @@ import { describe, it } from "node:test";
 import type { GrantRequest, TargetAdapter } from "../src/harness/adapter.ts";
 import { closeLoopback, listenLoopback } from "../src/harness/loopback.ts";
 import { makeContext, runCase } from "../src/harness/runner.ts";
-import { DEFAULT_FIXTURES, ReferenceTargetAdapter } from "../src/targets/reference-adapter.ts";
+import { DEFAULT_FIXTURES, SelfTestAdapter } from "../src/targets/self-test-adapter.ts";
 import { CLIENT_CLAIMS_ENFORCEMENT_CASES } from "../src/tests/client-claims-enforcement.ts";
 
 const [conformanceCase] = CLIENT_CLAIMS_ENFORCEMENT_CASES;
@@ -32,7 +32,7 @@ async function readBody(request: IncomingMessage): Promise<Buffer> {
 /** Run RS-2 with `edit` applied to every list read made with the claims-bearing grant's token. */
 async function outcome(edit: Edit | undefined, paginateBoth = false, editControl?: Edit) {
   assert.ok(conformanceCase);
-  const fixture = new ReferenceTargetAdapter();
+  const fixture = new SelfTestAdapter();
   const { streams } = await fixture.setup();
   const stream = streams.find((candidate) => candidate.fields.length >= 2);
   assert.ok(stream);

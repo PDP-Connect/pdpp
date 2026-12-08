@@ -10,8 +10,8 @@ import { parseArgs } from "node:util";
 //
 // A target is supplied as a module path exporting a default TargetAdapter
 // factory, which is what keeps the suite black-box: the CLI never knows what it
-// is testing beyond the contract. `--target reference` runs the bundled
-// in-process reference target, which is how the suite demonstrates itself.
+// is testing beyond the contract. `--target self-test` runs the bundled
+// in-process self-test target, which is how the suite demonstrates itself.
 //
 import { runAdmissions } from "./cli/admissions.ts";
 import {
@@ -45,15 +45,12 @@ import { parseApplicabilityDeclarations } from "./requirements/applicability.ts"
 import { isCoreRole, SPEC_SOURCE } from "./requirements/catalog.ts";
 import { ALL_CASES, runAssessedSuite } from "./suite.ts";
 import { SUITE_SHA256 } from "./suite-identity.ts";
-import { withDataConnectFamilies } from "./targets/data-connect-target.ts";
 import type { HttpTargetConfig } from "./targets/http-target.ts";
 import { httpTargetFromConfig } from "./targets/http-target.ts";
-import { ReferenceTargetAdapter } from "./targets/reference-adapter.ts";
-import type { ReferenceAsConfig } from "./targets/reference-as-adapter.ts";
-import { ReferenceAsAdapter } from "./targets/reference-as-adapter.ts";
+import { SelfTestAdapter } from "./targets/self-test-adapter.ts";
 import { vanaTargetFromConfig } from "./targets/vana-personal-server.ts";
 
-const USAGE = `pdpp-conformance --target <reference|config.json|module-path> [options]
+const USAGE = `pdpp-conformance --target <self-test|config.json|module-path> [options]
 
 Options:
   --import-legacy <report.json> --subject <subject.json>
@@ -75,7 +72,7 @@ Options:
                      Check the target against an earlier shareable Core report before cases run.
                      Reproduce the same target and fixture. After a repair, run the new build separately.
   --target <t>       One of:
-                       "reference"  the bundled in-process target (self-test)
+                       "self-test"  the suite's bundled in-process stand-ins (former name "reference")
                        a .json path  an HTTP target config (see README)
                        a module path whose default export returns a TargetAdapter
   --json <path>      Write the machine-readable report to this path.
@@ -160,9 +157,10 @@ function readJsonFile(path: string, label: string): unknown {
 }
 
 async function loadAdapter(target: string): Promise<TargetAdapter> {
-  if (target === "reference") {
+  // "reference" is the self-test's former name, still accepted so existing commands keep working.
+  if (target === "self-test" || target === "reference") {
     // The bundled self-test also runs every family case, each against the suite's fault-free stand-in.
-    return new ReferenceTargetAdapter(undefined, undefined, { families: true });
+    return new SelfTestAdapter(undefined, undefined, { families: true });
   }
   // A JSON config describes a real server over HTTP, so pointing the suite at a
   // deployment is a config change rather than a code change.
@@ -177,15 +175,13 @@ async function loadAdapter(target: string): Promise<TargetAdapter> {
       applicability?: unknown;
       kind?: string;
     };
-    // A config naming an authorization server drives the real consent journey,
-    // so the grant-shape cases can run instead of skipping.
-    const adapter =
-      parsed.kind === "reference-as"
-        ? withDataConnectFamilies(
-            new ReferenceAsAdapter(parsed as unknown as ReferenceAsConfig),
-            parsed as unknown as ReferenceAsConfig
-          )
-        : httpTargetFromConfig(parsed as unknown as HttpTargetConfig);
+    if (parsed.kind !== undefined) {
+      // A product-specific kind (formerly `reference-as`) now runs as a module from the product's own repository.
+      throw new CliError(
+        `Target kind \`${parsed.kind}\` is not a suite target. Run that product's target module from its own repository (docs/targets/README.md).`
+      );
+    }
+    const adapter = httpTargetFromConfig(parsed as unknown as HttpTargetConfig);
     // Evidence for Core conditions that gate duties. A flag in `capabilities` cannot stand in for it.
     try {
       return Object.assign(adapter, { applicability: parseApplicabilityDeclarations(applicability) });

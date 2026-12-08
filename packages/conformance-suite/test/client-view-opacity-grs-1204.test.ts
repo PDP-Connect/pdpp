@@ -6,7 +6,7 @@ import { describe, it } from "node:test";
 import type { ClientUnderTest } from "../src/harness/client-adapter.ts";
 import { createPdppClientUnderTest } from "../src/harness/client-adapter.ts";
 import { makeContext, runCase } from "../src/harness/runner.ts";
-import { ReferenceTargetAdapter } from "../src/targets/reference-adapter.ts";
+import { SelfTestAdapter } from "../src/targets/self-test-adapter.ts";
 import { CLIENT_VIEW_CASES } from "../src/tests/client-view-opacity.ts";
 
 const PLAIN = "urn:fixture:view:summary";
@@ -28,7 +28,7 @@ async function run(rewrite: (view: string) => string | undefined) {
     },
   };
   try {
-    return await runCase(viewCase, { ...makeContext(new ReferenceTargetAdapter(), []), client });
+    return await runCase(viewCase, { ...makeContext(new SelfTestAdapter(), []), client });
   } finally {
     await base.fixture.close();
   }
@@ -91,7 +91,7 @@ describe("CL-1 view opacity: an observed wrong redemption wins over the applicat
       },
     };
     try {
-      return await runCase(viewCase, { ...makeContext(new ReferenceTargetAdapter(), []), client });
+      return await runCase(viewCase, { ...makeContext(new SelfTestAdapter(), []), client });
     } finally {
       await base.fixture.close();
     }
@@ -118,7 +118,7 @@ describe("CL-1 view opacity: an observed wrong redemption wins over the applicat
       },
     };
     try {
-      const result = await runCase(viewCase, { ...makeContext(new ReferenceTargetAdapter(), []), client });
+      const result = await runCase(viewCase, { ...makeContext(new SelfTestAdapter(), []), client });
       assert.equal(result.outcome, "not-verified", result.detail ?? "");
     } finally {
       await base.fixture.close();

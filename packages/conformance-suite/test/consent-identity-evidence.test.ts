@@ -18,7 +18,7 @@ import type {
   SelectionReviewTerms,
 } from "../src/harness/selection-fixture.ts";
 import { SELECTION_FIXTURE as FIXTURE } from "../src/harness/selection-fixture.ts";
-import { ReferenceTargetAdapter } from "../src/targets/reference-adapter.ts";
+import { SelfTestAdapter } from "../src/targets/self-test-adapter.ts";
 import { CONSENT_IDENTITY_CASES } from "../src/tests/consent-identity-evidence.ts";
 import { DATA_ACCESS, PURPOSE_CODE, PURPOSE_DESCRIPTION, RETENTION } from "../src/tests/selection-request-shape.ts";
 
@@ -245,7 +245,7 @@ const DEFECTS: Readonly<Record<string, string>> = {
 };
 
 function adapterFor(selection: SelectionFixture, defect?: string): TargetAdapter {
-  const adapter: TargetAdapter = new ReferenceTargetAdapter();
+  const adapter: TargetAdapter = new SelfTestAdapter();
   adapter.selectionFixture = async () => {
     if (defect === "unvalidated-address" || defect === "connect-before-decision") {
       return {

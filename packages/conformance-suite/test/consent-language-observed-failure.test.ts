@@ -10,7 +10,7 @@ import { it } from "node:test";
 import type { TargetAdapter } from "../src/harness/adapter.ts";
 import { makeContext, runCase } from "../src/harness/runner.ts";
 import type { RenderedField, SelectionFixture } from "../src/harness/selection-fixture.ts";
-import { ReferenceTargetAdapter } from "../src/targets/reference-adapter.ts";
+import { SelfTestAdapter } from "../src/targets/self-test-adapter.ts";
 import { CONSENT_LANGUAGE_CASES } from "../src/tests/consent-language-evidence.ts";
 
 const DECLARATION = "AS-49/declaration-label-renders-as-data-in-each-sink";
@@ -37,7 +37,7 @@ async function renderOutcome(entries: readonly RenderedField[]) {
     renderInert: async () => entries,
     submit: async () => null,
   };
-  const adapter: TargetAdapter = new ReferenceTargetAdapter();
+  const adapter: TargetAdapter = new SelfTestAdapter();
   adapter.selectionFixture = async () => selection;
   return runCase(testCase, makeContext(adapter, []));
 }

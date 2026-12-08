@@ -10,14 +10,14 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { makeContext, runCase } from "../src/harness/runner.ts";
-import { ReferenceTargetAdapter } from "../src/targets/reference-adapter.ts";
+import { SelfTestAdapter } from "../src/targets/self-test-adapter.ts";
 import { RESOURCE_METADATA_CASES } from "../src/tests/resource-metadata.ts";
 import { startEditProxy } from "./fixtures/edit-proxy.ts";
 
 const CASE = "RS-11/exact-version-and-response-confirmation-variants";
 
 async function judge(headStatus: number | undefined) {
-  const inner = new ReferenceTargetAdapter();
+  const inner = new SelfTestAdapter();
   const { streams } = await inner.setup();
   const proxy = await startEditProxy(inner.baseUrl, {
     edit: (exchange, answer) =>
@@ -51,7 +51,7 @@ describe("RS-11 HEAD leg", () => {
 
 describe("RS-11 HEAD leg, header and body", () => {
   it("fails a successful HEAD that omits the version header", async () => {
-    const inner = new ReferenceTargetAdapter();
+    const inner = new SelfTestAdapter();
     const { streams } = await inner.setup();
     const proxy = await startEditProxy(inner.baseUrl, {
       edit: (exchange, answer) => {

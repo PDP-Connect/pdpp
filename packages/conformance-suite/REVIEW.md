@@ -17,9 +17,9 @@ Use only nonsecret manifest inputs. Record credential requirements by role or en
 
 These are operator-supplied pins. The generic runner verifies their form and their match to the packet. The operator and reviewer verify the deployment behind the URL, the client build, and the fixture. An unpinned target can run diagnostics, and its report records incomplete readiness. Localhost follows the same rules.
 
-### Reference launcher manifests
+### Launcher manifests
 
-The launcher writes both manifest files to the run output directory for a clean, built checkout at the selected Git pin. Each file uses sorted JSON keys, compact separators, UTF-8, and a final newline. The deployment manifest records the full commit and tree, the actual root `package-lock.json` SHA-256, and the isolated AS/RS profile with a fresh SQLite file. The fixture manifest records digests of the versioned launcher, adapter contract, adapter implementation and synthetic seed declaration, plus the allowlisted fixture settings from the reference template. Dynamically allocated ports and runtime credentials are outside both manifests. Run `sha256sum` on the two output files and compare the digests with `report.json.target.reviewIdentity`. Dirty checkouts and off-pin diagnostic runs leave the pins absent.
+A product launcher that boots its own deployment writes both manifest files to the run output directory for a clean, built checkout at the selected Git pin. Each file uses sorted JSON keys, compact separators, UTF-8, and a final newline. The deployment manifest records the full commit and tree, the actual root `package-lock.json` SHA-256, and the isolated AS/RS profile with a fresh SQLite file. The fixture manifest records digests of the versioned launcher, adapter contract, adapter implementation and synthetic seed declaration, plus the allowlisted fixture settings from its configuration template. Dynamically allocated ports and runtime credentials are outside both manifests. Run `sha256sum` on the two output files and compare the digests with `report.json.target.reviewIdentity`. Dirty checkouts and off-pin diagnostic runs leave the pins absent.
 
 ## Run and inspect
 

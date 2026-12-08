@@ -10,7 +10,7 @@ import { it } from "node:test";
 import type { TargetAdapter } from "../src/harness/adapter.ts";
 import { makeContext, runCase } from "../src/harness/runner.ts";
 import { ALL_CASES } from "../src/suite.ts";
-import { ReferenceTargetAdapter } from "../src/targets/reference-adapter.ts";
+import { SelfTestAdapter } from "../src/targets/self-test-adapter.ts";
 
 const STREAM = { name: "notes", fields: ["id", "title", "note"] };
 const complete = { grant_id: "fixture-grant", streams: [STREAM] };
@@ -19,7 +19,7 @@ const element = (grant: unknown) => ({ type: "https://pdpp.dev/data-access", gra
 const TOKEN_CASE = "AS-32/wildcard-token-grant-preserves-approved-fields";
 
 function delivery(rawGrant: unknown, tokenResponseBody: unknown) {
-  const adapter: TargetAdapter = new ReferenceTargetAdapter();
+  const adapter: TargetAdapter = new SelfTestAdapter();
   adapter.reviewedStreams = () => Promise.resolve([STREAM]);
   adapter.stageApproval = () =>
     Promise.resolve({

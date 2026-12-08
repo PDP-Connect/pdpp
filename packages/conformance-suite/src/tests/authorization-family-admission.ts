@@ -4,6 +4,7 @@
 import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import type { AuthorizationFamily } from "../harness/families/authorization.ts";
+import { unavailableMember } from "../harness/family.ts";
 import { isNonDecision } from "../harness/http.ts";
 import type { FamilyCase } from "../harness/runner.ts";
 import type { DeclarationFetchTrace } from "../harness/selection-fixture.ts";
@@ -575,7 +576,10 @@ export const AUTHORIZATION_ADMISSION_CASES = [
       ],
       "same-revision-representative-approval",
       async (family) => {
-        const sessions = input(family.representativeSessions, "Authorized and unauthorized representative sessions");
+        const sessions = input(
+          family.representativeSessions,
+          unavailableMember(family, "representativeSessions", "Authorized and unauthorized representative sessions")
+        );
         const [first] = sessions.authorized;
         const outsider = await representativeStage(family, [sessions.unauthorized]);
         const outsiderApproval = await outsider.observation.approve(sessions.unauthorized, outsider.review.revision);

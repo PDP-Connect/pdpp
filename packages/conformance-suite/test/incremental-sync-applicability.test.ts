@@ -28,8 +28,8 @@ import { closeLoopback, listenLoopback } from "../src/harness/loopback.ts";
 import { makeContext, runCase } from "../src/harness/runner.ts";
 import { assessClause } from "../src/report/requirements.ts";
 import { clauseById } from "../src/requirements/matrix.ts";
-import { DEFAULT_FIXTURES, ReferenceTargetAdapter } from "../src/targets/reference-adapter.ts";
-import type { StreamFixture } from "../src/targets/reference-server.ts";
+import { DEFAULT_FIXTURES, SelfTestAdapter } from "../src/targets/self-test-adapter.ts";
+import type { StreamFixture } from "../src/targets/self-test-server.ts";
 import { QUERY_SURFACE_CASES } from "../src/tests/query-surface.ts";
 
 function caseById(caseId: string) {
@@ -39,7 +39,7 @@ function caseById(caseId: string) {
 }
 
 async function runAgainst(caseId: string, fixtures: readonly StreamFixture[]) {
-  const adapter = new ReferenceTargetAdapter(fixtures);
+  const adapter = new SelfTestAdapter(fixtures);
   const { streams } = await adapter.setup();
   try {
     return await runCase(caseById(caseId), makeContext(adapter, streams));
@@ -49,7 +49,7 @@ async function runAgainst(caseId: string, fixtures: readonly StreamFixture[]) {
 }
 
 // DEFAULT_FIXTURES already carries mutable_state ("conversations") and
-// append_only ("messages"), and the reference target always declares
+// append_only ("messages"), and the self-test target always declares
 // `incrementalSync: false` — that mismatch is the exact scenario the fix
 // must not let through as `unsupported`.
 const MUTABLE_PLUS_APPEND_ONLY = DEFAULT_FIXTURES;
@@ -75,7 +75,7 @@ describe("RS-7/RS-8 applicability derives from seeded inventory and the kind of 
   });
 
   it("runs RS-7 and RS-8 to a definite verdict against a seeded mutable_state stream", async () => {
-    // Both cases previously asserted the reference target's own defect: RS-8
+    // Both cases previously asserted the self-test target's own defect: RS-8
     // "fail" (it served no next_changes_since) and RS-7 "not-verified" (it could not
     // produce a resume token to delete against). The target now implements
     // `changes_since` and tombstones, so both pass.
@@ -92,7 +92,7 @@ describe("RS-7/RS-8 applicability derives from seeded inventory and the kind of 
       assert.equal(
         result.outcome,
         "pass",
-        `${caseId} must pass against the reference target, which serves a mutable_state stream and implements ` +
+        `${caseId} must pass against the self-test target, which serves a mutable_state stream and implements ` +
           `changes_since. Got "${result.outcome}": ${result.detail ?? "(no detail)"}`
       );
     }
@@ -101,7 +101,7 @@ describe("RS-7/RS-8 applicability derives from seeded inventory and the kind of 
   it("reports the RS-6 cursor-space case as pass once the fixture can issue a page cursor", async () => {
     // This case previously skipped alongside RS-7, for a different reason that
     // has since stopped holding: it needs a PAGE cursor to present in the
-    // changes_since slot, and the reference server used to return has_more:
+    // changes_since slot, and the self-test server used to return has_more:
     // false with no next_cursor, so there was never one to present. Now that
     // the fixture paginates (for the order-mismatch case at clause 8.9-11) the
     // cursor exists, the case runs to completion, and the fixture correctly

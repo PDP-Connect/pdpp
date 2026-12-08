@@ -13,7 +13,7 @@ import { test } from "node:test";
 import { closeLoopback, listenLoopback } from "../src/harness/loopback.ts";
 
 import { makeContext, runCase } from "../src/harness/runner.ts";
-import { ReferenceTargetAdapter } from "../src/targets/reference-adapter.ts";
+import { SelfTestAdapter } from "../src/targets/self-test-adapter.ts";
 import { QUERY_SURFACE_CASES } from "../src/tests/query-surface.ts";
 
 const CASE_ID = "RS-2/time-constraint-enforced";
@@ -21,7 +21,7 @@ const BEARER = /^Bearer (?<t>\S+)$/iu;
 
 type Edit = (data: Record<string, unknown>[], field: string) => Record<string, unknown>[];
 
-/** Forward to the reference RS, rewriting record lists read with a windowed grant's token. */
+/** Forward to the self-test RS, rewriting record lists read with a windowed grant's token. */
 async function startFront(upstream: string, windowed: ReadonlySet<string>, field: string, edit: Edit) {
   const server: Server = createServer(async (incoming, outgoing) => {
     const target = new URL(incoming.url ?? "/", upstream);
@@ -50,7 +50,7 @@ async function startFront(upstream: string, windowed: ReadonlySet<string>, field
 }
 
 async function judge(edit: Edit | undefined) {
-  const inner = new ReferenceTargetAdapter();
+  const inner = new SelfTestAdapter();
   const { streams } = await inner.setup();
   const field = streams.find((stream) => stream.consentTimeField)?.consentTimeField;
   assert.ok(field);

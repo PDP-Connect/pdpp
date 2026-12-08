@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 // Reports are shareable: token responses must not copy credentials into them.
-// Run the real cases and report assembler against the local reference adapter,
+// Run the real cases and report assembler against the local self-test adapter,
 // with inert secrets added at its token-response boundary. A helper-only test
 // would miss evidence copied directly by a case. No live server is contacted.
 
@@ -10,9 +10,9 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import type { GrantRequest, IssuedGrant } from "../src/harness/adapter.ts";
 import { ALL_CASES, runSuite } from "../src/suite.ts";
-import { ReferenceTargetAdapter } from "../src/targets/reference-adapter.ts";
+import { SelfTestAdapter } from "../src/targets/self-test-adapter.ts";
 
-class CredentialResponseAdapter extends ReferenceTargetAdapter {
+class CredentialResponseAdapter extends SelfTestAdapter {
   private readonly mismatch: boolean;
   private readonly cacheControl: string | undefined;
 

@@ -1,10 +1,10 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 //
-// The case families for the bundled in-process reference target.
+// The case families for the suite's in-process self-test target.
 //
 // The bundled target is a self-test of the suite (README "Fixture" row). Its loopback server,
-// reference-server.ts, serves the legacy cases only: it has no pushed requests, owner review,
+// self-test-server.ts, serves the legacy cases only: it has no pushed requests, owner review,
 // producer interface, second instance or blob store, so it cannot be the subject of the family
 // cases. The suite already holds a conforming in-process implementation of each family surface,
 // the stand-in its own calibration tests run every family case against with no fault set. This
@@ -20,9 +20,12 @@ import type { FamilyAdapters } from "../harness/family.ts";
 import { createAuthorizationStandIn } from "../harness/standins/authorization.ts";
 import { startResourceStandIn } from "../harness/standins/resources.ts";
 
-/** Stated on every family the bundled target supplies, so a reader knows what the verdicts describe. */
-export const REFERENCE_FAMILY_LIMIT =
-  "Family cases run against the suite's own fault-free in-process stand-in for each family, a fresh one per case. The verdicts show the suite's cases and oracles working end to end; they make no claim about any deployed implementation.";
+/**
+ * Stated on the whole subject and on every family the self-test supplies, so a reader of any part of its
+ * report knows what the verdicts describe.
+ */
+export const SELF_TEST_LIMIT =
+  "This is the suite's self-test: every case runs against the suite's own fault-free in-process stand-ins, a fresh one per family case. The verdicts show the suite's cases and oracles working end to end; they make no claim about any deployed implementation.";
 
 /** The synthetic start time the authorization stand-in also uses; the token stand-in advances from it on request. */
 const SYNTHETIC_START = Date.parse("2026-12-01T00:00:00Z");
@@ -36,13 +39,13 @@ type SuppliedKind = keyof Supplied;
 
 /** The stand-in's own object, with the bundled target's limit added to the limits it states. */
 function withLimit<Family extends { readonly limits: readonly string[] }>(family: Family): Family {
-  const limits = [...family.limits, REFERENCE_FAMILY_LIMIT];
+  const limits = [...family.limits, SELF_TEST_LIMIT];
   return new Proxy(family, {
     get: (target, property) => (property === "limits" ? limits : Reflect.get(target, property, target)),
   });
 }
 
-export class ReferenceFamilies {
+export class SelfTestFamilies {
   private readonly current: Partial<Supplied> = {};
   private readonly closers: Partial<Record<SuppliedKind, () => Promise<void>>> = {};
 

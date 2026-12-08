@@ -13,6 +13,7 @@ import type {
   ResourceIntrospectionFacet,
   ResourcesFamily,
 } from "../harness/families/resources.ts";
+import { unavailableMember } from "../harness/family.ts";
 import type { PdppResponse } from "../harness/http.ts";
 import { captureHeaderNames } from "../harness/http-evidence-shape.ts";
 import type { FamilyCase } from "../harness/runner.ts";
@@ -59,7 +60,7 @@ function challengesInvalidToken(response: PdppResponse): boolean {
 }
 
 function facetOf(family: ResourcesFamily): ResourceIntrospectionFacet {
-  return input(family.introspection, CAPTURE);
+  return input(family.introspection, unavailableMember(family, "introspection", CAPTURE));
 }
 
 /** One captured call, as safe report text: header names only, body shape only, kind as a closed category. */

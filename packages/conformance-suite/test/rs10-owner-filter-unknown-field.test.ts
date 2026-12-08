@@ -8,7 +8,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { makeContext, runCase } from "../src/harness/runner.ts";
-import { ReferenceTargetAdapter } from "../src/targets/reference-adapter.ts";
+import { SelfTestAdapter } from "../src/targets/self-test-adapter.ts";
 import { RESOURCE_SERVER_CASES } from "../src/tests/resource-server.ts";
 
 const SERVED_INSTEAD_OF_REJECTED_PATTERN = /served \(200\) instead of rejected/u;
@@ -19,7 +19,7 @@ assert.ok(maybeCase, `No case with id ${CASE_ID}`);
 const theCase = maybeCase;
 
 async function run(defects: readonly ("ignore-owner-filter-unknown-field" | "deny-owner-records")[]) {
-  const adapter = new ReferenceTargetAdapter(undefined, new Set(defects));
+  const adapter = new SelfTestAdapter(undefined, new Set(defects));
   const { streams } = await adapter.setup();
   try {
     return await runCase(theCase, makeContext(adapter, streams));
@@ -29,7 +29,7 @@ async function run(defects: readonly ("ignore-owner-filter-unknown-field" | "den
 }
 
 describe("RS-10/owner-filter-unknown-field-rejected", () => {
-  it("passes against a clean reference target: valid read then invalid filter both behave", async () => {
+  it("passes against a clean self-test target: valid read then invalid filter both behave", async () => {
     const result = await run([]);
     assert.equal(result.outcome, "pass", result.detail ?? "unexpected non-pass");
   });
@@ -46,7 +46,7 @@ describe("RS-10/owner-filter-unknown-field-rejected", () => {
   });
 
   it("fails when the adapter supplies an invalid owner token", async () => {
-    const adapter = new ReferenceTargetAdapter();
+    const adapter = new SelfTestAdapter();
     const original = adapter.ownerToken.bind(adapter);
     adapter.ownerToken = async () => {
       const token = await original();

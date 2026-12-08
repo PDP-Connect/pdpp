@@ -11,7 +11,7 @@ import { makeContext, runCase } from "../src/harness/runner.ts";
 import type { LifecycleDefect } from "../src/harness/standins/lifecycle-deployment.ts";
 import { createLifecycleDeployment } from "../src/harness/standins/lifecycle-deployment.ts";
 import { ALL_CASES } from "../src/suite.ts";
-import { ReferenceTargetAdapter } from "../src/targets/reference-adapter.ts";
+import { SelfTestAdapter } from "../src/targets/self-test-adapter.ts";
 import { AUTHORIZATION_REVIEW_PRIVACY_CASES } from "../src/tests/authorization-review-privacy.ts";
 import { LIFECYCLE_RECOVERY_EVIDENCE_CASES } from "../src/tests/lifecycle-recovery.ts";
 import { PROCESSING_REFUSAL } from "../src/tests/processing-refusal.ts";
@@ -178,7 +178,7 @@ const missingOwner = {
 };
 const leakedCode = { ...missingOwner, callback: { code: "synthetic-authorization-code" } };
 const privacyAdapter = (fixture: object): TargetAdapter => {
-  const adapter: TargetAdapter = new ReferenceTargetAdapter();
+  const adapter: TargetAdapter = new SelfTestAdapter();
   adapter.authorizationPrivacyFixture = () => Promise.resolve(fixture);
   return adapter;
 };
@@ -292,7 +292,7 @@ const dataAccessEntry = {
 };
 
 async function wildcardOutcomes(tokenResponseBody: unknown) {
-  const adapter: TargetAdapter = new ReferenceTargetAdapter();
+  const adapter: TargetAdapter = new SelfTestAdapter();
   adapter.reviewedStreams = () => Promise.resolve([WILDCARD_STREAM]);
   adapter.stageApproval = () =>
     Promise.resolve({

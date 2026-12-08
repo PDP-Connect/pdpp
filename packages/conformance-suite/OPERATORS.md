@@ -9,7 +9,7 @@ Use the pinned PDPP checkout from the conformance page, Node 24.15 or later and 
 Take the route that can exercise your deployment's normal approval and token endpoints.
 
 - For your own deployment, create `as-target.ts` as a module that default-exports a factory returning a [TargetAdapter](src/harness/adapter.ts). Declare `roles: ["authorization-server"]`. Bind the approval, token and fixture actions to your implementation.
-- For the pinned DataConnect reference, use the [reference target and boot instructions](targets/reference-implementation.json). Its automated owner approval and client registration use reference-specific routes. A run against it measures DataConnect.
+- For a product whose target already lives in its own repository, use that repository's launcher. It runs a pinned commit of this suite against the product ([docs/targets/README.md](docs/targets/README.md)).
 
 For a first case with your own adapter, seed one declared stream for the synthetic owner. Return its fields in `setup`. Use `stageApproval` to open the normal owner review for the requested stream. Capture the actual issued result through `approve`. Preserve the original OAuth redemption inputs within the adapter and implement `replayLastCode` to observe the target's second token-endpoint response in that same disposable transaction. The case expects the first approval and redemption to work and the second redemption to be refused. Return observed responses without filling in missing fields. Implement `teardown` so it is safe to call before setup and cleans up any resources the factory allocated.
 
@@ -24,43 +24,13 @@ node --import tsx packages/conformance-suite/src/cli.ts --target ./as-target.ts 
 
 For the separate owner choice procedure, stage a normal request and observe the rendered review against the known fixture, record the decision, then read the grant issued for that same request. Capture the refusal on a fresh request. The code-redemption case above exercises issuance and token behavior. The consent screen and the owner's choices need their own observations.
 
-### Reproduce the reference AS case
+### Replay one case against the same deployment
 
-Use a clean public DataConnect checkout at the reference launcher's default pin
-(`59a3fb480e7f3e2d68d46b1e4ee2cb23d505d113` for this guide). Install this repository's
-workspace dependencies with its pinned pnpm. On Linux, the launcher needs
-Bash, Git, Node, npm, pnpm, Python 3, curl, GNU realpath and flock. The first
-install and build can need network access. If `test-sandbox` is on your PATH,
-the launcher uses it to isolate the run from the network. Otherwise it runs
-the loopback fixture directly. Run from the PDPP repository root:
-
-```sh
-export PDPP_DC_REF=/absolute/path/to/clean/pinned/data-connect
-export PDPP_REF_AS_PORT=4401 PDPP_REF_RS_PORT=4402
-LAUNCHER=packages/conformance-suite/scripts/reference-target.sh
-bash "$LAUNCHER" run --out ./reference-as-original \
-  --case AS-19/authorization-code-redemption-is-not-replayable
-bash "$LAUNCHER" run --out ./reference-as-replay \
-  --case AS-19/authorization-code-redemption-is-not-replayable \
-  --match-report ./reference-as-original/report.json
-bash "$LAUNCHER" run --out ./reference-full
-```
-
-The exact case can exit 2 because it leaves the rest of the role unassessed.
-The last command runs the full pinned reference suite. It can exit 1 because
-the [reviewed baseline](targets/reference-implementation.expected.json) includes
-failures in the reference implementation. Open `report.md` to see the findings.
-Keep the original report
-outside the replay output directory. The launcher refuses an input that aliases
-an output. Choose two free loopback ports for the first run and use the same
-pair for the replay. If the first run chose ports automatically, its local
-`target.json` records the pair in `asUrl` and `rsUrl`. Share the port numbers
-with the report and keep the full configuration local. Each run boots, seeds and stops its
-own disposable reference target and records machine reports in its output directory.
+To check a repair, or to show another reviewer the same observation, rerun one case with `--case` and pass the first run's report with `--match-report`. The suite refuses to run when the target or its fixture differs from the one that report names. Keep the original report outside the new run's output directory, and boot the deployment on the same loopback ports as the first run: the report's identity covers them. A product launcher passes both options through to the CLI.
 
 ## Resource server
 
-Use a disposable target that confirms Core HTTP 0.1 at its advertised query base. The pinned DataConnect example is useful for the AS exercise. Its RS uses an older HTTP contract, so the baseline fails RS-11 and leaves ordinary checks such as RS-1 and RS-2 unobserved.
+Use a disposable target that confirms Core HTTP 0.1 at its advertised query base.
 
 Copy [the HTTP example](targets/http-target.example.json) to `rs-target.json`, or provide a module adapter if the fixture requires other setup. Remove sample streams and capabilities you did not provision. Configure the deployed base URL, target ID, version and query base. Use `${VARIABLE}` placeholders for credentials supplied through the environment.
 

@@ -19,14 +19,14 @@
 // against a target without the grant artifact only exercises the missing-artifact skip path, because
 // that target's approval route returns no grant body.
 //
-// Deliberately NOT used as the oracle: the reference implementation's own grant
-// validator. An implementation cannot be the conformance oracle for itself.
+// Deliberately NOT used as the oracle: any implementation's own grant validator.
+// An implementation cannot be the conformance oracle for itself.
 
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { grantSchemaViolations } from "../src/harness/grant-schema.ts";
 import { makeContext, runCase } from "../src/harness/runner.ts";
-import { ReferenceTargetAdapter } from "../src/targets/reference-adapter.ts";
+import { SelfTestAdapter } from "../src/targets/self-test-adapter.ts";
 import { AUTHORIZATION_SERVER_CASES } from "../src/tests/authorization-server.ts";
 
 /** Hoisted per useTopLevelRegex: the missing-version mutant must name the field. */
@@ -509,7 +509,7 @@ describe("AS-3 consumes the returned artifact", () => {
     ["absent", "not-verified"],
   ] as const) {
     it(`${variant} artifact produces ${expected}`, async () => {
-      const adapter = new ReferenceTargetAdapter();
+      const adapter = new SelfTestAdapter();
       const issueGrant = adapter.issueGrant.bind(adapter);
       adapter.issueGrant = async (request) => {
         const issued = await issueGrant(request);

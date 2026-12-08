@@ -47,18 +47,24 @@ Dockerfile.
 
 ## Where each target lives
 
-| Target                                                                           | Lives in                     | Notes                                                                           |
-| -------------------------------------------------------------------------------- | ---------------------------- | ------------------------------------------------------------------------------- |
-| Reference implementation (`--target reference`, `reference-implementation.json`) | here                         | It is the suite's own demonstration and self-test.                              |
-| HTTP targets described by a JSON config (`http-target.example.json`)             | here                         | These are generic, with no product code.                                        |
-| Hosted client service fixture (`test/fixtures/hosted-client-target.ts`)          | here                         | It has made-up sources. The suite's own tests of the hosted-client path use it. |
-| Vana Personal Server (`vana-personal-server.ts`, `vana-ps-*.ts`)                 | here, for now                | Planned move: see below.                                                        |
-| DataConnect (`data-connect-*.ts`)                                                | here, for now                | Planned move: see below.                                                        |
-| Any other product target                                                         | the product's own repository | Its owner runs it against a pinned suite commit.                                |
+PDPP has no reference implementation. The suite tests itself on its own stand-ins, and every product keeps its
+target in its own repository.
 
-### Planned moves
+| Target                                                                  | Lives in                     | Notes                                                                                                                                                              |
+| ----------------------------------------------------------------------- | ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Self-test (`--target self-test`, formerly `reference`)                  | here                         | The suite's own loopback AS and RS and fault-free family stand-ins. CI pins its results in `targets/self-test.expected.json`. It makes no claim about any product. |
+| HTTP targets described by a JSON config (`http-target.example.json`)    | here                         | These are generic, with no product code.                                                                                                                           |
+| Hosted client service fixture (`test/fixtures/hosted-client-target.ts`) | here                         | It has made-up sources. The suite's own tests of the hosted-client path use it.                                                                                    |
+| Wire OAuth fixture (`test/fixtures/wire-oauth-target.ts`)               | here                         | A neutral adapter the suite's own tests use to judge what a loopback AS answers on the wire.                                                                       |
+| Vana Personal Server (`vana-personal-server.ts`, `vana-ps-*.ts`)        | here, for now                | Planned move: see below.                                                                                                                                           |
+| Any other product target                                                | the product's own repository | Its owner runs it against a pinned suite commit.                                                                                                                   |
 
-The Vana Personal Server and DataConnect targets will move out the same way:
+UU API's target is in `vana-com/uu-api` (`conformance/`). Data Connect's is in `PDP-Connect/data-connect`
+(`conformance/`).
+
+### Planned move
+
+The Vana Personal Server target will move out the same way the others did:
 
 1. Export from `src/index.ts` each internal name that the target's modules and tests import.
 2. Move the target's modules, launcher scripts, reports and target plan (`docs/targets/<name>.md`) to the product's
