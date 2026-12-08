@@ -47,14 +47,14 @@ Dockerfile.
 
 ## Where each target lives
 
-| Target | Lives in | Notes |
-| --- | --- | --- |
-| Reference implementation (`--target reference`, `reference-implementation.json`) | here | It is the suite's own demonstration and self-test. |
-| HTTP targets described by a JSON config (`http-target.example.json`) | here | These are generic, with no product code. |
-| Hosted client service fixture (`test/fixtures/hosted-client-target.ts`) | here | It has made-up sources. The suite's own tests of the hosted-client path use it. |
-| Vana Personal Server (`vana-personal-server.ts`, `vana-ps-*.ts`) | here, for now | Planned move: see below. |
-| DataConnect (`data-connect-*.ts`) | here, for now | Planned move: see below. |
-| Any other product target | the product's own repository | Its owner runs it against a pinned suite commit. |
+| Target                                                                           | Lives in                     | Notes                                                                           |
+| -------------------------------------------------------------------------------- | ---------------------------- | ------------------------------------------------------------------------------- |
+| Reference implementation (`--target reference`, `reference-implementation.json`) | here                         | It is the suite's own demonstration and self-test.                              |
+| HTTP targets described by a JSON config (`http-target.example.json`)             | here                         | These are generic, with no product code.                                        |
+| Hosted client service fixture (`test/fixtures/hosted-client-target.ts`)          | here                         | It has made-up sources. The suite's own tests of the hosted-client path use it. |
+| Vana Personal Server (`vana-personal-server.ts`, `vana-ps-*.ts`)                 | here, for now                | Planned move: see below.                                                        |
+| DataConnect (`data-connect-*.ts`)                                                | here, for now                | Planned move: see below.                                                        |
+| Any other product target                                                         | the product's own repository | Its owner runs it against a pinned suite commit.                                |
 
 ### Planned moves
 

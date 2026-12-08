@@ -11,7 +11,6 @@ Each entry: Core line, what is unclear or untestable, the evidence that showed i
 6. 7.18-9 / Core 1640: clear as written (record the time); the suite over-read it to need an instruction ID. No Core change; note it under retro (oracle over-reach) instead.
 7. Multi-grant token responses for a base client (CL-13a; Core 2028, 2522, 2632, 1421). Two reviewers read it differently on 12-07: one took a two-grant refresh as Core-valid, the other as uninterpretable for a client without a companion binding. Core implies the latter (2028 "bound to exactly one grant"; 2632 "does not infer authorization from its original request"), but never says it directly. Propose: one sentence in 2632 or 1421: "A client that implements no companion binding MUST treat a token response carrying more than one grant as an authorization result it cannot interpret."
 
-
 ### DataConnect triage, December 8
 
 - **Core 2036 and 2482–2484, authentication precedence for an unsupported but syntactically valid version.** Baseline wire trace 1142 sent no credential and trace 1144 sent an unissued synthetic credential. Both requested exact `PDPP-Version: 0.1`; both got HTTP 400 `unsupported_version` without a challenge. Line 2036 specifies the members required on a 401. The text after malformed-field rejection at 2484 says an inactive token still produces 401. Specify whether that precedence also governs a well-formed unsupported identifier under 2482, and distinguish the no-credential case if it differs. The suite still reports the independently observed failure to support Core 0.1.
