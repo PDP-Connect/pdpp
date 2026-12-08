@@ -36,7 +36,7 @@ const sameSet = (a: readonly string[], b: readonly string[]) => {
 const keys = (value: unknown) => Object.keys(object(value));
 const ids = (response: PdppResponse) => dataOf(response).map((row) => String(row.id));
 
-const timeByType = defineCase("time-bounds-follow-the-frozen-type", ["RS-22a"], async (family) => {
+const timeByType = defineCase("time-bounds-follow-the-frozen-type", ["RS-22a", "7-1402-8"], async (family) => {
   const { instances, time } = family.fixture.cast;
   const seen = new Observation("Time-constrained client reads", true);
   for (const entry of time.probes) {
@@ -525,7 +525,7 @@ const sameRefusal = defineCase("existing-and-invented-names-refused-alike", ["RS
 const defaultOrder: FamilyCase<"resources"> = {
   ...defineCase(
     "list-order-follows-the-frozen-sort-field",
-    ["RS-33a", "8.L2245d", "8.L2220a", "8.L2245b", "8.L2245c", "8.L2245h"],
+    ["RS-33a", "8.L2245d", "8.L2220a", "8.L2245b", "8.L2245c", "8.L2245h", "7-1401-5", "RS-33b"],
     async (family) => {
       const { instances, streams: names, orders } = family.fixture.cast;
       const keyed = new Observation("List order without the cursor field", true);
@@ -586,6 +586,8 @@ const defaultOrder: FamilyCase<"resources"> = {
           "8.L2245b": dated.outcome(),
           "8.L2245c": dated.outcome(),
           "8.L2245h": dated.outcome(),
+          "7-1401-5": keyed.outcome(),
+          "RS-33b": dated.outcome(),
         },
       };
     }

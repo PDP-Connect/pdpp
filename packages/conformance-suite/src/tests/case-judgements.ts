@@ -170,6 +170,8 @@ export const CASE_JUDGEMENTS: Readonly<Record<string, Readonly<Record<string, st
   // Resource cases.
   "RS-2b/each-disclosure-under-one-grant": ALL,
   "RS-22c/absent-or-invalid-time-excluded-everywhere": ALL,
+  // One time-bounded read per probe decides both the inclusive lower bound and the exclusive upper bound.
+  "RS-22a/time-bounds-follow-the-frozen-type": ALL,
   "RS-26a/withheld-members-are-absent": ALL,
   "RS-30c/required-fields-survive-narrowing": ALL,
   "RS-32a/existing-and-invented-names-refused-alike": ALL,

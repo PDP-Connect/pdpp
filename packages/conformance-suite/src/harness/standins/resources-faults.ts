@@ -31,6 +31,11 @@ export interface FaultContext {
   readonly exchange: Exchange;
   readonly forward: (change: Partial<Exchange>) => Promise<Reply>;
   readonly frontUrl: string;
+  /** The time range a grant froze on a stream, if the grant holds one. */
+  readonly grantedRange: (
+    token: string,
+    stream: string
+  ) => { readonly since?: string; readonly until?: string } | undefined;
   /** Whether the presented grant froze a time range on any stream. */
   readonly hasTimeRange: (token: string) => boolean;
   /** Every page cursor and synchronization token this stand-in has issued. */
@@ -89,6 +94,7 @@ const READABLE_CURSOR = /^after-.+-(?<token>[0-9a-f-]{36})$/u;
 const isRecordsList = (path: string) => RECORDS_LIST.test(path);
 const isRecordsRead = (path: string) => RECORDS_READ.test(path);
 const SINGLE_RECORD = /^\/v1\/streams\/[^/]+\/records\/[^/]+$/u;
+const STREAM_OF = /^\/v1\/streams\/(?<stream>[^/]+)\/records$/u;
 const FILTER = /^filter\[(?<field>[^\]]+)\]/u;
 const DECLARED_FIELDS = new Set(["id", "title", "body", "created_at", "blob_ref", "folder", "name", "label"]);
 
@@ -620,6 +626,32 @@ export const FAULTS: Readonly<Record<ResourceFault, Fault>> = {
       return;
     }
     return forward({ token: await widen(token, "time") });
+  },
+
+  // A time range's upper bound is inclusive: a record stamped exactly at `until` is served too.
+  "7-1402-8": async ({ exchange, forward, grantedRange, reply, token, widen }) => {
+    const stream = STREAM_OF.exec(exchange.path)?.groups?.stream;
+    const range = token === undefined || stream === undefined ? undefined : grantedRange(token, stream);
+    if (
+      reply.status !== 200 ||
+      !isRecordsList(exchange.path) ||
+      exchange.query.has("changes_since") ||
+      range?.until === undefined ||
+      token === undefined
+    ) {
+      return;
+    }
+    const { since, until } = range;
+    const widened = await forward({ token: await widen(token, "time") });
+    const body = parsed(widened);
+    if (widened.status !== 200 || !Array.isArray(body.data)) {
+      return widened;
+    }
+    const inRange = (row: unknown) =>
+      Object.entries(object(object(row).data))
+        .filter(([name]) => name !== "id")
+        .some(([, value]) => typeof value === "string" && (since === undefined || value >= since) && value <= until);
+    return withJson(widened, { ...body, data: body.data.filter(inRange) });
   },
 
   // A list without `limit` is answered with 30 records, not the 25 Core sets as the default.

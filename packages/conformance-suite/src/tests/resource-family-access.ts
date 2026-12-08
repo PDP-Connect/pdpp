@@ -281,7 +281,7 @@ const oneGrant = defineCase("each-disclosure-under-one-grant", ["RS-2b", "RS-2a"
 
 const predicate = defineCase(
   "client-request-predicates-rejected",
-  ["RS-5b", "8.L1967a", "8.L2234a", "8.L2234b"],
+  ["RS-5b", "8.L1967a", "8.L2234a", "8.L2234b", "8.L2221a"],
   async (family) => {
     const { instances, streams: names } = family.fixture.cast;
     const seen = new Observation("Client record list with request-time predicates", true);
