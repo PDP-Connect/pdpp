@@ -219,6 +219,9 @@ export const AUTHORIZATION_FAULTS = [
   "6.5-5",
   "7-1379-5",
   "7-1379-7",
+  "6.R1032-1",
+  "5.R879-1",
+  "S11-data-minimization-2",
 ] as const;
 
 export type AuthorizationFault = (typeof AUTHORIZATION_FAULTS)[number];

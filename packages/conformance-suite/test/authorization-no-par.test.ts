@@ -119,6 +119,8 @@ const ALSO_OBSERVED_BY: Readonly<Record<string, readonly string[]>> = {
   ],
   // Core 7-1379-5: a retained client_display that differs from the reviewed one also breaks the exact-review case.
   "7-1379-5": ["AS-15a/authorization-family-exact-review-and-stale-approval"],
+  // Core 6.R1034-2 renders the client's logo in consent; the trust case judges that logo as Core 6.R1034-1 does.
+  "6.R1034-2": ["6.R1032-1/authorization-family-trust-signal-and-logo-rendering"],
 };
 
 // Cases that cite a record but read another surface than the fault changes (see authorization-family.test.ts).

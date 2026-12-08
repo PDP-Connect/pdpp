@@ -34,6 +34,8 @@ const EXPECTED_UNJUDGED: Readonly<Record<string, readonly string[]>> = {
   // Core 2545: grantors[].id and the ID Token sub are not observed by this exchange (AS-29a); AS-29b's reversal clause is not probed.
   "AS-29a/authorization-family-pairwise-identifiers": ["7-1398-5", "7.4-2b", "AS-29a", "AS-29b", "AS-29c", "AS-29d"],
   "AS-34a/authorization-family-localized-display-binding": ["AS-34d"],
+  // Core 6.R1033-1-m is a MAY and 6.R1033-2 governs a domain-control status this stand-in never presents.
+  "6.R1032-1/authorization-family-trust-signal-and-logo-rendering": ["6.R1033-1-m", "6.R1033-2"],
   "AS-46a/authorization-family-narrowing-by-revoke-and-reissue": ["AS-46a", "AS-46b", "AS-46d"],
   "AS-48a/authorization-family-retrieval-policy-audit": ["AS-48b", "AS-48c"],
   "AS-56a/authorization-family-independent-recipient-disclosure": ["AS-56d"],
@@ -176,6 +178,8 @@ const ALSO_OBSERVED_BY: Readonly<Record<string, readonly string[]>> = {
   "7.2-12": ["AS-15a/authorization-family-exact-review-and-stale-approval"],
   // AS-5c sends a stream with neither fields nor view, the same invalid shape the 6.R1210-1 fault accepts (Core 6.R1210-1).
   "6.R1210-1": ["AS-5a/authorization-family-one-selection-form"],
+  // Core 6.R1034-2 renders the client's logo in consent; the trust case judges that logo as Core 6.R1034-1 does.
+  "6.R1034-2": ["6.R1032-1/authorization-family-trust-signal-and-logo-rendering"],
 };
 
 // Cases that cite a record but read another surface than the fault changes, so the fault leaves them passing: the record
