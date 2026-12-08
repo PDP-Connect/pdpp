@@ -62,6 +62,31 @@ async function runCaseResult(
   return result;
 }
 
+test("an authentication refusal on both revocation requests leaves disposition validation unobserved", async (t) => {
+  const peer = await startClientFixture();
+  const nativeFetch = globalThis.fetch;
+  const send: typeof fetch = (input, init) => {
+    const request = new Request(input, init);
+    return new URL(request.url).pathname.endsWith("/revoke")
+      ? Promise.resolve(Response.json({ error: "invalid_client" }, { status: 401 }))
+      : nativeFetch(input, init);
+  };
+  t.mock.method(globalThis, "fetch", send);
+  try {
+    const runBySlug = (slug: string) => {
+      const testCase = TOKEN_LIFECYCLE_CASES.find(({ caseId }) => caseId.endsWith(slug));
+      assert.ok(testCase);
+      return runCaseResult(testCase, { families: { tokens: peer.tokenLifecycle } });
+    };
+    assert.equal((await runBySlug("/token-family-advertised-revocation-endpoint")).outcome, "fail");
+    const disposition = await runBySlug("/token-family-disposition-parameter-values");
+    assert.equal(disposition.outcome, "not-verified");
+    assert.equal(disposition.blockedBy, "S10-revocation-10/token-family-advertised-revocation-endpoint");
+  } finally {
+    await peer.close();
+  }
+});
+
 test("each token and lifecycle case passes clean and contributes to a complete scoped assessment", async () => {
   const planned = new Set(plan.map(({ requirement }) => requirement.id));
   for (const fault of TOKEN_LIFECYCLE_FAULTS) {

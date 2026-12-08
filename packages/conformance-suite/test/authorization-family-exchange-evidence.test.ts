@@ -49,6 +49,40 @@ test("a public validation decision does not prove the retained declaration snaps
   assert.ok(evidence[1].missingInput.includes("retained SourceDeclaration snapshot"));
 });
 
+test("an unavailable OAuth entry point blocks selection verdicts and retains independent discovery failures", async () => {
+  const standIn = createAuthorizationStandIn(undefined, { pushedRequests: false });
+  const authorization = {
+    ...standIn,
+    request: async (request: Request) => {
+      if (request.url !== standIn.metadataUrl) {
+        return Response.json({ error: { code: "not_found" } }, { status: 404 });
+      }
+      const { pdpp_grant_lifecycle_endpoint: _missing, ...metadata } = (await (
+        await standIn.request(request)
+      ).json()) as Record<string, unknown>;
+      return Response.json(metadata);
+    },
+  };
+  const results = (slug: string) => {
+    const testCase = AUTHORIZATION_CASES.find(({ caseId }) => caseId.endsWith(slug));
+    assert.ok(testCase);
+    return runFamilyAssertions(testCase, { families: { authorization } });
+  };
+  const envelope = await results("-rar-envelope");
+  assert.equal(envelope.find(({ caseId }) => caseId.endsWith("@AS-1"))?.outcome, "fail");
+  assert.equal(envelope.find(({ caseId }) => caseId.endsWith("@8.4-3"))?.outcome, "not-verified");
+
+  const purpose = await results("-extension-purpose");
+  const description = purpose.find(({ caseId }) => caseId.endsWith("@6.R1090-5a"));
+  assert.equal(description?.outcome, "not-verified");
+  assert.ok(description.missingInput.includes("authorization entry point"));
+  assert.ok(description.missingInput.includes("HTTP 404"));
+
+  const metadata = await results("-detail-metadata");
+  assert.equal(metadata.find(({ caseId }) => caseId.endsWith("@6.9-7"))?.outcome, "not-verified");
+  assert.equal(metadata.find(({ caseId }) => caseId.endsWith("@7-1692-0"))?.outcome, "fail");
+});
+
 test("authorization evidence refuses a Pass when only the control exchange was decoded", async () => {
   const standIn = createAuthorizationStandIn();
   const client = await oauth({

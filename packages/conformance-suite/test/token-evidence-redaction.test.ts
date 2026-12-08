@@ -54,7 +54,7 @@ class CredentialResponseAdapter extends ReferenceTargetAdapter {
 }
 
 describe("token credentials never enter serialized conformance reports", () => {
-  for (const suffix of ["forbids-caching", "carries-granted-authorization-details"]) {
+  for (const suffix of ["forbids-caching", "agrees-with-authenticated-rs"]) {
     for (const mismatch of [false, true]) {
       it(`redacts ${suffix} on ${mismatch ? "failure" : "success"}`, async () => {
         const requirement = suffix === "forbids-caching" ? "AS-9" : "AS-32";

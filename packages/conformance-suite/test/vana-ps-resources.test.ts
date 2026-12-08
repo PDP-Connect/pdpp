@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { ObservedConformanceFailure } from "../src/harness/observed-conformance-failure.ts";
-import { MissingFamilyInput, runFamilyCase } from "../src/harness/runner.ts";
+import { MissingFamilyInput, runFamilyAssertions, runFamilyCase } from "../src/harness/runner.ts";
 import { assessFamilies } from "../src/suite.ts";
 import type { VanaFamilyConfig } from "../src/targets/vana-ps-families.ts";
 import { vanaFamilies, vanaFamiliesWithSetup } from "../src/targets/vana-ps-families.ts";
@@ -308,6 +308,31 @@ test("a case runs against a prepared fake server and reads the cast the server w
   assert.ok(probe);
   const outcome = await runFamilyCase(probe, { families: { resources: family } });
   assert.notEqual(outcome.outcome, undefined);
+});
+
+test("an ordinary resource probe requires Core 0.1 before judging the record projection", async (t) => {
+  const { family } = await seeded();
+  const versions: (string | null)[] = [];
+  const send: typeof fetch = (input, init) => {
+    const request = new Request(input, init);
+    const version = request.headers.get("PDPP-Version");
+    versions.push(version);
+    const headers = { "PDPP-Version": "2026-04-06" };
+    return Promise.resolve(
+      version === "0.1"
+        ? Response.json({ error: { code: "unsupported_version" } }, { status: 400, headers })
+        : Response.json({ data: [{ data: { id: "n1", title: "Synthetic title" } }] }, { headers })
+    );
+  };
+  t.mock.method(globalThis, "fetch", send);
+  const read = RESOURCE_CASES.find(({ caseId }) => caseId.endsWith("/required-fields-survive-narrowing"));
+  assert.ok(read);
+
+  const [result] = await runFamilyAssertions(read, { families: { resources: family } });
+
+  assert.equal(result?.outcome, "not-verified");
+  assert.ok(result.blockedBy?.includes("RS-11/http-contract-confirmation-on-read"));
+  assert.deepEqual(versions, ["0.1"]);
 });
 
 test("every resource case without a prepared family reads Not verified, none passes or fails", async () => {

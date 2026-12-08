@@ -5886,7 +5886,7 @@ const SECTION_7: readonly ClauseEntry[] = [
       },
     },
     caseIds: [
-      "AS-32/token-response-carries-granted-authorization-details",
+      "AS-32/token-response-required-fields-agree-with-authenticated-rs",
       "AS-9/separated-core-client-context-carries-approved-bindings",
       "AS-51/separated-context-keeps-floor-after-declaration-change",
     ],
@@ -6162,7 +6162,7 @@ const SECTION_7: readonly ClauseEntry[] = [
       },
     },
     caseIds: [
-      "AS-32/token-response-carries-granted-authorization-details",
+      "AS-32/token-response-element-count",
       "AS-32/refresh-result-preserves-immutable-grant",
       "AS-32/package-token-result-contains-distinct-immutable-grants",
       "AS-32/package-refresh-preserves-distinct-immutable-grants",
@@ -6405,7 +6405,7 @@ const SECTION_7: readonly ClauseEntry[] = [
       },
     },
     caseIds: [
-      "AS-32/token-response-carries-granted-authorization-details",
+      "AS-32/token-response-agrees-with-authenticated-rs",
       "AS-32/refresh-result-preserves-immutable-grant",
       "AS-32/package-refresh-preserves-distinct-immutable-grants",
     ],
@@ -12418,12 +12418,9 @@ const SECTION_8: readonly ClauseEntry[] = [
       },
       client: { scope: "distinct", reason: "A raw HTTP request with a whitespace-padded PDPP-Version sent to the RS." },
     },
-    caseIds: [
-      "RS-11/exact-version-and-response-confirmation-variants",
-      "CL-32/confirms-only-the-exact-http-version-identifier",
-    ],
+    caseIds: ["RS-11/padded-version-keeps-identifier", "CL-32/confirms-only-the-exact-http-version-identifier"],
     gapNote:
-      "Sends the padded value using Fetch, whose HTTP header processing removes surrounding whitespace before transmission. A raw HTTP binding receipt must show padding at the receiver. The client case compares near-miss identifiers exactly; its HTTP stack removes padding before the application sees the value, so the client's own whitespace handling is unobserved.",
+      "A raw HTTP binding receipt must show padding at the receiver. Fetch removes surrounding whitespace before transmission. The client case compares near-miss identifiers exactly; its HTTP stack removes padding before the application sees the value, so the client's own whitespace handling is unobserved.",
   },
   {
     clauseId: "8.17-5",
@@ -12444,10 +12441,7 @@ const SECTION_8: readonly ClauseEntry[] = [
         reason: "Additional advertised contracts and operations repeat the same no-parse duty.",
       },
     },
-    caseIds: [
-      "RS-11/exact-version-and-response-confirmation-variants",
-      "CL-32/confirms-only-the-exact-http-version-identifier",
-    ],
+    caseIds: ["RS-11/alternate-identifiers-are-not-coerced", "CL-32/confirms-only-the-exact-http-version-identifier"],
     gapNote:
       "Exercises numeric-looking and date-looking identifiers and permits an independently negotiated exact identifier. The client case refuses a response confirmed with a number, a semantic-version range or a date that parses to the requested identifier. Additional advertised contracts and operations require separate fixtures.",
   },
@@ -12497,16 +12491,9 @@ const SECTION_8: readonly ClauseEntry[] = [
     specAnchor: "#api-versioning",
     applicability: "always",
     observable: "black-box-http",
-    partial: {
-      "resource-server": {
-        scope: "distinct",
-        reason:
-          "A re-request without PDPP-Version after an additional contract is configured or a later release is installed.",
-      },
-    },
-    caseIds: ["8.5-5/advertised-default-resolves-at-query-base"],
+    caseIds: [],
     gapNote:
-      "Checks the current advertised default. Configure an additional contract or install a later compatible release, then repeat the request without PDPP-Version.",
+      "Observe the same deployment's default before and after an additional contract is configured or a later compatible release is installed.",
   },
   {
     clauseId: "8.17-9",
@@ -12524,7 +12511,7 @@ const SECTION_8: readonly ClauseEntry[] = [
           "Whether an internal retry under another contract happens is internal; the implementer must state the handler path or show a trace.",
       },
     },
-    caseIds: ["RS-11/exact-version-and-response-confirmation-variants"],
+    caseIds: ["RS-11/alternate-identifiers-are-not-coerced"],
     gapNote:
       "Observes refused or individually selected version identifiers. Trace the selected handler to rule out an internal retry under another contract.",
   },
@@ -12583,8 +12570,7 @@ const SECTION_8: readonly ClauseEntry[] = [
       },
     },
     caseIds: [
-      "RS-11/http-contract-confirmation-on-read",
-      "RS-11/exact-version-and-response-confirmation-variants",
+      "RS-11/selected-errors-and-head-confirm-contract",
       "RS-11/implicit-and-explicit-contract-preserve-granted-projection",
     ],
     gapNote:
@@ -12628,7 +12614,7 @@ const SECTION_8: readonly ClauseEntry[] = [
         reason: "Same no-echo rule; more unsupported identifiers and operations are more instances.",
       },
     },
-    caseIds: ["RS-11/unsupported-version-rejected", "RS-11/exact-version-and-response-confirmation-variants"],
+    caseIds: ["RS-11/unsupported-version-is-not-echoed"],
     gapNote:
       "Checks the tested unsupported list identifiers. Exercise other Core operations and any additional contracts advertised by the target.",
   },

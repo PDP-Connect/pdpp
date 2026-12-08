@@ -77,6 +77,7 @@ test("the token family reads with the token over the server's own stream route a
   await tokens.read("client-token");
   assert.equal(calls[0]?.url, "http://ps.test/v1/streams/top_artists/records?limit=1");
   assert.equal(calls[0]?.headers.get("authorization"), "Bearer client-token");
+  assert.equal(calls[0]?.headers.get("PDPP-Version"), "0.1");
   assert.equal(tokens.metadataUrl, "http://ps.test/.well-known/oauth-authorization-server/pdpp/v1");
   assert.deepEqual(tokens.ordinaryDetail, {
     type: "https://pdpp.dev/data-access",
@@ -85,6 +86,46 @@ test("the token family reads with the token over the server's own stream route a
     access_mode: "continuous",
     streams: [{ name: "top_artists", fields: ["id", "name"] }],
   });
+});
+
+test("the token family gets a callback through the server's owner review for that transaction", async () => {
+  const callback = `${config.redirectUri}?code=synthetic-code&state=synthetic-state`;
+  const { calls, http } = fakeServer(({ method, url }) => {
+    switch (`${method} ${new URL(url).pathname}`) {
+      case "POST /pdpp/v1/owner/token":
+        return json({ access_token: "owner-bearer" });
+      case "POST /pdpp/v1/authorize":
+        return json({ session_id: "synthetic-session" }, 201);
+      case "GET /pdpp/v1/authorize/synthetic-session/review":
+        return json({ review: { review_digest: "server-review" } });
+      case "POST /pdpp/v1/authorize/synthetic-session/approve":
+        return json({ redirect_uri: callback });
+      default:
+        return json({ error: "not_found" }, 404);
+    }
+  });
+  const { tokens } = vanaFamilies(config, http);
+  assert.ok(tokens?.approve);
+  const authorization = new URL("/pdpp/v1/authorize", config.baseUrl);
+  const parameters = {
+    client_id: config.clientId,
+    redirect_uri: config.redirectUri,
+    response_type: "code",
+    state: "synthetic-state",
+    code_challenge: "synthetic-challenge",
+    code_challenge_method: "S256",
+  };
+  authorization.search = new URLSearchParams({
+    ...parameters,
+    authorization_details: JSON.stringify([tokens.ordinaryDetail]),
+  }).toString();
+  assert.equal(await tokens.approve(authorization.href), callback);
+  assert.deepEqual(JSON.parse(calls[1]?.body ?? ""), { ...parameters, authorization_details: [tokens.ordinaryDetail] });
+  assert.deepEqual(JSON.parse(calls[3]?.body ?? ""), { review_digest: "server-review" });
+  assert.ok(calls.slice(1).every(({ headers }) => headers.get("authorization") === "Bearer owner-bearer"));
+  assert.equal(tokens.legacyGrantIdForSetup?.({ grant_id: "issued-id" }), "issued-id");
+  assert.equal(tokens.legacyGrantIdForSetup?.({ grant_id: 7 }), undefined);
+  assert.equal(calls.length, 4);
 });
 
 test("declaration admission posts the operator credential and maps the server's decision", async () => {

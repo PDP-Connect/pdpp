@@ -25,8 +25,8 @@ import { FIXTURE_AS_PATHS } from "../harness/evidence-routes.ts";
 import { grantSchemaViolations } from "../harness/grant-schema.ts";
 import type { InProcessResponse, PdppResponse } from "../harness/http.ts";
 import { capturedExchanges, evidenceOf, isNonDecision, request } from "../harness/http.ts";
-import type { ConformanceCase } from "../harness/runner.ts";
-import { advisory, arrange, fail, pass, shareObservation } from "../harness/runner.ts";
+import type { CaseContext, ConformanceCase } from "../harness/runner.ts";
+import { advisory, arrange, fail, unverified as notVerified, pass, shareObservation } from "../harness/runner.ts";
 import { unverified } from "./held-data.ts";
 import { isRegisteredProcessingPermission } from "./processing-profiles.ts";
 import { reachedReview } from "./selection-validation.ts";
@@ -280,6 +280,79 @@ function issueTokenGrant(adapter: TargetAdapter, selection: GrantRequest) {
   return adapter.issueGrantByAuthorizationCode
     ? adapter.issueGrantByAuthorizationCode(selection)
     : adapter.issueGrant(selection);
+}
+
+const TOKEN_GRANT_SHAPE_CASE = "AS-32/token-response-carries-granted-authorization-details";
+
+const captureTokenResult = shareObservation(async ({ adapter, streams }: CaseContext) => {
+  const [stream] = streams;
+  if (!stream) {
+    return { kind: "unavailable" as const, verdict: unverified("The adapter seeded no streams.") };
+  }
+  const issued = await issueTokenGrant(adapter, { streams: [{ name: stream.name, fields: [...stream.fields] }] });
+  if (!issued || issued.tokenResponseBody === undefined) {
+    return {
+      kind: "unavailable" as const,
+      verdict: unverified("Requires the token endpoint's response body for one issued client grant."),
+    };
+  }
+  const details = (issued.tokenResponseBody as { authorization_details?: unknown } | null)?.authorization_details;
+  // Record only the result's shape. The response also carries credentials.
+  const evidence = capturedExchanges(
+    issued.tokenRequest && issued.tokenResponseStatus !== undefined
+      ? {
+          request: issued.tokenRequest,
+          status: issued.tokenResponseStatus,
+          body: {
+            authorizationDetailsPresent: details !== undefined,
+            authorizationDetailsCount: Array.isArray(details) ? details.length : 0,
+          },
+        }
+      : undefined
+  );
+  const grant = dataAccessGrant(details);
+  const complete = grant?.grant_id === issued.grantId && grantSchemaViolations(grant).length === 0 ? grant : undefined;
+  return { kind: "observed" as const, issued, details, evidence, complete };
+});
+
+const captureTokenAndRsGrants = shareObservation(async (context: CaseContext) => {
+  const result = await captureTokenResult(context);
+  if (result.kind === "unavailable") {
+    return result;
+  }
+  if (!result.complete) {
+    return {
+      kind: "unavailable" as const,
+      verdict: notVerified("A complete client grant to compare with the authenticated RS.", result.evidence, {
+        blockedBy: TOKEN_GRANT_SHAPE_CASE,
+      }),
+    };
+  }
+  const response = await introspectByAnyRoute(context.adapter, result.issued.accessToken);
+  const evidence = [...result.evidence, ...evidenceOf(response)];
+  const reported = dataAccessGrant((response?.json as IntrospectionBody | undefined)?.authorization_details);
+  if (response?.status !== 200 || !reported || grantSchemaViolations(reported).length > 0) {
+    return {
+      kind: "unavailable" as const,
+      verdict: notVerified(
+        "A complete grant from authenticated RS introspection to compare with the client's.",
+        evidence
+      ),
+    };
+  }
+  return {
+    kind: "observed" as const,
+    client: normalizeGrant(result.complete),
+    resource: normalizeGrant(reported),
+    evidence,
+  };
+});
+
+function requiredFieldsByStream(grant: Record<string, unknown>): unknown {
+  return (grant.streams as readonly Record<string, unknown>[]).map(({ name, required_fields }) => ({
+    name,
+    required_fields,
+  }));
 }
 
 export const AUTHORIZATION_SERVER_CASES: readonly ConformanceCase[] = [
@@ -883,70 +956,71 @@ export const AUTHORIZATION_SERVER_CASES: readonly ConformanceCase[] = [
   },
 
   {
-    caseId: "AS-32/token-response-carries-granted-authorization-details",
+    caseId: TOKEN_GRANT_SHAPE_CASE,
     requirementId: "AS-32",
-    assertion:
-      "A Core token response carries one complete { type, grant } authorization result that agrees with introspection.",
-    async run({ adapter, streams }) {
-      const [stream] = streams;
-      if (!stream) {
-        return unverified("The adapter seeded no streams.");
+    assertion: "A Core token response carries one complete { type, grant } result for the bound grant.",
+    async run(context) {
+      const result = await captureTokenResult(context);
+      if (result.kind === "unavailable") {
+        return result.verdict;
       }
-      const grant = await issueTokenGrant(adapter, { streams: [{ name: stream.name, fields: [...stream.fields] }] });
-      if (!grant) {
-        return unverified("The target issued no grant, so there is no token response to inspect.");
+      return result.complete
+        ? pass(result.evidence)
+        : fail(
+            "The token response must carry one complete { type, grant } element for the bound grant.",
+            result.evidence
+          );
+    },
+  },
+  {
+    caseId: "AS-32/token-response-element-count",
+    requirementId: "AS-32",
+    assertion: "One issued grant has one authorization_details element in the token response.",
+    async run(context) {
+      const result = await captureTokenResult(context);
+      if (result.kind === "unavailable") {
+        return result.verdict;
       }
-      if (grant.tokenResponseBody === undefined) {
-        return unverified(
-          "The adapter does not surface the token endpoint's response body (IssuedGrant.tokenResponseBody), so this deployment's token response is unobserved. An absent body is not an absent field."
-        );
+      return Array.isArray(result.details) && result.details.length === 1
+        ? pass(result.evidence)
+        : fail("The token response did not carry exactly one element for the one issued grant.", result.evidence);
+    },
+  },
+  {
+    caseId: "AS-32/token-response-agrees-with-authenticated-rs",
+    requirementId: "AS-32",
+    assertion: "The token response and authenticated RS receive the same complete grant.",
+    async run(context) {
+      const result = await captureTokenAndRsGrants(context);
+      if (result.kind === "unavailable") {
+        return result.verdict;
       }
-
-      const tokenDetails = (grant.tokenResponseBody as { authorization_details?: unknown } | null)
-        ?.authorization_details;
-      // Never capture the redeemed body: access, refresh and ID tokens (and extension credentials) are
-      // unrelated to this assertion. Only the presence and count of authorization_details are kept.
-      const evidence = capturedExchanges(
-        grant.tokenRequest && grant.tokenResponseStatus !== undefined
-          ? {
-              request: grant.tokenRequest,
-              status: grant.tokenResponseStatus,
-              body: {
-                authorizationDetailsPresent: tokenDetails !== undefined,
-                authorizationDetailsCount: Array.isArray(tokenDetails) ? tokenDetails.length : 0,
-              },
-            }
-          : undefined
-      );
-      const tokenGrant = dataAccessGrant(tokenDetails);
-      if (tokenGrant?.grant_id !== grant.grantId || grantSchemaViolations(tokenGrant).length > 0) {
-        return fail(
-          "The token response must carry one complete { type, grant } element for the bound grant.",
-          evidence
-        );
+      return isDeepStrictEqual(result.client, result.resource)
+        ? pass(result.evidence)
+        : fail(
+            "The token response and authenticated introspection report different resolved grant facts.",
+            result.evidence
+          );
+    },
+  },
+  {
+    caseId: "AS-32/token-response-required-fields-agree-with-authenticated-rs",
+    requirementId: "AS-32",
+    assertion: "The client and authenticated RS receive the same required-field sets for the issued grant.",
+    async run(context) {
+      const result = await captureTokenAndRsGrants(context);
+      if (result.kind === "unavailable") {
+        return result.verdict;
       }
-
-      const introspection = await introspectByAnyRoute(adapter, grant.accessToken);
-      if (introspection?.status !== 200) {
-        return unverified(
-          "The token result carries the complete grant shape, but authenticated introspection was not available to compare grant facts."
-        );
+      if (result.client.grant_id !== result.resource.grant_id) {
+        return notVerified("An authenticated RS result bound to the client's grant.", result.evidence);
       }
-      evidence.push(...evidenceOf(introspection));
-      const reported = dataAccessGrant((introspection.json as IntrospectionBody | undefined)?.authorization_details);
-      if (reported?.grant_id !== grant.grantId || grantSchemaViolations(reported).length > 0) {
-        return fail(
-          "Authenticated introspection must carry the same complete { type, grant } element shape.",
-          evidence
-        );
-      }
-      if (!isDeepStrictEqual(normalizeGrant(tokenGrant), normalizeGrant(reported))) {
-        return fail(
-          "The token response and authenticated introspection report different resolved grant facts.",
-          evidence
-        );
-      }
-      return pass(evidence);
+      return isDeepStrictEqual(requiredFieldsByStream(result.client), requiredFieldsByStream(result.resource))
+        ? pass(result.evidence)
+        : fail(
+            "The token response and authenticated introspection report different required-field sets.",
+            result.evidence
+          );
     },
   },
 

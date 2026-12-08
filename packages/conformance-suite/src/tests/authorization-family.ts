@@ -61,7 +61,9 @@ export const AUTHORIZATION_CASES: readonly FamilyCase<"authorization">[] = [
     ["AS-1", "8.4-3"],
     "rar-envelope",
     [ordinary],
-    [[...ordinary, { type: "https://client.conformance.invalid/unknown-type" }]]
+    [[...ordinary, { type: "https://client.conformance.invalid/unknown-type" }]],
+    { "AS-1": [0], "8.4-3": [0] },
+    "AS-1"
   ),
   shapeCase(
     ["AS-2a", "AS-2b", "AS-2c", "AS-2d"],
@@ -428,26 +430,20 @@ export const AUTHORIZATION_CASES: readonly FamilyCase<"authorization">[] = [
         const types = metadata.authorization_details_types_supported;
         const reserved = metadata.pdpp_processing_permissions_supported;
         const client = await oauth(family);
-        const recovery = await accepted(
-          await client.submit([{ type: LIFECYCLE_RECOVERY, grant_ids: ["synthetic-grant"] }])
-        );
-        const unknown = await publicRefusal(
-          await client.submit([{ type: "https://client.conformance.invalid/unregistered" }])
-        );
-        const extra = await publicRefusal(
-          await client.submit([{ type: LIFECYCLE_RECOVERY, grant_ids: ["synthetic-grant"], misplaced: true }])
-        );
+        const recovery = await client.submit([{ type: LIFECYCLE_RECOVERY, grant_ids: ["synthetic-grant"] }]);
+        const unknown = await client.submit([{ type: "https://client.conformance.invalid/unregistered" }]);
+        const extra = await client.submit([
+          { type: LIFECYCLE_RECOVERY, grant_ids: ["synthetic-grant"], misplaced: true },
+        ]);
         // Core 6.9: a reserved identifier is unsupported, so a permission-free control is accepted and a request carrying it is refused.
-        const control = await accepted(await client.submit([selection({ processing_permissions: [] })]));
-        const reservedRefused = await publicRefusal(
-          await client.submit([selection({ processing_permissions: [processing] })])
-        );
+        const control = await client.submit([selection({ processing_permissions: [] })]);
+        const reservedReply = await client.submit([selection({ processing_permissions: [processing] })]);
         const advertisesDataAccess = Array.isArray(types) && types.includes(DATA_ACCESS);
         const advertisesRecovery = Array.isArray(types) && types.includes(LIFECYCLE_RECOVERY);
         const reservedAdvertised = Array.isArray(reserved) && reserved.includes(processing);
         const reservedObservation = observed(
           "RFC 8414 metadata and pushed requests",
-          !reservedAdvertised && control && reservedRefused,
+          !reservedAdvertised && (await accepted(control)) && (await publicRefusal(reservedReply)),
           "The advertisement omits the reserved AI-training identifier, and a request carrying it is refused beside an accepted control.",
           "The AS advertised the reserved AI-training identifier, or accepted a request carrying it."
         );
@@ -511,32 +507,47 @@ export const AUTHORIZATION_CASES: readonly FamilyCase<"authorization">[] = [
           ),
           await exchangeEvidence(releaseResponse)
         );
+        const reservedVerdict = reservedAdvertised
+          ? reservedObservation
+          : withExchangeEvidence(reservedObservation, await exchangeEvidence(control, reservedReply));
+        const recoveryAccepted = await accepted(recovery);
+        const detailObservation = observed(
+          "RFC 8414 metadata and authorization requests",
+          advertisesDataAccess &&
+            advertisesRecovery &&
+            recoveryAccepted &&
+            (await publicRefusal(unknown)) &&
+            (await publicRefusal(extra)),
+          "Advertises both Core types, accepts recovery request syntax, and rejects unknown types.",
+          "The advertised Core types or the corresponding request validation did not match."
+        );
+        const recoveryObservation = observed(
+          "RFC 8414 metadata and authorization requests",
+          advertisesRecovery && recoveryAccepted,
+          "The metadata advertises the grant-lifecycle type, and a recovery request of that type is accepted.",
+          "The grant-lifecycle type was not advertised, or a recovery request of that type was refused."
+        );
         return {
           byRecord: {
             "7-1692-0": lifecycleObservation,
             "6.5-2": uiLocalesObservation,
             "O7-2": advertisedObservation,
             "O7-1": releaseObservation,
-            "AS-33": observed(
-              "RFC 8414 metadata and pushed requests",
-              advertisesDataAccess && advertisesRecovery && recovery && unknown && extra,
-              "Advertises both Core types, accepts recovery request syntax, and rejects unknown types.",
-              "The advertised Core types or the corresponding request validation did not match."
-            ),
+            "AS-33":
+              advertisesDataAccess && advertisesRecovery
+                ? withExchangeEvidence(detailObservation, await exchangeEvidence(recovery, unknown, extra))
+                : detailObservation,
             "8.4-1": observed(
               "RFC 8414 metadata",
               advertisesDataAccess,
               "The metadata advertises the data-access type in authorization_details_types_supported.",
               "The metadata does not advertise the data-access type in authorization_details_types_supported."
             ),
-            "7.22-1": observed(
-              "RFC 8414 metadata and pushed requests",
-              advertisesRecovery && recovery,
-              "The metadata advertises the grant-lifecycle type, and a recovery request of that type is accepted.",
-              "The grant-lifecycle type was not advertised, or a recovery request of that type was refused."
-            ),
-            "6.9-7": reservedObservation,
-            "6.9-7-mn": reservedObservation,
+            "7.22-1": advertisesRecovery
+              ? withExchangeEvidence(recoveryObservation, await exchangeEvidence(recovery))
+              : recoveryObservation,
+            "6.9-7": reservedVerdict,
+            "6.9-7-mn": reservedVerdict,
           },
         };
       }

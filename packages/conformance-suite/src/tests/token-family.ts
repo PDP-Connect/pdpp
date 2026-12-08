@@ -2917,6 +2917,13 @@ const dispositionValues = defineCase(
     const refused = await as.revoke(refresh, { pdpp_disposition: "purge" });
     const accepted = await as.revoke(refresh, { pdpp_disposition: "keep" });
     const source = "Revocation requests with pdpp_disposition values purge and keep";
+    if (refused.status === 401 && accepted.status === 401) {
+      return {
+        outcome: "not-verified",
+        missingInput: "A revocation endpoint that authenticates the synthetic client. Both requests returned HTTP 401.",
+        blockedBy: "S10-revocation-10/token-family-advertised-revocation-endpoint",
+      };
+    }
     if (isNonDecision(refused.status) || isNonDecision(accepted.status)) {
       return unresolved(source, "Decoded replies to a rejected value and to keep");
     }
