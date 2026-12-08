@@ -113,6 +113,8 @@ const ALSO_FAILS: Readonly<Partial<Record<ResourceFault, readonly string[]>>> = 
   "RS-21a": ["RS-21b"],
   // The metadata route serves a stream outside the grant, so the refusals RS-6 and RS-11a read from that route fail too.
   "8.L2107a": ["RS-6", "RS-11a"],
+  // The owner read is refused while the metadata declares self-export, so the declared flag no longer tells the truth.
+  "RS-13": ["8.L2046a"],
 };
 
 for (const fault of RESOURCE_FAULTS) {

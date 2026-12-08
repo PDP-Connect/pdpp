@@ -306,6 +306,9 @@ const PER_RECORD_CASES: ReadonlySet<string> = new Set([
   "RS-23e/blob-fetch-requires-instance-id",
   // One challenge exchange decides the RFC 9728 pointer, scheme and rejected-token clauses as separate observations.
   "RS-16a/protected-resource-metadata-and-challenge",
+  // One metadata read and two query reads decide the token-kind list (8.L2045a) and the self-export flag (8.L2046a)
+  // as separate observations.
+  "8.L2045a/metadata-token-kinds-and-self-export-match-reads",
   // One blob exchange decides the readable-reference rule as separate refusals, not as one verdict.
   "RS-18a/blob-served-only-through-a-readable-reference",
   // One refresh exchange decides rotation, family linkage, successor activity and the refresh-issued lifetime as separate observations.
