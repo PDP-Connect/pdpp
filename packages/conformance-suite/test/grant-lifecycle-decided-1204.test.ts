@@ -279,6 +279,35 @@ describe("AS-10 counts only a client-error refusal of the consumed grant", () =>
     }
   });
 
+  it("an in-process refusal passes with no request cited; an in-process issuance fails; a wire decision with no request does not pass", async () => {
+    const { adapter, close } = await rig(conforming);
+    const decide = async (
+      make: (grantId: string) => Awaited<ReturnType<NonNullable<TargetAdapter["reissueAgainstConsumedGrant"]>>>
+    ) => {
+      const patched: TargetAdapter = {
+        ...adapter,
+        reissueAgainstConsumedGrant: (grantId) => Promise.resolve(make(grantId)),
+      };
+      return await runCase(caseOf("AS-10/single-use-grant-consumed"), makeContext(patched, [STREAM]));
+    };
+    try {
+      const refused = await decide((grantId) => ({ kind: "refused", grantId, inProcess: true }));
+      assert.equal(refused.outcome, "pass", refused.detail ?? "");
+      assert.deepEqual(refused.evidence ?? [], []);
+      const issued = await decide((grantId) => ({ kind: "issued", grantId, accessToken: "another", inProcess: true }));
+      assert.equal(issued.outcome, "fail", issued.detail ?? "");
+      const bare = await decide(
+        (grantId) =>
+          ({ kind: "refused", grantId }) as unknown as Awaited<
+            ReturnType<NonNullable<TargetAdapter["reissueAgainstConsumedGrant"]>>
+          >
+      );
+      assert.equal(bare.outcome, "not-verified");
+    } finally {
+      close();
+    }
+  });
+
   it("a throttle, an outage or a success status is not a refusal of the consumed grant", async () => {
     for (const status of [429, 500, 503, 408, undefined]) {
       // biome-ignore lint/performance/noAwaitInLoops: Each run opens and closes a separate test service.

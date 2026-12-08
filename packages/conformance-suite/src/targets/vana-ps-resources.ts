@@ -22,6 +22,7 @@ import type {
   ResourcesFamily,
   ResourceWrite,
 } from "../harness/families/resources.ts";
+import { capturedExchanges } from "../harness/http.ts";
 import { ObservedConformanceFailure } from "../harness/observed-conformance-failure.ts";
 import { MissingFamilyInput } from "../harness/runner.ts";
 import { DEFAULT_NAMES, resourceData } from "../harness/standins/resources-data.ts";
@@ -364,20 +365,20 @@ export function vanaResources(config: VanaResourcesConfig, http: Fetch = fetch):
       const reviewedStreams = object(reviewed.data).streams;
       throw new ObservedConformanceFailure(
         `The decoded owner review did not preserve the requested selection (${mismatch}).`,
-        [
-          {
-            request: { method: "GET", url: "owner review: requested selection", headers: {} },
-            response: {
-              status: reviewResult.status,
-              headers: {},
-              body: JSON.stringify({
-                requestedStreamCount: streams.length,
-                reviewedStreamCount: Array.isArray(reviewedStreams) ? reviewedStreams.length : null,
-                mismatch,
-              }),
-            },
+        // The review GET the adapter made, shape-only. The suite's URL redaction decides what of the
+        // session path is published; when it publishes nothing the failure carries no exchange.
+        capturedExchanges({
+          request: {
+            method: "GET",
+            url: `${base}/pdpp/v1/authorize/${encodeURIComponent(session.sessionId)}/review`,
+            headerNames: ["authorization"],
           },
-        ]
+          status: reviewResult.status,
+          body: {
+            requestedStreamCount: streams.length,
+            reviewedStreamCount: Array.isArray(reviewedStreams) ? reviewedStreams.length : null,
+          },
+        })
       );
     }
     const approved = await http(`${base}/pdpp/v1/authorize/${encodeURIComponent(session.sessionId)}/approve`, {

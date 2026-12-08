@@ -12,6 +12,7 @@
 // later reads and management of the grant after approval are not observed; and approval-surface
 // wording that does not match the policy's own labels needs human review.
 
+import { capturedExchanges } from "../harness/http.ts";
 import type {
   GrantorBinding,
   RepresentativeApprovalTrace,
@@ -54,11 +55,16 @@ const sameSet = (left: readonly GrantorBinding[], right: readonly GrantorBinding
 
 type Trace = RepresentativeApprovalTrace;
 
-/** Run a check against the approval trace. A missing hook or a grant without `grantors` is unverified. */
+/**
+ * Run a check against the approval trace. A missing hook or a grant without `grantors` is unverified.
+ * `decidedByGrant` marks a check whose verdict rests on the grant the client received: a pass then cites
+ * the exchange that delivered it. A check that rests on the AS's own event order or surfaces stays bare.
+ */
 function approvalCase(
   slug: string,
   assertion: string,
-  check: (trace: Trace, listed: readonly GrantorBinding[]) => CaseVerdict
+  check: (trace: Trace, listed: readonly GrantorBinding[]) => CaseVerdict,
+  decidedByGrant = false
 ): ConformanceCase {
   return selectionCase("AS-23", slug, assertion, async (fixture) => {
     const trace = await fixture.representativeApproval?.();
@@ -66,9 +72,11 @@ function approvalCase(
       return unverified("Requires a completed ordinary representative approval and the AS's own approval records.");
     }
     const listed = bindings(trace.grant.grantors);
-    return listed
-      ? check(trace, listed)
-      : unverified("The observed grant listed no `grantors`, so it is not a representative approval.");
+    if (!listed) {
+      return unverified("The observed grant listed no `grantors`, so it is not a representative approval.");
+    }
+    const verdict = check(trace, listed);
+    return decidedByGrant && verdict.outcome === "pass" ? pass(capturedExchanges(trace.exchange)) : verdict;
   });
 }
 
@@ -215,7 +223,8 @@ export const REPRESENTATIVE_APPROVAL_CASES: readonly ConformanceCase[] = [
   approvalCase(
     "each-listed-grantor-approves-the-same-final-revision-before-issuance",
     "The AS lists exactly the authenticated grantors whose approvals it accepted, each approving one immutable final review revision that the artifact and retained evidence also bind, and issues the grant only after the last approval.",
-    evaluateSameRevisionBeforeIssuance
+    evaluateSameRevisionBeforeIssuance,
+    true
   ),
   approvalCase(
     "authority-is-verified-before-subject-information-and-approval",
@@ -225,7 +234,8 @@ export const REPRESENTATIVE_APPROVAL_CASES: readonly ConformanceCase[] = [
   approvalCase(
     "artifact-and-retained-evidence-bind-each-grantor-and-capacity",
     "The final approval artifact, retained consent evidence and issued grant bind the same grantor identifier and capacity pairs under which the grantors approved.",
-    evaluateBoundGrantors
+    evaluateBoundGrantors,
+    true
   ),
   approvalCase(
     "approval-surface-states-the-subject-and-capacity",
@@ -235,7 +245,8 @@ export const REPRESENTATIVE_APPROVAL_CASES: readonly ConformanceCase[] = [
   approvalCase(
     "grantor-identity-never-becomes-the-subject",
     "The grant, artifact and retained evidence keep the seeded data subject in `subject` and never record a grantor's identity as the subject.",
-    evaluateSubjectSeparation
+    evaluateSubjectSeparation,
+    true
   ),
   selectionCase(
     "AS-23",
@@ -243,9 +254,11 @@ export const REPRESENTATIVE_APPROVAL_CASES: readonly ConformanceCase[] = [
     "An authenticated grantor whom the authority policy does not authorize sees no subject-specific information, has no approval accepted and leads to no grant.",
     async (fixture) => {
       const trace = await fixture.representativeRefusal?.();
-      return trace
-        ? evaluateRefusal(trace)
-        : unverified("Requires an authenticated grantor outside the authority policy.");
+      if (!trace) {
+        return unverified("Requires an authenticated grantor outside the authority policy.");
+      }
+      const verdict = evaluateRefusal(trace);
+      return verdict.outcome === "pass" ? pass(capturedExchanges(trace.exchange)) : verdict;
     }
   ),
 ];

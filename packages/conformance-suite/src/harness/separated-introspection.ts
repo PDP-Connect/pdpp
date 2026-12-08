@@ -1,9 +1,16 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-/** Captured JSON from one real HTTP exchange, without transport credentials. Token results may contain disposable synthetic credentials. */
+import type { CapturedRequest } from "./http-evidence-shape.ts";
+
+/**
+ * Captured JSON from one real HTTP exchange, without transport credentials. Token results may contain
+ * disposable synthetic credentials. `request` is the request the adapter made for this answer (method,
+ * URL, header names). A verdict that rests on the exchange cites it only when it is present.
+ */
 export interface IntrospectionExchange {
   readonly body: unknown;
+  readonly request?: CapturedRequest;
   readonly status: number;
 }
 

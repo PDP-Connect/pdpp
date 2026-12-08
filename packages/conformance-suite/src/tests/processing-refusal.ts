@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { capturedExchanges } from "../harness/http.ts";
 import { fail, pass } from "../harness/runner.ts";
 import { unverified } from "./held-data.ts";
 import { deploymentCase, object } from "./lifecycle-case.ts";
@@ -123,9 +124,11 @@ export const PROCESSING_REFUSAL = deploymentCase(
       typeof object(positive.body).access_token === "string" &&
       Boolean(object(positive.body).access_token);
     const decisions = new Set<ReturnType<typeof classify>>();
+    const refusals = [positive];
     for (const value of MALFORMED_PERMISSIONS) {
       // biome-ignore lint/performance/noAwaitInLoops: Each attempt starts a new isolated authorization.
       const reply = await fixture.authorizeDetails([{ ...fixture.ordinaryDetail, processing_permissions: value }]);
+      refusals.push(reply);
       if (issuesCredential(reply)) {
         return fail("A malformed permission request was answered with a credential or grant.");
       }
@@ -141,6 +144,6 @@ export const PROCESSING_REFUSAL = deploymentCase(
       ? unverified(
           "A malformed permission request got an answer that is neither a credential nor a structured OAuth refusal (a redirect, a 2xx or 5xx without a credential, or an undecodable body)."
         )
-      : pass();
+      : pass(capturedExchanges(...refusals));
   }
 );

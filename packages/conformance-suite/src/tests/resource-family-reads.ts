@@ -6,8 +6,11 @@
 import type { ResourcesFamily } from "../harness/families/resources.ts";
 import type { PdppResponse } from "../harness/http.ts";
 import type { FamilyCase } from "../harness/runner.ts";
+import { MissingFamilyInput } from "../harness/runner.ts";
+import type { AssertionOutcome } from "../report/result.ts";
 import {
   dataOf,
+  decodedListReply,
   decodedRecordReply,
   defineCase,
   errorOf,
@@ -15,9 +18,12 @@ import {
   grantOf,
   idsOf,
   instanceQuery,
+  joinOutcomes,
   Observation,
   object,
+  observeLeg,
   resourceDecision,
+  worst,
 } from "./resource-family-kit.ts";
 
 /** Equal as multisets: a value listed twice is not the same as two different values. */
@@ -31,7 +37,7 @@ const ids = (response: PdppResponse) => dataOf(response).map((row) => String(row
 
 const timeByType = defineCase("time-bounds-follow-the-frozen-type", ["RS-22a"], async (family) => {
   const { instances, time } = family.fixture.cast;
-  const seen = new Observation("Time-constrained client reads");
+  const seen = new Observation("Time-constrained client reads", true);
   for (const entry of time.probes) {
     // biome-ignore lint/performance/noAwaitInLoops: each iteration records its exchange on the shared Observation, so the evidence order must follow the probe order.
     const { token } = await grantOf(family, [
@@ -41,8 +47,8 @@ const timeByType = defineCase("time-bounds-follow-the-frozen-type", ["RS-22a"], 
     seen.expectResponse(
       list,
       list.status === 200 && sameSet(ids(list), entry.expected),
-      `The read bounded by ${entry.label} returned ${entry.expected.join(", ")}.`,
-      `The read bounded by ${entry.label} returned ${ids(list).join(", ") || list.status}, not ${entry.expected.join(", ")}.`,
+      "The time-bounded read returned the expected fixture records.",
+      "The time-bounded read did not return the expected fixture records.",
       "A protocol decision for the list resource-server reply"
     );
   }
@@ -54,7 +60,7 @@ const invalidExcluded = defineCase(
   ["RS-22c", "RS-22a"],
   async (family) => {
     const { instances, time } = family.fixture.cast;
-    const seen = new Observation("Reads under a time constraint");
+    const seen = new Observation("Reads under a time constraint", true);
     for (const entry of time.constrained) {
       if (seen.failed) {
         return seen.outcome();
@@ -102,7 +108,7 @@ const invalidExcluded = defineCase(
           sync,
           sync.status === 200 && sameSet(ids(sync), entry.synced),
           "An incremental sync disclosed only records with a valid time.",
-          `An incremental sync returned ${ids(sync).join(", ") || sync.status}, not ${entry.synced.join(", ")}.`,
+          "An incremental sync did not match the expected time-constrained records.",
           "A protocol decision for the sync resource-server reply"
         );
       }
@@ -113,7 +119,7 @@ const invalidExcluded = defineCase(
 
 const instanceHandles = defineCase("instance-handles-on-records-and-reads", ["RS-23a"], async (family) => {
   const { instances, records, streams: names, titles } = family.fixture.cast;
-  const seen = new Observation("Reads over a grant that lists two instances");
+  const seen = new Observation("Reads over a grant that lists two instances", true);
   const listed = [instances.first, instances.second];
   const { token } = await grantOf(family, [{ name: names.primary, fields: ["id", "title"], instanceIds: listed }]);
   const list = await seen.get(family, `/streams/${names.primary}/records`, { token, query: { limit: "100" } });
@@ -123,9 +129,7 @@ const instanceHandles = defineCase("instance-handles-on-records-and-reads", ["RS
       dataOf(list).length > 0 &&
       dataOf(list).every((row) => typeof row.instance_id === "string" && listed.includes(row.instance_id)),
     "Every record carried one of the handles its grant lists.",
-    `A listed record carried ${dataOf(list)
-      .map((row) => JSON.stringify(row.instance_id))
-      .join(", ")}, not one of the grant's handles (${listed.join(", ")}).`,
+    "A listed record had a handle outside the grant.",
     "A protocol decision for the list resource-server reply"
   );
   const handleOf = (instance: string) =>
@@ -134,10 +138,8 @@ const instanceHandles = defineCase("instance-handles-on-records-and-reads", ["RS
     object(handleOf(instances.first)?.data).title === titles.sharedFirst &&
       object(handleOf(instances.second)?.data).title === titles.sharedSecond,
     "The same key in two instances carried the handle of the instance that holds it.",
-    `The shared record's rows did not pair each title with its own instance handle (${dataOf(list)
-      .filter((row) => row.id === records.shared)
-      .map((row) => `${String(row.instance_id)}=${String(object(row.data).title)}`)
-      .join(", ")}).`
+    "The shared record's rows did not pair each title with its own instance handle.",
+    decodedListReply(list) ? [list] : []
   );
   const missing = await seen.get(family, `/streams/${names.primary}/records/${records.shared}`, { token });
   seen.expectResponse(
@@ -196,9 +198,7 @@ async function observeSyncHandles(family: ResourcesFamily, seen: Observation, to
       dataOf(first).length > 0 &&
       dataOf(first).every((row) => typeof row.instance_id === "string" && listed.includes(row.instance_id)),
     "Every record in a sync session carried one of the grant's handles.",
-    `A record in a sync session carried ${dataOf(first)
-      .map((row) => JSON.stringify(row.instance_id))
-      .join(", ")}, not one of the grant's handles.`,
+    "A sync record carried a handle that was not one of the grant's handles.",
     "A protocol decision for the first resource-server reply"
   );
   if (typeof resume !== "string") {
@@ -221,18 +221,20 @@ async function observeSyncHandles(family: ResourcesFamily, seen: Observation, to
     second,
     second.status === 200 && gone?.instance_id === instances.first,
     "A tombstone carried the handle of the instance the record was removed from.",
-    `The resumed sync returned ${second.status}; the tombstone of ${records.deletable} carried ${JSON.stringify(gone?.instance_id)}, not ${instances.first}${gone ? "" : " (no tombstone was served)"}.`,
+    "The resumed sync did not provide the fixture tombstone with its expected instance handle.",
     "A protocol decision for the second resource-server reply"
   );
 }
 
-const blobInstance = defineCase("blob-fetch-requires-instance-id", ["RS-23e", "RS-23a"], async (family) => {
+const blobInstance = defineCase("blob-fetch-requires-instance-id", ["RS-23e", "8.15-1", "8.15-2"], async (family) => {
   const { instances, records, streams: names } = family.fixture.cast;
-  const seen = new Observation("Blob fetch");
+  const located = new Observation("Blob reference on a record read", true);
+  const selected = new Observation("Blob fetch with instance_id", true);
+  const bare = new Observation("Blob fetch without instance_id", true);
   const { token } = await grantOf(family, [
     { name: names.primary, fields: ["id", "blob_ref"], instanceIds: [instances.first] },
   ]);
-  const read = await seen.get(family, `/streams/${names.primary}/records/${records.blobbed}`, {
+  const read = await located.get(family, `/streams/${names.primary}/records/${records.blobbed}`, {
     token,
     query: instanceQuery(family, instances.first),
   });
@@ -240,16 +242,21 @@ const blobInstance = defineCase("blob-fetch-requires-instance-id", ["RS-23e", "R
   if (fetchUrl === undefined) {
     const body = object(object(read.json).data);
     if (read.status === 200 && typeof body.id === "string" && typeof body.instance_id === "string") {
-      seen.expect(false, "", "The decoded record's blob_ref carried no fetch_url.");
-      return seen.outcome();
+      located.expect(false, "", "The decoded record's blob_ref carried no fetch_url.");
+    } else {
+      located.unresolved("A decoded seed record with its fixture blob reference.");
     }
-    return seen.unobservable("A decoded seed record with its fixture blob reference.");
+    const blocked: AssertionOutcome = {
+      outcome: "not-verified",
+      missingInput: "A blob fetch_url to test, from the record read",
+    };
+    return { byRecord: { "RS-23e": located.outcome(), "8.15-1": blocked, "8.15-2": blocked } };
   }
-  seen.expectResponse(
+  located.expectResponse(
     read,
     read.status === 200 && new URL(fetchUrl).searchParams.get("instance_id") === instances.first,
     "The injected fetch_url carries the instance_id of the record's instance.",
-    `The record read returned ${read.status}; its fetch_url carried instance_id ${JSON.stringify(new URL(fetchUrl).searchParams.get("instance_id"))}, not ${instances.first}.`,
+    "The record read did not supply the expected instance selector in the blob reference.",
     "A protocol decision for the read resource-server reply"
   );
   // The intact URL must fetch the blob, or a refusal of the bare URL shows nothing about the selector.
@@ -257,55 +264,75 @@ const blobInstance = defineCase("blob-fetch-requires-instance-id", ["RS-23e", "R
   const expectedBlob = family.fixture.blobs.find(
     ({ recordId, instanceId }) => recordId === records.blobbed && instanceId === instances.first
   );
-  if (!expectedBlob?.bytes) {
-    return seen.unobservable("The independently named blob fixture and its bytes.");
-  }
-  const known = expectedBlob.bytes;
-  const control = await seen.raw(family, fetchUrl, { token });
-  const controlMatches =
-    blobId === expectedBlob.id && control.status === 200 && Buffer.from(control.body).equals(Buffer.from(known));
-  if (!controlMatches) {
-    const refusal = errorOf(control);
-    if (
-      control.status >= 400 &&
-      control.status < 500 &&
-      ![408, 429].includes(control.status) &&
-      typeof refusal.code === "string" &&
-      typeof refusal.type === "string"
-    ) {
-      seen.expect(false, "", "The server refused the intact blob URL for the authorized fixture.");
-      return seen.outcome();
+  const known = expectedBlob?.bytes;
+  let controlPassed = false;
+  const selectedOutcome = await observeLeg(selected, async () => {
+    if (!expectedBlob || known === undefined) {
+      throw new MissingFamilyInput("The independently named blob fixture and its bytes.");
     }
-    if (control.status === 200 && control.body.length > 0) {
-      seen.expect(false, "", "The decoded intact blob response did not match the known fixture bytes or identity.");
-      return seen.outcome();
+    const control = await selected.raw(family, fetchUrl, { token });
+    const controlMatches =
+      blobId === expectedBlob.id && control.status === 200 && Buffer.from(control.body).equals(Buffer.from(known));
+    if (!controlMatches) {
+      const refusal = errorOf(control);
+      if (
+        control.status >= 400 &&
+        control.status < 500 &&
+        ![408, 429].includes(control.status) &&
+        typeof refusal.code === "string" &&
+        typeof refusal.type === "string"
+      ) {
+        selected.expect(false, "", "The server refused the intact blob URL for the authorized fixture.");
+        return;
+      }
+      if (control.status === 200 && control.body.length > 0) {
+        selected.expect(
+          false,
+          "",
+          "The decoded intact blob response did not match the known fixture bytes or identity."
+        );
+        return;
+      }
+      throw new MissingFamilyInput("A working blob URL control with the known bytes and instance handle.");
     }
-    return seen.unobservable("A working blob URL control with the known bytes and instance handle.");
-  }
-  const bare = new URL(fetchUrl);
-  bare.searchParams.delete("instance_id");
-  const response = await seen.raw(family, bare.href, { token });
-  const error = errorOf(response);
-  const decision =
-    response.status >= 400 &&
-    response.status < 500 &&
-    ![408, 429].includes(response.status) &&
-    typeof error.code === "string" &&
-    typeof error.type === "string";
-  const served = response.status === 200 && Buffer.from(response.body).equals(Buffer.from(known));
-  seen.expectDecision(
-    decision || served
-      ? { decision: "decoded", matches: response.status === 400 && error.code === "invalid_request" }
-      : { decision: "missing", missingInput: "a decoded missing-instance refusal or the known blob bytes" },
-    "A blob request without instance_id was rejected.",
-    "A decoded blob response without instance_id did not satisfy the required refusal."
-  );
-  return seen.outcome();
+    controlPassed = true;
+    selected.expect(true, "The intact blob URL with instance_id served the known fixture bytes.", "", [control]);
+  });
+  const bareOutcome = await observeLeg(bare, async () => {
+    if (!controlPassed || known === undefined) {
+      throw new MissingFamilyInput("A working blob URL control with the known bytes and instance handle.");
+    }
+    const bareUrl = new URL(fetchUrl);
+    bareUrl.searchParams.delete("instance_id");
+    const response = await bare.raw(family, bareUrl.href, { token });
+    const error = errorOf(response);
+    const decision =
+      response.status >= 400 &&
+      response.status < 500 &&
+      ![408, 429].includes(response.status) &&
+      typeof error.code === "string" &&
+      typeof error.type === "string";
+    const served = response.status === 200 && Buffer.from(response.body).equals(Buffer.from(known));
+    bare.expectDecision(
+      decision || served
+        ? { decision: "decoded", reply: response, matches: response.status === 400 && error.code === "invalid_request" }
+        : { decision: "missing", missingInput: "a decoded missing-instance refusal or the known blob bytes" },
+      "A blob request without instance_id was rejected.",
+      "A decoded blob response without instance_id did not satisfy the required refusal."
+    );
+  });
+  return {
+    byRecord: {
+      "RS-23e": joinOutcomes([located.outcome(), selectedOutcome, bareOutcome]),
+      "8.15-1": joinOutcomes([selectedOutcome, bareOutcome]),
+      "8.15-2": bareOutcome,
+    },
+  };
 });
 
-const noNulls = defineCase("withheld-members-are-absent", ["RS-26a"], async (family) => {
+const noNulls = defineCase("withheld-members-are-absent", ["RS-26a", "4.3-3", "4.7-20"], async (family) => {
   const { instances, streams: names } = family.fixture.cast;
-  const seen = new Observation("Client projection");
+  const seen = new Observation("Client projection", true);
   const { token } = await grantOf(family, [
     { name: names.primary, fields: ["id", "title"], instanceIds: [instances.first] },
   ]);
@@ -316,75 +343,99 @@ const noNulls = defineCase("withheld-members-are-absent", ["RS-26a"], async (fam
       dataOf(list).length > 0 &&
       dataOf(list).every((row) => sameSet(keys(row.data), ["id", "title"])),
     "Disclosed data held only granted members, with nothing standing in for withheld ones.",
-    `A record carried members beyond the grant (${dataOf(list)
-      .map((row) => keys(row.data).join("+"))
-      .join(" | ")}); a withheld member must be absent, not null.`,
+    "A record carried members beyond the grant.",
     "A protocol decision for the list resource-server reply"
   );
   return seen.outcome();
 });
 
-const requiredFloor = defineCase("required-fields-survive-narrowing", ["RS-30c"], async (family) => {
-  const { instances, streams: names } = family.fixture.cast;
-  const seen = new Observation("Sparse fieldset under a grant");
-  const { token } = await grantOf(family, [
-    { name: names.primary, fields: ["id", "title", "body"], instanceIds: [instances.first] },
-  ]);
-  const list = await seen.get(family, `/streams/${names.primary}/records`, {
-    token,
-    query: { fields: "title", limit: "100" },
-  });
-  seen.expectResponse(
-    list,
-    list.status === 200 &&
-      dataOf(list).length > 0 &&
-      dataOf(list).every(
-        (row) => typeof object(row.data).id === "string" && typeof object(row.data).title === "string"
-      ),
-    "A sparse request kept the grant's required id with the requested title.",
-    `A sparse request returned members ${dataOf(list)
-      .map((row) => keys(row.data).join("+"))
-      .join(" | ")}; the required field must stay in every projection.`,
-    "A protocol decision for the list resource-server reply"
-  );
-  return seen.outcome();
-});
+const requiredFloor = defineCase(
+  "required-fields-survive-narrowing",
+  ["RS-30c", "8.L2223b", "4.3-1"],
+  async (family) => {
+    const { instances, streams: names } = family.fixture.cast;
+    const seen = new Observation("Sparse fieldset under a grant", true);
+    const { token } = await grantOf(family, [
+      { name: names.primary, fields: ["id", "title", "body"], instanceIds: [instances.first] },
+    ]);
+    const list = await seen.get(family, `/streams/${names.primary}/records`, {
+      token,
+      query: { fields: "title", limit: "100" },
+    });
+    seen.expectResponse(
+      list,
+      list.status === 200 &&
+        dataOf(list).length > 0 &&
+        dataOf(list).every(
+          (row) => typeof object(row.data).id === "string" && typeof object(row.data).title === "string"
+        ),
+      "A sparse request kept the grant's required id with the requested title.",
+      "A sparse request dropped the grant's required id or the requested title.",
+      "A protocol decision for the list resource-server reply"
+    );
+    return seen.outcome();
+  }
+);
 
-const mixedFields = defineCase("mixed-fields-request-refused-whole", ["RS-31a"], async (family) => {
-  const { instances, streams: names } = family.fixture.cast;
-  const seen = new Observation("Client list with granted and ungranted fields");
-  const { token } = await grantOf(family, [
-    { name: names.primary, fields: ["id", "title"], instanceIds: [instances.first] },
-  ]);
-  const response = await seen.get(family, `/streams/${names.primary}/records`, {
-    token,
-    query: { fields: "title,body,created_at" },
-  });
-  const error = errorOf(response);
-  const message = String(error.message ?? "");
-  const fieldTokens = message.match(/[A-Za-z_][A-Za-z0-9_]*/gu) ?? [];
-  const named = [...new Set(fieldTokens.filter((field) => ["title", "body", "created_at"].includes(field)))];
-  seen.expectResponse(
-    response,
-    response.status === 403 &&
-      error.code === "field_not_granted" &&
-      error.param === "fields" &&
-      object(response.json).data === undefined,
-    "The whole read was refused as field_not_granted with no records.",
-    `The mixed request returned ${response.status} ${String(error.code)}; it must be 403 field_not_granted with no records.`,
-    "A protocol decision for the response resource-server reply"
-  );
-  seen.expect(
-    sameSet(named, ["body", "created_at"]),
-    "The error named exactly the ungranted fields.",
-    `The error message "${message}" did not name exactly body and created_at.`
-  );
-  return seen.outcome();
-});
+// One exchange, three observations: the whole-read refusal decides RS-31a, 8.L2223a and 4.7-16; the
+// error's `param` and its named fields decide 4.7-17a and 4.7-17b, and are judged on their own.
+const mixedFields: FamilyCase<"resources"> = {
+  ...defineCase(
+    "mixed-fields-request-refused-whole",
+    ["RS-31a", "8.L2223a", "4.7-16", "4.7-17a", "4.7-17b"],
+    async (family) => {
+      const { instances, streams: names } = family.fixture.cast;
+      const refusal = new Observation("Client list with granted and ungranted fields", true);
+      const param = new Observation("Error param of the mixed fields refusal", true);
+      const message = new Observation("Error message of the mixed fields refusal", true);
+      const { token } = await grantOf(family, [
+        { name: names.primary, fields: ["id", "title"], instanceIds: [instances.first] },
+      ]);
+      const response = await refusal.get(family, `/streams/${names.primary}/records`, {
+        token,
+        query: { fields: "title,body,created_at" },
+      });
+      param.adopt(refusal, response);
+      message.adopt(refusal, response);
+      const error = errorOf(response);
+      const fieldTokens = String(error.message ?? "").match(/[A-Za-z_][A-Za-z0-9_]*/gu) ?? [];
+      const named = [...new Set(fieldTokens.filter((field) => ["title", "body", "created_at"].includes(field)))];
+      refusal.expectResponse(
+        response,
+        response.status === 403 && error.code === "field_not_granted" && object(response.json).data === undefined,
+        "The whole read was refused as field_not_granted with no records.",
+        "The mixed request did not yield 403 field_not_granted with no records.",
+        "A protocol decision for the response resource-server reply"
+      );
+      param.expect(
+        error.param === "fields",
+        "The error's param was fields.",
+        "The error's param was not fields.",
+        response.json === undefined ? [] : [response]
+      );
+      message.expect(
+        sameSet(named, ["body", "created_at"]),
+        "The error named exactly the ungranted fields.",
+        "The error message did not name exactly body and created_at.",
+        response.json === undefined ? [] : [response]
+      );
+      return {
+        byRecord: {
+          "RS-31a": refusal.outcome(),
+          "8.L2223a": refusal.outcome(),
+          "4.7-16": refusal.outcome(),
+          "4.7-17a": param.outcome(),
+          "4.7-17b": message.outcome(),
+        },
+      };
+    }
+  ),
+  verdict: "per-record",
+};
 
-const sameRefusal = defineCase("existing-and-invented-names-refused-alike", ["RS-32a"], async (family) => {
+const sameRefusal = defineCase("existing-and-invented-names-refused-alike", ["RS-32a", "4.7-18"], async (family) => {
   const { instances, streams: names } = family.fixture.cast;
-  const seen = new Observation("Two refusals that differ only in the ungranted name");
+  const seen = new Observation("Two refusals that differ only in the ungranted name", true);
   const { token } = await grantOf(family, [
     { name: names.primary, fields: ["id", "title"], instanceIds: [instances.first] },
   ]);
@@ -415,63 +466,88 @@ const sameRefusal = defineCase("existing-and-invented-names-refused-alike", ["RS
   seen.expect(
     refused(existing) && refused(invented),
     "Both requests were refused as field_not_granted with no records.",
-    `The refusals were ${existing.status} and ${invented.status}; each must be 403 field_not_granted with no records.`
+    `The refusals were ${existing.status} and ${invented.status}; each must be 403 field_not_granted with no records.`,
+    [existing, invented].filter((reply) => typeof errorOf(reply).code === "string")
   );
   seen.expect(
     shape(existing, "body") === shape(invented, "zzzzzz"),
     "A schema-known and an invented ungranted name were refused identically.",
-    `The refusals differed: ${shape(existing, "body")} against ${shape(invented, "zzzzzz")}.`
+    "The normalized refusals differed.",
+    [existing, invented].filter((reply) => typeof errorOf(reply).code === "string")
   );
   return seen.outcome();
 });
 
-const defaultOrder = defineCase("list-order-follows-the-frozen-sort-field", ["RS-33a"], async (family) => {
-  const { instances, streams: names, orders } = family.fixture.cast;
-  const seen = new Observation("List order under two grants");
-  const keyed = await grantOf(family, [
-    { name: names.primary, fields: ["id", "title"], instanceIds: [instances.first, instances.second] },
-  ]);
-  const dated = await grantOf(family, [
-    { name: names.primary, fields: ["id", "title", "created_at"], instanceIds: [instances.first, instances.second] },
-  ]);
-  const order = (response: PdppResponse) => idsOf(response).join(" ");
-  const withoutField = await seen.get(family, `/streams/${names.primary}/records`, {
-    token: keyed.token,
-    query: { limit: "100" },
-  });
-  const keyDesc = orders.key.join(" ");
-  seen.expectResponse(
-    withoutField,
-    withoutField.status === 200 && order(withoutField) === keyDesc,
-    "Without the cursor field the list followed descending instance and key.",
-    `Without the cursor field the read returned ${withoutField.status} in order ${order(withoutField)}, not ${keyDesc}.`,
-    "A protocol decision for the withoutField resource-server reply"
-  );
-  const ascending = await seen.get(family, `/streams/${names.primary}/records`, {
-    token: keyed.token,
-    query: { limit: "100", order: "asc" },
-  });
-  seen.expectResponse(
-    ascending,
-    ascending.status === 200 && order(ascending) === keyDesc.split(" ").reverse().join(" "),
-    "order=asc reversed the key order.",
-    `order=asc returned ${ascending.status} ${order(ascending)}.`,
-    "A protocol decision for the ascending resource-server reply"
-  );
-  const withField = await seen.get(family, `/streams/${names.primary}/records`, {
-    token: dated.token,
-    query: { limit: "100" },
-  });
-  const dateDesc = orders.time.join(" ");
-  seen.expectResponse(
-    withField,
-    withField.status === 200 && order(withField) === dateDesc,
-    "With the cursor field granted the list followed the frozen sort field, invalid values last.",
-    `With the cursor field granted the read returned ${withField.status} in order ${order(withField)}, not ${dateDesc}.`,
-    "A protocol decision for the withField resource-server reply"
-  );
-  return seen.outcome();
-});
+// Three observations: the default key order decides RS-33a, 8.L2245d and 8.L2220a (its direction
+// judged with the explicit `order=asc`); the frozen sort field decides 8.L2245b.
+const defaultOrder: FamilyCase<"resources"> = {
+  ...defineCase(
+    "list-order-follows-the-frozen-sort-field",
+    ["RS-33a", "8.L2245d", "8.L2220a", "8.L2245b"],
+    async (family) => {
+      const { instances, streams: names, orders } = family.fixture.cast;
+      const keyed = new Observation("List order without the cursor field", true);
+      const direction = new Observation("List order under order=asc without the cursor field", true);
+      const dated = new Observation("List order with the cursor field granted", true);
+      const byKey = await grantOf(family, [
+        { name: names.primary, fields: ["id", "title"], instanceIds: [instances.first, instances.second] },
+      ]);
+      const byDate = await grantOf(family, [
+        {
+          name: names.primary,
+          fields: ["id", "title", "created_at"],
+          instanceIds: [instances.first, instances.second],
+        },
+      ]);
+      const order = (response: PdppResponse) => idsOf(response).join(" ");
+      const withoutField = await keyed.get(family, `/streams/${names.primary}/records`, {
+        token: byKey.token,
+        query: { limit: "100" },
+      });
+      const keyDesc = orders.key.join(" ");
+      keyed.expectResponse(
+        withoutField,
+        withoutField.status === 200 && order(withoutField) === keyDesc,
+        "Without the cursor field the list followed descending instance and key.",
+        "The list did not fall back to descending record-key order.",
+        "A protocol decision for the withoutField resource-server reply"
+      );
+      const ascending = await direction.get(family, `/streams/${names.primary}/records`, {
+        token: byKey.token,
+        query: { limit: "100", order: "asc" },
+      });
+      direction.expectResponse(
+        ascending,
+        ascending.status === 200 && order(ascending) === keyDesc.split(" ").reverse().join(" "),
+        "order=asc reversed the key order.",
+        "Ascending order did not follow the expected key order.",
+        "A protocol decision for the ascending resource-server reply"
+      );
+      const withField = await dated.get(family, `/streams/${names.primary}/records`, {
+        token: byDate.token,
+        query: { limit: "100" },
+      });
+      const dateDesc = orders.time.join(" ");
+      dated.expectResponse(
+        withField,
+        withField.status === 200 && order(withField) === dateDesc,
+        "With the cursor field granted the list followed the frozen sort field, invalid values last.",
+        "The list did not follow the expected time order when the sort field was granted.",
+        "A protocol decision for the withField resource-server reply"
+      );
+      const defaultDirection = worst(keyed.outcome(), direction.outcome());
+      return {
+        byRecord: {
+          "RS-33a": keyed.outcome(),
+          "8.L2245d": defaultDirection,
+          "8.L2220a": defaultDirection,
+          "8.L2245b": dated.outcome(),
+        },
+      };
+    }
+  ),
+  verdict: "per-record",
+};
 
 export const READ_CASES: readonly FamilyCase<"resources">[] = [
   timeByType,

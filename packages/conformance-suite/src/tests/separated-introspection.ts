@@ -3,6 +3,7 @@
 
 import { isDeepStrictEqual } from "node:util";
 import { grantSchemaViolations } from "../harness/grant-schema.ts";
+import { capturedExchanges } from "../harness/http.ts";
 import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
 import { fail, pass, topologyGate, unverified } from "../harness/runner.ts";
 import type {
@@ -172,6 +173,9 @@ function clientSubject(capture: IntrospectedIssuance): unknown {
   return object(coreGrant(capture.tokenResult.body)?.subject)?.id;
 }
 
+/** The two exchanges one read rests on: the AS context the RS used, and the RS result the client got. */
+const readExchanges = ({ introspection, result }: IntrospectedRead) => capturedExchanges(introspection, result);
+
 function queryMatches(left: IntrospectedRead, right: IntrospectedRead): boolean {
   return left.contract === right.contract && isDeepStrictEqual(left.selection, right.selection);
 }
@@ -223,7 +227,7 @@ function faultOutcome(
     return unverified(`Requires a captured ${fault} result with the same ordinary read and the declared local fault.`);
   }
   return judgment(capture.result)
-    ? pass()
+    ? pass(readExchanges(capture))
     : fail(`The RS did not reject the captured ${fault} context with the required outcome.`);
 }
 
@@ -262,7 +266,7 @@ function faultsResult(verdicts: readonly CaseVerdict[]): CaseVerdict {
   return (
     verdicts.find((verdict) => verdict.outcome === "fail") ??
     verdicts.find((verdict) => verdict.outcome === "not-verified") ??
-    pass()
+    pass(verdicts.flatMap((verdict) => (verdict.outcome === "pass" ? (verdict.evidence ?? []) : [])))
   );
 }
 
@@ -359,7 +363,7 @@ function frozenProjection(evidence: FrozenReadEvidence, stream: Json): CaseVerdi
   return allowedRead(afterDeclarationChange) &&
     queryMatches(control, afterDeclarationChange) &&
     isDeepStrictEqual(projected(afterDeclarationChange), expected)
-    ? pass()
+    ? pass([...readExchanges(control), ...readExchanges(afterDeclarationChange)])
     : fail("The captured sparse read or its authorization context changed the grant's frozen projection.");
 }
 
@@ -457,7 +461,7 @@ function timedRead(evidence: TimeReadEvidence, type: TimeType): CaseVerdict {
     matchesScope &&
     object(constrained.result.body)?.has_more === false &&
     sameSet(boundedIds, [records.atSince, records.inside])
-    ? pass()
+    ? pass([...readExchanges(control), ...readExchanges(constrained)])
     : fail(
         "The separated RS did not produce exactly the inclusive-lower, exclusive-upper result for the captured typed constraint."
       );
@@ -475,7 +479,7 @@ export const SEPARATED_INTROSPECTION_CASES = [
         );
       }
       return issuanceMatches(client)
-        ? pass()
+        ? pass(capturedExchanges(client.introspection, client.tokenResult))
         : fail("The separated context disagreed with the approved floor, instance mapping, client or issued grant.");
     }
   ),
@@ -527,7 +531,7 @@ export const SEPARATED_INTROSPECTION_CASES = [
         isDeepStrictEqual(storedBindings(client, true), storedBindings(repeatedClient, true)) &&
         disjoint(otherClient) &&
         disjoint(otherSource)
-        ? pass()
+        ? pass(captured.flatMap(({ introspection, tokenResult }) => capturedExchanges(introspection, tokenResult)))
         : fail("A pairwise ID changed within its scope or a handle was reused across independent clients or sources.");
     }
   ),
@@ -560,7 +564,7 @@ export const SEPARATED_INTROSPECTION_CASES = [
       }
       return new Set(bindings.map(({ instance_id }) => instance_id)).size === bindings.length &&
         bindingsMatch(context.pdpp_instance_bindings, bindings, OWNER_BINDING)
-        ? pass()
+        ? pass(capturedExchanges(introspection))
         : failure;
     }
   ),
@@ -575,7 +579,7 @@ export const SEPARATED_INTROSPECTION_CASES = [
       const { introspection } = client;
       const context = object(introspection.body);
       return introspection.status === 200 && context?.active === true && context.exp === tokenExpiry
-        ? pass()
+        ? pass(capturedExchanges(introspection))
         : fail("Positive introspection did not report the recorded client access token expiry as an integer.");
     }
   ),
@@ -598,7 +602,7 @@ export const SEPARATED_INTROSPECTION_CASES = [
         );
       }
       return sameFrozenContext(frozenRead.control, frozenRead.afterDeclarationChange)
-        ? pass()
+        ? pass(capturedExchanges(frozenRead.control.introspection, frozenRead.afterDeclarationChange.introspection))
         : fail("The AS changed the old grant's approval context or instance bindings after the declaration changed.");
     }
   ),
@@ -620,7 +624,7 @@ export const SEPARATED_INTROSPECTION_CASES = [
       const context = object(control.introspection.body);
       const client = object(coreGrant(context)?.subject)?.id;
       return internalSubject && context?.subject_id === internalSubject && client !== internalSubject
-        ? pass()
+        ? pass(readExchanges(control))
         : unverified("Requires a distinct synthetic internal subject observed only in the authenticated context.");
     }
   ),
@@ -710,7 +714,7 @@ export const SEPARATED_INTROSPECTION_CASES = [
         );
       }
       return capturedConstraint(date, "date") && capturedConstraint(instant, "date-time")
-        ? pass()
+        ? pass(capturedExchanges(date.constrained.introspection, instant.constrained.introspection))
         : fail("Authenticated introspection did not carry the exact approved field, temporal type and bounds.");
     }
   ),

@@ -30,8 +30,8 @@
 // observe, and reporting `pass` on that basis would be a coverage claim resting
 // on absence of evidence.
 
-import type { SelectionOutcome, TargetAdapter } from "../harness/adapter.ts";
-import { requestCore } from "../harness/http.ts";
+import type { TargetAdapter } from "../harness/adapter.ts";
+import { capturedExchanges, requestCore } from "../harness/http.ts";
 import type { ConformanceCase } from "../harness/runner.ts";
 import { fail, pass, unverified } from "../harness/runner.ts";
 import type { Evidence } from "../report/result.ts";
@@ -60,17 +60,6 @@ async function firstDeclaredView(
   return views[0] ?? null;
 }
 
-function outcomeEvidence(label: string, outcome: SelectionOutcome): Evidence {
-  return {
-    request: { method: "POST", url: label, headers: {} },
-    response: {
-      status: outcome.status,
-      headers: {},
-      body: typeof outcome.body === "string" ? outcome.body : JSON.stringify(outcome.body ?? null),
-    },
-  };
-}
-
 /** Views are optional in Core, so every case here is gated on the declaration. */
 const supportsViews = (adapter: TargetAdapter): boolean => adapter.capabilities.views;
 
@@ -96,21 +85,9 @@ export const VIEW_CASES: readonly ConformanceCase[] = [
 
       // The positive half: what the AS says the view contains must be a subset
       // of what the stream declares. This is the clause read directly.
-      const evidence: Evidence[] = declaredViews.map((view) => {
-        const seeded = streams.find((stream) => stream.name === view.stream);
-        return {
-          request: { method: "GET", url: `view:${view.stream}/${view.view}`, headers: {} },
-          response: {
-            status: 200,
-            headers: {},
-            body: JSON.stringify({
-              view: view.view,
-              viewFields: view.fields,
-              declaredSchemaFields: seeded?.fields ?? [],
-            }),
-          },
-        };
-      });
+      // The suite composed no exchange for this half: the declared views come from the adapter, so no
+      // response is recorded for it. The selection request below is the exchange that decides.
+      const evidence: Evidence[] = [];
       const outsideSchema = declaredViews.flatMap((view) => {
         const seeded = streams.find((stream) => stream.name === view.stream);
         return view.fields
@@ -141,7 +118,7 @@ export const VIEW_CASES: readonly ConformanceCase[] = [
       if (!outcome) {
         return unverified(NO_SELECTION_HOOK);
       }
-      evidence.push(outcomeEvidence(`selection: view ${firstView.view}`, outcome));
+      evidence.push(...capturedExchanges(outcome));
       // The terminal authorization outcome decides, not the status class: a 302
       // can carry the error this request is about, or no outcome at all.
       if (outcome.status >= 300 && outcome.status < 400) {
@@ -213,18 +190,9 @@ export const VIEW_CASES: readonly ConformanceCase[] = [
       // The grant must record the RESOLVED fields, not the view name. This is
       // the AS-13 obligation proper and is checked before any widening.
       const grantedStream = issued.streams.find((s) => s.name === declared.stream);
-      const resolvedEvidence: Evidence = {
-        request: { method: "POST", url: `grant: view ${declared.view}`, headers: {} },
-        response: {
-          status: 200,
-          headers: {},
-          body: JSON.stringify({ grantStreams: issued.streams, viewFieldsAtIssuance: declared.fields }),
-        },
-      };
       if (!grantedStream || grantedStream.fields.length === 0) {
         return fail(
-          `The grant issued for view '${declared.view}' carries no resolved field list for '${declared.stream}'. Core Section 5: view names are resolved to field lists at issuance and the resolved \`fields\` are what the StreamGrant stores.`,
-          [resolvedEvidence]
+          `The grant issued for view '${declared.view}' carries no resolved field list for '${declared.stream}'. Core Section 5: view names are resolved to field lists at issuance and the resolved \`fields\` are what the StreamGrant stores.`
         );
       }
 
@@ -243,7 +211,7 @@ export const VIEW_CASES: readonly ConformanceCase[] = [
       }
       const after = await requestCore(adapter.baseUrl, recordsPath, { token: issued.accessToken });
 
-      const evidence: Evidence[] = [resolvedEvidence, before.evidence, after.evidence];
+      const evidence: Evidence[] = [before.evidence, after.evidence];
       if (before.status === 200 && recordsExposing(before.json, widenWith)) {
         return fail(
           `The original access token already returned '${widenWith}' before the view was widened, so the token was not projected to its approved field set.`,
@@ -336,7 +304,7 @@ export const VIEW_CASES: readonly ConformanceCase[] = [
       if (!outcome) {
         return unverified(NO_SELECTION_HOOK);
       }
-      const evidence = [outcomeEvidence(`selection: opaque view URI ${opaque}`, outcome)];
+      const evidence = capturedExchanges(outcome);
       if (outcome.status >= 200 && outcome.status < 300) {
         return fail(
           `A selection naming the unrecognized view URI '${opaque}' was accepted (${outcome.status}). Core Section 5: implementations MUST treat unrecognized view URIs as opaque identifiers. This URI merely CONTAINS the name of the real view '${declared.view}'; resolving it means the server parsed an identifier it was required to treat as opaque, and issued a grant for a view nobody defined.`,
@@ -400,10 +368,7 @@ export const VIEW_CASES: readonly ConformanceCase[] = [
       if (!outcome) {
         return unverified(NO_SELECTION_HOOK);
       }
-      const evidence = [
-        outcomeEvidence("selection: view only (control)", control),
-        outcomeEvidence("selection: view AND fields", outcome),
-      ];
+      const evidence = [...capturedExchanges(control), ...capturedExchanges(outcome)];
       // An accepted forbidden combination is a violation whether or not the control could be decoded.
       if (outcome.status >= 200 && outcome.status < 300) {
         return fail(

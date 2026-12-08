@@ -105,84 +105,112 @@ async function comparison(
 const INDEPENDENT_RECIPIENT = /does not authorize.+independent recipient/u;
 const claims = ["A client promise & café.".normalize("NFD"), "An additional voluntary promise."];
 
-export const AUTHORIZATION_REVIEW_CASES = [
-  defineAuthorizationCase(
-    ["AS-7a", "AS-7b", "AS-7c", "AS-7d"],
-    "attributed-claims-and-requester-display",
-    async (family) => {
-      const client = await oauth(family);
-      const policy = "https://client.conformance.invalid/privacy";
-      const setNames = input(family.controls?.setClientIdentityNames, "Isolated requester metadata and trust control");
-      const detail = selection({ client_claims: { commitments: claims } });
-      const decorate = async (names: IdentityNames, trusted: boolean, inline = true) => {
-        await setNames(names, trusted);
-        return reviewFrom(
-          family,
-          await client.direct(
-            [detail],
-            inline
-              ? {
-                  client_display: JSON.stringify({
-                    name: "Fixture Reader",
-                    policy_uri: policy,
-                    logo_uri: "https://logo.conformance.invalid/uncached.png",
-                  }),
-                }
-              : {}
-          )
-        );
-      };
-      const fallback = await decorate({}, false, false);
-      const binding = await decorate({ binding: "Validated binding" }, false);
-      const statement = await decorate({ binding: "Validated binding", statement: "Validated statement" }, false);
-      const registered = await decorate(
-        {
-          binding: "Validated binding",
-          statement: "Validated statement",
-          registration: "Local registration",
-        },
-        true
-      );
-      const review = await decorate({}, false);
-      const finished = await review.finish("approve", review.revision);
-      const { shown, artifact } = review;
-      const retained = await review.retained();
-      const presentation = shown?.claimPresentation;
-      const approaches = presentation && [
-        presentation.claimTreatment,
-        presentation.declarationTreatment,
-        presentation.fieldTreatment,
-        presentation.purposeTreatment,
-      ];
-      return observed(
-        "Final owner consent, approval artifact and retained record",
-        !!callback(finished, family.client)?.get("code") &&
-          fallback.shown?.requesterLabel === family.client.id &&
-          binding.shown?.requesterLabel === "Validated binding" &&
-          statement.shown?.requesterLabel === "Validated statement" &&
-          registered.shown?.requesterLabel === "Local registration" &&
-          !!registered.shown.positiveTrustIndicator &&
-          shown?.positiveTrustIndicator === null &&
-          !review.renderedHtml?.includes("https://logo.conformance.invalid/") &&
-          shown?.requesterLabel === "Fixture Reader" &&
-          shown.clientDisplay?.policy_uri === policy &&
-          !("tos_uri" in (shown.clientDisplay ?? {})) &&
-          presentation?.attributedTo === family.client.id &&
-          !!approaches &&
-          new Set(approaches).size === 4 &&
-          isDeepStrictEqual(
-            shown?.clientClaims,
-            claims.map((claim) => claim.normalize("NFC"))
-          ) &&
-          isDeepStrictEqual(artifact?.clientClaims, shown?.clientClaims) &&
-          isDeepStrictEqual(retained?.claimPresentation, presentation),
-        "Requester links, distinct presentation and exact attributed claims were preserved.",
-        "Requester identity, claim attribution, presentation, or approval binding differed."
-      );
-    }
-  ),
+// One exchange decides these records: the requester, the claims and their categories on the final review, and the retained record.
+const ATTRIBUTED_CLAIMS_RECORDS = [
+  "AS-7a",
+  "AS-7b",
+  "AS-7b-mn",
+  "AS-7c",
+  "AS-7d",
+  "6.R1030-1",
+  "6.R1030-2",
+  "6.R1051-1",
+  "6.R1051-2",
+  "6.R1069-1",
+  "6.R1069-2",
+  "6.R1053-2",
+  "7.2-9",
+] as const;
+// One exchange shows the chosen language version of each declaration label, and the tag it is bound to.
+const LOCALIZED_DISPLAY_RECORDS = [
+  "AS-34a",
+  "AS-34b",
+  "AS-34c",
+  "AS-34d",
+  "6.R1077-1",
+  "6.R1079-1",
+  "6.R1081-1",
+  "7.2-12",
+] as const;
 
-  defineAuthorizationCase(["AS-34a", "AS-34b", "AS-34c", "AS-34d"], "localized-display-binding", async (family) => {
+export const AUTHORIZATION_REVIEW_CASES = [
+  defineAuthorizationCase(ATTRIBUTED_CLAIMS_RECORDS, "attributed-claims-and-requester-display", async (family) => {
+    const client = await oauth(family);
+    const policy = "https://client.conformance.invalid/privacy";
+    const setNames = input(family.controls?.setClientIdentityNames, "Isolated requester metadata and trust control");
+    const detail = selection({ client_claims: { commitments: claims } });
+    const decorate = async (names: IdentityNames, trusted: boolean, inline = true) => {
+      await setNames(names, trusted);
+      return reviewFrom(
+        family,
+        await client.direct(
+          [detail],
+          inline
+            ? {
+                client_display: JSON.stringify({
+                  name: "Fixture Reader",
+                  policy_uri: policy,
+                  logo_uri: "https://logo.conformance.invalid/uncached.png",
+                }),
+              }
+            : {}
+        )
+      );
+    };
+    const fallback = await decorate({}, false, false);
+    const binding = await decorate({ binding: "Validated binding" }, false);
+    const statement = await decorate({ binding: "Validated binding", statement: "Validated statement" }, false);
+    const registered = await decorate(
+      {
+        binding: "Validated binding",
+        statement: "Validated statement",
+        registration: "Local registration",
+      },
+      true
+    );
+    const review = await decorate({}, false);
+    const finished = await review.finish("approve", review.revision);
+    const { shown, artifact } = review;
+    const retained = await review.retained();
+    const presentation = shown?.claimPresentation;
+    const approaches = presentation && [
+      presentation.claimTreatment,
+      presentation.declarationTreatment,
+      presentation.fieldTreatment,
+      presentation.purposeTreatment,
+    ];
+    return observed(
+      "Final owner consent, approval artifact and retained record",
+      !!callback(finished, family.client)?.get("code") &&
+        fallback.shown?.requesterLabel === family.client.id &&
+        binding.shown?.requesterLabel === "Validated binding" &&
+        statement.shown?.requesterLabel === "Validated statement" &&
+        registered.shown?.requesterLabel === "Local registration" &&
+        !!registered.shown.positiveTrustIndicator &&
+        shown?.positiveTrustIndicator === null &&
+        !review.renderedHtml?.includes("https://logo.conformance.invalid/") &&
+        shown?.requesterLabel === "Fixture Reader" &&
+        shown.clientDisplay?.policy_uri === policy &&
+        !("tos_uri" in (shown.clientDisplay ?? {})) &&
+        presentation?.attributedTo === family.client.id &&
+        !!approaches &&
+        new Set(approaches).size === 4 &&
+        isDeepStrictEqual(
+          shown?.clientClaims,
+          claims.map((claim) => claim.normalize("NFC"))
+        ) &&
+        isDeepStrictEqual(artifact?.clientClaims, shown?.clientClaims) &&
+        isDeepStrictEqual(retained?.claimPresentation, presentation) &&
+        // Core 6.R1053-2 and 7.2-9: the retained record keeps the claims, and the artifact binds the client display rendered.
+        isDeepStrictEqual(retained?.clientClaims, shown?.clientClaims) &&
+        artifact?.clientId === family.client.id &&
+        isDeepStrictEqual(artifact?.clientDisplay, shown?.clientDisplay),
+      "Requester links, distinct presentation and exact attributed claims were preserved.",
+      "Requester identity, claim attribution, presentation, or approval binding differed."
+    );
+  }),
+
+  defineAuthorizationCase(LOCALIZED_DISPLAY_RECORDS, "localized-display-binding", async (family) => {
     const client = await oauth(family);
     const vectors = [
       { locale: "eo", language: undefined, tag: "FR", label: "Bibliothèque de test" },

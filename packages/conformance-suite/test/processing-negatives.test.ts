@@ -8,7 +8,7 @@ import { test } from "node:test";
 import type { TargetAdapter } from "../src/harness/adapter.ts";
 import type { ClientRequest, ClientUnderTest } from "../src/harness/client-adapter.ts";
 import { createPdppClientUnderTest } from "../src/harness/client-adapter.ts";
-import { FIXTURE_SELECTION } from "../src/harness/client-oauth.ts";
+import { FIXTURE_AS_PATHS, FIXTURE_SELECTION } from "../src/harness/client-oauth.ts";
 import { makeContext, runCase } from "../src/harness/runner.ts";
 import { ALL_CASES } from "../src/suite.ts";
 import { createLifecycleDeployment } from "./fixtures/lifecycle-deployment.ts";
@@ -42,7 +42,13 @@ test("captured discovery rejects an unregistered permission independently of reg
       const verdict = await runCase(discovery, makeContext(adapter, []));
       assert.equal(verdict.outcome, expected, verdict.detail ?? "");
       if (expected === "fail") {
-        assert.ok(verdict.evidence?.[0]?.response.body.includes(unregistered));
+        assert.equal(verdict.detail, "Metadata advertised an unregistered processing permission.");
+        const body = verdict.evidence?.[0]?.response.body ?? "";
+        assert.deepEqual(
+          JSON.parse(body).pdpp_processing_permissions_supported,
+          Array.isArray(advertised) ? advertised.map((value) => (value === null ? null : "<string>")) : undefined
+        );
+        assert.ok(!body.includes(unregistered));
         const result = await runCase(cessation, makeContext(adapter, []));
         assert.equal(result.outcome, "not-verified", result.detail ?? "");
       }
@@ -197,9 +203,12 @@ test("processing permission verdicts require complete authorization captures", a
         syncAgain: unused,
         syncOnce: unused,
         authorize(selection) {
-          log.push(capturedGet("/.well-known/oauth-authorization-server"));
+          log.push({ ...capturedGet(FIXTURE_AS_PATHS.metadata), responseStatus: 200 });
           const trial = Object.hasOwn(selection, "processing_permissions");
           log.push(...(trial ? captures : [direct(ordinary)]));
+          if (!trial) {
+            log.push({ method: "POST", path: FIXTURE_AS_PATHS.token, headers: {}, query: {}, responseStatus: 200 });
+          }
           grants.push({ selection: FIXTURE_SELECTION, accessToken: "fixture-token" });
           return Promise.resolve({ ok: true, status: 200 });
         },
@@ -266,7 +275,7 @@ test("legacy purpose alone is refused at an inert training sink with an independ
           mode === "stale-attempt" || mode.endsWith("stale") ? "previous-legacy-input" : attemptedLegacyMarker,
       });
     };
-    const client = { observeLegacyTraining } as ClientUnderTest;
+    const client = { fixture: { requestLog: () => [] }, observeLegacyTraining } as unknown as ClientUnderTest;
     const verdict = await runCase(scenario, { ...context, client });
     assert.equal(verdict.outcome, expected, verdict.detail ?? "");
   }

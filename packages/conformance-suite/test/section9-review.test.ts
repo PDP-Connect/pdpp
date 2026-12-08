@@ -475,6 +475,43 @@ test("the publisher check rejects a missing, misclassified or misattributed asse
   }
 });
 
+test("both matrix publisher links classify their own scope and detect a misclassified assertion", (t) => {
+  const { build } = fixture(t, [as, client]);
+  const report = shareableReport(build([]));
+  const inspect = (section9Scenarios = report.section9Scenarios) =>
+    inspectReportClassification(Buffer.from(JSON.stringify({ ...report, section9Scenarios })));
+  const control = inspect().checks;
+  for (const id of ["9.4-1", "9.5-1"] as const) {
+    const clause = CLAUSE_MATRIX.find(({ clauseId }) => clauseId === id);
+    assert.deepEqual(clause?.publisherCheckIds, [id]);
+    assert.equal(clause?.partial, true);
+    assert.equal(control.find(({ clauseId }) => clauseId === id)?.status, "pass");
+    const scenario = report.section9Scenarios.find(
+      ({ id: label, assertions }) => label.startsWith("O") === (id === "9.5-1") && assertions.length > 0
+    );
+    assert.ok(scenario, id);
+    const changed = report.section9Scenarios.map((before) =>
+      before === scenario
+        ? {
+            ...before,
+            assertions: before.assertions.map((entry, i) =>
+              i === 0
+                ? {
+                    ...entry,
+                    kind:
+                      entry.kind === "protocol-visible" ? ("adapter-observed" as const) : ("protocol-visible" as const),
+                  }
+                : entry
+            ),
+          }
+        : before
+    );
+    const result = inspect(changed).checks;
+    assert.equal(result.find(({ clauseId }) => clauseId === id)?.status, "fail");
+    assert.equal(result.find(({ clauseId }) => clauseId !== id)?.status, "pass");
+  }
+});
+
 test("the publisher check rejects a migrated legacy row whose outcome contradicts its legacy outcome", () => {
   const row = (legacyOutcome: string, outcome: string) => ({
     caseId: "AS-1/a",

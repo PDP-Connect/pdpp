@@ -20,26 +20,66 @@ const plan = AUTHORIZATION_CASES.flatMap(familyPlanItems);
 const cites = (testCase: FamilyCase<"authorization">, fault: string) =>
   testCase.requirements.some(({ id }) => id === fault);
 
+// Pin the supported fixture's evidence gaps independently of case-judgements.ts.
+const EXPECTED_UNJUDGED: Readonly<Record<string, readonly string[]>> = {
+  // Core 2515: PAR admission does not correlate resolution and issuance to the same retained declaration.
+  "AS-2a/authorization-family-public-capabilities": ["AS-2b", "AS-2c", "AS-2d"],
+  // Core 2518: the OAuth mapping alone does not identify the binding-neutral Source verdict.
+  "AS-5a/authorization-family-one-selection-form": ["AS-5a"],
+  "AS-6a/authorization-family-extension-purpose": ["AS-6c"],
+  "AS-22a/authorization-family-closed-declaration-enums-and-languages": ["AS-22c"],
+  // Core 2543: acceptance/rejection alone does not compare issued bounds for value and type.
+  "AS-27b/authorization-family-typed-time-bounds": ["AS-27e"],
+  "AS-28a/authorization-family-reviewed-time-meaning-and-bounds": ["AS-28b"],
+  // Core 2545: grantors[].id and the ID Token sub are not observed by this exchange (AS-29a); AS-29b's reversal clause is not probed.
+  "AS-29a/authorization-family-pairwise-identifiers": ["AS-29a", "AS-29b", "AS-29c", "AS-29d"],
+  "AS-34a/authorization-family-localized-display-binding": ["AS-34d"],
+  "AS-46a/authorization-family-narrowing-by-revoke-and-reissue": ["AS-46a", "AS-46b", "AS-46d"],
+  "AS-48a/authorization-family-retrieval-policy-audit": ["AS-48b", "AS-48c"],
+  "AS-56a/authorization-family-independent-recipient-disclosure": ["AS-56d"],
+};
+const expectedUnjudged = (testCase: FamilyCase<"authorization">) => EXPECTED_UNJUDGED[testCase.caseId] ?? [];
+
+test("authorization fixture leaves only the independently enumerated duties unjudged", () => {
+  const observed = Object.fromEntries(
+    AUTHORIZATION_CASES.flatMap((testCase) => {
+      const ids = Object.keys(testCase.unjudged ?? {}).sort((left, right) => left.localeCompare(right));
+      return ids.length === 0 ? [] : [[testCase.caseId, ids]];
+    })
+  );
+  assert.deepEqual(observed, EXPECTED_UNJUDGED);
+});
+
 async function run(testCase: FamilyCase<"authorization">, fault?: AuthorizationFault) {
   // Only the case that issues a permission needs a target that supports one; AS-14a assumes none is advertised.
   const authorization = createAuthorizationStandIn(undefined, {
     supportsProcessingPermission: testCase.requirements[0]?.id === "AS-36d",
   });
   authorization.fault(fault);
-  if (testCase.verdict !== "per-record") {
+  if (testCase.verdict !== "per-record" && !testCase.unjudged) {
     return await runFamilyCase(testCase, { families: { authorization } });
   }
   // A case that states its records apart fails when any record fails and passes only when every one passes.
   // A record the case declares it does not judge is Not verified by design; it neither passes nor fails the case.
+  const unjudged = new Set(
+    testCase.requirements
+      .filter(({ id }) => expectedUnjudged(testCase).includes(id))
+      .map((record) => assertionId(testCase, record))
+  );
   const results = (await runFamilyAssertions(testCase, { families: { authorization } })).filter(
-    ({ caseId }) => !Object.keys(testCase.unjudged ?? {}).some((id) => caseId.endsWith(`@${id}`))
+    ({ caseId }) => !unjudged.has(caseId)
   );
   const chosen =
     results.find(({ outcome }) => outcome === "fail") ??
     results.find(({ outcome }) => outcome !== "pass") ??
     results[0];
-  assert.ok(chosen);
-  return { ...chosen, caseId: testCase.caseId };
+  return chosen
+    ? { ...chosen, caseId: testCase.caseId }
+    : {
+        caseId: testCase.caseId,
+        outcome: "not-verified" as const,
+        missingInput: "Every cited duty has a named fixture evidence gap.",
+      };
 }
 
 test("every authorization case passes clean and contributes to the scoped report", async () => {
@@ -73,7 +113,7 @@ test("every authorization case passes clean and contributes to the scoped report
   const unobserved = new Set(
     AUTHORIZATION_CASES.flatMap((testCase) =>
       testCase.requirements
-        .filter(({ id }) => testCase.unjudged?.[id] !== undefined)
+        .filter(({ id }) => expectedUnjudged(testCase).includes(id))
         .map((record) => assertionId(testCase, record))
     )
   );
@@ -95,12 +135,50 @@ test("every authorization case passes clean and contributes to the scoped report
 });
 
 // A fault that drops the minimum leaves a below-minimum selection accepted, so the case that watches the
-// refusal of such a selection also sees the wrong decision. No other fault has such a second observer.
+// refusal of such a selection also sees the wrong decision. Other shared observations are listed below.
 const ALSO_OBSERVED_BY: Readonly<Record<string, readonly string[]>> = {
+  // The binding-neutral AS-5a record stays unjudged; AS-5b and AS-5c observe its OAuth refusal (Core 2518).
+  "AS-5a": ["AS-5a/authorization-family-one-selection-form"],
   "AS-30a": ["AS-30d/authorization-family-unmet-minimum-is-access-denied"],
+  // The AS-27b fault accepts a publicly invalid time bound, which is the probe AS-27c refuses, so AS-27c also sees it.
+  "AS-27b": ["AS-27c/authorization-family-public-validation-error-only-for-public-invalidity"],
   // Answering the owner-dependent request with the public error is also a client-visible reason for the owner's private state.
   "AS-27c": ["AS-27d/authorization-family-owner-declaration-failure-is-eligibility"],
+  // The fixture's historical AS-46a switch removes the narrowing disposition disclosure
+  // in Core 2562; it is witnessed under AS-46c, not the security-revocation duty AS-46a.
+  "AS-46a": ["AS-46a/authorization-family-narrowing-by-revoke-and-reissue"],
+  // The AS-14a fault accepts an unsupported permission, which the AS-33 metadata case refuses (Core 6.9).
+  "AS-14a": ["AS-33/authorization-family-detail-metadata"],
+  // The 6.9-7 fault advertises and accepts the reserved identifier, which the AS-14a processing case also observes.
+  "6.9-7": ["AS-14a/authorization-family-closed-processing-permissions"],
+  // The AS-29a record is unjudged for its pass, but a shared identifier between clients still fails it (fail wins).
+  "AS-29a": ["AS-29a/authorization-family-pairwise-identifiers"],
+  // Review-side and grant-side faults that change terms the grant also carries: the cases that compare the
+  // review with the issued grant, or the artifact with the review, observe the same disagreement.
+  "7.2-6": [
+    "AS-4/authorization-family-expanded-wildcard-and-preset",
+    "AS-16a/authorization-family-retained-declaration-through-issuance",
+  ],
+  "6.16-11": ["AS-31a/authorization-family-request-commitments-and-retention-shape"],
+  "6.16-21": ["AS-3a/authorization-family-complete-grant-and-protected-delivery"],
+  "7.2-8": ["AS-31a/authorization-family-request-commitments-and-retention-shape"],
+  "7.2-9": ["AS-3a/authorization-family-complete-grant-and-protected-delivery"],
+  "7.2-12": ["AS-15a/authorization-family-exact-review-and-stale-approval"],
 };
+
+for (const pushedRequests of [true, false]) {
+  test(`the selection-form fault is observed only at its judged OAuth duties (PAR: ${pushedRequests})`, async () => {
+    const testCase = AUTHORIZATION_CASES.find(
+      ({ caseId }) => caseId === "AS-5a/authorization-family-one-selection-form"
+    );
+    assert.ok(testCase);
+    const authorization = createAuthorizationStandIn(undefined, { pushedRequests });
+    authorization.fault("AS-5a");
+    const results = await runFamilyAssertions(testCase, { families: { authorization } });
+    const outcomes = Object.fromEntries(results.map(({ caseId, outcome }) => [caseId.split("@").at(-1), outcome]));
+    assert.deepEqual(outcomes, { "AS-5a": "not-verified", "AS-5b": "fail", "AS-5c": "fail" });
+  });
+}
 
 for (const fault of AUTHORIZATION_FAULTS) {
   test(`the ${fault} fault fails exactly the authorization cases that cite it`, async () => {
@@ -108,9 +186,37 @@ for (const fault of AUTHORIZATION_FAULTS) {
     for (const [index, result] of results.entries()) {
       const testCase = AUTHORIZATION_CASES[index];
       assert.ok(testCase);
-      const observes = cites(testCase, fault) || ALSO_OBSERVED_BY[fault]?.includes(testCase.caseId) === true;
-      assert.equal(result.outcome, observes ? "fail" : "pass", JSON.stringify(result));
+      // Core 2515 private-capability and Core 2550 earlier-consent evidence (among the
+      // explicitly annotated inputs) are absent in this fixture. A citation alone does not
+      // mean an injected fault at that unobserved duty was decided by this case.
+      const observes =
+        (cites(testCase, fault) && !expectedUnjudged(testCase).includes(fault)) ||
+        ALSO_OBSERVED_BY[fault]?.includes(testCase.caseId) === true;
+      const judgesNone = testCase.requirements.every(({ id }) => expectedUnjudged(testCase).includes(id));
+      const baseline = judgesNone ? "not-verified" : "pass";
+      assert.equal(result.outcome, observes ? "fail" : baseline, JSON.stringify(result));
     }
+  });
+}
+
+// Each record the detail-metadata case judges fails under the one seeded fault that breaks its own statement.
+const DETAIL_METADATA = AUTHORIZATION_CASES.find(({ caseId }) => caseId.startsWith("AS-33/"));
+const DETAIL_METADATA_FAULTS: readonly (readonly [AuthorizationFault, readonly string[]])[] = [
+  ["8.4-1", ["8.4-1", "AS-33"]],
+  ["AS-33", ["7.22-1", "AS-33"]],
+  ["6.9-7", ["6.9-7", "6.9-7-mn"]],
+];
+for (const [fault, failing] of DETAIL_METADATA_FAULTS) {
+  test(`the ${fault} fault fails the detail-metadata records ${failing.join(", ")} and no others`, async () => {
+    assert.ok(DETAIL_METADATA);
+    const authorization = createAuthorizationStandIn(undefined, {});
+    authorization.fault(fault);
+    const results = await runFamilyAssertions(DETAIL_METADATA, { families: { authorization } });
+    const outcomes = Object.fromEntries(results.map(({ caseId, outcome }) => [caseId.split("@").at(-1), outcome]));
+    const expected = Object.fromEntries(
+      DETAIL_METADATA.requirements.map(({ id }) => [id, failing.includes(id) ? "fail" : "pass"])
+    );
+    assert.deepEqual(outcomes, expected);
   });
 }
 
@@ -223,8 +329,11 @@ for (const [label, swap] of Object.entries(swaps)) {
     };
     const testCase = AUTHORIZATION_CASES.find(({ caseId }) => caseId.startsWith("AS-3a/"));
     assert.ok(testCase);
-    const result = await runFamilyCase(testCase, { families: { authorization } });
-    assert.notEqual(result.outcome, "pass", JSON.stringify(result));
+    // AS-3a states each record's own outcome, so the record this swap breaks is AS-3b's.
+    const results = await runFamilyAssertions(testCase, { families: { authorization } });
+    const own = results.find(({ caseId }) => caseId.endsWith("@AS-3b"));
+    assert.ok(own, JSON.stringify(results));
+    assert.notEqual(own.outcome, "pass", JSON.stringify(own));
   });
 }
 
@@ -250,6 +359,79 @@ for (const [fault, failing, passing] of [
     assert.equal((await run(byId(passing), fault as AuthorizationFault)).outcome, "pass");
   });
 }
+
+// The minimum exchange (owner declines the optional stream, keeps the required one, then tries selections below its
+// minimum) decides several records. Each seeded fault below fails the record it breaks. AS-30a..c still share one
+// combined observation, so any fault in this exchange also fails those three; that sharing is recorded here, not hidden.
+const MINIMA_EXCHANGE = "AS-30a/authorization-family-field-and-time-minima";
+const COMBINED = ["AS-30a", "AS-30b", "AS-30c"] as const;
+for (const [fault, failing] of [
+  ["6.11-1a", ["6.11-1a", "6.11-1b", ...COMBINED]],
+  ["6.11-1b", ["6.11-1a", "6.11-1b", ...COMBINED]],
+  ["6.11-2", ["6.11-2"]],
+  ["6.11-9", ["6.11-9"]],
+  ["6.14-5", ["6.14-5", ...COMBINED]],
+  ["6.15-4", ["6.15-4", ...COMBINED]],
+  ["6.15-10", ["6.15-10", ...COMBINED]],
+  ["AS-30a", ["6.15-11", ...COMBINED]],
+] as const) {
+  test(`the ${fault} fault fails exactly ${failing.join(", ")} in the minimum exchange`, async () => {
+    const testCase = AUTHORIZATION_CASES.find(({ caseId }) => caseId === MINIMA_EXCHANGE);
+    assert.ok(testCase);
+    const authorization = createAuthorizationStandIn(undefined, {});
+    authorization.fault(fault as AuthorizationFault);
+    const results = await runFamilyAssertions(testCase, { families: { authorization } });
+    const failed = results
+      .filter(({ outcome }) => outcome === "fail")
+      .map(({ caseId }) => caseId.split("@").at(-1))
+      .sort((a, b) => String(a).localeCompare(String(b)));
+    assert.deepEqual(
+      failed,
+      [...failing].sort((a, b) => a.localeCompare(b))
+    );
+  });
+}
+
+test("the minimum exchange passes every record it judges on the conforming stand-in", async () => {
+  const testCase = AUTHORIZATION_CASES.find(({ caseId }) => caseId === MINIMA_EXCHANGE);
+  assert.ok(testCase);
+  const results = await runFamilyAssertions(testCase, { families: { authorization: createAuthorizationStandIn() } });
+  assert.deepEqual(
+    results.map(({ caseId, outcome }) => [caseId.split("@").at(-1), outcome]),
+    [
+      ["AS-30a", "pass"],
+      ["AS-30b", "pass"],
+      ["AS-30c", "pass"],
+      ["6.11-1a", "pass"],
+      ["6.11-1b", "pass"],
+      ["6.11-2", "pass"],
+      ["6.11-9", "pass"],
+      ["6.14-5", "pass"],
+      ["6.15-4", "pass"],
+      ["6.15-10", "pass"],
+      ["6.15-11", "pass"],
+    ]
+  );
+});
+
+// Core 6.15-12 states the AS-30d refusal for the OAuth binding; the same two refusals observe it, so the seeded
+// AS-30d fault fails both records of that case.
+test("the AS-30d fault fails the AS-30d record and its OAuth-binding record 6.15-12 together", async () => {
+  const testCase = AUTHORIZATION_CASES.find(
+    ({ caseId }) => caseId === "AS-30d/authorization-family-unmet-minimum-is-access-denied"
+  );
+  assert.ok(testCase);
+  const authorization = createAuthorizationStandIn(undefined, {});
+  authorization.fault("AS-30d");
+  const results = await runFamilyAssertions(testCase, { families: { authorization } });
+  assert.deepEqual(
+    results.map(({ caseId, outcome }) => [caseId.split("@").at(-1), outcome]),
+    [
+      ["AS-30d", "fail"],
+      ["6.15-12", "fail"],
+    ]
+  );
+});
 
 // AS-30d reports an unmet minimum as access_denied. A target that does that, but wrongly accepts an
 // unrelated over-ceiling selection, violated the ceiling (AS-30b), not AS-30d.

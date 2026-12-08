@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { capturedExchanges } from "../harness/http.ts";
 import type { ConformanceCase } from "../harness/runner.ts";
 import { fail, pass } from "../harness/runner.ts";
 import { decodeWireDecision } from "../harness/verdict-policy.ts";
@@ -28,9 +29,13 @@ const rejectsInvalidRetention: ConformanceCase = {
       );
     }
     let unresolved: string | undefined;
+    const exchanges = [control];
     for (const duration of INVALID_DURATIONS) {
       // biome-ignore lint/performance/noAwaitInLoops: A single client submits independent requests in a known order.
       const negative = await adapter.submitRetentionSelection(selection, duration);
+      if (negative) {
+        exchanges.push(negative);
+      }
       if (!negative) {
         unresolved ??= `The AS response to retention duration ${JSON.stringify(duration)} was not observed.`;
         continue;
@@ -60,7 +65,7 @@ const rejectsInvalidRetention: ConformanceCase = {
         );
       }
     }
-    return unresolved === undefined ? pass() : unverified(unresolved);
+    return unresolved === undefined ? pass(capturedExchanges(...exchanges)) : unverified(unresolved);
   },
 };
 

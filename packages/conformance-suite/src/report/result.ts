@@ -118,6 +118,18 @@ export type NotVerifiedCause = "suite" | "target";
 
 export interface AssertionPlanItem {
   readonly caseId: string;
+  /**
+   * Set when this item is a legacy case the clause matrix links to the record
+   * (`caseId` is then `<legacy caseId>@<record id>`). A partial row's passing
+   * case never passes the record; a case filed under another role earns it no
+   * credit. See `legacyPlanItems` in plan.ts.
+   */
+  readonly legacy?: {
+    readonly caseId: string;
+    readonly gapNote?: string;
+    readonly otherRole?: string;
+    readonly partial: boolean;
+  };
   readonly requirement: RequirementRecord;
 }
 
@@ -137,12 +149,19 @@ export interface AssessmentSubject {
   readonly version: string;
 }
 
-export type RecordOutcome = "pass" | "fail" | "not-applicable" | "not-verified";
+/**
+ * `not-tested` is a Core record that states no duty of its own. It is never Pass or Fail, and it is not a
+ * suite gap. It still blocks a complete verdict, as Not verified does.
+ *
+ * `optional` is a MAY record with no case: a permission no target can fail. It is never Pass or Fail, never a suite
+ * gap, and never blocks a verdict. The report counts and lists it, so the permission is shown, not hidden.
+ */
+export type RecordOutcome = "pass" | "fail" | "not-applicable" | "not-verified" | "not-tested" | "optional";
 
 /** The one honest outcome of one in-scope Core record. */
 export interface RecordAssessment {
   /** How the outcome arose. `no-case` and `external-artifact` are Not verified before any case ran. */
-  readonly basis: "cases" | "no-case" | "signed-statement" | "external-artifact";
+  readonly basis: "cases" | "no-case" | "signed-statement" | "external-artifact" | "not-tested" | "optional";
   /** For Not verified: assertions that block the judgment, such as a failed version assertion. */
   readonly blockedBy?: readonly string[];
   readonly caseIds: readonly string[];
@@ -151,6 +170,8 @@ export interface RecordAssessment {
   /** For Not verified: the inputs that are missing. */
   readonly missingInputs: readonly string[];
   readonly outcome: RecordOutcome;
+  /** For Not tested: why the record has no test of its own. */
+  readonly reason?: string;
   readonly record: RequirementRecord;
 }
 
@@ -160,7 +181,11 @@ export interface AssessmentCounts {
   readonly fail: number;
   readonly inScope: number;
   readonly notApplicable: number;
+  /** In-scope records that state no duty and have a stated reason. Never a suite gap. */
+  readonly notTested: number;
   readonly notVerified: { readonly suite: number; readonly target: number };
+  /** In-scope MAY records with no case. Shown beside the outcomes; a permission is neither Pass nor a suite gap. */
+  readonly optional: number;
   readonly outOfScope: number;
   readonly pass: number;
 }
@@ -176,6 +201,7 @@ export interface AssessmentSuite {
 }
 
 export interface AssessmentReport {
+  readonly attestationScreenedAt?: string;
   readonly counts: AssessmentCounts;
   readonly exitCode: 0 | 1 | 2;
   readonly may: readonly AssessedAssertion[];
@@ -232,6 +258,14 @@ function unverifiedRecord(
   missingInput: string
 ): RecordAssessment {
   return { record, basis, caseIds: [], outcome: "not-verified", cause, missingInputs: [missingInput] };
+}
+
+function notTestedRecord(record: RequirementRecord, reason: string): RecordAssessment {
+  return { record, basis: "not-tested", caseIds: [], outcome: "not-tested", missingInputs: [], reason };
+}
+
+function optionalRecord(record: RequirementRecord): RecordAssessment {
+  return { record, basis: "optional", caseIds: [], outcome: "optional", missingInputs: [] };
 }
 
 function statementSlot(record: RequirementRecord, signedStatements: readonly SignedStatement[]): RecordAssessment {
@@ -298,6 +332,10 @@ export function assessRecords(
         );
       case "statement-slot":
         return statementSlot(entry.record, signedStatements);
+      case "not-tested":
+        return notTestedRecord(entry.record, entry.reason);
+      case "optional":
+        return optionalRecord(entry.record);
       case "cases":
         return caseRecord(entry.record, entry.cases, assessed, omitted);
       default:
@@ -319,6 +357,8 @@ export function countRecords(
     pass: count("pass"),
     fail: count("fail"),
     notApplicable: count("not-applicable"),
+    notTested: count("not-tested"),
+    optional: count("optional"),
     notVerified: {
       suite: unverified.filter((r) => r.cause === "suite").length,
       target: unverified.filter((r) => r.cause !== "suite").length,
@@ -327,10 +367,6 @@ export function countRecords(
       .length,
   };
 }
-
-/** Sourced evidence: at least one nonblank observation with a named source. */
-const hasSourcedEvidence = (evidence: readonly AssertionEvidence[] | undefined) =>
-  Boolean(evidence?.some(({ observation, source }) => observation?.trim() && source?.trim()));
 
 function nonblankText(value: unknown): value is string {
   return typeof value === "string" && value.trim().length > 0;
@@ -352,9 +388,28 @@ function vetPlannedOutcome(item: AssertionPlanItem, result: AssertionResult): As
   if (problem) {
     return { caseId: result.caseId, outcome: "not-verified", missingInput: problem, cause: "suite" };
   }
-  const needsEvidence = result.outcome === "pass" || result.outcome === "fail" || result.outcome === "not-applicable";
-  if (!needsEvidence || hasSourcedEvidence(result.evidence)) {
-    return result;
+  if (result.outcome === "not-verified") {
+    return {
+      ...result,
+      missingInput: redactCredentials(result.missingInput),
+      ...(result.blockedBy && { blockedBy: redactCredentials(result.blockedBy) }),
+    };
+  }
+  const [first, ...rest] = (result.evidence ?? [])
+    .filter(({ source, observation }) => nonblankText(source) && nonblankText(observation))
+    .map(({ source, observation }) => ({
+      source: redactCredentials(source),
+      observation: redactCredentials(observation),
+    }));
+  if (first) {
+    const evidence: EvidenceOfCondition = [first, ...rest];
+    return result.outcome === "fail"
+      ? {
+          ...result,
+          detail: nonblankText(result.detail) ? redactCredentials(result.detail) : "Case reported a failure.",
+          evidence,
+        }
+      : { ...result, evidence };
   }
   if (result.outcome === "fail" && nonblankText(result.detail)) {
     const detail = redactCredentials(result.detail.trim());

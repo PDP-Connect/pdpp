@@ -114,12 +114,13 @@ function openReader(defect?: string, omitUnbound = false): OpenRecordReader {
           headers: { Authorization: `Bearer ${token.access_token}`, "PDPP-Version": "0.1" },
         });
         if (!rs.ok) {
-          const body = (await rs.json()) as { error: { type: string } };
+          const body = (await rs.json().catch(() => ({}))) as { error?: { code?: unknown; type?: unknown } };
           invalid =
             rs.status === 401 &&
             rs.headers.get("www-authenticate")?.includes('error="invalid_token"') === true &&
             defect !== "reuse-invalid-token" &&
-            !(defect === "body-overrides-challenge" && body.error.type === "gone_error");
+            !(defect === "body-overrides-challenge" && body.error?.type === "gone_error") &&
+            !(defect === "ignore-challenge-without-code" && typeof body.error?.code !== "string");
           return { ...refused, status: rs.status };
         }
         const {

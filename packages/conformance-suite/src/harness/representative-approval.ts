@@ -9,6 +9,8 @@
 // come from one monotonic sequence kept by the AS's trace, so the case compares order without
 // trusting a wall clock. A missing position is `null`, never a guess.
 
+import type { CapturedExchange } from "./http-evidence-shape.ts";
+
 /** One listed grantor as a surface bound it. */
 export interface GrantorBinding {
   readonly capacity: string;
@@ -62,6 +64,11 @@ export interface RepresentativeApprovalTrace {
   readonly approvals: readonly RepresentativeApproval[];
   /** The bindings carried by the final approval artifact. */
   readonly artifact: RepresentativeBindings;
+  /**
+   * The ordinary client exchange that delivered the issued grant: the request the adapter made and the
+   * answer it got. Cases that decide on the grant cite it; a trace without it leaves them bare.
+   */
+  readonly exchange?: CapturedExchange;
   /** The issued grant as the client received it, with the position at which the AS issued it. */
   readonly grant: { readonly grantors: unknown; readonly issuedAt: number; readonly subject: unknown };
   /** The bindings read independently from retained consent evidence. */
@@ -80,6 +87,8 @@ export interface RepresentativeRefusalTrace {
   readonly authorityVerified: boolean;
   /** Synthetic subject-specific markers seeded for this attempt. */
   readonly canaries: readonly string[];
+  /** The approval attempt by the unauthorized grantor: the request the adapter made and the AS's answer. */
+  readonly exchange?: CapturedExchange;
   readonly grantIssued: boolean;
   /** Seeded markers found in any screen or response shown to this grantor before the refusal. */
   readonly shownCanaries: readonly string[];

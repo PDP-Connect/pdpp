@@ -3,13 +3,23 @@
 
 import { randomUUID } from "node:crypto";
 import type { PdppResponse } from "../harness/http.ts";
-import { isNonDecision, request } from "../harness/http.ts";
+import { capturedExchanges, isNonDecision, request } from "../harness/http.ts";
 import type { LifecycleFixture, LifecyclePackageFixture } from "../harness/lifecycle-deployment.ts";
 import type { CaseVerdict } from "../harness/runner.ts";
 import { fail, pass } from "../harness/runner.ts";
 import { DAY, DELETE_BOUND, HOUR, T0, unverified } from "./held-data.ts";
 import type { LifecycleClient, LifecycleScenario, WireObject } from "./lifecycle-case.ts";
-import { entry, iso, lifecycleCase, matches, object, time } from "./lifecycle-case.ts";
+import {
+  entry,
+  iso,
+  lifecycleCase,
+  matches,
+  object,
+  readExchange,
+  recorded,
+  refreshExchange,
+  time,
+} from "./lifecycle-case.ts";
 import { refusedByStatus, tokenDecision } from "./lifecycle-issuance.ts";
 
 const served = (status: number): boolean => status >= 200 && status < 300;
@@ -147,8 +157,12 @@ const expiry = (advanceElection: boolean) =>
         return fail("Expiry or an advance election ended reads before the reviewed expiry.");
       }
       await fixture.advanceTo(deadline);
-      const after = entry(await query(grant), grant);
-      const expiredRead = await fixture.read(grant.accessToken);
+      const afterResponse = await query(grant);
+      const after = entry(afterResponse, grant);
+      const { value: expiredRead, exchanges: expiredExchange } = await recorded(
+        fixture,
+        async () => (await fixture.read?.(grant.accessToken)) ?? 0
+      );
       if (
         !matches(after, "expired", advanceElection ? "erase" : "permitted", deadline) ||
         (advanceElection && time(object(after.erasure).effective_at) !== deadline) ||
@@ -157,7 +171,7 @@ const expiry = (advanceElection: boolean) =>
         return fail("Read enforcement or held-data state did not honor expiry and the reviewed disposition.");
       }
       return refusedByStatus(expiredRead)
-        ? pass()
+        ? pass([afterResponse.evidence, ...expiredExchange])
         : unverified("The read after expiry was neither served nor refused with a client error.");
     }
   );
@@ -299,12 +313,15 @@ const recoveryTokenIsNotReadAuthority = lifecycleCase(
     if (typeof token !== "string" || !token) {
       return unverified("Recovery issued no credential to present at the resource server.");
     }
-    const status = await fixture.read(token);
+    const { value: status, exchanges: refusal } = await recorded(
+      fixture,
+      async () => (await fixture.read?.(token)) ?? 0
+    );
     if (status >= 200 && status < 300) {
       return fail("The resource server served a record read to a lifecycle recovery credential.");
     }
     return status === 401 || status === 403
-      ? pass()
+      ? pass(refusal)
       : fail(
           `The resource server answered a recovery credential with ${status} instead of refusing it as unauthorized.`
         );
@@ -351,7 +368,10 @@ const restoreSafety = lifecycleCase(
       restored.status === 503 &&
       object(restored.json).error === "temporarily_unavailable" &&
       Boolean(restored.headers.get("retry-after"));
-    const introspection = object(await fixture.introspect(grant.accessToken));
+    const { value: introspected, exchanges: introspectionExchange } = await recorded(fixture, async () =>
+      fixture.introspect?.(grant.accessToken)
+    );
+    const introspection = object(introspected);
     const exchange = await fixture.exchangeRefresh(grant.refreshToken);
     const exchanged = tokenDecision(exchange.status, exchange.tokenResponseBody);
     if (
@@ -365,7 +385,7 @@ const restoreSafety = lifecycleCase(
     }
     return exchanged === "refused" &&
       (introspection.active === false || introspection.error === "temporarily_unavailable")
-      ? pass()
+      ? pass([restored.evidence, ...introspectionExchange, ...refreshExchange(exchange)])
       : unverified("The refresh refusal or the introspection result after the restore was not a decoded decision.");
   }
 );
@@ -468,16 +488,22 @@ const tokenRevocation = (credential: "family-refresh" | "family-access" | "stand
       }
       await fixture.advanceTo(T0 + HOUR);
       const token = credential === "family-refresh" ? (grant.refreshToken ?? "") : grant.accessToken;
-      const status = await fixture.revokeToken(token, tokenHint);
-      const response = entry(await query(grant), grant);
+      const { value: status, exchanges: revocation } = await recorded(fixture, async () =>
+        fixture.revokeToken?.(token, tokenHint)
+      );
+      const stateResponse = await query(grant);
+      const response = entry(stateResponse, grant);
+      const { value: introspected, exchanges: introspection } = await recorded(fixture, async () =>
+        fixture.introspect?.(grant.accessToken)
+      );
       if (
         status !== 200 ||
-        object(await fixture.introspect(grant.accessToken)).active !== false ||
+        object(introspected).active !== false ||
         !matches(response, grantState, "permitted", endedAt)
       ) {
         return fail("Token revocation did not preserve exactly the grant state and disposition allowed by Core.");
       }
-      return pass();
+      return pass([...revocation, stateResponse.evidence, ...introspection]);
     }
   );
 };
@@ -540,7 +566,8 @@ const refreshReplay = lifecycleCase(
       return fail("The refresh family did not rotate successfully.");
     }
     const replay = await fixture.exchangeRefresh(grant.refreshToken);
-    const after = entry(await query(grant, { token_type_hint: "refresh_token" }, grant.refreshToken), grant);
+    const afterResponse = await query(grant, { token_type_hint: "refresh_token" }, grant.refreshToken);
+    const after = entry(afterResponse, grant);
     const replayed = tokenDecision(replay.status, replay.tokenResponseBody);
     if (
       replay.accessToken !== undefined ||
@@ -555,7 +582,7 @@ const refreshReplay = lifecycleCase(
       );
     }
     return replayed === "refused"
-      ? pass()
+      ? pass([...refreshExchange(replay), afterResponse.evidence])
       : unverified("The replay of a superseded refresh token returned no decoded refusal.");
   }
 );
@@ -628,7 +655,7 @@ const unknownRelease = lifecycleCase(
       return fail("The AS did not refuse the unsupported permission without fallback.");
     }
     return refused
-      ? pass()
+      ? pass(capturedExchanges(response))
       : unverified("The unsupported permission got an outage or throttle answer, not the route's refusal.");
   }
 );
@@ -846,14 +873,14 @@ async function checkPartialDisconnect(
   ) {
     return fail("A partially recorded disconnect was not reported as pending for only the affected child.");
   }
-  const recorded = entry(await query(b), b);
-  if (!matches(recorded, "revoked", "erase", T0 + 3 * HOUR)) {
+  const recordedChild = entry(await query(b), b);
+  if (!matches(recordedChild, "revoked", "erase", T0 + 3 * HOUR)) {
     return fail("The child reported as recorded did not have an effective instruction.");
   }
   await fixture.advanceTo(T0 + 5 * HOUR);
   const retry = await packageDisconnect(fixture, bundle);
   const after = entry(await query(b), b);
-  if (retry?.status !== 200 || !sameInstruction(recorded, after)) {
+  if (retry?.status !== 200 || !sameInstruction(recordedChild, after)) {
     return fail("Retry did not complete the same request while preserving the recorded child's instruction clocks.");
   }
   return undefined;
@@ -1010,7 +1037,7 @@ const freshRecipient = lifecycleCase(
       return fail("A token from the other client was accepted as the new recipient's authority.");
     }
     return served(wrong.status) || refusedByStatus(wrong.status)
-      ? pass()
+      ? pass([...readExchange(before), ...readExchange(fresh), ...readExchange(wrong)])
       : unverified(
           "The other client's token was neither refused with a client error nor served under its own binding."
         );
@@ -1086,13 +1113,13 @@ const decommissionStages = lifecycleCase(
       return unverified("No decommission review and lifecycle recovery controls.");
     }
     const offered = await fixture.issue({});
-    const recorded = await fixture.issue({});
+    const recordedGrant = await fixture.issue({});
     const sent = await fixture.issue({});
     const received = await fixture.issue({});
-    if (!(offered && recorded && sent && received)) {
+    if (!(offered && recordedGrant && sent && received)) {
       return unverified("No four held-data grants.");
     }
-    for (const grant of [recorded, sent, received]) {
+    for (const grant of [recordedGrant, sent, received]) {
       // biome-ignore lint/performance/noAwaitInLoops: coordinate multiple terminal actions on one deployment clock.
       if (!(await fixture.ownerErase(grant.grantId, "now")).acknowledged) {
         return unverified("Could not arrange all erasure stages.");
@@ -1125,7 +1152,7 @@ const decommissionStages = lifecycleCase(
     if (!matches(reported, "revoked", "erase", T0)) {
       return unverified("A receipt report could not be arranged.");
     }
-    const ids = [offered.grantId, recorded.grantId, sent.grantId, received.grantId];
+    const ids = [offered.grantId, recordedGrant.grantId, sent.grantId, received.grantId];
     const owner = await fixture.ownerReview("decommission", ids);
     const stages = ["offered", "recorded", "sent", "receipt-reported"];
     if (

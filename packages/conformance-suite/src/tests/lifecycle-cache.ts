@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { capturedExchanges } from "../harness/http.ts";
 import type { HeldPositiveIntrospection, LifecycleFixture } from "../harness/lifecycle-deployment.ts";
 import { fail, pass } from "../harness/runner.ts";
 import { T0, unverified } from "./held-data.ts";
@@ -22,7 +23,7 @@ function revokedGrantVerdict(read: Read, failure: string, missing: string) {
   if (served(read)) {
     return fail(failure);
   }
-  return decidedRefusal(read) ? pass() : unverified(missing);
+  return decidedRefusal(read) ? pass(capturedExchanges(read)) : unverified(missing);
 }
 
 const originalBound = (earlierReadDeadline: boolean) =>
@@ -195,7 +196,7 @@ const lateIntrospection = (surface: "records" | "signed-blob", tokenExpiresFirst
       if (!(after && decidedRefusal(after) && (await probe.read(control.accessToken, surface)).authorized)) {
         return unverified("No explicit RS refusal with a working same-surface control after delivery.");
       }
-      return pass();
+      return pass(capturedExchanges(after));
     }
   );
 
@@ -241,7 +242,9 @@ const sixtySeconds = lifecycleCase(
     if (!sibling.authorized) {
       return unverified("The unrevoked control grant was not readable at the same time.");
     }
-    return decidedRefusal(after) ? pass() : unverified("No explicit refusal of the read after the 60 second window.");
+    return decidedRefusal(after)
+      ? pass(capturedExchanges(after, sibling))
+      : unverified("No explicit refusal of the read after the 60 second window.");
   }
 );
 
@@ -281,7 +284,9 @@ const tokenExpiry = lifecycleCase(
     if (!sibling.authorized) {
       return unverified("The control token with a later exp was not readable at the same time.");
     }
-    return decidedRefusal(after) ? pass() : unverified("No explicit refusal of the read after the token's exp.");
+    return decidedRefusal(after)
+      ? pass(capturedExchanges(after, sibling))
+      : unverified("No explicit refusal of the read after the token's exp.");
   }
 );
 
@@ -395,7 +400,9 @@ const clockRollback = deploymentCase(
     if (!controlRead.authorized) {
       return unverified("The independent active grant was unreadable after the clock rollback.");
     }
-    return decidedRefusal(after) ? pass() : unverified("No explicit records refusal after the clock rollback.");
+    return decidedRefusal(after)
+      ? pass(capturedExchanges(after, controlRead))
+      : unverified("No explicit records refusal after the clock rollback.");
   }
 );
 

@@ -78,6 +78,11 @@ function approvalTrace(change: (trace: RepresentativeApprovalTrace) => Represent
   const bindings = { revision: "sha256:revision-1", grantors: [PARENT, GUARDIAN], subjectId: SUBJECT };
   return change({
     approvals,
+    exchange: {
+      status: 200,
+      body: { authorization_details: [{ type: "https://pdpp.dev/data-access", grant: { grant_id: "g" } }] },
+      request: { method: "POST", url: "https://fixture.invalid/token", headerNames: ["content-type"] },
+    },
     artifact: bindings,
     retained: bindings,
     grant: { grantors: [PARENT, GUARDIAN], subject: { id: SUBJECT }, issuedAt: 100 },
@@ -86,6 +91,11 @@ function approvalTrace(change: (trace: RepresentativeApprovalTrace) => Represent
 }
 
 const refusal = (change: Partial<RepresentativeRefusalTrace> = {}): RepresentativeRefusalTrace => ({
+  exchange: {
+    status: 403,
+    body: { error: "access_denied" },
+    request: { method: "POST", url: "https://fixture.invalid/authorize", headerNames: ["content-type"] },
+  },
   authenticated: true,
   authorityVerified: false,
   authorityDecision: "refused",
@@ -110,6 +120,41 @@ test("AS-23: a correct two-grantor approval passes every observation case", asyn
     asAdapter({ representativeRefusal: async () => refusal() })
   );
   assert.equal(refused.outcome, "pass");
+});
+
+// The cases that decide on the grant the client received cite the exchange that delivered it. The two
+// that decide on the AS's own event order and approval surfaces have no client exchange to cite.
+const GRANT_CASES = [
+  "each-listed-grantor-approves-the-same-final-revision-before-issuance",
+  "artifact-and-retained-evidence-bind-each-grantor-and-capacity",
+  "grantor-identity-never-becomes-the-subject",
+];
+const ORDER_CASES = [
+  "authority-is-verified-before-subject-information-and-approval",
+  "approval-surface-states-the-subject-and-capacity",
+];
+
+test("AS-23: grant-deciding cases cite the delivering exchange; trace-only cases stay bare", async () => {
+  for (const slug of GRANT_CASES) {
+    const result = await run(byId(REPRESENTATIVE_APPROVAL_CASES, slug), withApproval(approvalTrace()));
+    assert.equal(result.outcome, "pass", slug);
+    assert.deepEqual(
+      result.evidence?.map(
+        ({ request, response }) => `${request.method} ${request.url.endsWith("/token")} ${response.status}`
+      ),
+      ["POST true 200"],
+      slug
+    );
+  }
+  for (const slug of ORDER_CASES) {
+    const result = await run(byId(REPRESENTATIVE_APPROVAL_CASES, slug), withApproval(approvalTrace()));
+    assert.equal(result.outcome, "pass", slug);
+    assert.equal(result.evidence, undefined, slug);
+  }
+  const untraced = approvalTrace(({ exchange: _, ...rest }) => rest);
+  const bare = await run(byId(REPRESENTATIVE_APPROVAL_CASES, GRANT_CASES[0] ?? ""), withApproval(untraced));
+  assert.equal(bare.outcome, "pass");
+  assert.equal(bare.evidence, undefined);
 });
 
 const approvalDefects: readonly {

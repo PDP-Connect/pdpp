@@ -1276,11 +1276,19 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
       });
 
       const signedHandoff = matchesSignedHandoff(response, positive.signedShape, fixture.blobId);
-      if (response.status === 200 || signedHandoff) {
-        return fail(
-          `Unauthorized access: blob "${fixture.blobId}" was served to a request carrying no access token. Got ${response.status}.`,
-          [...positiveEvidence, response.evidence]
-        );
+      // Direct delivery already verified the same fixture's bytes. Corroborate
+      // the negative handoff by its exact fixture identity and redirect shape.
+      const sameFixtureHandoff =
+        positive.signedShape === undefined &&
+        response.status === 302 &&
+        cacheControlDirectives(response.headers.get("cache-control")).has("no-store") &&
+        signedBlobShape(response.headers.get("location"), fixture.blobId)?.namesFixtureBlob === true;
+      if (response.status === 200 || signedHandoff || sameFixtureHandoff) {
+        // Byte evidence records the request, the status, header names and a byte count, never the bytes.
+        return fail("Unauthorized access: the known fixture blob was served or handed off without an access token.", [
+          ...positiveEvidence,
+          response.evidence,
+        ]);
       }
       if (isNonDecision(response.status)) {
         return unverified(`HTTP ${response.status} did not decide this resource-server check.`, [response.evidence]);

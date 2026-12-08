@@ -19,6 +19,7 @@ import {
   Observation,
   object,
   resourceDecision,
+  worst,
 } from "./resource-family-kit.ts";
 
 const primaryGrant = (family: ResourcesFamily) =>
@@ -30,8 +31,7 @@ const primaryGrant = (family: ResourcesFamily) =>
 const FULL_INSTANT = /^\d{4}-\d{2}-\d{2}T/u;
 const next = (response: { json?: unknown }) => object(response.json).next_changes_since;
 /** What a page answered, for a failure message: the status and the error code when there is one. */
-const answered = (response: PdppResponse) =>
-  `${response.status}${errorOf(response).code ? ` ${String(errorOf(response).code)}` : ""}`;
+const answered = (response: PdppResponse) => response.status;
 
 /** The members a client tombstone carries, sorted, as one string. */
 const clientTombstoneShape = (row: Record<string, unknown>) =>
@@ -40,121 +40,169 @@ const clientTombstoneShape = (row: Record<string, unknown>) =>
     .join(",");
 const CLIENT_TOMBSTONE = "deleted,id,instance_id,object,stream";
 
-const delta = defineCase("session-returns-only-changes-in-the-projection", ["RS-7b"], async (family) => {
-  const { instances, records, streams: names } = family.fixture.cast;
-  const seen = new Observation("Incremental sync after owner and store changes");
-  const write = input(family.controls?.write, "A control that changes the store's records");
-  const { token } = await grantOf(family, [primaryGrant(family)]);
-  const first = await seen.get(family, `/streams/${names.primary}/records`, {
-    token,
-    query: { changes_since: "beginning", limit: "100" },
-  });
-  const resume = next(first);
-  if (typeof resume !== "string") {
-    seen.expect(
-      false,
-      "",
-      `The first sync page (changes_since=beginning) returned ${answered(first)} and carried no next_changes_since to resume from.`
-    );
-    return seen.outcome();
-  }
-  await write({ kind: "remove", stream: names.primary, instanceId: instances.first, id: records.deletable });
-  await write({
-    kind: "patch",
-    stream: names.primary,
-    instanceId: instances.first,
-    id: records.shared,
-    data: { title: "Alpha again" },
-  });
-  await write({
-    kind: "patch",
-    stream: names.primary,
-    instanceId: instances.first,
-    id: records.blobbed,
-    data: { body: "hidden text changed" },
-  });
-  await write({
-    kind: "upsert",
-    stream: names.primary,
-    instanceId: instances.first,
-    id: records.added,
-    data: { title: "Seventh", created_at: "2026-04-01T00:00:00Z" },
-  });
-  const second = await seen.get(family, `/streams/${names.primary}/records`, {
-    token,
-    query: { changes_since: resume, limit: "100" },
-  });
-  const ids = idsOf(second);
-  const decodedSession =
-    second.status === 200 &&
-    Array.isArray(object(second.json).data) &&
-    typeof object(second.json).has_more === "boolean";
-  if (!decodedSession) {
-    seen.expectDecision(
-      resourceDecision(second, () => false, "decoded resumed session"),
-      "Resumed session.",
-      "The resumed session returned a decoded refusal."
-    );
-    return seen.outcome();
-  }
-  seen.expect(
-    ids.includes(`${instances.first}/${records.shared}`),
-    "A record whose projection changed was returned.",
-    "A record whose projection changed was not returned."
-  );
-  seen.expect(
-    ids.includes(`${instances.first}/${records.added}`),
-    "A newly visible record was returned.",
-    "A newly visible record was not returned."
-  );
-  seen.expect(
-    ids.includes(`${instances.first}/${records.deletable}`),
-    "The deleted record appeared as a tombstone.",
-    "The deleted record did not appear."
-  );
-  seen.expect(
-    !ids.includes(`${instances.first}/${records.blobbed}`),
-    "A record visible at both horizons with an unchanged projection was omitted.",
-    "A record visible at both horizons whose projection did not change was returned again."
-  );
-  return seen.outcome();
-});
-
-const terminalOnly = defineCase("continuation-token-on-the-terminal-page-only", ["RS-8"], async (family) => {
-  const { streams: names } = family.fixture.cast;
-  const seen = new Observation("Pages of a changes_since session");
-  const { token } = await grantOf(family, [primaryGrant(family)]);
-  let cursor: string | undefined;
-  let pages = 0;
-  for (; pages < 10; pages += 1) {
-    // biome-ignore lint/performance/noAwaitInLoops: each iteration records its exchange on the shared Observation, so the evidence order must follow the probe order.
-    const page = await seen.get(family, `/streams/${names.primary}/records`, {
+const delta: FamilyCase<"resources"> = {
+  ...defineCase("session-returns-only-changes-in-the-projection", ["RS-7b", "8.L2251d", "8.L2226b"], async (family) => {
+    const { instances, records, streams: names } = family.fixture.cast;
+    const seen = new Observation("Incremental sync after owner and store changes", true);
+    const unchanged = new Observation("Record visible at both horizons in a resumed session", true);
+    const write = input(family.controls?.write, "A control that changes the store's records");
+    const { token } = await grantOf(family, [primaryGrant(family)]);
+    const first = await seen.get(family, `/streams/${names.primary}/records`, {
       token,
-      query: { changes_since: "beginning", limit: "2", ...(cursor ? { cursor } : {}) },
+      query: { changes_since: "beginning", limit: "100" },
     });
-    const more = object(page.json).has_more === true;
-    seen.expect(
-      more ? next(page) === undefined : typeof next(page) === "string",
-      `Page ${pages + 1} ${more ? "carried no next_changes_since" : "was terminal and carried next_changes_since"}.`,
-      `Page ${pages + 1} ${more ? "was not terminal but carried next_changes_since" : `was terminal but carried no next_changes_since (it answered ${answered(page)})`}.`
-    );
-    const nextCursor = object(page.json).next_cursor;
-    if (!more || typeof nextCursor !== "string") {
-      break;
+    const resume = next(first);
+    if (typeof resume !== "string") {
+      seen.expect(
+        false,
+        "",
+        `The first sync page (changes_since=beginning) returned ${answered(first)} and carried no next_changes_since to resume from.`
+      );
+      return { byRecord: { "RS-7b": seen.outcome(), "8.L2251d": seen.outcome(), "8.L2226b": seen.outcome() } };
     }
-    cursor = nextCursor;
-  }
-  seen.expect(
-    pages >= 1,
-    "The session took more than one page.",
-    "The session fit on one page, so no non-terminal page was observed."
-  );
-  return seen.outcome();
-});
+    await write({ kind: "remove", stream: names.primary, instanceId: instances.first, id: records.deletable });
+    await write({
+      kind: "patch",
+      stream: names.primary,
+      instanceId: instances.first,
+      id: records.shared,
+      data: { title: "Alpha again" },
+    });
+    await write({
+      kind: "patch",
+      stream: names.primary,
+      instanceId: instances.first,
+      id: records.blobbed,
+      data: { body: "hidden text changed" },
+    });
+    await write({
+      kind: "upsert",
+      stream: names.primary,
+      instanceId: instances.first,
+      id: records.added,
+      data: { title: "Seventh", created_at: "2026-04-01T00:00:00Z" },
+    });
+    const second = await seen.get(family, `/streams/${names.primary}/records`, {
+      token,
+      query: { changes_since: resume, limit: "100" },
+    });
+    unchanged.adopt(seen, second);
+    const ids = idsOf(second);
+    const decodedSession =
+      second.status === 200 &&
+      Array.isArray(object(second.json).data) &&
+      typeof object(second.json).has_more === "boolean";
+    if (!decodedSession) {
+      seen.expectDecision(
+        resourceDecision(second, () => false, "decoded resumed session"),
+        "Resumed session.",
+        "The resumed session returned a decoded refusal."
+      );
+      return { byRecord: { "RS-7b": seen.outcome(), "8.L2251d": seen.outcome(), "8.L2226b": seen.outcome() } };
+    }
+    seen.expect(
+      ids.includes(`${instances.first}/${records.shared}`),
+      "A record whose projection changed was returned.",
+      "A record whose projection changed was not returned.",
+      [second]
+    );
+    seen.expect(
+      ids.includes(`${instances.first}/${records.added}`),
+      "A newly visible record was returned.",
+      "A newly visible record was not returned."
+    );
+    seen.expect(
+      ids.includes(`${instances.first}/${records.deletable}`),
+      "The deleted record appeared as a tombstone.",
+      "The deleted record did not appear."
+    );
+    unchanged.expect(
+      !ids.includes(`${instances.first}/${records.blobbed}`),
+      "A record visible at both horizons with an unchanged projection was omitted.",
+      "A record visible at both horizons whose projection did not change was returned again.",
+      [second]
+    );
+    return {
+      byRecord: {
+        "RS-7b": worst(seen.outcome(), unchanged.outcome()),
+        "8.L2251d": unchanged.outcome(),
+        "8.L2226b": unchanged.outcome(),
+      },
+    };
+  }),
+  verdict: "per-record",
+};
+
+const terminalOnly: FamilyCase<"resources"> = {
+  ...defineCase(
+    "continuation-token-on-the-terminal-page-only",
+    ["RS-8", "4.4-14", "8.12-19", "4.4-15"],
+    async (family) => {
+      const { streams: names } = family.fixture.cast;
+      const paging = new Observation("Pages of a changes_since session", true);
+      const terminal = new Observation("Terminal page of a changes_since session", true);
+      const interim = new Observation("Non-terminal page of a changes_since session", true);
+      const { token } = await grantOf(family, [primaryGrant(family)]);
+      let cursor: string | undefined;
+      let sawTerminal = false;
+      let sawInterim = false;
+      for (let pages = 0; pages < 10; pages += 1) {
+        // biome-ignore lint/performance/noAwaitInLoops: each iteration records its exchange on the shared Observation, so the evidence order must follow the probe order.
+        const page = await paging.get(family, `/streams/${names.primary}/records`, {
+          token,
+          query: { changes_since: "beginning", limit: "2", ...(cursor ? { cursor } : {}) },
+        });
+        const more = object(page.json).has_more === true;
+        const replies = page.status === 200 && typeof object(page.json).has_more === "boolean" ? [page] : [];
+        if (more) {
+          sawInterim = true;
+          interim.adopt(paging, page);
+          interim.expect(
+            next(page) === undefined,
+            `Page ${pages + 1} carried no next_changes_since.`,
+            `Page ${pages + 1} was not terminal but carried next_changes_since.`,
+            replies
+          );
+        } else {
+          sawTerminal = true;
+          terminal.adopt(paging, page);
+          terminal.expect(
+            typeof next(page) === "string",
+            `Page ${pages + 1} was terminal and carried next_changes_since.`,
+            `Page ${pages + 1} was terminal but carried no next_changes_since.`,
+            replies
+          );
+        }
+        const nextCursor = object(page.json).next_cursor;
+        if (!more || typeof nextCursor !== "string") {
+          break;
+        }
+        cursor = nextCursor;
+      }
+      if (!sawTerminal) {
+        terminal.unresolved("the terminal page of the session");
+      }
+      if (!sawInterim) {
+        interim.unresolved("a non-terminal page of the session (the session fit on one page)");
+      }
+      const ending = terminal.outcome();
+      const continuing = interim.outcome();
+      return {
+        byRecord: {
+          "RS-8": worst(ending, continuing),
+          "4.4-14": ending,
+          "8.12-19": ending,
+          "4.4-15": continuing,
+        },
+      };
+    }
+  ),
+  verdict: "per-record",
+};
 
 const tombstones = defineCase("tombstones-for-removed-records-only", ["RS-20c"], async (family) => {
   const { instances, records, streams: names } = family.fixture.cast;
-  const seen = new Observation("Tombstones in a changes_since session");
+  const seen = new Observation("Tombstones in a changes_since session", true);
   const write = input(family.controls?.write, "A control that changes the store's records");
   const { token } = await grantOf(family, [primaryGrant(family)]);
   const first = await seen.get(family, `/streams/${names.primary}/records`, {
@@ -179,7 +227,8 @@ const tombstones = defineCase("tombstones-for-removed-records-only", ["RS-20c"],
   seen.expect(
     gone.length === 1 && gone[0]?.id === records.deletable,
     "Exactly the deleted record produced a tombstone.",
-    `The session carried ${gone.length} tombstones.`
+    `The session carried ${gone.length} tombstones.`,
+    second.status === 200 && Array.isArray(object(second.json).data) ? [second] : []
   );
   // Every tombstone is judged: a second one that carries an owner-only member must not hide behind a clean first.
   for (const row of gone) {
@@ -187,7 +236,7 @@ const tombstones = defineCase("tombstones-for-removed-records-only", ["RS-20c"],
     seen.expect(
       shape === CLIENT_TOMBSTONE,
       "The client tombstone carried only object, id, instance_id, stream and deleted.",
-      `The client tombstone carried ${shape}.`
+      "The client tombstone carried unexpected members."
     );
   }
   // The owner's own session is a courtesy check: a store without an owner token is judged on the client's tombstones alone.
@@ -208,8 +257,8 @@ const tombstones = defineCase("tombstones-for-removed-records-only", ["RS-20c"],
 const ownerTombstones: FamilyCase<"resources"> = {
   ...defineCase("owner-tombstones-say-why", ["RS-20d", "RS-20c"], async (family) => {
     const { instances, records, streams: names } = family.fixture.cast;
-    const owned = new Observation("Owner tombstones");
-    const clients = new Observation("Client tombstones after an owner removal");
+    const owned = new Observation("Owner tombstones", true);
+    const clients = new Observation("Client tombstones after an owner removal", true);
     const write = input(family.controls?.write, "A control that changes the store's records");
     // The client's tombstone is observed through its own grant and the write control, so a store that
     // names no owner token leaves only the owner's tombstone (RS-20d) unobserved.
@@ -230,7 +279,8 @@ const ownerTombstones: FamilyCase<"resources"> = {
       owned.expect(
         gone?.removal === "deleted",
         "The owner tombstone named the removal as deleted.",
-        `The owner tombstone's removal was ${String(gone?.removal)}.`
+        "The owner tombstone did not name the required removal reason.",
+        second.status === 200 && Array.isArray(object(second.json).data) ? [second] : []
       );
       owned.expect(
         typeof gone?.deleted_at === "string" && typeof gone?.emitted_at === "string",
@@ -250,14 +300,15 @@ const ownerTombstones: FamilyCase<"resources"> = {
       clients.expect(
         served.length > 0,
         "The client session served a tombstone of the removed record.",
-        `The client session served no tombstone for ${records.deletable} after the owner removed it.`
+        "The client session served no tombstone for the removed fixture record.",
+        second.status === 200 && Array.isArray(object(second.json).data) ? [second] : []
       );
       // Every tombstone of the removed record is judged, not the first one served.
       for (const row of served) {
         clients.expect(
           clientTombstoneShape(row) === CLIENT_TOMBSTONE,
           "The client tombstone of the removed record carried only object, id, instance_id, stream and deleted.",
-          `The client tombstone carried ${clientTombstoneShape(row)}, not the client shape (${CLIENT_TOMBSTONE}).`
+          "The client tombstone carried unexpected members."
         );
       }
     } else {
@@ -278,7 +329,7 @@ const ownerTombstones: FamilyCase<"resources"> = {
 // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: Keep independent cursor and sync decisions in one ordered Observation.
 const binding = defineCase("tokens-bind-to-their-query-context", ["RS-21a"], async (family) => {
   const { streams: names } = family.fixture.cast;
-  const seen = new Observation("Reusing continuation tokens");
+  const seen = new Observation("Reusing continuation tokens", true);
   const path = `/streams/${names.primary}/records`;
   const selection = { ...primaryGrant(family), fields: ["id", "title", "created_at"] };
   const { token } = await grantOf(family, [selection]);
@@ -296,7 +347,7 @@ const binding = defineCase("tokens-bind-to-their-query-context", ["RS-21a"], asy
   const compare = (response: PdppResponse, matches: boolean, label: string) =>
     seen.expectDecision(
       isList(response) || isError(response)
-        ? { decision: "decoded", matches }
+        ? { decision: "decoded", matches, reply: response }
         : { decision: "missing", missingInput: `a decoded ${label} reply` },
       `The ${label} matched its protocol requirement.`,
       `The decoded ${label} contradicted its protocol requirement.`
@@ -366,80 +417,110 @@ const binding = defineCase("tokens-bind-to-their-query-context", ["RS-21a"], asy
   return seen.outcome();
 });
 
-const sessionShape = defineCase("session-order-expansion-and-opaque-tokens", ["RS-21b", "RS-21a"], async (family) => {
-  const { instances, records, streams: names, titles } = family.fixture.cast;
-  const seen = new Observation("A changes_since session");
-  const { token } = await grantOf(family, [{ ...primaryGrant(family), fields: ["id", "title", "created_at"] }]);
-  const session = await seen.get(family, `/streams/${names.primary}/records`, {
-    token,
-    query: { changes_since: "beginning", limit: "100" },
-  });
-  // The order is judged on a decoded list that holds records; an empty or undecodable answer orders nothing.
-  const listed = idsOf(session);
-  const order = listed.join(" ");
-  const expected = listed.slice().sort().reverse().join(" ");
-  seen.expectResponse(
-    session,
-    session.status === 200 && listed.length > 0 && order === expected,
-    "The session followed key order, descending.",
-    `The session order was ${order || `empty (${answered(session)})`}.`,
-    "A protocol decision for the session resource-server reply"
-  );
-  const expanded = await seen.get(family, `/streams/${names.primary}/records`, {
-    token,
-    query: { changes_since: "beginning", "expand[]": "folder" },
-  });
-  seen.expectDecision(
-    resourceDecision(
-      expanded,
-      () =>
-        expanded.status === 400 &&
-        errorOf(expanded).code === "invalid_request" &&
-        errorOf(expanded).type === "invalid_request_error",
-      "decoded expansion refusal or returned session",
-      decodedListReply(expanded)
-    ),
-    "expand[] on changes_since was refused.",
-    `expand[] on changes_since returned ${expanded.status}.`
-  );
-  const resume = next(session);
-  const plain = await seen.get(family, `/streams/${names.primary}/records`, { token, query: { limit: "2" } });
-  // The instants this store actually holds, read from what it returned: a bare year is not a disclosure.
-  const stamps = [...dataOf(session), ...dataOf(plain)]
-    .map((row) => object(row.data).created_at)
-    .filter((at): at is string => typeof at === "string" && FULL_INSTANT.test(at) && !Number.isNaN(Date.parse(at)))
-    .flatMap((at) => timeMarkers("created_at", at));
-  const cursor = object(plain.json).next_cursor;
-  const absent: string[] = [];
-  for (const [name, value] of [
-    ["next_changes_since", resume],
-    ["next_cursor", cursor],
-  ] as const) {
-    // A token that was not issued is not an opaque one: it is judged on nothing, and the case says so.
-    if (typeof value !== "string") {
-      absent.push(name);
-      continue;
+// One exchange, four observations: the session's order decides RS-21b; its refusal of expand[] decides
+// 8.12-27; the readable-position check on each token decides 4.4-1 and 4.4-3.
+const sessionShape: FamilyCase<"resources"> = {
+  ...defineCase(
+    "session-order-expansion-and-opaque-tokens",
+    ["RS-21b", "8.12-27", "4.4-1", "4.4-3"],
+    async (family) => {
+      const { instances, records, streams: names, titles } = family.fixture.cast;
+      const sessionSeen = new Observation("A changes_since session", true);
+      const expansion = new Observation("expand[] on a changes_since session", true);
+      const syncToken = new Observation("next_changes_since of the session", true);
+      const pageCursor = new Observation("next_cursor of a page", true);
+      const { token } = await grantOf(family, [{ ...primaryGrant(family), fields: ["id", "title", "created_at"] }]);
+      const session = await sessionSeen.get(family, `/streams/${names.primary}/records`, {
+        token,
+        query: { changes_since: "beginning", limit: "100" },
+      });
+      // The order is judged on a decoded list that holds records; an empty or undecodable answer orders nothing.
+      const listed = idsOf(session);
+      const order = listed.join(" ");
+      const expected = listed.slice().sort().reverse().join(" ");
+      sessionSeen.expectResponse(
+        session,
+        session.status === 200 && listed.length > 0 && order === expected,
+        "The session followed key order, descending.",
+        `The session order was ${order || `empty (${answered(session)})`}.`,
+        "A protocol decision for the session resource-server reply"
+      );
+      const expanded = await expansion.get(family, `/streams/${names.primary}/records`, {
+        token,
+        query: { changes_since: "beginning", "expand[]": "folder" },
+      });
+      expansion.expectDecision(
+        resourceDecision(
+          expanded,
+          () =>
+            expanded.status === 400 &&
+            errorOf(expanded).code === "invalid_request" &&
+            errorOf(expanded).type === "invalid_request_error",
+          "decoded expansion refusal or returned session",
+          decodedListReply(expanded)
+        ),
+        "expand[] on changes_since was refused.",
+        `expand[] on changes_since returned ${expanded.status}.`
+      );
+      const resume = next(session);
+      const plain = await pageCursor.get(family, `/streams/${names.primary}/records`, { token, query: { limit: "2" } });
+      // The instants this store actually holds, read from what it returned: a bare year is not a disclosure.
+      const stamps = [...dataOf(session), ...dataOf(plain)]
+        .map((row) => object(row.data).created_at)
+        .filter((at): at is string => typeof at === "string" && FULL_INSTANT.test(at) && !Number.isNaN(Date.parse(at)))
+        .flatMap((at) => timeMarkers("created_at", at));
+      const cursor = object(plain.json).next_cursor;
+      // A token that was not issued is not an opaque one: it is judged on nothing, and the case says so.
+      if (typeof resume === "string") {
+        syncToken.adopt(sessionSeen, session);
+        const decoded = tokenDisclosure(resume, stamps);
+        const leaks = [
+          ...[records.shared, records.blobbed, records.deletable, titles.sharedFirst, instances.first].filter((word) =>
+            resume.includes(word)
+          ),
+          ...(decoded ? [decoded] : []),
+        ];
+        syncToken.expect(
+          leaks.length === 0,
+          "next_changes_since carried no readable position or value.",
+          "next_changes_since revealed readable position or value.",
+          [session]
+        );
+      } else {
+        syncToken.unresolved(`A next_changes_since issued to the client (the session answered ${answered(session)})`);
+      }
+      if (typeof cursor === "string") {
+        const decoded = tokenDisclosure(cursor, stamps);
+        const leaks = [
+          ...[records.shared, records.blobbed, records.deletable, titles.sharedFirst, instances.first].filter((word) =>
+            cursor.includes(word)
+          ),
+          ...(decoded ? [decoded] : []),
+        ];
+        pageCursor.expect(
+          leaks.length === 0,
+          "next_cursor carried no readable position or value.",
+          "next_cursor revealed readable position or value.",
+          [plain]
+        );
+      } else {
+        pageCursor.unresolved(`A next_cursor issued to the client (the page answered ${answered(plain)})`);
+      }
+      const expansionOutcome = expansion.outcome();
+      const syncOutcome = syncToken.outcome();
+      const cursorOutcome = pageCursor.outcome();
+      return {
+        byRecord: {
+          "RS-21b": worst(sessionSeen.outcome(), expansionOutcome, syncOutcome, cursorOutcome),
+          "8.12-27": expansionOutcome,
+          "4.4-1": syncOutcome,
+          "4.4-3": cursorOutcome,
+        },
+      };
     }
-    const decoded = tokenDisclosure(value, stamps);
-    const leaks = [
-      ...[records.shared, records.blobbed, records.deletable, titles.sharedFirst, instances.first].filter((word) =>
-        value.includes(word)
-      ),
-      ...(decoded ? [decoded] : []),
-    ];
-    seen.expect(
-      leaks.length === 0,
-      `${name} carried no readable position or value.`,
-      `${name} revealed ${leaks.join(", ")}.`
-    );
-  }
-  if (absent.length > 0) {
-    return seen.unobservable(
-      `A ${absent.join(" and a ")} issued to the client (the sessions answered ${answered(session)} and ${answered(plain)})`
-    );
-  }
-  return seen.outcome();
-});
+  ),
+  verdict: "per-record",
+};
 
 export const SYNC_CASES: readonly FamilyCase<"resources">[] = [
   delta,

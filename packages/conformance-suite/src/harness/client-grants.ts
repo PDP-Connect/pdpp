@@ -230,7 +230,7 @@ export function createFixtureGrants(
       !credential.revoked &&
       now < credential.expires &&
       (credential.kind === "recovery" ||
-        ((!credential.family || !!credential.family.current) &&
+        ((!credential.family || !!credential.family.current || faultEnabled("S10-token-security-17")) &&
           readState(credential.state, now).read_state === "active"))
     );
   }
@@ -302,7 +302,9 @@ export function createFixtureGrants(
       return;
     }
     if (key !== credential.family.current) {
-      credential.family.current = undefined;
+      if (!faultEnabled("S10-token-security-16")) {
+        credential.family.current = undefined;
+      }
       return;
     }
     const { family } = credential;
@@ -325,7 +327,9 @@ export function createFixtureGrants(
   function end(state: GrantState, now: number, disposition?: Disposition, receipt?: string) {
     const at = iso(now);
     const status = readState(state, now);
-    state.ending ??= "ended_at" in status ? status : { read_state: "revoked", ended_at: at };
+    const first = state.ending ?? ("ended_at" in status ? status : { read_state: "revoked", ended_at: at });
+    // The faulty AS re-stamps an ended grant's first ending when the owner acts on it again.
+    state.ending = faultEnabled("7-1731-3") && state.ending && disposition ? { ...state.ending, ended_at: at } : first;
     if (disposition && !state.erasure) {
       state.disposition = disposition;
     }
@@ -374,11 +378,13 @@ export function createFixtureGrants(
       }
       recordReport(reportFromForm(form, grantId, state.erasure.instruction_id, report, now));
     }
+    // The faulty AS's answer to a disposition write omits the erasure that write leaves in place.
+    const omitWriteErasure = faultEnabled("7-1748-6") && disposition;
     return {
       grant_id: grantId,
       assessed_at: iso(now),
       ...readState(state, now),
-      ...(state.erasure && !staleAssessment
+      ...(state.erasure && !staleAssessment && !omitWriteErasure
         ? { held_data: "erase", erasure: state.erasure }
         : { held_data: "permitted" }),
     };
@@ -471,6 +477,12 @@ export function createFixtureGrants(
     } else if (!form.has("pdpp_disposition")) {
       answeredQueries += answered;
     }
+    if (faultEnabled("7-1720-0")) {
+      // The faulty AS answers a lifecycle read without its no-store and no-cache headers.
+      response.writeHead(200, { "Content-Type": "application/json" });
+      response.end(JSON.stringify({ grants: answers }));
+      return;
+    }
     oauthJson(response, 200, { grants: answers });
   }
 
@@ -539,7 +551,7 @@ export function createFixtureGrants(
       read_state === "active" &&
       !credential.revoked &&
       now < credential.expires &&
-      (!credential.family || credential.family.current)
+      (!credential.family || credential.family.current || faultEnabled("S10-token-security-17"))
     ) {
       return { credential };
     }

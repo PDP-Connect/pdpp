@@ -1,7 +1,178 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import type { AssertionEvidence, AssertionOutcome } from "../../report/result.ts";
 import type { ConformanceFamily, FamilyControls, StandInFamily } from "../family.ts";
+
+export type TokenRoute =
+  | "GET AS metadata"
+  | "POST PAR endpoint"
+  | "GET authorization endpoint"
+  | "POST token endpoint (authorization code)"
+  | "POST token endpoint (repeated authorization code)"
+  | "POST token endpoint (refresh)"
+  | "POST revocation endpoint"
+  | "POST lifecycle endpoint"
+  | "RS ordinary read"
+  | "Token introspection"
+  | "Owner approval callback";
+
+interface Capture {
+  readonly decoded: boolean;
+  readonly observation: string;
+  readonly route: TokenRoute;
+}
+
+const fields = (value: unknown): Readonly<Record<string, unknown>> | undefined =>
+  typeof value === "object" && value !== null && !Array.isArray(value)
+    ? (value as Readonly<Record<string, unknown>>)
+    : undefined;
+
+const present = (condition: boolean): string => (condition ? "present" : "absent");
+
+/** One run owns its capture buffer. Evidence projects onto fixed route names and wire shape only. */
+export class TokenFamilyCapture {
+  private readonly exchanges: Capture[] = [];
+
+  response<T extends { readonly status: number; readonly headers: Headers; readonly json: unknown }>(
+    route: TokenRoute,
+    response: T
+  ): T {
+    this.record(route, response.status, response.json, response.headers);
+    return response;
+  }
+
+  introspection(value: unknown): unknown {
+    const raw = fields(value);
+    if (raw) {
+      const status = typeof raw.status === "number" && "body" in raw ? raw.status : undefined;
+      this.record("Token introspection", status, status === undefined ? raw : raw.body);
+    }
+    return value;
+  }
+
+  async readBody(response: Response | undefined): Promise<unknown> {
+    if (!response) {
+      return undefined;
+    }
+    const body: unknown = await response
+      .clone()
+      .json()
+      .catch(() => undefined);
+    this.record("RS ordinary read", response.status, body, response.headers);
+    return body;
+  }
+
+  approval(hasCode: boolean, matchesRedirect: boolean, hasExpectedState: boolean): void {
+    this.exchanges.push({
+      route: "Owner approval callback",
+      decoded: true,
+      observation:
+        `Redirect endpoint matched=${matchesRedirect}; ` +
+        `state matched=${hasExpectedState}; code=${present(hasCode)}.`,
+    });
+  }
+
+  unacknowledgedRevocation(): void {
+    this.exchanges.push({
+      route: "POST revocation endpoint",
+      decoded: false,
+      observation: "No reply captured before the exchange was interrupted.",
+    });
+  }
+
+  /** Excludes setup exchanges when a particular record judges only lifecycle answers. */
+  attach(
+    outcome: AssertionOutcome,
+    scope: "case" | "lifecycle" | "late-lifecycle" = "case",
+    decisiveRoutes: readonly TokenRoute[] = []
+  ): AssertionOutcome {
+    if (outcome.outcome !== "pass" && outcome.outcome !== "fail") {
+      return outcome;
+    }
+    const captured =
+      scope === "case" ? this.exchanges : this.exchanges.filter(({ route }) => route === "POST lifecycle endpoint");
+    const selected = scope === "late-lifecycle" ? captured.slice(-1) : captured;
+    const scoped = selected.filter(({ route }) => !SETUP_ROUTES.has(route));
+    const final = new Map(scoped.map((item) => [item.route, item]));
+    const required = scope === "case" ? decisiveRoutes : ["POST lifecycle endpoint" as const];
+    if (
+      outcome.outcome === "pass" &&
+      (required.length === 0 || !required.every((route) => final.get(route)?.decoded))
+    ) {
+      return { outcome: "not-verified", missingInput: "A captured, decoded token-family reply for this assertion." };
+    }
+    const evidence: AssertionEvidence[] = scoped.map(({ route, observation }) => ({ source: route, observation }));
+    return { ...outcome, evidence: [...outcome.evidence, ...evidence] };
+  }
+
+  private record(route: TokenRoute, status: number | undefined, body: unknown, headers?: Headers): void {
+    const payload = fields(body);
+    const parts = [
+      status !== undefined && Number.isInteger(status) && status >= 100 && status <= 599
+        ? `HTTP ${status}`
+        : "No HTTP status captured",
+      payload ? "Decoded object reply" : "No decoded object reply",
+    ];
+    if (headers) {
+      if (route === "GET authorization endpoint" || headers.has("location")) {
+        parts.push(`redirect location=${present(headers.has("location"))}`);
+      }
+      if (route === "RS ordinary read") {
+        parts.push(`challenge header=${present(headers.has("www-authenticate"))}`);
+      }
+    }
+    if (payload) {
+      for (const key of SAFE_FIELDS) {
+        if (key in payload || (route.startsWith("POST token endpoint") && key.endsWith("_token"))) {
+          parts.push(`${key}=${present(key in payload)}`);
+        }
+      }
+    }
+    this.exchanges.push({
+      route,
+      decoded: decisiveReply(route, status, payload),
+      observation: `${parts.join("; ")}.`,
+    });
+  }
+}
+
+function decisiveReply(route: TokenRoute, status: number | undefined, payload: ReturnType<typeof fields>): boolean {
+  if (route === "POST revocation endpoint" && status === 200) {
+    return true;
+  }
+  if (
+    status !== undefined &&
+    (status < 200 || (status >= 300 && status < 400) || status === 408 || status === 429 || status >= 500)
+  ) {
+    return false;
+  }
+  if (route === "Token introspection") {
+    return typeof payload?.active === "boolean";
+  }
+  return status !== undefined && payload !== undefined;
+}
+
+const SETUP_ROUTES: ReadonlySet<TokenRoute> = new Set([
+  "GET AS metadata",
+  "POST PAR endpoint",
+  "GET authorization endpoint",
+  "Owner approval callback",
+]);
+
+const SAFE_FIELDS = [
+  "access_token",
+  "refresh_token",
+  "id_token",
+  "authorization_details",
+  "expires_in",
+  "exp",
+  "request_uri",
+  "active",
+  "grants",
+  "error",
+  "data",
+] as const;
 
 export interface TokenLifecycleControls extends FamilyControls {
   /** Interrupt the next accepted RFC 7009 request after applying it and before responding. */
@@ -53,7 +224,13 @@ export type TokenLifecycleFault =
   | "AS-47"
   | "AS-44c"
   | "AS-44i"
-  | "RS-19";
+  | "RS-19"
+  | "S10-token-security-10"
+  | "S10-token-security-16"
+  | "S10-token-security-17"
+  | "7-1720-0"
+  | "7-1731-3"
+  | "7-1748-6";
 export type TokenLifecycleStandIn = StandInFamily<TokenLifecycleFamily, TokenLifecycleControls, TokenLifecycleFault>;
 
 export const TOKEN_LIFECYCLE_FAULTS = [
@@ -70,6 +247,12 @@ export const TOKEN_LIFECYCLE_FAULTS = [
   "AS-44c",
   "AS-44i",
   "RS-19",
+  "S10-token-security-10",
+  "S10-token-security-16",
+  "S10-token-security-17",
+  "7-1720-0",
+  "7-1731-3",
+  "7-1748-6",
 ] as const satisfies readonly TokenLifecycleFault[];
 
 export const TOKEN_LIFECYCLE_MEMORY_LIMIT =

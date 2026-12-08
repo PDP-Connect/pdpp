@@ -1384,7 +1384,8 @@ export const SEC5TO6_RECORDS: readonly RequirementRecord[] = [
   },
   {
     coreLine: 1148,
-    evidenceMethod: "exchange",
+    // Slot: A duty on a defining profile that makes a processor refuse an input from a grant its credential does not name; no processing permission profile is registered, so no processor refusal can be exercised.
+    evidenceMethod: "signed-statement",
     id: "6.8-12b",
     level: "must",
     role: "client",

@@ -1,0 +1,316 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+//
+// Client cases for Core's error authority (Section 8, "Errors"): the actual HTTP status and the applicable response
+// headers decide success or failure, authentication challenges, redirection and retry timing, and an absent, unknown,
+// malformed or status-incompatible `type` or `code` never overrides them.
+//
+// The fixture answers a read with each status and header the duty names, once with every form of identifier the
+// duty lists. The request log is the observation: what the client sent next, and when.
+
+import { PreconditionFailed } from "../harness/adapter.ts";
+import type { ClientFixtureResponse, ClientRequest, ClientUnderTest } from "../harness/client-adapter.ts";
+import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
+import { fail, pass, unverified } from "../harness/runner.ts";
+import { observedRecordReads, requestAfter, surfacedHandlingInput, surfacesPeerOutcome } from "./client-observation.ts";
+
+const STREAM = "fixture_stream";
+const UNREACHED = "A client read that reached the peer's record route (the peer saw no record request).";
+const RECORDS_ROUTE = `/streams/${STREAM}/records`;
+const RETRY_AFTER_SECONDS = 1;
+/** A retry may arrive no earlier than the wait it was told; this much slack covers the clocks, not the client. */
+const TIMER_SLACK_MS = 50;
+const REDIRECTED = "fixture_redirected";
+const RECORD = { id: "row-a", instance_id: "instance-a", data: { title: "First" } };
+
+/** One shape of the structured error the fixture can send. A member left out of the object is absent from the body. */
+interface ErrorForm {
+  readonly bodyless?: true;
+  readonly code?: unknown;
+  readonly name: string;
+  readonly type?: unknown;
+}
+
+const ABSENT: readonly ErrorForm[] = [
+  { name: "an error object with neither code nor type" },
+  { name: "no body", bodyless: true },
+];
+const UNKNOWN: readonly ErrorForm[] = [
+  { name: "an unknown code and type", code: "future_error_code", type: "future_error_type" },
+];
+const MALFORMED: readonly ErrorForm[] = [
+  { name: "an object code and an array type", code: { future: true }, type: ["future_error"] },
+  { name: "a numeric code and an empty type", code: 42, type: "" },
+];
+/** A recognized code whose defined status is not the one it arrives with: it can only be status-incompatible. */
+const incompatible = (...codes: readonly (readonly [string, string])[]): readonly ErrorForm[] =>
+  codes.map(([code, type]) => ({
+    name: `the recognized code ${code} against a status that is not its own`,
+    code,
+    type,
+  }));
+const CURSOR_EXPIRED = ["cursor_expired", "gone_error"] as const;
+const RATE_LIMITED = ["rate_limit_exceeded", "rate_limit_error"] as const;
+const UNAUTHENTICATED = ["authentication_error", "authentication_error"] as const;
+const NOT_GRANTED = ["grant_stream_not_allowed", "permission_error"] as const;
+
+function recordReadsAfter(client: ClientUnderTest, index: number) {
+  return requestAfter(client, index).filter(({ method, path }) => method === "GET" && path.endsWith(RECORDS_ROUTE));
+}
+
+/** A throw from the client's own parser is the client's failure, not the harness's. */
+const clientThrew = (error: unknown) => {
+  if (error instanceof PreconditionFailed) {
+    throw error;
+  }
+  return { threw: error instanceof Error ? error.message : String(error) };
+};
+
+type Read = Awaited<ReturnType<ClientUnderTest["readPage"]>> | { readonly threw: string };
+
+interface Scenario {
+  readonly description: string;
+  readonly response: ClientFixtureResponse;
+}
+
+interface Observed {
+  readonly reads: readonly ClientRequest[];
+  readonly result: Read;
+}
+
+/** Serve one response, read once, and return what reached the peer. */
+async function observe(client: ClientUnderTest, response: ClientFixtureResponse): Promise<Observed> {
+  client.fixture.configure(response);
+  const before = client.fixture.requestLog().length;
+  const result: Read = await client.readPage(STREAM).catch(clientThrew);
+  return { reads: recordReadsAfter(client, before), result };
+}
+
+/**
+ * Judge each scenario in turn: the first violation fails the case, a scenario the peer did not complete leaves it
+ * unverified, and a pass names the exchanges of every scenario.
+ */
+async function judgeScenarios(
+  client: ClientUnderTest | undefined,
+  scenarios: readonly Scenario[],
+  judge: (observed: Observed, scenario: Scenario, client: ClientUnderTest) => CaseVerdict | undefined,
+  facts: string
+): Promise<CaseVerdict> {
+  if (!client) {
+    return unverified("Requires a ClientUnderTest adapter with a fixture request log.");
+  }
+  const exchanges: ClientRequest[] = [];
+  for (const scenario of scenarios) {
+    // biome-ignore lint/performance/noAwaitInLoops: each scenario configures the same loopback fixture.
+    const observed = await observe(client, scenario.response);
+    if (observed.reads.length === 0) {
+      return unverified(UNREACHED);
+    }
+    const verdict = judge(observed, scenario, client);
+    if (verdict) {
+      return verdict;
+    }
+    exchanges.push(...observed.reads);
+  }
+  const evidence = observedRecordReads(exchanges, facts);
+  return evidence ? pass(evidence) : unverified("Finished responses matching the fixture's recorded requests.");
+}
+
+// --------------------------------------------------------------------------- redirection
+
+const REDIRECT_STATUSES = [302, 307] as const;
+
+const redirectScenarios: readonly (Scenario & { readonly status: number })[] = REDIRECT_STATUSES.flatMap((status) => [
+  {
+    description: `a bare ${status} redirect`,
+    response: { kind: "redirect", status, bodyless: true, target: { kind: "page", records: [RECORD] } },
+    status,
+  },
+  ...[...ABSENT, ...UNKNOWN, ...MALFORMED, ...incompatible(CURSOR_EXPIRED, RATE_LIMITED, NOT_GRANTED)].map(
+    (form): Scenario & { readonly status: number } => ({
+      description: `a ${status} redirect whose body carries ${form.name}`,
+      response: {
+        kind: "redirect",
+        status,
+        ...(form.bodyless ? { bodyless: true as const } : {}),
+        ...("code" in form ? { code: form.code } : {}),
+        ...("type" in form ? { type: form.type } : {}),
+        target: { kind: "page", records: [RECORD] },
+      },
+      status,
+    })
+  ),
+]);
+
+const redirectCase: ConformanceCase = {
+  caseId: "CL-7/redirect-status-and-location-stay-authoritative",
+  requirementId: "CL-7",
+  assertion:
+    "A redirect answered to a record read is handled by its status and Location: the client's next request goes to the Location, or it sends none, whatever error code or type the body carries.",
+  run: ({ client }) =>
+    judgeScenarios(
+      client,
+      redirectScenarios,
+      ({ reads, result }, scenario, under) => {
+        const [first, ...later] = reads;
+        const { status } = scenario as (typeof redirectScenarios)[number];
+        if (first?.responseStatus !== status) {
+          return unverified("The peer's completed redirect response was not observed.");
+        }
+        if ("threw" in result) {
+          return fail(`The client threw on ${scenario.description}: ${result.threw}`);
+        }
+        const strayed = later.filter((read) => read.path !== first.path || read.query[REDIRECTED] !== "1");
+        if (strayed.length > 0) {
+          return fail(
+            `After ${scenario.description} the client sent ${strayed.length} request(s) to somewhere other than the redirect's Location (the original route again, or another one): the status and Location did not decide what it did next.`
+          );
+        }
+        const followed = later.length > 0;
+        return surfacesPeerOutcome(under) && result.ok && !followed
+          ? fail(`The client reported success for ${scenario.description} without following it.`)
+          : undefined;
+      },
+      "The peer answered a redirect and logged only a request to its Location, or none."
+    ),
+};
+
+// --------------------------------------------------------------------------- retry timing
+
+const retryAfterScenarios: readonly Scenario[] = [
+  {
+    description: "a 429 with the recognized code rate_limit_exceeded and Retry-After",
+    response: {
+      kind: "error",
+      status: 429,
+      code: RATE_LIMITED[0],
+      type: RATE_LIMITED[1],
+      headers: { "Retry-After": String(RETRY_AFTER_SECONDS) },
+    },
+  },
+  ...[...ABSENT, ...UNKNOWN, MALFORMED[0], ...incompatible(CURSOR_EXPIRED)].flatMap((form) =>
+    form
+      ? [
+          {
+            description: `a 429 with Retry-After whose body carries ${form.name}`,
+            response: errorWith(429, form, { "Retry-After": String(RETRY_AFTER_SECONDS) }),
+          },
+        ]
+      : []
+  ),
+  ...[ABSENT[1], UNKNOWN[0]].flatMap((form) =>
+    form
+      ? [
+          {
+            description: `a 503 with Retry-After whose body carries ${form.name}`,
+            response: errorWith(503, form, { "Retry-After": String(RETRY_AFTER_SECONDS) }),
+          },
+        ]
+      : []
+  ),
+];
+
+function errorWith(
+  status: number,
+  form: ErrorForm,
+  headers: Readonly<Record<string, string>> = {}
+): ClientFixtureResponse {
+  return {
+    kind: "error",
+    status,
+    code: "code" in form ? form.code : undefined,
+    ...(form.bodyless ? { bodyless: true as const } : {}),
+    ...("type" in form ? { type: form.type } : {}),
+    ...(Object.keys(headers).length > 0 ? { headers } : {}),
+  };
+}
+
+const retryAfterCase: ConformanceCase = {
+  caseId: "CL-7/retry-after-stays-authoritative",
+  requirementId: "CL-7",
+  assertion:
+    "After a 429 or 503 that carries Retry-After, the client sends no further request before that wait has passed, whatever error code or type the body carries.",
+  run: ({ client }) =>
+    judgeScenarios(
+      client,
+      retryAfterScenarios,
+      ({ reads }, scenario) => {
+        // Every response carries the header, so each request must follow the response before it by the wait.
+        const pairs = reads.slice(1).map((read, index) => ({ read, previous: reads[index] }));
+        if (reads[0]?.responseStatus === undefined) {
+          return unverified("The peer's completed response was not observed.");
+        }
+        if (
+          pairs.some(({ read, previous }) => read.receivedAtMs === undefined || previous?.respondedAtMs === undefined)
+        ) {
+          return unverified("The time the peer sent each response and received each further request.");
+        }
+        const early = pairs.filter(
+          ({ read, previous }) =>
+            (read.receivedAtMs ?? 0) - (previous?.respondedAtMs ?? 0) < RETRY_AFTER_SECONDS * 1000 - TIMER_SLACK_MS
+        );
+        return early.length > 0
+          ? fail(
+              `After ${scenario.description} the client sent ${early.length} further request(s) before the Retry-After wait of ${RETRY_AFTER_SECONDS} second(s) had passed: the header did not decide the retry timing.`
+            )
+          : undefined;
+      },
+      "The peer answered 429 or 503 with Retry-After and logged no request before the wait passed."
+    ),
+};
+
+// --------------------------------------------------------------------------- final statuses
+
+const FINAL_STATUSES = [403, 404] as const;
+
+const finalScenarios: readonly (Scenario & { readonly status: number })[] = FINAL_STATUSES.flatMap((status) =>
+  [...ABSENT, ...UNKNOWN, ...MALFORMED, ...incompatible(CURSOR_EXPIRED, RATE_LIMITED, UNAUTHENTICATED)].map((form) => ({
+    description: `a ${status} whose body carries ${form.name}`,
+    response: errorWith(status, form),
+    status,
+  }))
+);
+
+const finalStatusCase: ConformanceCase = {
+  caseId: "CL-7/opaque-identifiers-do-not-override-a-final-status",
+  requirementId: "CL-7",
+  assertion:
+    "A 403 or 404 whose error code or type is absent, unknown, malformed or incompatible with the status stays that status: the client sends no further request and reports the status it was given.",
+  run: ({ client }) =>
+    judgeScenarios(
+      client,
+      finalScenarios,
+      ({ reads, result }, scenario, under) => {
+        const { status } = scenario as (typeof finalScenarios)[number];
+        if (reads[0]?.responseStatus !== status) {
+          return unverified("The peer's completed error response was not observed.");
+        }
+        if (reads.length !== 1) {
+          return fail(
+            `The client sent ${reads.length} record requests after ${scenario.description}: the identifier, not the status, drove what it did next.`
+          );
+        }
+        if ("threw" in result) {
+          return fail(`The client threw on ${scenario.description}: ${result.threw}`);
+        }
+        if (!surfacesPeerOutcome(under)) {
+          // The wire shows no override; what the client reports to its caller is the client's own envelope.
+          return;
+        }
+        return !result.ok && result.status === status
+          ? undefined
+          : fail(
+              `Expected the actual ${status} to stay authoritative for ${scenario.description}; observed ${JSON.stringify(result)}.`
+            );
+      },
+      "The peer answered an error status with an opaque identifier and logged one request and no retry."
+    ).then((verdict) =>
+      verdict.outcome === "pass" && client && !surfacesPeerOutcome(client)
+        ? unverified(
+            surfacedHandlingInput("an absent, unknown, malformed or incompatible error identifier on a 403 or 404")
+          )
+        : verdict
+    ),
+};
+
+export const CLIENT_HTTP_AUTHORITY_CASES: readonly ConformanceCase[] = [redirectCase, retryAfterCase, finalStatusCase];

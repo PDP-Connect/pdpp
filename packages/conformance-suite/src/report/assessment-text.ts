@@ -61,6 +61,14 @@ function gapLines(gap: View["roles"][number]["gaps"][number]): string[] {
   ];
 }
 
+function notTestedLines(record: View["roles"][number]["notTested"][number]): string[] {
+  return [
+    `NOT TESTED DIRECTLY · ${record.requirementId} · Core line ${record.coreLine}`,
+    `  Core: ${record.coreText}`,
+    `  Reason: ${record.reason}`,
+  ];
+}
+
 function suiteLines(suite: ReturnType<typeof assessmentView>["suite"]): string[] {
   if (!suite) {
     return [];
@@ -68,6 +76,17 @@ function suiteLines(suite: ReturnType<typeof assessmentView>["suite"]): string[]
   const revision = suite.revision ?? "unknown (not a Git checkout)";
   return [
     `Suite: ${suite.name} ${suite.version}, revision ${revision}${suite.dirty ? " (uncommitted changes)" : ""}${suite.dirty === null ? " (cleanliness unknown)" : ""}`,
+  ];
+}
+
+function roleLines(role: View["roles"][number]): string[] {
+  const c = role.counts;
+  return [
+    "",
+    `${role.role}: pass ${c.pass}, fail ${c.fail}, not applicable ${c.notApplicable}, not verified ${c.notVerified}, not tested ${c.notTested}, attested ${c.attested}`,
+    ...role.assertions.flatMap(findingLines),
+    ...role.gaps.flatMap(gapLines),
+    ...role.notTested.flatMap(notTestedLines),
   ];
 }
 
@@ -84,17 +103,7 @@ export function renderAssessmentText(report: AssessmentReport): string {
     "Required assertions",
   ];
   for (const role of view.roles) {
-    const c = role.counts;
-    lines.push(
-      "",
-      `${role.role}: pass ${c.pass}, fail ${c.fail}, not applicable ${c.notApplicable}, not verified ${c.notVerified}, attested ${c.attested}`
-    );
-    for (const assertion of role.assertions) {
-      lines.push(...findingLines(assertion));
-    }
-    for (const gap of role.gaps) {
-      lines.push(...gapLines(gap));
-    }
+    lines.push(...roleLines(role));
   }
   for (const [label, assertions, gaps] of [
     ["SHOULD", view.should, view.shouldGaps],
@@ -105,6 +114,14 @@ export function renderAssessmentText(report: AssessmentReport): string {
       lines.push(`${assertion.role}:`, ...findingLines(assertion));
     }
     lines.push(...gaps.flatMap(gapLines));
+  }
+  lines.push("", `Optional (MAY) records with no case: ${view.optional.length}`);
+  for (const record of view.optional) {
+    lines.push(
+      `OPTIONAL · ${record.role} · ${record.requirementId} · Core line ${record.coreLine}`,
+      `  Core: ${record.coreText}`,
+      "  A permission: a target cannot fail it, and it is never counted as a pass."
+    );
   }
   lines.push("", view.screened ? "Signed statements" : "Signed statements (Not screened, not counted)");
   for (const statement of view.signedStatements) {

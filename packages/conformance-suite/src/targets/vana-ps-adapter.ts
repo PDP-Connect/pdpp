@@ -36,6 +36,7 @@ import type {
 } from "../harness/adapter.ts";
 import type { PdppResponse } from "../harness/http.ts";
 import { isNonDecision, request } from "../harness/http.ts";
+import type { CapturedRequest } from "../harness/http-evidence-shape.ts";
 import type { ReviewEvidence } from "../report/review-evidence.ts";
 import type { Role } from "../requirements/catalog.ts";
 
@@ -461,6 +462,9 @@ export class VanaPsAdapter implements TargetAdapter {
    * so a grant and its header map are always from the same exchange.
    */
   private lastTokenResponseHeaders: Record<string, string> | null = null;
+  private lastTokenResponseStatus: number | null = null;
+  /** The review request last sent for each staged request, and the status that answered it. */
+  private readonly reviewExchanges = new Map<string, { readonly request: CapturedRequest; readonly status: number }>();
   /** Body of the most recent successful token-endpoint redemption (RFC 9396 §7). */
   private lastTokenResponseBody: unknown = undefined;
 
@@ -476,6 +480,16 @@ export class VanaPsAdapter implements TargetAdapter {
     return {
       ...(this.lastTokenResponseHeaders === null ? {} : { tokenResponseHeaders: this.lastTokenResponseHeaders }),
       ...(this.lastTokenResponseBody === undefined ? {} : { tokenResponseBody: this.lastTokenResponseBody }),
+      ...(this.lastTokenResponseStatus === null
+        ? {}
+        : {
+            tokenResponseStatus: this.lastTokenResponseStatus,
+            tokenRequest: {
+              method: "POST",
+              url: `${this.config.baseUrl}/pdpp/v1/token`,
+              headerNames: ["content-type"],
+            },
+          }),
     };
   }
 
@@ -627,6 +641,14 @@ export class VanaPsAdapter implements TargetAdapter {
     // reshaping it here would mean the cases inspect this adapter's summary
     // rather than what the Personal Server actually publishes.
     const review = reviewed.ok ? ((await reviewed.json()) as { review?: Record<string, unknown> }) : undefined;
+    this.reviewExchanges.set(sessionId, {
+      request: {
+        method: "GET",
+        url: `${this.config.baseUrl}/pdpp/v1/authorize/${sessionId}/review`,
+        headerNames: ["authorization"],
+      },
+      status: reviewed.status,
+    });
 
     // Retained only inside this closure so no case body can see or reuse the
     // code directly — `replayLastCode` is the sole way to act on it again.
@@ -723,7 +745,19 @@ export class VanaPsAdapter implements TargetAdapter {
         // `tokenResponseBody` below carries whichever of those elements the
         // exchange really returned, so the RFC 9396 Section 7 case still has
         // its evidence; what stays unreported is the Section 7 ARTIFACT.
-        ...(approval.grant === undefined ? {} : { rawGrant: approval.grant }),
+        ...(approval.grant === undefined
+          ? {}
+          : {
+              rawGrant: approval.grant,
+              rawGrantExchange: {
+                request: {
+                  method: "POST",
+                  url: `${this.config.baseUrl}/pdpp/v1/authorize/${sessionId}/approve`,
+                  headerNames: ["authorization", "content-type"],
+                },
+                status: response.status,
+              },
+            }),
         ...this.lastTokenExchange(),
       };
     };
@@ -820,6 +854,11 @@ export class VanaPsAdapter implements TargetAdapter {
     return {
       accepted: response.ok,
       status: response.status,
+      request: {
+        method: "POST",
+        url: `${this.config.baseUrl}/pdpp/declarations`,
+        headerNames: ["authorization", "content-type"],
+      },
       ...(typeof errorCode === "string" ? { errorCode } : {}),
       ...(retainedContent === undefined ? {} : { retainedContent }),
       body,
@@ -972,13 +1011,19 @@ export class VanaPsAdapter implements TargetAdapter {
       detail.selection_preset = wanted.selectionPreset;
     }
 
-    const response = await fetch(`${this.config.baseUrl}/pdpp/v1/authorize`, {
+    const headers = {
+      authorization: `Bearer ${owner}`,
+      "content-type": "application/json",
+      ...(wanted.pdppVersion ? { "PDPP-Version": wanted.pdppVersion } : {}),
+    };
+    const sent = {
       method: "POST",
-      headers: {
-        authorization: `Bearer ${owner}`,
-        "content-type": "application/json",
-        ...(wanted.pdppVersion ? { "PDPP-Version": wanted.pdppVersion } : {}),
-      },
+      url: `${this.config.baseUrl}/pdpp/v1/authorize`,
+      headerNames: Object.keys(headers),
+    } as const;
+    const response = await fetch(sent.url, {
+      method: sent.method,
+      headers,
       body: JSON.stringify({
         client_id: this.config.clientId,
         redirect_uri: this.config.redirectUri,
@@ -994,7 +1039,13 @@ export class VanaPsAdapter implements TargetAdapter {
       status: response.status,
       ...(typeof errorCode === "string" ? { errorCode } : {}),
       body,
+      request: sent,
     };
+  }
+
+  /** The review request last sent for a staged request, and the status that answered it. */
+  reviewExchange(handle: string): { readonly request: CapturedRequest; readonly status: number } | undefined {
+    return this.reviewExchanges.get(handle);
   }
 
   /**
@@ -1008,6 +1059,14 @@ export class VanaPsAdapter implements TargetAdapter {
     }
     const response = await fetch(`${this.config.baseUrl}/pdpp/v1/authorize/${encodeURIComponent(handle)}/review`, {
       headers: { authorization: `Bearer ${owner}` },
+    });
+    this.reviewExchanges.set(handle, {
+      request: {
+        method: "GET",
+        url: `${this.config.baseUrl}/pdpp/v1/authorize/${handle}/review`,
+        headerNames: ["authorization"],
+      },
+      status: response.status,
     });
     if (!response.ok) {
       return null;
@@ -1136,6 +1195,7 @@ export class VanaPsAdapter implements TargetAdapter {
       // token or refresh token", so headers from a tokenless response would be
       // evidence about a different obligation.
       this.lastTokenResponseHeaders = Object.fromEntries([...response.headers].map(([k, v]) => [k.toLowerCase(), v]));
+      this.lastTokenResponseStatus = response.status;
     }
     return token.access_token ?? null;
   }

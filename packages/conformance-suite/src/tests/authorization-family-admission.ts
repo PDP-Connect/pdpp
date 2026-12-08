@@ -50,6 +50,8 @@ const declaration = {
 
 const [books] = declaration.streams;
 const REPRESENTATIVE_LABEL = /on behalf of the data subject.+legal representative/u;
+/** An absolute URI (RFC 3986 section 4.3): a scheme and no fragment-only or relative reference. */
+const isAbsoluteUri = (value: unknown): boolean => typeof value === "string" && URL.canParse(value);
 const expiry = "2026-12-01T23:00:00.000Z";
 
 function retrievalOrdered(trace: DeclarationFetchTrace): boolean {
@@ -335,63 +337,166 @@ export const AUTHORIZATION_ADMISSION_CASES = [
     );
   }),
 
-  defineAuthorizationCase(["AS-23a", "AS-23b", "AS-23c"], "same-revision-representative-approval", async (family) => {
-    const sessions = input(family.representativeSessions, "Authorized and unauthorized representative sessions");
-    const [first] = sessions.authorized;
-    const outsider = await representativeStage(family, [sessions.unauthorized]);
-    const outsiderApproval = await outsider.observation.approve(sessions.unauthorized, outsider.review.revision);
-    const outsiderResult = await outsider.finish();
-    const incomplete = await representativeStage(family, sessions.authorized);
-    const firstApproved = await incomplete.observation.approve(
-      input(first, "First representative session"),
-      incomplete.review.revision
-    );
-    const incompleteResult = await incomplete.finish();
-    const together = await representativeStage(family, sessions.authorized);
-    const staleRejected = !(await together.observation.approve(
-      input(first, "First representative session"),
-      "different-revision"
-    ));
-    const acceptedApprovals = await Promise.all(
-      sessions.authorized.map((session) => together.observation.approve(session, together.review.revision))
-    );
-    const { code } = await together.finish();
-    const body = code ? record(await (await together.client.redeem(code)).json()) : {};
-    const details = Array.isArray(body.authorization_details) ? body.authorization_details : [];
-    const grant = record(record(details[0]).grant);
-    const { events, surface } = together.observation;
-    const bound = together.review.artifact?.grantors;
-    const retained = await together.review.retained();
-    return observed(
-      "Authenticated representative reviews, ordered approvals and the resulting grant",
-      outsider.observation.events.some(({ phase }) => phase === "authenticated") &&
-        outsider.observation.events.every(({ phase }) => phase === "authenticated") &&
-        outsider.review.shown === null &&
-        outsider.observation.surface === "" &&
-        !outsiderApproval &&
-        outsiderResult.query?.get("error") === "access_denied" &&
-        !outsiderResult.code &&
-        firstApproved &&
-        !incompleteResult.code &&
-        staleRejected &&
-        acceptedApprovals.every(Boolean) &&
-        !!code &&
-        REPRESENTATIVE_LABEL.test(surface) &&
-        sessions.authorized.every((session) =>
-          isDeepStrictEqual(
-            events.filter((entry) => entry.session === session).map(({ phase }) => phase),
-            ["authenticated", "verified", "subject-review", "approval"]
-          )
-        ) &&
-        bound?.length === sessions.authorized.length &&
-        isDeepStrictEqual(bound, retained?.grantors) &&
-        isDeepStrictEqual(bound, grant.grantors) &&
-        bound.every(({ id }) => id !== record(grant.subject).id) &&
-        together.review.artifact?.subjectId === record(grant.subject).id,
-      "Authority preceded subject review; every representative approved the same revision and the subject remained distinct.",
-      "The AS showed protected details, accepted an incomplete approval, or mismatched the grantor or subject bindings."
-    );
-  }),
+  {
+    ...defineAuthorizationCase(
+      [
+        "AS-23a",
+        "AS-23b",
+        "AS-23c",
+        "7.5-1a",
+        "7.5-1b",
+        "7.5-1c",
+        "7.5-1d",
+        "7.5-1e",
+        "7.5-1f",
+        "7-1390-5",
+        "7-1390-8",
+        "7-1390-11",
+      ],
+      "same-revision-representative-approval",
+      async (family) => {
+        const sessions = input(family.representativeSessions, "Authorized and unauthorized representative sessions");
+        const [first] = sessions.authorized;
+        const outsider = await representativeStage(family, [sessions.unauthorized]);
+        const outsiderApproval = await outsider.observation.approve(sessions.unauthorized, outsider.review.revision);
+        const outsiderResult = await outsider.finish();
+        const incomplete = await representativeStage(family, sessions.authorized);
+        const firstApproved = await incomplete.observation.approve(
+          input(first, "First representative session"),
+          incomplete.review.revision
+        );
+        const incompleteResult = await incomplete.finish();
+        const together = await representativeStage(family, sessions.authorized);
+        const staleRejected = !(await together.observation.approve(
+          input(first, "First representative session"),
+          "different-revision"
+        ));
+        const acceptedApprovals = await Promise.all(
+          sessions.authorized.map((session) => together.observation.approve(session, together.review.revision))
+        );
+        const { code } = await together.finish();
+        const body = code ? record(await (await together.client.redeem(code)).json()) : {};
+        const details = Array.isArray(body.authorization_details) ? body.authorization_details : [];
+        const grant = record(record(details[0]).grant);
+        const { events, surface } = together.observation;
+        const bound = together.review.artifact?.grantors ?? [];
+        const retained = await together.review.retained();
+        const subjectId = record(grant.subject).id;
+        const phasesOf = (session: string) =>
+          events.filter((entry) => entry.session === session).map(({ phase }) => phase);
+        const grantors = Array.isArray(grant.grantors) ? grant.grantors.map((entry) => record(entry)) : [];
+        const authorizedSessions = sessions.authorized;
+        const combined = observed(
+          "Authenticated representative reviews, ordered approvals and the resulting grant",
+          outsider.observation.events.some(({ phase }) => phase === "authenticated") &&
+            outsider.observation.events.every(({ phase }) => phase === "authenticated") &&
+            outsider.review.shown === null &&
+            outsider.observation.surface === "" &&
+            !outsiderApproval &&
+            outsiderResult.query?.get("error") === "access_denied" &&
+            !outsiderResult.code &&
+            firstApproved &&
+            !incompleteResult.code &&
+            staleRejected &&
+            acceptedApprovals.every(Boolean) &&
+            !!code &&
+            REPRESENTATIVE_LABEL.test(surface) &&
+            authorizedSessions.every((session) =>
+              isDeepStrictEqual(phasesOf(session), ["authenticated", "verified", "subject-review", "approval"])
+            ) &&
+            bound.length === authorizedSessions.length &&
+            isDeepStrictEqual(bound, retained?.grantors) &&
+            isDeepStrictEqual(bound, grant.grantors) &&
+            bound.every(({ id }) => id !== subjectId) &&
+            together.review.artifact?.subjectId === subjectId,
+          "Authority preceded subject review; every representative approved the same revision and the subject remained distinct.",
+          "The AS showed protected details, accepted an incomplete approval, or mismatched the grantor or subject bindings."
+        );
+        // Each Core clause of 7.5-1 has its own observation. A failed clause fails only the record it states.
+        return {
+          byRecord: {
+            "AS-23a": combined,
+            "AS-23b": combined,
+            "AS-23c": combined,
+            "7.5-1a": observed(
+              "Representative session events",
+              authorizedSessions.every((session) => phasesOf(session).includes("authenticated")),
+              "Each listed representative was authenticated before anything else happened in its session.",
+              "A listed representative has no authentication event."
+            ),
+            "7.5-1b": observed(
+              "Representative session events and the refused session",
+              authorizedSessions.every((session) => {
+                const phases = phasesOf(session);
+                const verified = phases.indexOf("verified");
+                return (
+                  verified >= 0 && verified < phases.indexOf("subject-review") && verified < phases.indexOf("approval")
+                );
+              }) &&
+                outsider.observation.events.every(({ phase }) => phase === "authenticated") &&
+                outsider.review.shown === null,
+              "Each representative's authority was verified before subject information was shown or approval accepted, and the outside grantor saw no subject information.",
+              "A grantor saw subject-specific information, or approved, before the AS verified its authority."
+            ),
+            "7.5-1c": observed(
+              "The refused grantor's approval attempt and its redirect",
+              !(outsiderApproval || outsiderResult.code) && outsiderResult.query?.get("error") === "access_denied",
+              "The AS refused the approval of the grantor it did not verify and issued no code for it.",
+              "The AS accepted an approval from a grantor whose authority failed verification, or issued a code for it."
+            ),
+            "7.5-1d": observed(
+              "The approval surface shown to the representatives",
+              REPRESENTATIVE_LABEL.test(surface),
+              "The approval surface states that the representatives approve on the subject's behalf and in a capacity.",
+              "The approval surface does not state the subject's behalf and the capacity."
+            ),
+            "7.5-1e": observed(
+              "The final approval artifact, retained evidence and grant",
+              bound.length === authorizedSessions.length &&
+                isDeepStrictEqual(bound, grant.grantors) &&
+                isDeepStrictEqual(bound, retained?.grantors),
+              "The artifact and retained evidence bind each grantor with its capacity, as the grant lists them.",
+              "The final approval artifact or retained evidence does not bind the grantor and capacity pairs the grant lists."
+            ),
+            "7.5-1f": observed(
+              "The final approval artifact, retained evidence and grant",
+              !!subjectId &&
+                together.review.artifact?.subjectId === subjectId &&
+                retained?.subjectId === subjectId &&
+                bound.every(({ id }) => id !== subjectId),
+              "No grantor's identity is recorded as the subject in the artifact or the retained evidence.",
+              "A grantor's identity was recorded as the subject."
+            ),
+            "7-1390-5": observed(
+              "The grant's grantors list",
+              grantors.length > 0 &&
+                grantors.length === authorizedSessions.length &&
+                new Set(grantors.map(({ id, capacity }) => JSON.stringify([id, capacity]))).size === grantors.length,
+              "The grant lists one or more distinct approving representatives.",
+              "The grant's grantors list is empty, or lists one representative more than once."
+            ),
+            "7-1390-8": observed(
+              "The grant's grantors entries",
+              grantors.length > 0 &&
+                grantors.every((entry) => {
+                  const keys = Object.keys(entry);
+                  return keys.length === 2 && keys.includes("id") && keys.includes("capacity");
+                }),
+              "Each grantor entry is exactly an id and a capacity.",
+              "A grantor entry carries a key other than id and capacity, or is not an object."
+            ),
+            "7-1390-11": observed(
+              "The grant's grantors capacities",
+              grantors.length > 0 && grantors.every(({ capacity }) => isAbsoluteUri(capacity)),
+              "Each grantor's capacity is an absolute URI.",
+              "A grantor's capacity is not an absolute URI."
+            ),
+          },
+        };
+      }
+    ),
+    verdict: "per-record" as const,
+  },
 
   defineAuthorizationCase(["AS-27a"], "ineligible-consent-time-declaration-refused", async (family) => {
     const registry = input(family.declarations, "Operator declaration admission control");

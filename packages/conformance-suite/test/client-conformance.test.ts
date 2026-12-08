@@ -12,12 +12,15 @@
 import assert from "node:assert/strict";
 import { createHash, randomBytes } from "node:crypto";
 import { describe, it } from "node:test";
+import { PreconditionFailed } from "../src/harness/adapter.ts";
 import type { ClientDefect, ClientUnderTest, CoreClientFixture } from "../src/harness/client-adapter.ts";
 import { createPdppClientUnderTest } from "../src/harness/client-adapter.ts";
 import { makeContext, runCase } from "../src/harness/runner.ts";
 import { ReferenceTargetAdapter } from "../src/targets/reference-adapter.ts";
 import { CLIENT_CASES } from "../src/tests/client.ts";
 import { CLIENT_DISCRIMINATION_MATRIX } from "./fixtures/proof-registry.ts";
+
+const CURSOR_VALUE = /eyJjdXJzb3IiOi|constructed-by-client/u;
 
 function caseById(caseId: string) {
   const conformanceCase = CLIENT_CASES.find((candidate) => candidate.caseId === caseId);
@@ -34,6 +37,18 @@ async function runClientCase(caseId: string, defects: readonly ClientDefect[]) {
     await client.fixture.close();
   }
 }
+
+it("CL-3 records the completed exchange without exposing either cursor", async () => {
+  const id = "CL-3/forwards-cursors-as-opaque-values";
+  const clean = await runClientCase(id, []);
+  assert.equal(clean.outcome, "pass", clean.detail ?? "(no detail)");
+  assert.equal(clean.evidence?.length, 2);
+  assert.ok(JSON.stringify(clean.evidence).includes("issued cursor was forwarded unchanged"));
+  assert.doesNotMatch(JSON.stringify(clean), CURSOR_VALUE);
+  const bad = await runClientCase(id, ["construct-cursor"]);
+  assert.equal(bad.outcome, "fail", bad.detail ?? "(no detail)");
+  assert.doesNotMatch(JSON.stringify(bad), CURSOR_VALUE);
+});
 
 it("CL-32 fails a decoded seeded read missing its known record and leaves an undecoded read unverified", async () => {
   const assertReadOutcome = async (
@@ -332,4 +347,40 @@ it("CL-32 passes a client that retries its seeded read with PDPP-Version 0.1 on 
   } finally {
     await client.fixture.close();
   }
+});
+
+describe("a client with no sync session is judged on the pagination it can run", () => {
+  const WITHOUT_SYNC = new PreconditionFailed("A Stream Sync client: this client forwards its caller's cursor.");
+  const noSync = (client: ClientUnderTest): ClientUnderTest => ({
+    ...client,
+    syncAgain: () => Promise.reject(WITHOUT_SYNC),
+    syncOnce: () => Promise.reject(WITHOUT_SYNC),
+  });
+  const run = async (caseId: string, defects: readonly ClientDefect[]) => {
+    const client = await createPdppClientUnderTest(defects);
+    try {
+      return await runCase(caseById(caseId), {
+        ...makeContext(new ReferenceTargetAdapter(), []),
+        client: noSync(client),
+      });
+    } finally {
+      await client.fixture.close();
+    }
+  };
+  const PAGINATION = "CL-32/pins-http-version-through-sync-pagination";
+  const FIELD_LINES = "CL-32/sends-one-version-field-line-and-none-in-a-trailer";
+
+  it("passes the first page and the cursor read of a client that pins the version", async () => {
+    for (const caseId of [PAGINATION, FIELD_LINES]) {
+      // biome-ignore lint/performance/noAwaitInLoops: each case opens its own fixture.
+      const result = await run(caseId, []);
+      assert.equal(result.outcome, "pass", `${caseId}: ${result.detail ?? "(no detail)"}`);
+    }
+  });
+
+  it("still fails a client that drops the version on the cursor read, repeats it, or sends it in a trailer", async () => {
+    assert.equal((await run(PAGINATION, ["omit-version-on-continuation"])).outcome, "fail");
+    assert.equal((await run(FIELD_LINES, ["repeat-version-header"])).outcome, "fail");
+    assert.equal((await run(FIELD_LINES, ["version-in-trailer"])).outcome, "fail");
+  });
 });

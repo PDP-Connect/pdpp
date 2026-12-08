@@ -1814,7 +1814,8 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     coreLine: 1608,
     level: "should",
     role: "client",
-    evidenceMethod: "isolated-control",
+    // Slot: The wire shows only attempt times, and any gap sequence at or under the retry interval fits some jittered exponential policy; the suite judges the interval cap (7.17-8) and leaves the policy to the client's statement.
+    evidenceMethod: "signed-statement",
     text: "The client SHOULD space retries by exponential backoff with jitter, capped at the retry interval.",
     trigger: { kind: "core-condition", coreLine: 1608, condition: "The client retries a lifecycle query." },
   },
@@ -2061,7 +2062,8 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     coreLine: 1648,
     level: "should",
     role: "client",
-    evidenceMethod: "isolated-control",
+    // Slot: The owner's next interaction with the client, and the times the client recorded, are the client's own display and storage; the capture shows a recovery request but not when the owner next used the client.
+    evidenceMethod: "signed-statement",
     text: "Such a client SHOULD then ask the owner to approve [lifecycle recovery](#lifecycle-recovery) at the owner's next interaction with it, and report the times it recorded.",
     trigger: {
       kind: "core-condition",

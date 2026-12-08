@@ -16,6 +16,7 @@ import { it } from "node:test";
 import type { TargetAdapter } from "../src/harness/adapter.ts";
 import type {
   AsDecision,
+  ClientRevocationRequest,
   LifecycleWireTrace,
   WireClaims,
   WireExpectations,
@@ -209,6 +210,30 @@ const audit: Row[] = [
     "conf-assertion"
   ),
 ];
+// Reports: a write refused because its credential had expired, then sent again with a credential issued later.
+const REPORT = {
+  report: "completed",
+  instructionId: "ins-9",
+  instructionIdPresent: true,
+  reportedAt: "2026-07-01T00:00:00Z",
+} as const;
+const reportRows: Row[] = [
+  {
+    id: "report-expired",
+    credentialId: "pub-expiring",
+    claims: { method: "POST", operation: "write", url: ENDPOINT, form: form({ ...REPORT, grantIds: ["grant-1"] }) },
+    status: 401,
+    at: T + 31_000,
+    error: "invalid_token",
+  },
+  {
+    id: "report-resent",
+    credentialId: "pub-renewed",
+    claims: { method: "POST", operation: "write", url: ENDPOINT, form: form({ ...REPORT, grantIds: ["grant-1"] }) },
+    status: 200,
+    at: T + 36_000,
+  },
+];
 // Recovery: a token disabled before first use, refused, then recovered.
 const recoveryRows: Row[] = [
   {
@@ -230,7 +255,7 @@ const recoveryRows: Row[] = [
 
 const fixtureTrace = (): LifecycleWireTrace => {
   const { decisions, egress } = build(ordinary, audit);
-  const withRecovery = build(recoveryRows, []);
+  const withRecovery = build([...recoveryRows, ...reportRows], []);
   return {
     approvals: [
       {
@@ -263,6 +288,25 @@ const fixtureTrace = (): LifecycleWireTrace => {
         registeredAuthMethod: "private_key_jwt",
         grantIds: ["grant-2"],
         issuedAt: T - 1000,
+      },
+      {
+        id: "pub-expiring",
+        clientId: "pub-client",
+        clientType: "public",
+        kind: "access",
+        grantIds: ["grant-1"],
+        issuedAt: T - 1000,
+        expiredAt: T + 30_000,
+        tokenSha256: sha("sentinel-expiring"),
+      },
+      {
+        id: "pub-renewed",
+        clientId: "pub-client",
+        clientType: "public",
+        kind: "access",
+        grantIds: ["grant-1"],
+        issuedAt: T + 35_000,
+        tokenSha256: sha("sentinel-renewed"),
       },
       {
         id: "pub-never",
@@ -299,6 +343,17 @@ const fixtureTrace = (): LifecycleWireTrace => {
     proofWindowMs: WINDOW,
     configuration: { endpoint: ENDPOINT, issuer: ISSUER },
     provenance: { captureId: "wire-proof-capture", origin: "operator-ordinary-traffic" },
+    clientRevocations: [
+      {
+        clientId: "pub-client",
+        ownerChoice: "delete",
+        ownerChoiceAt: T + 84_000,
+        pdppDisposition: "delete",
+        reportedAt: T + 84_000,
+        requestId: "client-revoke-1",
+        sentAt: T + 85_000,
+      },
+    ],
     recoveryRequests: [
       {
         clientId: "pub-client",
@@ -387,6 +442,12 @@ const GROUPS: readonly WireGroup[] = [
   "client-dpop-claims",
   "client-recovery",
   "client-recovery-request",
+  "client-assertion-audience",
+  "client-assertion-jti",
+  "client-revocation-disposition",
+  "client-revocation-time",
+  "client-report-resend",
+  "client-recovery-read",
   "dpop-binding",
   "dpop-checks",
   "assertion",
@@ -1022,8 +1083,10 @@ it("fails the client whose own capture breaks a request-shape rule, and ignores 
   const wideWrite = edit((t) => tweak(t, "ok-write", withForm({ grantIdCount: 2 })));
   assert.equal(states(wideWrite, "client-request-shape")["client-write-names-exactly-one-grant"], "violated");
   const noWrite = edit((t) => {
-    t.decisions = t.decisions.filter((row) => row.transactionId !== "ok-write");
-    t.egress = t.egress.filter((row) => row.transactionId !== "ok-write");
+    // The reports of the resend case are writes too.
+    const gone = new Set(["ok-write", "report-expired", "report-resent"]);
+    t.decisions = t.decisions.filter((row) => !gone.has(row.transactionId));
+    t.egress = t.egress.filter((row) => !gone.has(row.transactionId));
   });
   assert.equal(states(noWrite, "client-request-shape")["client-write-names-exactly-one-grant"], "unobserved");
   // A multi-grant write seen only in the AS refusal audit is not the client's capture.
@@ -1097,6 +1160,122 @@ it("fails the client whose recovery request carries another detail or read or pr
   }
   const none = edit((t) => Object.assign(t, { recoveryRequests: undefined }));
   assert.equal(states(none, "client-recovery-request")[facet], "unobserved");
+});
+
+it("fails a client whose assertion repeats the jti of another assertion it sent", () => {
+  const repeated = edit((t) => {
+    const decisionRow = t.decisions.find((row) => row.transactionId === "ok-assert");
+    const egressRow = t.egress.find((row) => row.transactionId === "ok-assert");
+    assert.ok(decisionRow && egressRow);
+    t.decisions.push({ ...structuredClone(decisionRow), transactionId: "ok-assert-again", receivedAt: T + 2500 });
+    t.egress.push({ ...structuredClone(egressRow), transactionId: "ok-assert-again", sentAt: T + 2500 });
+  });
+  assert.equal(states(repeated, "client-assertion-jti")["client-assertion-jti"], "violated");
+  assert.equal(states(repeated, "client-assertion-audience")["client-assertion-audience"], "verified");
+});
+
+it("judges the owner's choice and its time on the client's revocation request, one duty at a time", () => {
+  const choice = "client-revocation-conveys-the-owner-choice";
+  const time = "client-revocation-reports-the-time-of-the-choice";
+  const revoked = (over: { [K in keyof ClientRevocationRequest]?: ClientRevocationRequest[K] | undefined }) =>
+    edit((t) => Object.assign(t.clientRevocations?.[0] ?? {}, over));
+  const none = edit((t) => Object.assign(t, { clientRevocations: undefined }));
+  assert.equal(states(none, "client-revocation-disposition")[choice], "unobserved");
+  assert.equal(states(none, "client-revocation-time")[time], "unobserved");
+  // A request that carries no disposition conveys no choice, whatever time it reports.
+  const silent = revoked({ pdppDisposition: undefined });
+  assert.equal(states(silent, "client-revocation-disposition")[choice], "violated");
+  assert.equal(states(silent, "client-revocation-time")[time], "violated");
+  // The opposite disposition fails both duties for a delete choice.
+  const opposite = revoked({ pdppDisposition: "keep" });
+  assert.equal(states(opposite, "client-revocation-disposition")[choice], "violated");
+  // A wrong time fails only the time duty; the choice was conveyed.
+  const wrongTime = revoked({ reportedAt: T + 1 });
+  assert.equal(states(wrongTime, "client-revocation-disposition")[choice], "verified");
+  assert.equal(states(wrongTime, "client-revocation-time")[time], "violated");
+  // A keep choice states no time duty (the Core condition is a delete choice); its disposition is still judged.
+  const keep = revoked({ ownerChoice: "keep", pdppDisposition: "keep", reportedAt: undefined });
+  assert.equal(states(keep, "client-revocation-disposition")[choice], "verified");
+  assert.equal(states(keep, "client-revocation-time")[time], "unobserved");
+  // A choice the operator did not record is not a duty the client can be failed on.
+  const unrecorded = revoked({ ownerChoice: undefined, ownerChoiceAt: undefined, pdppDisposition: undefined });
+  assert.equal(states(unrecorded, "client-revocation-disposition")[choice], "unobserved");
+});
+
+it("judges the resend of a report refused for an expired credential only once a later credential exists", () => {
+  const facet = "client-resends-a-report-refused-for-an-expired-credential";
+  assert.equal(states(fixtureTrace(), "client-report-resend")[facet], "verified");
+  const dropResend = (t: MutableTrace) => {
+    t.decisions = t.decisions.filter((row) => row.transactionId !== "report-resent");
+    t.egress = t.egress.filter((row) => row.transactionId !== "report-resent");
+  };
+  assert.equal(states(edit(dropResend), "client-report-resend")[facet], "violated");
+  // Without a later credential the client cannot yet send it again: nothing is judged.
+  const noLaterCredential = edit((t) => {
+    dropResend(t);
+    t.controls = t.controls.filter((control) => control.id !== "pub-renewed");
+    // The refusal comes after the last credential the client was issued.
+    Object.assign(t.controls.find((control) => control.id === "pub-expiring") ?? {}, { expiredAt: T + 94_000 });
+    for (const row of [...t.decisions, ...t.egress]) {
+      if (row.transactionId === "report-expired") {
+        Object.assign(row, "receivedAt" in row ? { receivedAt: T + 95_000 } : { sentAt: T + 95_000 });
+      }
+    }
+  });
+  assert.equal(states(noLaterCredential, "client-report-resend")[facet], "unobserved");
+  // A different report is not the refused one.
+  const otherReport = edit((t) =>
+    tweak(t, "report-resent", (claims) => ({ ...claims, form: { ...(claims.form ?? form()), report: "received" } }))
+  );
+  assert.equal(states(otherReport, "client-report-resend")[facet], "violated");
+  // A refusal for a credential that had not expired says nothing about expiry.
+  const notExpired = edit((t) =>
+    Object.assign(t.controls.find((control) => control.id === "pub-expiring") ?? {}, { expiredAt: undefined })
+  );
+  assert.equal(states(notExpired, "client-report-resend")[facet], "unobserved");
+});
+
+it("judges the assertion audience and jti, and the read or processing ask, apart from the other duties they share a case with", () => {
+  const audience = "client-assertion-audience";
+  const wrongMethod = edit((t) => tweak(t, "ok-assert", withForm({ authMethod: "client_secret_basic" })));
+  assert.equal(states(wrongMethod, "client-assertion-audience")[audience], "verified");
+  const wrongAudience = edit((t) =>
+    tweak(t, "ok-assert", (claims) => ({ ...claims, assertion: { aud: "https://evil.example", jti: "as-1" } }))
+  );
+  assert.equal(states(wrongAudience, "client-assertion-audience")[audience], "violated");
+  // A wrong audience is not a jti failure, and an empty jti is not an audience failure.
+  assert.equal(states(wrongAudience, "client-assertion-jti")["client-assertion-jti"], "verified");
+  const noJti = edit((t) =>
+    tweak(t, "ok-assert", (claims) => ({ ...claims, assertion: { aud: ISSUER, jti: "", exp: T + 600_000 } }))
+  );
+  assert.equal(states(noJti, "client-assertion-jti")["client-assertion-jti"], "violated");
+  assert.equal(states(noJti, "client-assertion-audience")[audience], "verified");
+  const noExpiry = edit((t) =>
+    tweak(t, "ok-assert", (claims) => ({ ...claims, assertion: { aud: ISSUER, jti: "as-9" } }))
+  );
+  assert.equal(states(noExpiry, "client-assertion-audience")[audience], "verified");
+  assert.equal(states(noExpiry, "client-assertion-jti")["client-assertion-jti"], "verified");
+
+  const askingForData = edit((t) =>
+    Object.assign(t.recoveryRequests?.[0] ?? {}, {
+      requestsReadOrProcessing: true,
+      detailTypes: ["https://pdpp.dev/grant-lifecycle"],
+    })
+  );
+  const readFacet = "client-recovery-request-asks-no-read-or-processing";
+  assert.equal(states(askingForData, "client-recovery-read")[readFacet], "violated");
+  const extraDetail = edit((t) =>
+    Object.assign(t.recoveryRequests?.[0] ?? {}, {
+      detailTypes: ["https://pdpp.dev/grant-lifecycle", "https://pdpp.dev/data-access"],
+    })
+  );
+  assert.equal(states(extraDetail, "client-recovery-read")[readFacet], "verified");
+  assert.equal(
+    states(extraDetail, "client-recovery-request")["client-recovery-request-carries-only-the-recovery-detail"],
+    "violated"
+  );
+  const none = edit((t) => Object.assign(t, { recoveryRequests: undefined }));
+  assert.equal(states(none, "client-recovery-read")[readFacet], "unobserved");
 });
 
 // Case level: the real cases against a minimal metadata server.
@@ -1289,6 +1468,34 @@ it("fails each case when the operator's own records show the departure the case 
     ],
     [
       "CL-21/observed-client-recovery-request-carries-only-the-recovery-detail",
+      (t) => Object.assign(t.recoveryRequests?.[0] ?? {}, { requestsReadOrProcessing: true }),
+    ],
+    [
+      "CL-21/observed-client-assertion-audience",
+      (t) =>
+        tweak(t, "ok-assert", (claims) => ({ ...claims, assertion: { aud: "https://evil.example", jti: "as-1" } })),
+    ],
+    [
+      "CL-21/observed-client-assertion-jti",
+      (t) => tweak(t, "ok-assert", (claims) => ({ ...claims, assertion: { aud: ISSUER, jti: "" } })),
+    ],
+    [
+      "CL-21/observed-client-revocation-conveys-the-owner-choice",
+      (t) => Object.assign(t.clientRevocations?.[0] ?? {}, { pdppDisposition: undefined }),
+    ],
+    [
+      "CL-21/observed-client-revocation-reports-the-time-of-the-choice",
+      (t) => Object.assign(t.clientRevocations?.[0] ?? {}, { reportedAt: T + 1 }),
+    ],
+    [
+      "CL-21/observed-client-resends-report-refused-for-expired-credential",
+      (t) => {
+        t.decisions = t.decisions.filter((row) => row.transactionId !== "report-resent");
+        t.egress = t.egress.filter((row) => row.transactionId !== "report-resent");
+      },
+    ],
+    [
+      "CL-21/observed-client-recovery-request-asks-no-read-or-processing",
       (t) => Object.assign(t.recoveryRequests?.[0] ?? {}, { requestsReadOrProcessing: true }),
     ],
   ];

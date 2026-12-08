@@ -36,7 +36,7 @@ import type { Server } from "node:http";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import type { TargetAdapter, UrlHostedClientOutcome } from "../harness/adapter.ts";
-import { isNonDecision } from "../harness/http.ts";
+import { capturedExchanges, isNonDecision, outcomeExchange } from "../harness/http.ts";
 import type { ConformanceCase } from "../harness/runner.ts";
 import { fail, pass, unverified } from "../harness/runner.ts";
 import type { Evidence } from "../report/result.ts";
@@ -79,16 +79,10 @@ async function serveDocument(): Promise<{
   };
 }
 
-function outcomeEvidence(label: string, outcome: UrlHostedClientOutcome): Evidence {
-  return {
-    request: { method: "POST", url: label, headers: {} },
-    response: {
-      status: outcome.status ?? 0,
-      headers: {},
-      body: typeof outcome.body === "string" ? outcome.body : JSON.stringify(outcome.body ?? null),
-    },
-  };
-}
+// A request line is cited only where the adapter sent one to the AS. An adapter that answers in its
+// own process (the reference stand-in) sends none, and the suite shows none rather than a label.
+const outcomeEvidence = (...outcomes: readonly UrlHostedClientOutcome[]): Evidence[] =>
+  capturedExchanges(...outcomes.map(outcomeExchange));
 
 /**
  * The host the target says it trusts, or null when it trusts none.
@@ -143,7 +137,7 @@ export const CLIENT_IDENTITY_CASES: readonly ConformanceCase[] = [
         if (!outcome) {
           return unverified(NO_HOOK);
         }
-        const evidence = [outcomeEvidence("offer: valid URL-hosted client identity", outcome)];
+        const evidence = outcomeEvidence(outcome);
 
         // A local-policy denial is expressly permitted (6.1-3) and is NOT a
         // finding. It is only a violation when the identity itself was refused.
@@ -234,10 +228,7 @@ export const CLIENT_IDENTITY_CASES: readonly ConformanceCase[] = [
         if (!outcome) {
           return unverified(NO_HOOK);
         }
-        const evidence = [
-          outcomeEvidence("offer: valid document (control)", control),
-          outcomeEvidence("offer: document asserting a different client_id", outcome),
-        ];
+        const evidence = outcomeEvidence(control, outcome);
         if (outcome.accepted) {
           return fail(
             "A client identity document that asserts a DIFFERENT `client_id` than the URL it was retrieved from was accepted. The document must assert the URL it came from, or any host able to serve a document can claim to be someone else's client and inherit whatever trust that client has earned.",

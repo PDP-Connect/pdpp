@@ -34,8 +34,9 @@ import type { RequirementRecord } from "../requirements/catalog.ts";
 import type { SeededStream, TargetAdapter } from "./adapter.ts";
 import { PreconditionFailed, redactCredentials } from "./adapter.ts";
 import type { ClientUnderTest } from "./client-adapter.ts";
+import { CORE_QUERY_BASE, CORE_QUERY_ROUTES, RESOURCE_METADATA_PATH } from "./evidence-routes.ts";
 import type { FamilyAdapters } from "./family.ts";
-import { CoreContractUnavailable } from "./http.ts";
+import { CoreContractUnavailable, withEvidenceRoutes } from "./http.ts";
 import { IncompleteExchange } from "./incomplete-exchange.ts";
 import { ObservedConformanceFailure } from "./observed-conformance-failure.ts";
 import { withSingleAssertionRecorder } from "./verdict-policy.ts";
@@ -229,19 +230,29 @@ export async function runFamilyAssertions<Kind extends keyof FamilyAdapters>(
         testCase.caseId
       );
     }
-    if (testCase.requirements.length === 1 && isSourcedFailure(outcome)) {
-      return recordOutcome(record, caseId, outcome);
-    }
     const unobserved = testCase.unjudged?.[record.id];
-    const unboundFailure =
-      outcome.outcome === "fail"
-        ? ` Case ${testCase.caseId} observed failure; it did not attribute that result to this duty.`
-        : "";
+    // Keep a group failure visible without overriding an explicit coverage boundary.
+    // If every cited duty is unjudged, still carry the group evidence rather than lose it.
+    const noJudgedDuty = testCase.requirements.every(({ id }) => testCase.unjudged?.[id] !== undefined);
+    if (
+      outcome.outcome === "fail" &&
+      hasNamedObservation(outcome) &&
+      (testCase.requirements.length === 1 || unobserved === undefined || noJudgedDuty)
+    ) {
+      if (testCase.requirements.length === 1 || (testCase.verdict === "every-record" && unobserved === undefined)) {
+        return recordOutcome(record, caseId, outcome);
+      }
+      return {
+        ...outcome,
+        caseId,
+        detail: `Group failure in ${testCase.caseId} (not attributed to an individual duty): ${outcome.detail}`,
+      };
+    }
     if (unobserved !== undefined) {
       return {
         caseId,
         outcome: "not-verified",
-        missingInput: `Observation of ${record.id}: ${unobserved}${unboundFailure}`,
+        missingInput: `Observation of ${record.id}: ${unobserved}`,
         cause: "suite",
       };
     }
@@ -249,7 +260,7 @@ export async function runFamilyAssertions<Kind extends keyof FamilyAdapters>(
       return {
         caseId,
         outcome: "not-verified",
-        missingInput: `Per-record outcome of ${record.id}: ${testCase.caseId} cites ${testCase.requirements.length} records and returned one verdict that does not say which it judges.${unboundFailure}`,
+        missingInput: `Per-record outcome of ${record.id}: ${testCase.caseId} cites ${testCase.requirements.length} records and returned one verdict that does not say which it judges.`,
         cause: "suite",
       };
     }
@@ -440,7 +451,7 @@ export type ConformanceCase = CaseScope & {
 
 /** Helpers so a case body reads as an assertion rather than a result literal. */
 export const pass = (evidence?: readonly Evidence[]): CaseVerdict =>
-  evidence ? { outcome: "pass", evidence } : { outcome: "pass" };
+  evidence?.length ? { outcome: "pass", evidence } : { outcome: "pass" };
 
 export const fail = (detail: string, evidence?: readonly Evidence[]): CaseVerdict =>
   evidence ? { outcome: "fail", detail, evidence } : { outcome: "fail", detail };
@@ -638,7 +649,13 @@ export async function runCase(conformanceCase: ConformanceCase, rawContext: Case
       };
     }
 
-    verdict = await conformanceCase.run(context);
+    verdict = await withEvidenceRoutes(
+      context.adapter.baseUrl,
+      context.adapter.queryBase,
+      context.adapter.wellKnownPath,
+      () => conformanceCase.run(context),
+      context.adapter.authorizationServerUrl
+    );
   } catch (error) {
     // A step that could not arrange the case's precondition is missing evidence,
     // not a verdict on the target.
@@ -739,19 +756,20 @@ export async function runCases(
 }
 
 export function makeContext(adapter: TargetAdapter, streams: readonly SeededStream[]): CaseContext {
-  const base = (adapter.queryBase ?? "/v1").replace(TRAILING_SLASH, "");
+  const base = (adapter.queryBase ?? CORE_QUERY_BASE).replace(TRAILING_SLASH, "");
   return {
     adapter,
     streams,
     streamWith: (semantics) => streams.find((s) => s.semantics === semantics),
     path: (suffix) => {
-      const queryEndpoint =
-        suffix === "/streams" || suffix.startsWith("/streams/") || suffix === "/blobs" || suffix.startsWith("/blobs/");
+      const queryEndpoint = [CORE_QUERY_ROUTES.streams, CORE_QUERY_ROUTES.blobs].some(
+        (route) => suffix === route || suffix.startsWith(`${route}/`)
+      );
       if (queryEndpoint && adapter.queryBaseRequired && adapter.queryBase === undefined) {
         throw new MissingFamilyInput("The target metadata did not provide a valid pdpp_core_query_base.");
       }
       return `${base}${suffix.startsWith("/") ? suffix : `/${suffix}`}`;
     },
-    wellKnownPath: () => adapter.wellKnownPath ?? "/.well-known/oauth-protected-resource",
+    wellKnownPath: () => adapter.wellKnownPath ?? RESOURCE_METADATA_PATH,
   };
 }

@@ -50,3 +50,13 @@ test("a legacy pass without observed evidence remains Not verified", () => {
   const result = outcomeOf(heldDataRecords("C8-1"), "synthetic", { outcome: "pass", detail: "" });
   assert.equal(result.outcome, "not-verified", JSON.stringify(result));
 });
+
+test("a legacy failed assertion stays failed without exporting raw failure detail", () => {
+  const observed = outcomeOf(heldDataRecords("C8-1"), "suite-owned assertion", {
+    outcome: "fail",
+    detail: "synthetic adapter detail must stay private",
+  });
+  assert.equal(observed.outcome, "fail");
+  assert.ok(JSON.stringify(observed).includes("suite-owned assertion"));
+  assert.ok(!JSON.stringify(observed).includes("synthetic adapter detail"));
+});
