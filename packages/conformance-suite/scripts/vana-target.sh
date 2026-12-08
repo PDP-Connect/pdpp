@@ -685,7 +685,7 @@ await writeFile(
     protocol_version: "0.1.0",
     source: { kind: "connector", id: SOURCE_ID },
     declaration_version: "2026-08-11",
-    publisher: { id: "https://vana.org" },
+    publisher: { id: "https://pdpp.dev/conformance-suite" },
     display: { name: "Spotify" },
     streams: [
       {

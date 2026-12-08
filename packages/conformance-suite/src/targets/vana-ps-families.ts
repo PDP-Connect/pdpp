@@ -37,10 +37,6 @@ export interface VanaFamilyConfig {
   readonly baseUrl: string;
   /** Pre-registered client and its exactly matching redirect URI. */
   readonly clientId: string;
-  /** The deployment's parsed declaration, read from the file the operator gave the server. */
-  readonly declaration?: unknown;
-  /** The declaration file's text, so exactly repeated language keys stay visible. */
-  readonly declarationText?: string;
   /** Operator credential for POST /pdpp/declarations. */
   readonly operatorToken?: string;
   /** A second pre-registered client for the same owner and instance, with the same redirect URI. */
@@ -61,9 +57,13 @@ export const VANA_SERVER_LIMITS: readonly string[] = [
 
 /** The client entry the family plays, because the deployment's client-facing step is outside it. */
 export const VANA_ENTRY_LIMIT =
-  "The advertised authorization_endpoint serves no client GET: in production Context Gateway takes the client's request and the owner's consent surface opens the server session. The run plays that step: a client authorization request is sent to the server as POST /pdpp/v1/authorize with the owner's token and the client's own parameters, and an accepted session answers 302 to the owner review. Evidence labelled 'OAuth authorization endpoint (GET)' is that step.";
+  "The advertised authorization_endpoint serves no client GET: in production Context Gateway takes the client's request and the owner's consent surface opens the server session. The run sends each client authorization request to the advertised endpoint first, and when it answers 404 or 405 plays that step: the request goes to the server as POST /pdpp/v1/authorize with the owner's token and the client's own parameters, and an accepted session answers 302 to the owner review. Evidence from that step is labelled 'Owner-session authorize route', and AS-1 reads Not verified, because no client request reached an entry of the assessed deployment.";
 
 /** What the composed deployment adds when Account supplies the owner steps. */
+/** Grant records the run's own input decides on this deployment, disclosed rather than read as earned. */
+export const VANA_GRANT_SAMPLE_LIMIT =
+  "Sampled: the run requests only canonical record keys and this server keeps one instance per source, so 7-1403-4 (resources issued in canonical form) and 7-1403-5 (the single-handle condition) cannot fail here.";
+
 export const VANA_ACCOUNT_LIMITS: readonly string[] = [
   "The owner's review, approval and denial go through Vana Account's consent routes (/api/pdpp-consent/:session/review|approve|deny), which authenticate the Account owner and forward to the server.",
   "Account's owner sign-in (Privy) is not exercised: the run opens one Account session row in a disposable Account database, the row Account's own session store writes after sign-in.",
@@ -79,7 +79,12 @@ export const VANA_ACCOUNT_LIMITS: readonly string[] = [
  * decides on exactly the parameters the client sent. An accepted request answers 302 to the owner
  * interaction; a refusal is the server's own reply, unchanged.
  */
-async function openOwnerSession(config: VanaFamilyConfig, http: Fetch, request: Request): Promise<Response> {
+async function openOwnerSession(
+  config: VanaFamilyConfig,
+  http: Fetch,
+  sessions: SessionSources,
+  request: Request
+): Promise<Response> {
   const url = new URL(request.url);
   const parameters: Record<string, unknown> = Object.fromEntries(url.searchParams);
   const details = url.searchParams.get("authorization_details");
@@ -90,7 +95,7 @@ async function openOwnerSession(config: VanaFamilyConfig, http: Fetch, request: 
       // Unparseable JSON is still the client's request; the server judges it as sent.
     }
   }
-  const opened = await openSession(config, http, parameters);
+  const opened = await openSession(config, http, sessions, parameters);
   const session = (await opened
     .clone()
     .json()
@@ -102,7 +107,12 @@ async function openOwnerSession(config: VanaFamilyConfig, http: Fetch, request: 
 }
 
 /** The owner's surface opens the server session for a client's parameters, with the owner's token. */
-async function openSession(config: VanaFamilyConfig, http: Fetch, parameters: Readonly<Record<string, unknown>>) {
+async function openSession(
+  config: VanaFamilyConfig,
+  http: Fetch,
+  sessions: SessionSources,
+  parameters: Readonly<Record<string, unknown>>
+) {
   // The owner's token is scoped to the source the request names; a request that names none the server
   // serves goes with the deployment's own, and the server decides it.
   const requested = requestedSource(parameters);
@@ -126,7 +136,7 @@ async function openSession(config: VanaFamilyConfig, http: Fetch, parameters: Re
     .json()
     .catch(() => undefined)) as { session_id?: unknown } | undefined;
   if (opened.status === 201 && typeof session?.session_id === "string") {
-    sessionSources.set(session.session_id, named === null || requested === undefined ? config.sourceId : requested);
+    sessions.set(session.session_id, named === null || requested === undefined ? config.sourceId : requested);
   }
   return opened;
 }
@@ -217,10 +227,10 @@ async function asRedirect(response: Response): Promise<Response> {
 }
 
 /** The owner's review and decision, through Account when it fronts the server, else the server's owner routes. */
-function ownerReview(config: VanaFamilyConfig, http: Fetch) {
+function ownerReview(config: VanaFamilyConfig, http: Fetch, sessions: SessionSources) {
   return async (location: string): Promise<AuthorizationReview | null> => {
     const reviewUrl = new URL(location);
-    const owner = await ownerBearer(config, http, sessionSources.get(sessionOf(reviewUrl)) ?? config.sourceId);
+    const owner = await ownerBearer(config, http, sessions.get(sessionOf(reviewUrl)) ?? config.sourceId);
     const sessionUrl = reviewUrl.href.replace(REVIEW_SUFFIX, "");
     const headers: Record<string, string> = config.account
       ? { cookie: `vana_account_session=${config.account.sessionCookie}`, "x-pdpp-owner-token": owner }
@@ -276,8 +286,11 @@ async function ownerBearer(config: VanaFamilyConfig, http: Fetch, sourceId: stri
   return token;
 }
 
-/** The source each open owner session was asked for: the owner's review needs a token for that source. */
-const sessionSources = new Map<string, string>();
+/**
+ * The source each owner session of one run was asked for: the owner's review needs a token for that source.
+ * One map per set of families, so a run never reads another run's sessions.
+ */
+type SessionSources = Map<string, string>;
 
 /** RFC 7662 observation through the server's co-located introspection route. */
 function introspector(config: VanaFamilyConfig, http: Fetch) {
@@ -297,7 +310,28 @@ function introspector(config: VanaFamilyConfig, http: Fetch) {
   };
 }
 
-async function approveTokenRequest(config: VanaFamilyConfig, http: Fetch, url: string, choice?: TokenOwnerChoice) {
+/**
+ * The introspection route asked by the client itself: the token and the public client's `client_id`, with no
+ * owner or RS credential. Whatever the server answers, refusal included, is what a client receives there.
+ */
+function clientIntrospector(config: VanaFamilyConfig, http: Fetch) {
+  return async (token: string): Promise<{ status: number; body: unknown }> => {
+    const response = await http(`${config.baseUrl}/pdpp/v1/introspect`, {
+      method: "POST",
+      headers: { "content-type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({ token, client_id: config.clientId }).toString(),
+    });
+    return { status: response.status, body: await response.json().catch(() => undefined) };
+  };
+}
+
+async function approveTokenRequest(
+  config: VanaFamilyConfig,
+  http: Fetch,
+  sessions: SessionSources,
+  url: string,
+  choice?: TokenOwnerChoice
+) {
   if (choice?.expiresAt !== undefined) {
     throw new MissingFamilyInput("An owner review control that sets the grant expiry");
   }
@@ -309,12 +343,12 @@ async function approveTokenRequest(config: VanaFamilyConfig, http: Fetch, url: s
   if (!authorization.searchParams.has("authorization_details")) {
     throw new MissingFamilyInput("Authorization details for the owner session");
   }
-  const opened = await openOwnerSession(config, http, new Request(authorization));
+  const opened = await openOwnerSession(config, http, sessions, new Request(authorization));
   const location = opened.headers.get("location");
   if (opened.status !== 302 || !location) {
     throw new MissingFamilyInput(`An owner authorization session for token setup (HTTP ${opened.status})`);
   }
-  const review = await ownerReview(config, http)(location);
+  const review = await ownerReview(config, http, sessions)(location);
   if (!review) {
     throw new MissingFamilyInput("An owner review with the approval digest for token setup");
   }
@@ -322,14 +356,15 @@ async function approveTokenRequest(config: VanaFamilyConfig, http: Fetch, url: s
   return approved.status === 302 ? approved.headers.get("location") : null;
 }
 
-function tokenFamily(config: VanaFamilyConfig, http: Fetch): TokenLifecycleFamily {
+function tokenFamily(config: VanaFamilyConfig, http: Fetch, sessions: SessionSources): TokenLifecycleFamily {
   return {
     kind: "tokens",
     limits: VANA_SERVER_LIMITS,
     authorizationEntry: "direct",
-    approve: (url, choice) => approveTokenRequest(config, http, url, choice),
+    approve: (url, choice) => approveTokenRequest(config, http, sessions, url, choice),
     client: { id: config.clientId, redirectUri: config.redirectUri, authentication: "public" },
     introspect: introspector(config, http),
+    introspectAsClient: clientIntrospector(config, http),
     legacyGrantIdForSetup: ({ grant_id }) => (typeof grant_id === "string" && grant_id ? grant_id : undefined),
     metadataUrl: `${config.baseUrl}${METADATA_PATH}`,
     ordinaryDetail: {
@@ -343,7 +378,7 @@ function tokenFamily(config: VanaFamilyConfig, http: Fetch): TokenLifecycleFamil
       http(`${config.baseUrl}/v1/streams/${encodeURIComponent(config.stream.name)}/records?limit=1`, {
         headers: { authorization: `Bearer ${token}`, [PDPP_VERSION_HEADER]: CORE_HTTP_VERSION },
       }),
-    controls: { endGrant: (grantId, disposition) => endGrant(config, http, grantId, disposition) },
+    controls: { endGrant: (grantId, disposition) => endGrant(config, http, sessions, grantId, disposition) },
   };
 }
 
@@ -353,9 +388,15 @@ function tokenFamily(config: VanaFamilyConfig, http: Fetch): TokenLifecycleFamil
  * the grant's source and the server refuses another with 403, so the deployment's source is tried first,
  * then each source this run opened a session for.
  */
-async function endGrant(config: VanaFamilyConfig, http: Fetch, grantId: string, disposition: "keep" | "delete") {
+async function endGrant(
+  config: VanaFamilyConfig,
+  http: Fetch,
+  sessions: SessionSources,
+  grantId: string,
+  disposition: "keep" | "delete"
+) {
   let answered = 0;
-  for (const sourceId of new Set([config.sourceId, ...sessionSources.values()])) {
+  for (const sourceId of new Set([config.sourceId, ...sessions.values()])) {
     // biome-ignore lint/performance/noAwaitInLoops: the next source is tried only when this one's token is refused
     const owner = await ownerBearer(config, http, sourceId);
     const response = await http(`${config.baseUrl}/pdpp/v1/revoke`, {
@@ -379,6 +420,7 @@ async function endGrant(config: VanaFamilyConfig, http: Fetch, grantId: string, 
 function authorizationFamily(
   config: VanaFamilyConfig,
   http: Fetch,
+  sessions: SessionSources,
   selection: { readonly failure: string | undefined } = { failure: undefined }
 ): AuthorizationFamily {
   const sourceMismatch = (snapshot: { source_id?: unknown }, document: unknown) =>
@@ -393,10 +435,30 @@ function authorizationFamily(
     );
   };
   const authorizationEndpoint = `${config.baseUrl}/pdpp/v1/authorize`;
-  const review = ownerReview(config, http);
+  const review = ownerReview(config, http, sessions);
+  // The responses of the step this family plays, with the exchange really sent for each.
+  const played = new WeakMap<Response, string>();
+  const playEntry = async (request: Request): Promise<Response> => {
+    // The client's own request goes to the advertised endpoint first; the step is played only when it serves none.
+    const direct = await http(new Request(request.url, { redirect: "manual" }));
+    if (direct.status !== 404 && direct.status !== 405) {
+      return direct;
+    }
+    const response = await openOwnerSession(config, http, sessions, request);
+    played.set(
+      response,
+      `Owner-session authorize route (POST /pdpp/v1/authorize with the owner's token), played in place of Context Gateway: the advertised authorization_endpoint answered the client's GET with HTTP ${direct.status}`
+    );
+    return response;
+  };
   return {
     kind: "authorization",
-    limits: [...VANA_SERVER_LIMITS, VANA_ENTRY_LIMIT, ...(config.account ? VANA_ACCOUNT_LIMITS : [])],
+    limits: [
+      ...VANA_SERVER_LIMITS,
+      VANA_ENTRY_LIMIT,
+      VANA_GRANT_SAMPLE_LIMIT,
+      ...(config.account ? VANA_ACCOUNT_LIMITS : []),
+    ],
     authorizationEntry: "direct",
     client: { id: config.clientId, redirectUri: config.redirectUri },
     ...(config.otherClientId ? { otherClient: { id: config.otherClientId, redirectUri: config.redirectUri } } : {}),
@@ -408,8 +470,13 @@ function authorizationFamily(
       }
       const url = new URL(request.url);
       return request.method === "GET" && `${url.origin}${url.pathname}` === authorizationEndpoint
-        ? openOwnerSession(config, http, request)
+        ? playEntry(request)
         : http(request);
+    },
+    playedEntry: {
+      exchangeOf: (response) => played.get(response),
+      missing:
+        "A client-reachable authorization entry in the assessed deployment: the advertised authorization_endpoint serves no client GET, and Vana's production entry, Context Gateway, is outside this deployment",
     },
     review: async (location, choice) => {
       if (choice?.streams !== undefined) {
@@ -506,12 +573,24 @@ function authorizationFamily(
   };
 }
 
-function sourceArtifactsFamily(declaration: unknown, declarationText: string | undefined): SourceArtifactsFamily {
+/** The source-declaration input this deployment cannot supply: no declaration its publisher ships was read. */
+export const VANA_DECLARATION_INPUT =
+  "A source declaration the deployment's publisher ships (the declarations this run's server boots with are suite fixtures the launcher wrote, so they show nothing about Vana's own declarations)";
+
+/**
+ * The server boots only with declarations the suite's launcher writes, and publishes no route that returns a
+ * declaration it accepted. A suite fixture is not the deployment's declaration, so every source-declaration record
+ * names the missing input instead of judging the suite's own file.
+ */
+function sourceArtifactsFamily(): SourceArtifactsFamily {
   return {
     kind: "sourceArtifacts",
-    limits: ["Declaration read from the file the operator configured the server with, not from a server route."],
-    declaration,
-    ...(declarationText === undefined ? {} : { declarationText }),
+    limits: [
+      "No source declaration Vana publishes was read: the server's declarations are suite fixtures written by the launcher.",
+    ],
+    get declaration(): unknown {
+      throw new MissingFamilyInput(VANA_DECLARATION_INPUT);
+    },
   };
 }
 
@@ -568,7 +647,8 @@ async function outcomeOf(response: Response, request: SelectionOutcome["request"
 export function vanaSelectionFixture(
   config: VanaFamilyConfig,
   http: Fetch,
-  instance: () => string | undefined
+  instance: () => string | undefined,
+  sessions: SessionSources = new Map()
 ): () => Promise<SelectionFixture | null> {
   return async () => {
     const instanceId = instance();
@@ -581,7 +661,7 @@ export function vanaSelectionFixture(
       instanceId,
       submit: async (details, options) => {
         const verifier = randomBytes(32).toString("base64url");
-        const opened = await openSession(config, http, {
+        const opened = await openSession(config, http, sessions, {
           client_id: config.clientId,
           redirect_uri: config.redirectUri,
           response_type: "code",
@@ -603,7 +683,7 @@ export function vanaSelectionFixture(
         return {
           outcome,
           choose: async (choice) => {
-            const review = await ownerReview(config, http)(reviewLocation(config, sessionId));
+            const review = await ownerReview(config, http, sessions)(reviewLocation(config, sessionId));
             if (!(review?.shown && choiceIsReview(choice, review.shown))) {
               return null;
             }
@@ -662,14 +742,13 @@ export function vanaFamiliesWithSetup(
   const { sourceId: _own, ...rest } = config;
   const resources = vanaResources(rest, http);
   const selection = { failure: undefined as string | undefined, instance: undefined as string | undefined };
+  const sessions: SessionSources = new Map();
   return {
     families: {
-      authorization: authorizationFamily(config, http, selection),
+      authorization: authorizationFamily(config, http, sessions, selection),
       resources: resources.family,
-      tokens: tokenFamily(config, http),
-      ...(config.declaration === undefined
-        ? {}
-        : { sourceArtifacts: sourceArtifactsFamily(config.declaration, config.declarationText) }),
+      tokens: tokenFamily(config, http, sessions),
+      sourceArtifacts: sourceArtifactsFamily(),
     },
     prepare: async () => {
       // The selection fixture is the authorization cases' input. A seeding failure is kept and named by
@@ -688,7 +767,7 @@ export function vanaFamiliesWithSetup(
       );
       await resources.prepare();
     },
-    selectionFixture: vanaSelectionFixture(config, http, () => selection.instance),
+    selectionFixture: vanaSelectionFixture(config, http, () => selection.instance, sessions),
   };
 }
 

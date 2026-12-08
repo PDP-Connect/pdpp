@@ -15,6 +15,7 @@ import {
   joinOutcomes,
   Observation,
   object,
+  servedHandle,
   settleResourceRequests,
 } from "./resource-family-kit.ts";
 
@@ -117,13 +118,14 @@ export const CURSOR_PRIVACY_CASE = defineCase(
     );
     const fixture = await open();
     const { instances, records, streams } = family.fixture.cast;
-    const { token } = await grantOf(family, [
+    const grant = await grantOf(family, [
       {
         name: streams.primary,
         instanceIds: [instances.first],
         fields: ["id", "title"],
       },
     ]);
+    const { token } = grant;
     const path = `/streams/${encodeURIComponent(streams.primary)}/records`;
     const observe = (label: string) => new Observation(label, true);
     const read =
@@ -137,14 +139,16 @@ export const CURSOR_PRIVACY_CASE = defineCase(
       [false, true].map(async (owner) => {
         const seen = observe(owner ? "Owner cursor comparisons" : "Client cursor comparisons");
         const get = read(seen, owner);
+        // The owner's rows carry the owner's handle; the client's carry its grant's handle (Core 2183).
+        const handle = owner ? instances.first : servedHandle(grant, instances.first);
         const initial = await get({ changes_since: "beginning", limit: "100" });
         const { next_changes_since: checkpoint } = object(initial.json);
         input(
           decodedListReply(initial) &&
             object(initial.json).has_more === false &&
-            dataOf(initial).some(({ id, instance_id }) => id === records.shared && instance_id === instances.first) &&
+            dataOf(initial).some(({ id, instance_id }) => id === records.shared && instance_id === handle) &&
             dataOf(initial).every(
-              ({ instance_id, data }) => instance_id === instances.first && !Object.hasOwn(object(data), "body")
+              ({ instance_id, data }) => instance_id === handle && !Object.hasOwn(object(data), "body")
             ) &&
             typeof checkpoint === "string" &&
             checkpoint.length > 0,

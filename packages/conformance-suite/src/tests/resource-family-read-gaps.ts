@@ -13,6 +13,7 @@ import {
   matchesResourceError,
   Observation,
   object,
+  servedHandle,
   settleResourceRequests,
 } from "./resource-family-kit.ts";
 
@@ -40,26 +41,34 @@ const selector = defineCase("missing-instance-selector-refusals", ["RS-23f"], as
     ),
     "The target supplies no blob with a known readable referencing record."
   );
-  const { token } = await grantOf(family, [
+  const grant = await grantOf(family, [
     { name: stream.name, instanceIds: handles, fields: [...new Set([...stream.requiredFields, "id", "blob_ref"])] },
   ]);
+  const { token } = grant;
   const seen = new Observation("Single-record and blob requests with and without an instance selector", true);
   const path = recordPath(stream.name, records.deletable);
   const blobPath = `/blobs/${encodeURIComponent(blob.id)}`;
+  // The owner selects the instance by the owner's handle, the client by its grant's handle (Core 2183).
   const query = { instance_id: instances.first };
-  const clientDetail = await seen.get(family, path, { token, query });
+  const clientQuery = { instance_id: servedHandle(grant, instances.first) };
+  const clientDetail = await seen.get(family, path, { token, query: clientQuery });
   const ownerDetail = await seen.get(family, path, { token: owner, query });
   const blobUrl = new URL(`${family.queryBase}${blobPath}`);
   const fetchBlob = (selected: boolean) =>
     seen.raw(family, blobUrl.href, {
       token,
       headers: { "PDPP-Version": "0.1" },
-      ...(selected && { query }),
+      ...(selected && { query: clientQuery }),
     });
   const blobControl = await fetchBlob(true);
   input(
-    [clientDetail, ownerDetail].every(
-      (reply) => decodedRecordReply(reply, records.deletable) && object(reply.json).instance_id === instances.first
+    (
+      [
+        [clientDetail, clientQuery.instance_id],
+        [ownerDetail, instances.first],
+      ] as const
+    ).every(
+      ([reply, handle]) => decodedRecordReply(reply, records.deletable) && object(reply.json).instance_id === handle
     ),
     "The target supplies no readable disposable record under both multi-instance scopes."
   );
@@ -122,9 +131,9 @@ const floorSync = defineCase("sparse-floor-preserves-sync-eligibility-and-tombst
     "The target supplies no fixture whose frozen floor consists of id."
   );
   const grantFields = ["id", "title", "created_at"];
-  const { token, issuedGrant } = await grantOf(family, [
-    { name: primary.name, instanceIds: [instances.first], fields: grantFields },
-  ]);
+  const grant = await grantOf(family, [{ name: primary.name, instanceIds: [instances.first], fields: grantFields }]);
+  const { token, issuedGrant } = grant;
+  const handle = servedHandle(grant, instances.first);
   const frozen = input(
     (Array.isArray(object(issuedGrant).streams) ? (object(issuedGrant).streams as unknown[]) : [])
       .map(object)
@@ -141,7 +150,7 @@ const floorSync = defineCase("sparse-floor-preserves-sync-eligibility-and-tombst
   const first = await seen.get(family, path, { token, query: { ...query, changes_since: "beginning" } });
   const opening = dataOf(first);
   const startingRecord = object(
-    opening.find(({ id, instance_id }) => id === records.shared && instance_id === instances.first)?.data
+    opening.find(({ id, instance_id }) => id === records.shared && instance_id === handle)?.data
   );
   input(
     Object.keys(startingRecord).length === 2 &&
@@ -154,8 +163,7 @@ const floorSync = defineCase("sparse-floor-preserves-sync-eligibility-and-tombst
       object(first.json).has_more === false &&
       [records.shared, records.blobbed, records.deletable].every((id) =>
         opening.some(
-          (row) =>
-            row.id === id && row.instance_id === instances.first && row.deleted !== true && object(row.data).id === id
+          (row) => row.id === id && row.instance_id === handle && row.deleted !== true && object(row.data).id === id
         )
       ) &&
       typeof object(first.json).next_changes_since === "string" &&
@@ -172,7 +180,7 @@ const floorSync = defineCase("sparse-floor-preserves-sync-eligibility-and-tombst
   const exactTombstone = {
     object: "record",
     stream: primary.name,
-    instance_id: instances.first,
+    instance_id: handle,
     id: records.deletable,
     deleted: true,
   };
@@ -181,7 +189,7 @@ const floorSync = defineCase("sparse-floor-preserves-sync-eligibility-and-tombst
     decodedListReply(delta) &&
       object(delta.json).has_more === false &&
       changed.length === 2 &&
-      changedRecord?.instance_id === instances.first &&
+      changedRecord?.instance_id === handle &&
       changedRecord.deleted !== true &&
       isDeepStrictEqual(changedRecord.data, startingRecord) &&
       changed.some((row) => isDeepStrictEqual(row, exactTombstone)),
@@ -201,9 +209,10 @@ const projection = defineCase("sync-uses-client-grant-and-owner-projections", ["
     family.fixture.streams.find(({ name }) => name === streams.primary),
     "The target supplies no primary fixture stream."
   );
-  const { token, issuedGrant } = await grantOf(family, [
+  const grant = await grantOf(family, [
     { name: primary.name, instanceIds: [instances.first], fields: ["id", "title"] },
   ]);
+  const { token, issuedGrant } = grant;
   const frozenStreams = object(issuedGrant).streams;
   input(
     Array.isArray(frozenStreams) &&
@@ -215,10 +224,26 @@ const projection = defineCase("sync-uses-client-grant-and-owner-projections", ["
   );
   const seen = new Observation("Client and owner sync of the same projected field changes", true);
   const path = `/streams/${encodeURIComponent(primary.name)}/records`;
+  // Each context reads the instance by its own handle: the client's grant handle or the owner's (Core 2183).
+  const clientHandle = servedHandle(grant, instances.first);
   const requests = [
-    { label: "frozen client grant", token, query: {}, field: "title", changed: records.shared },
-    { label: "owner fields", token: owner, query: { fields: "body" }, field: "body", changed: records.blobbed },
-    { label: "owner view", token: owner, query: { view }, field: "title", changed: records.shared },
+    { label: "frozen client grant", token, handle: clientHandle, query: {}, field: "title", changed: records.shared },
+    {
+      label: "owner fields",
+      token: owner,
+      handle: instances.first,
+      query: { fields: "body" },
+      field: "body",
+      changed: records.blobbed,
+    },
+    {
+      label: "owner view",
+      token: owner,
+      handle: instances.first,
+      query: { view },
+      field: "title",
+      changed: records.shared,
+    },
   ] as const;
   const open = async (context: (typeof requests)[number]) => {
     const reply = await seen.get(family, path, {
@@ -233,7 +258,7 @@ const projection = defineCase("sync-uses-client-grant-and-owner-projections", ["
           dataOf(reply).some(
             (row) =>
               row.id === id &&
-              row.instance_id === instances.first &&
+              row.instance_id === context.handle &&
               Object.keys(object(row.data)).every((field) => field === "id" || field === context.field)
           )
         ),
@@ -267,7 +292,7 @@ const projection = defineCase("sync-uses-client-grant-and-owner-projections", ["
         object(reply.json).has_more === false &&
         dataOf(reply).length === 1 &&
         row?.id === context.changed &&
-        row.instance_id === instances.first &&
+        row.instance_id === context.handle &&
         row.deleted !== true &&
         isDeepStrictEqual(row.data, { id: context.changed, [context.field]: context.field === "title" ? title : body }),
       `The ${context.label} disclosed exactly its changed projection and omitted the other edit.`,

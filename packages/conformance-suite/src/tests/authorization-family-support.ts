@@ -52,6 +52,8 @@ export function observed(source: string, matches: boolean, success: string, fail
 type OAuthRoute = "authorization" | "pushed authorization request" | "token" | "owner decision";
 export interface CapturedAuthorizationExchange extends AssertionEvidence {
   readonly decisive: boolean;
+  /** For a response of a step the adapter played: the client-reachable entry the run lacks. */
+  readonly playedEntry?: string;
   readonly unavailableEntry: boolean;
 }
 
@@ -110,9 +112,11 @@ function observeExchange(
   response: Response,
   route: OAuthRoute,
   method: "GET" | "POST" | undefined,
-  client: AuthorizationFamily["client"]
+  client: AuthorizationFamily["client"],
+  played?: AuthorizationFamily["playedEntry"]
 ): Response {
-  const source = method ? `OAuth ${route} endpoint (${method})` : "Authenticated owner decision response";
+  const exchange = played?.exchangeOf(response);
+  const source = exchange ?? (method ? `OAuth ${route} endpoint (${method})` : "Authenticated owner decision response");
   const facts = [`HTTP ${response.status}`, ...redirectFacts(response, client)];
   const body = route === "owner decision" ? Promise.resolve([]) : jsonFacts(response);
   const unavailableEntry =
@@ -123,6 +127,7 @@ function observeExchange(
     body.then((decoded) => ({
       source,
       observation: [...facts, ...decoded].join("; "),
+      ...(exchange !== undefined && played ? { playedEntry: played.missing } : {}),
       unavailableEntry,
       decisive:
         response.status === 302
@@ -173,6 +178,12 @@ export function withExchangeEvidence(
       missingInput: `A selection decision from the OAuth authorization entry point. ${evidence[0]?.observation}`,
       blockedBy: AUTHORIZATION_ENTRY_CASE,
     };
+  }
+  // A step the adapter played is not a client's request accepted at an entry of the assessed deployment. Records
+  // judged on the server's own validation keep their verdicts; the entry record is not shown by it.
+  const played = evidence.find(({ playedEntry }) => playedEntry !== undefined)?.playedEntry;
+  if (judgeEntryAvailability && verdict.outcome === "pass" && played !== undefined) {
+    return { outcome: "not-verified", missingInput: played };
   }
   if (verdict.outcome === "pass" && (evidence.length === 0 || !evidence.every(({ decisive }) => decisive))) {
     return {
@@ -240,7 +251,8 @@ export async function oauth(family: AuthorizationFamily, client = family.client)
       await family.request(new Request(location, { redirect: "manual" })),
       "authorization",
       "GET",
-      client
+      client,
+      family.playedEntry
     );
   };
   const push = (details: readonly unknown[], changes: Readonly<Record<string, string>> = {}) =>
@@ -347,7 +359,8 @@ export function text(value: unknown): string | undefined {
  */
 async function interactionGap(response: Response): Promise<string> {
   if (response.status < 400 || response.status >= 500 || response.bodyUsed) {
-    return "Owner interaction location";
+    // Name what the authorization step answered, so a refused request is not read as a missing redirect.
+    return `Owner interaction location (the authorization request answered HTTP ${response.status} without one)`;
   }
   let body: Record<string, unknown> = {};
   try {

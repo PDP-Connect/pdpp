@@ -22,6 +22,7 @@ import {
   object,
   observeLeg,
   rows,
+  servedHandle,
   worst,
 } from "./resource-family-kit.ts";
 
@@ -71,7 +72,10 @@ const delta: FamilyCase<"resources"> = {
       const arrived = new Observation("Records newly visible in a resumed session", true);
       const vanished = new Observation("Tombstones in a resumed session", true);
       const write = input(family.controls?.write, "A control that changes the store's records");
-      const { token } = await grantOf(family, [primaryGrant(family)]);
+      const grant = await grantOf(family, [primaryGrant(family)]);
+      const { token } = grant;
+      // The session carries the grant's handle for the instance (Core 2183), which a pairwise server names apart.
+      const handle = servedHandle(grant, instances.first);
       const first = await seen.get(family, `/streams/${names.primary}/records`, {
         token,
         query: { changes_since: "beginning", limit: "100" },
@@ -112,8 +116,7 @@ const delta: FamilyCase<"resources"> = {
       vanished.adopt(seen, second);
       const recordsInDelta = dataOf(second);
       const ids = idsOf(second);
-      const matching = (id: string) =>
-        recordsInDelta.filter((row) => row.id === id && row.instance_id === instances.first);
+      const matching = (id: string) => recordsInDelta.filter((row) => row.id === id && row.instance_id === handle);
       const liveWithTitle = (id: string, title: string) => {
         const [row] = matching(id);
         return matching(id).length === 1 && row?.deleted !== true && object(row?.data).title === title;
@@ -147,7 +150,7 @@ const delta: FamilyCase<"resources"> = {
         [second]
       );
       unchanged.expect(
-        !ids.includes(`${instances.first}/${records.blobbed}`),
+        !ids.includes(`${handle}/${records.blobbed}`),
         "A record visible at both horizons with an unchanged projection was omitted.",
         "A record visible at both horizons whose projection did not change was returned again.",
         [second]
@@ -274,7 +277,8 @@ const tombstones = defineCase("tombstones-for-removed-records-only", ["RS-20c", 
   const { instances, records, streams: names } = family.fixture.cast;
   const seen = new Observation("Tombstones in a changes_since session", true);
   const write = input(family.controls?.write, "A control that changes the store's records");
-  const { token } = await grantOf(family, [primaryGrant(family)]);
+  const grant = await grantOf(family, [primaryGrant(family)]);
+  const { token } = grant;
   const first = await seen.get(family, `/streams/${names.primary}/records`, {
     token,
     query: { changes_since: "beginning", limit: "100" },
@@ -295,7 +299,7 @@ const tombstones = defineCase("tombstones-for-removed-records-only", ["RS-20c", 
     second.status === 200 &&
       gone.length === 1 &&
       gone[0]?.id === records.deletable &&
-      gone[0].instance_id === instances.first &&
+      gone[0].instance_id === servedHandle(grant, instances.first) &&
       gone[0].stream === names.primary &&
       gone[0].object === "record" &&
       clientTombstoneShape(gone[0]) === CLIENT_TOMBSTONE,
@@ -400,7 +404,8 @@ const ownerTombstones: FamilyCase<"resources"> = {
     // The client's tombstone is observed through its own grant and the write control, so a store that
     // names no owner token leaves only the owner's tombstone (RS-20d) unobserved.
     const owner = family.ownerToken;
-    const { token } = await grantOf(family, [primaryGrant(family)]);
+    const grant = await grantOf(family, [primaryGrant(family)]);
+    const { token } = grant;
     const path = `/streams/${names.primary}/records`;
     const sync = (observation: Observation, bearer: string, since: string) =>
       observation.get(family, path, { token: bearer, query: { changes_since: since, limit: "100" } });
@@ -461,7 +466,7 @@ const ownerTombstones: FamilyCase<"resources"> = {
         clients.expect(
           clientTombstoneShape(row) === CLIENT_TOMBSTONE &&
             row.object === "record" &&
-            row.instance_id === instances.first &&
+            row.instance_id === servedHandle(grant, instances.first) &&
             row.stream === names.primary,
           "The client tombstone of the removed record carried only object, id, instance_id, stream and deleted.",
           "The client tombstone carried unexpected members."

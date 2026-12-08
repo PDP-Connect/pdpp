@@ -417,6 +417,12 @@ export function assessmentView(report: AssessmentReport) {
       otherParty: report.counts.otherParty,
       pass: report.records.filter(({ outcome }) => outcome === "pass").length - scopedPass,
       scopedPass,
+      // A SHOULD Fail is a missed recommendation, not a required failure: the two are counted apart.
+      requiredFail: report.records.filter(({ outcome, record }) => outcome === "fail" && isRequiredLevel(record.level))
+        .length,
+      recommendedFail: report.records.filter(
+        ({ outcome, record }) => outcome === "fail" && !isRequiredLevel(record.level)
+      ).length,
     },
     exitCode: report.exitCode,
     exitCodeDisagrees,

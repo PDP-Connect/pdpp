@@ -2699,8 +2699,38 @@ async function selfContainedRevocation(
 }
 
 /**
- * 8.L1995a and its siblings: the members a client-facing introspection response carries, each judged on
- * one positive response. Bindings (AS-18a, 8.L2002a, 8.L2002b, 8.L2006a) are RS-facing and are not judged here.
+ * AS-18b: what the AS returns to the client itself. The client-facing answers are the token response and the
+ * introspection answer to the client's own credential. `family.introspect` is the resource server's channel,
+ * where Core 2002 puts the bindings, so it never decides this record.
+ */
+async function bindingsToClient(
+  family: TokenLifecycleFamily,
+  granted: Awaited<ReturnType<typeof issue>>
+): Promise<AssertionOutcome> {
+  const source = "Token response and the client's own introspection call";
+  const inTokenResponse = "pdpp_instance_bindings" in granted.body;
+  if (inTokenResponse) {
+    return observed(source, false, "", "The token response carried pdpp_instance_bindings to the client.");
+  }
+  if (!family.introspectAsClient) {
+    return unresolved(source, "An introspection answer to the client's own credential");
+  }
+  const answer = await family.introspectAsClient(granted.token).catch(() => undefined);
+  if (answer === undefined) {
+    return unresolved(source, "An introspection answer to the client's own credential");
+  }
+  return observed(
+    source,
+    !("pdpp_instance_bindings" in object(answer.body)),
+    `The token response carried no pdpp_instance_bindings, and the introspection endpoint answered the client's own credential with HTTP ${answer.status} and no pdpp_instance_bindings.`,
+    `The introspection endpoint answered the client's own credential with HTTP ${answer.status} and pdpp_instance_bindings.`
+  );
+}
+
+/**
+ * 8.L1995a and its siblings: the members an introspection response carries, each judged on one positive
+ * response. Bindings (AS-18a, 8.L2002a, 8.L2002b, 8.L2006a) are RS-facing and are not judged here; AS-18b is
+ * judged on the client's own channels, not on this response.
  */
 const introspectionMembers = defineCase(
   "8.L1995a",
@@ -2775,15 +2805,7 @@ const introspectionMembers = defineCase(
           "case",
           ROUTE
         ),
-        "AS-18b": capture.attach(
-          member(
-            !("pdpp_instance_bindings" in body),
-            "The client-facing introspection response carried no pdpp_instance_bindings.",
-            "The client-facing introspection response carried pdpp_instance_bindings, which the AS must not return to a client."
-          ),
-          "case",
-          ROUTE
-        ),
+        "AS-18b": capture.attach(await bindingsToClient(family, granted), "case", ROUTE),
         "S10-token-security-3": capture.attach(await selfContainedRevocation(family, granted), "case", ROUTE),
       },
     };

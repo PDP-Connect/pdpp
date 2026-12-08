@@ -210,6 +210,7 @@ function headerLines(view: View): string[] {
     `Core: ${view.spec.document} ${view.spec.version} (${view.spec.revision})`,
     `Verdict: ${view.verdict}`,
     `Record passes: ${view.scope.pass} whole, ${view.scope.scopedPass} scoped (service part)`,
+    `Record fails: ${view.scope.requiredFail} required, ${view.scope.recommendedFail} recommended (SHOULD; a missed recommendation does not decide the verdict)`,
     ...(view.scope.scopedPass > 0
       ? [
           "PASS (service part) means the case observed the service's part of a shared duty. The row names the app's remaining duty.",
