@@ -248,9 +248,10 @@ const retryAfterCase: ConformanceCase = {
       retryAfterScenarios,
       ({ reads }, scenario) => {
         // Every response carries the header, so each request must follow the response before it by the wait.
-        if (scenario.response.kind !== "error" || reads[0]?.responseStatus !== scenario.response.status) {
+        if (scenario.response.kind !== "error") {
           return unverified("A completed peer response with the scenario's HTTP status and retry instruction.");
         }
+        const missingFirstStatus = reads[0]?.responseStatus !== scenario.response.status;
         let missingTiming = false;
         for (const [index, read] of reads.slice(1).entries()) {
           const previous = reads[index];
@@ -263,6 +264,9 @@ const retryAfterCase: ConformanceCase = {
           } else if (read.receivedAtMs - previous.respondedAtMs < RETRY_AFTER_SECONDS * 1000 - TIMER_SLACK_MS) {
             return fail("The client retried before the observed response’s Retry-After wait had elapsed.");
           }
+        }
+        if (missingFirstStatus) {
+          return unverified("A completed peer response with the scenario's HTTP status and retry instruction.");
         }
         return missingTiming
           ? unverified("The time the peer sent each response and received each further request.")

@@ -864,6 +864,10 @@ export const CLIENT_AUTHORIZATION_RESULT_PROOFS = [
  */
 export const BESPOKE_PROOFS: readonly { readonly caseId: string; readonly proof: string }[] = [
   {
+    caseId: "CL-7/retry-after-stays-authoritative",
+    proof: "client-http-authority-1207.test.ts: one missing first status leaves a later early retry observable",
+  },
+  {
     caseId: "CL-33/required-fields-follow-the-result-and-allow-stored-absence",
     proof:
       "pdpp-suite-partial-client-distinct.test.ts: rejects valid absence, infers the required fields, or reuses the old field floor to accept a malformed refresh",
