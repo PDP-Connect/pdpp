@@ -1,0 +1,209 @@
+diff --git a/packages/conformance-suite/src/requirements/matrix.ts b/packages/conformance-suite/src/requirements/matrix.ts
+index fa9f8097..275b5cda 100644
+--- a/packages/conformance-suite/src/requirements/matrix.ts
++++ b/packages/conformance-suite/src/requirements/matrix.ts
+@@ -7096,6 +7096,28 @@ const SECTION_7: readonly ClauseEntry[] = [
+     observable: "client-capture",
+     caseIds: [],
+   },
++  {
++    clauseId: "P7-1",
++    requirementIds: ["AS-46"],
++    level: "must",
++    role: ["authorization-server"],
++    text: "No erasure instruction exists, and the answer is `permitted`.",
++    specAnchor: "#held-data-cases",
++    applicability: "security revocation",
++    observable: "adapter-observed",
++    caseIds: ["AS-46/P7-security-ending-without-erasure"],
++  },
++  {
++    clauseId: "P7-3",
++    requirementIds: ["AS-46"],
++    level: "must",
++    role: ["authorization-server"],
++    text: "Choosing `delete` makes the answer `erase`.",
++    specAnchor: "#held-data-cases",
++    applicability: "owner chooses delete after security revocation",
++    observable: "adapter-observed",
++    caseIds: ["AS-46/P7-owner-choice-creates-erasure"],
++  },
+   {
+     clauseId: "7.15-4",
+     requirementIds: ["AS-41", "AS-46"],
+diff --git a/packages/conformance-suite/src/tests/lifecycle-durability.ts b/packages/conformance-suite/src/tests/lifecycle-durability.ts
+index 10627124..41580119 100644
+--- a/packages/conformance-suite/src/tests/lifecycle-durability.ts
++++ b/packages/conformance-suite/src/tests/lifecycle-durability.ts
+@@ -543,6 +543,54 @@ const securityRevocation = lifecycleCase(
+   }
+ );
+ 
++const securityRecord = (afterDelete: boolean) =>
++  lifecycleCase(
++    "AS-46",
++    afterDelete ? "P7-owner-choice-creates-erasure" : "P7-security-ending-without-erasure",
++    afterDelete
++      ? "P7. The owner's delete choice changes this ended grant's held-data answer to erase."
++      : "P7. Security revocation alone leaves the ended grant permitted with no erasure instruction.",
++    "adapter-observed",
++    async (fixture, query) => {
++      if (!fixture.securityRevoke) {
++        return unverified("No isolated security-revocation control.");
++      }
++      const grant = await fixture.issue({});
++      if (!grant) {
++        return unverified("An ordinary active grant could not be issued.");
++      }
++      const active = await query(grant);
++      if (!matches(entry(active, grant), "active", "permitted")) {
++        return unverified("No active permitted control was observed before security revocation.");
++      }
++      await fixture.securityRevoke(grant.grantId, "Compromised synthetic client");
++      const before = await query(grant);
++      const beforeEntry = entry(before, grant);
++      if (beforeEntry.read_state !== "revoked") {
++        return unverified("The security-revocation control did not produce a decoded revoked grant.");
++      }
++      if (!afterDelete) {
++        return matches(beforeEntry, "revoked", "permitted", T0)
++          ? pass([before.evidence])
++          : fail("Security revocation alone recorded erasure or omitted the permitted answer.", [before.evidence]);
++      }
++      // Without a positive before-control, the choice cannot be credited
++      // for an erasure answer that might already have existed.
++      if (!matches(beforeEntry, "revoked", "permitted", T0)) {
++        return unverified("No permitted ended-grant control was observed before the owner choice.");
++      }
++      const choice = await fixture.ownerErase(grant.grantId, "now");
++      const after = await query(grant);
++      const afterEntry = entry(after, grant);
++      if (Object.keys(afterEntry).length === 0) {
++        return unverified("No decoded lifecycle answer was observed after the owner choice.");
++      }
++      return choice.acknowledged && matches(afterEntry, "revoked", "erase", T0)
++        ? pass([after.evidence])
++        : fail("The explicit delete choice did not yield an erasure answer for the ended grant.", [after.evidence]);
++    }
++  );
++
+ const refreshReplay = lifecycleCase(
+   "AS-20",
+   "P8-refresh-replay-preserves-held-data-state",
+@@ -1174,6 +1222,8 @@ export const LIFECYCLE_DURABILITY_CASES = [
+   withdrawalReview,
+   distinctWithdrawal,
+   queryAdmission,
++  securityRecord(false),
++  securityRecord(true),
+   withdrawThenErase,
+   expiry(false),
+   expiry(true),
+diff --git a/packages/conformance-suite/test/assessment-plan.test.ts b/packages/conformance-suite/test/assessment-plan.test.ts
+index 0ce630fc..c7e00d86 100644
+--- a/packages/conformance-suite/test/assessment-plan.test.ts
++++ b/packages/conformance-suite/test/assessment-plan.test.ts
+@@ -402,7 +402,7 @@ test("a sampled client case with no recorded examples cannot pass the record", (
+   assert.equal(verified.testedOn?.[0]?.exchanges[0]?.operation, "POST /token");
+ });
+ 
+-test("the assessment plan leaves 72 authorization-server, 141 resource-server and no client records without cases", () => {
++test("the assessment plan leaves 70 authorization-server, 141 resource-server and no client records without cases", () => {
+   // Before the bridge: 635 and 424. The bridge took them to 370 and 305; the family cases that
+   // decide records directly took them to 325 and 294. Reporting a MAY record with no case as optional took them to 280
+   // and 271. The second round of record groups (selection, request validation, metadata, grant shape, consent display,
+@@ -419,7 +419,8 @@ test("the assessment plan leaves 72 authorization-server, 141 resource-server an
+   // buildAssessmentPlan with every group merged: 75. The resource-server count is unchanged at 191.
+   const gaps = (role: (typeof CORE_ROLES)[number]) =>
+     buildAssessmentPlan({ roles: [role] }).entries.filter((entry) => entry.kind === "gap").length;
+-  assert.equal(gaps("authorization-server"), 72);
++  // Separate security-ending and explicit-delete observations decide P7-1 and P7-3.
++  assert.equal(gaps("authorization-server"), 70);
+   // The owner-query family closes seventeen records, including both owner sync arms.
+   assert.equal(gaps("resource-server"), 141);
+   assert.equal(gaps("client"), 0);
+diff --git a/packages/conformance-suite/test/fixtures/lifecycle-deployment-proofs.ts b/packages/conformance-suite/test/fixtures/lifecycle-deployment-proofs.ts
+index 72c5c498..4f0cb9b0 100644
+--- a/packages/conformance-suite/test/fixtures/lifecycle-deployment-proofs.ts
++++ b/packages/conformance-suite/test/fixtures/lifecycle-deployment-proofs.ts
+@@ -29,6 +29,8 @@ export const LIFECYCLE_PROOFS = [
+   ["P5-family-access-without-disposition", "family-access-ends-grant"],
+   ["P5-standalone-access-without-disposition", "standalone-access-keeps-grant"],
+   ["P7-security-revocation-offers-later-disposition", "security-revocation-hides-reason"],
++  ["P7-security-ending-without-erasure", "security-revocation-erases"],
++  ["P7-owner-choice-creates-erasure", "security-owner-delete-ignored"],
+   ["P8-refresh-replay-preserves-held-data-state", "replay-ends-grant"],
+   ["P9-decommission-shows-undelivered-erasure", "decommission-no-warning"],
+   ["P9-decommission-distinguishes-four-disposition-stages", "collapse-decommission-stages"],
+diff --git a/packages/conformance-suite/test/fixtures/lifecycle-deployment.ts b/packages/conformance-suite/test/fixtures/lifecycle-deployment.ts
+index 5cdac326..ef22eaf8 100644
+--- a/packages/conformance-suite/test/fixtures/lifecycle-deployment.ts
++++ b/packages/conformance-suite/test/fixtures/lifecycle-deployment.ts
+@@ -40,6 +40,8 @@ export type LifecycleDefect =
+   | "family-access-ends-grant"
+   | "standalone-access-keeps-grant"
+   | "security-revocation-hides-reason"
++  | "security-revocation-erases"
++  | "security-owner-delete-ignored"
+   | "replay-ends-grant"
+   | "decommission-no-warning"
+   | "unknown-release-fallback"
+@@ -1009,7 +1011,7 @@ export function createLifecycleDeployment(
+             return { acknowledged: defect === "ack-without-currency-evidence", status: 503 };
+           }
+           const grant = history.get(id);
+-          if (grant) {
++          if (grant && !(grant.securityReason && defect === "security-owner-delete-ignored")) {
+             erase(grant, timing);
+             if (defect !== "forget-acknowledged-instruction-on-reopen") {
+               durable.set(grant.grantId, copyGrant(grant));
+@@ -1229,6 +1231,9 @@ export function createLifecycleDeployment(
+           if (grant) {
+             grant.ended = now;
+             grant.securityReason = reason;
++            if (defect === "security-revocation-erases") {
++              erase(grant, "now");
++            }
+           }
+         },
+         // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: Keep the supported RFC 7009 mutations at the fixture's credential boundary.
+diff --git a/packages/conformance-suite/test/pdpp-suite-as-consent-presentation-1208e.test.ts b/packages/conformance-suite/test/pdpp-suite-as-consent-presentation-1208e.test.ts
+new file mode 100644
+index 00000000..71f8d68e
+--- /dev/null
++++ b/packages/conformance-suite/test/pdpp-suite-as-consent-presentation-1208e.test.ts
+@@ -0,0 +1,34 @@
++// Copyright The PDP-Connect Contributors
++// SPDX-License-Identifier: Apache-2.0
++
++import assert from "node:assert/strict";
++import { test } from "node:test";
++import { makeContext, runCase } from "../src/harness/runner.ts";
++import { buildAssessmentPlan, legacyAssertionResults } from "../src/report/plan.ts";
++import { LIFECYCLE_DURABILITY_CASES } from "../src/tests/lifecycle-durability.ts";
++import { lifecycleTarget } from "./fixtures/lifecycle-target.ts";
++
++const plan = buildAssessmentPlan({ roles: ["authorization-server"] });
++const observations = [
++  ["P7-1", "P7-security-ending-without-erasure", "security-revocation-erases"],
++  ["P7-3", "P7-owner-choice-creates-erasure", "security-owner-delete-ignored"],
++] as const;
++
++for (const [record, suffix, fault] of observations) {
++  test(`${record} decides the actual grant answer and isolates its seeded fault`, async () => {
++    const scenario = LIFECYCLE_DURABILITY_CASES.find(({ caseId }) => caseId === `AS-46/${suffix}`);
++    assert.ok(scenario, "registered deciding lifecycle case");
++    const own = plan.cases.find((item) => item.requirement.id === record);
++    assert.equal(own?.legacy?.caseId, scenario.caseId);
++    const sibling = LIFECYCLE_DURABILITY_CASES.find(({ caseId }) => caseId === "AS-42/P1-keep-then-owner-erasure");
++    assert.ok(sibling, "registered independent ordinary-owner-ending sibling");
++    const verdict = async (seeded = false) => {
++      const result = await runCase(scenario, makeContext(lifecycleTarget(undefined, seeded ? fault : undefined), []));
++      return legacyAssertionResults(plan, [result]).find((row) => row.caseId === `${scenario.caseId}@${record}`)?.outcome;
++    };
++    assert.equal(await verdict(), "pass");
++    assert.equal(await verdict(true), "fail");
++    const independent = await runCase(sibling, makeContext(lifecycleTarget(undefined, fault), []));
++    assert.equal(independent.outcome, "pass", independent.detail ?? "");
++  });
++}

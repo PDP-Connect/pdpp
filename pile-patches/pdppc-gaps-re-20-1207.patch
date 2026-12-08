@@ -1,0 +1,153 @@
+diff --git a/packages/conformance-suite/src/tests/resource-family.ts b/packages/conformance-suite/src/tests/resource-family.ts
+--- a/packages/conformance-suite/src/tests/resource-family.ts
++++ b/packages/conformance-suite/src/tests/resource-family.ts
+@@ -8,6 +8,7 @@
+ import { READ_CASES } from "./resource-family-reads.ts";
+ import { SUBJECT_CASES } from "./resource-family-subject.ts";
+ import { SYNC_CASES } from "./resource-family-sync.ts";
++import { RESOURCE_RE_20_CASES } from "./resource-target-inputs-re-20.ts";
+ 
+ export const RESOURCE_CASES: readonly FamilyCase<"resources">[] = [
+   ...ACCESS_CASES,
+@@ -15,4 +16,5 @@
+   ...SYNC_CASES,
+   ...BLOB_CASES,
+   ...SUBJECT_CASES,
++  ...RESOURCE_RE_20_CASES,
+ ].map(judged);
+diff --git a/packages/conformance-suite/src/tests/resource-target-inputs-re-20.ts b/packages/conformance-suite/src/tests/resource-target-inputs-re-20.ts
+new file mode 100644
+--- /dev/null
++++ b/packages/conformance-suite/src/tests/resource-target-inputs-re-20.ts
+@@ -0,0 +1,131 @@
++// Copyright The PDP-Connect Contributors
++// SPDX-License-Identifier: Apache-2.0
++
++import type { FamilyCase } from "../harness/runner.ts";
++import { requirementRecord } from "../requirements/records/index.ts";
++
++// Keep each result tied to the deciding observation for its exact Core duty.
++// These registrations neither exercise the target nor lend another case's verdict.
++export const RESOURCE_RE_20_INPUTS = [
++  [
++    "8.L2442e",
++    "Independently classified wire-level version-syntax decisions covering each invalid field category, including boundaries that ordinary header normalization loses.",
++  ],
++  [
++    "8.L2482a",
++    "Independent absent-version response capture from the deployed resource contract, showing the default selected version.",
++  ],
++  [
++    "8.L2482c",
++    "Independent version-selection captures and deployed supported-identifier inventory, showing the exact selection or stable unsupported-version outcome.",
++  ],
++  [
++    "8.L2482e",
++    "Independently classified version-decision captures showing the listed non-alias identifiers are not treated as the Core contract.",
++  ],
++  [
++    "8.L2484c",
++    "Correlated independent version-refusal observations and side-effect audit evidence showing neither protected disclosure nor an operation occurred.",
++  ],
++  [
++    "8.L2498c",
++    "Reviewed deployed contract/revision inventory and independently observed identifier assignments for the supported contracts.",
++  ],
++  [
++    "8.L2500a",
++    "Independently captured Request-Id header coverage across the deployed success and failure response families.",
++  ],
++  [
++    "RS-2c",
++    "Independent canonical-key comparison evidence for structured payload keys and HTTP path keys, distinguishing the two decoding rules.",
++  ],
++  [
++    "RS-3a",
++    "Correlated isolated RS/AS evidence showing the separated deployment's authenticated introspection decision and no second AS lookup.",
++  ],
++  [
++    "RS-3b",
++    "Reviewed deployment topology and independently attributed evidence of the co-located introspection equivalent if used.",
++  ],
++  [
++    "RS-3c",
++    "Controlled timestamps for the positive introspection result, its expiry, and the RS decision's cache age.",
++  ],
++  [
++    "RS-4",
++    "Independently classified token-kind and operation authorization evidence for owner, client, and unsupported kinds, with values omitted.",
++  ],
++  [
++    "RS-5a",
++    "Independently correlated permitted owner request filter and applied filter evidence, with no grant contribution.",
++  ],
++  [
++    "RS-7a",
++    "Independent deployed per-stream sync inventory and sanitized observations of initial traversal, tombstones, and expired-cursor response.",
++  ],
++  [
++    "RS-7c",
++    "Independently correlated synchronization projections for the client grant and owner session, including owner field or resolved view choice.",
++  ],
++  [
++    "RS-9a-lookup-order",
++    "Independent ordered trace showing the client filter refusal precedes current-declaration lookup.",
++  ],
++  [
++    "RS-9b",
++    "Deployed owner-filter capability and independently observed declared-filter behavior if the optional behavior is implemented.",
++  ],
++  [
++    "RS-11b",
++    "Independently correlated selected contract, cursor and sync-token binding, and separate grant/profile enforcement evidence.",
++  ],
++  [
++    "RS-12a",
++    "Independent sanitized introspection-to-store scope correlation establishing the subject from the introspection response.",
++  ],
++  [
++    "RS-14",
++    "Authenticated independently captured owner stream metadata compared against the current capabilities within the authorized owner scope.",
++  ],
++  [
++    "RS-15b",
++    "Independently compared frozen-grant vocabulary and client stream metadata, covering all the listed current-only capability categories.",
++  ],
++  [
++    "RS-15c",
++    "Correlated grant-issuance snapshot, later declaration revision, and sanitized client-visible metadata comparison.",
++  ],
++  [
++    "RS-16b",
++    "Independently captured client response carrying freshness, with the corresponding freshness granularity member.",
++  ],
++  ["RS-16c", "Sanitized observed HTTP 401 response and Bearer challenge with resource-metadata parameter."],
++  [
++    "RS-17",
++    "Independently classified decisions for unrecognized stream and source semantics, showing their observed treatment.",
++  ],
++  ["RS-18b", "Independently classified unavailable-blob result with the observed HTTP status and stable error code."],
++  [
++    "RS-18c",
++    "Correlated isolated redirect expiry, validating introspection send time, and cache expiry if present; no signed URL values.",
++  ],
++  [
++    "RS-18d",
++    "Independent normalized redirect, token and grant expiry timestamps for the same decision; no credential or signed URL values.",
++  ],
++  ["RS-18e", "Independent delayed-response timing and unchanged redirect expiry evidence; no signed URL values."],
++  [
++    "RS-19-expired",
++    "Independently classified inactive-token results and authenticated cause-availability evidence with sanitized status, challenge, and structured code.",
++  ],
++] as const;
++
++/** A distinct case for each input, with no target or adapter operation. */
++export const RESOURCE_RE_20_CASES: readonly FamilyCase<"resources">[] = RESOURCE_RE_20_INPUTS.map(
++  ([id, missingInput]) => ({
++    caseId: `${id}/resource-family-re-20-target-input`,
++    family: "resources",
++    requirements: [requirementRecord(id)],
++    run: async () => ({ outcome: "not-verified", cause: "target", missingInput }),
++  }),
++);

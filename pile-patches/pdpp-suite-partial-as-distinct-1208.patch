@@ -1,0 +1,120 @@
+diff --git a/packages/conformance-suite/src/tests/authorization-family-grants.ts b/packages/conformance-suite/src/tests/authorization-family-grants.ts
+--- a/packages/conformance-suite/src/tests/authorization-family-grants.ts
++++ b/packages/conformance-suite/src/tests/authorization-family-grants.ts
+@@ -310,5 +310,16 @@
+ }
+ 
+-/** The minimum fixture: a request whose required stream carries a minimum, and the approval at that minimum. */
++/** Compare the observed schema floor under both request-necessity settings. */
++export function requiredFieldFloorOutcome(
++  expected: readonly string[],
++  observations: readonly (Detail | undefined)[]
++): "pass" | "fail" | "not-verified" {
++  if (observations.some((row) => row && !isDeepStrictEqual(row.required_fields, expected))) {
++    return "fail";
++  }
++  return observations.every((row) => row !== undefined) ? "pass" : "not-verified";
++}
++
++/** The minimum fixture: a request whose required stream carries a minimum, and the approval at that minimum. */
+ async function minimaFixture(family: AuthorizationFamily) {
+   const constraint = {
+@@ -323,5 +334,5 @@
+     streams: { [FIXTURE.stream]: chosen, [FIXTURE.optional]: null },
+   });
+-  return { detail, chosen, approved };
++  return { detail, constraint, chosen, approved };
+ }
+ 
+@@ -1281,5 +1292,5 @@
+       "field-and-time-minima",
+       async (family) => {
+-        const { detail, chosen, approved } = await minimaFixture(family);
++        const { detail, constraint, chosen, approved } = await minimaFixture(family);
+         const below = await stage(family, detail, {
+           streams: { [FIXTURE.stream]: { ...chosen, fields: [FIXTURE.floor, FIXTURE.removable] } },
+@@ -1326,5 +1337,31 @@
+           "A selection crossed a requested limit or lost a required minimum, or the valid control failed."
+         );
+-        const requiredRow = named(FIXTURE.stream);
++        const requiredRow = named(FIXTURE.stream);
++        // Change only necessity on the same named stream, with the same owner-selected fields and minimum.
++        const optionalApproval = await issue(
++          family,
++          selection({ streams: [{ ...constraint, necessity: "optional" }, optional] }),
++          { streams: { [FIXTURE.stream]: chosen, [FIXTURE.optional]: null } }
++        ).catch((error: unknown) => {
++          if (error instanceof MissingFamilyInput) return undefined;
++          throw error;
++        });
++        const optionalRow = optionalApproval?.issued
++          ? (Array.isArray(optionalApproval.grant.streams) ? optionalApproval.grant.streams.map(record) : [])
++              .find((row) => row.name === FIXTURE.stream)
++          : undefined;
++        const floorOutcome = issued ? requiredFieldFloorOutcome([FIXTURE.floor], [requiredRow, optionalRow]) : "fail";
++        const floorVerdict: AssertionOutcome =
++          floorOutcome === "not-verified"
++            ? { outcome: "not-verified", missingInput: "Issued grants retaining the same stream under both necessity settings.", cause: "target" }
++            : withExchangeEvidence(
++                observed(
++                  "Issued schema floor under required and optional request necessity",
++                  floorOutcome === "pass",
++                  "Both issued grants retain the same schema floor independently of requested necessity and minimum.",
++                  "An observed issued stream's required_fields differ from the known schema floor."
++                ),
++                await exchangeEvidence(approved.response, optionalApproval?.response)
++              );
+         // A record about the retained required stream has nothing to read when the grant lacks that stream; the
+         // 6.14-5 record fails for that absence, and these records stay Not verified rather than failing with it.
+@@ -1384,12 +1421,5 @@
+               "Declining the required stream still issued an authorization code."
+             ),
+-            "6.11-9": onRetained(
+-              observed(
+-                "Approved grant's required_fields for the required stream",
+-                issued && isDeepStrictEqual(requiredRow?.required_fields, [FIXTURE.floor]),
+-                "required_fields is the schema floor, not a value derived from the minimum.",
+-                "The issued required_fields differ from the schema floor, or no valid grant was issued."
+-              )
+-            ),
++            "6.11-9": floorVerdict,
+             "6.14-5": observed(
+               "Approved grant after the owner kept the required stream",
+diff --git a/packages/conformance-suite/test/pdpp-suite-partial-as-distinct.test.ts b/packages/conformance-suite/test/pdpp-suite-partial-as-distinct.test.ts
+new file mode 100644
+--- /dev/null
++++ b/packages/conformance-suite/test/pdpp-suite-partial-as-distinct.test.ts
+@@ -0,0 +1,33 @@
++// Copyright The PDP-Connect Contributors
++// SPDX-License-Identifier: Apache-2.0
++
++import assert from "node:assert/strict";
++import { test } from "node:test";
++import { runFamilyAssertions } from "../src/harness/runner.ts";
++import { createAuthorizationStandIn } from "../src/harness/standins/authorization.ts";
++import { requiredFieldFloorOutcome } from "../src/tests/authorization-family-grants.ts";
++import { AUTHORIZATION_CASES } from "../src/tests/authorization-family.ts";
++
++test("optionality does not alter the required field floor, and missing observations stay unverified", () => {
++  const floor = { required_fields: ["schema-floor"] };
++  const fault = { required_fields: ["client-minimum"] };
++  assert.equal(requiredFieldFloorOutcome(["schema-floor"], [floor, floor]), "pass");
++  assert.equal(requiredFieldFloorOutcome(["schema-floor"], [floor, fault]), "fail");
++  assert.equal(requiredFieldFloorOutcome(["schema-floor"], [undefined, fault]), "fail");
++  assert.equal(requiredFieldFloorOutcome(["schema-floor"], [floor, undefined]), "not-verified");
++});
++
++test("issuer floor case passes clean and the seeded wrong-floor response fails", async () => {
++  const scenario = AUTHORIZATION_CASES.find((item) =>
++    item.caseId === "AS-30a/authorization-family-field-and-time-minima"
++  );
++  assert.ok(scenario);
++  const authorization = createAuthorizationStandIn(undefined, {});
++  const outcome = async () => {
++    const results = await runFamilyAssertions(scenario, { families: { authorization } });
++    return results.find(({ caseId }) => caseId.endsWith("@6.11-9"))?.outcome;
++  };
++  assert.equal(await outcome(), "pass");
++  authorization.fault("6.11-9");
++  assert.equal(await outcome(), "fail");
++});

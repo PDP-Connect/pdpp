@@ -1,0 +1,148 @@
+diff --git a/packages/conformance-suite/src/harness/families/resources.ts b/packages/conformance-suite/src/harness/families/resources.ts
+--- a/packages/conformance-suite/src/harness/families/resources.ts
++++ b/packages/conformance-suite/src/harness/families/resources.ts
+@@ -259,1 +259,2 @@
+-  | "RS-13"
++  | "8.L2030b"
++  | "RS-13"
+@@ -334,1 +335,2 @@
+-  "RS-13",
++  "8.L2030b",
++  "RS-13",
+diff --git a/packages/conformance-suite/src/harness/standins/resources.ts b/packages/conformance-suite/src/harness/standins/resources.ts
+--- a/packages/conformance-suite/src/harness/standins/resources.ts
++++ b/packages/conformance-suite/src/harness/standins/resources.ts
+@@ -198,1 +198,6 @@
+-        { ...object(JSON.parse(body.toString("utf8"))), authorization_servers: [peer.url] },
++        {
++          ...object(JSON.parse(body.toString("utf8"))),
++          authorization_servers: [peer.url],
++          // This front supports the owner-only path; the peer behind it does not.
++          pdpp_self_export_supported: true,
++        },
+diff --git a/packages/conformance-suite/src/harness/standins/resources-faults.ts b/packages/conformance-suite/src/harness/standins/resources-faults.ts
+--- a/packages/conformance-suite/src/harness/standins/resources-faults.ts
++++ b/packages/conformance-suite/src/harness/standins/resources-faults.ts
+@@ -755,1 +755,7 @@
+-  // An owner cannot self-export without a client grant.
++  // The metadata reports an absent capability even though the owner data fixture is present.
++  "8.L2030b": ({ exchange, reply }) =>
++    exchange.path.startsWith(METADATA_PATH) && reply.status === 200
++      ? withJson(reply, { ...parsed(reply), pdpp_self_export_supported: false })
++      : undefined,
++
++  // An owner cannot self-export without a client grant.
+diff --git a/packages/conformance-suite/src/tests/resource-family.ts b/packages/conformance-suite/src/tests/resource-family.ts
+--- a/packages/conformance-suite/src/tests/resource-family.ts
++++ b/packages/conformance-suite/src/tests/resource-family.ts
+@@ -8,1 +8,2 @@
+-import { READ_CASES } from "./resource-family-reads.ts";
++import { READ_CASES } from "./resource-family-reads.ts";
++import { SELF_EXPORT_CASES } from "./resource-family-self-export.ts";
+@@ -16,1 +17,2 @@
+-  ...BLOB_CASES,
++  ...BLOB_CASES,
++  ...SELF_EXPORT_CASES,
+diff --git a/packages/conformance-suite/test/resource-family.test.ts b/packages/conformance-suite/test/resource-family.test.ts
+--- a/packages/conformance-suite/test/resource-family.test.ts
++++ b/packages/conformance-suite/test/resource-family.test.ts
+@@ -111,1 +111,3 @@
+-  "RS-31a": ["RS-32a"],
++  "RS-31a": ["RS-32a"],
++  // The recommendation also requires the advertised owner query to work.
++  "RS-13": ["8.L2030b"],
+--- /dev/null
++++ b/packages/conformance-suite/src/tests/resource-family-self-export.ts
+@@ -0,0 +1,54 @@
++// Copyright The PDP-Connect Contributors
++// SPDX-License-Identifier: Apache-2.0
++
++import type { FamilyCase } from "../harness/runner.ts";
++import { protectedResourceMetadataUrl } from "./resource-family-access.ts";
++import { hasOwnerRecordList } from "./resource-family-blobs.ts";
++import { dataOf, defineCase, errorOf, Observation, object, resourceDecision } from "./resource-family-kit.ts";
++
++const advertisedSelfExport = defineCase("advertised-self-export-works", ["8.L2030b"], async (family) => {
++  const seen = new Observation("Owner self-export support", true);
++  const metadata = await seen.raw(family, protectedResourceMetadataUrl(family.resource));
++  const advertised = object(metadata.json).pdpp_self_export_supported;
++  if (metadata.status !== 200 || typeof advertised !== "boolean") {
++    return seen.unobservable("A boolean self-export declaration in protected resource metadata");
++  }
++  seen.expect(
++    advertised,
++    "The protected resource metadata advertised owner self-export.",
++    "The protected resource metadata declared that it does not support owner self-export.",
++    [metadata]
++  );
++  if (seen.failed) {
++    return seen.outcome();
++  }
++
++  const owner = family.ownerToken;
++  if (!owner) {
++    return seen.unobservable("An owner token for the synthetic store");
++  }
++  const { records, streams } = family.fixture.cast;
++  const list = await seen.get(family, `/streams/${encodeURIComponent(streams.primary)}/records`, {
++    token: owner,
++    query: { limit: "100" },
++  });
++  const decoded = hasOwnerRecordList(list.status, list.json);
++  const error = errorOf(list);
++  const refused = list.status === 403 && error.type === "permission_error" && error.code === "grant_required";
++  seen.expectDecision(
++    refused
++      ? { decision: "decoded", matches: false, reply: list }
++      : resourceDecision(
++          list,
++          () => decoded && dataOf(list).some(({ id }) => id === records.shared),
++          "A decoded owner record list or protocol refusal for self-export",
++          decoded
++        ),
++    "The standard query listed a known owner record using only the owner token.",
++    "The advertised owner query refused access or omitted the known owner record."
++  );
++  return seen.outcome();
++});
++
++// Only one Core record is cited; no grouped judgement can promote its neighbours.
++export const SELF_EXPORT_CASES: readonly FamilyCase<"resources">[] = [advertisedSelfExport];
+--- /dev/null
++++ b/packages/conformance-suite/test/pdpp-suite-write-and-self-export.test.ts
+@@ -0,0 +1,35 @@
++// Copyright The PDP-Connect Contributors
++// SPDX-License-Identifier: Apache-2.0
++
++import assert from "node:assert/strict";
++import { test } from "node:test";
++import { runFamilyAssertions } from "../src/harness/runner.ts";
++import { startResourceStandIn } from "../src/harness/standins/resources.ts";
++import { RESOURCE_CASES } from "../src/tests/resource-family.ts";
++
++test("the self-export recommendation has an advertised owner-query witness and isolated faults", async () => {
++  const candidate = RESOURCE_CASES.find(({ caseId }) => caseId === "8.L2030b/advertised-self-export-works");
++  assert.ok(candidate);
++  const peer = await startResourceStandIn();
++  try {
++    const run = async () => {
++      const assertions = await runFamilyAssertions(candidate, { families: { resources: peer } });
++      assert.equal(assertions.length, 1);
++      return assertions[0];
++    };
++    const clean = await run();
++    assert.equal(clean?.outcome, "pass");
++    if (clean?.outcome !== "pass") {
++      assert.fail("The clean self-export witness must pass.");
++    }
++    assert.ok(clean.evidence.some(({ observation }) => observation.includes("GET /.well-known/oauth-protected-resource")));
++    assert.ok(clean.evidence.some(({ observation }) => observation.includes("GET /(query-base)/streams/(stream)/records")));
++    assert.ok(clean.evidence.every(({ observation }) => !observation.includes(peer.ownerToken ?? "no-owner-fixture")));
++    peer.fault("8.L2030b");
++    assert.equal((await run())?.outcome, "fail");
++    peer.fault("RS-13");
++    assert.equal((await run())?.outcome, "fail");
++  } finally {
++    await peer.close();
++  }
++});

@@ -1,0 +1,203 @@
+diff --git a/packages/conformance-suite/src/harness/families/tokens.ts b/packages/conformance-suite/src/harness/families/tokens.ts
+--- a/packages/conformance-suite/src/harness/families/tokens.ts
++++ b/packages/conformance-suite/src/harness/families/tokens.ts
+@@ -15,7 +15,8 @@
+   | "POST lifecycle endpoint"
+   | "RS ordinary read"
+   | "Token introspection"
+-  | "Owner approval callback";
++  | "Owner approval callback"
++  | "Owner erasure confirmation";
+ 
+ interface Capture {
+   readonly decoded: boolean;
+@@ -73,6 +74,16 @@
+     });
+   }
+ 
++  ownerErasureConfirmation(capture: OwnerErasureConfirmation): void {
++    this.exchanges.push({
++      route: "Owner erasure confirmation",
++      decoded: true,
++      observation:
++        `Conforming-client duties shown=${capture.clientDutiesShown}; ` +
++        `remote deletion described as unproven=${capture.remoteDeletionUnproven}.`,
++    });
++  }
++
+   unacknowledgedRevocation(): void {
+     this.exchanges.push({
+       route: "POST revocation endpoint",
+@@ -189,7 +200,15 @@
+   readonly expiresAt?: string;
+ }
+ 
+-export interface TokenLifecycleFamily extends ConformanceFamily<"tokens", TokenLifecycleControls> {
++/** Boolean projection of the displayed confirmation; not a client report or a database assertion. */
++export interface OwnerErasureConfirmation {
++  readonly clientDutiesShown: boolean;
++  readonly remoteDeletionUnproven: boolean;
++}
++
++export interface TokenLifecycleFamily extends ConformanceFamily<"tokens", TokenLifecycleControls> {
++  /** Capture the owner's displayed confirmation for the selected synthetic grant after an owner delete. */
++  readonly observeOwnerErasureConfirmation?: (grantId: string) => Promise<OwnerErasureConfirmation | null>;
+   /**
+    * The owner's approval of a pending authorization request. It receives the authorization URL
+    * the client would send the owner to and returns the callback URL the AS redirects to after the
+@@ -226,6 +245,7 @@
+   | "AS-47"
+   | "AS-44c"
+   | "AS-44i"
++  | "7.18-29"
+   | "RS-19"
+   | "S10-token-security-6"
+   | "S10-token-security-7"
+@@ -270,6 +290,7 @@
+   "AS-47",
+   "AS-44c",
+   "AS-44i",
++  "7.18-29",
+   "RS-19",
+   "S10-token-security-6",
+   "S10-token-security-7",
+diff --git a/packages/conformance-suite/src/harness/client-grants.ts b/packages/conformance-suite/src/harness/client-grants.ts
+--- a/packages/conformance-suite/src/harness/client-grants.ts
++++ b/packages/conformance-suite/src/harness/client-grants.ts
+@@ -715,6 +715,20 @@
+       interruptRevocation = interrupt;
+     },
+     ownsGrant: (id: string) => grants.has(id),
++    ownerErasureConfirmation(id: string) {
++      if (!grants.get(id)?.erasure) {
++        return null;
++      }
++      // This is the synthetic confirmation's displayed copy, not a projection of the
++      // lifecycle record. Capture fixed shape only; never send the rendered text.
++      const duty = "Conforming clients must stop use and delete covered data within the applicable limits.";
++      const unproven = "The recorded request is not proof of remote deletion.";
++      const rendered = [duty, faultEnabled("7.18-29") ? "The recorded request proves remote deletion." : unproven];
++      return {
++        clientDutiesShown: rendered.includes(duty),
++        remoteDeletionUnproven: rendered.includes(unproven),
++      };
++    },
+     endGrant(id: string, disposition: Disposition) {
+       const state = grants.get(id);
+       if (!state) {
+diff --git a/packages/conformance-suite/src/harness/client-adapter.ts b/packages/conformance-suite/src/harness/client-adapter.ts
+--- a/packages/conformance-suite/src/harness/client-adapter.ts
++++ b/packages/conformance-suite/src/harness/client-adapter.ts
+@@ -1350,6 +1350,7 @@
+         return response.status === 302 ? response.headers.get("location") : null;
+       }),
+     introspect: (token) => Promise.resolve(structuredClone(authorize.grants.introspect(token))),
++    observeOwnerErasureConfirmation: (grantId) => Promise.resolve(authorize.grants.ownerErasureConfirmation(grantId)),
+     read: (token) =>
+       fetch(`${url}${queryBase}/streams`, { headers: { Authorization: `Bearer ${token}`, "PDPP-Version": "0.1" } }),
+     controls: {
+diff --git a/packages/conformance-suite/src/tests/token-family.ts b/packages/conformance-suite/src/tests/token-family.ts
+--- a/packages/conformance-suite/src/tests/token-family.ts
++++ b/packages/conformance-suite/src/tests/token-family.ts
+@@ -396,6 +396,7 @@
+ // Required reply routes are tied to the duty, not to whichever setup endpoint replied first.
+ const PASS_ROUTES: Partial<Record<TokenLifecycleFault, readonly TokenRoute[]>> = {
+   "AS-8": ["Token introspection"],
++  "7.18-29": ["Owner erasure confirmation"],
+   "AS-9": ["POST token endpoint (authorization code)", "Token introspection"],
+   "S10-token-security-12": [
+     "POST token endpoint (authorization code)",
+@@ -1614,6 +1615,21 @@
+   );
+ });
+ 
++const ownerErasureDisclaimer = defineCase("7.18-29", "token-family-owner-erasure-confirmation", async (family) => {
++  const observe = input(family.observeOwnerErasureConfirmation, "Owner-facing erasure confirmation capture");
++  const end = input(family.controls?.endGrant, "Synthetic owner erasure control");
++  const granted = await issue(family, await oauth(family));
++  await end(granted.id, "delete");
++  const confirmation = input(await observe(granted.id), "Displayed confirmation for the synthetic owner delete");
++  family.capture.ownerErasureConfirmation(confirmation);
++  return observed(
++    "Owner erasure confirmation",
++    confirmation.clientDutiesShown === true && confirmation.remoteDeletionUnproven === true,
++    "The displayed confirmation distinguished client duties from proof of remote deletion.",
++    "The displayed confirmation did not distinguish client duties from proof of remote deletion."
++  );
++});
++
+ const endedByOwner = defineCase("AS-44c", "token-family-owner-ending-yields-no-token", async (family) => {
+   const end = input(family.controls?.endGrant, "Synthetic owner revocation control");
+   const as = await oauth(family);
+@@ -2474,6 +2490,7 @@
+   historicalQuery,
+   orderedAssessment,
+   recovery,
++  ownerErasureDisclaimer,
+   endedByOwner,
+   endedByExpiry,
+   bindingsKept,
+diff --git a/packages/conformance-suite/src/requirements/matrix.ts b/packages/conformance-suite/src/requirements/matrix.ts
+--- a/packages/conformance-suite/src/requirements/matrix.ts
++++ b/packages/conformance-suite/src/requirements/matrix.ts
+@@ -6533,11 +6533,9 @@
+     role: ["authorization-server"],
+     text: "The AS MUST describe these as duties of conforming clients, not proof of remote deletion.",
+     specAnchor: "#erasure",
+-    applicability: "always",
+-    observable: "review-only",
+-    caseIds: [],
+-    gapNote:
+-      "The obligation binds a profile, a registry or an evidence mechanism that Core leaves to a companion document, so no Core wire behavior exists to observe.",
++    applicability: "the condition the clause states holds",
++    observable: "client-capture",
++    caseIds: ["7.18-29/token-family-owner-erasure-confirmation"],
+   },
+   {
+     clauseId: "7.18-30",
+diff --git a/packages/conformance-suite/test/pdpp-suite-owner-surface-capture.test.ts b/packages/conformance-suite/test/pdpp-suite-owner-surface-capture.test.ts
+new file mode 100644
+--- /dev/null
++++ b/packages/conformance-suite/test/pdpp-suite-owner-surface-capture.test.ts
+@@ -0,0 +1,41 @@
++// Copyright The PDP-Connect Contributors
++// SPDX-License-Identifier: Apache-2.0
++
++import assert from "node:assert/strict";
++import { test } from "node:test";
++import { startClientFixture } from "../src/harness/client-adapter.ts";
++import { runFamilyAssertions } from "../src/harness/runner.ts";
++import { buildAssessmentPlan } from "../src/report/plan.ts";
++import { TOKEN_LIFECYCLE_CASES } from "../src/tests/token-family.ts";
++
++const ID = "7.18-29";
++const CASE = "7.18-29/token-family-owner-erasure-confirmation";
++
++test("owner erasure confirmation distinguishes client duties from proof", async () => {
++  const plan = buildAssessmentPlan({ roles: ["authorization-server"] });
++  assert.equal(plan.entries.find(({ record }) => record.id === ID)?.kind, "cases");
++  const scenario = TOKEN_LIFECYCLE_CASES.find(({ caseId }) => caseId === CASE);
++  assert.ok(scenario);
++  const fixture = await startClientFixture();
++  try {
++    const family = fixture.tokenLifecycle;
++    const [pass] = await runFamilyAssertions(scenario, { families: { tokens: family } });
++    assert.ok(pass?.outcome === "pass");
++    assert.ok(
++      pass.evidence.some(
++        ({ source, observation }) => source === "Owner erasure confirmation" && observation.includes("unproven=true")
++      )
++    );
++    assert.doesNotMatch(JSON.stringify(pass), /The recorded request is not proof/u);
++
++    family.fault(ID);
++    const [fail] = await runFamilyAssertions(scenario, { families: { tokens: family } });
++    assert.equal(fail?.outcome, "fail");
++
++    const { observeOwnerErasureConfirmation: _observe, ...noCapture } = family;
++    const [unverified] = await runFamilyAssertions(scenario, { families: { tokens: noCapture } });
++    assert.equal(unverified?.outcome, "not-verified");
++  } finally {
++    await fixture.close();
++  }
++});

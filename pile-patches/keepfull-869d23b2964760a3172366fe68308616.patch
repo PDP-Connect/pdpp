@@ -1,0 +1,201 @@
+diff --git a/packages/conformance-suite/src/harness/families/resources.ts b/packages/conformance-suite/src/harness/families/resources.ts
+index a72d2e5f..d96ee210 100644
+--- a/packages/conformance-suite/src/harness/families/resources.ts
++++ b/packages/conformance-suite/src/harness/families/resources.ts
+@@ -195,6 +195,8 @@ export type IntrospectionAnswerChange =
+   | "binding-cross-source"
+   /** No binding for the first handle. */
+   | "binding-missing"
++  /** Omit the named handle from the owner answer; leave all other bindings. */
++  | "owner-binding-missing"
+   /** Every binding names a storage instance the store does not hold. */
+   | "binding-unstored"
+   /** Each stream's `required_fields` is a string, not an array. */
+@@ -241,7 +243,7 @@ export interface ResourceProtectedRequest {
+ export interface ResourceIntrospectionFacet {
+   /** Move the resource server's clock forward, so cached introspection results age. */
+   advance: (seconds: number) => void;
+-  /** Change every later introspection answer for this bearer. `stream` names the stream "stream-dropped" drops. */
++  /** Change later answers for this bearer. The optional selector names a stream or an owner binding handle. */
+   answer: (token: string, change: IntrospectionAnswerChange, stream?: string) => void;
+   calls: () => readonly ResourceIntrospectionCall[];
+   requests: () => readonly ResourceProtectedRequest[];
+@@ -372,6 +374,7 @@ export type ResourceFault =
+   | "8.3-7"
+   | "8.3-17b"
+   | "8.L2014b"
++  | "8.L2014c"
+   | "8.3-12"
+   | "8.3-13"
+   | "8.3-14"
+@@ -489,6 +492,7 @@ export const RESOURCE_FAULTS = [
+   "8.3-7",
+   "8.3-17b",
+   "8.L2014b",
++  "8.L2014c",
+   "8.3-12",
+   "8.3-13",
+   "8.3-14",
+diff --git a/packages/conformance-suite/src/harness/standins/resources-introspection.ts b/packages/conformance-suite/src/harness/standins/resources-introspection.ts
+index 624ed603..0b9fd46a 100644
+--- a/packages/conformance-suite/src/harness/standins/resources-introspection.ts
++++ b/packages/conformance-suite/src/harness/standins/resources-introspection.ts
+@@ -79,6 +79,8 @@ export const INTROSPECTION_FAULTS = {
+   "8.3-17b": none,
+   // A binding to an instance the store does not hold is served from the handle.
+   "8.L2014b": none,
++  // An omitted owner binding is restored from local state instead of scoped by introspection.
++  "8.L2014c": none,
+   // A required_fields member that is not an array of unique strings is accepted.
+   "8.3-12": none,
+   // A required_fields entry outside the stream's fields is accepted.
+@@ -172,6 +174,8 @@ function applyChange(answer: Json, { change, stream }: Change, now: number): Jso
+         ...answer,
+         pdpp_instance_bindings: bindings.filter(({ instance_id }) => instance_id !== first?.instance_id),
+       };
++    case "owner-binding-missing":
++      return { ...answer, pdpp_instance_bindings: bindings.filter(({ instance_id }) => instance_id !== stream) };
+     case "binding-unstored":
+       return {
+         ...answer,
+@@ -511,7 +515,12 @@ export async function startIntrospection(options: IntrospectionOptions): Promise
+         remember(token, answer, at);
+       }
+       if (answer.pdpp_token_kind === "owner" && answer.active === true) {
+-        const owner = resolveOwner(answer);
++        const original = options.owners.get(token);
++        const restoresOmitted =
++          options.active() === "8.L2014c" && changes.get(token)?.change === "owner-binding-missing";
++        const owner = resolveOwner(
++          restoresOmitted && original ? { ...answer, pdpp_instance_bindings: original.bindings } : answer
++        );
+         return owner ? { owner } : { refused: grantInvalid("The owner context is invalid.") };
+       }
+       const refused = changes.has(token) || options.owners.has(token) ? enforce(exchange, answer) : undefined;
+diff --git a/packages/conformance-suite/src/tests/resource-family-introspection.ts b/packages/conformance-suite/src/tests/resource-family-introspection.ts
+index 72484295..3341a655 100644
+--- a/packages/conformance-suite/src/tests/resource-family-introspection.ts
++++ b/packages/conformance-suite/src/tests/resource-family-introspection.ts
+@@ -21,6 +21,7 @@ import type { AssertionOutcome } from "../report/result.ts";
+ import {
+   decodedListReply,
+   defineCase,
++  dataOf,
+   errorOf,
+   grantOf,
+   input,
+@@ -402,7 +403,47 @@ const grantContext = defineCase(
+   }
+ );
+ 
++const ownerMissingBinding = defineCase(
++  "owner-list-follows-remaining-bindings",
++  ["8.L2014c"],
++  async (family) => {
++    const facet = facetOf(family);
++    const token = input(family.ownerToken, "Owner bearer with two distinct stored instance bindings");
++    const { instances, streams, records } = family.fixture.cast;
++    const seen = new Observation("Owner introspection when one of two bindings is omitted", true);
++    const path = `/streams/${encodeURIComponent(streams.primary)}/records`;
++    const list = () => seen.get(family, path, { token, query: { limit: "100" } });
++    const has = (reply: PdppResponse, instance: string) =>
++      dataOf(reply).some((row) => row.instance_id === instance && row.id === records.shared);
++    const baseline = await list();
++    if (!(decodedListReply(baseline) && has(baseline, instances.first) && has(baseline, instances.second))) {
++      throw new MissingFamilyInput("A decoded owner list showing the two distinct bound instances before mutation");
++    }
++    facet.answer(token, "owner-binding-missing", instances.first);
++    facet.advance(CACHE_SECONDS + 1);
++    const captured = facet.calls().length;
++    const handled = facet.requests().length;
++    const response = await list();
++    const inbound = facet.requests().slice(handled).at(-1)?.inbound;
++    const call = facet.calls().slice(captured).find((item) => item.inbound === inbound && item.active && item.kind === "owner");
++    if (!call) {
++      throw new MissingFamilyInput("Observed fresh owner introspection after omitting one binding");
++    }
++    seen.cite(describeIntrospectionCall(call));
++    seen.expectResponse(
++      response,
++      decodedListReply(response) && has(response, instances.second) &&
++        dataOf(response).every((row) => row.instance_id !== instances.first),
++      "The unchanged bound sibling remained visible; no row from the unbound instance was returned.",
++      "The owner result restored an unbound instance or lost the unchanged bound sibling.",
++      "A decoded owner list after an observed fresh owner introspection"
++    );
++    return seen.outcome();
++  }
++);
++
+ export const INTROSPECTION_CASES: readonly FamilyCase<"resources">[] = [
++  ownerMissingBinding,
+   oneAuthenticatedCall,
+   cacheAgesOut,
+   activityAndKind,
+diff --git a/packages/conformance-suite/test/assessment-plan.test.ts b/packages/conformance-suite/test/assessment-plan.test.ts
+index 0ce630fc..d705a770 100644
+--- a/packages/conformance-suite/test/assessment-plan.test.ts
++++ b/packages/conformance-suite/test/assessment-plan.test.ts
+@@ -402,7 +402,7 @@ test("a sampled client case with no recorded examples cannot pass the record", (
+   assert.equal(verified.testedOn?.[0]?.exchanges[0]?.operation, "POST /token");
+ });
+ 
+-test("the assessment plan leaves 72 authorization-server, 141 resource-server and no client records without cases", () => {
++test("the assessment plan leaves 72 authorization-server, 140 resource-server and no client records without cases", () => {
+   // Before the bridge: 635 and 424. The bridge took them to 370 and 305; the family cases that
+   // decide records directly took them to 325 and 294. Reporting a MAY record with no case as optional took them to 280
+   // and 271. The second round of record groups (selection, request validation, metadata, grant shape, consent display,
+@@ -421,7 +421,8 @@ test("the assessment plan leaves 72 authorization-server, 141 resource-server an
+     buildAssessmentPlan({ roles: [role] }).entries.filter((entry) => entry.kind === "gap").length;
+   assert.equal(gaps("authorization-server"), 72);
+   // The owner-query family closes seventeen records, including both owner sync arms.
+-  assert.equal(gaps("resource-server"), 141);
++  // A paired owner-response check now decides the omitted-binding record.
++  assert.equal(gaps("resource-server"), 140);
+   assert.equal(gaps("client"), 0);
+ });
+ 
+diff --git a/packages/conformance-suite/test/pdpp-suite-rs-tokens-and-introspection-1208e.test.ts b/packages/conformance-suite/test/pdpp-suite-rs-tokens-and-introspection-1208e.test.ts
+new file mode 100644
+index 00000000..20950c99
+--- /dev/null
++++ b/packages/conformance-suite/test/pdpp-suite-rs-tokens-and-introspection-1208e.test.ts
+@@ -0,0 +1,38 @@
++// Copyright The PDP-Connect Contributors
++// SPDX-License-Identifier: Apache-2.0
++
++import assert from "node:assert/strict";
++import { test } from "node:test";
++import { assertionId, runFamilyAssertions } from "../src/harness/runner.ts";
++import { startResourceStandIn } from "../src/harness/standins/resources.ts";
++import { RESOURCE_CASES } from "../src/tests/resource-family.ts";
++
++test("only introspected owner bindings authorize instances, without breaking client token resolution", async () => {
++  const target = RESOURCE_CASES.find(({ caseId }) => caseId === "8.L2014c/owner-list-follows-remaining-bindings");
++  const sibling = RESOURCE_CASES.find(({ caseId }) => caseId.endsWith("/rs-resolves-each-request-with-one-authenticated-introspection"));
++  assert.ok(target, "the missing-owner-binding record must have a registered case");
++  assert.ok(sibling, "client introspection sibling is registered");
++  const siblingRecord = sibling.requirements.find(({ id }) => id === "8.L1957a");
++  assert.ok(siblingRecord);
++  const peer = await startResourceStandIn();
++  try {
++    const adapter = { families: { resources: peer } };
++    const [clean] = await runFamilyAssertions(target, adapter);
++    assert.equal(clean?.outcome, "pass");
++    // A fresh fixture gives the faulty arm the same unchanged initial bindings.
++    const fault = await startResourceStandIn();
++    try {
++      fault.fault("8.L2014c");
++      const faultAdapter = { families: { resources: fault } };
++      const [broken] = await runFamilyAssertions(target, faultAdapter);
++      assert.equal(broken?.outcome, "fail");
++      const unaffected = (await runFamilyAssertions(sibling, faultAdapter))
++        .find(({ caseId }) => caseId === assertionId(sibling, siblingRecord));
++      assert.equal(unaffected?.outcome, "pass");
++    } finally {
++      await fault.close();
++    }
++  } finally {
++    await peer.close();
++  }
++});

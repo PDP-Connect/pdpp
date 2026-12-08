@@ -1,0 +1,262 @@
+diff --git a/packages/conformance-suite/src/harness/families/resources.ts b/packages/conformance-suite/src/harness/families/resources.ts
+index a72d2e5f..b47a7d23 100644
+--- a/packages/conformance-suite/src/harness/families/resources.ts
++++ b/packages/conformance-suite/src/harness/families/resources.ts
+@@ -353,6 +353,12 @@ export interface ResourcesFamily extends ConformanceFamily<"resources", Resource
+  */
+ export const UNHELD_RECORD_PROBE_ID = "pdpp-unheld-probe";
+ export const UNISSUED_TOKEN_PROBE = "pdpp-not-issued-token";
++export const SINGLE_LOOKUP_PROBES = {
++  plain: "pdpp-query-probe-plain",
++  encoded: "pdpp-query-probe%2Fkey",
++  collision: "pdpp-query-probe/key",
++} as const;
++
+ export const SYNC_LATE_INSERT_TITLE = "synthetic write after page one";
+ 
+ export type ResourceFault =
+@@ -400,6 +406,9 @@ export type ResourceFault =
+   | "8.L2417c"
+   | "8.L2442e"
+   | "8.L2484c"
++  | "8.L2334a"
++  | "8.L2334b"
++  | "8.L2368a"
+   | "8.L2367a"
+   | "8.L2369a"
+   | "8.L2380a"
+@@ -517,6 +526,9 @@ export const RESOURCE_FAULTS = [
+   "8.L2417c",
+   "8.L2442e",
+   "8.L2484c",
++  "8.L2334a",
++  "8.L2334b",
++  "8.L2368a",
+   "8.L2367a",
+   "8.L2369a",
+   "8.L2380a",
+diff --git a/packages/conformance-suite/src/harness/standins/resources-faults.ts b/packages/conformance-suite/src/harness/standins/resources-faults.ts
+index ff4ba98a..270eca5d 100644
+--- a/packages/conformance-suite/src/harness/standins/resources-faults.ts
++++ b/packages/conformance-suite/src/harness/standins/resources-faults.ts
+@@ -6,7 +6,7 @@
+ 
+ import type { ClientFixtureRecord } from "../client-resources.ts";
+ import type { ResourceFault, ResourceStreamFixture } from "../families/resources.ts";
+-import { SYNC_LATE_INSERT_TITLE, UNHELD_RECORD_PROBE_ID, UNISSUED_TOKEN_PROBE } from "../families/resources.ts";
++import { SINGLE_LOOKUP_PROBES, SYNC_LATE_INSERT_TITLE, UNHELD_RECORD_PROBE_ID, UNISSUED_TOKEN_PROBE } from "../families/resources.ts";
+ import { compareRecordSortValues } from "../record-order.ts";
+ import type { ResourceNames } from "./resources-data.ts";
+ import { FRESHNESS_FAULTS } from "./resources-freshness.ts";
+@@ -312,6 +312,18 @@ export const FAULTS: Readonly<Record<ResourceFault, Fault>> = {
+ 
+   // Blob fetches: each fault changes the one header or method reply its record judges. The blob route serves nothing
+   // else these cases read, so a fault here fails only the blob case that cites its record.
++  "8.L2334a": ({ exchange, reply }) =>
++    reply.status === 200 && exchange.path.endsWith(`/records/${encodeURIComponent(SINGLE_LOOKUP_PROBES.plain)}`)
++      ? withJson(reply, { object: "list", has_more: false, data: [parsed(reply)] })
++      : undefined,
++  "8.L2334b": ({ exchange, forward, reply }) =>
++    reply.status === 200 && exchange.path.endsWith(`/records/${encodeURIComponent(SINGLE_LOOKUP_PROBES.encoded)}`)
++      ? forward({ path: exchange.path.slice(0, exchange.path.lastIndexOf("/") + 1) + encodeURIComponent(SINGLE_LOOKUP_PROBES.collision) })
++      : undefined,
++  "8.L2368a": ({ exchange, reply }) =>
++    BLOB_PATH.test(exchange.path) && exchange.method === "GET" && reply.status === 200
++      ? withHeader(withHeader(reply, "content-length", undefined), "transfer-encoding", "chunked")
++      : undefined,
+   "8.L2367a": ({ exchange, reply }) =>
+     BLOB_PATH.test(exchange.path) && exchange.method === "GET" && reply.status === 200
+       ? { ...reply, headers: { ...reply.headers, "content-type": "text plain" } }
+diff --git a/packages/conformance-suite/src/harness/standins/resources.ts b/packages/conformance-suite/src/harness/standins/resources.ts
+index 5d10d039..4fc1e489 100644
+--- a/packages/conformance-suite/src/harness/standins/resources.ts
++++ b/packages/conformance-suite/src/harness/standins/resources.ts
+@@ -222,6 +222,12 @@ export async function startResourceStandIn(
+       type.includes("json") || type.startsWith("text/")
+         ? Buffer.from(raw.toString("utf8").replaceAll(peer.url, frontUrl))
+         : raw;
++    const upstreamLength = upstream.headers.get("content-length");
++    if (exchange.method === "GET" && exchange.path.startsWith("/v1/blobs/") &&
++        upstream.status === 200 && upstreamLength === String(body.length)) {
++      // The known direct bytes are passed through; preserve their verified HTTP length.
++      outHeaders["content-length"] = upstreamLength;
++    }
+     const reply = { status: upstream.status, headers: outHeaders, body };
+     // The authorization server stays at the peer's own origin; only the resource moves behind this front. The front
+     // also serves owner-token reads of the client query endpoints with no client grant, so its metadata says it
+diff --git a/packages/conformance-suite/src/tests/resource-family-blobs.ts b/packages/conformance-suite/src/tests/resource-family-blobs.ts
+index 46aff2ac..7b125988 100644
+--- a/packages/conformance-suite/src/tests/resource-family-blobs.ts
++++ b/packages/conformance-suite/src/tests/resource-family-blobs.ts
+@@ -105,6 +105,7 @@ const blobReadable = defineCase(
+     "8.L2364b",
+     "8.L2428a",
+     "8.L2367a",
++    "8.L2368a",
+     "8.L2369a",
+     "8.L2380a",
+     "8.L2384b",
+@@ -155,6 +156,7 @@ const blobReadable = defineCase(
+           "8.L2364b": blocked,
+           "8.L2428a": blocked,
+           "8.L2367a": blocked,
++          "8.L2368a": blocked,
+           "8.L2369a": blocked,
+           "8.L2380a": blocked,
+           "8.L2384b": blocked,
+@@ -185,6 +187,19 @@ const blobReadable = defineCase(
+       `The blob fetch carried Content-Type ${JSON.stringify(fetched.headers.get("content-type") ?? null)}, not a media type.`,
+       "A protocol decision for the blob fetch reply"
+     );
++    const length = new Observation("Content-Length of the known direct blob", true);
++    length.adopt(served, fetched);
++    if (known === undefined || fetched.status !== 200 || !Buffer.from(fetched.body).equals(Buffer.from(known))) {
++      length.unresolved("an exact known-byte direct blob fetch");
++    } else {
++      const value = fetched.headers.get("content-length");
++      length.expect(
++        Boolean(value && /^\d+$/u.test(value) && Number(value) === known.byteLength),
++        "Content-Length matched the independently known number of bytes.",
++        "The direct response omitted Content-Length or declared a different byte count.",
++        [fetched]
++      );
++    }
+     const cached = new Observation("Cache-Control of the blob fetch", true);
+     cached.adopt(served, fetched);
+     const directives = cacheDirectives(fetched.headers.get("cache-control"));
+@@ -346,6 +361,7 @@ const blobReadable = defineCase(
+         "8.L2364b": joinOutcomes([projectedOutcome, narrowOutcome, removedOutcome, scopedOutcome]),
+         "8.L2428a": joinOutcomes([unknownOutcome, removedOutcome, narrowOutcome, projectedOutcome]),
+         "8.L2367a": typed.outcome(),
++        "8.L2368a": length.outcome(),
+         "8.L2369a": cached.outcome(),
+         "8.L2380a": headSeen.outcome(),
+         "8.L2384b": headUnheldOutcome,
+diff --git a/packages/conformance-suite/src/tests/resource-family-reads.ts b/packages/conformance-suite/src/tests/resource-family-reads.ts
+index 9379c32f..7787fb94 100644
+--- a/packages/conformance-suite/src/tests/resource-family-reads.ts
++++ b/packages/conformance-suite/src/tests/resource-family-reads.ts
+@@ -4,6 +4,7 @@
+ // Sub-area 2: reads, projections, field disclosure, time bounds, instances and order.
+ 
+ import type { ResourcesFamily } from "../harness/families/resources.ts";
++import { SINGLE_LOOKUP_PROBES } from "../harness/families/resources.ts";
+ import type { PdppResponse } from "../harness/http.ts";
+ import type { FamilyCase } from "../harness/runner.ts";
+ import { MissingFamilyInput } from "../harness/runner.ts";
+@@ -689,11 +690,47 @@ const topLevelFields = defineCase("fields-are-top-level-names-only", ["8.L2223c"
+   return seen.outcome();
+ });
+ 
++
++const singleLookup = defineCase("single-record-and-canonical-key", ["8.L2334a", "8.L2334b"], async (family) => {
++  const write = input(family.controls?.write, "A disposable write setup for distinctive record keys");
++  const { instances, streams } = family.fixture.cast;
++  const { plain, encoded, collision } = SINGLE_LOOKUP_PROBES;
++  const stream = streams.primary;
++  const instanceId = instances.first;
++  const seed = (id: string) => write({
++    kind: "upsert", stream, instanceId, id,
++    data: { id, title: id, created_at: "2026-01-10T00:00:00Z" },
++  });
++  await seed(plain);
++  await seed(encoded);
++  await seed(collision);
++  const { token } = await grantOf(family, [{ name: stream, fields: ["id", "title"], instanceIds: [instanceId] }]);
++  const check = async (id: string) => {
++    const seen = new Observation("Single-record lookup with an independently stored key", true);
++    const reply = await seen.get(family, `/streams/${encodeURIComponent(stream)}/records/${encodeURIComponent(id)}`, {
++      token,
++      query: instanceQuery(family, instanceId),
++    });
++    const actual = object(reply.json);
++    seen.expectResponse(
++      reply,
++      reply.status === 200 && actual.object === "record" && actual.id === id &&
++        actual.instance_id === instanceId && object(actual.data).title === id,
++      "The path returned exactly the record with the fixture's key.",
++      "The path failed to return exactly the one independently stored record; a list or a different key does not count.",
++      "A protocol decision for the single-record reply"
++    );
++    return seen.outcome();
++  };
++  return { byRecord: { "8.L2334a": await check(plain), "8.L2334b": await check(encoded) } };
++});
++
+ export const READ_CASES: readonly FamilyCase<"resources">[] = [
+   timeByType,
+   invalidExcluded,
+   instanceHandles,
+   blobInstance,
++  singleLookup,
+   noNulls,
+   requiredFloor,
+   mixedFields,
+diff --git a/packages/conformance-suite/test/assessment-plan.test.ts b/packages/conformance-suite/test/assessment-plan.test.ts
+index 0ce630fc..284fb3c2 100644
+--- a/packages/conformance-suite/test/assessment-plan.test.ts
++++ b/packages/conformance-suite/test/assessment-plan.test.ts
+@@ -402,7 +402,7 @@ test("a sampled client case with no recorded examples cannot pass the record", (
+   assert.equal(verified.testedOn?.[0]?.exchanges[0]?.operation, "POST /token");
+ });
+ 
+-test("the assessment plan leaves 72 authorization-server, 141 resource-server and no client records without cases", () => {
++test("the assessment plan leaves 72 authorization-server, 138 resource-server and no client records without cases", () => {
+   // Before the bridge: 635 and 424. The bridge took them to 370 and 305; the family cases that
+   // decide records directly took them to 325 and 294. Reporting a MAY record with no case as optional took them to 280
+   // and 271. The second round of record groups (selection, request validation, metadata, grant shape, consent display,
+@@ -421,7 +421,8 @@ test("the assessment plan leaves 72 authorization-server, 141 resource-server an
+     buildAssessmentPlan({ roles: [role] }).entries.filter((entry) => entry.kind === "gap").length;
+   assert.equal(gaps("authorization-server"), 72);
+   // The owner-query family closes seventeen records, including both owner sync arms.
+-  assert.equal(gaps("resource-server"), 141);
++  // Single-record shape, canonical path encoding, and known blob byte length close three RS records.
++  assert.equal(gaps("resource-server"), 138);
+   assert.equal(gaps("client"), 0);
+ });
+ 
+diff --git a/packages/conformance-suite/test/pdpp-suite-rs-query-surface-1208e.test.ts b/packages/conformance-suite/test/pdpp-suite-rs-query-surface-1208e.test.ts
+new file mode 100644
+index 00000000..9ee8b14a
+--- /dev/null
++++ b/packages/conformance-suite/test/pdpp-suite-rs-query-surface-1208e.test.ts
+@@ -0,0 +1,39 @@
++// Copyright The PDP-Connect Contributors
++// SPDX-License-Identifier: Apache-2.0
++
++import assert from "node:assert/strict";
++import { test } from "node:test";
++import { runFamilyAssertions } from "../src/harness/runner.ts";
++import { startResourceStandIn } from "../src/harness/standins/resources.ts";
++import { buildAssessmentPlan } from "../src/report/plan.ts";
++import { RESOURCE_CASES } from "../src/tests/resource-family.ts";
++
++const ids = ["8.L2334a", "8.L2334b", "8.L2368a"] as const;
++
++test("record lookup, canonical keys, and known blob length each have a deciding oracle", async () => {
++  const cases = RESOURCE_CASES.filter((scenario) => scenario.requirements.some(({ id }) => ids.some((wanted) => wanted === id)));
++  assert.equal(cases.length, 2, "the query and blob assertions are registered");
++  const plan = buildAssessmentPlan({ roles: ["resource-server"] });
++  for (const id of ids) {
++    assert.equal(plan.entries.find(({ record }) => record.id === id)?.kind, "cases", id);
++  }
++  // One stand-in per arm, since the blob case removes its own referencing row.
++  const arms = await Promise.all([undefined, ...ids].map(async (fault) => {
++    const peer = await startResourceStandIn();
++    try {
++      peer.fault(fault);
++      const outcomes = new Map<string, string>();
++      for (const scenario of cases) {
++        // biome-ignore lint/performance/noAwaitInLoops: cases share a fixture store.
++        const results = await runFamilyAssertions(scenario, { families: { resources: peer } });
++        for (const result of results) outcomes.set(result.caseId.split("@")[1] ?? "", result.outcome);
++      }
++      return { fault, outcomes };
++    } finally {
++      await peer.close();
++    }
++  }));
++  for (const { fault, outcomes } of arms) {
++    for (const id of ids) assert.equal(outcomes.get(id), fault === id ? "fail" : "pass", `${fault ?? "clean"} / ${id}`);
++  }
++});

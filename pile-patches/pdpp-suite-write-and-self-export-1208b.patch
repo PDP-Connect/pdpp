@@ -1,0 +1,460 @@
+diff --git a/packages/conformance-suite/src/harness/families/resources.ts b/packages/conformance-suite/src/harness/families/resources.ts
+index caaf235d..91d53204 100644
+--- a/packages/conformance-suite/src/harness/families/resources.ts
++++ b/packages/conformance-suite/src/harness/families/resources.ts
+@@ -282,7 +282,11 @@ export type ResourceFault =
+   | "8.L2218a"
+   | "8.L2218b"
+   | "8.L2232c"
+-  | "7-1402-8";
++  | "7-1402-8"
++  | "8.L2030b"
++  | "S12-extensions-2"
++  | "4.6-5b"
++  | "4.6-7b";
+ export type ResourceStandIn = StandInFamily<ResourcesFamily, ResourceControls, ResourceFault> & {
+   close: () => Promise<void>;
+ };
+@@ -358,4 +362,8 @@ export const RESOURCE_FAULTS = [
+   "8.L2218b",
+   "8.L2232c",
+   "7-1402-8",
++  "8.L2030b",
++  "S12-extensions-2",
++  "4.6-5b",
++  "4.6-7b",
+ ] as const satisfies readonly ResourceFault[];
+diff --git a/packages/conformance-suite/src/harness/standins/resources-faults.ts b/packages/conformance-suite/src/harness/standins/resources-faults.ts
+index 6e3f31f2..80c515ed 100644
+--- a/packages/conformance-suite/src/harness/standins/resources-faults.ts
++++ b/packages/conformance-suite/src/harness/standins/resources-faults.ts
+@@ -118,6 +118,24 @@ const STREAM_OF = /^\/v1\/streams\/(?<stream>[^/]+)\/records$/u;
+ const FILTER = /^filter\[(?<field>[^\]]+)\]/u;
+ const DECLARED_FIELDS = new Set(["id", "title", "body", "created_at", "blob_ref", "folder", "name", "label"]);
+ 
++const PERCENT_SEQUENCE = /%[0-9A-Fa-f]{2}/u;
++const percentDecoded = (id: string) => (PERCENT_SEQUENCE.test(id) ? decodeURIComponent(id) : id);
++
++/** A record reply or list with each record id (envelope and data) passed through `change`. */
++function rewriteIds(reply: Reply, change: (id: string) => string): Reply {
++  const row = (value: unknown) => {
++    const entry = object(value);
++    const data = object(entry.data);
++    return {
++      ...entry,
++      ...(typeof entry.id === "string" ? { id: change(entry.id) } : {}),
++      ...(typeof data.id === "string" ? { data: { ...data, id: change(data.id) } } : {}),
++    };
++  };
++  const body = parsed(reply);
++  return withJson(reply, Array.isArray(body.data) ? { ...body, data: body.data.map(row) } : row(body));
++}
++
+ function without(query: URLSearchParams, drop: (name: string) => boolean): URLSearchParams {
+   const next = new URLSearchParams();
+   for (const [name, value] of query) {
+@@ -882,6 +900,36 @@ export const FAULTS: Readonly<Record<ResourceFault, Fault>> = {
+     );
+   },
+ 
++  // Owner self-export is withdrawn: an owner-token record list is refused, and the metadata declares it unsupported.
++  "8.L2030b": ({ exchange, owner, reply }) => {
++    if (exchange.path.startsWith(METADATA_PATH) && reply.status === 200) {
++      return withJson(reply, { ...parsed(reply), pdpp_self_export_supported: false });
++    }
++    // An owner changes_since session is the owner sync surface, judged by its own cases.
++    if (!(owner && isRecordsList(exchange.path)) || exchange.query.has("changes_since")) {
++      return;
++    }
++    return jsonReply(
++      403,
++      { error: { type: "permission_error", code: "insufficient_scope", message: "insufficient_scope" } },
++      reply.headers
++    );
++  },
++
++  // Owner self-export is served, but the metadata declares it unsupported, so a client cannot discover it.
++  "S12-extensions-2": ({ exchange, reply }) =>
++    exchange.path.startsWith(METADATA_PATH) && reply.status === 200
++      ? withJson(reply, { ...parsed(reply), pdpp_self_export_supported: false })
++      : undefined,
++
++  // Record ids are case-folded on the way out, so a key is not returned exactly as stored.
++  "4.6-5b": ({ exchange, reply }) =>
++    reply.status === 200 && isRecordsRead(exchange.path) ? rewriteIds(reply, (id) => id.toLowerCase()) : undefined,
++
++  // Record ids are percent-decoded on the way out, so a key holding a literal percent sequence changes.
++  "4.6-7b": ({ exchange, reply }) =>
++    reply.status === 200 && isRecordsRead(exchange.path) ? rewriteIds(reply, percentDecoded) : undefined,
++
+   // A blob is served to a token whose readable records do not reference it.
+   "RS-18a": async ({ exchange, forward, reply, widen }) =>
+     BLOB_PATH.test(exchange.path) && reply.status === 404 ? forward({ token: await widen("", "scope") }) : undefined,
+diff --git a/packages/conformance-suite/src/harness/standins/resources.ts b/packages/conformance-suite/src/harness/standins/resources.ts
+index 86b24808..44d44b96 100644
+--- a/packages/conformance-suite/src/harness/standins/resources.ts
++++ b/packages/conformance-suite/src/harness/standins/resources.ts
+@@ -195,7 +195,12 @@ export async function startResourceStandIn(names: ResourceNames = DEFAULT_NAMES)
+     if (exchange.path.startsWith("/.well-known/oauth-protected-resource") && upstream.ok) {
+       return jsonReply(
+         200,
+-        { ...object(JSON.parse(body.toString("utf8"))), authorization_servers: [peer.url] },
++        // The front serves owner reads through the client endpoints (self-export), so it declares that capability.
++        {
++          ...object(JSON.parse(body.toString("utf8"))),
++          authorization_servers: [peer.url],
++          pdpp_self_export_supported: true,
++        },
+         outHeaders
+       );
+     }
+diff --git a/packages/conformance-suite/src/tests/resource-family.ts b/packages/conformance-suite/src/tests/resource-family.ts
+index 5b98fe1f..f76ead49 100644
+--- a/packages/conformance-suite/src/tests/resource-family.ts
++++ b/packages/conformance-suite/src/tests/resource-family.ts
+@@ -6,6 +6,7 @@ import { judged } from "./case-judgements.ts";
+ import { ACCESS_CASES } from "./resource-family-access.ts";
+ import { BLOB_CASES } from "./resource-family-blobs.ts";
+ import { READ_CASES } from "./resource-family-reads.ts";
++import { SELF_EXPORT_CASES } from "./resource-family-self-export.ts";
+ import { SUBJECT_CASES } from "./resource-family-subject.ts";
+ import { SYNC_CASES } from "./resource-family-sync.ts";
+ 
+@@ -15,4 +16,5 @@ export const RESOURCE_CASES: readonly FamilyCase<"resources">[] = [
+   ...SYNC_CASES,
+   ...BLOB_CASES,
+   ...SUBJECT_CASES,
++  ...SELF_EXPORT_CASES,
+ ].map(judged);
+diff --git a/packages/conformance-suite/test/assessment-plan.test.ts b/packages/conformance-suite/test/assessment-plan.test.ts
+index 395a2130..cb5eb271 100644
+--- a/packages/conformance-suite/test/assessment-plan.test.ts
++++ b/packages/conformance-suite/test/assessment-plan.test.ts
+@@ -331,7 +331,7 @@ for (const { role, full, partial } of SERVER_ROWS) {
+   });
+ }
+ 
+-test("server legacy links and family cases leave 140 authorization-server and 191 resource-server records as suite gaps", () => {
++test("server legacy links and family cases leave 140 authorization-server and 187 resource-server records as suite gaps", () => {
+   // Before the bridge: 635 and 424. The bridge took them to 370 and 305; the family cases that
+   // decide records directly took them to 325 and 294. Reporting a MAY record with no case as optional took them to 280
+   // and 271. The second round of record groups (selection, request validation, metadata, grant shape, consent display,
+@@ -348,5 +348,5 @@ test("server legacy links and family cases leave 140 authorization-server and 19
+   const gaps = (role: "authorization-server" | "resource-server") =>
+     buildAssessmentPlan({ roles: [role] }).entries.filter((entry) => entry.kind === "gap").length;
+   assert.equal(gaps("authorization-server"), 140);
+-  assert.equal(gaps("resource-server"), 191);
++  assert.equal(gaps("resource-server"), 187);
+ });
+diff --git a/packages/conformance-suite/test/resource-family.test.ts b/packages/conformance-suite/test/resource-family.test.ts
+index 3f563cf0..949b2af2 100644
+--- a/packages/conformance-suite/test/resource-family.test.ts
++++ b/packages/conformance-suite/test/resource-family.test.ts
+@@ -113,6 +113,9 @@ const ALSO_FAILS: Readonly<Partial<Record<ResourceFault, readonly string[]>>> =
+   "RS-21a": ["RS-21b"],
+   // The metadata route serves a stream outside the grant, so the refusals RS-6 and RS-11a read from that route fail too.
+   "8.L2107a": ["RS-6", "RS-11a"],
++  // RS-13 and 8.L2030b both judge the owner's record list read without a grant (self-export), so a refusal fails both.
++  "RS-13": ["8.L2030b"],
++  "8.L2030b": ["RS-13"],
+ };
+ 
+ for (const fault of RESOURCE_FAULTS) {
+diff --git a/packages/conformance-suite/src/tests/resource-family-self-export.ts b/packages/conformance-suite/src/tests/resource-family-self-export.ts
+new file mode 100644
+index 00000000..a2d0cbe7
+--- /dev/null
++++ b/packages/conformance-suite/src/tests/resource-family-self-export.ts
+@@ -0,0 +1,185 @@
++// Copyright The PDP-Connect Contributors
++// SPDX-License-Identifier: Apache-2.0
++//
++// Owner self-export through the client query endpoints, the metadata that declares it, and record keys that the
++// resource server must carry exactly as stored. The key case seeds its own records through the adapter's write control
++// and removes them again, so the other cases see the store as declared.
++
++import type { ResourcesFamily } from "../harness/families/resources.ts";
++import type { PdppResponse } from "../harness/http.ts";
++import { isNonDecision } from "../harness/http.ts";
++import type { FamilyCase } from "../harness/runner.ts";
++import { protectedResourceMetadataUrl } from "./resource-family-access.ts";
++import {
++  dataOf,
++  decodedListReply,
++  decodedRecordReply,
++  defineCase,
++  grantOf,
++  input,
++  instanceQuery,
++  Observation,
++  object,
++  resourceDecision,
++} from "./resource-family-kit.ts";
++
++/**
++ * Core 2030 and 2046: an owner token may read the owner's own data through the client query endpoints, and the
++ * metadata member `pdpp_self_export_supported` declares whether it can. Core 2896: an optional capability is
++ * discovered from declared metadata, so the declaration must match what the owner read shows.
++ */
++const selfExport: FamilyCase<"resources"> = {
++  ...defineCase(
++    "owner-self-export-through-client-endpoints",
++    ["8.L2030b", "S12-extensions-2"],
++    async (family: ResourcesFamily) => {
++      const { streams: names } = family.fixture.cast;
++      const support = new Observation("Owner-token read through the client record list", true);
++      const declared = new Observation("Self-export declared in protected resource metadata", true);
++      const owner = input(family.ownerToken, "An owner token for the adapter's store");
++      const metadata = await declared.raw(family, protectedResourceMetadataUrl(family.resource));
++      const flag = object(metadata.json).pdpp_self_export_supported;
++      const list = await support.get(family, `/streams/${names.primary}/records`, { token: owner });
++      const served = decodedListReply(list) && dataOf(list).length > 0;
++      support.expectResponse(
++        list,
++        served,
++        "An owner token read the owner's own records through the client record list, with no client grant.",
++        `An owner-token read of the client record list returned ${list.status} without records; Core RS implementations should support self-export.`,
++        "A protocol decision for the owner-token record list"
++      );
++      declared.adopt(support, list);
++      if (metadata.status !== 200 || typeof flag !== "boolean") {
++        declared.unresolved("A metadata document that declares pdpp_self_export_supported as a boolean");
++      } else if (isNonDecision(list.status)) {
++        declared.unresolved("A decided owner read to compare the declared self-export capability with");
++      } else {
++        declared.expect(
++          flag === served,
++          "The declared pdpp_self_export_supported value matched what the owner read showed.",
++          served
++            ? "The owner read was served, but the metadata does not declare pdpp_self_export_supported as true."
++            : "The metadata declares pdpp_self_export_supported as true, but the owner read was refused.",
++          [metadata, list]
++        );
++      }
++      return { byRecord: { "8.L2030b": support.outcome(), "S12-extensions-2": declared.outcome() } };
++    }
++  ),
++  verdict: "per-record",
++};
++
++/**
++ * Record keys whose exact form a resource server must keep: two differ only in case, and one holds a literal `%41`
++ * beside the key it would decode to. The grant names one of each pair.
++ */
++export const KEY_PROBE = {
++  cased: "Key-Case",
++  folded: "key-case",
++  encoded: "pct%41key",
++  decoded: "pctAkey",
++} as const;
++
++/** The id a single-record reply carries, on its envelope or in its data. */
++const idOf = (response: PdppResponse) => {
++  const envelope = object(response.json);
++  return String(envelope.id ?? object(envelope.data).id ?? "");
++};
++
++/**
++ * Core 402: a key is used exactly as stored, with no Unicode or case normalization, and a `resources[]` entry or a
++ * response record `id` carries the canonical key string, which the RS never percent-decodes. A URL path carries it
++ * percent-encoded once, and the RS decodes it exactly once.
++ */
++const exactKeys: FamilyCase<"resources"> = {
++  ...defineCase("record-keys-used-exactly-as-stored", ["4.6-5b", "4.6-7b"], async (family) => {
++    const { instances, streams: names } = family.fixture.cast;
++    const write = input(family.controls?.write, "A control that changes the store's records");
++    const exact = new Observation("Records whose keys differ only in case", true);
++    const literal = new Observation("A record whose key holds a literal percent sequence", true);
++    const seeded = Object.values(KEY_PROBE);
++    const path = `/streams/${names.primary}/records`;
++    try {
++      for (const id of seeded) {
++        // biome-ignore lint/performance/noAwaitInLoops: the store applies each seeded record before the next.
++        await write({
++          kind: "upsert",
++          stream: names.primary,
++          instanceId: instances.first,
++          id,
++          data: { id, title: id },
++        });
++      }
++      const { token } = await grantOf(family, [
++        {
++          name: names.primary,
++          fields: ["id", "title"],
++          instanceIds: [instances.first],
++          resources: [KEY_PROBE.cased, KEY_PROBE.encoded],
++        },
++      ]);
++      const list = await exact.get(family, path, { token });
++      literal.adopt(exact, list);
++      const rows = dataOf(list);
++      const listed = rows.map((row) => String(row.id));
++      // Each seeded record's title is its stored key, so a seeded record whose id differs from its title was normalized.
++      // Each pair is checked on its own, so case folding and percent decoding are told apart.
++      const asStored = (pair: readonly string[]) =>
++        rows
++          .filter((row) => pair.includes(String(row.id)) || pair.includes(String(object(row.data).title)))
++          .every((row) => row.id === object(row.data).title);
++      exact.expectDecision(
++        resourceDecision(
++          list,
++          () => listed.includes(KEY_PROBE.cased) && asStored([KEY_PROBE.cased, KEY_PROBE.folded]),
++          "decoded list response",
++          decodedListReply(list)
++        ),
++        "The list returned the granted key in its stored case, and every id as stored.",
++        "The list did not return the granted key exactly as stored."
++      );
++      literal.expectDecision(
++        resourceDecision(
++          list,
++          () => listed.includes(KEY_PROBE.encoded) && asStored([KEY_PROBE.encoded, KEY_PROBE.decoded]),
++          "decoded list response",
++          decodedListReply(list)
++        ),
++        "The list returned the key with its literal percent sequence, and every id as stored.",
++        "The list returned the percent-encoded key decoded, or an id that differs from the stored key."
++      );
++      const query = instanceQuery(family, instances.first);
++      const cased = await exact.get(family, `${path}/${encodeURIComponent(KEY_PROBE.cased)}`, { token, query });
++      exact.expectDecision(
++        resourceDecision(
++          cased,
++          () => cased.status === 200 && idOf(cased) === KEY_PROBE.cased,
++          "decoded record response",
++          decodedRecordReply(cased, idOf(cased))
++        ),
++        "A read of the granted key returned the record under that key exactly.",
++        `A read of the granted key returned ${cased.status} or another id; the key is used exactly as stored.`
++      );
++      const encoded = await literal.get(family, `${path}/${encodeURIComponent(KEY_PROBE.encoded)}`, { token, query });
++      literal.expectDecision(
++        resourceDecision(
++          encoded,
++          () => encoded.status === 200 && idOf(encoded) === KEY_PROBE.encoded,
++          "decoded record response",
++          decodedRecordReply(encoded, idOf(encoded))
++        ),
++        "A read with the key percent-encoded once returned the record whose id keeps its literal percent sequence.",
++        `A read of the percent-encoded key returned ${encoded.status} or a decoded id; the RS decodes a path once and never decodes an id.`
++      );
++      return { byRecord: { "4.6-5b": exact.outcome(), "4.6-7b": literal.outcome() } };
++    } finally {
++      for (const id of seeded) {
++        // biome-ignore lint/performance/noAwaitInLoops: the store applies each removal before the next.
++        await write({ kind: "remove", stream: names.primary, instanceId: instances.first, id });
++      }
++    }
++  }),
++  verdict: "per-record",
++};
++
++export const SELF_EXPORT_CASES: readonly FamilyCase<"resources">[] = [selfExport, exactKeys];
+diff --git a/packages/conformance-suite/test/pdpp-suite-write-and-self-export.test.ts b/packages/conformance-suite/test/pdpp-suite-write-and-self-export.test.ts
+new file mode 100644
+index 00000000..2b9c3ff1
+--- /dev/null
++++ b/packages/conformance-suite/test/pdpp-suite-write-and-self-export.test.ts
+@@ -0,0 +1,101 @@
++// Copyright The PDP-Connect Contributors
++// SPDX-License-Identifier: Apache-2.0
++//
++// Acceptance for the self-export and record-key round: each record closed here is cited by a case whose judgement
++// covers it, passes on the clean stand-in, fails on its own seeded stand-in fault, and leaves the record the same case
++// also judges passing. The resource-server suite-gap count falls by the four records judged.
++
++import assert from "node:assert/strict";
++import { test } from "node:test";
++import type { ResourceFault } from "../src/harness/families/resources.ts";
++import type { FamilyCase } from "../src/harness/runner.ts";
++import { assertionId, runFamilyAssertions } from "../src/harness/runner.ts";
++import { startResourceStandIn } from "../src/harness/standins/resources.ts";
++import { buildAssessmentPlan } from "../src/report/plan.ts";
++import { RESOURCE_CASES } from "../src/tests/resource-family.ts";
++
++const SELF_EXPORT = "8.L2030b/owner-self-export-through-client-endpoints";
++const KEYS = "4.6-5b/record-keys-used-exactly-as-stored";
++
++/** Each record closed in this round, the case that judges it, its fault, and the sibling record the fault leaves alone. */
++const CLOSED: readonly {
++  readonly record: string;
++  readonly caseId: string;
++  readonly fault: ResourceFault;
++  readonly sibling: string;
++}[] = [
++  { record: "8.L2030b", caseId: SELF_EXPORT, fault: "8.L2030b", sibling: "S12-extensions-2" },
++  { record: "S12-extensions-2", caseId: SELF_EXPORT, fault: "S12-extensions-2", sibling: "8.L2030b" },
++  { record: "4.6-5b", caseId: KEYS, fault: "4.6-5b", sibling: "4.6-7b" },
++  { record: "4.6-7b", caseId: KEYS, fault: "4.6-7b", sibling: "4.6-5b" },
++];
++
++const caseOf = (caseId: string): FamilyCase<"resources"> => {
++  const found = RESOURCE_CASES.find((testCase) => testCase.caseId === caseId);
++  assert.ok(found, `No registered resource case ${caseId}`);
++  return found;
++};
++
++/** The outcome each record the case cites receives, keyed by record id. */
++async function perRecord(testCase: FamilyCase<"resources">, fault?: ResourceFault) {
++  const peer = await startResourceStandIn();
++  try {
++    peer.fault(fault);
++    const results = await runFamilyAssertions(testCase, { families: { resources: peer } });
++    return new Map(
++      testCase.requirements.map((record) => {
++        const id = assertionId(testCase, record);
++        const result = results.find((candidate) => candidate.caseId === id);
++        assert.ok(result, `${testCase.caseId} produced no outcome for ${record.id}`);
++        return [record.id, result] as const;
++      })
++    );
++  } finally {
++    await peer.close();
++  }
++}
++
++for (const { record, caseId, fault, sibling } of CLOSED) {
++  test(`${record} is judged by ${caseId}`, () => {
++    assert.ok(
++      caseOf(caseId).requirements.some(({ id }) => id === record),
++      `${caseId} does not cite ${record}`
++    );
++  });
++
++  test(`${record} passes on the clean stand-in and fails with its own fault`, async () => {
++    const testCase = caseOf(caseId);
++    const clean = await perRecord(testCase);
++    assert.equal(clean.get(record)?.outcome, "pass", JSON.stringify(clean.get(record)));
++
++    const faulted = await perRecord(testCase, fault);
++    assert.equal(faulted.get(record)?.outcome, "fail", JSON.stringify(faulted.get(record)));
++    assert.equal(faulted.get(sibling)?.outcome, "pass", JSON.stringify(faulted.get(sibling)));
++  });
++}
++
++test("a passing record cites a captured exchange as its deciding evidence", async () => {
++  for (const caseId of [SELF_EXPORT, KEYS]) {
++    // biome-ignore lint/performance/noAwaitInLoops: each case runs on its own fresh stand-in.
++    const clean = await perRecord(caseOf(caseId));
++    for (const [record, result] of clean) {
++      assert.ok(result.outcome === "pass", `${record} did not pass`);
++      assert.ok(
++        result.evidence.some(({ observation }) => observation.includes("→ HTTP")),
++        `${record} passed without a captured exchange`
++      );
++    }
++  }
++});
++
++test("the judged records are no longer resource-server suite gaps", () => {
++  const gaps = new Set(
++    buildAssessmentPlan({ roles: ["resource-server"] })
++      .entries.filter((entry) => entry.kind === "gap")
++      .map(({ record }) => record.id)
++  );
++  for (const { record } of CLOSED) {
++    assert.ok(!gaps.has(record), `${record} is still a suite gap`);
++  }
++  assert.equal(gaps.size, 187);
++});

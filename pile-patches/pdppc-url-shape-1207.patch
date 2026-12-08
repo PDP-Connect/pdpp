@@ -1,0 +1,1019 @@
+diff --git a/packages/conformance-suite/src/harness/client-oauth.ts b/packages/conformance-suite/src/harness/client-oauth.ts
+index de93d1a6..bbb1c29f 100644
+--- a/packages/conformance-suite/src/harness/client-oauth.ts
++++ b/packages/conformance-suite/src/harness/client-oauth.ts
+@@ -20,6 +20,8 @@ import {
+   validDataAccessDetail,
+ } from "./client-selection.ts";
+ 
++import { FIXTURE_AS_PATHS } from "./evidence-routes.ts";
++
+ export const FIXTURE_SELECTION = {
+   type: DATA_ACCESS,
+   purpose_code: "https://pdpp.dev/purpose/export",
+@@ -28,14 +30,8 @@ export const FIXTURE_SELECTION = {
+   streams: [{ name: "fixture_stream", fields: ["id", "title"] }],
+ };
+ 
+-export const FIXTURE_AS_PATHS = {
+-  metadata: "/.well-known/oauth-authorization-server",
+-  par: "/par",
+-  authorization: "/authorize",
+-  token: "/token",
+-  revocation: "/revoke",
+-  lifecycle: "/grant-lifecycle",
+-};
++export { FIXTURE_AS_PATHS } from "./evidence-routes.ts";
++
+ const PAR_SECONDS = 60;
+ const CODE_MS = 60_000;
+ const PKCE_CHALLENGE = /^[A-Za-z0-9_-]{43}$/u;
+diff --git a/packages/conformance-suite/src/harness/client-resources.ts b/packages/conformance-suite/src/harness/client-resources.ts
+index 357e1138..5b67ce75 100644
+--- a/packages/conformance-suite/src/harness/client-resources.ts
++++ b/packages/conformance-suite/src/harness/client-resources.ts
+@@ -7,6 +7,7 @@ import { isDeepStrictEqual } from "node:util";
+ import { compareConsentTimes, isConsentTimeValue } from "../source/consent-time.ts";
+ import type { ClientFixtureSource, Detail, FixtureGrant, FixtureStreamGrant } from "./client-selection.ts";
+ import { DEFAULT_SOURCE, object } from "./client-selection.ts";
++import { RESOURCE_METADATA_PATH } from "./evidence-routes.ts";
+ import { compareCodePoints, compareRecordSortValues } from "./record-order.ts";
+ 
+ export interface ClientFixtureRecord {
+@@ -51,7 +52,7 @@ const DEFAULT_RECORD = {
+   },
+ };
+ 
+-export const RESOURCE_METADATA_PATH = "/.well-known/oauth-protected-resource";
++export { RESOURCE_METADATA_PATH } from "./evidence-routes.ts";
+ 
+ const HTTP_TOKEN = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/u;
+ const POSITIVE_INTEGER = /^[0-9]+$/u;
+diff --git a/packages/conformance-suite/src/harness/http.ts b/packages/conformance-suite/src/harness/http.ts
+index 1b24713f..d24862dc 100644
+--- a/packages/conformance-suite/src/harness/http.ts
++++ b/packages/conformance-suite/src/harness/http.ts
+@@ -10,9 +10,16 @@
+ // so bearer tokens must never reach a report file. Redaction happens here, on
+ // the way into the record, rather than as a cleanup pass that can be skipped.
+ 
++import { AsyncLocalStorage } from "node:async_hooks";
+ import type { Evidence } from "../report/result.ts";
+ import { EVIDENCE_BODY_LIMIT } from "../report/result.ts";
+ import { PreconditionFailed } from "./adapter.ts";
++import {
++  CORE_QUERY_ROUTES,
++  FIXTURE_AS_PATHS,
++  isEvidenceRouteSegment,
++  RESOURCE_METADATA_PATH,
++} from "./evidence-routes.ts";
+ import { IncompleteExchange } from "./incomplete-exchange.ts";
+ import { isCredentialEvidenceName } from "./lifecycle-wire-trace.ts";
+ 
+@@ -53,55 +60,70 @@ function credentialEvidenceName(key: string): boolean {
+   return isCredentialEvidenceName(key) && (!PRIVATE_COMPONENT.test(key) || PRIVATE_KEY_NAME.test(key));
+ }
+ 
+-const REDIRECT_SIGNATURE = /^(?:sig|signature|(?:x-amz|x-goog)-signature)$/iu;
++const TRAILING_SLASH = /\/$/u;
++const MASKED_SEGMENT = encodeURIComponent(REDACTED);
+ 
+-const OPAQUE_PATH_VALUE = /^[A-Za-z0-9_~+=-]{24,}$/u;
+-const ROUTE_WORDS = /^[a-z]+(?:[-_][a-z]+)+$/u;
++interface EvidenceRoutes {
++  readonly exact?: URL | undefined;
++  readonly queryBase?: URL | undefined;
++}
+ 
+-function opaquePathValue(value: string): boolean {
+-  if (!OPAQUE_PATH_VALUE.test(value) || ROUTE_WORDS.test(value)) {
+-    return false;
+-  }
+-  const counts = new Map<string, number>();
+-  for (const character of value) {
+-    counts.set(character, (counts.get(character) ?? 0) + 1);
+-  }
+-  let entropy = 0;
+-  for (const count of counts.values()) {
+-    const frequency = count / value.length;
+-    entropy -= frequency * Math.log2(frequency);
+-  }
+-  return entropy >= 3.7;
++const caseRoutes = new AsyncLocalStorage<EvidenceRoutes>();
++
++/** Bind discovery routes to this case, never to a process-wide or cross-target allowlist. */
++export function withEvidenceRoutes<T>(
++  baseUrl: string,
++  queryBase: string | undefined,
++  metadataPath: string | undefined,
++  run: () => T
++): T {
++  return caseRoutes.run(
++    {
++      exact: metadataPath ? (URL.parse(metadataPath, baseUrl) ?? undefined) : undefined,
++      queryBase: queryBase ? (URL.parse(queryBase, baseUrl) ?? undefined) : undefined,
++    },
++    run
++  );
+ }
+ 
+-function redactPathSegment(segment: string): string {
+-  let decoded = segment;
+-  try {
+-    decoded = decodeURIComponent(segment);
+-  } catch {
+-    // Invalid percent/UTF-8 encoding is still possible in captured URLs.
+-    decoded = segment.replace(/%(?<hex>[0-7][0-9a-f])/giu, (_match, hex: string) =>
+-      String.fromCharCode(Number.parseInt(hex, 16))
+-    );
++function routePath(url: URL, { exact, queryBase }: EvidenceRoutes): string {
++  if (exact?.origin === url.origin && exact.pathname === url.pathname) {
++    return exact.pathname;
+   }
+-  // A percent-encoded delimiter can be part of a value, never a pathname split.
+-  return decoded.search(JWT_SECRET) >= 0 || decoded.search(HTTP_AUTH_SECRET) >= 0 || opaquePathValue(decoded)
+-    ? encodeURIComponent(REDACTED)
+-    : segment;
++  const prefix = queryBase?.origin === url.origin ? queryBase.pathname.replace(TRAILING_SLASH, "") : "";
++  const prefixCount =
++    prefix && (url.pathname === prefix || url.pathname.startsWith(`${prefix}/`)) ? prefix.split("/").length : 0;
++  const segments = url.pathname.split("/");
++  // Core stream names, record IDs and blob IDs are data even if they happen to spell a route word.
++  const { streams, records, blobs } = CORE_QUERY_ROUTES;
++  const valueSlots = new Set<number>();
++  const streamIndex = segments.indexOf(streams.slice(1), Math.max(prefixCount, 1));
++  const blobIndex = segments.indexOf(blobs.slice(1), Math.max(prefixCount, 1));
++  if (streamIndex >= 0) {
++    valueSlots.add(streamIndex + 1);
++    if (segments[streamIndex + 2] === records.slice(1)) {
++      valueSlots.add(streamIndex + 3);
++    }
++  } else if (blobIndex >= 0) {
++    valueSlots.add(blobIndex + 1);
++  }
++  return segments
++    .map((segment, index) =>
++      !segment || index < prefixCount || (!valueSlots.has(index) && isEvidenceRouteSegment(segment))
++        ? segment
++        : MASKED_SEGMENT
++    )
++    .join("/");
+ }
+ 
+-function redactUrl(url: URL): string {
++function redactUrl(url: URL, routes: EvidenceRoutes = {}): string {
+   if (url.protocol !== "http:" && url.protocol !== "https:") {
+     return REDACTED;
+   }
+   const safe = new URL(url);
+   safe.hash = ""; // Fragments are not HTTP evidence and may carry credential material.
+-  safe.pathname = safe.pathname.split("/").map(redactPathSegment).join("/");
+-  for (const key of new Set(safe.searchParams.keys())) {
+-    if (credentialEvidenceName(key) || REDIRECT_SIGNATURE.test(key)) {
+-      safe.searchParams.set(key, REDACTED);
+-    }
+-  }
++  safe.pathname = routePath(url, routes);
++  safe.search = new URLSearchParams([...url.searchParams.keys()].map((key) => [key, REDACTED])).toString();
+   if (safe.username) {
+     safe.username = "";
+   }
+@@ -111,7 +133,11 @@ function redactUrl(url: URL): string {
+   return safe.toString();
+ }
+ 
+-function redact(headers: Headers | Record<string, string>, responseUrl?: URL): Record<string, string> {
++function redact(
++  headers: Headers | Record<string, string>,
++  responseUrl?: URL,
++  routes: EvidenceRoutes = {}
++): Record<string, string> {
+   const out: Record<string, string> = {};
+   const entries = headers instanceof Headers ? [...headers.entries()] : Object.entries(headers);
+   for (const [key, value] of entries) {
+@@ -119,9 +145,9 @@ function redact(headers: Headers | Record<string, string>, responseUrl?: URL): R
+     if (name === "location" && responseUrl) {
+       const target = URL.parse(value, responseUrl);
+       out[name] =
+-        target && (target.protocol === "http:" || target.protocol === "https:") ? redactUrl(target) : REDACTED;
++        target && (target.protocol === "http:" || target.protocol === "https:") ? redactUrl(target, routes) : REDACTED;
+     } else {
+-      out[name] = credentialEvidenceName(key) || name === "set-cookie" ? REDACTED : scrubEvidenceValue(value);
++      out[name] = credentialEvidenceName(key) || name === "set-cookie" ? REDACTED : scrubEvidenceValue(value, routes);
+     }
+   }
+   return out;
+@@ -131,7 +157,7 @@ const ABSOLUTE_URL = /\b[a-z][a-z0-9+.-]*:(?:\/\/[^\s"'<>]+|(?:[^\s"'<>]+))/giu;
+ 
+ const SPECIAL_URL_SCHEME = /^(?:data|javascript|file|blob):/iu;
+ 
+-function scrubEvidenceValue(value: string): string {
++function scrubEvidenceValue(value: string, routes: EvidenceRoutes): string {
+   return value
+     .replace(ABSOLUTE_URL, (candidate) => {
+       // Do not mistake prose labels such as "error:invalid_grant" for URLs.
+@@ -142,7 +168,7 @@ function scrubEvidenceValue(value: string): string {
+       if (!url) {
+         return REDACTED;
+       }
+-      const safe = redactUrl(url);
++      const safe = redactUrl(url, routes);
+       return safe === url.toString() ? candidate : safe;
+     })
+     .replace(FREE_TEXT_CREDENTIAL, (match) => `${match.slice(0, match.search(CREDENTIAL_SEPARATOR) + 1)} ${REDACTED}`)
+@@ -150,17 +176,34 @@ function scrubEvidenceValue(value: string): string {
+     .replace(JWT_SECRET, REDACTED);
+ }
+ 
+-function redactBody(text: string): string {
+-  const scrubValue = scrubEvidenceValue;
++const METADATA_ENDPOINT_KEYS = new Set([
++  "authorization_endpoint",
++  "introspection_endpoint",
++  "pdpp_core_query_base",
++  "pdpp_grant_lifecycle_endpoint",
++  "pushed_authorization_request_endpoint",
++  "registration_endpoint",
++  "revocation_endpoint",
++  "token_endpoint",
++]);
++
++function redactBody(text: string, requestUrl: URL, routes: EvidenceRoutes): string {
++  const scrubValue = (value: string) => scrubEvidenceValue(value, routes);
++  const metadata = [FIXTURE_AS_PATHS.metadata, RESOURCE_METADATA_PATH].some(
++    (path) => requestUrl.pathname === path || requestUrl.pathname.startsWith(`${path}/`)
++  );
+   try {
+     const parsed: unknown = JSON.parse(text);
+     let changed = false;
+-    const visit = (value: unknown, parentKey = ""): unknown => {
++    const visit = (value: unknown, parentKey = "", depth = 0): unknown => {
+       if (Array.isArray(value)) {
+-        return value.map((member) => visit(member, parentKey));
++        return value.map((member) => visit(member, parentKey, depth + 1));
+       }
+       if (typeof value === "string") {
+-        const safe = scrubValue(value);
++        // Metadata explicitly names routes; only its own top-level endpoint fields can supply them.
++        const endpoint =
++          metadata && depth === 1 && METADATA_ENDPOINT_KEYS.has(parentKey) ? URL.parse(value, requestUrl) : null;
++        const safe = endpoint ? redactUrl(endpoint, { exact: endpoint }) : scrubValue(value);
+         changed ||= safe !== value;
+         return safe;
+       }
+@@ -176,7 +219,7 @@ function redactBody(text: string): string {
+             changed = true;
+             return [key, REDACTED];
+           }
+-          return [key, visit(member, key)];
++          return [key, visit(member, key, depth + 1)];
+         })
+       );
+     };
+@@ -239,7 +282,24 @@ export interface PdppBytesResponse {
+   readonly status: number;
+ }
+ 
++const wireUrls = new WeakMap<PdppResponse, string>();
++const observedRequestUrls = new WeakMap<Evidence, string>();
++
++/** Internal wire assertion utility. The captured Evidence object never contains this URL. */
++export function requestUrlOnWire(evidence: Evidence): string | undefined {
++  return observedRequestUrls.get(evidence);
++}
++
++/** Resolve protocol links against the wire response, never the URL published in evidence. */
++export function resolveResponseLink(response: PdppResponse, reference: string): string | undefined {
++  return URL.parse(reference, wireUrls.get(response))?.href;
++}
++
+ export interface RequestOptions {
++  /** Discovery's static document prefix, never a record or stream URL. */
++  readonly advertisedEvidenceQueryBase?: string;
++  /** An exact endpoint explicitly advertised by discovery, not an arbitrary response URL. */
++  readonly advertisedEvidenceRoute?: string;
+   /** Request body, for the provisioning calls an adapter makes. Not captured as
+    * evidence: it may carry adapter credentials, and no conformance case asserts
+    * on it. */
+@@ -296,6 +356,15 @@ async function readExchange(baseUrl: string, path: string, options: RequestOptio
+   }
+ 
+   const method = options.method ?? "GET";
++  const scoped = caseRoutes.getStore();
++  const routes: EvidenceRoutes = {
++    exact: options.advertisedEvidenceRoute
++      ? (URL.parse(options.advertisedEvidenceRoute, baseUrl) ?? undefined)
++      : scoped?.exact,
++    queryBase: options.advertisedEvidenceQueryBase
++      ? (URL.parse(options.advertisedEvidenceQueryBase, baseUrl) ?? undefined)
++      : scoped?.queryBase,
++  };
+   let partial: Evidence | undefined;
+   try {
+     const response = await fetch(url, {
+@@ -307,10 +376,11 @@ async function readExchange(baseUrl: string, path: string, options: RequestOptio
+       ...(options.body !== undefined && { body: options.body }),
+     });
+     partial = {
+-      request: { method, url: redactUrl(url), headers: redact(headers) },
+-      response: { status: response.status, headers: redact(response.headers, url), body: "<incomplete>" },
++      request: { method, url: redactUrl(url, routes), headers: redact(headers, undefined, routes) },
++      response: { status: response.status, headers: redact(response.headers, url, routes), body: "<incomplete>" },
+     };
+-    return { url, headers, method, response, body: await readBody(response) };
++    observedRequestUrls.set(partial, url.href);
++    return { url, headers, method, response, routes, body: await readBody(response) };
+   } catch (cause) {
+     throw exchangeFailure(cause, partial);
+   }
+@@ -326,7 +396,7 @@ async function readExchange(baseUrl: string, path: string, options: RequestOptio
+  * form the spec names.
+  */
+ export async function request(baseUrl: string, path: string, options: RequestOptions = {}): Promise<PdppResponse> {
+-  const { url, headers, method, response, body } = await readExchange(baseUrl, path, options);
++  const { url, headers, method, response, routes, body } = await readExchange(baseUrl, path, options);
+   const text = new TextDecoder().decode(body);
+ 
+   let json: unknown;
+@@ -336,24 +406,27 @@ export async function request(baseUrl: string, path: string, options: RequestOpt
+     json = undefined;
+   }
+ 
+-  return {
++  const result: PdppResponse = {
+     status: response.status,
+     headers: response.headers,
+     body,
+     text,
+     json,
+     evidence: {
+-      request: { method, url: redactUrl(url), headers: redact(headers) },
++      request: { method, url: redactUrl(url, routes), headers: redact(headers, undefined, routes) },
+       response: {
+         status: response.status,
+-        headers: redact(response.headers, url),
++        headers: redact(response.headers, url, routes),
+         body: (() => {
+-          const safe = redactBody(text);
++          const safe = redactBody(text, url, routes);
+           return safe.length > EVIDENCE_BODY_LIMIT ? `${safe.slice(0, EVIDENCE_BODY_LIMIT)}…[truncated]` : safe;
+         })(),
+       },
+     },
+   };
++  wireUrls.set(result, response.url || url.href);
++  observedRequestUrls.set(result.evidence, url.href);
++  return result;
+ }
+ 
+ /**
+@@ -374,23 +447,25 @@ export async function requestBytes(
+   path: string,
+   options: RequestOptions = {}
+ ): Promise<PdppBytesResponse> {
+-  const { url, headers, method, response, body } = await readExchange(baseUrl, path, {
++  const { url, headers, method, response, routes, body } = await readExchange(baseUrl, path, {
+     ...options,
+     redirect: "manual",
+   });
+-  return {
++  const result: PdppBytesResponse = {
+     status: response.status,
+     headers: response.headers,
+     body,
+     evidence: {
+-      request: { method, url: redactUrl(url), headers: redact(headers) },
++      request: { method, url: redactUrl(url, routes), headers: redact(headers, undefined, routes) },
+       response: {
+         status: response.status,
+-        headers: redact(response.headers, url),
++        headers: redact(response.headers, url, routes),
+         body: `<${body.length} bytes>`,
+       },
+     },
+   };
++  observedRequestUrls.set(result.evidence, url.href);
++  return result;
+ }
+ 
+ /** A different or unconfirmed contract cannot supply evidence for another Core behavior. */
+diff --git a/packages/conformance-suite/src/harness/runner.ts b/packages/conformance-suite/src/harness/runner.ts
+index d9bf3ce8..a3841ec9 100644
+--- a/packages/conformance-suite/src/harness/runner.ts
++++ b/packages/conformance-suite/src/harness/runner.ts
+@@ -34,8 +34,9 @@ import type { RequirementRecord } from "../requirements/catalog.ts";
+ import type { SeededStream, TargetAdapter } from "./adapter.ts";
+ import { PreconditionFailed, redactCredentials } from "./adapter.ts";
+ import type { ClientUnderTest } from "./client-adapter.ts";
++import { CORE_QUERY_BASE, CORE_QUERY_ROUTES, RESOURCE_METADATA_PATH } from "./evidence-routes.ts";
+ import type { FamilyAdapters } from "./family.ts";
+-import { CoreContractUnavailable } from "./http.ts";
++import { CoreContractUnavailable, withEvidenceRoutes } from "./http.ts";
+ import { IncompleteExchange } from "./incomplete-exchange.ts";
+ import { ObservedConformanceFailure } from "./observed-conformance-failure.ts";
+ import { withSingleAssertionRecorder } from "./verdict-policy.ts";
+@@ -648,7 +649,12 @@ export async function runCase(conformanceCase: ConformanceCase, rawContext: Case
+       };
+     }
+ 
+-    verdict = await conformanceCase.run(context);
++    verdict = await withEvidenceRoutes(
++      context.adapter.baseUrl,
++      context.adapter.queryBase,
++      context.adapter.wellKnownPath,
++      () => conformanceCase.run(context)
++    );
+   } catch (error) {
+     // A step that could not arrange the case's precondition is missing evidence,
+     // not a verdict on the target.
+@@ -749,19 +755,20 @@ export async function runCases(
+ }
+ 
+ export function makeContext(adapter: TargetAdapter, streams: readonly SeededStream[]): CaseContext {
+-  const base = (adapter.queryBase ?? "/v1").replace(TRAILING_SLASH, "");
++  const base = (adapter.queryBase ?? CORE_QUERY_BASE).replace(TRAILING_SLASH, "");
+   return {
+     adapter,
+     streams,
+     streamWith: (semantics) => streams.find((s) => s.semantics === semantics),
+     path: (suffix) => {
+-      const queryEndpoint =
+-        suffix === "/streams" || suffix.startsWith("/streams/") || suffix === "/blobs" || suffix.startsWith("/blobs/");
++      const queryEndpoint = [CORE_QUERY_ROUTES.streams, CORE_QUERY_ROUTES.blobs].some(
++        (route) => suffix === route || suffix.startsWith(`${route}/`)
++      );
+       if (queryEndpoint && adapter.queryBaseRequired && adapter.queryBase === undefined) {
+         throw new MissingFamilyInput("The target metadata did not provide a valid pdpp_core_query_base.");
+       }
+       return `${base}${suffix.startsWith("/") ? suffix : `/${suffix}`}`;
+     },
+-    wellKnownPath: () => adapter.wellKnownPath ?? "/.well-known/oauth-protected-resource",
++    wellKnownPath: () => adapter.wellKnownPath ?? RESOURCE_METADATA_PATH,
+   };
+ }
+diff --git a/packages/conformance-suite/src/targets/reference-server.ts b/packages/conformance-suite/src/targets/reference-server.ts
+index 1dd4728b..6ddceb12 100644
+--- a/packages/conformance-suite/src/targets/reference-server.ts
++++ b/packages/conformance-suite/src/targets/reference-server.ts
+@@ -24,6 +24,7 @@ import { randomUUID } from "node:crypto";
+ import type { Server } from "node:http";
+ import { createServer } from "node:http";
+ import type { AddressInfo } from "node:net";
++import { REFERENCE_TOKEN_PATH } from "../harness/evidence-routes.ts";
+ import { compareCodePoints, compareRecordSortValues } from "../harness/record-order.ts";
+ 
+ /** Behaviours that violate a specific normative requirement, for oracle proof. */
+@@ -1479,7 +1480,7 @@ export class ReferenceServer {
+ 
+   /** Base URL of this server's token endpoint, for the adapter to call. */
+   get tokenEndpoint(): string {
+-    return `${this.baseUrl}/oauth/token`;
++    return `${this.baseUrl}${REFERENCE_TOKEN_PATH}`;
+   }
+ 
+   revokeGrant(grantId: string): void {
+@@ -1597,7 +1598,7 @@ export class ReferenceServer {
+     // already issued by the time this is called; this route exists so the
+     // headers of a real, successful, token-bearing HTTP response are observable
+     // over the wire rather than asserted about an in-process return value.
+-    if (path === "/oauth/token") {
++    if (path === REFERENCE_TOKEN_PATH) {
+       const expectedClientAuth = `Basic ${Buffer.from(`${CLIENT_ID}:s3cr3t-must-not-be-published`).toString("base64")}`;
+       if (headers.authorization !== expectedClientAuth) {
+         error(401, "invalid_client", "authentication_error", "Client authentication failed.");
+@@ -2635,7 +2636,7 @@ export class ReferenceServer {
+     const leaks = this.has("leak-private-registration-state");
+     return {
+       issuer: this.baseUrl,
+-      token_endpoint: `${this.baseUrl}/oauth/token`,
++      token_endpoint: `${this.baseUrl}${REFERENCE_TOKEN_PATH}`,
+       ...(this.has("advertise-unsupported-training-permission")
+         ? { pdpp_processing_permissions_supported: ["https://pdpp.dev/processing/ai_training"] }
+         : {}),
+diff --git a/packages/conformance-suite/src/tests/authorization-server.ts b/packages/conformance-suite/src/tests/authorization-server.ts
+index 909dc0fd..79a0f2ba 100644
+--- a/packages/conformance-suite/src/tests/authorization-server.ts
++++ b/packages/conformance-suite/src/tests/authorization-server.ts
+@@ -21,6 +21,7 @@
+ 
+ import { isDeepStrictEqual } from "node:util";
+ import type { TargetAdapter } from "../harness/adapter.ts";
++import { FIXTURE_AS_PATHS } from "../harness/evidence-routes.ts";
+ import { grantSchemaViolations } from "../harness/grant-schema.ts";
+ import type { PdppResponse } from "../harness/http.ts";
+ import { isNonDecision, request } from "../harness/http.ts";
+@@ -80,7 +81,7 @@ async function discoverIntrospectionEndpoint(asBaseUrl: string): Promise<string
+ async function fetchAsMetadata(asBaseUrl: string): Promise<PdppResponse> {
+   const { origin, pathname } = new URL(asBaseUrl);
+   const issuerPath = pathname.replace(TRAILING_SLASH, "");
+-  const wellKnown = "/.well-known/oauth-authorization-server";
++  const wellKnown = FIXTURE_AS_PATHS.metadata;
+ 
+   // Probed in order, not in parallel: the path-aware form is the RFC 8414
+   // answer for an issuer WITH a path, and a deployment may legitimately serve
+@@ -163,6 +164,7 @@ async function introspect(
+     headers.authorization = `Basic ${basic}`;
+   }
+   return await request(endpoint, "", {
++    advertisedEvidenceRoute: endpoint,
+     method: "POST",
+     headers,
+     body: `token=${encodeURIComponent(token)}`,
+@@ -392,7 +394,7 @@ export const AUTHORIZATION_SERVER_CASES: readonly ConformanceCase[] = [
+     async run(context) {
+       const exchange = await observeRevokedIntrospection(context);
+       if (!("body" in exchange)) {
+-        return unverified("The run did not observe an inactive response after revocation.");
++        return unverified("No inactive introspection response after revocation.");
+       }
+       const disclosed = (["subject_id", "client_id", "grant_id", "authorization_details"] as const).filter(
+         (key) => exchange.body[key] !== undefined
+@@ -579,6 +581,7 @@ export const AUTHORIZATION_SERVER_CASES: readonly ConformanceCase[] = [
+       // Deliberately no credential: RFC 7662 requires the AS to authenticate the
+       // caller. An open endpoint turns any leaked token into a lookup oracle.
+       const response = await request(endpoint, "", {
++        advertisedEvidenceRoute: endpoint,
+         method: "POST",
+         headers: { "content-type": "application/x-www-form-urlencoded" },
+         body: `token=${encodeURIComponent(grant.accessToken)}`,
+diff --git a/packages/conformance-suite/src/tests/resource-family-access.ts b/packages/conformance-suite/src/tests/resource-family-access.ts
+index 97b656a9..eed2113c 100644
+--- a/packages/conformance-suite/src/tests/resource-family-access.ts
++++ b/packages/conformance-suite/src/tests/resource-family-access.ts
+@@ -4,7 +4,7 @@
+ // Sub-area 1: endpoints, grant enforcement, request shape, errors, API versioning and metadata.
+ 
+ import type { ResourcesFamily } from "../harness/families/resources.ts";
+-import { isNonDecision } from "../harness/http.ts";
++import { isNonDecision, resolveResponseLink } from "../harness/http.ts";
+ import type { FamilyCase } from "../harness/runner.ts";
+ import {
+   dataOf,
+@@ -17,7 +17,6 @@ import {
+   instanceQuery,
+   Observation,
+   object,
+-  resolveFetchUrl,
+   resourceDecision,
+   rows,
+ } from "./resource-family-kit.ts";
+@@ -37,7 +36,7 @@ async function observeBlobFetch(
+   );
+   const blobRef = object(object(withBlob?.data).blob_ref);
+   const fetchUrl = blobRef.fetch_url;
+-  const blobUrl = typeof fetchUrl === "string" ? resolveFetchUrl(fetchUrl, list.evidence.request.url) : undefined;
++  const blobUrl = typeof fetchUrl === "string" ? resolveResponseLink(list, fetchUrl) : undefined;
+   const listDecoded = list.status === 200 && Array.isArray(object(list.json).data);
+   const blob = listDecoded && blobUrl ? await seen.raw(family, blobUrl, { token }) : undefined;
+   const known = family.fixture.blobs.find(({ id }) => id === blobRef.blob_id)?.bytes;
+diff --git a/packages/conformance-suite/src/tests/resource-family-kit.ts b/packages/conformance-suite/src/tests/resource-family-kit.ts
+index ff756c6c..f6c0375f 100644
+--- a/packages/conformance-suite/src/tests/resource-family-kit.ts
++++ b/packages/conformance-suite/src/tests/resource-family-kit.ts
+@@ -6,7 +6,7 @@
+ import type { ResourceStreamSelection, ResourcesFamily } from "../harness/families/resources.ts";
+ import { describeResourceExchange } from "../harness/families/resources.ts";
+ import type { PdppResponse, RequestOptions } from "../harness/http.ts";
+-import { isNonDecision, request } from "../harness/http.ts";
++import { isNonDecision, request, resolveResponseLink } from "../harness/http.ts";
+ import type { FamilyCase } from "../harness/runner.ts";
+ import { MissingFamilyInput } from "../harness/runner.ts";
+ import { decodeWireDecision, recordDecodedFailure } from "../harness/verdict-policy.ts";
+@@ -40,7 +40,10 @@ export class Observation {
+     path: string,
+     options: RequestOptions & { readonly query?: Record<string, string | undefined> } = {}
+   ): Promise<PdppResponse> {
+-    const response = await request(family.queryBase, `${family.queryBase}${path}`, options);
++    const response = await request(family.queryBase, `${family.queryBase}${path}`, {
++      ...options,
++      advertisedEvidenceQueryBase: family.queryBase,
++    });
+     if (!isNonDecision(response.status)) {
+       this.captured.set(response, describeResourceExchange(response));
+     }
+@@ -266,7 +269,7 @@ export function instanceQuery(
+  */
+ export function fetchUrlOf(response: PdppResponse): string | undefined {
+   const value = object(object(object(response.json).data).blob_ref).fetch_url;
+-  return typeof value === "string" ? resolveFetchUrl(value, response.evidence.request.url) : undefined;
++  return typeof value === "string" ? resolveResponseLink(response, value) : undefined;
+ }
+ 
+ export function resolveFetchUrl(reference: string, responseUrl: string): string | undefined {
+diff --git a/packages/conformance-suite/targets/reference-implementation.expected.json b/packages/conformance-suite/targets/reference-implementation.expected.json
+index d85dc7d5..fabaca27 100644
+--- a/packages/conformance-suite/targets/reference-implementation.expected.json
++++ b/packages/conformance-suite/targets/reference-implementation.expected.json
+@@ -7,7 +7,7 @@
+     "roles": "authorization-server,resource-server",
+     "specSha256": "176e0a2c1fd6a0e8cd5d13185d11172bb2ed315de256b8bf06505ef9b8bd6297",
+     "suiteVersion": "0.2.0",
+-    "suiteSha256": "2530d5f9ff22d575b9788e7d67fd6417feeb7fcdac0bfcf4343e7f0c04b7d166",
++    "suiteSha256": "df3758c2acd418ea10e83b3f75bda2ab7a420d46ef9b551661e91a30e578341e",
+     "reportVersion": "2"
+   },
+   "numbered": {
+diff --git a/packages/conformance-suite/test/as8-revocation-levels.test.ts b/packages/conformance-suite/test/as8-revocation-levels.test.ts
+index c76a0c63..542b88f0 100644
+--- a/packages/conformance-suite/test/as8-revocation-levels.test.ts
++++ b/packages/conformance-suite/test/as8-revocation-levels.test.ts
+@@ -83,5 +83,11 @@ test("the RFC recommendation can pass but cannot convert failed or missing revoc
+       results.map(({ outcome }) => outcome),
+       scenarios[index]?.[1]
+     );
++    if (index > 0) {
++      assert.equal(
++        results.find(({ caseId }) => caseId === advisoryId)?.detail,
++        "UNVERIFIED: No inactive introspection response after revocation."
++      );
++    }
+   });
+ });
+diff --git a/packages/conformance-suite/test/http-evidence.test.ts b/packages/conformance-suite/test/http-evidence.test.ts
+index 7f68f625..f5b6363b 100644
+--- a/packages/conformance-suite/test/http-evidence.test.ts
++++ b/packages/conformance-suite/test/http-evidence.test.ts
+@@ -9,7 +9,7 @@ import { request } from "../src/harness/http.ts";
+ import { IncompleteExchange } from "../src/harness/incomplete-exchange.ts";
+ 
+ const ACCESS_TOKEN_QUERY = /access_token=%3Credacted%3E/u;
+-const PAGE_QUERY = /page=2/u;
++const PAGE_QUERY = /page=%3Credacted%3E/u;
+ 
+ async function serve(t: { after: (fn: () => Promise<void>) => void }, handler: Parameters<typeof createServer>[1]) {
+   const requested: string[] = [];
+@@ -124,5 +124,5 @@ test("arbitrarily named headers cannot publish recognizable credentials or unsaf
+   const serialized = JSON.stringify(response.evidence);
+   assert.ok(!serialized.includes("synthetic-"));
+   assert.ok(!serialized.includes("c3ludGhldGljOnBhc3N3b3Jk"));
+-  assert.ok(serialized.includes("example.invalid/path"));
++  assert.ok(serialized.includes("example.invalid/%3Credacted%3E"));
+ });
+diff --git a/packages/conformance-suite/test/http-path-evidence-redaction.test.ts b/packages/conformance-suite/test/http-path-evidence-redaction.test.ts
+index ceec02e3..b43743af 100644
+--- a/packages/conformance-suite/test/http-path-evidence-redaction.test.ts
++++ b/packages/conformance-suite/test/http-path-evidence-redaction.test.ts
+@@ -3,44 +3,82 @@
+ 
+ import assert from "node:assert/strict";
+ import { test } from "node:test";
+-import { request } from "../src/harness/http.ts";
++import * as http from "../src/harness/http.ts";
+ 
+-const BASE = "https://example.invalid";
+-const PLACEHOLDER = "%3Credacted%3E";
++const BASE = "https://example.invalid:8443";
++const MASK = "%3Credacted%3E";
++const CODE = "a".repeat(20);
+ 
+-test("captured Location hides a synthetic JWT-shaped path segment", async (t) => {
+-  const fixture = ["eyJhbGciOiJub25lIn0", "eyJzdWIiOiJmaXh0dXJlIn0", "fixture"].join(".");
+-  t.mock.method(globalThis, "fetch", () =>
+-    Promise.resolve(new Response(null, { status: 302, headers: { Location: `/reset/${fixture}` } }))
+-  );
+-  const result = await request(BASE, "/oauth/token");
+-  assert.equal(result.evidence.response.headers.location, `${BASE}/reset/${PLACEHOLDER}`);
+-  assert.equal(result.headers.get("location"), `/reset/${fixture}`, "wire response is unchanged");
+-});
+-
+-test("captured request hides a synthetic opaque path value without changing the wire request", async (t) => {
+-  const fixture = "Q8jv2KPa1Zt6Rm4Nx9Fh3Yw7Cg5Ds0";
+-  const path = `/claim/${fixture}`;
++test("a short path value and ordinary query values are absent from capture, not from the wire", async (t) => {
++  const path = `/reset/${CODE}?page=${CODE}&page=second&empty=#fragment`;
+   let sent: string | undefined;
+   t.mock.method(globalThis, "fetch", (url: URL) => {
+-    sent = url.pathname;
++    sent = url.href;
+     return Promise.resolve(new Response(null, { status: 204 }));
+   });
+-  const result = await request(BASE, path);
+-  assert.equal(sent, path);
+-  assert.equal(result.evidence.request.url, `${BASE}/claim/${PLACEHOLDER}`);
++  const result = await http.request(BASE, path);
++  assert.equal(sent, BASE + path);
++  assert.equal(result.evidence.request.url, `${BASE}/${MASK}/${MASK}?page=${MASK}&page=${MASK}&empty=${MASK}`);
++});
++
++test("a Location keeps route shape, not a short path value, userinfo, query values, or fragment", async (t) => {
++  const location = `https://name:fixture@example.invalid:8443/reset/${CODE}?view=${CODE}#fixture`;
++  t.mock.method(globalThis, "fetch", () => Promise.resolve(new Response(null, { status: 302, headers: { location } })));
++  const result = await http.request(BASE, "/oauth/token");
++  assert.equal(result.evidence.request.url, `${BASE}/oauth/token`);
++  assert.equal(result.headers.get("location"), location);
++  assert.equal(result.evidence.response.headers.location, `${BASE}/${MASK}/${MASK}?view=${MASK}`);
++});
++
++test("a driven Core route stays readable without publishing identifiers spelled like route words", async (t) => {
++  t.mock.method(globalThis, "fetch", () => Promise.resolve(new Response(null, { status: 204 })));
++  const result = await http.request(BASE, "/v1/streams/token/records/revoke");
++  assert.equal(result.evidence.request.url, `${BASE}/v1/streams/${MASK}/records/${MASK}`);
+ });
+ 
+-test("captured URL hides a synthetic bearer-shaped segment and preserves ordinary route names", async (t) => {
++test("a discovered exact endpoint stays readable without allowlisting its segments on unrelated URLs", async (t) => {
++  const endpoint = `${BASE}/tenant/oauth2/check-token`;
+   t.mock.method(globalThis, "fetch", () =>
+-    Promise.resolve(new Response(null, { status: 302, headers: { Location: "/credential/Bearer%20fixture123456789" } }))
+-  );
+-  const paths = ["/oauth/token", "/v1/streams/x/records", "/v1/streams/ordinary-hyphenated-stream-name/records"];
+-  await Promise.all(
+-    paths.map(async (path) => {
+-      const result = await request(BASE, path);
+-      assert.equal(result.evidence.request.url, BASE + path);
+-      assert.equal(result.evidence.response.headers.location, `${BASE}/credential/${PLACEHOLDER}`);
+-    })
++    Promise.resolve(
++      new Response(null, { status: 302, headers: { location: `https://elsewhere.invalid/tenant/${CODE}` } })
++    )
+   );
++  const result = await http.request(endpoint, "", { advertisedEvidenceRoute: endpoint, query: { value: CODE } });
++  assert.equal(result.evidence.request.url, `${endpoint}?value=${MASK}`);
++  assert.equal(result.evidence.response.headers.location, `https://elsewhere.invalid/${MASK}/${MASK}`);
++});
++
++test("relative protocol links resolve from the wire URL, not from the published route shape", async (t) => {
++  t.mock.method(globalThis, "fetch", () => Promise.resolve(new Response(null, { status: 204 })));
++  const result = await http.request(BASE, `/v1/streams/${CODE}/records`);
++  assert.equal(http.resolveResponseLink(result, "assets/data"), `${BASE}/v1/streams/${CODE}/assets/data`);
++});
++
++test("the existing synthetic JWT, opaque and bearer guards still mask dynamic path segments", async (t) => {
++  const fixtures = [
++    ["eyJhbGciOiJub25lIn0", "eyJzdWIiOiJmaXh0dXJlIn0", "fixture"].join("."),
++    "Q8jv2KPa1Zt6Rm4Nx9Fh3Yw7Cg5Ds0",
++    "Bearer%20fixture123456789",
++  ];
++  let location = "";
++  t.mock.method(globalThis, "fetch", () => Promise.resolve(new Response(null, { status: 302, headers: { location } })));
++  for (const value of fixtures) {
++    location = `/authorize/${value}`;
++    // biome-ignore lint/performance/noAwaitInLoops: the wire mock supplies the current fixture.
++    const result = await http.request(BASE, `/v1/streams/${value}/records`);
++    assert.equal(result.headers.get("location"), location);
++    assert.equal(result.evidence.response.headers.location, `${BASE}/authorize/${MASK}`);
++    assert.equal(result.evidence.request.url, `${BASE}/v1/streams/${MASK}/records`);
++  }
++});
++
++test("only the current case's advertised query prefix stays readable", async (t) => {
++  const pathname = "/deployment/custom-core/streams/example/records";
++  t.mock.method(globalThis, "fetch", () => Promise.resolve(new Response(null, { status: 204 })));
++  const [advertised, ordinary] = await Promise.all([
++    http.withEvidenceRoutes(BASE, "/deployment/custom-core", undefined, () => http.request(BASE, pathname)),
++    http.request(BASE, pathname),
++  ]);
++  assert.equal(advertised.evidence.request.url, `${BASE}/deployment/custom-core/streams/${MASK}/records`);
++  assert.equal(ordinary.evidence.request.url, `${BASE}/${MASK}/${MASK}/streams/${MASK}/records`);
+ });
+diff --git a/packages/conformance-suite/test/incremental-sync-applicability.test.ts b/packages/conformance-suite/test/incremental-sync-applicability.test.ts
+index f81ff00c..005fcb43 100644
+--- a/packages/conformance-suite/test/incremental-sync-applicability.test.ts
++++ b/packages/conformance-suite/test/incremental-sync-applicability.test.ts
+@@ -24,6 +24,7 @@ import { once } from "node:events";
+ import { createServer } from "node:http";
+ import { describe, it } from "node:test";
+ import type { SeededStream, TargetAdapter } from "../src/harness/adapter.ts";
++import { requestUrlOnWire } from "../src/harness/http.ts";
+ import { makeContext, runCase } from "../src/harness/runner.ts";
+ import { assessClause } from "../src/report/requirements.ts";
+ import { clauseById } from "../src/requirements/matrix.ts";
+@@ -288,7 +289,10 @@ for (const [scenario, pageCount, outcome, observedPages] of [
+     }
+     if (outcome === "fail") {
+       assert.ok(result.detail?.includes("page 2"), result.detail ?? "");
+-      assert.equal(new URL(result.evidence?.at(-1)?.request.url ?? "").searchParams.get("cursor"), "page-2");
++      const last = result.evidence?.at(-1);
++      assert.ok(last);
++      assert.equal(new URL(requestUrlOnWire(last) ?? "").searchParams.get("cursor"), "page-2");
++      assert.equal(new URL(last.request.url).searchParams.get("cursor"), "<redacted>");
+     }
+   });
+ }
+@@ -399,7 +403,7 @@ for (const [order, missing, omitInventory, expected] of [
+       order.filter((name) => name !== omitInventory)
+     );
+     assert.deepEqual(
+-      result.evidence?.map((item) => new URL(item.request.url).pathname),
++      result.evidence?.map((item) => new URL(requestUrlOnWire(item) ?? "").pathname),
+       reads.map((name) => `/v1/streams/${name}/records`)
+     );
+     if (expected === "fail") {
+diff --git a/packages/conformance-suite/test/lifecycle-evidence-redaction.test.ts b/packages/conformance-suite/test/lifecycle-evidence-redaction.test.ts
+index 752fc403..c57dc4f0 100644
+--- a/packages/conformance-suite/test/lifecycle-evidence-redaction.test.ts
++++ b/packages/conformance-suite/test/lifecycle-evidence-redaction.test.ts
+@@ -236,7 +236,7 @@ test("only captured redirect evidence loses its synthetic signing value", async
+     assert.equal(captured.includes("inert-signature"), false);
+     assert.equal(captured.includes("duplicate-sig"), false);
+     assert.equal(captured.includes("second-inert"), false);
+-    assert.equal(captured.includes("expires=0"), true);
++    assert.equal(captured.includes("expires=%3Credacted%3E"), true);
+   } finally {
+     globalThis.fetch = original;
+   }
+diff --git a/packages/conformance-suite/test/oracle-discrimination.test.ts b/packages/conformance-suite/test/oracle-discrimination.test.ts
+index a3022229..e27fd7f6 100644
+--- a/packages/conformance-suite/test/oracle-discrimination.test.ts
++++ b/packages/conformance-suite/test/oracle-discrimination.test.ts
+@@ -41,6 +41,7 @@ import type {
+   StagedApproval,
+   TargetAdapter,
+ } from "../src/harness/adapter.ts";
++import { requestUrlOnWire } from "../src/harness/http.ts";
+ import type {
+   EnvelopeConsentFixture,
+   EvidenceDisclosureFixture,
+@@ -1374,7 +1375,7 @@ describe("the single-instance client read needs independent scope and a working
+       const [exchange] = result.evidence ?? [];
+       assert.ok(exchange);
+       assert.equal(exchange.request.method, "GET");
+-      assert.equal(new URL(exchange.request.url).searchParams.get("instance_id"), fixture.instanceId);
++      assert.equal(new URL(requestUrlOnWire(exchange) ?? "").searchParams.get("instance_id"), fixture.instanceId);
+     } finally {
+       await adapter.teardown();
+     }
+@@ -1469,9 +1470,9 @@ describe("single-instance read payload", () => {
+         assert.equal(result.outcome, scenario.outcome, result.detail ?? "");
+         assert.equal(fetchSpy.mock.callCount(), scenario.selectors.length);
+         assert.deepEqual(
+-          (result.evidence ?? []).map(({ request }) => [
+-            request.method,
+-            new URL(request.url).searchParams.get("instance_id"),
++          (result.evidence ?? []).map((exchange) => [
++            exchange.request.method,
++            new URL(requestUrlOnWire(exchange) ?? "").searchParams.get("instance_id"),
+           ]),
+           scenario.selectors.map((selector) => ["GET", selector])
+         );
+@@ -3153,7 +3154,7 @@ describe("ordinary disposable Section 4 operator cases", () => {
+         const resumedEvidence = result.evidence?.at(-1);
+         assert.ok(resumedEvidence);
+         const opening = result.evidence?.find(
+-          ({ request }) => new URL(request.url).searchParams.get("changes_since") === "beginning"
++          (exchange) => new URL(requestUrlOnWire(exchange) ?? "").searchParams.get("changes_since") === "beginning"
+         );
+         assert.ok(opening);
+         const sameContext = (url: string) => {
+@@ -3161,8 +3162,11 @@ describe("ordinary disposable Section 4 operator cases", () => {
+           parsed.searchParams.delete("changes_since");
+           return parsed.href;
+         };
+-        assert.equal(sameContext(opening.request.url), sameContext(resumedEvidence.request.url));
+-        assert.equal(new URL(resumedEvidence.request.url).searchParams.get("changes_since"), "opening");
++        assert.equal(
++          sameContext(requestUrlOnWire(opening) ?? ""),
++          sameContext(requestUrlOnWire(resumedEvidence) ?? "")
++        );
++        assert.equal(new URL(requestUrlOnWire(resumedEvidence) ?? "").searchParams.get("changes_since"), "opening");
+         assert.equal(resumedEvidence.response.status, expectedStatus[variant]);
+       }
+     });
+diff --git a/packages/conformance-suite/test/owner-filter-context.test.ts b/packages/conformance-suite/test/owner-filter-context.test.ts
+index 8dfb5c0b..41579639 100644
+--- a/packages/conformance-suite/test/owner-filter-context.test.ts
++++ b/packages/conformance-suite/test/owner-filter-context.test.ts
+@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
+ import type { TestContext } from "node:test";
+ import { it } from "node:test";
+ import type { TargetAdapter } from "../src/harness/adapter.ts";
++import { requestUrlOnWire } from "../src/harness/http.ts";
+ import type { FixtureRecordWrite } from "../src/harness/record-operator-fixture.ts";
+ import { makeContext, runCase } from "../src/harness/runner.ts";
+ import { RECORD_CONTEXT_CASES } from "../src/tests/record-context.ts";
+@@ -249,10 +250,11 @@ for (const family of ["page", "sync"] as const) {
+       assert.equal(evidence.length, calls - (status === undefined ? 2 : 1));
+       const last = evidence.at(-1);
+       if (status === undefined) {
+-        assert.ok(evidence.every(({ request }) => request.url !== comparisons[0]));
++        assert.ok(evidence.every((exchange) => requestUrlOnWire(exchange) !== comparisons[0]));
+       } else {
+         assert.ok(last);
+-        assert.equal(last.request.url, comparisons[0]);
++        assert.equal(requestUrlOnWire(last), comparisons[0]);
++        assert.ok([...new URL(last.request.url).searchParams.values()].every((value) => value === "<redacted>"));
+         assert.equal(last.response.status, status);
+         if (behavior === "expired-replay" || behavior === "unavailable-replay") {
+           assert.deepEqual(
+@@ -291,20 +293,21 @@ for (const [family, behavior] of [
+     const evidence = result.evidence ?? [];
+     const replay = evidence.at(-1);
+     assert.ok(replay);
+-    assert.equal(replay.request.url, comparisons[0]);
++    assert.equal(requestUrlOnWire(replay), comparisons[0]);
+     assert.equal(replay.response.status, 400);
+     assert.deepEqual(JSON.parse(replay.response.body ?? "{}"), INVALID_CURSOR);
+     const tokenParam = family === "page" ? "cursor" : "changes_since";
+     const tokenField = family === "page" ? "next_cursor" : "next_changes_since";
+-    const filterQuery = new URL(replay.request.url).searchParams;
++    const filterQuery = new URL(requestUrlOnWire(replay) ?? "").searchParams;
+     assert.equal(filterQuery.get(FILTER), "filter-match");
+     const issued = filterQuery.get(tokenParam);
+     assert.ok(issued);
+     const origin = evidence.find((entry) => JSON.parse(entry.response.body ?? "{}")[tokenField] === issued);
+     assert.ok(origin);
+-    assert.equal(new URL(origin.request.url).searchParams.get(FILTER), null);
+-    for (const { request } of evidence) {
+-      const params = new URL(request.url).searchParams;
++    assert.equal(new URL(requestUrlOnWire(origin) ?? "").searchParams.get(FILTER), null);
++    for (const exchange of evidence) {
++      const { request } = exchange;
++      const params = new URL(requestUrlOnWire(exchange) ?? "").searchParams;
+       assert.equal(params.get("connector_id"), SCOPE.connector_id);
+       assert.equal(params.get("order"), SCOPE.order);
+       assert.equal(request.headers["pdpp-version"], "0.1");
+@@ -312,8 +315,8 @@ for (const [family, behavior] of [
+     }
+     const filteredControlRows = evidence
+       .slice(0, -1)
+-      .filter(({ request }) => {
+-        const params = new URL(request.url).searchParams;
++      .filter((exchange) => {
++        const params = new URL(requestUrlOnWire(exchange) ?? "").searchParams;
+         return params.has(FILTER) && (family === "sync" || params.get("limit") === "1");
+       })
+       .flatMap(({ response }) => {
+diff --git a/packages/conformance-suite/test/processing-negatives.test.ts b/packages/conformance-suite/test/processing-negatives.test.ts
+index 3c0ce582..d4585726 100644
+--- a/packages/conformance-suite/test/processing-negatives.test.ts
++++ b/packages/conformance-suite/test/processing-negatives.test.ts
+@@ -42,7 +42,10 @@ test("captured discovery rejects an unregistered permission independently of reg
+       const verdict = await runCase(discovery, makeContext(adapter, []));
+       assert.equal(verdict.outcome, expected, verdict.detail ?? "");
+       if (expected === "fail") {
+-        assert.ok(verdict.evidence?.[0]?.response.body.includes(unregistered));
++        assert.equal(verdict.detail, "Metadata advertised an unregistered processing permission.");
++        const body = verdict.evidence?.[0]?.response.body ?? "";
++        assert.ok(body.includes("https://fixture.invalid/%3Credacted%3E/%3Credacted%3E"));
++        assert.ok(!body.includes(unregistered));
+         const result = await runCase(cessation, makeContext(adapter, []));
+         assert.equal(result.outcome, "not-verified", result.detail ?? "");
+       }
+diff --git a/packages/conformance-suite/test/report-honesty.test.ts b/packages/conformance-suite/test/report-honesty.test.ts
+index c4e2ced6..c06268b2 100644
+--- a/packages/conformance-suite/test/report-honesty.test.ts
++++ b/packages/conformance-suite/test/report-honesty.test.ts
+@@ -462,7 +462,7 @@ describe("the CLI exit code distinguishes a partial run from a complete pass", (
+     assert.equal(run.stderr, "");
+     const diagnosticText = readFileSync(privateJson, "utf8");
+     for (const sentinel of Object.values(SENTINELS).filter(
+-      (value) => value !== SENTINELS.cookie && value !== SENTINELS.redirect
++      (value) => value !== SENTINELS.cookie && value !== SENTINELS.redirect && value !== SENTINELS.query
+     )) {
+       assert.ok(diagnosticText.includes(sentinel), `The sentinel did not reach private evidence: ${sentinel}`);
+     }
+@@ -479,6 +479,15 @@ describe("the CLI exit code distinguishes a partial run from a complete pass", (
+     assert.ok(location, "the wire fixture must contribute the Location header");
+     assert.equal(new URL(location).searchParams.get("sig"), "<redacted>");
+     assert.ok(!diagnosticText.includes(SENTINELS.redirect));
++    assert.ok(!diagnosticText.includes(SENTINELS.query), "ordinary query values must not reach private reports either");
++    const capturedAttachment = [
++      ...diagnostic.requirements.flatMap((requirement) => requirement.cases),
++      ...diagnostic.clauseCases,
++    ]
++      .flatMap((entry) => entry.evidence ?? [])
++      .map(({ request }) => URL.parse(request.url)?.searchParams.get("attachment"))
++      .find((value) => typeof value === "string");
++    assert.equal(capturedAttachment, "<redacted>");
+ 
+     // biome-ignore lint/suspicious/noBitwiseOperators: mask the standard POSIX permission bits.
+     assert.equal(statSync(privateJson).mode & 0o777, 0o600);
+diff --git a/packages/conformance-suite/src/harness/evidence-routes.ts b/packages/conformance-suite/src/harness/evidence-routes.ts
+new file mode 100644
+index 00000000..93a26607
+--- /dev/null
++++ b/packages/conformance-suite/src/harness/evidence-routes.ts
+@@ -0,0 +1,33 @@
++// Copyright The PDP-Connect Contributors
++// SPDX-License-Identifier: Apache-2.0
++
++export const FIXTURE_AS_PATHS = {
++  metadata: "/.well-known/oauth-authorization-server",
++  par: "/par",
++  authorization: "/authorize",
++  token: "/token",
++  revocation: "/revoke",
++  lifecycle: "/grant-lifecycle",
++};
++
++export const REFERENCE_TOKEN_PATH = "/oauth/token";
++
++export const RESOURCE_METADATA_PATH = "/.well-known/oauth-protected-resource";
++export const CORE_QUERY_BASE = "/v1";
++export const CORE_QUERY_ROUTES = { streams: "/streams", records: "/records", blobs: "/blobs" };
++
++const routeSegments = new Set(
++  [
++    ...Object.values(FIXTURE_AS_PATHS),
++    REFERENCE_TOKEN_PATH,
++    RESOURCE_METADATA_PATH,
++    CORE_QUERY_BASE,
++    ...Object.values(CORE_QUERY_ROUTES),
++  ]
++    .flatMap((path) => path.split("/"))
++    .filter(Boolean)
++);
++
++export function isEvidenceRouteSegment(segment: string): boolean {
++  return routeSegments.has(segment);
++}

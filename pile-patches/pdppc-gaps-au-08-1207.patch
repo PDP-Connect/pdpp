@@ -1,0 +1,105 @@
+diff --git a/packages/conformance-suite/src/tests/authorization-family.ts b/packages/conformance-suite/src/tests/authorization-family.ts
+--- a/packages/conformance-suite/src/tests/authorization-family.ts
++++ b/packages/conformance-suite/src/tests/authorization-family.ts
+@@ -29,6 +29,7 @@
+   shapeCase,
+   withExchangeEvidence,
+ } from "./authorization-family-support.ts";
++import { AUTHORIZATION_LIFECYCLE_TARGET_AU08_CASES } from "./authorization-lifecycle-target-au08-1207.ts";
+ import { judged } from "./case-judgements.ts";
+ import { DATE_RANGE, INSTANT_RANGE, PURPOSE_DESCRIPTION } from "./selection-request-shape.ts";
+ 
+@@ -294,6 +295,7 @@
+   ...AUTHORIZATION_PUSHED_REQUEST_CASES,
+   ...AUTHORIZATION_GRANT_CASES,
+   ...AUTHORIZATION_ADMISSION_CASES,
++  ...AUTHORIZATION_LIFECYCLE_TARGET_AU08_CASES,
+ ].map((testCase) => {
+   const attributed = judged(testCase);
+   return testCase.verdict === "per-record" ? { ...attributed, verdict: "per-record" } : attributed;
+diff --git a/packages/conformance-suite/src/tests/authorization-lifecycle-target-au08-1207.ts b/packages/conformance-suite/src/tests/authorization-lifecycle-target-au08-1207.ts
+new file mode 100644
+--- /dev/null
++++ b/packages/conformance-suite/src/tests/authorization-lifecycle-target-au08-1207.ts
+@@ -0,0 +1,28 @@
++// Copyright The PDP-Connect Contributors
++// SPDX-License-Identifier: Apache-2.0
++
++import type { FamilyCase } from "../harness/runner.ts";
++import { requirementRecord } from "../requirements/records/index.ts";
++
++// These are deployment claims about a specific durability mechanism, not
++// observations a single-process stand-in can make about an assessed target.
++const DURABILITY_INPUTS = {
++  "AS-44a":
++    "Target-bound evidence of terminal-event recording before acknowledgement, plus the declared detected restore and failover inventory and correlated enforcement-history completeness observations for those paths.",
++  "AS-44d":
++    "The assessed deployment's explicit inventory of undetected restore or rollback paths, with evidence tying the identified exception to the declared durability boundary rather than treating an unexplained result as an exception.",
++  "AS-44e":
++    "Target-bound observations of the declared mechanism deciding history completeness after restore or failover, with the known-complete control and the target's closed decision when completeness is not established.",
++} as const;
++
++export const AUTHORIZATION_LIFECYCLE_TARGET_AU08_CASES: readonly FamilyCase<"authorization">[] =
++  Object.entries(DURABILITY_INPUTS).map<FamilyCase<"authorization">>(([id, missingInput]) => ({
++    caseId: `${id}/authorization-family-target-durability-au08`,
++    family: "authorization",
++    requirements: [requirementRecord(id)],
++    async run() {
++      // The current family adapter carries no such target-bound evidence.
++      // A feature flag, static declaration or green stand-in must not supply it.
++      return { outcome: "not-verified", cause: "target", missingInput };
++    },
++  }));
+diff --git a/packages/conformance-suite/test/authorization-lifecycle-target-au08-1207.test.ts b/packages/conformance-suite/test/authorization-lifecycle-target-au08-1207.test.ts
+new file mode 100644
+--- /dev/null
++++ b/packages/conformance-suite/test/authorization-lifecycle-target-au08-1207.test.ts
+@@ -0,0 +1,48 @@
++// Copyright The PDP-Connect Contributors
++// SPDX-License-Identifier: Apache-2.0
++
++import assert from "node:assert/strict";
++import { test } from "node:test";
++import type { FamilyAdapters } from "../src/harness/family.ts";
++import { runFamilyAssertions } from "../src/harness/runner.ts";
++import { buildAssessmentPlan } from "../src/report/plan.ts";
++import { AUTHORIZATION_LIFECYCLE_TARGET_AU08_CASES as cases } from "../src/tests/authorization-lifecycle-target-au08-1207.ts";
++
++test("AU-08 registers only the three deployment-wide AS durability records", () => {
++  const plan = buildAssessmentPlan({ roles: ["authorization-server"] });
++  assert.deepEqual(
++    cases.map((candidate) => candidate.requirements.map(({ id }) => id)),
++    [["AS-44a"], ["AS-44d"], ["AS-44e"]]
++  );
++  for (const candidate of cases) {
++    const entry = plan.entries.find(({ record }) => record.id === candidate.requirements[0].id);
++    assert.equal(entry?.kind, "cases");
++    assert.equal(
++      plan.cases.filter(({ caseId }) => caseId === candidate.caseId).length,
++      1
++    );
++  }
++});
++
++test("AU-08 names the exact missing target observations and never consults a fixture", async () => {
++  const touched: PropertyKey[] = [];
++  const authorization = new Proxy({} as NonNullable<FamilyAdapters["authorization"]>, {
++    get(_target, key) {
++      touched.push(key);
++      throw new Error("No deployment calls are part of this case.");
++    },
++  });
++  const expected = [
++    /recording before acknowledgement.*detected restore and failover/,
++    /explicit inventory of undetected restore or rollback paths/,
++    /known-complete control.*closed decision/,
++  ];
++  for (const [i, candidate] of cases.entries()) {
++    const [result] = await runFamilyAssertions(candidate, { families: { authorization } });
++    assert.ok(result?.outcome === "not-verified");
++    assert.equal(result.cause, "target");
++    assert.match(result.missingInput, expected[i] ?? /(?!)$/);
++    assert.equal(result.caseId, candidate.caseId);
++  }
++  assert.deepEqual(touched, []);
++});

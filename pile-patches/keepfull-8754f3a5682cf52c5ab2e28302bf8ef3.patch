@@ -1,0 +1,213 @@
+diff --git a/packages/conformance-suite/src/harness/client-selection.ts b/packages/conformance-suite/src/harness/client-selection.ts
+index 421a4958..dabfe94e 100644
+--- a/packages/conformance-suite/src/harness/client-selection.ts
++++ b/packages/conformance-suite/src/harness/client-selection.ts
+@@ -60,6 +60,8 @@ export interface ClientFixtureSource {
+ 
+ export interface ClientFixtureStream {
+   readonly consentTime?: { readonly field: string; readonly type: TimeType };
++  /** Source schema allows null at that field; not part of the client grant. */
++  readonly consentTimeAllowsNull?: boolean;
+   readonly cursorField?: string;
+   /** The synthetic default stream resolves opaque view IDs to this field set. */
+   readonly defaultViewFields?: readonly string[];
+diff --git a/packages/conformance-suite/src/harness/families/authorization.ts b/packages/conformance-suite/src/harness/families/authorization.ts
+index ad1b65de..84e9a982 100644
+--- a/packages/conformance-suite/src/harness/families/authorization.ts
++++ b/packages/conformance-suite/src/harness/families/authorization.ts
+@@ -63,6 +63,10 @@ export interface AuthorizationControls extends FamilyControls {
+    */
+   readonly declareEmptyRequiredFloor?: () => Promise<{ readonly stream: string; readonly field: string }>;
+   /** Independently supplied identifier selected by the owner for this client, when observable. */
++  readonly declareNullableConsentDatePair?: () => Promise<{
++    readonly nullable: { readonly stream: string; readonly field: string };
++    readonly nonNullable: { readonly stream: string; readonly field: string };
++  }>;
+   readonly identifierForElection?: (clientId: string) => Promise<string | null>;
+   /** Replace the synthetic persisted state and report whether its reader accepted it. */
+   readonly loadAuthorizationState: (state: unknown) => Promise<boolean>;
+@@ -236,6 +240,7 @@ export const AUTHORIZATION_FAULTS = [
+   "7-1379-7",
+   "6.R1032-1",
+   "5.R879-1",
++  "5.6-13",
+   "S11-data-minimization-2",
+   "6.R1286-1",
+   "6.R1288-1",
+diff --git a/packages/conformance-suite/src/harness/standins/authorization-review.ts b/packages/conformance-suite/src/harness/standins/authorization-review.ts
+index c94a5b71..995efeda 100644
+--- a/packages/conformance-suite/src/harness/standins/authorization-review.ts
++++ b/packages/conformance-suite/src/harness/standins/authorization-review.ts
+@@ -167,7 +167,9 @@ function escapeHtml(value: string): string {
+     .replaceAll("'", "&#39;");
+ }
+ 
+-function timeDisclosure(streams: readonly FixtureStreamGrant[], showCrossing: boolean): string {
++function timeDisclosure(
++  streams: readonly FixtureStreamGrant[], showCrossing: boolean, nullableDateStreams: ReadonlySet<string>
++): string {
+   return streams
+     .flatMap(({ name, time_constraint: range }) => {
+       if (!range) {
+@@ -186,6 +188,7 @@ function timeDisclosure(streams: readonly FixtureStreamGrant[], showCrossing: bo
+           ? ["Matching records can contain data from outside the selected window."]
+           : []),
+         ...(showCrossing ? ["The app can see records leave this window."] : []),
++        ...(nullableDateStreams.has(name) ? ["Records without a date value are not included."] : []),
+       ];
+     })
+     .join(" ");
+@@ -245,7 +248,8 @@ export function renderReview(
+   options: { readonly language?: string; readonly expiresAt?: string },
+   fault?: AuthorizationFault,
+   identity: { readonly names: IdentityNames; readonly trusted: boolean } = { names: {}, trusted: false },
+-  declarationText?: string
++  declarationText?: string,
++  nullableDateStreams: ReadonlySet<string> = new Set()
+ ) {
+   const display = inlineDisplay(params);
+   const inlineName = typeof display?.name === "string" && display.name.trim() ? display.name : undefined;
+@@ -273,7 +277,10 @@ export function renderReview(
+       ? chosenLabel(localized, fault)
+       : { member: "display.name", language: null, text: declarationText };
+   const statements = disclosure(terms.retention, fault);
+-  const timeExplanation = timeDisclosure(terms.streams, terms.access_mode === "continuous" && fault !== "AS-28a");
++  const timeExplanation = timeDisclosure(
++    terms.streams, terms.access_mode === "continuous" && fault !== "AS-28a",
++    fault === "5.6-13" ? new Set() : nullableDateStreams
++  );
+   const shown = omitSeededTerm(
+     {
+       accessMode: terms.access_mode,
+diff --git a/packages/conformance-suite/src/harness/standins/authorization.ts b/packages/conformance-suite/src/harness/standins/authorization.ts
+index 6d55c84a..47629b10 100644
+--- a/packages/conformance-suite/src/harness/standins/authorization.ts
++++ b/packages/conformance-suite/src/harness/standins/authorization.ts
+@@ -896,7 +896,10 @@ export function createAuthorizationStandIn(
+       const subjectId = elections.get(clientId) === "chosen" ? CHOSEN_IDENTIFIER : pairwiseSubject;
+       const identity = clientId === client.id ? registeredIdentity : undefined;
+       const rendered =
+-        terms && renderReview(params, clientId, terms, detail, choice, fault, identity, declarationLabel);
++        terms && renderReview(
++          params, clientId, terms, detail, choice, fault, identity, declarationLabel,
++          new Set(declaration.streams.filter((stream) => stream.consentTimeAllowsNull).map(({ name }) => name))
++        );
+       const shown = rendered ? { ...rendered.shown, subjectId, ...(grantors ? { grantors } : {}) } : null;
+       const artifact = shown
+         ? structuredClone({
+@@ -1134,6 +1137,23 @@ export function createAuthorizationStandIn(
+         };
+         return { version, addedField };
+       },
++      async declareNullableConsentDatePair() {
++        const field = "observed_date";
++        const nullable = "fixture_nullable_consent_date";
++        const nonNullable = "fixture_nonnullable_consent_date";
++        if (!currentDeclaration.streams.some(({ name }) => name === nullable)) {
++          const timed = [nullable, nonNullable].map((name) => ({
++            name,
++            fields: [FIXTURE.floor, field],
++            requiredFields: [FIXTURE.floor, field],
++            instanceIds: ["instance-a"],
++            consentTime: { field, type: "date" as const },
++            consentTimeAllowsNull: name === nullable,
++          }));
++          currentDeclaration = { ...currentDeclaration, streams: [...currentDeclaration.streams, ...timed] };
++        }
++        return { nullable: { stream: nullable, field }, nonNullable: { stream: nonNullable, field } };
++      },
+       async declareEmptyRequiredFloor() {
+         const stream = { ...EMPTY_FLOOR_STREAM, instanceIds: ["instance-a"], requiredFields: [] };
+         if (!currentDeclaration.streams.some(({ name }) => name === stream.name)) {
+diff --git a/packages/conformance-suite/src/tests/authorization-family-admission.ts b/packages/conformance-suite/src/tests/authorization-family-admission.ts
+index 44803611..71792880 100644
+--- a/packages/conformance-suite/src/tests/authorization-family-admission.ts
++++ b/packages/conformance-suite/src/tests/authorization-family-admission.ts
+@@ -298,6 +298,33 @@ const processingAuthority: FamilyCase<"authorization"> = {
+ };
+ 
+ export const AUTHORIZATION_ADMISSION_CASES = [
++  defineAuthorizationCase(["5.6-13"], "nullable-consent-date-disclosure", async (family) => {
++    const prepare = input(family.controls?.declareNullableConsentDatePair, "Matched source-declared nullable and non-nullable consent dates");
++    const { nullable, nonNullable } = await prepare();
++    const reviewBoundDate = async ({ stream, field }: typeof nullable) => {
++      const since = "2026-01-01";
++      const { review } = await stage(family, selection({
++        streams: [{ name: stream, fields: [field], time_range: { since } }],
++      }), { language: "en" });
++      const rendered = input(review.renderedHtml, "Rendered English owner review");
++      const bound = review.shown?.streams.some((item) =>
++        item.name === stream && item.time_constraint?.field === field && item.time_constraint.since === since
++      );
++      return { rendered, bound };
++    };
++    const nullableSample = await reviewBoundDate(nullable);
++    const nonNullableSample = await reviewBoundDate(nonNullable);
++    input(nullableSample.bound && nonNullableSample.bound ? true : undefined, "Both matched time-bounded owner review controls");
++    const exclusion = /records without (?:a |the )?(?:date )?value (?:are not included|are excluded)/iu;
++    // This stand-in exercises a bounded date with and without null in the source schema. No general rendering claim.
++    return observed(
++      "Rendered owner review: bounded nullable date and matched non-nullable date",
++      exclusion.test(nullableSample.rendered) && !exclusion.test(nonNullableSample.rendered),
++      "The nullable date sample says that records without a value are excluded; the matched non-nullable date sample does not need that notice.",
++      "The rendered samples did not distinguish the nullable date exclusion from its non-nullable control."
++    );
++  }),
++
+   defineAuthorizationCase(["AS-12"], "declared-view-field-membership", async (family) => {
+     const registry = input(family.declarations, "Operator declaration admission control");
+     const withView = (field: string) => ({
+diff --git a/packages/conformance-suite/test/assessment-plan.test.ts b/packages/conformance-suite/test/assessment-plan.test.ts
+index 0ce630fc..7124adb9 100644
+--- a/packages/conformance-suite/test/assessment-plan.test.ts
++++ b/packages/conformance-suite/test/assessment-plan.test.ts
+@@ -402,7 +402,7 @@ test("a sampled client case with no recorded examples cannot pass the record", (
+   assert.equal(verified.testedOn?.[0]?.exchanges[0]?.operation, "POST /token");
+ });
+ 
+-test("the assessment plan leaves 72 authorization-server, 141 resource-server and no client records without cases", () => {
++test("the assessment plan leaves 71 authorization-server, 141 resource-server and no client records without cases", () => {
+   // Before the bridge: 635 and 424. The bridge took them to 370 and 305; the family cases that
+   // decide records directly took them to 325 and 294. Reporting a MAY record with no case as optional took them to 280
+   // and 271. The second round of record groups (selection, request validation, metadata, grant shape, consent display,
+@@ -419,7 +419,8 @@ test("the assessment plan leaves 72 authorization-server, 141 resource-server an
+   // buildAssessmentPlan with every group merged: 75. The resource-server count is unchanged at 191.
+   const gaps = (role: (typeof CORE_ROLES)[number]) =>
+     buildAssessmentPlan({ roles: [role] }).entries.filter((entry) => entry.kind === "gap").length;
+-  assert.equal(gaps("authorization-server"), 72);
++  // The nullable consent-date disclosure sample closes 5.6-13 only.
++  assert.equal(gaps("authorization-server"), 71);
+   // The owner-query family closes seventeen records, including both owner sync arms.
+   assert.equal(gaps("resource-server"), 141);
+   assert.equal(gaps("client"), 0);
+diff --git a/packages/conformance-suite/test/pdpp-suite-as-metadata-and-admission-1208e.test.ts b/packages/conformance-suite/test/pdpp-suite-as-metadata-and-admission-1208e.test.ts
+new file mode 100644
+index 00000000..05827def
+--- /dev/null
++++ b/packages/conformance-suite/test/pdpp-suite-as-metadata-and-admission-1208e.test.ts
+@@ -0,0 +1,25 @@
++// Copyright The PDP-Connect Contributors
++// SPDX-License-Identifier: Apache-2.0
++
++import assert from "node:assert/strict";
++import { test } from "node:test";
++import { runFamilyCase } from "../src/harness/runner.ts";
++import { createAuthorizationStandIn } from "../src/harness/standins/authorization.ts";
++import { AUTHORIZATION_CASES } from "../src/tests/authorization-family.ts";
++
++test("nullable consent date has a deciding clean/fault oracle with independent controls", async () => {
++  const testCase = AUTHORIZATION_CASES.find(({ caseId }) =>
++    caseId === "5.6-13/authorization-family-nullable-consent-date-disclosure"
++  );
++  assert.ok(testCase, "the base suite has no deciding case for 5.6-13");
++  assert.deepEqual(testCase.requirements.map(({ id }) => id), ["5.6-13"]);
++  const clean = createAuthorizationStandIn();
++  assert.equal((await runFamilyCase(testCase, { families: { authorization: clean } })).outcome, "pass");
++
++  const faulted = createAuthorizationStandIn();
++  faulted.fault("5.6-13");
++  assert.equal((await runFamilyCase(testCase, { families: { authorization: faulted } })).outcome, "fail");
++  const sibling = AUTHORIZATION_CASES.find(({ caseId }) => caseId === "6.11-4/authorization-family-sole-field-wildcard");
++  assert.ok(sibling);
++  assert.equal((await runFamilyCase(sibling, { families: { authorization: faulted } })).outcome, "pass");
++});

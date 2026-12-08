@@ -1,0 +1,148 @@
+diff --git a/packages/conformance-suite/src/tests/authorization-family.ts b/packages/conformance-suite/src/tests/authorization-family.ts
+--- a/packages/conformance-suite/src/tests/authorization-family.ts
++++ b/packages/conformance-suite/src/tests/authorization-family.ts
+@@ -14,6 +14,7 @@
+ import { AUTHORIZATION_GRANT_CASES, issue } from "./authorization-family-grants.ts";
+ import { AUTHORIZATION_PUSHED_REQUEST_CASES } from "./authorization-family-pushed-requests.ts";
+ import { AUTHORIZATION_REVIEW_CASES } from "./authorization-family-review.ts";
++import { AUTHORIZATION_LIFECYCLE_AU_05_CASES } from "./lifecycle-target-inputs-au-05.ts";
+ import {
+   accepted,
+   defineAuthorizationCase,
+@@ -294,6 +295,7 @@
+   ...AUTHORIZATION_PUSHED_REQUEST_CASES,
+   ...AUTHORIZATION_GRANT_CASES,
+   ...AUTHORIZATION_ADMISSION_CASES,
++  ...AUTHORIZATION_LIFECYCLE_AU_05_CASES,
+ ].map((testCase) => {
+   const attributed = judged(testCase);
+   return testCase.verdict === "per-record" ? { ...attributed, verdict: "per-record" } : attributed;
+diff --git a/packages/conformance-suite/src/tests/lifecycle-target-inputs-au-05.ts b/packages/conformance-suite/src/tests/lifecycle-target-inputs-au-05.ts
+new file mode 100644
+--- /dev/null
++++ b/packages/conformance-suite/src/tests/lifecycle-target-inputs-au-05.ts
+@@ -0,0 +1,124 @@
++// Copyright The PDP-Connect Contributors
++// SPDX-License-Identifier: Apache-2.0
++
++import type { FamilyCase } from "../harness/runner.ts";
++import { requirementRecord } from "../requirements/records/index.ts";
++
++// The typed authorization family has no lifecycle observation/control fixture.
++// Listing the deciding target input is not evidence of support or conformance.
++export const AUTHORIZATION_LIFECYCLE_AU_05_INPUTS = [
++  [
++    "7.15-4b",
++    "Authenticated owner notice after AS-initiated ending: ending reason and disposition still offered until the owner chooses.",
++  ],
++  [
++    "7.15-9b",
++    "Isolated owner-action decision and before/after disposition record showing whether omitted disposition was rejected without any default.",
++  ],
++  ["7.15-11", "Authenticated keep-choice presentation containing both surviving-use terms and the retention limit."],
++  ["7.15-12", "Authenticated delete-choice presentation containing the applicable Core Erasure statements."],
++  [
++    "7-1578-0",
++    "Deployed owner-choice capability and authenticated presentation of optional advance deletion election.",
++  ],
++  [
++    "7-1650-0",
++    "Independently correlated erasure-effective boundary and processing-authority decision for the same client and covered data, under its defining profile.",
++  ],
++  [
++    "7-1652-0",
++    "Sanitized durable instruction evidence distinguishing acceptance from first return in a lifecycle answer.",
++  ],
++  [
++    "7.18-28",
++    "Authenticated owner statement for a processing grant distinguishing permitted retention from new use or processing authority.",
++  ],
++  ["7.18-29", "Authenticated owner statement distinguishing conforming-client duties from proof of remote deletion."],
++  [
++    "7-1654-1",
++    "Authenticated displayed deletion date, if the option is used, and the independently reported receipt time on which it is based.",
++  ],
++  [
++    "7-1692-0",
++    "Captured successful RFC 8414 metadata from the assessed OAuth lifecycle implementation showing the advertised lifecycle endpoint member.",
++  ],
++  [
++    "7-1716-0",
++    "Deployed lifecycle compromise-policy capability or authenticated control evidence, without credential values.",
++  ],
++  [
++    "7-1717-0",
++    "Independently observed isolated lifecycle recovery outcome, unchanged grant inventory and absence of granted read access.",
++  ],
++  [
++    "7-1718-0",
++    "Sanitized isolated persisted credential representation and verified storage schema for lifecycle authentication, without raw credentials.",
++  ],
++  [
++    "7.21-21b",
++    "Clocked isolated lifecycle admission evidence for each client and grant over a declared retry interval.",
++  ],
++  [
++    "7-1808-3",
++    "Isolated recovery-token lifecycle observation and the independently recorded expiry policy, including how absent expiry is handled.",
++  ],
++  [
++    "7.L1808-1",
++    "Independent first authenticated receipt and deletion-bound timestamps, correlated with the recovery credential's lifecycle-write validity evidence.",
++  ],
++  [
++    "7-1714-0",
++    "Authorized independent attestation of lifecycle-write authentication decisions and corresponding isolated audit evidence.",
++  ],
++  [
++    "7-1714-3",
++    "Isolated lifecycle-write verdict evidence for terminal authentication states, with credential values omitted.",
++  ],
++  [
++    "7-1720-0",
++    "Sanitized successful lifecycle response capture containing the observed HTTP status, media type and cache-control headers.",
++  ],
++  [
++    "7-1720-1",
++    "Sanitized successful lifecycle response and matching requested grant order, showing the exact envelope, cardinality and ordering.",
++  ],
++  ["7-1731-0", "Independently recorded first ending and subsequent lifecycle state and time for the same grant."],
++  [
++    "7-1731-3",
++    "Before/after isolated lifecycle snapshots showing whether a later action changed an already ended grant's read state or ending time.",
++  ],
++  ["7-1739-0", "Sanitized request-level failure response with the observed RFC 6749 error envelope."],
++  [
++    "7-1739-1",
++    "Independently classified request-level failure captures with the observed HTTP statuses and stable OAuth error codes.",
++  ],
++  [
++    "7-1739-2",
++    "Sanitized lifecycle credential-refusal response captures and independently validated categories, without credential values or probe details.",
++  ],
++  [
++    "7-1739-3",
++    "Isolated ordered-state unavailability observation correlated with the lifecycle response status, error and retry header.",
++  ],
++  [
++    "7-1746-2",
++    "Recorded advance instruction and independently observed grant ending, with matching instruction effective time.",
++  ],
++  [
++    "7-1746-3",
++    "Before/after instruction identity and clocks with the returned effective instruction from the deciding lifecycle response.",
++  ],
++  [
++    "7-1746-4",
++    "Recorded new instruction with acceptance and effective times, independently tied to the durable request commit time.",
++  ],
++] as const;
++
++/** A one-record case per input; no borrowed verdict or synthetic pass. */
++export const AUTHORIZATION_LIFECYCLE_AU_05_CASES: readonly FamilyCase<"authorization">[] =
++  AUTHORIZATION_LIFECYCLE_AU_05_INPUTS.map(([id, missingInput]) => ({
++    caseId: `${id}/authorization-family-lifecycle-au-05-target-input`,
++    family: "authorization",
++    requirements: [requirementRecord(id)],
++    run: async () => ({ outcome: "not-verified", cause: "target", missingInput }),
++  }));

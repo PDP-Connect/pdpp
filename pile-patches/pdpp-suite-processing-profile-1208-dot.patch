@@ -1,0 +1,194 @@
+diff --git a/packages/conformance-suite/src/tests/authorization-family.ts b/packages/conformance-suite/src/tests/authorization-family.ts
+--- a/packages/conformance-suite/src/tests/authorization-family.ts
++++ b/packages/conformance-suite/src/tests/authorization-family.ts
+@@ -15,6 +15,7 @@
+ import { AUTHORIZATION_GRANT_CASES, issue } from "./authorization-family-grants.ts";
+ import { AUTHORIZATION_PUSHED_REQUEST_CASES } from "./authorization-family-pushed-requests.ts";
+ import { AUTHORIZATION_REVIEW_CASES } from "./authorization-family-review.ts";
++import { PROCESSING_ABSENCE_RECORDS, processingAbsenceOutcomes } from "./authorization-profile-absence.ts";
+ import {
+   accepted,
+   defineAuthorizationCase,
+@@ -214,7 +215,7 @@
+   },
+   {
+     ...defineAuthorizationCase(
+-      ["AS-14a", "AS-14b", "AS-14c", "6.8-1", "6.8-2"],
++      ["AS-14a", "AS-14b", "AS-14c", "6.8-1", "6.8-2", ...PROCESSING_ABSENCE_RECORDS],
+       "closed-processing-permissions",
+       async (family) => {
+         const metadata = await discovery(family);
+@@ -248,9 +249,10 @@
+           throw new MissingFamilyInput("A decoded decision for each unsupported-permission probe");
+         }
+         const advertisedSupported =
+-          Array.isArray(supported) &&
+-          !supported.includes(processing) &&
+-          !supported.includes("https://conformance.invalid/processing/unregistered");
++          supported === undefined ||
++          (Array.isArray(supported) &&
++            !supported.includes(processing) &&
++            !supported.includes("https://conformance.invalid/processing/unregistered"));
+         const evidence = await exchangeEvidence(controlResponse, ...refused);
+         const aggregate = failed
+           ? observed(
+@@ -285,6 +287,7 @@
+             "AS-14c": withExchangeEvidence(aggregate, evidence),
+             "6.8-1": withExchangeEvidence(malformedRejected, evidence),
+             "6.8-2": withExchangeEvidence(noSubstitution, evidence),
++            ...processingAbsenceOutcomes(metadata, aggregate.outcome === "pass" && evidence.every(({ decisive }) => decisive)),
+           },
+         };
+       }
+diff --git a/packages/conformance-suite/src/tests/processing-profiles.ts b/packages/conformance-suite/src/tests/processing-profiles.ts
+--- a/packages/conformance-suite/src/tests/processing-profiles.ts
++++ b/packages/conformance-suite/src/tests/processing-profiles.ts
+@@ -22,6 +22,7 @@
+ // The locked Core defines no active AI training or independent-recipient permission.
+ // Adapters cannot install registrations. The case-oracle-only contract lives under test/.
+ const REGISTERED: readonly ProcessingRegistration[] = [];
++export const hasRegisteredProcessingPermissions = (): boolean => REGISTERED.length > 0;
+ export function isRegisteredProcessingPermission(uri: string): boolean {
+   return REGISTERED.some(({ permission }) => permission === uri);
+ }
+diff --git a/packages/conformance-suite/test/authorization-family.test.ts b/packages/conformance-suite/test/authorization-family.test.ts
+--- a/packages/conformance-suite/test/authorization-family.test.ts
++++ b/packages/conformance-suite/test/authorization-family.test.ts
+@@ -12,6 +12,7 @@
+ import { buildAssessmentReport } from "../src/report/result.ts";
+ import { AUTHORIZATION_CASES, AUTHORIZATION_EVIDENCE_GAPS } from "../src/tests/authorization-family.ts";
+ 
++import { PROCESSING_ABSENCE_RECORDS } from "../src/tests/authorization-profile-absence.ts";
+ const DECLARATION_CONTROL = /declaration admission control/iu;
+ const OWNER_ELIGIBILITY_CONTROL = /owner eligibility control/iu;
+ const REQUIRES_NO_FIELD = /requires no field/u;
+@@ -61,8 +62,8 @@
+   "AS-56a/authorization-family-independent-recipient-disclosure": ["AS-56d"],
+ };
+ const expectedUnjudged = (testCase: FamilyCase<"authorization">) => EXPECTED_UNJUDGED[testCase.caseId] ?? [];
+-// Conditional records the stand-in's issued grant shows absent their Core condition: not applicable on that grant.
+-const NOT_APPLICABLE_ON_STAND_IN = ["7-1389-5", "7-1391-6"] as const;
++// A negative capability observation is conditional; the unregistered/unsupported refusal tests still run.
++const NOT_APPLICABLE_ON_STAND_IN = ["7-1389-5", "7-1391-6", ...PROCESSING_ABSENCE_RECORDS] as const;
+ const isNotApplicableOnStandIn = (caseId: string) =>
+   NOT_APPLICABLE_ON_STAND_IN.some((record) => caseId.endsWith(`@${record}`));
+ 
+diff --git a/packages/conformance-suite/src/tests/authorization-profile-absence.ts b/packages/conformance-suite/src/tests/authorization-profile-absence.ts
+new file mode 100644
+--- /dev/null
++++ b/packages/conformance-suite/src/tests/authorization-profile-absence.ts
+@@ -0,0 +1,52 @@
++// Copyright The PDP-Connect Contributors
++// SPDX-License-Identifier: Apache-2.0
++
++import { captureBodyShape } from "../harness/http-evidence-shape.ts";
++import type { AssertionOutcome } from "../report/result.ts";
++import { requirementRecord } from "../requirements/records/index.ts";
++import { hasRegisteredProcessingPermissions } from "./processing-profiles.ts";
++
++// Locked Core 1119–1126, 1144–1146, 1166. Do not turn an unsupported request's
++// rejection obligation or the ordinary grant's no-permission duty into Not applicable.
++export const PROCESSING_ABSENCE_RECORDS = [
++  "AS-36a",
++  "AS-36b",
++  "AS-36c",
++  "AS-36e",
++  "AS-36f",
++  "AS-36g",
++  "AS-37a",
++  "AS-37e",
++  "6.8-22-mn",
++  "7-1650-0",
++  "6.R1289-1",
++  "6.R1296-1",
++] as const;
++
++export function processingAbsenceOutcomes(
++  metadata: Readonly<Record<string, unknown>>,
++  decidedWithoutProcessing: boolean
++): Readonly<Record<string, AssertionOutcome>> {
++  const advertised = metadata.pdpp_processing_permissions_supported;
++  const absent =
++    decidedWithoutProcessing &&
++    !hasRegisteredProcessingPermissions() &&
++    (advertised === undefined || (Array.isArray(advertised) && advertised.length === 0));
++  const shape = captureBodyShape(metadata, true);
++  return Object.fromEntries(
++    PROCESSING_ABSENCE_RECORDS.map((id): [string, AssertionOutcome] => {
++      const { trigger } = requirementRecord(id);
++      if (!absent || trigger.kind === "unconditional") {
++        return [id, { outcome: "not-verified", missingInput: "A confirmed empty permission advertisement and refusal evidence, or the applicable registered profile exchange." }];
++      }
++      return [id, {
++        outcome: "not-applicable",
++        condition: { coreLine: trigger.coreLine, condition: trigger.condition },
++        evidence: [{
++          source: "AS discovery and closed permission decisions (Core 1124, 1144–1146, 1166)",
++          observation: `No processing permission is registered or advertised; the ordinary control and the refusals were observed. Metadata shape: ${shape}`,
++        }],
++      }];
++    })
++  );
++}
+diff --git a/packages/conformance-suite/test/pdpp-suite-processing-profile.test.ts b/packages/conformance-suite/test/pdpp-suite-processing-profile.test.ts
+new file mode 100644
+--- /dev/null
++++ b/packages/conformance-suite/test/pdpp-suite-processing-profile.test.ts
+@@ -0,0 +1,57 @@
++// Copyright The PDP-Connect Contributors
++// SPDX-License-Identifier: Apache-2.0
++
++import assert from "node:assert/strict";
++import { test } from "node:test";
++import { runFamilyAssertions } from "../src/harness/runner.ts";
++import { createAuthorizationStandIn } from "../src/harness/standins/authorization.ts";
++import { buildAssessmentPlan } from "../src/report/plan.ts";
++import { requirementRecord } from "../src/requirements/records/index.ts";
++import { AUTHORIZATION_CASES } from "../src/tests/authorization-family.ts";
++
++const IDS = [
++  "AS-36a",
++  "AS-36b",
++  "AS-36c",
++  "AS-36e",
++  "AS-36f",
++  "AS-36g",
++  "AS-37a",
++  "AS-37e",
++  "6.8-22-mn",
++  "7-1650-0",
++  "6.R1289-1",
++  "6.R1296-1",
++] as const;
++const CASE_ID = "AS-14a/authorization-family-closed-processing-permissions";
++const testCase = () => {
++  const value = AUTHORIZATION_CASES.find(({ caseId }) => caseId === CASE_ID);
++  assert.ok(value);
++  return value;
++};
++
++test("locked Core processing conditions are inapplicable only on decided empty inventory", async () => {
++  const family = createAuthorizationStandIn();
++  const outcomes = await runFamilyAssertions(testCase(), { families: { authorization: family } });
++  const plan = buildAssessmentPlan({ roles: ["authorization-server"] });
++  for (const id of IDS) {
++    const caseId = `${CASE_ID}@${id}`;
++    const result = outcomes.find((entry) => entry.caseId === caseId);
++    const { trigger } = requirementRecord(id);
++    assert.ok(trigger.kind !== "unconditional");
++    assert.ok(result && result.outcome === "not-applicable", id);
++    assert.deepEqual(result.condition, { coreLine: trigger.coreLine, condition: trigger.condition });
++    assert.ok(result.evidence.length > 0);
++    assert.ok(plan.cases.some((entry) => entry.caseId === caseId), id);
++  }
++  const unsupported = outcomes.find((entry) => entry.caseId === `${CASE_ID}@AS-14a`);
++  assert.equal(unsupported?.outcome, "pass");
++});
++
++test("advertising the reserved profile fails the refusal gate and cannot establish absence", async () => {
++  const family = createAuthorizationStandIn();
++  family.fault("6.9-7");
++  const outcomes = await runFamilyAssertions(testCase(), { families: { authorization: family } });
++  assert.equal(outcomes.find((entry) => entry.caseId === `${CASE_ID}@AS-14a`)?.outcome, "fail");
++  assert.equal(outcomes.filter((entry) => entry.outcome === "not-applicable").length, 0);
++});

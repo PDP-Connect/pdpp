@@ -1,0 +1,209 @@
+diff --git a/packages/conformance-suite/src/harness/families/resources.ts b/packages/conformance-suite/src/harness/families/resources.ts
+index f2f027cf..20acff56 100644
+--- a/packages/conformance-suite/src/harness/families/resources.ts
++++ b/packages/conformance-suite/src/harness/families/resources.ts
+@@ -357,6 +357,13 @@ export interface ResourcesFamily extends ConformanceFamily<"resources", Resource
+     readonly ownerBefore: boolean | null;
+     readonly ownerAfter: boolean | null;
+   } | null>;
++  /**
++   * Arrange a disposable owner-scope witness via distinct owner subjects, sources and connections.
++   * Issue genuinely scoped owner bearers, and expose normal protected reads under the current
++   * declaration. Each subject witness must resolve without an instance selector. Blob-scope
++   * probes additionally need scoped blob fetch; a query filter never establishes bearer scope.
++   */
++  readonly openOwnerScope?: () => Promise<OwnerQueryFixture>;
+   /** Owner bearer for this store, when the adapter issues one. */
+   readonly ownerToken?: string;
+   /**
+diff --git a/packages/conformance-suite/src/harness/standins/resources-owner.ts b/packages/conformance-suite/src/harness/standins/resources-owner.ts
+index b74654a1..76cc6fef 100644
+--- a/packages/conformance-suite/src/harness/standins/resources-owner.ts
++++ b/packages/conformance-suite/src/harness/standins/resources-owner.ts
+@@ -509,7 +509,13 @@ export function ownerReads(
+     });
+ 
+   // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: the route switch keeps each operation's scope and protocol refusal together.
+-  function read(exchange: Exchange, scope: OwnerScope, origin: string, fault?: ResourceFault): Reply | undefined {
++  function read(
++    exchange: Exchange,
++    scope: OwnerScope,
++    origin: string,
++    fault?: ResourceFault,
++    wrongSubjectDetail = false
++  ): Reply | undefined {
+     const requestId = `stand-in-${randomBytes(4).toString("hex")}`;
+     try {
+       const path = resourcePath(BASE, exchange.path);
+@@ -584,7 +590,14 @@ export function ownerReads(
+       if (!instance && bindings.size > 1) {
+         throw new QueryError("invalid_request", "instance_id");
+       }
+-      const row = rows.find(
++      const detailRows = wrongSubjectDetail && path.name === scopeProbeStream
++        ? records.filter((row) =>
++            row.stream === path.name && scope.bindings.some(
++              (binding) => binding.source_id === row.sourceId && binding.rs_instance === row.instance_id
++            )
++          )
++        : rows;
++      const row = detailRows.find(
+         (candidate) =>
+           "id" in path &&
+           candidate.id === path.id &&
+diff --git a/packages/conformance-suite/src/harness/standins/resources.ts b/packages/conformance-suite/src/harness/standins/resources.ts
+index 6daca833..7866092c 100644
+--- a/packages/conformance-suite/src/harness/standins/resources.ts
++++ b/packages/conformance-suite/src/harness/standins/resources.ts
+@@ -94,6 +94,7 @@ export async function startResourceStandIn(
+     readonly producer?: ProducerFault;
+     readonly revision?: RevisionFault;
+     readonly ownerFilter?: OwnerFilterFault;
++    readonly ownerScope?: "wrong-subject-detail";
+   } = {}
+ ): Promise<ResourceStandIn> {
+   // Positive control for item shape, not an independently validated profile.
+@@ -379,7 +380,13 @@ export async function startResourceStandIn(
+         }
+         const served =
+           (admission?.owner &&
+-            owners.read(ownerFilterFault ? faultOwnerFilter(next) : next, admission.owner, frontUrl, active)) ??
++            owners.read(
++              ownerFilterFault ? faultOwnerFilter(next) : next,
++              admission.owner,
++              frontUrl,
++              active,
++              faults.ownerScope === "wrong-subject-detail"
++            )) ??
+           (await forward(next));
+         const body = object(parseJson(served.body));
+         for (const member of ["next_cursor", "next_changes_since"]) {
+@@ -622,6 +629,7 @@ export async function startResourceStandIn(
+       ],
+     },
+     ownerToken,
++    openOwnerScope: () => Promise.resolve(owned.fixture),
+     publishTimeRevision: (revision) => {
+       if (!declaration) {
+         throw new Error("The disposable source has no declaration.");
+diff --git a/packages/conformance-suite/src/tests/resource-family-owner-query.ts b/packages/conformance-suite/src/tests/resource-family-owner-query.ts
+index 4e63b40b..bfcbd844 100644
+--- a/packages/conformance-suite/src/tests/resource-family-owner-query.ts
++++ b/packages/conformance-suite/src/tests/resource-family-owner-query.ts
+@@ -9,6 +9,7 @@ import { MissingFamilyInput } from "../harness/runner.ts";
+ import {
+   dataOf,
+   decodedListReply,
++  decodedRecordReply,
+   defineCase,
+   errorOf,
+   grantOf,
+@@ -679,7 +680,38 @@ const syncViewBinding: Inspect = async (probe) => {
+   }
+ };
+ 
++const foreignOwnerDetail = defineCase("owner-detail-refuses-another-subject", ["8.4-4b"], async (family) => {
++  const open = input(family.openOwnerScope, "Target exposes no openOwnerScope with scoped owner token issuance");
++  const { scope } = await open();
++  const owner = input(family.ownerToken, "An owner bearer for the disposable subject-scope fixture");
++  const foreign = input(scope.outside.find(({ boundary }) => boundary === "subject"), "A distinct subject's owner bearer and readable record");
++  if (foreign.token === owner || foreign.id === scope.inside) {
++    throw new MissingFamilyInput("Independently scoped owner subjects with distinct seeded record identifiers");
++  }
++  const probe = new OwnerProbe(family, owner, "Owner detail under independently issued subject scopes");
++  const detail = (id: string, token: string) =>
++    probe.get(family, `${listPath(scope.stream)}/${encodeURIComponent(id)}`, { token });
++  const own = await detail(scope.inside, owner);
++  probe.control(decodedRecordReply(own, scope.inside), "the first owner's own record", own);
++  const other = await detail(foreign.id, foreign.token);
++  probe.control(decodedRecordReply(other, foreign.id), "the second owner's own record", other);
++  const crossed = await detail(foreign.id, owner);
++  const code = errorOf(crossed).code;
++  probe.expectDecision(
++    resourceDecision(
++      crossed,
++      () => (crossed.status === 403 && code === "insufficient_scope") || (crossed.status === 404 && code === "not_found"),
++      "A decoded scope refusal or record returned for the same second-owner request",
++      decodedRecordReply(crossed, foreign.id)
++    ),
++    "The resource server refused the second owner's record under the first owner's bearer.",
++    "The resource server did not refuse the second owner's readable record under the first owner's bearer."
++  );
++  return probe.outcome();
++});
++
+ export const OWNER_QUERY_CASES = [
++  foreignOwnerDetail,
+   ownerCase("owner-view-fields-mutex", [
+     ["8.L2222b", mutex],
+     ["8.L2223d", mutex],
+diff --git a/packages/conformance-suite/test/assessment-plan.test.ts b/packages/conformance-suite/test/assessment-plan.test.ts
+index 0185489a..eab9c978 100644
+--- a/packages/conformance-suite/test/assessment-plan.test.ts
++++ b/packages/conformance-suite/test/assessment-plan.test.ts
+@@ -402,7 +402,7 @@ test("a sampled client case with no recorded examples cannot pass the record", (
+   assert.equal(verified.testedOn?.[0]?.exchanges[0]?.operation, "POST /token");
+ });
+ 
+-test("the assessment plan leaves 62 authorization-server, 96 resource-server and no client records without cases", () => {
++test("the assessment plan leaves 62 authorization-server, 95 resource-server and no client records without cases", () => {
+   // Before the bridge: 635 and 424. The bridge took them to 370 and 305; the family cases that
+   // decide records directly took them to 325 and 294. Reporting a MAY record with no case as optional took them to 280
+   // and 271. The second round of record groups (selection, request validation, metadata, grant shape, consent display,
+@@ -422,7 +422,8 @@ test("the assessment plan leaves 62 authorization-server, 96 resource-server and
+   // The current-authentication lifecycle write has a deciding case.
+   assert.equal(gaps("authorization-server"), 62);
+   // Producer writes, declaration revisions and owner filters decide twelve more resource-server records.
+-  assert.equal(gaps("resource-server"), 96);
++  // Direct record reads under two independently scoped owner bearers decide 8.4-4b.
++  assert.equal(gaps("resource-server"), 95);
+   assert.equal(gaps("client"), 0);
+ });
+ 
+diff --git a/packages/conformance-suite/test/capability-owner-scope.test.ts b/packages/conformance-suite/test/capability-owner-scope.test.ts
+new file mode 100644
+index 00000000..31bbcda3
+--- /dev/null
++++ b/packages/conformance-suite/test/capability-owner-scope.test.ts
+@@ -0,0 +1,41 @@
++// Copyright The PDP-Connect Contributors
++// SPDX-License-Identifier: Apache-2.0
++
++import assert from "node:assert/strict";
++import { test } from "node:test";
++import { runFamilyAssertions } from "../src/harness/runner.ts";
++import { startResourceStandIn } from "../src/harness/standins/resources.ts";
++import type { AssertionResult } from "../src/report/result.ts";
++import { registeredFamilyCaseList } from "../src/tests/family-registry.ts";
++import { OWNER_QUERY_CASES } from "../src/tests/resource-family-owner-query.ts";
++
++test("distinct owner subjects decide direct record scope without changing list scope", async () => {
++  const subjectCase = OWNER_QUERY_CASES.find(({ requirements }) => requirements.some(({ id }) => id === "8.4-4b"));
++  const sibling = OWNER_QUERY_CASES.find(({ requirements }) => requirements.some(({ id }) => id === "8.L2236a"));
++  assert.ok(subjectCase && sibling, "Separate owner detail and list assertions are registered");
++  assert.ok(registeredFamilyCaseList().some(({ caseId }) => caseId === subjectCase.caseId));
++
++  for (const wrong of [false, true]) {
++    // biome-ignore lint/performance/noAwaitInLoops: each fault gets an independent store and HTTP listener.
++    const peer = await startResourceStandIn(undefined, undefined, wrong ? { ownerScope: "wrong-subject-detail" } : {});
++    try {
++      assert.equal(typeof peer.openOwnerScope, "function");
++      // biome-ignore lint/performance/noAwaitInLoops: observe each isolated store before closing its listeners.
++      const [own]: readonly AssertionResult[] = await runFamilyAssertions(subjectCase, { families: { resources: peer } });
++      assert.equal(own?.outcome, wrong ? "fail" : "pass");
++      // biome-ignore lint/performance/noAwaitInLoops: check the sibling on the same isolated, possibly faulty store.
++      const adjacent: readonly AssertionResult[] = await runFamilyAssertions(sibling, { families: { resources: peer } });
++      assert.equal(adjacent.find(({ caseId }) => caseId.endsWith("@8.L2236a"))?.outcome, "pass");
++
++      if (!wrong) {
++        const { openOwnerScope: _openOwnerScope, ...withoutScope } = peer;
++        const [missing]: readonly AssertionResult[] = await runFamilyAssertions(subjectCase, { families: { resources: withoutScope } });
++        assert.equal(missing?.outcome, "not-verified");
++        assert.match(missing && "missingInput" in missing ? missing.missingInput : "", /Target exposes no openOwnerScope/);
++      }
++    } finally {
++      // biome-ignore lint/performance/noAwaitInLoops: settle transport cleanup before the next fixture.
++      await peer.close();
++    }
++  }
++});

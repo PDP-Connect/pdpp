@@ -1,0 +1,183 @@
+diff --git a/packages/conformance-suite/src/harness/families/authorization.ts b/packages/conformance-suite/src/harness/families/authorization.ts
+--- a/packages/conformance-suite/src/harness/families/authorization.ts
++++ b/packages/conformance-suite/src/harness/families/authorization.ts
+@@ -38,6 +38,11 @@
+   readonly eligibilityExplanation?: string;
+   readonly finish: (decision: "approve" | "decline", revision: string) => Promise<Response>;
+   readonly renderedHtml?: string;
++  /** Semantic observation of visible AS-authored prose, not an echo of the grant fields. */
++  readonly displayedAccessMode?: {
++    readonly language: string | null;
++    readonly mode: AuthorizationReviewTerms["accessMode"] | null;
++  };
+   readonly representative?: {
+     readonly events: readonly {
+       readonly phase: "authenticated" | "verified" | "subject-review" | "approval";
+@@ -202,6 +207,8 @@
+   "6.R1030-2",
+   "6.R1069-2",
+   "6.R1053-2",
++  "6.R1057-1",
++  "6.5-4",
+   "7.2-9",
+   "6.R1077-1",
+   "6.R1079-1",
+diff --git a/packages/conformance-suite/src/harness/standins/authorization-review.ts b/packages/conformance-suite/src/harness/standins/authorization-review.ts
+--- a/packages/conformance-suite/src/harness/standins/authorization-review.ts
++++ b/packages/conformance-suite/src/harness/standins/authorization-review.ts
+@@ -312,15 +312,33 @@
+   );
+   // Core 6.R1034-2: the fault renders the client-supplied logo in the consent UI without verification or proxying.
+   const logo = fault === "6.R1034-2" && typeof display?.logo_uri === "string" ? display.logo_uri : undefined;
+-  return { shown, renderedHtml: renderReviewHtml(shown, links, !resolvedName, fault, logo) };
++  const requested = params.get("ui_locales") ?? "";
++  const preference = fault === "6.5-4" ? requested : `${options.language ?? ""} ${requested}`;
++  // Use the same priority list as publisher-label lookup, against the UI languages.
++  const language = declarationLabel(preference, "en").language as keyof typeof accessModeCopy;
++  const accessMode = fault === "6.R1057-1" ? null : shown.accessMode;
++  const copy = accessMode === null ? null : accessModeCopy[language][accessMode];
++  return {
++    shown,
++    renderedHtml: renderReviewHtml(shown, links, !resolvedName, fault, logo, copy, language),
++    displayedAccessMode: { language: copy === null ? null : language.toLowerCase(), mode: accessMode },
++  };
+ }
+ 
++const accessModeCopy = {
++  en: { single_use: "Access is granted for one use.", continuous: "Access continues until you revoke it." },
++  es: { single_use: "El acceso se concede para un solo uso.", continuous: "El acceso continúa hasta que lo revoques." },
++  FR: { single_use: "L’accès est accordé pour une seule utilisation.", continuous: "L’accès continue jusqu’à sa révocation." },
++} as const;
++
+ function renderReviewHtml(
+   shown: AuthorizationReviewTerms,
+   links: Readonly<Record<string, string>>,
+   missingName: boolean,
+-  fault?: AuthorizationFault,
+-  logo?: string
++  fault: AuthorizationFault | undefined,
++  logo: string | undefined,
++  accessModeText: string | null,
++  accessModeLanguage: string
+ ): string {
+   const literal = fault === "5.10-8" ? (value: string) => escapeHtml(escapeHtml(value)) : escapeHtml;
+   // Core 6.5-5: each display value and each client-authored value is isolated in its own direction; the fault drops it.
+@@ -344,6 +362,9 @@
+     ...(fault === "S11-data-minimization-2"
+       ? []
+       : [`<pre data-kind="access">${escapeHtml(JSON.stringify(shown.streams))}</pre>`]),
++    ...(accessModeText === null
++      ? []
++      : [`<p data-kind="access-mode" lang="${accessModeLanguage.toLowerCase()}"${dir}>${escapeHtml(accessModeText)}</p>`]),
+     "<p>Envelope identifiers are included in every disclosed record.</p>",
+     ...(shown.clientClaims ?? []).map((claim) => `<p data-kind="claim"${dir}>${attribution}${literal(claim)}</p>`),
+     // Core 5.R879-1: the consent time field is rendered with its declared meaning; the fault drops the rendered text.
+diff --git a/packages/conformance-suite/src/harness/standins/authorization.ts b/packages/conformance-suite/src/harness/standins/authorization.ts
+--- a/packages/conformance-suite/src/harness/standins/authorization.ts
++++ b/packages/conformance-suite/src/harness/standins/authorization.ts
+@@ -939,7 +939,9 @@
+               ),
+             }
+           : {}),
+-        ...(rendered ? { renderedHtml: rendered.renderedHtml } : {}),
++        ...(rendered
++          ? { renderedHtml: rendered.renderedHtml, displayedAccessMode: rendered.displayedAccessMode }
++          : {}),
+         ...(!rendered && authorized
+           ? {
+               eligibilityExplanation: "The selected data is unavailable under this owner's connection.",
+diff --git a/packages/conformance-suite/src/tests/authorization-family-review.ts b/packages/conformance-suite/src/tests/authorization-family-review.ts
+--- a/packages/conformance-suite/src/tests/authorization-family-review.ts
++++ b/packages/conformance-suite/src/tests/authorization-family-review.ts
+@@ -10,6 +10,7 @@
+ import {
+   callback,
+   defineAuthorizationCase,
++  discovery,
+   input,
+   oauth,
+   observed,
+@@ -150,6 +151,39 @@
+ }
+ 
+ export const AUTHORIZATION_REVIEW_CASES = [
++  {
++    ...defineAuthorizationCase(["6.R1057-1", "6.5-4"], "server-access-mode-prose-and-language", async (family) => {
++      const client = await oauth(family);
++      const advertised = (await discovery(family)).ui_locales_supported;
++      const supportsFixtureLanguages =
++        Array.isArray(advertised) &&
++        ["es", "fr"].every((language) => advertised.some((tag) => typeof tag === "string" && tag.toLowerCase() === language));
++      const vectors = [
++        { accessMode: "single_use" as const, language: "es-MX", locales: "fr-CA es", expected: "es" },
++        { accessMode: "continuous" as const, language: undefined, locales: "eo fr-CA es", expected: "fr" },
++      ];
++      const captured = await Promise.all(
++        vectors.map(async ({ accessMode, language, locales }) => {
++          const reply = await client.direct([selection({ access_mode: accessMode })], { ui_locales: locales });
++          return (await reviewFrom(family, reply, language ? { language } : {})).displayedAccessMode;
++        })
++      );
++      const accessMode = captured.some((row, index) => row && row.mode !== vectors[index]?.accessMode)
++        ? observed("Final owner review", false, "", "A requested access mode was missing or misstated in AS-authored prose.")
++        : captured.every(Boolean)
++          ? observed("Final owner review", true, "Both requested access modes had matching AS-authored prose.", "")
++          : { outcome: "not-verified" as const, missingInput: "A semantic capture of AS-authored access-mode prose" };
++      const language = supportsFixtureLanguages && captured.some(
++        (row, index) => row?.language != null && row.language.toLowerCase() !== vectors[index]?.expected
++      )
++        ? observed("Final owner review", false, "", "AS-authored prose selected a different advertised language than the priority list.")
++        : supportsFixtureLanguages && captured.every((row) => row?.language != null)
++          ? observed("Final owner review", true, "The sampled AS-authored prose followed owner then request language priority.", "")
++          : { outcome: "not-verified" as const, missingInput: "Observed AS prose in both owner-preference and request-priority language controls" };
++      return { byRecord: { "6.R1057-1": accessMode, "6.5-4": language } };
++    }),
++    verdict: "per-record" as const,
++  },
+   defineAuthorizationCase(ATTRIBUTED_CLAIMS_RECORDS, "attributed-claims-and-requester-display", async (family) => {
+     const client = await oauth(family);
+     const policy = "https://client.conformance.invalid/privacy";
+diff --git a/packages/conformance-suite/test/pdpp-suite-standin-consent-language.test.ts b/packages/conformance-suite/test/pdpp-suite-standin-consent-language.test.ts
+new file mode 100644
+--- /dev/null
++++ b/packages/conformance-suite/test/pdpp-suite-standin-consent-language.test.ts
+@@ -0,0 +1,39 @@
++// Copyright The PDP-Connect Contributors
++// SPDX-License-Identifier: Apache-2.0
++
++import assert from "node:assert/strict";
++import { test } from "node:test";
++import type { AuthorizationFault } from "../src/harness/families/authorization.ts";
++import { runFamilyAssertions } from "../src/harness/runner.ts";
++import { createAuthorizationStandIn } from "../src/harness/standins/authorization.ts";
++import { AUTHORIZATION_CASES } from "../src/tests/authorization-family.ts";
++import { oauth, reviewFrom, selection } from "../src/tests/authorization-family-support.ts";
++
++const id = "6.R1057-1/authorization-family-server-access-mode-prose-and-language";
++
++async function observe(fault?: AuthorizationFault) {
++  const family = createAuthorizationStandIn(undefined, {});
++  family.fault(fault);
++  const testCase = AUTHORIZATION_CASES.find(({ caseId }) => caseId === id);
++  assert.ok(testCase, "the case is registered");
++  const results = await runFamilyAssertions(testCase, { families: { authorization: family } });
++  return Object.fromEntries(results.map(({ caseId, outcome }) => [caseId.split("@").at(-1), outcome]));
++}
++
++test("both consent prose records pass clean and benign faults affect their own observations", async () => {
++  assert.deepEqual(await observe(), { "6.R1057-1": "pass", "6.5-4": "pass" });
++  assert.deepEqual(await observe("6.R1057-1"), { "6.R1057-1": "fail", "6.5-4": "not-verified" });
++  assert.deepEqual(await observe("6.5-4"), { "6.R1057-1": "pass", "6.5-4": "fail" });
++});
++
++test("the stand-in emits real localized prose, not just language-tag metadata", async () => {
++  const family = createAuthorizationStandIn(undefined, {});
++  const client = await oauth(family);
++  const reply = await client.direct([selection({ access_mode: "continuous" })], { ui_locales: "fr-CA" });
++  const review = await reviewFrom(family, reply);
++  assert.ok(review.renderedHtml?.includes('lang="fr" dir="auto">L’accès continue jusqu’à sa révocation.</p>'));
++  family.fault("6.R1057-1");
++  const omitted = await reviewFrom(family, await client.direct([selection()]));
++  assert.ok(omitted.renderedHtml);
++  assert.ok(!omitted.renderedHtml.includes('data-kind="access-mode"'));
++});

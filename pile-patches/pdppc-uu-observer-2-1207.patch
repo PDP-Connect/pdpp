@@ -1,0 +1,485 @@
+diff --git a/packages/conformance-suite/src/targets/uu-api-observer.ts b/packages/conformance-suite/src/targets/uu-api-observer.ts
+--- a/packages/conformance-suite/src/targets/uu-api-observer.ts
++++ b/packages/conformance-suite/src/targets/uu-api-observer.ts
+@@ -1,8 +1,7 @@
+ // Copyright The PDP-Connect Contributors
+ // SPDX-License-Identifier: Apache-2.0
+ 
+-// Passive projection only: these are already captured synthetic fixture facts.
+-// This module never loads a database, opens a client, or supplies a verdict.
++// Local facts from synthetic fixtures only. This module owns no connection or verdict.
+ export interface UuFixtureEvidenceBoundary {
+   readonly grantId: string;
+   readonly appId: string;
+@@ -130,3 +129,134 @@
+     firstPageAudit: reads,
+   } as const;
+ }
++
++type ObserverSql = (sql: string, bindings: Readonly<Record<string, string>>) => Promise<string>;
++
++export interface UuSeededGrantScope {
++  readonly rowId: string;
++  readonly appId: string;
++  readonly connectionId: string;
++}
++
++const GRANT_READ_SQL = `
++BEGIN READ ONLY;
++SET LOCAL TIME ZONE 'UTC';
++SET LOCAL statement_timeout = '3s';
++SELECT COALESCE(json_agg(observed), '[]'::json)
++FROM (
++  SELECT status, disposition, erasure_deadline_at, erasure_receipt_sent_at,
++    erasure_completed_at, last_lifecycle_checked_at, updated_at, source_kind,
++    token_expires_at, (superseded_by IS NOT NULL) AS superseded
++  FROM pdpp_grants
++  WHERE id = :'row' AND connection_id = :'connection' AND app_id = :'app'
++    AND mode = 'test'
++) observed;
++COMMIT;
++`;
++
++const AUDIT_READ_SQL = `
++BEGIN READ ONLY;
++SET LOCAL TIME ZONE 'UTC';
++SET LOCAL statement_timeout = '3s';
++SELECT COALESCE(json_agg(observed), '[]'::json)
++FROM (
++  SELECT record_count, created_at
++  FROM reads
++  WHERE connection_id = :'connection' AND session_id = :'session' AND scope = :'scope'
++    AND created_at >= :'boundary' AND created_at <= :'until'
++  ORDER BY created_at, id
++  LIMIT 101
++) observed;
++COMMIT;
++`;
++
++function observerTimestamp(value: unknown) {
++  if (typeof value !== "string" || !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,6})?(?:Z|\+00:00)$/.test(value))
++    return undefined;
++  const time = Date.parse(value);
++  return Number.isFinite(time) ? new Date(time).toISOString() : undefined;
++}
++
++/** The caller supplies the existing sandbox query seam; raw process errors never escape into evidence. */
++export function createUuLocalObserver(run: ObserverSql) {
++  async function selected(
++    sql: string,
++    bindings: Readonly<Record<string, string>>,
++  ): Promise<readonly unknown[] | undefined> {
++    try {
++      const value: unknown = JSON.parse(await run(sql, bindings));
++      return Array.isArray(value) ? value : undefined;
++    } catch {
++      return undefined;
++    }
++  }
++
++  const seeded = (scope: UuSeededGrantScope) =>
++    /^pg_[0-9a-f]{32}$/.test(scope.rowId) &&
++    /^conn_[0-9a-f]{32}$/.test(scope.connectionId) &&
++    /^app_[0-9a-f]{32}$/.test(scope.appId);
++  return {
++    async grant(scope: UuSeededGrantScope) {
++      if (!seeded(scope)) return undefined;
++      const rows = await selected(GRANT_READ_SQL, {
++        row: scope.rowId,
++        app: scope.appId,
++        connection: scope.connectionId,
++      });
++      if (!rows || rows.length > 1) return undefined;
++      if (rows.length === 0) return grant(null);
++      const fields = row(rows[0]);
++      if (!fields) return undefined;
++      const times = Object.fromEntries(
++        keys.map((key) => [key, fields[key] === null ? null : observerTimestamp(fields[key])]),
++      );
++      return grant({ ...fields, ...times });
++    },
++    async firstPageAudit(
++      scope: UuSeededGrantScope,
++      sessionId: string,
++      readScope: string,
++      boundary: string,
++      until: string,
++    ) {
++      const start = instant(boundary);
++      const end = instant(until);
++      if (
++        !seeded(scope) ||
++        start === undefined ||
++        end === undefined ||
++        end < start ||
++        !/^[a-z0-9_-]{1,96}$/i.test(sessionId) ||
++        !/^pdpp\.fixture\.[a-z0-9_-]+$/i.test(readScope)
++      )
++        return undefined;
++      const rows = await selected(AUDIT_READ_SQL, {
++        connection: scope.connectionId,
++        session: sessionId,
++        scope: readScope,
++        boundary,
++        until,
++      });
++      if (!rows || rows.length > 100) return undefined;
++      const result: { record_count: number; created_at: string }[] = [];
++      for (const value of rows) {
++        const fact = row(value);
++        const created = observerTimestamp(fact?.created_at);
++        const at = instant(created);
++        const count = fact?.record_count;
++        if (
++          created === undefined ||
++          at === undefined ||
++          at < start ||
++          at > end ||
++          typeof count !== "number" ||
++          !Number.isSafeInteger(count) ||
++          count < 0
++        )
++          return undefined;
++        result.push({ record_count: count, created_at: created });
++      }
++      return result;
++    },
++  };
++}
+diff --git a/packages/conformance-suite/src/targets/uu-api-seed.ts b/packages/conformance-suite/src/targets/uu-api-seed.ts
+--- a/packages/conformance-suite/src/targets/uu-api-seed.ts
++++ b/packages/conformance-suite/src/targets/uu-api-seed.ts
+@@ -76,6 +76,7 @@
+ export function grantSeeder(run: RunSql, appId: string) {
+   return async (seed: UuApiGrantSeed, ciphertext: string) => {
+     const connectionId = `conn_${randomUUID().replaceAll("-", "")}`;
++    const rowId = `pg_${randomUUID().replaceAll("-", "")}`;
+     await run(GRANT_SQL, {
+       app: appId,
+       artifact: JSON.stringify(seed.artifact),
+@@ -88,13 +89,13 @@
+       owner: `synthetic-owner-${randomUUID()}`,
+       query_base: seed.coreQueryBaseUrl,
+       revocation_endpoint: seed.revocationEndpoint,
+-      row: `pg_${randomUUID().replaceAll("-", "")}`,
++      row: rowId,
+       scope: `pdpp.${seed.source}.${seed.streams[0] ?? ""}`,
+       source: seed.source,
+       source_id: seed.sourceId,
+       source_kind: seed.sourceKind,
+       token_endpoint: seed.tokenEndpoint,
+     });
+-    return { connectionId };
++    return { connectionId, localScope: { rowId, appId, connectionId } };
+   };
+ }
+diff --git a/packages/conformance-suite/src/targets/uu-api-target.ts b/packages/conformance-suite/src/targets/uu-api-target.ts
+--- a/packages/conformance-suite/src/targets/uu-api-target.ts
++++ b/packages/conformance-suite/src/targets/uu-api-target.ts
+@@ -12,6 +12,7 @@
+ 
+ import type { TargetAdapter } from "../harness/adapter.ts";
+ import { createUuApiAdapter } from "./uu-api-adapter.ts";
++import { createUuLocalObserver } from "./uu-api-observer.ts";
+ import { grantSeeder, runPsql, seedApp } from "./uu-api-seed.ts";
+ 
+ const need = (name: string): string => {
+@@ -25,11 +26,23 @@
+ export default async function uuApiTarget(): Promise<TargetAdapter> {
+   const encryptionKey = need("UU_ENC_KEY");
+   const { appId, appKey } = await seedApp(runPsql, encryptionKey);
++  // The launcher alone opts in, using the same isolated database as the synthetic seed.
++  const host = process.env.PGHOST ?? "";
++  const localHost = host === "127.0.0.1" || host === "::1" || /^\/[a-zA-Z0-9/_.-]+$/.test(host);
++  const observerEnabled =
++    process.env.UU_SYNTHETIC_PG_OBSERVER === "1" &&
++    localHost &&
++    !process.env.PGHOSTADDR &&
++    !process.env.PGSERVICE &&
++    !process.env.PGSERVICEFILE &&
++    /^\d{1,5}$/.test(process.env.PGPORT ?? "") &&
++    /^[a-z0-9_][a-z0-9_-]{0,62}$/i.test(process.env.PGDATABASE ?? "");
+   return createUuApiAdapter({
+     appKey,
+     baseUrl: need("UU_BASE_URL"),
+     commit: need("UU_COMMIT"),
+     encryptionKey,
+     seedGrant: grantSeeder(runPsql, appId),
++    ...(observerEnabled ? { observer: createUuLocalObserver(runPsql) } : {}),
+   });
+ }
+diff --git a/packages/conformance-suite/src/targets/uu-api-adapter.ts b/packages/conformance-suite/src/targets/uu-api-adapter.ts
+--- a/packages/conformance-suite/src/targets/uu-api-adapter.ts
++++ b/packages/conformance-suite/src/targets/uu-api-adapter.ts
+@@ -11,9 +11,10 @@
+ import type { TargetAdapter } from "../harness/adapter.ts";
+ import { PreconditionFailed } from "../harness/adapter.ts";
+ import type { ClientActionResult } from "../harness/client-adapter.ts";
+-import { startClientFixture } from "../harness/client-adapter.ts";
++import { registerClientLocalReadback, startClientFixture } from "../harness/client-adapter.ts";
+ import { FIXTURE_AS_PATHS, FIXTURE_SELECTION } from "../harness/client-oauth.ts";
+ import type { HeldDataClient, HeldDataFamily } from "../harness/families/held-data.ts";
++import type { createUuLocalObserver, UuSeededGrantScope } from "./uu-api-observer.ts";
+ 
+ const IV_BYTES = 12;
+ const TAG_BYTES = 16;
+@@ -63,7 +64,11 @@
+   /** Base64 `APP_KEY_ENCRYPTION_KEY` of the running service, for the stored token ciphertext. */
+   readonly encryptionKey: string;
+   /** Store the grant and return the connection that reads it. Seeding is a test hook, not a UU API route. */
+-  readonly seedGrant: (seed: UuApiGrantSeed, ciphertext: string) => Promise<{ readonly connectionId: string }>;
++  readonly seedGrant: (
++    seed: UuApiGrantSeed,
++    ciphertext: string,
++  ) => Promise<{ readonly connectionId: string; readonly localScope?: UuSeededGrantScope }>;
++  readonly observer?: ReturnType<typeof createUuLocalObserver>;
+ }
+ 
+ const missing = (input: string) => new PreconditionFailed(input);
+@@ -95,7 +100,7 @@
+   const decoded =
+     Array.isArray(records) &&
+     records.every(
+-      (record) => typeof record === "object" && record !== null && typeof (record as { id?: unknown }).id === "string"
++      (record) => typeof record === "object" && record !== null && typeof (record as { id?: unknown }).id === "string",
+     );
+   const recordIds = decoded ? (records as { id: string }[]).map(({ id }) => id) : undefined;
+   const errorCode = errorCodeOf(body);
+@@ -130,7 +135,7 @@
+       redirect_uri: redirect,
+       response_type: "code",
+     })}`,
+-    { redirect: "manual" }
++    { redirect: "manual" },
+   );
+   const code = new URL(approval.headers.get("location") ?? redirect, fixtureUrl).searchParams.get("code");
+   if (!code) {
+@@ -196,30 +201,48 @@
+     controls: {},
+     async openClient(): Promise<HeldDataClient> {
+       const fixture = await startClientFixture(undefined, { clientId: "fixture-client" });
+-      let connection: Promise<string> | undefined;
++      let connection: ReturnType<UuApiEnvironment["seedGrant"]> | undefined;
+       const seeded = () => {
+         connection ??= (async () => {
+           const issued = await issueGrantAtPeer(fixture.url);
+           const seed = grantSeed(fixture.url, issued, FIXTURE_STREAM);
+-          const { connectionId } = await environment.seedGrant(
+-            seed,
+-            encryptUuApiToken(issued.accessToken, environment.encryptionKey)
+-          );
+-          return connectionId;
++          return await environment.seedGrant(seed, encryptUuApiToken(issued.accessToken, environment.encryptionKey));
+         })();
+         return connection;
+       };
+       const readPage = async (stream: string, cursor?: string): Promise<ClientActionResult> => {
+-        const connectionId = await seeded();
++        const { connectionId, localScope } = await seeded();
++        const before =
++          localScope && localScope.connectionId === connectionId
++            ? await environment.observer?.grant(localScope)
++            : undefined;
+         const url = new URL(
+           `/app/api/v1/connections/${encodeURIComponent(connectionId)}/records/${encodeURIComponent(stream)}`,
+-          environment.baseUrl
++          environment.baseUrl,
+         );
+         if (cursor !== undefined) {
+           url.searchParams.set("cursor", cursor);
+         }
+         const response = await fetch(url, { headers: { Authorization: `Bearer ${environment.appKey}` } });
+         const body: unknown = await response.json().catch(() => undefined);
++        if (before && localScope) {
++          const after = await environment.observer?.grant(localScope);
++          if (after) {
++            const present = (fact: { kind: "present" | "absent" }) => fact.kind;
++            const reported = after.kind === "present" && after.times.erasure_completed_at != null;
++            const deadline = after.kind === "present" && after.times.erasure_deadline_at != null;
++            const transition =
++              before.kind === "present" && after.kind === "present"
++                ? `Local status changed: ${before.status === after.status ? "no" : "yes"}; disposition changed: ${before.disposition === after.disposition ? "no" : "yes"}. `
++                : "";
++            registerClientLocalReadback(
++              `Scoped local grant before/after the ordinary record request: ${present(before)}/${present(after)}. ` +
++                transition +
++                `Local erasure deadline recorded: ${deadline ? "yes" : "no"}; local completion report recorded: ${reported ? "yes" : "no"}. ` +
++                "This is not peer revocation or witnessed deletion.",
++            );
++          }
++        }
+         if (response.ok) {
+           return { ...decodeRecordPage(body), status: response.status };
+         }
+diff --git a/packages/conformance-suite/src/harness/client-adapter.ts b/packages/conformance-suite/src/harness/client-adapter.ts
+--- a/packages/conformance-suite/src/harness/client-adapter.ts
++++ b/packages/conformance-suite/src/harness/client-adapter.ts
+@@ -87,6 +87,18 @@
+ }
+ 
+ const captureScope = new AsyncLocalStorage<CapturedClientSession[]>();
++const localReadbacks = new AsyncLocalStorage<string[]>();
++
++export async function captureClientLocalReadbacks<T>(run: () => Promise<T>) {
++  const observations: string[] = [];
++  const result = await localReadbacks.run(observations, run);
++  return { result, observations };
++}
++
++/** Adapter-authored, sanitized local evidence; does not participate in a case oracle. */
++export function registerClientLocalReadback(observation: string): void {
++  localReadbacks.getStore()?.push(observation);
++}
+ 
+ /**
+  * Register a peer session created while a client case runs, so the case's
+diff --git a/packages/conformance-suite/src/tests/held-data-family-legacy.ts b/packages/conformance-suite/src/tests/held-data-family-legacy.ts
+--- a/packages/conformance-suite/src/tests/held-data-family-legacy.ts
++++ b/packages/conformance-suite/src/tests/held-data-family-legacy.ts
+@@ -6,7 +6,11 @@
+ // not a TargetAdapter) and the vocabulary (a skip names the missing input, an unsupported
+ // declaration becomes a Core-conditioned not-applicable).
+ 
+-import { captureClientSessions, registerCapturedClientSession } from "../harness/client-adapter.ts";
++import {
++  captureClientLocalReadbacks,
++  captureClientSessions,
++  registerCapturedClientSession,
++} from "../harness/client-adapter.ts";
+ import type { HeldDataClientOptions, HeldDataFamily } from "../harness/families/held-data.ts";
+ import type { CaseRecords, ConformanceCase, FamilyCase } from "../harness/runner.ts";
+ import { makeContext, runCase } from "../harness/runner.ts";
+@@ -36,7 +40,7 @@
+     readonly evidence?: readonly Evidence[] | undefined;
+     readonly applicability?: CaseApplicability;
+   },
+-  observed: readonly AssertionEvidence[] = []
++  observed: readonly AssertionEvidence[] = [],
+ ): AssertionOutcome {
+   const detail = result.detail ?? "";
+   // Use only status from legacy exchanges, not request URLs or peer text.
+@@ -96,18 +100,30 @@
+         () => client.fixture.close(),
+         async () => {
+           const start = client.fixture.requestLog().length;
+-          const { result: captured, evidence: readbacks } = await captureHeldDataReadbacks(() =>
+-            captureClientSessions(async () => {
+-              registerCapturedClientSession(() => client.fixture.requestLog().slice(start));
+-              return await runCase(legacy, { ...makeContext(new ReferenceTargetAdapter(), []), client });
+-            })
++          const { result, observations: local } = await captureClientLocalReadbacks(() =>
++            captureHeldDataReadbacks(() =>
++              captureClientSessions(async () => {
++                registerCapturedClientSession(() => client.fixture.requestLog().slice(start));
++                return await runCase(legacy, { ...makeContext(new ReferenceTargetAdapter(), []), client });
++              }),
++            ),
+           );
++          const { result: captured, evidence: readbacks } = result;
+           const wire = capturedExchangeEvidence(captured.sessions).map(({ response }) => ({
+             source: "Captured peer exchange",
+             observation: `The peer fixture recorded HTTP ${response.status}.`,
+           }));
+-          return outcomeOf(requirements, legacy.assertion, captured.result, [...readbacks, ...wire]);
+-        }
++          const verdict = outcomeOf(requirements, legacy.assertion, captured.result, [...readbacks, ...wire]);
++          if ((verdict.outcome !== "pass" && verdict.outcome !== "fail") || !local.length) return verdict;
++          return {
++            ...verdict,
++            evidence: [
++              verdict.evidence[0],
++              ...verdict.evidence.slice(1),
++              ...local.map((observation) => ({ source: "UU API synthetic local grant readback", observation })),
++            ],
++          };
++        },
+       );
+     },
+   };
+diff --git a/packages/conformance-suite/scripts/uu-api-target.sh b/packages/conformance-suite/scripts/uu-api-target.sh
+--- a/packages/conformance-suite/scripts/uu-api-target.sh
++++ b/packages/conformance-suite/scripts/uu-api-target.sh
+@@ -55,7 +55,7 @@
+   # One run assesses and writes the four-outcome report; a Fail or an unverified duty is a result, not a script error.
+   rc=0
+   UU_BASE_URL="http://127.0.0.1:$port" UU_COMMIT=$UU_TARGET_COMMIT UU_ENC_KEY=$APP_KEY_ENCRYPTION_KEY \
+-    node --import tsx src/cli.ts --target src/targets/uu-api-target.ts --quiet \
++    UU_SYNTHETIC_PG_OBSERVER=1 node --import tsx src/cli.ts --target src/targets/uu-api-target.ts --quiet \
+       --assessment-json "$UU_OUT/uu-api.report.json" --assessment-markdown "$UU_OUT/uu-api.report.md" || rc=$?
+   [[ -s "$UU_OUT/uu-api.report.json" ]] || exit 70
+   case "$rc" in 0|1|2) exit "$rc" ;; *) exit 70 ;; esac
+diff --git a/packages/conformance-suite/test/uu-api-observer.test.ts b/packages/conformance-suite/test/uu-api-observer.test.ts
+--- a/packages/conformance-suite/test/uu-api-observer.test.ts
++++ b/packages/conformance-suite/test/uu-api-observer.test.ts
+@@ -3,7 +3,7 @@
+ 
+ import assert from "node:assert/strict";
+ import { test } from "node:test";
+-import { projectUuFixtureEvidence } from "../src/targets/uu-api-observer.ts";
++import { createUuLocalObserver, projectUuFixtureEvidence } from "../src/targets/uu-api-observer.ts";
+ 
+ const expected = {
+   grantId: "fixture-grant",
+@@ -74,3 +74,62 @@
+   assert.equal(out.kind, "observed-local-facts");
+   if (out.kind === "observed-local-facts") assert.deepEqual(out.firstPageAudit, []);
+ });
++
++const seeded = {
++  rowId: `pg_${"a".repeat(32)}`,
++  appId: `app_${"b".repeat(32)}`,
++  connectionId: `conn_${"c".repeat(32)}`,
++};
++
++test("grant observation binds the exact synthetic row, connection and app inside a read-only transaction", async () => {
++  let calls = 0;
++  const observer = createUuLocalObserver(async (sql, bindings) => {
++    calls += 1;
++    assert.match(sql, /BEGIN READ ONLY/);
++    assert.match(sql, /WHERE id = :'row' AND connection_id = :'connection' AND app_id = :'app'/);
++    assert.match(sql, /AND mode = 'test'/);
++    assert.doesNotMatch(sql, /ciphertext|grant_artifact|SELECT\s+\*/i);
++    assert.deepEqual(bindings, { row: seeded.rowId, connection: seeded.connectionId, app: seeded.appId });
++    return calls === 1 ? "[]" : JSON.stringify([{ ...grant, updated_at: "2026-09-01T00:00:02.123456+00:00" }]);
++  });
++  assert.equal(await observer.grant({ ...seeded, rowId: "unbound-row" }), undefined);
++  assert.deepEqual(await observer.grant(seeded), { kind: "absent" });
++  const observed = await observer.grant(seeded);
++  assert.equal(observed?.kind, "present");
++  if (observed?.kind !== "present") return;
++  assert.equal(observed.times.updated_at, "2026-09-01T00:00:02.123Z");
++  assert.equal(observed.times.erasure_completed_at, null);
++});
++
++test("audit SQL binds a witnessed session, scope and both timestamps and masks query errors", async () => {
++  const start = "2026-09-01T00:00:01.000Z";
++  const end = "2026-09-01T00:00:03.000Z";
++  let calls = 0;
++  const observer = createUuLocalObserver(async (sql, bindings) => {
++    calls += 1;
++    assert.match(sql, /BEGIN READ ONLY/);
++    assert.match(sql, /SELECT record_count, created_at/);
++    assert.match(sql, /LIMIT 101/);
++    assert.deepEqual(bindings, {
++      connection: seeded.connectionId,
++      session: "synthetic-session",
++      scope: "pdpp.fixture.fixture_stream",
++      boundary: start,
++      until: end,
++    });
++    if (calls === 2) throw new Error("fixture has a diagnostic which must not escape");
++    return JSON.stringify([
++      { record_count: 2, created_at: "2026-09-01T00:00:02+00:00", fixture_noise: "not projected" },
++    ]);
++  });
++  assert.equal(await observer.firstPageAudit(seeded, "", "pdpp.fixture.fixture_stream", start, end), undefined);
++  assert.deepEqual(
++    await observer.firstPageAudit(seeded, "synthetic-session", "pdpp.fixture.fixture_stream", start, end),
++    [{ record_count: 2, created_at: "2026-09-01T00:00:02.000Z" }],
++  );
++  assert.equal(
++    await observer.firstPageAudit(seeded, "synthetic-session", "pdpp.fixture.fixture_stream", start, end),
++    undefined,
++  );
++  assert.equal(calls, 2);
++});
