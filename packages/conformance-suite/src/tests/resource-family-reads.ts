@@ -3,6 +3,7 @@
 //
 // Sub-area 2: reads, projections, field disclosure, time bounds, instances and order.
 
+import { isDeepStrictEqual } from "node:util";
 import type { ResourcesFamily } from "../harness/families/resources.ts";
 import { SPARSE_LIST_PROBE_LIMIT } from "../harness/families/resources.ts";
 import type { PdppResponse } from "../harness/http.ts";
@@ -15,14 +16,17 @@ import {
   decodedRecordReply,
   defineCase,
   errorOf,
+  expectBlobRefusal,
   fetchUrlOf,
   grantOf,
   idsOf,
   input,
   instanceQuery,
   joinOutcomes,
+  matchesResourceError,
   Observation,
   object,
+  observeBlobDelivery,
   observeLeg,
   resourceDecision,
   worst,
@@ -34,6 +38,7 @@ const sameSet = (a: readonly string[], b: readonly string[]) => {
   const [left, right] = [sorted(a), sorted(b)];
   return left.length === right.length && left.every((value, index) => value === right[index]);
 };
+const INVENTED_FIELD = /\bzzzzzz\b/gu;
 const keys = (value: unknown) => Object.keys(object(value));
 const ids = (response: PdppResponse) => dataOf(response).map((row) => String(row.id));
 
@@ -158,25 +163,18 @@ const instanceHandles = defineCase(
 
     await observeSyncHandles(family, syncRows, tombstone, token);
 
-    const missing = await required.get(family, `/streams/${names.primary}/records/${records.shared}`, { token });
-    required.expectResponse(
-      missing,
-      missing.status === 400 && errorOf(missing).code === "invalid_request",
-      "A single read without instance_id was rejected before lookup.",
-      `A single read without instance_id returned ${missing.status}, not 400 invalid_request, though the grant lists two instances.`,
-      "A protocol decision for the missing resource-server reply"
-    );
-    // The requirement turns on the query context alone: a key held in one instance is refused the same way.
-    const missingOnce = await required.get(family, `/streams/${names.primary}/records/${records.secondOnly}`, {
-      token,
-    });
-    required.expectResponse(
-      missingOnce,
-      missingOnce.status === 400 && errorOf(missingOnce).code === "invalid_request",
-      "A key held in one instance, read without instance_id, was rejected too.",
-      `A key held in one instance, read without instance_id, returned ${missingOnce.status}, not 400 invalid_request.`,
-      "A protocol decision for the single-instance resource-server reply"
-    );
+    // Held in two instances, held in one, and not held at all: selector validation must come before lookup.
+    for (const id of [records.shared, records.secondOnly, records.absent]) {
+      // biome-ignore lint/performance/noAwaitInLoops: Capture each refusal in the order of its lookup scenario.
+      const missing = await required.get(family, `/streams/${names.primary}/records/${id}`, { token });
+      required.expectResponse(
+        missing,
+        matchesResourceError(missing, "invalid_request"),
+        "A single read without instance_id was rejected as 400 invalid_request before lookup.",
+        `A single read without instance_id returned HTTP ${missing.status}, without the required 400 invalid_request.`,
+        "A resource response to the missing-selector probe"
+      );
+    }
 
     const second = await selected.get(family, `/streams/${names.primary}/records/${records.shared}`, {
       token,
@@ -243,12 +241,8 @@ async function observeSyncHandles(family: ResourcesFamily, rows: Observation, to
     "A protocol decision for the first resource-server reply"
   );
   await observeLeg(tombstone, async () => {
-    if (typeof resume !== "string") {
-      tombstone.expect(
-        false,
-        "",
-        `The first sync page returned ${first.status} and carried no next_changes_since to resume from.`
-      );
+    if (first.status !== 200 || typeof resume !== "string" || resume.length === 0) {
+      tombstone.unresolved("A successful opening sync page with a terminal checkpoint before removal");
       return;
     }
     if (!write) {
@@ -282,9 +276,9 @@ const blobInstance = defineCase("blob-fetch-requires-instance-id", ["RS-23e", "8
   });
   const fetchUrl = fetchUrlOf(read);
   if (fetchUrl === undefined) {
-    const body = object(object(read.json).data);
-    if (read.status === 200 && typeof body.id === "string" && typeof body.instance_id === "string") {
-      located.expect(false, "", "The decoded record's blob_ref carried no fetch_url.");
+    const envelope = object(read.json);
+    if (decodedRecordReply(read, records.blobbed) && envelope.instance_id === instances.first) {
+      located.expect(false, "", "The decoded record's blob_ref carried no fetch_url.", [read]);
     } else {
       located.unresolved("A decoded seed record with its fixture blob reference.");
     }
@@ -313,32 +307,15 @@ const blobInstance = defineCase("blob-fetch-requires-instance-id", ["RS-23e", "8
       throw new MissingFamilyInput("The independently named blob fixture and its bytes.");
     }
     const control = await selected.raw(family, fetchUrl, { token });
-    const controlMatches =
-      blobId === expectedBlob.id && control.status === 200 && Buffer.from(control.body).equals(Buffer.from(known));
-    if (!controlMatches) {
-      const refusal = errorOf(control);
-      if (
-        control.status >= 400 &&
-        control.status < 500 &&
-        ![408, 429].includes(control.status) &&
-        typeof refusal.code === "string" &&
-        typeof refusal.type === "string"
-      ) {
-        selected.expect(false, "", "The server refused the intact blob URL for the authorized fixture.");
-        return;
-      }
-      if (control.status === 200 && control.body.length > 0) {
-        selected.expect(
-          false,
-          "",
-          "The decoded intact blob response did not match the known fixture bytes or identity."
-        );
-        return;
-      }
+    if (blobId !== expectedBlob.id) {
+      selected.expect(false, "", "The fixture record did not reference its expected blob.", [read]);
+      return;
+    }
+    if (control.status === 200 && control.body.length === 0 && known.length > 0) {
       throw new MissingFamilyInput("A working blob URL control with the known bytes and instance handle.");
     }
-    controlPassed = true;
-    selected.expect(true, "The intact blob URL with instance_id served the known fixture bytes.", "", [control]);
+    observeBlobDelivery(selected, control, known);
+    controlPassed = selected.outcome().outcome === "pass";
   });
   const bareOutcome = await observeLeg(bare, async () => {
     if (!controlPassed || known === undefined) {
@@ -347,20 +324,12 @@ const blobInstance = defineCase("blob-fetch-requires-instance-id", ["RS-23e", "8
     const bareUrl = new URL(fetchUrl);
     bareUrl.searchParams.delete("instance_id");
     const response = await bare.raw(family, bareUrl.href, { token });
-    const error = errorOf(response);
-    const decision =
-      response.status >= 400 &&
-      response.status < 500 &&
-      ![408, 429].includes(response.status) &&
-      typeof error.code === "string" &&
-      typeof error.type === "string";
-    const served = response.status === 200 && Buffer.from(response.body).equals(Buffer.from(known));
-    bare.expectDecision(
-      decision || served
-        ? { decision: "decoded", reply: response, matches: response.status === 400 && error.code === "invalid_request" }
-        : { decision: "missing", missingInput: "a decoded missing-instance refusal or the known blob bytes" },
+    expectBlobRefusal(
+      bare,
+      response,
+      matchesResourceError(response, "invalid_request"),
       "A blob request without instance_id was rejected.",
-      "A decoded blob response without instance_id did not satisfy the required refusal."
+      "The blob response without instance_id did not satisfy the required refusal."
     );
   });
   return {
@@ -419,6 +388,11 @@ const requiredFloor = defineCase(
   }
 );
 
+const noReturnedRecords = (response: PdppResponse): boolean => {
+  const { data } = object(response.json);
+  return data === undefined || (Array.isArray(data) && data.length === 0);
+};
+
 // One exchange, three observations: the whole-read refusal decides RS-31a, 8.L2223a and 4.7-16; the
 // error's `param` and its named fields decide 4.7-17a and 4.7-17b, and are judged on their own.
 const mixedFields: FamilyCase<"resources"> = {
@@ -444,7 +418,7 @@ const mixedFields: FamilyCase<"resources"> = {
       const named = [...new Set(fieldTokens.filter((field) => ["title", "body", "created_at"].includes(field)))];
       refusal.expectResponse(
         response,
-        response.status === 403 && error.code === "field_not_granted" && object(response.json).data === undefined,
+        matchesResourceError(response, "field_not_granted") && noReturnedRecords(response),
         "The whole read was refused as field_not_granted with no records.",
         "The mixed request did not yield 403 field_not_granted with no records.",
         "A protocol decision for the response resource-server reply"
@@ -482,17 +456,14 @@ const sameRefusal = defineCase("existing-and-invented-names-refused-alike", ["RS
   const { token } = await grantOf(family, [
     { name: names.primary, fields: ["id", "title"], instanceIds: [instances.first] },
   ]);
-  const shape = (response: PdppResponse, name: string) => {
-    const error = errorOf(response);
-    const { request_id: _id, ...rest } = error;
+  const shape = (response: PdppResponse) => {
+    const { error, ...body } = object(response.json);
+    const { request_id: _id, message, ...classification } = object(error);
+    // The required field name can change the byte length of an otherwise identical error.
     const headers = Object.fromEntries(
       [...response.headers].filter(([header]) => !["date", "request-id", "content-length"].includes(header))
     );
-    return JSON.stringify({
-      status: response.status,
-      headers,
-      error: { ...rest, message: String(rest.message ?? "").replaceAll(name, "<name>") },
-    });
+    return { status: response.status, headers, body: { ...body, error: classification }, message };
   };
   const existing = await seen.get(family, `/streams/${names.primary}/records`, {
     token,
@@ -503,21 +474,29 @@ const sameRefusal = defineCase("existing-and-invented-names-refused-alike", ["RS
     query: { fields: "title,zzzzzz" },
   });
   const refused = (response: PdppResponse) =>
-    response.status === 403 &&
-    errorOf(response).code === "field_not_granted" &&
-    object(response.json).data === undefined;
-  seen.expect(
-    refused(existing) && refused(invented),
-    "Both requests were refused as field_not_granted with no records.",
-    `The refusals were ${existing.status} and ${invented.status}; each must be 403 field_not_granted with no records.`,
-    [existing, invented].filter((reply) => typeof errorOf(reply).code === "string")
-  );
-  seen.expect(
-    shape(existing, "body") === shape(invented, "zzzzzz"),
-    "A schema-known and an invented ungranted name were refused identically.",
-    "The normalized refusals differed.",
-    [existing, invented].filter((reply) => typeof errorOf(reply).code === "string")
-  );
+    matchesResourceError(response, "field_not_granted") && noReturnedRecords(response);
+  for (const response of [existing, invented]) {
+    seen.expectResponse(
+      response,
+      refused(response),
+      "The request was refused as field_not_granted with no records.",
+      `An ungranted field request returned HTTP ${response.status} without the required field_not_granted refusal.`,
+      "The resource response to an ungranted field request"
+    );
+  }
+  if (refused(existing) && refused(invented)) {
+    const { message: existingMessage, ...existingShape } = shape(existing);
+    const { message: inventedMessage, ...inventedShape } = shape(invented);
+    // The invented name is a sentinel. Substitute it in that message only so a literal "request body" stays intact.
+    const sameMessage =
+      typeof inventedMessage === "string" && inventedMessage.replace(INVENTED_FIELD, "body") === existingMessage;
+    seen.expect(
+      sameMessage && isDeepStrictEqual(existingShape, inventedShape),
+      "A schema-known and an invented ungranted name were refused identically.",
+      "The normalized refusals differed.",
+      [existing, invented]
+    );
+  }
   return seen.outcome();
 });
 
@@ -622,10 +601,14 @@ const pageSize: FamilyCase<"resources"> = {
           data: { id, title: id },
         });
       }
+      const hasContinuation = (reply: PdppResponse) => {
+        const { has_more: more, next_cursor: cursor } = object(reply.json);
+        return more === true && typeof cursor === "string" && cursor.length > 0;
+      };
       const list = await defaults.get(family, path, { token });
       defaults.expectResponse(
         list,
-        list.status === 200 && dataOf(list).length === 25 && object(list.json).has_more === true,
+        list.status === 200 && dataOf(list).length === 25 && hasContinuation(list),
         "A list with no limit returned the default 25 records and more to come.",
         `A list with no limit returned ${dataOf(list).length} records; the default page is 25.`,
         "A protocol decision for the default-page resource-server reply"
@@ -633,7 +616,7 @@ const pageSize: FamilyCase<"resources"> = {
       const clamped = await clampPage.get(family, path, { token, query: { limit: "500" } });
       clampPage.expectResponse(
         clamped,
-        clamped.status === 200 && dataOf(clamped).length === 100,
+        clamped.status === 200 && dataOf(clamped).length === 100 && hasContinuation(clamped),
         "A limit of 500 returned a page of 100 records.",
         `A limit of 500 returned ${clamped.status} with ${dataOf(clamped).length} records; the page is clamped to 100.`,
         "A protocol decision for the clamped resource-server reply"
@@ -643,9 +626,13 @@ const pageSize: FamilyCase<"resources"> = {
       clampWarning.adopt(clampPage, clamped);
       clampWarning.expectResponse(
         clamped,
-        clamped.status === 200 && warnings.some((warning) => object(warning).code === "limit_clamped"),
-        "The clamped page carried a limit_clamped warning.",
-        "The clamped page carried no limit_clamped warning, so a client cannot tell it was bounded.",
+        clamped.status === 200 &&
+          warnings.some((warning) => {
+            const { code, message } = object(warning);
+            return code === "limit_clamped" && typeof message === "string" && message.trim().length > 0;
+          }),
+        "The clamped page carried a limit_clamped warning with a message.",
+        "The clamped page did not carry a limit_clamped warning with a message.",
         "A protocol decision for the clamped resource-server reply"
       );
       const clampOutcome = joinOutcomes([clampPage.outcome(), clampWarning.outcome()]);

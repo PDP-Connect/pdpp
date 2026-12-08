@@ -4,6 +4,7 @@
 // Sub-area 6: freshness (Core section 8.10). Which instances a freshness array names and what each entry may say,
 // the granularity a client's view is coarsened to, and the snapshot a sync session repeats on every page.
 
+import { isDeepStrictEqual } from "node:util";
 import type { ResourcesFamily } from "../harness/families/resources.ts";
 import type { PdppResponse } from "../harness/http.ts";
 import type { FamilyCase } from "../harness/runner.ts";
@@ -23,7 +24,7 @@ import {
 /** The least granularity Core allows a server to declare (8.L2048a). */
 const LEAST_GRANULARITY = 3600;
 const INSTANT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/iu;
-const FAILURE_MEMBER = /fail|error/iu;
+const FAILURE_MEMBER = /fail|error|outage/iu;
 
 type Entry = Readonly<Record<string, unknown>>;
 interface Carried {
@@ -65,16 +66,12 @@ function carriedOn(listing: PdppResponse, stream: string, others: readonly (read
   ].filter(({ value }) => value !== undefined);
 }
 
-/** Freshness as one comparable string: entries in instance order, members in name order. */
-function canonical(value: unknown): string {
-  if (!Array.isArray(value)) {
-    return JSON.stringify(value) || "";
-  }
-  const sorted = value
+/** Compare only the per-instance timestamps whose stability Core 2187 specifies. */
+function successTimes(entries: readonly unknown[]) {
+  return entries
     .map(object)
-    .map((entry) => Object.fromEntries(Object.entries(entry).sort(([a], [b]) => byName(a, b))))
-    .sort((a, b) => byName(String(a.instance_id), String(b.instance_id)));
-  return JSON.stringify(sorted);
+    .map(({ instance_id: instanceId, last_success_at: value }) => ({ instanceId, value }))
+    .sort((a, b) => byName(String(a.instanceId), String(b.instanceId)));
 }
 
 /** The RFC 9728 metadata URL of a resource identifier. */
@@ -197,6 +194,9 @@ const instancesCase: FamilyCase<"resources"> = {
       const ids = (entries: readonly Entry[]) => entries.map(({ instance_id }) => instance_id);
       const each = (label: string, holds: (entries: readonly Entry[]) => boolean, success: string, failure: string) => {
         const seen = judge(label, fetched, responses);
+        if (listed.length < carried.length) {
+          seen.unresolved("A freshness array on each client response that carries freshness");
+        }
         for (const surface of listed) {
           seen.expect(holds(surface.entries), `${success} on ${surface.label}.`, `${failure} on ${surface.label}.`, [
             surface.response,
@@ -264,10 +264,17 @@ const instancesCase: FamilyCase<"resources"> = {
             "A client freshness entry carried last_failure_at"
           ),
           "8.L2193a": each(
-            "Failure or error information in client freshness",
-            (entries) => entries.every((entry) => Object.keys(entry).every((key) => !FAILURE_MEMBER.test(key))),
-            "No client freshness entry carried failure or error information",
-            "A client freshness entry carried failure or error information"
+            "Failure timestamps in client freshness",
+            (entries) =>
+              entries.every(
+                (entry) =>
+                  !Object.hasOwn(entry, "last_failure_at") &&
+                  Object.entries(entry).every(
+                    ([name, value]) => !FAILURE_MEMBER.test(name) || secondsOf(value) === undefined
+                  )
+              ),
+            "No client freshness entry carried a failure timestamp",
+            "A client freshness entry carried a failure timestamp"
           ),
           "8.L2183a": worst(named.outcome(), owned.sameIds),
           "8.10-10": owned.failure,
@@ -441,7 +448,7 @@ const granularityCase: FamilyCase<"resources"> = {
             outside.unresolved("A second client records page that carries a freshness array");
             return;
           }
-          const same = canonical(later) === canonical(earlier);
+          const same = isDeepStrictEqual(successTimes(later), successTimes(earlier));
           const step = granularity ?? LEAST_GRANULARITY;
           // A published value may advance only when an interval ends; across a boundary a change proves nothing.
           if (!same && floorTo(receivedAt, step) !== floorTo(afterAt, step)) {
@@ -477,33 +484,28 @@ const granularityCase: FamilyCase<"resources"> = {
   verdict: "per-record",
 };
 
-// A plain page and a two-page sync session: the session's first page carries freshness when lists do (8.L2197a),
-// and its second page repeats the first page's snapshot (8.L2197b).
+// When the first sync page publishes freshness, the next page must repeat its exact array.
 const snapshotCase: FamilyCase<"resources"> = {
   ...defineCase("sync-session-repeats-its-freshness-snapshot", ["8.L2197a", "8.L2197b"], async (family) => {
     const { instances, streams: names } = family.fixture.cast;
     const path = `/streams/${names.primary}/records`;
-    const fetched = new Observation("A client records page and a two-page sync session", true);
+    const fetched = new Observation("Two pages of a client sync session", true);
     const { token } = await grantOf(family, [
       { name: names.primary, fields: ["id", "title"], instanceIds: [instances.first] },
     ]);
-    const plain = await fetched.get(family, path, { token, query: { limit: "1" } });
-    if (freshnessOf(plain) === undefined) {
-      return fetched.unobservable("A client records page that carries freshness");
-    }
     const first = await fetched.get(family, path, { token, query: { changes_since: "beginning", limit: "1" } });
     const decoded = (response: PdppResponse) => response.status === 200 && Array.isArray(object(response.json).data);
-    const opened = judge("The first page of a sync session", fetched, [plain, first]);
+    const opened = judge("The first page of a sync session", fetched, [first]);
     const firstFreshness = object(first.json).freshness;
-    if (decoded(first)) {
+    if (decoded(first) && firstFreshness !== undefined) {
       opened.expect(
         Array.isArray(firstFreshness),
-        "The first page of a sync session carried a freshness array, as a plain page did.",
-        "A plain page carried freshness and the first page of a sync session did not.",
-        [plain, first]
+        "The first sync page carried its freshness array.",
+        "The first sync page carried freshness in a shape other than an array.",
+        [first]
       );
     } else {
-      opened.unresolved("A decoded first sync session page");
+      opened.unresolved("A decoded first sync session page carrying the optional freshness array");
     }
     const repeated = judge("The pages of one sync session", fetched, [first]);
     const cursor = object(first.json).next_cursor;
@@ -517,7 +519,7 @@ const snapshotCase: FamilyCase<"resources"> = {
       repeated.adopt(fetched, second);
       if (decoded(second)) {
         repeated.expect(
-          canonical(object(second.json).freshness) === canonical(firstFreshness),
+          isDeepStrictEqual(object(second.json).freshness, firstFreshness),
           "The second page of the session repeated the first page's freshness.",
           "The second page of the session carried freshness other than the first page's.",
           [first, second]

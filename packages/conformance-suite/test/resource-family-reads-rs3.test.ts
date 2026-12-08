@@ -5,6 +5,7 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { runFamilyAssertions } from "../src/harness/runner.ts";
 import { collapsedFamilyCase } from "./family-collapse.ts";
 import type { Answer, Exchange } from "./fixtures/edit-proxy.ts";
 import { behind, byId, json, parsed, rowsOf, sinceOf } from "./fixtures/resource-front.ts";
@@ -22,6 +23,28 @@ const verdict = async (id: string, edit: Parameters<typeof behind>[0]) => {
   return outcome;
 };
 
+test("a blob endpoint may deliver a 302 with Location and no-store", async () => {
+  await behind(
+    {
+      edit: ({ method, url }, answer) =>
+        method === "GET" && BLOB.test(url.pathname) && answer.status === 200
+          ? {
+              status: 302,
+              headers: { location: "/fixture-signed-blob", "cache-control": "no-store" },
+              body: "",
+            }
+          : answer,
+    },
+    async (family) => {
+      for (const id of ["RS-1", "RS-23e", "RS-18a"]) {
+        // biome-ignore lint/performance/noAwaitInLoops: the blob authorization case deletes its fixture record.
+        const results = await runFamilyAssertions(byId(id), { families: { resources: family } });
+        assert.equal(results.find(({ caseId }) => caseId.startsWith(`${id}/`))?.outcome, "pass", id);
+      }
+    }
+  );
+});
+
 // ---- sameSet counts duplicates
 
 const DUPLICATED = (answer: Answer): Answer => {
@@ -35,6 +58,42 @@ test("RS-22a does not take a list that repeats one record for the expected two",
     await verdict("RS-22a", { edit: (exchange, answer) => (isList(exchange) ? DUPLICATED(answer) : answer) }),
     "fail"
   );
+});
+
+test("a required instance selector is validated before looking up a missing key", async () => {
+  const outcome = await verdict("RS-23a", (peer) => ({
+    answer: ({ url }) =>
+      url.pathname.endsWith(`/records/${peer.fixture.cast.records.absent}`) && !url.searchParams.has("instance_id")
+        ? {
+            status: 404,
+            headers: { "content-type": "application/json", "pdpp-version": "0.1" },
+            body: JSON.stringify({
+              error: { code: "not_found", type: "not_found_error", message: "No record", request_id: "probe" },
+            }),
+          }
+        : undefined,
+  }));
+  assert.equal(outcome, "fail");
+});
+
+test("the page-limit warning must include a message", async () => {
+  const outcome = await verdict("8.L2218a", {
+    edit: ({ url }, answer) =>
+      url.searchParams.get("limit") === "500"
+        ? json(answer, { ...parsed(answer), meta: { warnings: [{ code: "limit_clamped" }] } })
+        : answer,
+  });
+  assert.equal(outcome, "fail");
+});
+
+test("HEAD of a known blob must not report a different size", async () => {
+  const outcome = await verdict("RS-18a", {
+    edit: ({ url, method }, answer) =>
+      method === "HEAD" && BLOB.test(url.pathname) && answer.status === 200
+        ? { ...answer, headers: { ...answer.headers, "content-length": "1" } }
+        : answer,
+  });
+  assert.equal(outcome, "fail");
 });
 
 test("RS-31a does not take an error that names one ungranted field twice for the two it must name", async () => {
@@ -64,6 +123,39 @@ test("RS-31a accepts the exact ungranted field names in a non-comma message", as
 });
 
 // ---- RS-32a needs two refusals
+
+test("a field refusal can explicitly include an empty data array", async () => {
+  const edit = (exchange: Exchange, answer: Answer) =>
+    isList(exchange) && answer.status === 403 ? json(answer, { ...parsed(answer), data: [] }) : answer;
+  assert.equal(await verdict("RS-31a", { edit }), "pass");
+  assert.equal(await verdict("RS-32a", { edit }), "pass");
+});
+
+test("matching refusals may use the word body independently of the refused field name", async () => {
+  const outcome = await verdict("RS-32a", {
+    edit: (exchange, answer) => {
+      const field = exchange.url.searchParams.get("fields")?.split(",")[1];
+      const body = parsed(answer);
+      return isList(exchange) && answer.status === 403 && field
+        ? json(answer, {
+            ...body,
+            error: { ...(body.error as object), message: `Request body cannot name field ${field}.` },
+          })
+        : answer;
+    },
+  });
+  assert.equal(outcome, "pass");
+});
+
+test("differing refusal metadata can disclose whether an ungranted field exists", async () => {
+  const outcome = await verdict("RS-32a", {
+    edit: (exchange, answer) =>
+      isList(exchange) && answer.status === 403
+        ? json(answer, { ...parsed(answer), meta: { known: exchange.url.searchParams.get("fields") === "title,body" } })
+        : answer,
+  });
+  assert.equal(outcome, "fail");
+});
 
 test("RS-32a does not pass two identical lists that served the ungranted field and refused nothing", async () => {
   const outcome = await verdict("RS-32a", {

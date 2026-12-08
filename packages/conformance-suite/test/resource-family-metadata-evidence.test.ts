@@ -6,6 +6,62 @@ import { test } from "node:test";
 import { runFamilyAssertions } from "../src/harness/runner.ts";
 import { startResourceStandIn } from "../src/harness/standins/resources.ts";
 import { RESOURCE_CASES } from "../src/tests/resource-family.ts";
+import { object, rows } from "../src/tests/resource-family-kit.ts";
+import { behind, json, parsed } from "./fixtures/resource-front.ts";
+
+test("client stream metadata follows the sort field the grant actually froze", async () => {
+  const probe = RESOURCE_CASES.find(({ caseId }) => caseId.startsWith("RS-15a/"));
+  assert.ok(probe);
+  await behind(
+    (peer) => ({
+      edit: ({ url }, answer) => {
+        if (!url.pathname.endsWith(`/streams/${peer.fixture.cast.streams.primary}`) || answer.status !== 200) {
+          return answer;
+        }
+        const { sort_field: _omitted, ...body } = parsed(answer);
+        return json(answer, body);
+      },
+    }),
+    async (family) => {
+      const resources = {
+        ...family,
+        grant: async (selection: Parameters<typeof family.grant>[0]) => {
+          const grant = await family.grant(selection);
+          const raw = object(grant.issuedGrant);
+          return {
+            ...grant,
+            issuedGrant: {
+              ...raw,
+              streams: rows(raw.streams).map((entry) => {
+                const { sort_field: _omitted, ...stream } = object(entry);
+                return stream;
+              }),
+            },
+          };
+        },
+      };
+      const results = await runFamilyAssertions(probe, { families: { resources } });
+      assert.equal(results.find(({ caseId }) => caseId.endsWith("@8.L2110b"))?.outcome, "pass");
+    }
+  );
+});
+
+test("the advertised Core query base may be a root-relative path", async () => {
+  const probe = RESOURCE_CASES.find(({ caseId }) => caseId.endsWith("/metadata-names-issuer-and-query-base"));
+  assert.ok(probe);
+  await behind(
+    {
+      edit: ({ url }, answer) =>
+        url.pathname === "/.well-known/oauth-protected-resource"
+          ? json(answer, { ...parsed(answer), pdpp_core_query_base: "/v1/" })
+          : answer,
+    },
+    async (family) => {
+      const results = await runFamilyAssertions(probe, { families: { resources: family } });
+      assert.equal(results.find(({ caseId }) => caseId.endsWith("@8.L2044a"))?.outcome, "pass");
+    }
+  );
+});
 
 test("a published issuer is verified independently of the missing Core query base", async () => {
   const peer = await startResourceStandIn();

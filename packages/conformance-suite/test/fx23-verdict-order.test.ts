@@ -4,10 +4,13 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
+import { runFamilyCase } from "../src/harness/runner.ts";
 import { requirementRecord } from "../src/requirements/records/index.ts";
+import { behind, byId } from "./fixtures/resource-front.ts";
 
 const source = (path: string) => readFileSync(new URL(path, import.meta.url), "utf8");
-const BLOB_DECISION = /A protocol decision for the blob resource-server reply/u;
+const LIST_ROUTE = /\/streams\/[^/]+\/records$/u;
+const BLOB_ROUTE = /\/blobs\/[^/]+$/u;
 
 test("Core duties that need separate observations have separate triggers", () => {
   assert.notEqual(requirementRecord("5.R942-3a").trigger, requirementRecord("5.R942-3b").trigger);
@@ -24,12 +27,36 @@ test("dependency-history failure is decided before the fresh control", () => {
   assert.ok(invalidAcceptance >= 0 && controlUnavailable > invalidAcceptance);
 });
 
-test("blob bytes are judged only after a decoded list and a decided blob reply", () => {
-  const code = source("../src/tests/resource-family-access.ts");
-  const gate = code.indexOf("const blob = listDecoded && blobUrl");
-  const classify = code.indexOf("seen.expectResponse(\n      blob,", gate);
-  assert.ok(gate >= 0 && classify > gate);
-  assert.match(code.slice(classify, classify + 700), BLOB_DECISION);
+test("an unavailable resource list cannot supply the URL of a fixture blob", async () => {
+  let blobRequests = 0;
+  await behind(
+    {
+      edit: ({ url }, answer) => {
+        if (BLOB_ROUTE.test(url.pathname)) {
+          blobRequests += 1;
+        }
+        return LIST_ROUTE.test(url.pathname) ? { ...answer, status: 503 } : answer;
+      },
+    },
+    async (resources) => {
+      const result = await runFamilyCase(byId("RS-1"), { families: { resources } });
+      assert.equal(result.outcome, "not-verified");
+      assert.equal(blobRequests, 0);
+    }
+  );
+});
+
+test("an unavailable blob reply does not decide whether the server delivered the known bytes", async () => {
+  await behind(
+    {
+      edit: ({ url }, answer) =>
+        BLOB_ROUTE.test(url.pathname) ? { ...answer, status: 503, body: "not the fixture blob" } : answer,
+    },
+    async (resources) => {
+      const result = await runFamilyCase(byId("RS-1"), { families: { resources } });
+      assert.equal(result.outcome, "not-verified");
+    }
+  );
 });
 
 test("a signed blob handoff is recognized before generic redirect non-decisions", () => {

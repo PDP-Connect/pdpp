@@ -160,6 +160,90 @@ const withoutOwner = ({ ownerToken: _owner, ...rest }: ResourcesFamily): Resourc
 const clientSync = (peer: ResourcesFamily, exchange: Exchange) =>
   bearer(exchange) !== peer.ownerToken && sinceOf(exchange) !== null && sinceOf(exchange) !== "beginning";
 
+test("a deleted record in a resumed delta must be a tombstone", async () => {
+  await behind(
+    (peer) => ({
+      edit: (exchange, answer) =>
+        clientSync(peer, exchange)
+          ? json(answer, {
+              ...parsed(answer),
+              data: rowsOf(parsed(answer)).map((row) =>
+                row.deleted === true ? { ...row, deleted: false, data: { title: "deleted" } } : row
+              ),
+            })
+          : answer,
+    }),
+    async (family) => {
+      const results = await runFamilyAssertions(byId("RS-7b"), { families: { resources: family } });
+      assert.equal(results.find(({ caseId }) => caseId.endsWith("@8.L2226a"))?.outcome, "fail");
+      assert.equal(results.find(({ caseId }) => caseId.endsWith("@8.L2251a"))?.outcome, "pass");
+    }
+  );
+});
+
+test("the terminal-page check requires a nonempty checkpoint", async () => {
+  await behind(
+    {
+      edit: (exchange, answer) => {
+        const body = parsed(answer);
+        return beginsSync(exchange) && body.has_more === false
+          ? json(answer, { ...body, next_changes_since: "" })
+          : answer;
+      },
+    },
+    async (family) => {
+      const results = await runFamilyAssertions(byId("RS-8"), { families: { resources: family } });
+      assert.equal(results.find(({ caseId }) => caseId.endsWith("@4.4-14"))?.outcome, "fail");
+      assert.equal(results.find(({ caseId }) => caseId.endsWith("@4.4-15"))?.outcome, "pass");
+    }
+  );
+});
+
+test("an unavailable opening sync page leaves the delta checks unverified", async () => {
+  await behind(
+    {
+      edit: (exchange, answer) => (beginsSync(exchange) ? { ...answer, status: 503, body: "{}" } : answer),
+    },
+    async (family) => {
+      const results = await runFamilyAssertions(byId("RS-7b"), { families: { resources: family } });
+      assert.deepEqual(new Set(results.map(({ outcome }) => outcome)), new Set(["not-verified"]));
+    }
+  );
+});
+
+test("the client tombstone case needs no checkpoint from the owner", async () => {
+  await behind(
+    (peer) => ({
+      edit: (exchange, answer) =>
+        beginsSync(exchange) && bearer(exchange) === peer.ownerToken ? { ...answer, status: 503, body: "{}" } : answer,
+    }),
+    async (family) => {
+      const result = await runFamilyCase(byId("RS-20c"), { families: { resources: family } });
+      assert.equal(result.outcome, "pass", JSON.stringify(result));
+    }
+  );
+});
+
+test("RS-20c rejects a tombstone with the right key but the wrong instance", async () => {
+  await behind(
+    (peer) => ({
+      edit: (exchange, answer) =>
+        clientSync(peer, exchange)
+          ? json(answer, {
+              ...parsed(answer),
+              data: rowsOf(parsed(answer)).map((row) =>
+                row.deleted === true ? { ...row, instance_id: peer.fixture.cast.instances.second } : row
+              ),
+            })
+          : answer,
+    }),
+    async (family) => {
+      const result = await runFamilyCase(byId("RS-20c"), { families: { resources: family } });
+      assert.equal(result.outcome, "fail", JSON.stringify(result));
+    }
+  );
+});
+
 const perRecord = async (family: ResourcesFamily) =>
   Object.fromEntries(
     (await runFamilyAssertions(byId("RS-20d"), { families: { resources: family } })).map((result) => [

@@ -175,7 +175,10 @@ export const CASE_JUDGEMENTS: Readonly<Record<string, Readonly<Record<string, st
   // Resource cases.
   "RS-2a/grant-constraints-bound-every-read": ALL,
   "RS-6/structured-errors": ALL,
-  "RS-2b/each-disclosure-under-one-grant": ALL,
+  "RS-2b/each-disclosure-under-one-grant": {
+    "RS-2a":
+      "the paired reads exercise only the grants' instance and field isolation, without other frozen constraints",
+  },
   "RS-11a/version-selection-and-rejection": ALL,
   "RS-16a/metadata-names-issuer-and-query-base": ALL,
   "RS-22c/absent-or-invalid-time-excluded-everywhere": ALL,
@@ -303,6 +306,7 @@ const PER_RECORD_CASES: ReadonlySet<string> = new Set([
   "RS-6/structured-errors",
   // The PDPP-Version exchanges: absent, exact, alias and malformed values are separate observations.
   "RS-11a/version-selection-and-rejection",
+  "RS-15a/client-stream-metadata-is-a-grant-projection",
   // One blob exchange decides the instance selector (8.15-1, 8.15-2) as separate observations.
   "RS-23e/blob-fetch-requires-instance-id",
   // One challenge exchange decides the RFC 9728 pointer, scheme and rejected-token clauses as separate observations.

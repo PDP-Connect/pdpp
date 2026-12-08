@@ -16,6 +16,45 @@ import { startResourceStandIn } from "../src/harness/standins/resources.ts";
 import { buildAssessmentPlan } from "../src/report/plan.ts";
 import { RESOURCE_CASES } from "../src/tests/resource-family.ts";
 import { INTROSPECTION_CASES } from "../src/tests/resource-family-introspection.ts";
+import { behind, json, parsed } from "./fixtures/resource-front.ts";
+
+test("an inactive-token read fails if the resource server returns a bare success", async () => {
+  const testCase = cases().find(({ requirements }) => requirements.some(({ id }) => id === "8.1-4"));
+  assert.ok(testCase);
+  await behind(
+    {
+      edit: (_exchange, answer) => (answer.status === 401 ? { ...answer, status: 200, body: "{}" } : answer),
+    },
+    async (family) => {
+      const results = await runFamilyAssertions(testCase, { families: { resources: family } });
+      assert.equal(results.find(({ caseId }) => caseId.endsWith("@8.1-4"))?.outcome, "fail");
+    }
+  );
+});
+
+test("a missing instance binding must return grant_invalid", async () => {
+  const testCase = cases().find(({ requirements }) => requirements.some(({ id }) => id === "8.3-17b"));
+  assert.ok(testCase);
+  await behind(
+    {
+      edit: (_exchange, answer) => {
+        const body = parsed(answer);
+        return answer.status === 403
+          ? json(answer, { ...body, error: { ...(body.error as object), code: "insufficient_scope" } })
+          : answer;
+      },
+    },
+    async (family) => {
+      const results = await runFamilyAssertions(testCase, { families: { resources: family } });
+      assert.equal(results.find(({ caseId }) => caseId.endsWith("@8.3-17b"))?.outcome, "fail");
+    }
+  );
+});
+
+test("a correct refusal still fails the complete-context row after a second lookup", async () => {
+  const actual = await outcomes("8.L2006c");
+  assert.equal(actual["8.L2006b"], "fail");
+});
 
 /** Every record the introspection cases judge; each has a seeded fault of the same id. */
 const JUDGED = [
@@ -46,11 +85,12 @@ const ALSO_FAILS: Readonly<Partial<Record<string, readonly string[]>>> = {
   "8.3-19": ["8.L1961a"],
   "8.L2016e": ["8.L1961a"],
   // 8.3-14 judges the exact refusal of the two malformed-floor reads.
+  "8.L2006c": ["8.L2006b"],
   "8.L1957b": ["RS-3c", "S10-token-security-4"],
   "8.L2018a": ["RS-3c", "S10-token-security-4"],
   "8.3-12": ["8.3-14", "8.L2426a", "RS-30a", "RS-30b"],
   "8.3-13": ["8.3-14", "8.L2426a", "RS-30a", "RS-30b"],
-  "8.3-14": ["8.L2426a", "RS-30b"],
+  "8.3-14": ["8.3-15", "8.L2426a", "RS-30a", "RS-30b"],
   "8.3-15": ["RS-30a", "RS-30b"],
 };
 

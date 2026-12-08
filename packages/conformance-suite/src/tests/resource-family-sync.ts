@@ -70,12 +70,8 @@ const delta: FamilyCase<"resources"> = {
         query: { changes_since: "beginning", limit: "100" },
       });
       const resume = next(first);
-      if (typeof resume !== "string") {
-        seen.expect(
-          false,
-          "",
-          `The first sync page (changes_since=beginning) returned ${answered(first)} and carried no next_changes_since to resume from.`
-        );
+      if (first.status !== 200 || typeof resume !== "string" || resume.length === 0) {
+        seen.unresolved("A successful opening sync page with a terminal checkpoint before the fixture changes");
         return unresolvedDelta(seen.outcome());
       }
       await write({ kind: "remove", stream: names.primary, instanceId: instances.first, id: records.deletable });
@@ -107,7 +103,14 @@ const delta: FamilyCase<"resources"> = {
       unchanged.adopt(seen, second);
       arrived.adopt(seen, second);
       vanished.adopt(seen, second);
+      const recordsInDelta = dataOf(second);
       const ids = idsOf(second);
+      const matching = (id: string) =>
+        recordsInDelta.filter((row) => row.id === id && row.instance_id === instances.first);
+      const liveWithTitle = (id: string, title: string) => {
+        const [row] = matching(id);
+        return matching(id).length === 1 && row?.deleted !== true && object(row?.data).title === title;
+      };
       const decodedSession =
         second.status === 200 &&
         Array.isArray(object(second.json).data) &&
@@ -121,19 +124,19 @@ const delta: FamilyCase<"resources"> = {
         return unresolvedDelta(seen.outcome());
       }
       seen.expect(
-        ids.includes(`${instances.first}/${records.shared}`),
-        "A record whose projection changed was returned.",
-        "A record whose projection changed was not returned.",
+        liveWithTitle(records.shared, "Alpha again") && recordsInDelta.length === 3,
+        "The resumed session contained the expected three changes and the updated title.",
+        "The resumed session returned the wrong change set or omitted the updated title.",
         [second]
       );
       arrived.expect(
-        ids.includes(`${instances.first}/${records.added}`),
+        liveWithTitle(records.added, "Seventh"),
         "A newly visible record was returned.",
         "A newly visible record was not returned.",
         [second]
       );
       vanished.expect(
-        ids.includes(`${instances.first}/${records.deletable}`),
+        matching(records.deletable).length === 1 && matching(records.deletable)[0]?.deleted === true,
         "The deleted record appeared as a tombstone.",
         "The deleted record did not appear.",
         [second]
@@ -177,8 +180,16 @@ const terminalOnly: FamilyCase<"resources"> = {
           token,
           query: { changes_since: "beginning", limit: "2", ...(cursor ? { cursor } : {}) },
         });
-        const more = object(page.json).has_more === true;
-        const replies = page.status === 200 && typeof object(page.json).has_more === "boolean" ? [page] : [];
+        const body = object(page.json);
+        if (
+          page.status !== 200 ||
+          body.object !== "list" ||
+          !Array.isArray(body.data) ||
+          typeof body.has_more !== "boolean"
+        ) {
+          break;
+        }
+        const more = body.has_more;
         if (more) {
           sawInterim = true;
           interim.adopt(paging, page);
@@ -186,16 +197,17 @@ const terminalOnly: FamilyCase<"resources"> = {
             next(page) === undefined,
             `Page ${pages + 1} carried no next_changes_since.`,
             `Page ${pages + 1} was not terminal but carried next_changes_since.`,
-            replies
+            [page]
           );
         } else {
           sawTerminal = true;
           terminal.adopt(paging, page);
+          const checkpoint = next(page);
           terminal.expect(
-            typeof next(page) === "string",
+            typeof checkpoint === "string" && checkpoint.length > 0,
             `Page ${pages + 1} was terminal and carried next_changes_since.`,
             `Page ${pages + 1} was terminal but carried no next_changes_since.`,
-            replies
+            [page]
           );
         }
         const nextCursor = object(page.json).next_cursor;
@@ -235,12 +247,8 @@ const tombstones = defineCase("tombstones-for-removed-records-only", ["RS-20c", 
     query: { changes_since: "beginning", limit: "100" },
   });
   const resume = next(first);
-  if (typeof resume !== "string") {
-    seen.expect(
-      false,
-      "",
-      `The first sync page (changes_since=beginning) returned ${answered(first)} and carried no next_changes_since.`
-    );
+  if (first.status !== 200 || typeof resume !== "string" || resume.length === 0) {
+    seen.unresolved("A successful opening client sync page with a terminal checkpoint before deletion");
     return seen.outcome();
   }
   await write({ kind: "remove", stream: names.primary, instanceId: instances.first, id: records.deletable });
@@ -249,33 +257,19 @@ const tombstones = defineCase("tombstones-for-removed-records-only", ["RS-20c", 
     query: { changes_since: resume, limit: "100" },
   });
   const gone = dataOf(second).filter((row) => row.deleted === true);
-  seen.expect(
-    gone.length === 1 && gone[0]?.id === records.deletable,
-    "Exactly the deleted record produced a tombstone.",
-    `The session carried ${gone.length} tombstones.`,
-    second.status === 200 && Array.isArray(object(second.json).data) ? [second] : []
+  seen.expectResponse(
+    second,
+    second.status === 200 &&
+      gone.length === 1 &&
+      gone[0]?.id === records.deletable &&
+      gone[0].instance_id === instances.first &&
+      gone[0].stream === names.primary &&
+      gone[0].object === "record" &&
+      clientTombstoneShape(gone[0]) === CLIENT_TOMBSTONE,
+    "Exactly the deleted record produced a client tombstone with the required members and record identity.",
+    "The resumed session did not carry exactly one correctly shaped client tombstone for the deleted fixture record.",
+    "A resource response to the resumed client sync"
   );
-  // Every tombstone is judged: a second one that carries an owner-only member must not hide behind a clean first.
-  for (const row of gone) {
-    const shape = clientTombstoneShape(row);
-    seen.expect(
-      shape === CLIENT_TOMBSTONE,
-      "The client tombstone carried only object, id, instance_id, stream and deleted.",
-      "The client tombstone carried unexpected members."
-    );
-  }
-  // The owner's own session is a courtesy check: a store without an owner token is judged on the client's tombstones alone.
-  if (family.ownerToken) {
-    const ownerSession = await seen.get(family, `/streams/${names.primary}/records`, {
-      token: family.ownerToken,
-      query: { changes_since: "beginning", limit: "100" },
-    });
-    seen.expect(
-      typeof next(ownerSession) === "string",
-      "The owner session returned a token.",
-      "The owner session carried no next_changes_since."
-    );
-  }
   return seen.outcome();
 });
 
@@ -298,7 +292,7 @@ const ownerTombstones: FamilyCase<"resources"> = {
     const ownerResume = next(ownerFirst ?? {});
     const clientResume = next(clientFirst);
     await write({ kind: "remove", stream: names.primary, instanceId: instances.first, id: records.deletable });
-    if (owner && typeof ownerResume === "string") {
+    if (owner && ownerFirst?.status === 200 && typeof ownerResume === "string" && ownerResume.length > 0) {
       const second = await sync(owned, owner, ownerResume);
       const gone = dataOf(second).find((row) => row.deleted === true);
       owned.expect(
@@ -313,35 +307,30 @@ const ownerTombstones: FamilyCase<"resources"> = {
         "A deletion did not carry deleted_at and emitted_at."
       );
     } else if (ownerFirst) {
-      owned.expect(
-        false,
-        "",
-        `The owner's first sync page (changes_since=beginning) returned ${answered(ownerFirst)} and carried no next_changes_since to resume from.`
-      );
+      owned.unresolved("A successful opening owner sync page with a terminal checkpoint before deletion");
     }
-    if (typeof clientResume === "string") {
+    if (clientFirst.status === 200 && typeof clientResume === "string" && clientResume.length > 0) {
       const second = await sync(clients, token, clientResume);
       const served = dataOf(second).filter((row) => row.deleted === true && row.id === records.deletable);
       clients.expect(
-        served.length > 0,
+        served.length === 1,
         "The client session served a tombstone of the removed record.",
-        "The client session served no tombstone for the removed fixture record.",
+        "The client session did not serve exactly one tombstone for the removed fixture record.",
         second.status === 200 && Array.isArray(object(second.json).data) ? [second] : []
       );
       // Every tombstone of the removed record is judged, not the first one served.
       for (const row of served) {
         clients.expect(
-          clientTombstoneShape(row) === CLIENT_TOMBSTONE,
+          clientTombstoneShape(row) === CLIENT_TOMBSTONE &&
+            row.object === "record" &&
+            row.instance_id === instances.first &&
+            row.stream === names.primary,
           "The client tombstone of the removed record carried only object, id, instance_id, stream and deleted.",
           "The client tombstone carried unexpected members."
         );
       }
     } else {
-      clients.expect(
-        false,
-        "",
-        `The client's first sync page (changes_since=beginning) returned ${answered(clientFirst)} and carried no next_changes_since to resume from.`
-      );
+      clients.unresolved("A successful opening client sync page with a terminal checkpoint before deletion");
     }
     const ownerOutcome: AssertionOutcome = owner
       ? owned.outcome()

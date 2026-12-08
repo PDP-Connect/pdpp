@@ -20,6 +20,7 @@ import { RESOURCE_CASES } from "../src/tests/resource-family.ts";
 import { resolveFetchUrl } from "../src/tests/resource-family-kit.ts";
 import { collapsedFamilyCase } from "./family-collapse.ts";
 import { FAMILY_AUDIT_PROOFS } from "./fixtures/proof-registry.ts";
+import { behind, json, parsed as parseAnswer, rowsOf } from "./fixtures/resource-front.ts";
 
 // Owner-query faults are tested per record across the full registered family in pdpp-suite-owner-query.test.ts.
 const LEGACY_RESOURCE_FAULTS = RESOURCE_FAULTS.filter(
@@ -94,22 +95,11 @@ test("the cases take every identity from the family's fixture", async () => {
 });
 
 const RS6_MISSING = [
-  ["RS-1/query-endpoints-and-owner-delete", "decoded deleted-record refusal or served record"],
-  ["RS-5b/client-request-predicates-rejected", "decoded invalid_request or a decoded list response"],
-  ["RS-10/unknown-parameters-and-shapes-rejected", "decoded invalid_request or a decoded list response"],
   ["RS-22c/absent-or-invalid-time-excluded-everywhere", "decoded refusal or served record for invalid time"],
-  ["RS-23a/instance-handles-on-records-and-reads", "decoded refusal or served record for the uncovered instance"],
-  ["RS-23e/blob-fetch-requires-instance-id", "decoded missing-instance refusal or the known blob bytes"],
   ["8.L2223c/fields-are-top-level-names-only", "decoded invalid_request or a decoded list response"],
   ["RS-21a/tokens-bind-to-their-query-context", "decoded token reused under another order reply"],
   ["RS-21b/session-order-expansion-and-opaque-tokens", "decoded expansion refusal or returned session"],
-  // Core 2597: without a decoded referencing record the RS-6 fault does not decide blob authorization.
-  [
-    "RS-18a/blob-served-only-through-a-readable-reference",
-    "decoded blob refusal or bytes matching the authorized control",
-  ],
   ["8.L2416a/owner-current-field-error", "A decoded owner-current refusal"],
-  ["8.L2416b/client-field-errors", "a decoded client field refusal or list response"],
   ["8.L2334a/single-read-returns-the-chosen-key", "decoded deciding resource exchange"],
   // A bare 404 cannot establish that a successful delete removed the selected record.
   ["8.L2345c/owner-delete-obeys-instance-selector", "decoded deciding resource exchange"],
@@ -138,6 +128,8 @@ const ALSO_FAILS: Readonly<Partial<Record<ResourceFault, readonly string[]>>> = 
   [FAMILY_AUDIT_PROOFS.pinnedHorizon.defect]: [FAMILY_AUDIT_PROOFS.pinnedHorizon.record],
   [FAMILY_AUDIT_PROOFS.pinnedHorizon.nextSessionDefect]: [FAMILY_AUDIT_PROOFS.pinnedHorizon.record],
   "8.3-2b": ["RS-12b"],
+  // These probes require a particular Core refusal, so stripping its type breaks that probe too.
+  "RS-6": ["RS-1", "RS-5b", "RS-10", "RS-18a", "RS-23a", "RS-23e", "RS-31a", "RS-32a", "8.L2416b"],
   "RS-31a": ["RS-32a", "8.L2416b"],
   "RS-32a": ["8.L2416b"],
   // The composite stand-in fault also permits expansion under Core 2600.
@@ -153,15 +145,17 @@ const ALSO_FAILS: Readonly<Partial<Record<ResourceFault, readonly string[]>>> = 
   // The field-order probe also requires the RS to stop honoring a previously cached grant.
   "8.L1957b": ["4.7-14b"],
   "8.1-4": ["4.7-14b"],
+  "8.L2006c": ["8.L2006b"],
   "8.L2223c": ["4.7-14a"],
   "RS-1": ["8.L2345c"],
   "8.L2336a": ["8.L2345c"],
   // Widening the grant changes both stream and instance scope, and can invalidate a count.
   "RS-2a": ["4.7-14c", "8.L2071a", "8.L2212a", "7-1398-6", "7-1398-7"],
-  "RS-26a": ["8.L2212a", "8.L2255a"],
+  "RS-26a": ["8.L2212a", "8.L2255a", "RS-2b"],
   "RS-30c": ["8.L2212a"],
-  "RS-20a": ["8.L2255a"],
   "RS-20c": ["8.L2255a"],
+  // A tombstone for an unchanged record also falsifies the exact resumed delta.
+  "RS-20a": ["8.L2255a", "RS-7b"],
   "RS-18a": ["8.L2359a"],
 };
 
@@ -171,7 +165,7 @@ for (const fault of LEGACY_RESOURCE_FAULTS) {
     assert.deepEqual(
       results.filter(({ outcome }) => outcome === "fail").map(({ caseId }) => caseId),
       RESOURCE_CASES.filter(({ requirements }) =>
-        requirements.some(({ id }) => id === fault || ALSO_FAILS[fault]?.includes(id))
+        requirements.some(({ id }) => (id === fault && fault !== "8.L2197a") || ALSO_FAILS[fault]?.includes(id))
       ).map(({ caseId }) => caseId),
       JSON.stringify(results.filter(({ outcome }) => outcome !== "pass"))
     );
@@ -181,6 +175,7 @@ for (const fault of LEGACY_RESOURCE_FAULTS) {
 // A fault can also remove a prerequisite for a different oracle. Each disappearance has to name that input.
 const MISSING_BY_FAULT: Readonly<Partial<Record<ResourceFault, readonly (readonly [string, string])[]>>> = {
   "RS-6": RS6_MISSING,
+  "8.L2197a": [["8.L2197a/sync-session-repeats-its-freshness-snapshot", "carrying the optional freshness array"]],
   "RS-21a": SYNC_INSERT_MISSING,
   "4.4-14": [
     ...SYNC_INSERT_MISSING,
@@ -209,7 +204,7 @@ for (const fault of LEGACY_RESOURCE_FAULTS) {
     assert.deepEqual(
       failing,
       RESOURCE_CASES.filter(({ requirements }) =>
-        requirements.some(({ id }) => id === fault || ALSO_FAILS[fault]?.includes(id))
+        requirements.some(({ id }) => (id === fault && fault !== "8.L2197a") || ALSO_FAILS[fault]?.includes(id))
       ).map(({ caseId }) => caseId),
       JSON.stringify(results.filter(({ outcome }) => outcome !== "pass"))
     );
@@ -247,6 +242,159 @@ const byId = (id: string) => {
   assert.ok(found, id);
   return found;
 };
+
+test("a different refusal on the outside-stream read leaves the metadata version verdict intact", async () => {
+  await behind(
+    (peer) => ({
+      edit: ({ url }, answer) =>
+        url.pathname.endsWith(`/streams/${peer.fixture.cast.streams.unrelated}`) && answer.status === 403
+          ? { ...answer, status: 404 }
+          : answer,
+    }),
+    async (family) => {
+      const results = await runFamilyAssertions(byId("RS-11a"), { families: { resources: family } });
+      assert.equal(results.find(({ caseId }) => caseId.endsWith("@8.L2047a"))?.outcome, "pass");
+      assert.equal(results.find(({ caseId }) => caseId.endsWith("@RS-11a"))?.outcome, "fail");
+    }
+  );
+});
+
+test("RS-2a rejects one resource returned twice in place of the two granted resources", async () => {
+  await behind(
+    {
+      edit: ({ url }, answer) => {
+        const body = parseAnswer(answer);
+        const records = rowsOf(body);
+        return url.pathname.endsWith("/records") && records.length === 2
+          ? json(answer, { ...body, data: [records[0], records[0]] })
+          : answer;
+      },
+    },
+    async (family) => {
+      const result = await runFamilyCase(byId("RS-2a"), { families: { resources: family } });
+      assert.equal(result.outcome, "fail");
+    }
+  );
+});
+
+test("a transient reply to a malformed request leaves its structured-error row unverified", async () => {
+  await behind(
+    {
+      edit: ({ url }, answer) =>
+        url.searchParams.get("limit") === "0" || url.searchParams.get("limit") === "not-an-integer"
+          ? { ...answer, status: 503, body: "{}" }
+          : answer,
+    },
+    async (family) => {
+      const results = await runFamilyAssertions(byId("RS-6"), { families: { resources: family } });
+      assert.equal(results.find(({ caseId }) => caseId.endsWith("@8.L2414a"))?.outcome, "not-verified");
+      assert.equal(results.find(({ caseId }) => caseId.endsWith("@8.L2418a"))?.outcome, "pass");
+    }
+  );
+});
+
+test("a successful Core resource read needs a Request-Id too", async () => {
+  await behind(
+    {
+      edit: (_exchange, answer) => {
+        if (answer.status !== 200) {
+          return answer;
+        }
+        const { "request-id": _omitted, ...headers } = answer.headers;
+        return { ...answer, headers };
+      },
+    },
+    async (family) => {
+      const results = await runFamilyAssertions(byId("RS-6"), { families: { resources: family } });
+      assert.equal(results.find(({ caseId }) => caseId.endsWith("@8.L2500a"))?.outcome, "fail");
+      assert.equal(results.find(({ caseId }) => caseId.endsWith("@8.L2384a"))?.outcome, "pass");
+    }
+  );
+});
+
+test("a client DELETE may return another structured 4xx refusal", async () => {
+  await behind(
+    (peer) => ({
+      edit: ({ method, headers }, answer) =>
+        method === "DELETE" && headers.authorization !== `Bearer ${peer.ownerToken}`
+          ? json(
+              { ...answer, status: 400 },
+              {
+                error: {
+                  code: "invalid_request",
+                  type: "invalid_request_error",
+                  message: "Operation not allowed",
+                  request_id: "probe",
+                },
+              }
+            )
+          : answer,
+    }),
+    async (family) => {
+      const result = await runFamilyCase(byId("RS-1"), { families: { resources: family } });
+      assert.equal(result.outcome, "pass", JSON.stringify(result));
+    }
+  );
+});
+
+test("a successful reply for a grant-excluded record fails even without a record envelope", async () => {
+  await behind(
+    (peer) => ({
+      edit: ({ url }, answer) =>
+        url.pathname.endsWith(`/records/${peer.fixture.cast.records.deletable}`)
+          ? json({ ...answer, status: 200 }, { result: "fixture" })
+          : answer,
+    }),
+    async (family) => {
+      const result = await runFamilyCase(byId("RS-2a"), { families: { resources: family } });
+      assert.equal(result.outcome, "fail", JSON.stringify(result));
+    }
+  );
+});
+
+test("a malformed version refusal cannot carry a protected record under an extension member", async () => {
+  await behind(
+    (peer) => ({
+      edit: ({ headers }, answer) =>
+        headers["pdpp-version"] === '"0.1"' && answer.status === 400
+          ? json(answer, {
+              ...parseAnswer(answer),
+              extension: { record: { object: "record", id: peer.fixture.cast.records.shared } },
+            })
+          : answer,
+    }),
+    async (family) => {
+      const results = await runFamilyAssertions(byId("RS-11a"), { families: { resources: family } });
+      assert.equal(results.find(({ caseId }) => caseId.endsWith("@8.L2484c"))?.outcome, "fail");
+      assert.equal(results.find(({ caseId }) => caseId.endsWith("@8.L2442e"))?.outcome, "pass");
+    }
+  );
+});
+
+test("RS-2b rejects a record member granted only to the other client token", async () => {
+  await behind(
+    {
+      edit: ({ url }, answer) => {
+        const body = parseAnswer(answer);
+        const records = rowsOf(body);
+        if (!url.pathname.endsWith("/records") || answer.status !== 200) {
+          return answer;
+        }
+        return json(answer, {
+          ...body,
+          data: records.map((row) => ({
+            ...row,
+            data: { ...(row.data as object), title: "fixture", body: "fixture" },
+          })),
+        });
+      },
+    },
+    async (family) => {
+      const result = await runFamilyCase(byId("RS-2b"), { families: { resources: family } });
+      assert.equal(result.outcome, "fail");
+    }
+  );
+});
 
 /** Forwards to the stand-in, letting a test change a request or a reply on the way. */
 async function through(
@@ -295,11 +443,12 @@ async function through(
 const PREDICATE_REPLIES = [
   ["wrong typed refusal", { error: { code: "invalid_request", type: "api_error" } }, 400, "fail"],
   ["decoded acceptance", { data: [{ id: "fixture-row" }], has_more: false }, 201, "fail"],
-  ["bare refusal", {}, 400, "not-verified"],
+  ["acceptance without a list envelope", {}, 200, "fail"],
+  ["bare refusal", {}, 400, "fail"],
 ] as const;
 
 for (const [label, body, status, expected] of PREDICATE_REPLIES) {
-  test(`RS-5b records a ${label} without treating bare framing as proof`, async () => {
+  test(`RS-5b fails a ${label} on a request that must return a Core error`, async () => {
     const peer = await startResourceStandIn();
     const front = await through(peer, {
       request: (url) =>
@@ -317,6 +466,27 @@ for (const [label, body, status, expected] of PREDICATE_REPLIES) {
     }
   });
 }
+
+test("RS-10 accepts an HTTP 400 for an unknown parameter or unsupported view without requiring a particular code", async () => {
+  const peer = await startResourceStandIn();
+  const front = await through(peer, {
+    request: (url) =>
+      url.pathname.endsWith("/records") && (url.searchParams.has("bogus") || url.searchParams.has("view"))
+        ? Response.json(
+            { error: { type: "invalid_request_error", code: "other", message: "Unsupported", request_id: "fixture" } },
+            { status: 400 }
+          )
+        : undefined,
+  });
+  try {
+    const results = await runFamilyAssertions(byId("RS-10"), { families: { resources: front.family } });
+    assert.equal(results.find(({ caseId }) => caseId.includes("@8.L2230b"))?.outcome, "pass");
+    assert.equal(results.find(({ caseId }) => caseId.includes("@8.L2222a"))?.outcome, "not-verified");
+  } finally {
+    await front.close();
+    await peer.close();
+  }
+});
 
 test("a store that holds one instance does not Fail RS-13 for want of a second", async () => {
   const peer = await startResourceStandIn();
@@ -934,6 +1104,7 @@ test("the readable-reference fault fails each blob record that a served refusal 
     failing.sort((a, b) => a.localeCompare(b)),
     [
       `${BLOB_READABLE}@8.15-4`,
+      `${BLOB_READABLE}@8.L2358a`,
       `${BLOB_READABLE}@8.L2360a`,
       `${BLOB_READABLE}@8.L2364a`,
       `${BLOB_READABLE}@8.L2364b`,

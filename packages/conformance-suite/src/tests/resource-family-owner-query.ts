@@ -15,6 +15,7 @@ import {
   idsOf,
   input,
   joinOutcomes,
+  matchesResourceError,
   Observation,
   object,
   observeLeg,
@@ -83,6 +84,10 @@ class OwnerProbe extends Observation {
       `The reply contradicted ${label}.`
     );
   }
+
+  refusal(reply: PdppResponse, matches: boolean, label: string) {
+    this.expectResponse(reply, matches, `Observed ${label}.`, `The reply contradicted ${label}.`, label);
+  }
 }
 
 function ownerCase(
@@ -141,9 +146,9 @@ const mutex: Inspect = async (probe) => {
     "fields-only projection",
     fieldsOnly
   );
-  probe.decision(
+  probe.refusal(
     mixed,
-    mixed.status === 400 && errorOf(mixed).code === "invalid_request",
+    matchesResourceError(mixed, "invalid_request") && dataOf(mixed).length === 0,
     "a refusal of simultaneous view and fields"
   );
 };
@@ -158,11 +163,13 @@ function invalidFilters(requireCode: boolean): Inspect {
     const scalar = { "filter[title]": titles.sharedFirst };
     const accepted = await probe.list(probe.primary, scalar);
     const candidates = [
-      { [`filter[${unknown}]`]: "value" },
-      { "filter[folder]": "value" },
-      { "filter[title][regex]": titles.sharedFirst },
-    ];
-    const refusals = await Promise.all(candidates.map((query) => probe.list(probe.primary, query)));
+      [{ [`filter[${unknown}]`]: "value" }, "unknown_field"],
+      [{ "filter[folder]": "value" }, "invalid_request"],
+      [{ "filter[title][regex]": titles.sharedFirst }, "invalid_request"],
+    ] as const;
+    const refusals = await Promise.all(
+      candidates.map(async ([query, code]) => ({ reply: await probe.list(probe.primary, query), code }))
+    );
     probe.control(
       object(fields.title).type === "string" &&
         object(fields.folder).type === "object" &&
@@ -175,12 +182,11 @@ function invalidFilters(requireCode: boolean): Inspect {
       "the matching exact scalar filter",
       accepted
     );
-    for (const refusal of refusals) {
-      const { code } = errorOf(refusal);
-      probe.decision(
+    for (const { reply: refusal, code } of refusals) {
+      probe.refusal(
         refusal,
-        refusal.status === 400 && (!requireCode || code === "invalid_request" || code === "unknown_field"),
-        requireCode ? "a Core error for an invalid owner filter" : "HTTP 400 for an invalid owner filter shape"
+        requireCode ? matchesResourceError(refusal, code) : refusal.status === 400,
+        requireCode ? `400 ${code} for an invalid owner filter` : "HTTP 400 for an invalid owner filter shape"
       );
     }
   };
@@ -213,8 +219,14 @@ const noClientProjection: Inspect = async (probe) => {
   const client = await probe.list(probe.primary, {}, token);
   const baseline = await probe.list(probe.primary);
   const sparse = await probe.list(probe.primary, { fields: "body" });
+  const { document } = await probe.metadata(probe.primary);
   const clientData = object(rowWith(client, records.shared)?.data);
-  const { body } = object(rowWith(baseline, records.shared)?.data);
+  const fullRecord = object(rowWith(baseline, records.shared)?.data);
+  const { body } = fullRecord;
+  const required = rows(object(document.schema).required).filter(
+    (field): field is string => typeof field === "string" && Object.hasOwn(fullRecord, field)
+  );
+  const expected = [...new Set(["body", ...required])].sort(compareCodePoints);
   probe.control(
     ownerList(client) && typeof clientData.title === "string" && !Object.hasOwn(clientData, "body"),
     "a narrow client grant",
@@ -228,7 +240,7 @@ const noClientProjection: Inspect = async (probe) => {
         (row) =>
           row.id === records.shared &&
           object(row.data).body === body &&
-          same(Object.keys(object(row.data)).sort(compareCodePoints), ["body", "id"])
+          same(Object.keys(object(row.data)).sort(compareCodePoints), expected)
       ),
     "an owner field selection outside the client grant"
   );
@@ -404,9 +416,13 @@ function relationship(check: ExpansionCheck): Inspect {
           "a related same-key record visible directly in another instance",
           visible
         );
+        const parentRow = rowWith(expanded, parent);
+        const expandedRows = rows(object(parentRow?.expanded)[many]).map(object);
         probe.decision(
           expanded,
-          !joined.includes(otherInstance),
+          typeof parentRow?.instance_id === "string" &&
+            expandedRows.every((row) => row.instance_id === parentRow.instance_id) &&
+            !joined.includes(otherInstance),
           "an expansion confined to the parent record's instance"
         );
       } else {
@@ -466,7 +482,7 @@ function relationship(check: ExpansionCheck): Inspect {
       reply
     );
     const refused = await probe.list(stream, { "expand[]": target });
-    probe.decision(
+    probe.refusal(
       refused,
       refused.status === 400 && errorOf(refused).code === "invalid_expand",
       "a refusal to expand a relation absent from query.expand"
@@ -498,10 +514,9 @@ const invalidExpandError: Inspect = async (probe) => {
     expanded
   );
   const refused = await probe.list(stream, { "expand[]": structural });
-  const error = errorOf(refused);
-  probe.decision(
+  probe.refusal(
     refused,
-    refused.status === 400 && error.code === "invalid_expand" && error.type === "invalid_request_error",
+    matchesResourceError(refused, "invalid_expand"),
     "HTTP 400 invalid_expand with type invalid_request_error for a non-expandable relation"
   );
 };

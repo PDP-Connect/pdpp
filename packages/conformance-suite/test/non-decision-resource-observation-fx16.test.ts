@@ -21,6 +21,11 @@ it("an unresolved resource leg makes an otherwise clean observation not-verified
   assert.equal(observation.outcome().outcome, "not-verified");
 });
 
+it("an observation with no judged exchanges cannot pass", () => {
+  const observation = new Observation("optional resource observation");
+  assert.equal(observation.outcome().outcome, "not-verified");
+});
+
 for (const status of [429, 503]) {
   it(`a needed HTTP ${status} leg is not-verified`, () => {
     const observation = new Observation("synthetic resource observation");
