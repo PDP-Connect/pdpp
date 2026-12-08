@@ -14,7 +14,7 @@ import { FAMILY_AUDIT_PROOFS } from "./fixtures/proof-registry.ts";
 const caseId = "8.L2255a/resumed-sync-freezes-writes-and-tracks-deletions";
 const HTTP_OK = /HTTP 200/u;
 const FIXTURE_VALUES =
-  /Sync horizon before page one|Sync horizon after page one|synthetic write after page one|ungranted synthetic field/u;
+  /Sync horizon before page one|Sync horizon after page one|Sync horizon newly written record|Sync horizon second instance|ungranted synthetic field/u;
 const records = ["8.L2255a", "8.L2255d", "8.L2255e", "8.L2255f", "8.L2249a", "8.L2245e"] as const;
 
 test("the resource plan decides the paginated sync records with the new case", () => {
@@ -74,5 +74,14 @@ test("the terminal checkpoint must surface the post-page-one insert in the next 
     // The ordering witness also requires the mixed stream's full expected membership.
     const expected = record === proof.record || record === "8.L2245e" ? "fail" : "pass";
     assert.equal(verdict?.outcome, expected, JSON.stringify(verdict));
+  }
+});
+
+test("only the sync ordering verdict fails when keys take precedence over instances", async () => {
+  const proof = FAMILY_AUDIT_PROOFS.syncOrder;
+  const verdicts = await outcomes(proof.defect);
+  for (const record of records) {
+    const verdict = verdicts.find((item) => item.caseId === `${caseId}@${record}`);
+    assert.equal(verdict?.outcome, record === proof.record ? "fail" : "pass", JSON.stringify(verdict));
   }
 });

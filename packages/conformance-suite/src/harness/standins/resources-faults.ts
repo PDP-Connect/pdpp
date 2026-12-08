@@ -15,7 +15,7 @@ import {
   UNHELD_RECORD_PROBE_ID,
   UNISSUED_TOKEN_PROBE,
 } from "../families/resources.ts";
-import { compareRecordSortValues } from "../record-order.ts";
+import { compareCodePoints, compareRecordSortValues } from "../record-order.ts";
 import type { ResourceNames } from "./resources-data.ts";
 import { FRESHNESS_FAULTS } from "./resources-freshness.ts";
 import { INTROSPECTION_FAULTS } from "./resources-introspection.ts";
@@ -176,6 +176,12 @@ function horizonFault(id: ResourceFault): Fault {
         data: entries.filter((row) => title(row) !== "Sync horizon newly written record"),
       });
     }
+    if (id === "sync-sorts-by-key-before-instance") {
+      return withJson(reply, {
+        ...body,
+        data: entries.sort((a, b) => compareCodePoints(String(b.id), String(a.id))),
+      });
+    }
     const edited = entries.map((row) => {
       if (id === "8.L2249a" && row.id === names.records.added) {
         return { ...row, data: { ...object(row.data), body: "ungranted synthetic field" } };
@@ -319,6 +325,7 @@ export const FAULTS: Readonly<Record<ResourceFault, Fault>> = {
   "8.L2255f": horizonFault("8.L2255f"),
   "8.L2249a": horizonFault("8.L2249a"),
   "8.L2245e": horizonFault("8.L2245e"),
+  "sync-sorts-by-key-before-instance": horizonFault("sync-sorts-by-key-before-instance"),
   // These faults act inside the owner's query engine, before a reply exists.
   "8.L2222b": () => undefined,
   "8.L2235a": () => undefined,

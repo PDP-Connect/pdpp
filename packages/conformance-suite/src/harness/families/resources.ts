@@ -412,6 +412,7 @@ export type ResourceFault =
   | "8.L2255f"
   | "8.L2249a"
   | "8.L2245e"
+  | "sync-sorts-by-key-before-instance"
   | "8.L2255b"
   | "RS-1"
   | "RS-2a"
@@ -556,6 +557,7 @@ export const RESOURCE_FAULTS = [
   "8.L2255f",
   "8.L2249a",
   "8.L2245e",
+  "sync-sorts-by-key-before-instance",
   "8.L2255b",
   "RS-1",
   "RS-2a",

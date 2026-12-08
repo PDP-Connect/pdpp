@@ -41,6 +41,7 @@ import { LIFECYCLE_PROOFS } from "./lifecycle-deployment-proofs.ts";
 
 // The focused family tests run these seeds and check the neighboring verdicts.
 export const FAMILY_AUDIT_PROOFS = {
+  syncOrder: { record: "8.L2245e", defect: "sync-sorts-by-key-before-instance" },
   pinnedHorizon: {
     record: "8.L2255a",
     defect: "leak-insert-on-extra-sync-page",
