@@ -760,3 +760,27 @@ test("the resource producer submits independent key and data fields to the real 
     await supply.stop();
   }
 });
+
+test("publishing a revision keeps the fixture connector and connections while changing the next manifest", async () => {
+  const product = fakeProduct();
+  const supply = new DataConnectFamilies(config(product.send));
+  try {
+    const { resources } = await supply.start();
+    assert.ok(resources?.publishTimeRevision);
+    await resources.publishTimeRevision({ version: "2", field: "body" });
+    const manifests = product.calls
+      .filter(({ url, method }) => method === "POST" && new URL(url).pathname === "/connectors")
+      .map(({ body }) => JSON.parse(body));
+    assert.equal(manifests.length, 2);
+    const [before, after] = manifests;
+    assert.deepEqual([before.connector_id, before.manifest_uri], [after.connector_id, after.manifest_uri]);
+    assert.deepEqual([before.version, after.version], ["1", "2"]);
+    const primary = resources.fixture.cast.streams.primary;
+    const stream = (manifest: typeof before) => manifest.streams.find(({ name }: { name: string }) => name === primary);
+    assert.deepEqual([stream(before).consent_time_field, stream(after).consent_time_field], ["created_at", "body"]);
+    assert.equal(stream(after).cursor_field, "body");
+    assert.equal(product.calls.filter(({ url }) => url.endsWith("/draft-connection")).length, 2);
+  } finally {
+    await supply.stop();
+  }
+});

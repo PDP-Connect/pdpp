@@ -23,6 +23,7 @@ import type {
 import { RESOURCE_FAULTS, RESOURCE_PROBE_HEADER } from "../families/resources.ts";
 import { request as observeRequest } from "../http.ts";
 import { closeLoopback, listenLoopback } from "../loopback.ts";
+import { revisedResourceSource } from "../resource-declaration-fixture.ts";
 import type { ResourceNames } from "./resources-data.ts";
 import { DEFAULT_NAMES, resourceData, SOURCE_ID } from "./resources-data.ts";
 import type { Exchange, FaultContext, Reply } from "./resources-faults.ts";
@@ -68,14 +69,23 @@ export type ProducerFault =
   | "sync-orders-by-update"
   | "sync-reveals-hidden-edit";
 
+export type RevisionFault =
+  | "uses-live-version"
+  | "revalidates-on-detail"
+  | "uses-live-time-field"
+  | "widens-live-fields";
+
 export async function startResourceStandIn(
   names: ResourceNames = DEFAULT_NAMES,
   evidenceFixture?: EvidenceFixture,
-  producerFault?: ProducerFault
+  faults: { readonly producer?: ProducerFault; readonly revision?: RevisionFault } = {}
 ): Promise<ResourceStandIn> {
   // Positive control for item shape, not an independently validated profile.
   const attester = evidenceFixture === undefined ? undefined : generateKeyPairSync("ed25519");
   const seeded = resourceData(names);
+  const { producer: producerFault, revision: revisionFault } = faults;
+  let [declaration] = seeded.sources;
+  const issuedVersions = new Map<string, string>();
   let records: ClientFixtureRecord[] = seeded.initialRecords();
   const peer = await startClientFixture(undefined, undefined, undefined, undefined, {
     sources: seeded.sources,
@@ -177,6 +187,7 @@ export async function startResourceStandIn(
     }
     const accessToken = token.access_token;
     issued.set(accessToken, streams);
+    issuedVersions.set(accessToken, String(object(grant.source_declaration).version));
     return { token: accessToken, grantId: String(grant.grant_id), issuedGrant: grant };
   }
 
@@ -358,7 +369,9 @@ export async function startResourceStandIn(
         }
         return served;
       };
-      const upstream = await call({});
+      const issuedVersion = presented && issuedVersions.get(presented);
+      const outdated = !!(revisionFault && issuedVersion && issuedVersion !== declaration?.version);
+      const upstream = outdated ? await faultRevisionRead(exchange, call) : await call({});
       const context: FaultContext = {
         defaultInstance: names.instances.first,
         streams: seeded.streamFixtures,
@@ -489,14 +502,36 @@ export async function startResourceStandIn(
     freshness.wrote(active);
   }
 
+  async function faultRevisionRead(exchange: Exchange, call: (change: Partial<Exchange>) => Promise<Reply>) {
+    const { path, query } = exchange;
+    const list = path.endsWith("/records");
+    const newBearer = [...issuedVersions].find(([, version]) => version === declaration?.version)?.[0];
+    if (revisionFault === "uses-live-version" && path.endsWith("/streams")) {
+      const reply = await call({});
+      return jsonReply(reply.status, { ...object(parseJson(reply.body)), data: [] }, reply.headers);
+    }
+    if (revisionFault === "revalidates-on-detail" && newBearer && RECORD_PATH.test(path)) {
+      return call({ token: newBearer });
+    }
+    if (
+      list &&
+      newBearer &&
+      ((revisionFault === "uses-live-time-field" && !query.has("fields")) ||
+        (revisionFault === "widens-live-fields" && query.get("fields") === "body"))
+    ) {
+      return call({ token: newBearer });
+    }
+    return call({});
+  }
+
   async function acceptRecord(exchange: Exchange, stream: string): Promise<Reply> {
     const { type, key, emitted_at, op, ...envelope } = object(parseJson(exchange.body));
     const instanceId = exchange.query.get("connector_instance_id");
-    const declaration = seeded.streamFixtures.find(({ name }) => name === stream);
+    const streamFixture = seeded.streamFixtures.find(({ name }) => name === stream);
     const data = object(envelope.data);
     const rejected = () => jsonReply(200, { records_accepted: 0, records_rejected: 1 });
     if (
-      !(instanceId && declaration?.instanceIds.includes(instanceId)) ||
+      !(instanceId && streamFixture?.instanceIds.includes(instanceId)) ||
       type !== "RECORD" ||
       envelope.stream !== stream ||
       typeof key !== "string" ||
@@ -549,6 +584,15 @@ export async function startResourceStandIn(
       ],
     },
     ownerToken,
+    publishTimeRevision: (revision) => {
+      if (!declaration) {
+        throw new Error("The disposable source has no declaration.");
+      }
+      const next = revisedResourceSource(declaration, names.streams.primary, revision);
+      peer.replaceSource(next);
+      declaration = next;
+      return Promise.resolve();
+    },
     submitRecord: (instanceId, record) =>
       observeRequest(frontUrl, `/v1/ingest/${encodeURIComponent(record.stream)}`, {
         method: "POST",

@@ -138,7 +138,7 @@ export function createFixtureAuthorization(
   validateCallback(registration?.redirectUri);
   const client = clientCredentials(registration);
   const clientId = client.id;
-  const sources = structuredClone(options.sources ?? DEFAULT_SOURCES);
+  let sources = structuredClone(options.sources ?? DEFAULT_SOURCES);
   const originalKinds = new Map(sources.map((source) => [source.id, source.kind as string]));
   const clock = options.clock ?? Date.now;
   const pushedRequests = options.pushedRequests ?? true;
@@ -428,6 +428,9 @@ export function createFixtureAuthorization(
   }
 
   return {
+    replaceSource: (replacement: ClientFixtureSource) => {
+      sources = sources.map((source) => (source.id === replacement.id ? structuredClone(replacement) : source));
+    },
     configureMetadata: (override: ClientFixtureAuthorizationMetadata) => {
       metadataOverride = override;
     },

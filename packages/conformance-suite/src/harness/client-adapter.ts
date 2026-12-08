@@ -26,7 +26,7 @@ import {
   resourcePath,
   selectResourceVersion,
 } from "./client-resources.ts";
-import type { ClientFixtureApproval, Disposition, FixtureGrant } from "./client-selection.ts";
+import type { ClientFixtureApproval, ClientFixtureSource, Disposition, FixtureGrant } from "./client-selection.ts";
 import { DEFAULT_SOURCES, LIFECYCLE_RECOVERY } from "./client-selection.ts";
 import type { TokenLifecycleStandIn } from "./families/tokens.ts";
 import { TOKEN_LIFECYCLE_MEMORY_LIMIT } from "./families/tokens.ts";
@@ -326,6 +326,7 @@ export interface CoreClientFixture extends ClientFixture {
   }[];
   readonly lifecycleReports: () => readonly ClientFixtureReport[];
   readonly replaceRecords: (records: readonly ClientFixtureRecord[]) => void;
+  readonly replaceSource: (source: ClientFixtureSource) => void;
   readonly tokenLifecycle: TokenLifecycleStandIn;
 }
 
@@ -1414,6 +1415,10 @@ async function startFixture(
     disableLifecycleToken: authorize.grants.disableLifecycleToken,
     lifecycleReports: authorize.grants.reports,
     replaceRecords: resources.replaceRecords,
+    replaceSource(source) {
+      authorize.replaceSource(source);
+      resources.replaceSource(source);
+    },
     accessToken,
     issuedAuthorizations: authorize.issuedAuthorizations,
     ...(refreshResponse ? { issuedRefresh: () => refreshIssued } : {}),

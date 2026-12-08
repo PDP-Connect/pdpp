@@ -25,6 +25,7 @@ import type {
   ResourceGrant,
   ResourceStreamSelection,
   ResourcesFamily,
+  ResourceTimeRevision,
   ResourceWrite,
 } from "../harness/families/resources.ts";
 import type { TokenLifecycleFamily, TokenOwnerChoice } from "../harness/families/tokens.ts";
@@ -32,6 +33,7 @@ import type { FamilyAdapters } from "../harness/family.ts";
 import type { PdppResponse } from "../harness/http.ts";
 import { request as observeRequest } from "../harness/http.ts";
 import type { FixtureRecordWrite } from "../harness/record-operator-fixture.ts";
+import { revisedResourceSource } from "../harness/resource-declaration-fixture.ts";
 import { MissingFamilyInput } from "../harness/runner.ts";
 import { SELECTION_FIXTURE as FIXTURE, DECLARATION_SELECTION_FIXTURE as SEEDS } from "../harness/selection-fixture.ts";
 import { resourceData } from "../harness/standins/resources-data.ts";
@@ -230,7 +232,7 @@ interface ResourceFixtureState {
   readonly connectorKey: string;
   /** What the fixture holds per instance/stream/record, so a patch needs no read from the product. */
   readonly mirror: Map<string, Json>;
-  readonly sourceId: string;
+  source: ClientFixtureSource;
 }
 
 export class DataConnectFamilies {
@@ -497,6 +499,13 @@ export class DataConnectFamilies {
       throw this.refused("the resource fixture declares no source");
     }
     const source: ClientFixtureSource = { ...declared, id: `${REGISTRY}${key}` };
+    await this.registerResourceSource(source, key);
+    const token = await this.ownerToken(OPEN_OWNER);
+    const instances = [await this.openConnection(key, token), await this.openConnection(key, token)];
+    return this.seedResourceStore(source, key, token, instances, relay);
+  }
+
+  private async registerResourceSource(source: ClientFixtureSource, key: string): Promise<void> {
     const types: Record<string, Json> = {
       blob_ref: {
         type: ["object", "null"],
@@ -517,8 +526,15 @@ export class DataConnectFamilies {
         source.streams.map((stream) => manifestStream(stream, types))
       )
     );
-    const token = await this.ownerToken(OPEN_OWNER);
-    const instances = [await this.openConnection(key, token), await this.openConnection(key, token)];
+  }
+
+  private async seedResourceStore(
+    source: ClientFixtureSource,
+    key: string,
+    token: string,
+    instances: readonly string[],
+    relay: AliasRelay
+  ): Promise<ResourceFixtureState> {
     const aliases = Object.fromEntries(INSTANCE_ALIASES.map((alias, index) => [alias, instances[index] as string]));
     const records = RESOURCES.initialRecords();
     const mirror = new Map<string, Json>();
@@ -552,7 +568,14 @@ export class DataConnectFamilies {
     relay.setAliases(aliases);
     relay.setOwnerDefaults(token, { connector_id: key });
     this.currentSourceId = source.id;
-    return { aliases, connectorKey: key, mirror, sourceId: source.id };
+    return { aliases, connectorKey: key, mirror, source };
+  }
+
+  private async publishTimeRevision(revision: ResourceTimeRevision): Promise<void> {
+    const state = await this.ensureResourceFixture();
+    const revised = revisedResourceSource(state.source, RESOURCES.cast.streams.primary, revision);
+    await this.registerResourceSource(revised, state.connectorKey);
+    state.source = revised;
   }
 
   private async uploadBlob(
@@ -586,7 +609,7 @@ export class DataConnectFamilies {
     const real = (alias: string) => state.aliases[alias] ?? alias;
     const detail: Json = {
       type: DATA_ACCESS,
-      source: { id: state.sourceId },
+      source: { id: state.source.id },
       purpose_code: PURPOSE,
       access_mode: "continuous",
       streams: selections.map((selection) => ({
@@ -664,6 +687,7 @@ export class DataConnectFamilies {
       },
       grant: (streams) => this.grantFor(streams),
       submitRecord: (instanceId, record) => this.submitRecord(instanceId, record),
+      publishTimeRevision: (revision) => this.publishTimeRevision(revision),
       protectedUrl: `${relay.origin}/v1/streams/${RESOURCES.cast.streams.primary}/records`,
       queryBase: `${relay.origin}/v1`,
       resource: relay.origin,

@@ -43,7 +43,7 @@ test("producer writes preserve exact envelope identity and a refusal leaves prio
 type Probe = (typeof PRODUCER_CASES)[number];
 
 async function run(probe: Probe, fault?: ProducerFault) {
-  const resources = await startResourceStandIn(undefined, undefined, fault);
+  const resources = await startResourceStandIn(undefined, undefined, fault ? { producer: fault } : {});
   try {
     assert.ok(FAMILY_CASES.resources?.includes(probe));
     return (await runFamilyAssertions(probe, { families: { resources } })).map((result) => ({

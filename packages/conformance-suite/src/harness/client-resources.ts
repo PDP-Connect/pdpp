@@ -215,7 +215,7 @@ export function createFixtureResources(
   const changes = new Map<string, Horizon>();
   const pages = new Map<string, Page>();
 
-  const declarations = structuredClone(sources);
+  let declarations = structuredClone(sources);
   const deletions = new Map<string, number>();
   let revision = 0;
 
@@ -521,6 +521,11 @@ export function createFixtureResources(
 
   return {
     serve,
+    replaceSource: (replacement: ClientFixtureSource) => {
+      declarations = declarations.map((source) =>
+        source.id === replacement.id ? structuredClone(replacement) : source
+      );
+    },
     replaceRecords: (next: readonly ClientFixtureRecord[]) => {
       revision += 1;
       const keys = new Set(next.map(storageKey));

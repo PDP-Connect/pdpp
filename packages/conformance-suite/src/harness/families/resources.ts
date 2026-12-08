@@ -312,6 +312,12 @@ export const OWNER_QUERY_FAULTS = [
 
 export type OwnerQueryFault = (typeof OWNER_QUERY_FAULTS)[number];
 
+/** A later revision of the same fixture source, with a different time field on its primary stream. */
+export interface ResourceTimeRevision {
+  readonly field: string;
+  readonly version: string;
+}
+
 export interface ResourcesFamily extends ConformanceFamily<"resources", ResourceControls> {
   /** What the store holds, as the adapter declares it. */
   readonly fixture: {
@@ -355,6 +361,8 @@ export interface ResourcesFamily extends ConformanceFamily<"resources", Resource
   readonly ownerToken?: string;
   /** An ordinary protected endpoint for testing the authentication challenge. */
   readonly protectedUrl: string;
+  /** Publish a new declaration through the operator's normal registration path, preserving the source identity and its records. */
+  readonly publishTimeRevision?: (revision: ResourceTimeRevision) => Promise<void>;
   /** Absolute URL the Core endpoint paths extend, as the adapter declares it (no trailing slash). */
   readonly queryBase: string;
   /** Select and confirm Core HTTP 0.1 for ordinary probes on a server that also serves another contract. */
