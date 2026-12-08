@@ -10,6 +10,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash, randomBytes } from "node:crypto";
 import type { IncomingMessage, Server, ServerResponse } from "node:http";
 import { createServer, request as httpRequest } from "node:http";
+import type { AccountModel } from "../report/result.ts";
 import type { ClientFixtureRegistration } from "./client-authentication.ts";
 import type { ClientFixtureReport } from "./client-grants.ts";
 import type { OpenIssuerBoundClient } from "./client-issuer.ts";
@@ -398,6 +399,7 @@ export interface ClientUnderTest {
   /** Named broker that receives the client's authorization request before the source AS exchange. */
   readonly authorizationBroker?: {
     readonly name: string;
+    readonly model?: AccountModel;
     readonly exchanges: () => readonly AuthorizationBrokerExchange[];
   };
   /** Two distinct, independently authorizable sources, each permitting a list of id and title. */

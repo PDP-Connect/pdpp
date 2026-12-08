@@ -20,6 +20,7 @@ import type { IncomingMessage, Server, ServerResponse } from "node:http";
 import { createServer } from "node:http";
 import type { AuthorizationBrokerExchange } from "../harness/client-adapter.ts";
 import { FIXTURE_AS_PATHS } from "../harness/client-oauth.ts";
+import type { AccountModel } from "../report/result.ts";
 
 export const HANDOFF_TYP = "pdpp-handoff+jwt";
 export const HANDOFF_JWKS_PATH = "/.well-known/pdpp-handoff-jwks.json";
@@ -113,6 +114,7 @@ export interface AccountPeer {
   readonly exchanges: () => readonly AccountPeerExchange[];
   /** Requests that reached a server the handoff did not vouch for (`tamper-iss`, `tamper-resource`). */
   readonly mixupRequests: () => readonly string[];
+  readonly model: AccountModel;
   readonly origin: string;
   /** The most recent pushed request still waiting for its owner step. */
   readonly pending: () => PushedAuthorization | undefined;
@@ -416,8 +418,9 @@ export async function startAccountPeer(
    * Account's current AS probe checks only for a JSON HTTP 200 using HEAD. The opted-in behavior
    * inspects the advertisement as well and withholds the request when data access is unsupported.
    */
+  const model: AccountModel = options.checkDataAccessSupport === true ? "account-data-access-check" : "current-account";
   async function allowsDataAccess(issuer: string): Promise<boolean> {
-    const checkSupport = options.checkDataAccessSupport === true;
+    const checkSupport = model === "account-data-access-check";
     const response = await fetch(new URL(FIXTURE_AS_PATHS.metadata, issuer), {
       method: checkSupport ? "GET" : "HEAD",
       redirect: "manual",
@@ -548,6 +551,7 @@ export async function startAccountPeer(
   origin = `http://127.0.0.1:${address.port}`;
   return {
     authorizationExchanges: () => authorizationLog.slice(),
+    model,
     attach: (next) => {
       if (next.clientId) {
         clientBindings.set(next.clientId, next);

@@ -102,21 +102,23 @@ export interface AssertionEvidence {
 type EvidenceOfCondition = readonly [AssertionEvidence, ...AssertionEvidence[]];
 
 /** The assertion contract for family cases. The v2 runner's Outcome is a legacy contract. */
-export type AssertionOutcome =
-  | ({ readonly outcome: "pass"; readonly evidence: EvidenceOfCondition } & Partial<SampledPass>)
-  | { readonly outcome: "fail"; readonly detail: string; readonly evidence: EvidenceOfCondition }
-  | { readonly outcome: "not-applicable"; readonly condition: CoreCondition; readonly evidence: EvidenceOfCondition }
-  | {
-      readonly outcome: "not-verified";
-      readonly missingInput: string;
-      /** The assertion whose failure or absence prevents this one from being judged. */
-      readonly blockedBy?: string;
-      /**
-       * Who must act. `target`: the subject did not supply an input. `suite`: this suite
-       * lacks a case, or its harness failed. Absent means `target`.
-       */
-      readonly cause?: NotVerifiedCause;
-    };
+export type AssertionOutcome = ObservationProvenance &
+  (
+    | ({ readonly outcome: "pass"; readonly evidence: EvidenceOfCondition } & Partial<SampledPass>)
+    | { readonly outcome: "fail"; readonly detail: string; readonly evidence: EvidenceOfCondition }
+    | { readonly outcome: "not-applicable"; readonly condition: CoreCondition; readonly evidence: EvidenceOfCondition }
+    | {
+        readonly outcome: "not-verified";
+        readonly missingInput: string;
+        /** The assertion whose failure or absence prevents this one from being judged. */
+        readonly blockedBy?: string;
+        /**
+         * Who must act. `target`: the subject did not supply an input. `suite`: this suite
+         * lacks a case, or its harness failed. Absent means `target`.
+         */
+        readonly cause?: NotVerifiedCause;
+      }
+  );
 
 export type NotVerifiedCause = "suite" | "target";
 
@@ -167,8 +169,7 @@ export interface AssessmentSubject {
  * `other-party` is a duty that falls on another party in this deployment: the target declares that it holds no record
  * payload and names who does, and Core places the duty on whoever holds the data. It is never Pass or Fail and it is
  * not Not applicable, which needs a Core condition shown false. It is counted on its own, outside the subject's
- * verdict, and cites the Core lines and the declaration. Only a record no case observed takes it: an observed Pass,
- * Fail or Not applicable always stands.
+ * verdict, and cites the Core lines and the declaration. An observed pass of the service part keeps the app duty.
  */
 export type RecordOutcome =
   | "pass"
@@ -181,11 +182,15 @@ export type RecordOutcome =
 
 /** The one honest outcome of one in-scope Core record. */
 export interface RecordAssessment extends Partial<SampledPass> {
+  /** Account model used by the deciding case; the deployed duty stays open until the Account change ships. */
+  readonly accountModel?: AccountModel;
   /** The part judged in this assessment, when the app's part remains outside it. */
   readonly assessedPart?: string;
   /** How the outcome arose. `no-case` and `external-artifact` are Not verified before any case ran. */
   readonly basis:
     | "cases"
+    | "account-model"
+    | "stale-declaration"
     | "no-case"
     | "signed-statement"
     | "external-artifact"
@@ -230,6 +235,7 @@ export interface AssessmentCounts {
   readonly otherParty: number;
   readonly outOfScope: number;
   readonly pass: number;
+  readonly scopedPass: number;
 }
 
 /** The suite that produced an assessment, apart from the Core text it assessed (`spec`). */
@@ -240,6 +246,15 @@ export interface AssessmentSuite {
   /** Full commit of the suite checkout that ran, or null when it did not run from a Git checkout. */
   readonly revision: string | null;
   readonly version: string;
+}
+
+export interface ImplementationStatementMismatch {
+  readonly assessedRevision: string;
+  readonly reviewedRevision: string;
+}
+
+export function statementMismatchText({ reviewedRevision, assessedRevision }: ImplementationStatementMismatch): string {
+  return `Implementation statement reviewed for ${reviewedRevision}, not for ${assessedRevision}`;
 }
 
 export interface AssessmentReport {
@@ -260,6 +275,7 @@ export interface AssessmentReport {
   /** The slots that accepted statements closed. Present only after `screenAssessment`; absent means unscreened. */
   readonly slots?: readonly SlotAttestation[];
   readonly spec: typeof SPEC_SOURCE;
+  readonly statementMismatch?: ImplementationStatementMismatch;
   readonly subject: AssessmentSubject;
   /** The suite checkout that ran. Present on every assessment the run path builds. */
   readonly suite?: AssessmentSuite;
@@ -354,6 +370,20 @@ function caseRecord(
   ]);
   const base = { record, basis: "cases" as const, caseIds: cases.map(({ caseId }) => caseId), outcome };
   const unresolved = results.flatMap((result) => (result.outcome === "not-verified" ? [result] : []));
+  const accountModel = results.find((result) => result.accountModel !== undefined)?.accountModel;
+  if (accountModel && !results.some((result) => result.outcome === "fail" && !result.accountModel)) {
+    return {
+      ...base,
+      basis: "account-model",
+      outcome: "not-verified",
+      cause: "target",
+      accountModel,
+      missingInputs: [
+        "Owner ruling on where the pre-request data-access check belongs when UU sends the request through Vana Account",
+        ...unresolved.map(({ missingInput }) => missingInput),
+      ],
+    };
+  }
   if (outcome !== "not-verified") {
     const examples =
       outcome === "pass" ? results.flatMap((result) => (result.outcome === "pass" ? (result.testedOn ?? []) : [])) : [];
@@ -371,11 +401,19 @@ function caseRecord(
   };
 }
 
-const OBSERVED_OUTCOMES: readonly RecordOutcome[] = ["pass", "fail", "not-applicable"];
+function observedScope(caseIds: readonly string[], assessed: ReadonlyMap<string, AssessedAssertion>): string {
+  const evidence = caseIds.flatMap((caseId) => {
+    const result = assessed.get(caseId);
+    return result?.outcome === "pass" ? result.evidence : [];
+  });
+  const observations = evidence.filter(
+    ({ source }) => source !== "Captured peer exchange" && source !== "Captured exchange"
+  );
+  return [...new Set((observations.length ? observations : evidence).map(({ observation }) => observation))].join(" ");
+}
 
 /**
- * A record under a declaration. What its cases observed wins: a Pass, a Fail or an observed Not applicable stands
- * whatever the target declared. Only a record no case observed takes the declared outcome.
+ * A declaration fills in an unobserved outcome or identifies the scope of an observed pass.
  */
 function declaredRecord(
   entry: Extract<PlannedRecord, { readonly kind: "declared" }>,
@@ -384,13 +422,27 @@ function declaredRecord(
   signedStatements: readonly SignedStatement[]
 ): RecordAssessment {
   const [observed] = assessRecords([entry.underlying], assessed, omitted, signedStatements);
-  if (!observed || OBSERVED_OUTCOMES.includes(observed.outcome)) {
-    return observed ?? unverifiedRecord(entry.record, "no-case", "suite", `Assessed result for ${entry.record.id}`);
+  const { declaration, record, statementMismatch } = entry;
+  if (!observed) {
+    return unverifiedRecord(record, "no-case", "suite", `Assessed result for ${record.id}`);
   }
-  const { declaration, record } = entry;
+  if (observed.outcome === "fail" || observed.outcome === "not-applicable" || observed.basis === "account-model") {
+    return observed;
+  }
+  if (observed.outcome === "pass" && declaration.kind !== "other-party") {
+    return observed;
+  }
+  if (statementMismatch) {
+    return {
+      ...unverifiedRecord(record, "stale-declaration", "target", statementMismatchText(statementMismatch)),
+      caseIds: observed.caseIds,
+    };
+  }
   switch (declaration.kind) {
     case "other-party":
-      return otherPartyRecord(record, declaration.duty, observed.caseIds);
+      return observed.outcome === "pass"
+        ? { ...observed, assessedPart: observedScope(observed.caseIds, assessed), otherParty: declaration.duty }
+        : otherPartyRecord(record, declaration.duty, observed.caseIds);
     case "not-applicable":
       return {
         record,
@@ -460,6 +512,9 @@ export function assessRecords(
   });
 }
 
+export const isScopedPass = (record: RecordAssessment): boolean =>
+  record.outcome === "pass" && record.assessedPart !== undefined && record.otherParty !== undefined;
+
 export function countRecords(
   records: readonly RecordAssessment[],
   outOfScope: readonly RequirementRecord[],
@@ -467,10 +522,12 @@ export function countRecords(
 ): AssessmentCounts {
   const count = (outcome: RecordOutcome) => records.filter((r) => r.outcome === outcome).length;
   const unverified = records.filter((r) => r.outcome === "not-verified");
+  const scopedPass = records.filter(isScopedPass).length;
   return {
     inScope: records.length,
     outOfScope: outOfScope.length,
-    pass: count("pass"),
+    pass: count("pass") - scopedPass,
+    scopedPass,
     fail: count("fail"),
     notApplicable: count("not-applicable"),
     notTested: count("not-tested"),
@@ -503,7 +560,13 @@ function samePlannedCondition(value: unknown, scheduled: CoreCondition): boolean
 function vetPlannedOutcome(item: AssertionPlanItem, result: AssertionResult): AssertionResult {
   const problem = plannedOutcomeProblem(item, result);
   if (problem) {
-    return { caseId: result.caseId, outcome: "not-verified", missingInput: problem, cause: "suite" };
+    return {
+      ...observationProvenance(result),
+      caseId: result.caseId,
+      outcome: "not-verified",
+      missingInput: problem,
+      cause: "suite",
+    };
   }
   if (result.outcome === "not-verified") {
     return {
@@ -575,6 +638,51 @@ function plannedOutcomeProblem(item: AssertionPlanItem, result: AssertionOutcome
   }
 }
 
+/** Project case outcomes in the scope the record establishes. */
+function publishedAssertions(records: readonly RecordAssessment[]) {
+  const byCase = new Map(records.flatMap((row) => row.caseIds.map((id) => [id, row] as const)));
+  return (list: readonly AssessedAssertion[]) =>
+    list.flatMap((assertion) => {
+      const row = byCase.get(assertion.caseId);
+      // The record carries the reason when a declaration settles the duty or needs review.
+      if (
+        assertion.outcome === "not-verified" &&
+        (row?.basis === "other-party" ||
+          row?.basis === "declared-inapplicable" ||
+          row?.basis === "stale-declaration" ||
+          row?.requiredStatement !== undefined)
+      ) {
+        return [];
+      }
+      return row?.assessedPart === undefined ? [assertion] : [{ ...assertion, assessedPart: row.assessedPart }];
+    });
+}
+
+function caseRecordsFromPlan(plan: readonly AssertionPlanItem[]): readonly PlannedRecord[] {
+  return [...Map.groupBy(plan, ({ requirement }) => requirement.id).values()].map((cases) => {
+    const [first] = cases;
+    if (!first) {
+      throw new Error("Unreachable: an empty case group.");
+    }
+    return { kind: "cases", record: first.requirement, cases };
+  });
+}
+
+function resultsByCaseId(plan: readonly AssertionPlanItem[], results: readonly AssertionResult[]) {
+  const planned = new Set(plan.map(({ caseId }) => caseId));
+  if (planned.size !== plan.length) {
+    throw new Error("The assertion plan contains a repeated case ID.");
+  }
+  const byId = new Map<string, AssertionResult>();
+  for (const result of results) {
+    if (!planned.has(result.caseId) || byId.has(result.caseId)) {
+      throw new Error(`Unexpected or repeated assertion result: ${result.caseId}`);
+    }
+    byId.set(result.caseId, result);
+  }
+  return byId;
+}
+
 /** Assemble one scoped plan. Omitted results remain visible and block completion. */
 export function buildAssessmentReport({
   subject,
@@ -590,19 +698,9 @@ export function buildAssessmentReport({
   readonly results: readonly AssertionResult[];
   readonly signedStatements?: readonly SignedStatement[];
   /** The record-level plan. Without it, each distinct requirement in `plan` is one record. */
-  readonly inventory?: Pick<AssessmentPlan, "entries" | "outOfScope" | "implementationStatement">;
+  readonly inventory?: Pick<AssessmentPlan, "entries" | "outOfScope" | "implementationStatement" | "statementMismatch">;
 }): AssessmentReport {
-  const planned = new Set(plan.map(({ caseId }) => caseId));
-  if (planned.size !== plan.length) {
-    throw new Error("The assertion plan contains a repeated case ID.");
-  }
-  const byId = new Map<string, AssertionResult>();
-  for (const result of results) {
-    if (!planned.has(result.caseId) || byId.has(result.caseId)) {
-      throw new Error(`Unexpected or repeated assertion result: ${result.caseId}`);
-    }
-    byId.set(result.caseId, result);
-  }
+  const byId = resultsByCaseId(plan, results);
   const required: AssessedAssertion[] = [];
   const should: AssessedAssertion[] = [];
   const may: AssessedAssertion[] = [];
@@ -628,33 +726,19 @@ export function buildAssessmentReport({
       required.push(assertion);
     }
   }
-  const entries: readonly PlannedRecord[] =
-    inventory?.entries ??
-    [...Map.groupBy(plan, ({ requirement }) => requirement.id).values()].map((cases): PlannedRecord => {
-      const [first] = cases;
-      if (!first) {
-        throw new Error("Unreachable: an empty case group.");
-      }
-      return { kind: "cases", record: first.requirement, cases };
-    });
+  const entries = inventory?.entries ?? caseRecordsFromPlan(plan);
   const outOfScope = inventory?.outOfScope ?? [];
   const records = assessRecords(entries, assessed, omitted, signedStatements);
-  const settledApart = new Set(
-    records.flatMap(({ basis, caseIds, requiredStatement }) =>
-      basis === "other-party" || basis === "declared-inapplicable" || requiredStatement !== undefined ? caseIds : []
-    )
-  );
-  // A case no one observed under a declared record is not listed as missing work: its record carries the declaration.
-  const observedOnly = (list: readonly AssessedAssertion[]) =>
-    list.filter(({ caseId, outcome }) => !(outcome === "not-verified" && settledApart.has(caseId)));
+  const reportAssertions = publishedAssertions(records);
   return {
     subject,
     ...(suite && { suite }),
     spec: SPEC_SOURCE,
     ...(inventory?.implementationStatement && { implementationStatement: inventory.implementationStatement }),
-    required: observedOnly(required),
-    should: observedOnly(should),
-    may: observedOnly(may),
+    ...(inventory?.statementMismatch && { statementMismatch: inventory.statementMismatch }),
+    required: reportAssertions(required),
+    should: reportAssertions(should),
+    may: reportAssertions(may),
     signedStatements,
     records,
     outOfScope,
@@ -675,7 +759,22 @@ export interface DeploymentObservation {
   readonly unverified?: readonly string[];
 }
 
-export interface CaseObservation {
+export type AccountModel = "current-account" | "account-data-access-check";
+
+interface ObservationProvenance {
+  readonly accountModel?: AccountModel;
+  readonly wireTraceSource?: "live" | "seeded";
+}
+
+export function observationProvenance(observation: ObservationProvenance | undefined): ObservationProvenance {
+  const { accountModel, wireTraceSource } = observation ?? {};
+  return {
+    ...(accountModel && { accountModel }),
+    ...(wireTraceSource && { wireTraceSource }),
+  };
+}
+
+export interface CaseObservation extends ObservationProvenance {
   readonly deployment?: DeploymentObservation;
   readonly kind: "protocol-visible" | "adapter-observed";
 }

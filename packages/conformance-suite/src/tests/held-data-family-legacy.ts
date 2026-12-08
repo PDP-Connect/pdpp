@@ -15,6 +15,7 @@ import type { HeldDataClientOptions, HeldDataFamily } from "../harness/families/
 import type { CaseRecords, ConformanceCase, FamilyCase } from "../harness/runner.ts";
 import { makeContext, runCase } from "../harness/runner.ts";
 import type { AssertionEvidence, AssertionOutcome, CaseApplicability, Evidence } from "../report/result.ts";
+import { observationProvenance } from "../report/result.ts";
 import { ReferenceTargetAdapter } from "../targets/reference-adapter.ts";
 import { capturedExchangeEvidence } from "./client-observation.ts";
 import { captureHeldDataReadbacks, finishHeldDataScenario } from "./held-data.ts";
@@ -116,7 +117,10 @@ export function legacyFamilyCase({ client: options, legacy, requirements }: Lega
             source: "Captured peer exchange",
             observation: `The peer fixture recorded HTTP ${response.status}.`,
           }));
-          const verdict = outcomeOf(requirements, legacy.assertion, captured.result, [...readbacks, ...wire]);
+          const verdict = {
+            ...outcomeOf(requirements, legacy.assertion, captured.result, [...readbacks, ...wire]),
+            ...observationProvenance(captured.result.observation),
+          };
           if ((verdict.outcome !== "pass" && verdict.outcome !== "fail") || !local.length) {
             return verdict;
           }

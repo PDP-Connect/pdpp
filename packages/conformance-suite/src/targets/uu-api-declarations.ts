@@ -141,12 +141,10 @@ const INAPPLICABLE: readonly DeclaredInapplicability[] = [
   row("O9a-2", 2707, "A supported registered profile can supply valid processing authority", [...NO_PROCESSING]),
 ];
 
-/** Apply the reviewed source claims only to the revision they cite. */
-export function uuApiDeclarations(revision: string): TargetDeclarations | undefined {
-  if (revision !== UU_AUDITED_REVISION) {
-    return;
-  }
+/** Keep both revisions so the plan can explain when the reviewed claims cannot be applied. */
+export function uuApiDeclarations(revision: string): TargetDeclarations {
   return {
+    subjectRevision: revision,
     implementationStatement: STATEMENT,
     hostedClientService: {
       dataHolder: "the app that uses UU API",

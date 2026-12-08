@@ -141,6 +141,7 @@ test("the report counts add up and the text and Markdown name the Core lines and
   const { counts } = report;
   assert.equal(
     counts.pass +
+      counts.scopedPass +
       counts.fail +
       counts.notApplicable +
       counts.notTested +
@@ -257,7 +258,6 @@ test("UU's plan marks 134 records other party and 16 declared not applicable, le
     )
   );
   assert.ok(renderAssessmentText(report).includes("Implementation conformance statement v1"));
-  assert.equal(uuApiDeclarations("different-build"), undefined);
 });
 
 test("UU judges handoff and relaying a choice while the app owns its copies and disconnect flow", () => {
@@ -304,4 +304,62 @@ test("UU judges handoff and relaying a choice while the app owns its copies and 
   const markdown = renderAssessmentMarkdown(allPassing);
   assert.ok(markdown.includes("Shared client duties"));
   assert.ok(markdown.includes("before handing"));
+});
+
+test("all five app-allocated UU observations retain the app duty when the case passes", () => {
+  for (const id of ["7-1597-0", "7.24-4", "CL-6a", "CL-25b", "P4-1"]) {
+    const result: AssertionResult = {
+      caseId: `case-${id}`,
+      outcome: "pass",
+      evidence: [{ source: "case assertion", observation: "The observed service behavior." }],
+    };
+    const report = assess(id, UU_API_DECLARATIONS, [result]);
+    const [row] = report.records;
+    assert.equal(row?.outcome, "pass", id);
+    assert.equal(row?.assessedPart, "The observed service behavior.", id);
+    assert.equal(row?.otherParty?.dataHolder, "the app that uses UU API", id);
+    const failed = assess(id, UU_API_DECLARATIONS, [fail(result.caseId)]);
+    assert.equal(failed.records[0]?.outcome, "fail");
+    assert.equal(failed.counts.fail, 1);
+  }
+});
+
+test("a scoped success has its own JSON count and names the remaining duty in the main Markdown list", () => {
+  const report = assess("CL-25b", UU_API_DECLARATIONS, [pass("case-CL-25b")]);
+  assert.equal(report.counts.pass, 0);
+  assert.equal(report.counts.scopedPass, 1);
+  const markdown = renderAssessmentMarkdown(report);
+  assert.ok(markdown.includes("client: pass 0, scoped pass 1"));
+  const row = markdown.split("\n").find((line) => line.startsWith("PASS (UU part) · CL-25b"));
+  assert.ok(row);
+  assert.ok(row.includes("the app that uses UU API"));
+  assert.ok(row.includes(report.records[0]?.otherParty?.basis ?? "missing duty"));
+  assert.ok(markdown.includes("PASS (UU part) means"));
+});
+
+test("a mismatched UU statement explains its affected rows and preserves a directly observed failure", () => {
+  const revision = "a".repeat(40);
+  const declarations = uuApiDeclarations(revision);
+  const plan = buildAssessmentPlan({ roles: ["client"], declarations });
+  const result = plan.cases.find(({ requirement }) => requirement.id === "CL-25b");
+  assert.ok(result);
+  const report = assessPlan({ subject, plan, results: [pass(result.caseId)] });
+  const reason = `Implementation statement reviewed for ${UU_AUDITED_REVISION}, not for ${revision}`;
+  for (const id of ["4.4-8", "7.21-7", "CL-21c", "CL-25b"]) {
+    const row = report.records.find((entry) => entry.record.id === id);
+    assert.equal(row?.outcome, "not-verified", id);
+    assert.ok(row.missingInputs.includes(reason), id);
+  }
+  assert.equal(report.implementationStatement, undefined);
+  const markdown = renderAssessmentMarkdown(report);
+  assert.ok(markdown.includes("PASS (case only) · CL-25b"));
+  assert.ok(!markdown.includes("PASS · CL-25b"));
+  assert.ok(
+    markdown
+      .split("\n")
+      .slice(0, 10)
+      .some((line) => line.includes(reason))
+  );
+  const failed = assessPlan({ subject, plan, results: [fail(result.caseId)] });
+  assert.equal(failed.records.find((entry) => entry.record.id === "CL-25b")?.outcome, "fail");
 });

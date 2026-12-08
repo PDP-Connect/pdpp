@@ -44,6 +44,8 @@ export interface TargetDeclarations {
   readonly inapplicable?: readonly DeclaredInapplicability[];
   /** Records settled only by a signed statement with this text. */
   readonly requiredStatements?: readonly RequiredStatement[];
+  /** Assessed revision when a deployment supplies a revision-bound implementation statement. */
+  readonly subjectRevision?: string;
 }
 
 /** The outcome a declaration would give a record no case observed. */

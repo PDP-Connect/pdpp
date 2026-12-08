@@ -148,7 +148,7 @@ async function observeBrokerVariant(
     : unverified(`Requires an observed ${broker.name} support decision and matching behavior when metadata ${label}.`);
 }
 
-async function observeBrokerGate(client: ClientUnderTest, broker: AuthorizationBroker) {
+async function observeBrokerGate(client: ClientUnderTest, broker: AuthorizationBroker): Promise<CaseVerdict> {
   const verdicts: CaseVerdict[] = [];
   for (const variant of UNSUPPORTED_METADATA) {
     // biome-ignore lint/performance/noAwaitInLoops: each variant has its own broker step and source exchanges.
@@ -157,10 +157,12 @@ async function observeBrokerGate(client: ClientUnderTest, broker: AuthorizationB
   verdicts.push(await observeBrokerVariant(client, broker, ["advertises the Core data-access detail", {}], true));
   const evidence = verdicts.flatMap((verdict) => verdict.evidence ?? []);
   const failures = verdicts.filter((verdict) => verdict.outcome === "fail");
-  if (failures.length) {
-    return fail(failures.map(({ detail }) => detail).join(" "), evidence);
-  }
-  return verdicts.find((verdict) => verdict.outcome === "not-verified") ?? pass(evidence);
+  const decision = failures.length
+    ? fail(failures.map(({ detail }) => detail).join(" "), evidence)
+    : (verdicts.find((result) => result.outcome === "not-verified") ?? pass(evidence));
+  return broker.model
+    ? { ...decision, observation: { kind: "adapter-observed", accountModel: broker.model } }
+    : decision;
 }
 
 function observedPermissionRequests(request: ClientRequest, readablePushedUris: ReadonlySet<string>) {
