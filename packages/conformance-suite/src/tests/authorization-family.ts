@@ -114,14 +114,17 @@ export const AUTHORIZATION_CASES: readonly FamilyCase<"authorization">[] = [
       async (family) => {
         const client = await oauth(family);
         const complete = [selection({ purpose_code: externalPurpose, purpose_description: PURPOSE_DESCRIPTION })];
-        const completeResponse = await client.submit(complete);
+        const stagedPurpose = await client.stage(complete);
+        const completeResponse = stagedPurpose.response;
         const allowed = await accepted(completeResponse);
         // A review that cannot be obtained limits only what the owner is shown; it does not undo what was observed.
         let review: Awaited<ReturnType<typeof reviewFrom>> | undefined;
+        let reviewResponse: Response | undefined;
         let reviewMissing = "Authenticated owner review of the accepted purpose";
         if (allowed) {
           try {
-            review = await reviewFrom(family, await client.direct(complete));
+            reviewResponse = await stagedPurpose.open();
+            review = await reviewFrom(family, reviewResponse);
           } catch (error) {
             if (!(error instanceof MissingFamilyInput)) {
               throw error;
@@ -186,9 +189,13 @@ export const AUTHORIZATION_CASES: readonly FamilyCase<"authorization">[] = [
               );
         // A refusal that was observed wrong stands whether or not the review could be read. The description
         // refusal and its display decide AS-6b and the two Core copies of the same rule (6.R1090-5a, 6.R1090-5b).
+        // The owner observation belongs to this exact staged request. A push
+        // receipt on its own says nothing about what the owner was shown.
+        const refusedEvidence = await exchangeEvidence(missingResponse, blankResponse);
+        const reviewEvidence = await exchangeEvidence(reviewResponse);
         const descriptionRefusal = withExchangeEvidence(
           refusals.outcome === "fail" ? refusals : display(),
-          await exchangeEvidence(missingResponse, blankResponse)
+          refusals.outcome === "fail" ? refusedEvidence : [...refusedEvidence, ...reviewEvidence]
         );
         return {
           byRecord: {
@@ -196,7 +203,7 @@ export const AUTHORIZATION_CASES: readonly FamilyCase<"authorization">[] = [
             "AS-6b": descriptionRefusal,
             "6.R1090-5a": descriptionRefusal,
             "6.R1090-5b": descriptionRefusal,
-            "6.R1091-2": withExchangeEvidence(displayedDescription, await exchangeEvidence(completeResponse)),
+            "6.R1091-2": withExchangeEvidence(displayedDescription, reviewEvidence),
             "6.R1090-4": acceptedPurpose,
             "6.R1090-6": acceptedPurpose,
             "SA-1": acceptedPurpose,
