@@ -12,7 +12,7 @@
 // the same grant the authorization server holds, so for an answer that was not changed the store
 // enforces it; the front enforces a changed answer itself, before any data is served.
 
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { createServer } from "node:http";
 import { invalidSparseFields } from "../client-resources.ts";
@@ -27,6 +27,7 @@ import type {
 import { FIELD_ORDER_PROBE_LIMIT } from "../families/resources.ts";
 import { captureBodyShape, captureHeaders } from "../http-evidence-shape.ts";
 import { closeLoopback, listenLoopback } from "../loopback.ts";
+import type { ProvenanceClass } from "../resource-provenance.ts";
 import type { Exchange, Reply } from "./resources-faults.ts";
 import type { OwnerBinding, OwnerScope } from "./resources-owner-data.ts";
 import type { Bindings, SeparatedResourceFault } from "./resources-separated.ts";
@@ -137,11 +138,16 @@ function decodedBindings(answer: Json): Bindings {
 function capturedContext(answer: Json): NonNullable<ResourceIntrospectionCall["context"]> {
   const grant = grantOf(answer);
   const declarationVersion = object(grant?.source_declaration).version;
+  const { kind: sourceKind, ...source } = object(grant?.source);
   return {
     bindings: decodedBindings(answer),
     hasGrant: grant !== undefined,
+    ...(typeof sourceKind === "string" && { sourceKind }),
     ...(typeof grant?.version === "string" && { grantVersion: grant.version }),
     ...(grant && {
+      grantWithoutSourceKindSha256: createHash("sha256")
+        .update(JSON.stringify({ ...grant, source }))
+        .digest("hex"),
       streamNames: rows(grant.streams)
         .map((stream) => object(stream).name)
         .filter((name) => typeof name === "string"),
@@ -265,6 +271,8 @@ function applyChange(answer: Json, { change, stream }: Change, now: number, unst
           }
         : answer;
     }
+    case "source-kind":
+      return withGrant(answer, (grant) => ({ ...grant, source: { ...object(grant.source), kind: stream } }));
     case "grant-major":
       return withGrant(answer, (grant) => ({ ...grant, version: stream ?? "9000.1.0" }));
     case "declaration-revision":
@@ -343,6 +351,7 @@ export interface IntrospectionOptions {
   readonly active: () => ResourceFault | undefined;
   /** The authorization server's own answer for a client token, without RS-only members. */
   readonly introspect: (token: string) => Promise<unknown>;
+  readonly knownProvenanceKinds?: readonly string[];
   readonly owners: ReadonlyMap<string, OwnerScope>;
   readonly separated: () => boolean;
   readonly separatedFault: SeparatedResourceFault | undefined;
@@ -361,6 +370,7 @@ export interface IntrospectionFront {
     readonly refused?: Reply;
     readonly owner?: OwnerScope;
     readonly client?: { readonly grant: FixtureGrant; readonly bindings: Bindings };
+    readonly provenance?: ProvenanceClass;
   }>;
   readonly clearCache: () => void;
   close: () => Promise<void>;
@@ -370,7 +380,7 @@ export interface IntrospectionFront {
   inbound: () => number;
   readonly now: () => number;
   /** Record what the RS answered to a protected request. */
-  served: (inbound: number, path: string, status: number) => void;
+  served: (inbound: number, path: string, status: number, provenance?: ProvenanceClass) => void;
   readonly unstoredInstance: string;
 }
 
@@ -737,6 +747,14 @@ export async function startIntrospection(options: IntrospectionOptions): Promise
     return { owner: useOriginal ? (original ?? scope) : scope };
   }
 
+  function classifyProvenance(sourceKind: unknown): ProvenanceClass | undefined {
+    const kinds = options.knownProvenanceKinds;
+    if (!kinds || typeof sourceKind !== "string") {
+      return undefined;
+    }
+    return kinds.includes(sourceKind) || options.active() === "RS-17" ? "known" : "unknown";
+  }
+
   function separatedAdmission(exchange: Exchange, token: string, captured: Json) {
     const answer = faultyContext(token, captured);
     const fault = options.separatedFault;
@@ -760,9 +778,16 @@ export async function startIntrospection(options: IntrospectionOptions): Promise
     if (kind !== "client" || !grant) {
       return { refused: unauthorized("The access token has no usable authorization context.") };
     }
+    const provenance = classifyProvenance(object(grant.source).kind);
+    if (provenance === "unknown") {
+      return { provenance, refused: grantInvalid("This provider policy does not accept an unknown provenance class.") };
+    }
     // The fixture issuer builds the grant. The controls change only the known members
     // that the admission checks decode above.
-    return { client: { grant: grant as unknown as FixtureGrant, bindings: boundClientInstances(answer) } };
+    return {
+      ...(provenance && { provenance }),
+      client: { grant: grant as unknown as FixtureGrant, bindings: boundClientInstances(answer) },
+    };
   }
 
   async function admitSeparated(exchange: Exchange, token: string, inbound: number) {
@@ -830,8 +855,8 @@ export async function startIntrospection(options: IntrospectionOptions): Promise
       sequence += 1;
       return sequence;
     },
-    served(inbound, path, status) {
-      requests.push({ at: now(), inbound, path, status });
+    served(inbound, path, status, provenance) {
+      requests.push({ at: now(), inbound, path, status, ...(provenance && { provenance }) });
     },
     facet: {
       calls: () => [...calls],

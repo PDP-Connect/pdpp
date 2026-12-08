@@ -21,6 +21,7 @@ import { compareCodePoints, compareRecordSortValues } from "../harness/record-or
 import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
 import { fail, pass, arrange as prerequisite, unverified } from "../harness/runner.ts";
 import type { Evidence } from "../report/result.ts";
+import { freshnessVerdictMembers } from "./freshness-verdict.ts";
 import { object } from "./record-wire.ts";
 
 interface ListBody {
@@ -305,8 +306,7 @@ export const MULTI_INSTANCE_CASES: readonly ConformanceCase[] = [
   {
     caseId: "RS-25/record-list-freshness-entries-carry-no-staleness-verdict",
     requirementId: "RS-25",
-    assertion:
-      "A client record list attaches freshness entries whose members are only the ones Core defines, so no staleness verdict is reported on the wire.",
+    assertion: "A client record list that attaches freshness reports no staleness verdict on the wire.",
     async run({ adapter, path }) {
       const fixture = await adapter.singleInstanceClientReadFixture?.();
       if (!fixture) {
@@ -336,16 +336,14 @@ export const MULTI_INSTANCE_CASES: readonly ConformanceCase[] = [
       if (!Array.isArray(freshness)) {
         return fail("The record list's freshness member is not an array of entries.", evidence);
       }
-      // Core's entry table defines exactly these members (spec-core.md, Freshness metadata).
-      const defined = new Set(["instance_id", "last_success_at", "last_failure_at"]);
       const verdicts = freshness.flatMap((entry) =>
-        entry !== null && typeof entry === "object"
-          ? Object.keys(entry).filter((key) => !defined.has(key))
+        entry && typeof entry === "object" && !Array.isArray(entry)
+          ? freshnessVerdictMembers(entry)
           : ["<non-object entry>"]
       );
       if (verdicts.length > 0) {
         return fail(
-          `A freshness entry on the client record list carries member(s) Core does not define: ${[...new Set(verdicts)].join(", ")}. Core defines no staleness verdict on the wire.`,
+          `A freshness entry on the client record list carries a staleness verdict or a malformed entry: ${[...new Set(verdicts)].join(", ")}. Core defines no staleness verdict on the wire.`,
           evidence
         );
       }
