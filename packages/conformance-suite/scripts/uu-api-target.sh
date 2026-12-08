@@ -130,10 +130,18 @@ mkdir -p "$out"
 UU_OUT=$(cd "$out" && pwd)
 if [[ -n "$(ls -A "$UU_OUT")" ]]; then printf 'Output directory must be empty.\n' >&2; exit 64; fi
 cd "$here"
-suite_commit=$(git rev-parse --verify HEAD)
-if [[ -n "$(git status --porcelain)" ]]; then
-  printf 'Expected a clean PDPP suite checkout for reproducible provenance.\n' >&2
-  exit 64
+container=false
+[[ "${UU_SANDBOX_MODE:-}" == container ]] && container=true
+if [[ "$container" == true ]]; then
+  # The image is built from `git archive HEAD` of a clean checkout and carries no .git: the commit is a build argument.
+  suite_commit=${UU_SUITE_COMMIT:-}
+  [[ "$suite_commit" =~ ^[0-9a-f]{40}$ ]] || { printf 'The image records no suite commit.\n' >&2; exit 64; }
+else
+  suite_commit=$(git rev-parse --verify HEAD)
+  if [[ -n "$(git status --porcelain)" ]]; then
+    printf 'Expected a clean PDPP suite checkout for reproducible provenance.\n' >&2
+    exit 64
+  fi
 fi
 # Treat provenance as the completion marker. A process error or partial report
 # must not leave handoff files looking ready. Leave diagnostic logs/receipt private.
@@ -147,15 +155,28 @@ cleanup_handoff() {
 }
 trap cleanup_handoff EXIT
 # Raw logs and the receipt are not part of the report handoff.
-diagnostics=$(mktemp -d "$(dirname -- "$UU_OUT")/.uu-api-diagnostics.XXXXXX") || exit 70
+if [[ "$container" == true ]]; then
+  diagnostics=$(mktemp -d "${UU_DIAGNOSTICS_ROOT:-/diag}/.uu-api-diagnostics.XXXXXX") || exit 70
+else
+  diagnostics=$(mktemp -d "$(dirname -- "$UU_OUT")/.uu-api-diagnostics.XXXXXX") || exit 70
+fi
 mkdir -- "$diagnostics/home"
 printf 'Private UU API diagnostics (not part of the handoff): %s\n' "$diagnostics" >&2
-sandbox=$(command -v test-sandbox) || exit 70
+if [[ "$container" != true ]]; then sandbox=$(command -v test-sandbox) || exit 70; fi
 rc=0
 account_probe=head
 if [[ "${UU_ACCOUNT_DATA_ACCESS_CHECK:-0}" == 1 ]]; then
   account_probe=data_access_advertisement
 fi
+if [[ "$container" == true ]]; then
+  # The container is the sandbox: scripts/uu-api-container-confine.sh refuses to go on unless it has no network,
+  # then starts the disposable PostgreSQL and runs `inner` under a timeout. See docs/targets/uu-api.md.
+  env -i PATH="$PATH" HOME="$diagnostics/home" LANG=C \
+    UU_API_REF="$UU_API_REF" UU_OUT="$UU_OUT" UU_TARGET_COMMIT="$target_commit" \
+    UU_DIAGNOSTICS="$diagnostics" UU_NODE_BIN="${UU_NODE_BIN:-}" \
+    UU_ACCOUNT_DATA_ACCESS_CHECK="${UU_ACCOUNT_DATA_ACCESS_CHECK:-0}" \
+    bash "$here/scripts/uu-api-container-confine.sh" "$here/scripts/uu-api-target.sh" || rc=$?
+else
 env -i PATH="$PATH" HOME="$diagnostics/home" LANG=C \
   XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-}" DBUS_SESSION_BUS_ADDRESS="${DBUS_SESSION_BUS_ADDRESS:-}" \
   TEST_SANDBOX_REQUIRE=1 UU_API_REF="$UU_API_REF" UU_OUT="$UU_OUT" UU_TARGET_COMMIT="$target_commit" \
@@ -163,6 +184,7 @@ env -i PATH="$PATH" HOME="$diagnostics/home" LANG=C \
   UU_ACCOUNT_DATA_ACCESS_CHECK="${UU_ACCOUNT_DATA_ACCESS_CHECK:-0}" \
   "$sandbox" --net none --pg 18 --mem 16G --timeout 1500 --receipt "$diagnostics/sandbox-receipt.json" -- \
   bash -c 'unset XDG_RUNTIME_DIR DBUS_SESSION_BUS_ADDRESS; exec bash "$1" inner' _ "$here/scripts/uu-api-target.sh" || rc=$?
+fi
 case "$rc" in 0|1|2) ;; 64) exit 64 ;; *) exit 70 ;; esac
 [[ -s "$UU_OUT/uu-api.report.json" && -s "$UU_OUT/uu-api.report.md" ]] || exit 70
 marker=$(mktemp "$UU_OUT/.uu-api.provenance.XXXXXX") || exit 70

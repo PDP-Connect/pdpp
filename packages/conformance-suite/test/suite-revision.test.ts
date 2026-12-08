@@ -67,6 +67,30 @@ test("outside a Git checkout the revision is unknown, never invented", () => {
   }
 });
 
+test("a container image without .git names its build commit from .suite-revision, and only a full commit id", () => {
+  mkdirSync(join(homedir(), ".tmp"), { recursive: true });
+  const image = mkdtempSync(join(homedir(), ".tmp", "suite-revision-image-"));
+  try {
+    const commit = "0123456789abcdef0123456789abcdef01234567";
+    writeFileSync(join(image, ".suite-revision"), `${commit}\n`);
+    assert.deepEqual(readSuiteRevision(image), { revision: commit, dirty: false });
+    writeFileSync(join(image, ".suite-revision"), "not-a-commit\n");
+    assert.deepEqual(readSuiteRevision(image), { revision: null, dirty: null }, "a malformed file is not a revision");
+  } finally {
+    rmSync(image, { recursive: true, force: true });
+  }
+});
+
+test("a Git checkout is never overridden by .suite-revision", () => {
+  const { root, suite, cleanup } = checkout();
+  try {
+    writeFileSync(join(suite, ".suite-revision"), `${"f".repeat(40)}\n`);
+    assert.equal(readSuiteRevision(suite).revision, git(root, "rev-parse", "HEAD"));
+  } finally {
+    cleanup();
+  }
+});
+
 test("an assessment names the suite that produced it, apart from the Core text it assessed", () => {
   const suite = { ...SUITE, revision: "a".repeat(40), dirty: true };
   const report = assessPlan({
