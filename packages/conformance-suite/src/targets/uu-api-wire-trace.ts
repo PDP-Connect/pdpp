@@ -212,7 +212,7 @@ function outgoing(input: Parameters<typeof fetch>[0], init: RequestInit | undefi
   return [];
 }
 
-/** Loaded only by the sandbox's UU process. Record claims before fetch and the protocol error after it returns. */
+/** Install capture of outgoing claims and the protocol error after fetch returns. */
 export function captureUuFetch(path: string): () => void {
   const { fetch } = globalThis;
   const append = (row: UuWireCapture) => appendFileSync(path, `${JSON.stringify(row)}\n`, { mode: 0o600 });
@@ -251,10 +251,6 @@ export function captureUuFetch(path: string): () => void {
   return () => {
     globalThis.fetch = fetch;
   };
-}
-
-if (process.env.UU_WIRE_CAPTURE) {
-  captureUuFetch(process.env.UU_WIRE_CAPTURE);
 }
 
 export function readUuWireCapture(path: string): readonly UuWireCapture[] {
