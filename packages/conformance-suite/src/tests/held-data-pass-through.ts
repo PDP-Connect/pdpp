@@ -893,6 +893,10 @@ export const firstReceiptScenario: PassThroughScenario = observeFirstReceipt("re
 export const recordedReceiptScenario: PassThroughScenario = observeFirstReceipt("receipt");
 export const deadlineAfterReceiptScenario: PassThroughScenario = observeFirstReceipt("deadline");
 
+function receiptInWindow(time: number | undefined, before: number, after: number): time is number {
+  return time !== undefined && time >= before - CLOCK_SLACK_MS && time <= after + CLOCK_SLACK_MS;
+}
+
 export const localReceiptScenario: PassThroughScenario = async ({ declared, peer }) => {
   const grant = await declared.grant();
   if (!(grant.disconnect && grant.localErasureRecord)) {
@@ -905,15 +909,8 @@ export const localReceiptScenario: PassThroughScenario = async ({ declared, peer
   const before = Date.now();
   await grant.disconnect("delete");
   const after = Date.now();
-  const local = await grant.localErasureRecord();
-  if (
-    !(
-      local?.instructionId &&
-      local.firstReceivedAt !== undefined &&
-      local.firstReceivedAt >= before - CLOCK_SLACK_MS &&
-      local.firstReceivedAt <= after + CLOCK_SLACK_MS
-    )
-  ) {
+  const receivedAt = (await grant.localErasureRecord())?.firstReceivedAt;
+  if (!receiptInWindow(receivedAt, before, after)) {
     return fail("The client did not record the first receipt at the owner's local delete choice.");
   }
   readback("With the AS unavailable, the local instruction's receipt time matched the owner delete call.");
@@ -949,7 +946,11 @@ function observeFirstReceipt(arm: "receipt" | "redelivery" | "deadline"): PassTh
     if (arm === "receipt") {
       return pass();
     }
-    const firstAt = first.firstReceivedAt;
+    const { firstReceivedAt: firstAt, instructionId } = first;
+    // Core 1729 identifies the delivered instruction. Core 1702 uses that ID to associate its report.
+    if (!instructionId) {
+      return fail("The client did not retain the instruction identifier needed to associate redeliveries and reports.");
+    }
     await wait(REDELIVERY_GAP_MS);
     const redeliveryStart = peer.log().length;
     const again = [await grant.erasureRecord(), await grant.erasureRecord()];
@@ -970,7 +971,7 @@ function observeFirstReceipt(arm: "receipt" | "redelivery" | "deadline"): PassTh
       again.some(
         (row) =>
           row === undefined ||
-          row.instructionId !== first.instructionId ||
+          row.instructionId !== instructionId ||
           row.firstReceivedAt !== firstAt ||
           row.stopUseBy !== first.stopUseBy ||
           row.deleteBy !== first.deleteBy
@@ -984,9 +985,7 @@ function observeFirstReceipt(arm: "receipt" | "redelivery" | "deadline"): PassTh
     if (first.deleteBy === undefined) {
       return unverified("The client's record gave no deletion deadline to compare with the first receipt.");
     }
-    return arm === "deadline"
-      ? compareReceiptReport(grant, peer, first.instructionId, firstAt, first.deleteBy)
-      : pass();
+    return arm === "deadline" ? compareReceiptReport(grant, peer, instructionId, firstAt, first.deleteBy) : pass();
   };
 }
 
@@ -994,9 +993,7 @@ async function readFirstReceipt(
   read: NonNullable<PassThroughGrant["erasureRecord"]>,
   grantId: string,
   peer: Peer
-): Promise<
-  (PassThroughErasureRecord & { readonly firstReceivedAt: number; readonly instructionId: string }) | CaseVerdict
-> {
+): Promise<(PassThroughErasureRecord & { readonly firstReceivedAt: number }) | CaseVerdict> {
   const start = peer.log().length;
   const askedAt = Date.now();
   const first = await read();
@@ -1010,10 +1007,10 @@ async function readFirstReceipt(
     return unverified("A completed authenticated lifecycle query for the grant whose erasure the peer recorded.");
   }
   const firstAt = first?.firstReceivedAt;
-  if (!first?.instructionId || firstAt === undefined || !Number.isFinite(firstAt)) {
+  if (firstAt === undefined || !Number.isFinite(firstAt)) {
     return fail("The client's instruction record omitted its first authenticated receipt.");
   }
-  if (firstAt < askedAt - CLOCK_SLACK_MS || firstAt > answeredAt + CLOCK_SLACK_MS) {
+  if (!receiptInWindow(firstAt, askedAt, answeredAt)) {
     readback(
       `First receipt recorded ${firstAt - askedAt} ms after the query began (answered after ${answeredAt - askedAt} ms).`
     );
@@ -1022,7 +1019,7 @@ async function readFirstReceipt(
     );
   }
   readback("The instruction record gave its first receipt within the completed lifecycle exchange window.");
-  return { ...first, firstReceivedAt: firstAt, instructionId: first.instructionId };
+  return { ...first, firstReceivedAt: firstAt };
 }
 
 async function compareReceiptReport(

@@ -61,6 +61,7 @@ interface Defects {
   readonly dropException?: boolean;
   /** Each redelivery restarts the first-receipt clock. */
   readonly moveFirstReceipt?: boolean;
+  readonly omitReceiptTime?: boolean;
 }
 
 interface Recorded {
@@ -69,8 +70,13 @@ interface Recorded {
   sentAt?: string;
 }
 
-/** `moveFirstReceipt` and `dropException` seed the defects the first-receipt and instruction-record cases must catch. */
-async function startModel({ answerByArrival = false, moveFirstReceipt = false, dropException = false }: Defects = {}) {
+/** Model the public UU routes and the faults the held-data cases can observe. */
+async function startModel({
+  answerByArrival = false,
+  moveFirstReceipt = false,
+  dropException = false,
+  omitReceiptTime = false,
+}: Defects = {}) {
   const arrivals: Stored["status"][] = [];
   let asked = 0;
   const grants = new Map<string, Stored>();
@@ -205,7 +211,7 @@ async function startModel({ answerByArrival = false, moveFirstReceipt = false, d
     const entry = await query(g).catch(() => undefined);
     const instruction = entry?.erasure?.instruction_id;
     const key = g.seed.grantId;
-    if (instruction && (moveFirstReceipt || !firstReceipts.has(key))) {
+    if (instruction && !omitReceiptTime && (moveFirstReceipt || !firstReceipts.has(key))) {
       firstReceipts.set(key, Date.now());
     }
     const first = firstReceipts.get(key);
@@ -236,7 +242,11 @@ async function startModel({ answerByArrival = false, moveFirstReceipt = false, d
     }
     g.status = "revoked";
     g.disposition = input.disposition;
-    const reportedAt = new Date().toISOString();
+    const chosenAt = Date.now();
+    const reportedAt = new Date(chosenAt).toISOString();
+    if (input.disposition === "delete" && !omitReceiptTime && !firstReceipts.has(g.seed.grantId)) {
+      firstReceipts.set(g.seed.grantId, chosenAt);
+    }
     try {
       if (input.disposition === "delete") {
         await postForm(g.seed.lifecycleEndpoint, {
@@ -273,6 +283,21 @@ async function startModel({ answerByArrival = false, moveFirstReceipt = false, d
     }
     if (route === "disconnect") {
       return await disconnect(g, await body(request));
+    }
+    if (route === undefined) {
+      const first = firstReceipts.get(g.seed.grantId);
+      return {
+        body: {
+          grants: [
+            {
+              erasure_first_received_at: first === undefined ? null : new Date(first).toISOString(),
+              erasure_instruction_id: null,
+              grant_id: g.seed.grantId,
+            },
+          ],
+        },
+        status: 200,
+      };
     }
     if (route === "lifecycle") {
       return await lifecycleRoute(g);
@@ -333,6 +358,8 @@ const PREDICTED: readonly (readonly [string, "pass" | "fail" | "not-verified"])[
   ["CL-22/P3-narrower-grant-does-not-relabel-an-old-acquisition", "not-verified"],
   // `connectionLifecycle` shows the instruction as first learned of, and `saveGrant` never moves it.
   ["CL-22/C4-first-receipt-survives-redelivery", "pass"],
+  ["CL-22/records-first-authenticated-lifecycle-receipt", "pass"],
+  ["CL-22/records-owner-delete-as-first-receipt", "pass"],
   // Each lifecycle route call syncs its own grant and reports that grant's status.
   ["CL-21/assessment-is-associated-with-its-original-request", "pass"],
   // `reportErasure` saves the relay time, the completion time and the exception next to the first receipt.
@@ -346,8 +373,11 @@ const PREDICTED: readonly (readonly [string, "pass" | "fail" | "not-verified"])[
 
 const RUNS: readonly (readonly [string, "pass" | "fail" | "not-verified", Defects])[] = [
   ...PREDICTED.map(([id, outcome]) => [id, outcome, {}] as const),
+  ["CL-22/records-first-authenticated-lifecycle-receipt", "fail", { omitReceiptTime: true }],
+  ["CL-22/records-owner-delete-as-first-receipt", "fail", { omitReceiptTime: true }],
   // The oracle bites: with the clock restarted on each redelivery, the first-receipt case fails.
   ["CL-22/C4-first-receipt-survives-redelivery", "fail", { moveFirstReceipt: true }],
+  ["CL-22/receipt-events-do-not-restart-deletion-deadline", "fail", { moveFirstReceipt: true }],
   // And with the exception left out of the record, as UU API's was, the instruction-record case fails.
   ["CL-26/C4-instruction-record-holds-times-parties-and-no-data", "fail", { dropException: true }],
   // And with answers handed to questions by their order of arrival, the association case fails.
@@ -355,7 +385,7 @@ const RUNS: readonly (readonly [string, "pass" | "fail" | "not-verified", Defect
 ];
 
 for (const [caseId, expected, defect] of RUNS) {
-  test(`UU API pass-through ${caseId}: its code predicts ${expected}${defect.moveFirstReceipt ? " with the first receipt moved" : ""}${defect.dropException ? " with the exception dropped" : ""}${defect.answerByArrival ? " with answers matched by arrival" : ""}`, async () => {
+  test(`UU API pass-through ${caseId}: its code predicts ${expected}${defect.moveFirstReceipt ? " with the first receipt moved" : ""}${defect.dropException ? " with the exception dropped" : ""}${defect.answerByArrival ? " with answers matched by arrival" : ""}${defect.omitReceiptTime ? " with receipt time omitted" : ""}`, async () => {
     const entry = HELD_DATA_RETAINED_CASES.find((candidate) => candidate.caseId === caseId);
     assert.ok(entry, caseId);
     const model = await startModel(defect);
