@@ -128,6 +128,17 @@ export interface AuthorizationFamily extends ConformanceFamily<"authorization", 
   readonly request: (request: Request) => Promise<Response>;
   /** Start the authenticated owner interaction through the adapter's isolated fixture. */
   readonly review?: (location: string, choice?: AuthorizationOwnerChoice) => Promise<AuthorizationReview | null>;
+  /**
+   * Independent review of the exact disclosure captured from the owner's pre-confirmation view.
+   * Return true when the copy states all of Core 1530's effects for this option, false for an
+   * observed omission or contradiction, or null when the full view or its meaning could not be reviewed.
+   * A configured template or the server's claim of conformance does not establish what the owner saw.
+   */
+  readonly reviewNarrowingDisclosure?: (
+    grantId: string,
+    option: "keep" | "delete",
+    renderedText: string
+  ) => Promise<boolean | null>;
 }
 
 export const AUTHORIZATION_FAULTS = [

@@ -58,8 +58,6 @@ const REFUSAL_ERRORS: ReadonlySet<string> = new Set([
   "invalid_scope",
   "invalid_authorization_details",
 ]);
-const KEEP_DISCLOSURE = /keep using.+old grant.+outside the new grant/u;
-const DELETE_DISCLOSURE = /delete its old copy.+erasure exclusions.+reading it again/u;
 const expiration = "2026-12-02T00:00:00Z";
 /** Section 7 rows a grant must carry; every other row is optional and may be omitted (7-1419-3). */
 const REQUIRED_GRANT_ROWS = [
@@ -563,6 +561,37 @@ export function earlierChoiceLabelBound(
   );
 }
 
+type NarrowingOption = "keep" | "delete";
+
+async function assessNarrowingDisclosure(
+  family: AuthorizationFamily,
+  grantId: string,
+  view: Readonly<Record<NarrowingOption, string>>,
+  options: readonly NarrowingOption[]
+): Promise<AssertionOutcome> {
+  const reviews = await Promise.all(
+    options.map(async (option) => {
+      const rendered = view[option];
+      const complete =
+        rendered.trim().length > 0 ? await family.reviewNarrowingDisclosure?.(grantId, option, rendered) : false;
+      return { option, complete };
+    })
+  );
+  const failed = reviews.find(({ complete }) => complete === false);
+  const source = "Independent review of owner disclosure before confirmation";
+  if (failed) {
+    return observed(source, false, "", `The owner review omitted or contradicted the ${failed.option} consequence.`);
+  }
+  const unreviewed = reviews.find(({ complete }) => complete !== true);
+  if (unreviewed) {
+    return {
+      outcome: "not-verified",
+      missingInput: `Independent review of the full owner-visible ${unreviewed.option} disclosure before confirmation`,
+    };
+  }
+  return observed(source, true, "The owner review stated the required consequences.", "");
+}
+
 export const AUTHORIZATION_GRANT_CASES = [
   defineAuthorizationCase(["P3-1"], "prefinal-narrowing-disposition-effects", async (family) => {
     const start = input(family.narrowing, "Owner narrowing and disposition surface");
@@ -577,14 +606,7 @@ export const AUTHORIZATION_GRANT_CASES = [
         missingInput: "An active old grant alongside the pre-final disposition review",
       };
     }
-    const showsKeepEffect = KEEP_DISCLOSURE.test(view.keep);
-    const showsDeleteEffect = DELETE_DISCLOSURE.test(view.delete);
-    return observed(
-      "Owner narrowing review before submitting a choice",
-      showsKeepEffect && showsDeleteEffect,
-      "The captured review disclosed the consequences of both dispositions while the old grant was still active.",
-      "The captured pre-final review omitted a disposition consequence."
-    );
+    return assessNarrowingDisclosure(family, id, view, ["keep", "delete"]);
   }),
   perRecordCase(
     [
@@ -1633,30 +1655,16 @@ export const AUTHORIZATION_GRANT_CASES = [
 
   ...(
     [
-      ["7.12-2", "narrowing-explains-delete", "delete", DELETE_DISCLOSURE],
-      ["7.12-3", "narrowing-explains-keep", "keep", KEEP_DISCLOSURE],
+      ["7.12-2", "narrowing-explains-delete", "delete"],
+      ["7.12-3", "narrowing-explains-keep", "keep"],
     ] as const
-  ).map(([id, suffix, option, requiredDisclosure]) =>
+  ).map(([id, suffix, option]) =>
     defineAuthorizationCase([id], suffix, async (family) => {
       const open = input(family.narrowing, "Owner-facing narrowing review");
       const old = await issue(family, selection(continuous));
       const grantId = input(text(old.grant.grant_id), "Original grant for the owner choice");
       const review = input(await open(grantId), "Owner review before final confirmation");
-      const shown = review[option];
-      const complete = requiredDisclosure.test(shown);
-      const evidence = [
-        {
-          source: "Owner narrowing option before confirmation",
-          observation: `The ${option} disclosure was ${complete ? "complete" : "incomplete"}. ${captureBodyShape({ present: shown.length > 0, complete }, true)}`,
-        },
-      ] as const;
-      return complete
-        ? { outcome: "pass", evidence }
-        : {
-            outcome: "fail",
-            detail: `The owner narrowing review omitted the required ${option} consequence.`,
-            evidence,
-          };
+      return assessNarrowingDisclosure(family, grantId, review, [option]);
     })
   ),
 
@@ -1673,19 +1681,23 @@ export const AUTHORIZATION_GRANT_CASES = [
       const activeBefore = record(await introspect(oldToken)).active;
       await interfaceReview.finish("keep");
       const reissued = await issue(family, selection(continuous));
-      return observed(
-        "Owner disposition, old grant enforcement and distinct reissued grant",
+      const narrowed =
         activeBefore === true &&
-          record(await introspect(oldToken)).active === false &&
-          reissued.response?.status === 200 &&
-          reissued.grant.grant_id !== oldId &&
-          isNarrower(old.grant, reissued.grant) &&
-          interfaceReview.preselected === null &&
-          KEEP_DISCLOSURE.test(interfaceReview.keep) &&
-          DELETE_DISCLOSURE.test(interfaceReview.delete),
-        "The owner chose a disposition on the old grant, then a distinct grant carried the narrower authority.",
-        "The narrowing flow changed a grant in place or omitted a required disposition consequence."
-      );
+        record(await introspect(oldToken)).active === false &&
+        reissued.response?.status === 200 &&
+        reissued.grant.grant_id !== oldId &&
+        isNarrower(old.grant, reissued.grant) &&
+        interfaceReview.preselected === null;
+      if (!narrowed) {
+        return observed(
+          "Owner disposition, old grant enforcement and distinct reissued grant",
+          false,
+          "",
+          "The owner review preselected a disposition or did not revoke the old grant before issuing a narrower one."
+        );
+      }
+      const disclosure = await assessNarrowingDisclosure(family, oldId, interfaceReview, ["keep", "delete"]);
+      return withExchangeEvidence(disclosure, await exchangeEvidence(old.response, reissued.response));
     }
   ),
 

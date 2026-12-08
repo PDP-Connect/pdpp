@@ -41,6 +41,19 @@ import { LIFECYCLE_PROOFS } from "./lifecycle-deployment-proofs.ts";
 
 // The focused family tests run these seeds and check the neighboring verdicts.
 export const FAMILY_AUDIT_PROOFS = {
+  narrowingDisclosures: [
+    ["opposite-keep", "keep", "The client cannot keep using data under the old grant outside the new grant."],
+    [
+      "opposite-delete",
+      "delete",
+      "The client need not delete its old copy; erasure exclusions allow reading it again.",
+    ],
+    [
+      "negated-keep",
+      "keep",
+      "It is false that the client can keep using its existing copy on the old grant's terms, including data outside the new grant.",
+    ],
+  ],
   syncOrder: { record: "8.L2245e", defect: "sync-sorts-by-key-before-instance" },
   pinnedHorizon: {
     record: "8.L2255a",
