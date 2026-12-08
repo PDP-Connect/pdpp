@@ -996,6 +996,14 @@ const refreshResult = defineCase("AS-32", "token-family-refresh-returns-frozen-g
   );
 });
 
+export function finiteWireDeadline(seconds: unknown, offsetMs: number, afterMs: number): boolean {
+  if (typeof seconds !== "number" || !finitePositive(seconds)) {
+    return false;
+  }
+  const deadline = offsetMs + seconds * 1000;
+  return Number.isFinite(deadline) && deadline > afterMs;
+}
+
 const finiteExpiration = defineCase("AS-35", "token-family-continuous-token-finite-expiration", async (family) => {
   const as = await oauth(family);
   const first = await issue(family, as);
@@ -1011,11 +1019,8 @@ const finiteExpiration = defineCase("AS-35", "token-family-continuous-token-fini
     introspection: ReturnType<typeof tokenObservation>,
     at: number
   ) =>
-    (typeof response.expires_in === "number" && finitePositive(response.expires_in)) ||
-    (introspection.active === true &&
-      typeof introspection.body.exp === "number" &&
-      finitePositive(introspection.body.exp) &&
-      introspection.body.exp * 1000 > at);
+    finiteWireDeadline(response.expires_in, at, at) ||
+    (introspection.active === true && finiteWireDeadline(introspection.body.exp, 0, at));
   if (!hasExpiryEvidence(first.body, status)) {
     return unresolved("Continuous token expiry", "Token-response expires_in or introspection exp evidence");
   }

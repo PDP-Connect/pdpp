@@ -141,6 +141,12 @@ const LOCALIZED_DISPLAY_RECORDS = [
   "7.2-12",
 ] as const;
 
+export function hasPopulatedDeclarationDirection(html: string | undefined): boolean {
+  const marker = /<p data-kind="declaration" dir="auto">(?<label>[\s\S]*?)<\/p>/gu;
+  const tags = /<[^>]*>/gu;
+  return [...(html ?? "").matchAll(marker)].some((hit) => !!hit.groups?.label?.replace(tags, "").trim());
+}
+
 export const AUTHORIZATION_REVIEW_CASES = [
   defineAuthorizationCase(ATTRIBUTED_CLAIMS_RECORDS, "attributed-claims-and-requester-display", async (family) => {
     const client = await oauth(family);
@@ -242,7 +248,7 @@ export const AUTHORIZATION_REVIEW_CASES = [
         return (
           [review.shown, review.artifact, await review.retained()].every((surface) =>
             isDeepStrictEqual(surface?.declarationLabel, expected)
-          ) && !!review.renderedHtml?.includes('<p data-kind="declaration" dir="auto">')
+          ) && hasPopulatedDeclarationDirection(review.renderedHtml)
         );
       })
     );

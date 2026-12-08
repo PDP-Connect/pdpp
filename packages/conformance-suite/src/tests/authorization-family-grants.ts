@@ -401,6 +401,22 @@ function sectionSevenRows(
   };
 }
 
+export function earlierChoiceLabelBound(
+  label: unknown,
+  earlierRetained: readonly unknown[],
+  shown: unknown,
+  artifact: unknown,
+  retainedFinal: unknown
+): boolean {
+  if (label === undefined || label === null) {
+    return false;
+  }
+  return (
+    earlierRetained.some((saved) => isDeepStrictEqual(saved, label)) ||
+    [shown, artifact, retainedFinal].every((entry) => isDeepStrictEqual(entry, label))
+  );
+}
+
 export const AUTHORIZATION_GRANT_CASES = [
   perRecordCase(
     [
@@ -1461,17 +1477,21 @@ export const AUTHORIZATION_GRANT_CASES = [
     const issued = await issue(family, selection(), {
       streams: { [FIXTURE.stream]: { fields: [FIXTURE.floor, FIXTURE.minimum] } },
     });
+    input(issued.issued, "A successful exchange for the earlier approval");
     const earlier = input(issued.review.earlierSteps, "Earlier consent display observation");
-    const retained = await issued.review.retained();
+    const retained = input(await issued.review.retained(), "Retained consent evidence for the earlier approval");
     const selected = earlier.filter(({ affectedChoice }) => affectedChoice);
     input(selected.length > 0, "An earlier step whose declaration wording affected the owner's choice");
     return observed(
       "Earlier choice step, final review and retained approval",
-      selected.every(
-        ({ label }) =>
-          retained?.earlierDeclarationLabels.some((saved) => isDeepStrictEqual(saved, label)) ||
-          (isDeepStrictEqual(issued.review.shown?.declarationLabel, label) &&
-            isDeepStrictEqual(issued.review.artifact?.declarationLabel, label))
+      selected.every(({ label }) =>
+        earlierChoiceLabelBound(
+          label,
+          retained.earlierDeclarationLabels,
+          issued.review.shown?.declarationLabel,
+          issued.review.artifact?.declarationLabel,
+          retained.declarationLabel
+        )
       ),
       "Earlier declaration wording that affected the owner's choice remains bound to the approval.",
       "An earlier choice used declaration wording absent from both binding and consent evidence."

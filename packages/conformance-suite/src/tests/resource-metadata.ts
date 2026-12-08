@@ -53,6 +53,16 @@ async function captureClientFreshness({ adapter, path }: CaseContext, stream: st
   return { samples, complete, evidence };
 }
 
+export function freshnessDeclarationOutcome(
+  metadata: Record<string, unknown> | undefined,
+  decisive: boolean
+): "pass" | "fail" | "not-verified" {
+  if (!decisive) {
+    return "not-verified";
+  }
+  return metadata && Object.hasOwn(metadata, "pdpp_freshness_granularity_seconds") ? "pass" : "fail";
+}
+
 async function captureClientFreshnessWithMetadata(context: CaseContext) {
   const { adapter, streams, wellKnownPath } = context;
   const [stream] = streams;
@@ -91,7 +101,7 @@ async function captureClientFreshnessWithMetadata(context: CaseContext) {
   const readMetadata = async () => {
     const response = await request(adapter.baseUrl, wellKnownPath());
     const metadata = response.status === 200 ? object(response.json) : undefined;
-    return { metadata, evidence: [...evidence, response.evidence] };
+    return { metadata, decisive: !isNonDecision(response.status), evidence: [...evidence, response.evidence] };
   };
   let metadataRead: ReturnType<typeof readMetadata> | undefined;
   return {
@@ -357,8 +367,12 @@ export const RESOURCE_METADATA_CASES: readonly ConformanceCase[] = [
     "client-freshness-granularity-is-advertised",
     "Protected resource metadata declares a granularity when a sampled client response attaches freshness.",
     async (capture) => {
-      const { metadata, evidence } = await capture.metadata();
-      return metadata && Object.hasOwn(metadata, "pdpp_freshness_granularity_seconds")
+      const { metadata, decisive, evidence } = await capture.metadata();
+      const outcome = freshnessDeclarationOutcome(metadata, decisive);
+      if (outcome === "not-verified") {
+        return unverified("Requires a protocol decision from protected resource metadata.", evidence);
+      }
+      return outcome === "pass"
         ? pass(evidence)
         : fail(
             "Client freshness was present without a granularity declaration in protected resource metadata.",
