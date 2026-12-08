@@ -29,6 +29,7 @@ import { createUuApiAdapter } from "../src/targets/uu-api-adapter.ts";
 import { judgeHandoffProbe, probeHandoffTrust } from "../src/targets/uu-api-handoff-probe.ts";
 import { SUITE_TEST_CATALOG_SOURCE, SUITE_TEST_CATALOG_SOURCES } from "../src/targets/uu-api-test-catalog.ts";
 import { CLIENT_CASES } from "../src/tests/client.ts";
+import { HELD_DATA_CASES } from "../src/tests/held-data.ts";
 import { HELD_DATA_FAMILY_CASES } from "../src/tests/held-data-family.ts";
 
 const CATALOG_SOURCE = /catalog source this run chose/u;
@@ -59,6 +60,7 @@ type Defect =
   | "forward-processing-permissions"
   | "normalise-source-kind"
   | "omit-purpose-description"
+  | "keep-superseded-stream"
   | "reuse-state"
   | "trust-any-handoff";
 
@@ -161,6 +163,7 @@ async function standInUu(
   let held:
     | { readonly base: string; readonly token: string; readonly streams?: readonly string[] | undefined }
     | undefined;
+  let previous: typeof held;
   const sessions = new Map<string, Session>();
   /** The `source.kind` this UU API shows its application for the grant it accepted. */
   let shownKind: string | undefined;
@@ -277,13 +280,14 @@ async function standInUu(
     const recordsRoute = RECORDS_ROUTE.exec(url.pathname);
     if (recordsRoute && held) {
       const stream = recordsRoute.groups?.stream ?? "";
-      if (held.streams && !held.streams.includes(stream)) {
+      const earlier = defects.has("keep-superseded-stream") ? previous : undefined;
+      const target = held.streams && !held.streams.includes(stream) ? earlier : held;
+      if (!target) {
         json(response, 403, { error: "not_in_scope" });
         return;
       }
-      // The record route forwards one page from the resource server with the token it redeemed, as UU API's does.
-      const rs = await fetch(`${held.base}/streams/${recordsRoute.groups?.stream}/records`, {
-        headers: { Authorization: `Bearer ${held.token}`, "PDPP-Version": "0.1" },
+      const rs = await fetch(`${target.base}/streams/${stream}/records`, {
+        headers: { Authorization: `Bearer ${target.token}`, "PDPP-Version": "0.1" },
       });
       json(
         response,
@@ -381,6 +385,7 @@ async function standInUu(
         accepted += 1;
       }
       if (token.ok && issued.access_token) {
+        previous = held;
         held = {
           base: `${resource}/v1`,
           streams: grant?.streams?.map(({ name }) => name),
@@ -821,33 +826,27 @@ test("one UU session approves both sources and redeems a distinct credential for
   }
 });
 
-test("narrower reapproval uses the callback handle and drops access to the removed stream", async () => {
-  const { family, close } = await arrange(undefined, undefined, FIXTURE_CATALOG);
-  const client = await family.openClient();
-  try {
-    const driver = client.heldDataPassThrough as {
-      reapproveNarrower?: () => Promise<{
-        beforeGrantId?: string;
-        beforeRead?: { ok: boolean };
-        removedAfter?: { ok: boolean };
-        replacementFields?: readonly string[];
-        replacementGrantId?: string;
-        replacementRead?: { ok: boolean };
-      }>;
-    };
-    assert.ok(driver.reapproveNarrower);
-    const observed = await driver.reapproveNarrower();
-    assert.ok(observed.beforeGrantId && observed.replacementGrantId);
-    assert.notEqual(observed.replacementGrantId, observed.beforeGrantId);
-    assert.equal(observed.beforeRead?.ok, true);
-    assert.equal(observed.replacementRead?.ok, true);
-    assert.equal(observed.removedAfter?.ok, false);
-    assert.deepEqual(observed.replacementFields, ["id"]);
-  } finally {
-    await client.fixture.close();
-    await close();
-  }
-});
+for (const keepOld of [false, true]) {
+  test(`HD-P3 ${keepOld ? "fails when the old route stays readable" : "accepts a narrower replacement and observes refusal on the old route"}`, async () => {
+    const { adapter, family, close } = await arrange(
+      new Set<Defect>(keepOld ? ["keep-superseded-stream"] : []),
+      undefined,
+      FIXTURE_CATALOG
+    );
+    const client = await family.openClient();
+    try {
+      const scenario = HELD_DATA_CASES.find(({ caseId }) =>
+        caseId.endsWith("/P3-narrower-grant-does-not-relabel-an-old-acquisition")
+      );
+      assert.ok(scenario);
+      const result = await scenario.run({ ...makeContext(adapter, []), client });
+      assert.equal(result.outcome, keepOld ? "fail" : "pass", JSON.stringify(result));
+    } finally {
+      await client.fixture.close();
+      await close();
+    }
+  });
+}
 
 for (const [defect, caseId] of [
   ["add-display", CASE_IDS.display],

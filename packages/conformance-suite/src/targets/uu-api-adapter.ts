@@ -581,11 +581,7 @@ export function createUuApiAdapter(
         }
         return found?.status === "revoked" || found?.status === "expired" ? "ended" : undefined;
       };
-      const asPassThroughGrant = (
-        grant: SeededGrant
-      ): PassThroughGrant & {
-        readonly localErasureRecord: () => Promise<PassThroughErasureRecord | undefined>;
-      } => ({
+      const asPassThroughGrant = (grant: SeededGrant): PassThroughGrant => ({
         disconnect: (disposition) => postJson(grant, "disconnect", { disposition }),
         erasureRecord: () => erasureRecordOf(grant),
         grantId: grant.grantId,
@@ -661,6 +657,8 @@ export function createUuApiAdapter(
         return {
           beforeGrantId: before?.grantId,
           beforeRead,
+          keptStream,
+          removedStream,
           removedAfter: before && (await readThrough(before, removedStream)),
           replacementFields: replacementGrant?.streams.find(({ name }) => name === keptStream)?.fields,
           replacementGrantId: replacement?.grantId,
@@ -675,7 +673,7 @@ export function createUuApiAdapter(
         ...(entry && testSource ? { reapproveNarrower } : {}),
         source: PASS_THROUGH_SOURCE,
         stream: FIXTURE_STREAM,
-      } satisfies HeldDataPassThrough & { readonly reapproveNarrower?: typeof reapproveNarrower };
+      } satisfies HeldDataPassThrough;
       /** One read through the connection an isolated reader's authorization opened, or the refusal that authorization met. */
       const readIsolated = async (authorized: AuthorizedResult, stream: string): Promise<ClientRecordOutput> => {
         if (!(authorized.ok && authorized.connectionId)) {

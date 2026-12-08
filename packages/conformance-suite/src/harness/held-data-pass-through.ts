@@ -66,6 +66,18 @@ export interface PassThroughGrant {
   readonly standing?: () => Promise<"active" | "ended" | undefined>;
 }
 
+/** Ordinary reads and independent issuance observed across a narrower approval. */
+export interface PassThroughReapproval {
+  readonly beforeGrantId?: string | undefined;
+  readonly beforeRead?: ClientActionResult | undefined;
+  readonly keptStream: string;
+  readonly removedAfter?: ClientActionResult | undefined;
+  readonly removedStream: string;
+  readonly replacementFields?: readonly string[] | undefined;
+  readonly replacementGrantId?: string | undefined;
+  readonly replacementRead?: ClientActionResult | undefined;
+}
+
 /** A client's declaration that it holds no record payload, and how the suite plays its application. */
 export interface HeldDataPassThrough {
   /** The target this declaration belongs to, as a report label. */
@@ -78,6 +90,7 @@ export interface HeldDataPassThrough {
    * Absent when the client cannot take one.
    */
   readonly openGrant?: (options?: { readonly retentionMaxDuration?: unknown }) => Promise<PassThroughGrant>;
+  readonly reapproveNarrower?: () => Promise<PassThroughReapproval>;
   /** Why this client holds no record payload, as a sourced statement. */
   readonly source: string;
   /** The stream an application reads. */

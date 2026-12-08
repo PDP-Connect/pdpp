@@ -11,6 +11,7 @@ import type {
   HeldDataState,
   StoredData,
 } from "../harness/held-data-deployment.ts";
+import { servedPage } from "../harness/held-data-pass-through.ts";
 import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
 import { fail, unverified as notVerified, pass } from "../harness/runner.ts";
 import { absentCapability, DOWNSTREAM_HOLDERS, OWN_DISCONNECT } from "./held-data-absence.ts";
@@ -906,10 +907,57 @@ const narrowedClientScopeStored = heldDataCase(
   }
 );
 
-const narrowedClientScope = pendingPassThrough(
-  narrowedClientScopeStored,
-  "A way to read through the grant a re-approval creates, to see that the narrower grant serves only its own scope: the client's authorization result does not name the connection that holds it, so the application cannot read through the replacement grant."
-);
+const REAPPROVAL_INPUT =
+  "A way to read through the grant a re-approval creates, to see that the narrower grant serves only its own scope: the client's authorization result does not name the connection that holds it, so the application cannot read through the replacement grant.";
+
+const narrowedPassThrough = withPassThrough(narrowedClientScopeStored, async ({ client, declared }) => {
+  const reapprove = declared.reapproveNarrower;
+  if (!reapprove) {
+    return unverified(REAPPROVAL_INPUT);
+  }
+  const start = client.fixture.requestLog().length;
+  const result = await reapprove();
+  const reads = client.fixture.requestLog().slice(start);
+  const issued = client.fixture.issuedAuthorizations?.() ?? [];
+  const before = issued.find(({ grant }) => grant?.grant_id === result.beforeGrantId);
+  const after = issued.find(({ grant }) => grant?.grant_id === result.replacementGrantId);
+  const served = (stream: string, token: string) =>
+    reads.some(
+      (request) =>
+        request.method === "GET" &&
+        request.path === `/v1/streams/${encodeURIComponent(stream)}/records` &&
+        request.responseStatus === 200 &&
+        request.headers.authorization === `Bearer ${token}`
+    );
+
+  if (
+    !(result.beforeRead && servedPage(result.beforeRead) && before && served(result.removedStream, before.accessToken))
+  ) {
+    return unverified("The original grant did not establish a successful read of the stream to be removed.");
+  }
+  if (result.removedAfter?.ok || (after && served(result.removedStream, after.accessToken))) {
+    return fail("The app still received the stream removed by reapproval.");
+  }
+  if (!(after && after !== before && result.replacementFields?.length === 1 && result.replacementFields[0] === "id")) {
+    return unverified("The issuer did not establish a distinct replacement grant limited to the requested field.");
+  }
+  if (!(result.replacementRead && servedPage(result.replacementRead) && served(result.keptStream, after.accessToken))) {
+    return fail("The app did not read the retained stream with the credential issued for the replacement grant.");
+  }
+  if (!(result.removedAfter && [401, 403, 404].includes(result.removedAfter.status))) {
+    return unverified("No completed app refusal was observed on the old route after reapproval.");
+  }
+  return pass();
+});
+
+const pendingNarrowing = pendingPassThrough(narrowedClientScopeStored, REAPPROVAL_INPUT);
+const narrowedClientScope: ConformanceCase = {
+  ...pendingNarrowing,
+  run: (context) =>
+    context.client?.heldDataPassThrough?.reapproveNarrower
+      ? narrowedPassThrough.run(context)
+      : pendingNarrowing.run(context),
+};
 
 const earlierStopUse = heldDataCase(
   "CL-22",
