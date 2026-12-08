@@ -250,12 +250,11 @@ async function selection(
     if (!selected.every(completePurpose)) {
       return fail("The received selection carried no valid standard or described custom purpose.");
     }
-    if (!selected.every((detail) => detail.purpose_code === PURPOSE)) {
-      return unverified(
-        "An independently established intended use and adequate Appendix A purpose for the hosted client's selection."
-      );
-    }
-  } else if (!selected.every(matches)) {
+    return unverified(
+      "An independently established intended use and adequate Appendix A purpose for the hosted client's selection."
+    );
+  }
+  if (!selected.every(matches)) {
     return fail("The received selection changed the app's inputs or sent an incomplete custom purpose.");
   }
   return result.ok && client.fixture.issuedAuthorizations().length > issued

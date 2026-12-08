@@ -319,11 +319,9 @@ for (const [id, fault] of [
           },
         };
       });
-    assert.equal((await verdict()).outcome, "pass");
-    assert.equal(
-      (await verdict(fault)).outcome,
-      id === "UU/selection-defaults-to-an-appendix-a-purpose" ? "not-verified" : "fail"
-    );
+    const fallback = id === "UU/selection-defaults-to-an-appendix-a-purpose";
+    assert.equal((await verdict()).outcome, fallback ? "not-verified" : "pass");
+    assert.equal((await verdict(fault)).outcome, fallback ? "not-verified" : "fail");
   });
 }
 
