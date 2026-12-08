@@ -1,7 +1,12 @@
 # Target plan: Vana Account (`apps/account`, vana-com/unity-surfaces)
 
-Status: plan only. No adapter is written, because the product reading below
-contradicts the lane brief. Read "Finding" first.
+Status: composed into the Vana target as its owner `review` provider (option b
+below). `scripts/vana-account.sh` boots Account locally and
+`src/targets/vana-ps-families.ts` sends the owner steps through its consent
+routes; see `docs/targets/vana-personal-server.md`. Account is not assessed
+alone. The "Boot needs" section below records the first reading; Account did
+boot from Doppler's `vana-account` dev config with a disposable database, and
+Privy sign-in is the one step replaced (by a session row).
 
 ## Finding: Account is the owner consent surface of the AS, not the AS
 

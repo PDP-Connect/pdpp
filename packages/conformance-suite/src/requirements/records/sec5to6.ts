@@ -504,7 +504,7 @@ export const SEC5TO6_RECORDS: readonly RequirementRecord[] = [
     level: "must",
     role: "client",
     text: "Implementations MUST treat unrecognized view URIs as opaque identifiers.",
-    trigger: { kind: "core-condition", coreLine: 920, condition: "A client meets a view URI it does not recognize." },
+    trigger: { kind: "unconditional" },
   },
   {
     coreLine: 934,

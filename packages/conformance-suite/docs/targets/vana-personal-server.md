@@ -1,8 +1,8 @@
 # Vana Personal Server: what the case families can observe
 
 Product: the Vana Personal Server, `vana-com/personal-server-ts`, pinned at
-`9b19e89c348bc152927034217d26c89c975f10c2` (the integration owner's composed
-tree; the pin lives in `scripts/vana-target.sh`). Its hooks come from PR #369
+`31958b7054fc6f023ce714453452943aa7e005d7` (its `main`, which carries both
+PDPP halves; the pin lives in `scripts/vana-target.sh`). Its hooks come from PR #369
 (`volod/conformance-vana-hooks`), folded in unchanged except for a compile
 repair.
 
@@ -10,6 +10,21 @@ repair.
 
 Resource server and authorization server, co-located on one origin. The server
 runs its own AS (`/pdpp/v1/*`) and RS (`/v1/*`), so both are assessed.
+
+The target is the composed Vana deployment: the Personal Server is the AS and
+the RS, and Vana Account (`apps/account` in vana-com/unity-surfaces) is the
+owner's consent surface in front of the AS (`docs/targets/account.md`, option
+b). When `scripts/vana-account.sh` has run, every owner review, approval and
+denial goes through Account's `/api/pdpp-consent/:session/{review,approve,deny}`
+routes, which authenticate the Account owner and forward to the server. Without
+it, the family uses the server's own owner routes; the outcomes are the same
+(compared run for run), because Account forwards and never decides.
+
+Co-location is declared from evidence, not by name: `vana-target.sh` exports
+the boot file it generated as `PDPP_VANA_ROLE_MANIFEST`, and the target reads
+it, checks that it creates exactly one PDPP-enabled server, and hashes it into
+a `role-manifest` topology declaration. Records written only for a separated
+AS and RS then read Not applicable.
 Client-role records are out of scope: a Personal Server is not a Core client, so
 the held-data family (`heldData`) is not supplied.
 
@@ -25,9 +40,26 @@ worktree, installs, builds, boots on `127.0.0.1`, and seeds. The master-key
 signature and operator token are fixed throwaway values for that process; the
 owner token is minted per boot. Nothing is read from outside the checkout.
 
+Account is optional and is the one step that reads a secret store:
+`scripts/vana-account.sh up` (with `PDPP_VANA_ACCOUNT_CHECKOUT` set to an
+installed unity-surfaces checkout that carries the consent routes) starts a
+disposable Postgres container, runs Account's own migrations, starts `next dev`
+under Doppler's `vana-account` dev config through the repo's
+`scripts/run-doppler-dev.mjs`, with the database and the Personal Server URL
+overridden locally, and opens one Account session row for a synthetic owner.
+No secret value is printed or written. `eval "$(scripts/vana-account.sh env)"`
+exports `PDPP_VANA_ACCOUNT_URL` and `PDPP_VANA_ACCOUNT_SESSION`;
+`scripts/vana-account.sh stop` removes the process and the container.
+
+What the Account composition does not exercise, stated in the report's limits:
+Account's sign-in (Privy) is replaced by the session row; the owner's PS token
+is minted from the boot credential, not a wallet signature; and the consent
+page itself is not rendered, because in production it opens only from a
+Context Gateway flow, which is outside this deployment.
+
 ## Per family: what the server supplies
 
-Plan for #369's hooks against each family control, before any adapter code.
+What each family control is backed by, as built.
 
 ### `tokens` (RFC 7662/7009 lifecycle)
 
@@ -38,21 +70,36 @@ Plan for #369's hooks against each family control, before any adapter code.
 | `introspect`                                            | `POST /pdpp/v1/introspect` with an owner bearer (co-located)          | supplied                                      |
 | `read`                                                  | `GET /v1/streams/top_artists/records` with the token                  | supplied                                      |
 | `ordinaryDetail`                                        | `data-access` detail over `top_artists`                               | supplied                                      |
-| `controls.endGrant`                                     | none: the server has no owner-ending route a case can call            | missing: "Synthetic owner revocation control" |
+| `controls.endGrant` (`keep`)                            | `POST /pdpp/v1/revoke` with the owner bearer and `grant_id`           | supplied                                      |
+| `controls.endGrant` (`delete`)                          | none: the revoke route takes no disposition                           | missing: "An owner ending that records a delete disposition" |
+| `approve`                                               | the owner review and approval (through Account when configured)       | supplied                                      |
 | `controls.advanceTo`                                    | none: no injectable clock (`expiring_widget` expires in real seconds) | missing: "Controlled clock ..."               |
 | `controls.crash`, `restart`, `crashAfterNextRevocation` | none from the server itself                                           | missing                                       |
 | PAR (`pushed_authorization_request_endpoint`)           | not published; the journey is authorize, review, approve, PKCE        | missing: named by the cases that reach it     |
 
 ### `authorization`
 
-| Control                                                              | Source                                                                                      | Status                                                                                                   |
-| -------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
-| `client`, `metadataUrl`, `introspect`, `request`                     | as above; `request` is plain `fetch`                                                        | supplied                                                                                                 |
-| `declarations.admit`                                                 | `POST /pdpp/declarations` with the operator credential                                      | supplied; the boot trusts connector `conformance:source:admission`, the source the admission cases offer |
-| `declarations.read`, `declarations.fetch`                            | none: the server retains a snapshot and publishes no route returning the accepted document  | missing: "Exact retained declaration read-back"                                                          |
-| `review`, `narrowing`, `representativeSessions`                      | entered through PAR + `GET` authorize in the family; the server's journey is a JSON session | missing: "Authenticated owner review control"                                                            |
-| `controls.*` (eligibility, identity names, clock, state loader, ...) | synthetic-fixture controls                                                                  | missing                                                                                                  |
-| `hostedClients`, `otherClient`, `privacyReport`, `entryPoints`       | none                                                                                        | missing                                                                                                  |
+| Control | Source | Status |
+| --- | --- | --- |
+| `client`, `metadataUrl`, `introspect` | as above | supplied |
+| `request` | plain `fetch`, except a `GET` to the advertised `authorization_endpoint`: the server serves no client `GET` there (clients enter through Vana's Context Gateway, outside this deployment), so the family opens the owner session the way Account's consent client does (`POST /pdpp/v1/authorize` with the owner bearer and the same parameters) and answers with a redirect to the owner review. A request the server refuses is returned unchanged | supplied, entry stated as `authorizationEntry: "direct"` |
+| `review` | Account's consent routes (or the server's owner routes); approve sends the review digest, deny sends nothing | supplied |
+| `review` with an owner narrowing, expiry or language choice | none: Account forwards only instance choices and the review digest | missing, named per choice |
+| `representativeSessions` | none | missing |
+| `otherClient` | a second registered client, `music_recommendations_other` | supplied |
+| `declarations.admit` | `POST /pdpp/declarations` with the operator credential | supplied; the boot trusts connector `conformance:source:admission`, the source the admission cases offer |
+| `declarations.read`, `declarations.fetch` | none: the server retains a snapshot and publishes no route returning the accepted document | missing: "Exact retained declaration read-back" |
+| `controls.*` (eligibility, identity names, clock, state loader, ...) | synthetic-fixture controls | missing |
+| `hostedClients`, `privacyReport`, `entryPoints` | none | missing |
+
+The authorization cases ask for the suite's own synthetic selection source,
+never a product source. `src/targets/vana-ps-selection.ts` writes it as a Core
+SourceDeclaration (`conformance-selection.json`, beside the others, one scope
+row per stream) and seeds one record per stream before the run. The legacy
+`selectionFixture` hook drives the same server session for the cases that use
+it. The declaration is written in Core's shape (`selection_presets[].id`,
+per-stream `views[].id`); where the server reads another shape, the cases read
+its real answer.
 
 ### `resources`
 

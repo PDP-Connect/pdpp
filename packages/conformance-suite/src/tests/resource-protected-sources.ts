@@ -39,6 +39,22 @@ async function sample(source: ResourcesFamily, see: Observation) {
   };
 }
 
+const TRAILING_SLASHES = /\/+$/u;
+const bare = (identifier: string) => identifier.replace(TRAILING_SLASHES, "");
+
+/** True when `identifier` is a member name or a string value anywhere in the document, compared whole. */
+function namesIdentifier(document: unknown, identifier: string): boolean {
+  if (typeof document === "string") {
+    return bare(document) === bare(identifier);
+  }
+  if (Array.isArray(document)) {
+    return document.some((item) => namesIdentifier(item, identifier));
+  }
+  return Object.entries(object(document)).some(
+    ([name, member]) => bare(name) === bare(identifier) || namesIdentifier(member, identifier)
+  );
+}
+
 export const PROTECTED_SOURCES_CASE = defineCase(
   "each-protected-source-has-its-own-resource-metadata",
   ["8.L2038b"],
@@ -66,11 +82,18 @@ export const PROTECTED_SOURCES_CASE = defineCase(
         );
       }
       for (const { metadata, detail, source } of results) {
+        const own = metadata.status === 200 && object(metadata.json).resource === source.resource;
+        // Core 2038: one document per resource identifier, "rather than one document listing them".
+        const listed = results.some(
+          (other) => other.source !== source && namesIdentifier(metadata.json, other.source.resource)
+        );
         seen.expectResponse(
           metadata,
-          metadata.status === 200 && object(metadata.json).resource === source.resource,
-          "The independently reachable source published its own identifier in its metadata document.",
-          "The source's RFC 9728 metadata URL did not provide a document bound to that resource identifier.",
+          own && !listed,
+          "The independently reachable source published its own identifier, and no other configured source's identifier, in its metadata document.",
+          own
+            ? "The source's metadata document also named another configured source's resource identifier, so it listed several sources instead of being one document per resource identifier."
+            : "The source's RFC 9728 metadata URL did not provide a document bound to that resource identifier.",
           "Each source's deciding protected resource metadata reply"
         );
         seen.expect(true, "The resource served its independently issued grant.", "", [detail]);

@@ -516,23 +516,27 @@ describe("the AS and RS baseline migrates the same way", () => {
   );
   const migrated = importLegacyAssessment(baseline, { id: "legacy-baseline", version: "baseline", limits: [] });
 
-  it("keeps all 422 cases with their tallies and an incomplete verdict", () => {
-    assert.equal(migrated.rows.length, 422);
+  it("keeps every pinned case with its tally and an incomplete verdict", () => {
+    assert.equal(migrated.rows.length, Object.keys(baseline.cases).length);
+    assert.ok(migrated.rows.length >= 422, "the pinned results still cover at least the 422 cases of the first baseline");
     assert.deepEqual(
       migrated.rows.map(({ caseId }) => caseId).sort(byCodeUnit),
       Object.keys(baseline.cases).sort(byCodeUnit)
     );
     assert.doesNotThrow(() => assertNoDrops(Object.keys(baseline.cases), migrated));
     assert.ok(migrated.rows.every(({ subject }) => subject === "legacy-baseline"));
+    // The tallies are the pin's own outcome counts, so a regenerated pin does not need this test edited.
+    const pinned = (outcome: string) => Object.values(baseline.cases).filter((value) => value === outcome).length;
     assert.deepEqual(migrated.legacyTallies, {
-      pass: 16,
-      fail: 10,
-      advisory: 1,
-      skip: 0,
-      unsupported: 0,
-      "not-tested": 0,
-      "not-verified": 395,
+      pass: pinned("pass"),
+      fail: pinned("fail"),
+      advisory: pinned("advisory"),
+      skip: pinned("skip"),
+      unsupported: pinned("unsupported"),
+      "not-tested": pinned("not-tested"),
+      "not-verified": pinned("not-verified"),
     });
+    assert.ok(pinned("fail") > 0, "the pin holds at least one failure, so the exit code below is meaningful");
     assert.equal(migrated.exitCode, 1);
     assert.equal(migrated.counts.notApplicable, 0);
   });

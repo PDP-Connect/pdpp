@@ -104,21 +104,25 @@ function judgeProvenance(
   ) {
     seen.unresolved("Authenticated correlated issuer answers differing only in the captured grant source.kind");
   } else if (variant.observation?.trace === "known") {
+    // The RS's own record says it took the known-only path, which contradicts Core 2596 whatever the reply was.
     seen.expect(false, "", "The unknown source kind took the known-only provenance path.", [base.reply, variant.reply]);
   } else if (
-    base.observation?.trace === "known" &&
     decodedRecordReply(base.reply, id) &&
     object(object(base.reply.json).data).title === title &&
-    variant.observation?.trace === "unknown" &&
-    (matchesResourceError(variant.reply, "grant_invalid") ||
-      (decodedRecordReply(variant.reply, id) && object(object(variant.reply.json).data).title === title))
+    matchesResourceError(variant.reply, "grant_invalid")
   ) {
-    seen.expect(true, "The unknown source kind did not take the known-only provenance path.", "", [
+    // Only the wire decides a pass: the known kind was served and the unrecognized kind was refused, so the RS did
+    // not serve it as a known provenance class. A provenance label that the target supplies decides nothing here.
+    seen.expect(true, "The unknown source kind was refused and not served as a known provenance class.", "", [
       base.reply,
       variant.reply,
     ]);
   } else {
-    seen.unresolved("A working known provenance read and a correlated unknown-class or refusal decision");
+    // Core 2596 requires no refusal. A served read of the unrecognized kind looks the same on the wire whether the
+    // RS treated the class as unknown or as known, so only the RS's own decision record can say which.
+    seen.unresolved(
+      "A named resource-server decision artefact carrying the provenance class the RS applied to the unrecognized-kind read, or a grant_invalid refusal of that read after a successful known-kind read"
+    );
   }
 }
 

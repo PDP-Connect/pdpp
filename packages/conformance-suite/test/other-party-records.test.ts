@@ -185,7 +185,7 @@ test("every holder duty names a Core client record once and cites real Core line
 
 test("a hosted client statement's declarations are valid: each inapplicable condition is its record's own, and nothing is both", () => {
   const inapplicable = SERVICE_DECLARATIONS.inapplicable ?? [];
-  assert.equal(inapplicable.length, 16);
+  assert.equal(inapplicable.length, 15);
   for (const declared of inapplicable) {
     assert.equal(inapplicabilityProblem(record(declared.recordId), declared), undefined, declared.recordId);
   }
@@ -365,11 +365,11 @@ test("a hosted client statement's shared allocations cite the source of the asse
   }
 });
 
-test("a hosted client plan marks 132 records other party and 16 declared not applicable, leaving no duty of its own unnamed", () => {
+test("a hosted client plan marks 132 records other party and 15 declared not applicable, leaving no duty of its own unnamed", () => {
   const plan = buildAssessmentPlan({ roles: ["client"], declarations: SERVICE_DECLARATIONS });
   const report = assessPlan({ subject, plan, results: [] });
   assert.equal(report.counts.otherParty, 132);
-  assert.equal(report.counts.notApplicable, 16);
+  assert.equal(report.counts.notApplicable, 15);
   assert.equal(report.counts.pass, 0);
   assert.equal(report.counts.inScope, 278);
   const { implementationStatement } = report;

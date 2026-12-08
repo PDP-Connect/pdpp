@@ -1303,7 +1303,7 @@ const SECTION_4: readonly ClauseEntry[] = [
     },
     caseIds: ["RS-32/staged-current-schema-does-not-affect-denial"],
     gapNote:
-      "Compares the fetch-visible headers and parsed body apart from per-request correlation. Raw wire framing and exact JSON whitespace are unobserved.",
+      "Compares the fetch-visible headers and parsed body apart from per-request correlation: the reply-equality duty, RS-32a, not the lookup-order duty, RS-32b. Raw wire framing and exact JSON whitespace are unobserved.",
   },
   {
     clauseId: "4.7-19",

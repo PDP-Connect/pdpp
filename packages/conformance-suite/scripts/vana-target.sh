@@ -134,7 +134,16 @@ set -euo pipefail
 # -- a wildcard time_range silently dropped on time-incapable streams, a
 # selection_preset that could not reach the owner's instance-choice step, and
 # malformed selection JSON answering 500 instead of 400.
-VANA_REF="${PDPP_VANA_REF:-9b19e89c348bc152927034217d26c89c975f10c2}"
+# 31958b7054fc6f023ce714453452943aa7e005d7 is personal-server-ts `main` of
+# 2026-12-07. `main` now carries both PDPP halves (routes/pdpp-auth.ts,
+# pdpp/bootstrap.ts) and the PDPP-Version negotiation, so the composed branch
+# above is no longer the tree Vana ships; this pins the SHA main is at, never a
+# branch name. Booting main differs from the old pin in four ways the launcher
+# handles: owner tokens are per source, a write names its source's method and a
+# binding generation, the server refuses reads and writes until it hears the
+# account mode (give_account_mode), and records are checked against their
+# declaration at write time.
+VANA_REF="${PDPP_VANA_REF:-31958b7054fc6f023ce714453452943aa7e005d7}"
 # Empty on the supported path. See the header before setting it.
 EXTRA_REF="${PDPP_VANA_RS_REF:-}"
 
@@ -275,6 +284,8 @@ RUN_DIR="$STATE_DIR/tree"
 RUN_HEAD=""
 
 SOURCE_ID="https://registry.pdpp.dev/connectors/spotify"
+# The method the Spotify source is configured with; a write names it.
+INGEST_METHOD="spotify"
 CLIENT_ID="music_recommendations"
 REDIRECT_URI="https://app.example.com/callback"
 BASE_URL="http://127.0.0.1:$PORT"
@@ -289,6 +300,10 @@ EXPIRY_CLIENT_ID="expiring_widget"
 # A year: long enough that no case in a run sees a grant expire, while still
 # giving the AS a configured lifetime to state in the approval artifact (7.2-2).
 MAIN_GRANT_LIFETIME_SECONDS=31536000
+# A THIRD ordinary client for the same owner and instance. The authorization
+# cases that compare two clients' grants (otherClient) need one the server has
+# registered exactly as it registered CLIENT_ID; it gets the same lifetime.
+OTHER_CLIENT_ID="music_recommendations_other"
 EXPIRY_GRANT_LIFETIME_SECONDS=3
 
 # Both streams are declared and seeded on purpose. The stream-membership
@@ -548,6 +563,15 @@ write_boot_file() {
   ') | write_private "$STATE_DIR/declarations/conformance-notes.json" ||
     die "could not write the resources declaration"
 
+  # The authorization cases' selection fixture: the suite's own synthetic source
+  # (src/targets/vana-ps-selection.ts), written in Core's declaration shape. Its
+  # scope rows are derived from the same file inside the boot file.
+  (cd "$SUITE_DIR" && node --import tsx -e '
+    import("./src/targets/vana-ps-selection.ts").then((m) =>
+      process.stdout.write(JSON.stringify(m.vanaSelectionDeclaration())));
+  ') | write_private "$STATE_DIR/declarations/conformance-selection.json" ||
+    die "could not write the selection fixture declaration"
+
   # The state directory is caller-supplied, so it enters the TypeScript source as
   # a JSON string literal, never interpolated bare.
   local STATE_JSON
@@ -582,6 +606,7 @@ process.env.PS_ACCESS_TOKEN = "$OPERATOR_TOKEN";
 
 const SOURCE_ID = "$SOURCE_ID";
 const CLIENT_ID = "$CLIENT_ID";
+const OTHER_CLIENT_ID = "$OTHER_CLIENT_ID";
 const REDIRECT = "$REDIRECT_URI";
 const EXPIRY_CLIENT_ID = "$EXPIRY_CLIENT_ID";
 const EXPIRY_GRANT_LIFETIME_SECONDS = $EXPIRY_GRANT_LIFETIME_SECONDS;
@@ -621,6 +646,25 @@ const resourcesDeclarationPath = join(STATE, "declarations", "conformance-notes.
     SCOPES.push(\`\${connector}.\${stream.name}\`);
   }
 }
+
+// The selection fixture's declaration, the same way: one scope row per stream.
+const selectionDeclarationPath = join(STATE, "declarations", "conformance-selection.json");
+{
+  const { readFileSync } = await import("node:fs");
+  const selection = JSON.parse(readFileSync(selectionDeclarationPath, "utf-8"));
+  const connector = selection.source.id.split("/").filter(Boolean).pop();
+  for (const stream of selection.streams) {
+    SCOPES.push(\`\${connector}.\${stream.name}\`);
+  }
+}
+
+// The connector of each declared source: the method id the server is configured with.
+const CONNECTOR_NOTES = JSON.parse(
+  (await import("node:fs")).readFileSync(resourcesDeclarationPath, "utf-8")
+).source.id.split("/").filter(Boolean).pop();
+const CONNECTOR_SELECTION = JSON.parse(
+  (await import("node:fs")).readFileSync(selectionDeclarationPath, "utf-8")
+).source.id.split("/").filter(Boolean).pop();
 
 const { ServerConfigSchema } = await import(
   "@opendatalabs/personal-server-ts-core/schemas"
@@ -822,7 +866,18 @@ const config = ServerConfigSchema.parse({
   server: { origin: \`http://127.0.0.1:\${PORT}\` },
   pdpp: {
     enabled: true,
-    declarationPaths: [declarationPath, resourcesDeclarationPath],
+    declarationPaths: [declarationPath, resourcesDeclarationPath, selectionDeclarationPath],
+    // A write names the method it goes through, and the server refuses one the
+    // operator never configured for the source (method_inactive).
+    // One method per declared source, id = the connector, as the server's own
+    // live-journey recipe does. At boot the server registers the owner's one
+    // connection to each source it holds a scope row for; the owner review
+    // lists it and a write goes through it only once the source has a method.
+    methods: [
+      { method_id: "spotify", declaration_path: declarationPath },
+      { method_id: CONNECTOR_NOTES, declaration_path: resourcesDeclarationPath },
+      { method_id: CONNECTOR_SELECTION, declaration_path: selectionDeclarationPath },
+    ],
     // expiring_widget is registered alongside CLIENT_ID and given an
     // operator-configured grantLifetimeSeconds. CLIENT_ID has none, so its
     // grants are unaffected -- AS-8's expiry oracle exercises the SAME real
@@ -843,6 +898,7 @@ const config = ServerConfigSchema.parse({
       // lifetime that AS-8's expiry oracle needs stays on its own dedicated
       // client below, for the reason recorded there.
       { clientId: CLIENT_ID, redirectUris: [REDIRECT], grantLifetimeSeconds: MAIN_GRANT_LIFETIME_SECONDS },
+      { clientId: OTHER_CLIENT_ID, redirectUris: [REDIRECT], grantLifetimeSeconds: MAIN_GRANT_LIFETIME_SECONDS },
       {
         clientId: EXPIRY_CLIENT_ID,
         redirectUris: [REDIRECT],
@@ -874,6 +930,8 @@ console.log(
     ready: true,
     baseUrl: \`http://127.0.0.1:\${bound?.port ?? PORT}\`,
     devToken: ctx.devToken,
+    // The owner the server acts for: the name account-mode evidence is given about.
+    owner: ctx.serverOwner,
     clientId: CLIENT_ID,
     redirectUri: REDIRECT,
     sourceId: SOURCE_ID,
@@ -976,6 +1034,10 @@ write_target_env() {
     # Where this run listens, so the suite follows PDPP_VANA_PORT.
     printf 'export PDPP_VANA_BASE_URL=%q\n' "$BASE_URL"
     printf 'export PDPP_VANA_DECLARATION_PATH=%q\n' "$STATE_DIR/declarations/spotify.json"
+    # The generated boot file is this deployment's role manifest: one process serves the
+    # authorization server (/pdpp/v1) and the resource server (/v1). The suite hashes it
+    # as the evidence that the deployment is co-located.
+    printf 'export PDPP_VANA_ROLE_MANIFEST=%q\n' "$RUN_DIR/$BOOT_FILE_NAME"
   } | write_private "$ENV_FILE"
 }
 
@@ -1108,6 +1170,30 @@ cmd_env() {
   cat -- "$ENV_FILE"
 }
 
+# Tell the server what the owner's Account would: this owner has not switched to
+# stream sync ("off"). Until it hears an answer the server refuses every record
+# write and read with ACCOUNT_MODE_UNKNOWN (503), by design: it never guesses a
+# person's storage mode. A deployed server hears it from the Account through
+# POST /v1/account-mode/evidence; this run plays that one message, with the boot
+# credential, the way Account would for a person who never switched. "off" is
+# the mode of a person who has not switched, and the one the records seeded here
+# and read by the suite live in. A tree with no such route (an older pin) has no
+# mode to set.
+give_account_mode() {
+  local owner status
+  owner=$(grep -o '{"ready":true.*}' "$LOG_FILE" | tail -1 |
+    python3 -c 'import json,sys;print(json.load(sys.stdin).get("owner",""))' 2>/dev/null) || owner=""
+  [ -n "$owner" ] || return 0
+  status=$(curl -sS -o /dev/null -w '%{http_code}' --connect-timeout 5 --max-time 30 \
+    -X POST "$BASE_URL/v1/account-mode/evidence" \
+    -H "authorization: Bearer $PDPP_VANA_OWNER_TOKEN" -H 'content-type: application/json' \
+    -d "{\"owner\":\"$owner\",\"state\":\"off\"}") || die "could not post account-mode evidence"
+  case "$status" in
+  200 | 404) ;;
+  *) die "account-mode evidence answered HTTP $status" ;;
+  esac
+}
+
 # Seed every declared stream over the owner-authenticated ingest route.
 #
 # The `instance` handle is not invented: it is read from a real grant review,
@@ -1126,9 +1212,14 @@ cmd_seed_unlocked() {
   [ -n "${PDPP_VANA_BASE_URL:-}" ] || die "target.env records no PDPP_VANA_BASE_URL; run \`$0 up\` again."
   BASE_URL="$PDPP_VANA_BASE_URL"
 
+  give_account_mode
+
   local owner_token
+  # An owner token is scoped to one source: the server answers 400 to an exchange
+  # that names none. The seeded streams all belong to SOURCE_ID.
   owner_token=$(curl -fsS --connect-timeout 5 --max-time 30 -X POST "$BASE_URL/pdpp/v1/owner/token" \
-    -H "authorization: Bearer $PDPP_VANA_OWNER_TOKEN" |
+    -H "authorization: Bearer $PDPP_VANA_OWNER_TOKEN" -H 'content-type: application/json' \
+    -d "{\"source_id\":\"$SOURCE_ID\"}" |
     python3 -c 'import json,sys;print(json.load(sys.stdin)["access_token"])') ||
     die "could not mint an owner token"
 
@@ -1208,9 +1299,9 @@ seed_blobs() {
   local owner_token="$1" instance="$2"
   local in_grant out_of_grant digest ts="2026-04-01T00:00:00Z"
 
-  in_grant=$(upload_blob "$owner_token" "conformance-blob-in-grant") ||
+  in_grant=$(upload_blob "$owner_token" "$instance" "conformance-blob-in-grant") ||
     die "could not upload the in-grant blob"
-  out_of_grant=$(upload_blob "$owner_token" "conformance-blob-out-of-grant") ||
+  out_of_grant=$(upload_blob "$owner_token" "$instance" "conformance-blob-out-of-grant") ||
     die "could not upload the out-of-grant blob"
 
   # The digest the suite checks the fetched bytes against, computed here from
@@ -1235,7 +1326,7 @@ print(json.dumps([{
 }]))
 PY
   )
-  accepted=$(curl -fsS --connect-timeout 5 --max-time 60 -X POST "$BASE_URL/v1/streams/$BLOB_STREAM/records/ingest" \
+  accepted=$(curl -fsS --connect-timeout 5 --max-time 60 -X POST "$BASE_URL/v1/streams/$BLOB_STREAM/records/ingest?method=$INGEST_METHOD&binding_generation=1" \
     -H "authorization: Bearer $owner_token" -H 'content-type: application/json' \
     -d "$body" | python3 -c 'import json,sys;print(json.load(sys.stdin)["accepted"])') ||
     die "ingest into $BLOB_STREAM failed"
@@ -1255,9 +1346,10 @@ PY
 }
 
 upload_blob() {
-  local owner_token="$1" content="$2"
+  local owner_token="$1" instance="$2" content="$3"
   printf '%s' "$content" |
-    curl -fsS --connect-timeout 5 --max-time 60 -X POST "$BASE_URL/v1/blobs/ingest" \
+    curl -fsS --connect-timeout 5 --max-time 60 -X POST \
+      "$BASE_URL/v1/blobs/ingest?instance=$instance&method=$INGEST_METHOD&binding_generation=1" \
       -H "authorization: Bearer $owner_token" \
       -H "content-type: $BLOB_MIME" \
       --data-binary @- |
@@ -1295,7 +1387,7 @@ for i in range(1, count + 1):
 print(json.dumps(records))
 PY
   )
-  accepted=$(curl -fsS --connect-timeout 5 --max-time 60 -X POST "$BASE_URL/v1/streams/$stream/records/ingest" \
+  accepted=$(curl -fsS --connect-timeout 5 --max-time 60 -X POST "$BASE_URL/v1/streams/$stream/records/ingest?method=$INGEST_METHOD&binding_generation=1" \
     -H "authorization: Bearer $owner_token" -H 'content-type: application/json' \
     -d "$body" | python3 -c 'import json,sys;print(json.load(sys.stdin)["accepted"])') ||
     die "ingest into $stream failed"

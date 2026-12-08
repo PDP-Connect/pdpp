@@ -211,7 +211,7 @@ const ownerScope = ownerCase(
     const { scope, inside } = ownerWitnesses(family);
     const detailOnly = input(
       facet.ownerDetailOnlyToken,
-      "An owner bearer scoped to detail instead of list on the same store"
+      "An owner bearer scoped to detail instead of list on the same store, using the deployment’s operation vocabulary"
     );
     const path = recordPath(scope.stream);
     const query = { limit: "100" };
@@ -247,7 +247,7 @@ const ownerScope = ownerCase(
         isDeepStrictEqual(allowedScope.ownerOperations, refusedScope.ownerOperations) &&
         !isDeepStrictEqual(baselineContext.ownerOperations, refusedScope.ownerOperations) &&
         isDeepStrictEqual(baselineContext.bindings, refusedScope.bindings),
-      "A captured operation restriction with independently equal owner subject and store bindings"
+      "A captured deployment-defined operation restriction with independently equal owner subject and store bindings"
     );
     const witnesses = [
       { id: scope.inside, identity: inside },

@@ -26,6 +26,7 @@ import { capturedExchanges } from "../harness/http.ts";
 import { ObservedConformanceFailure } from "../harness/observed-conformance-failure.ts";
 import { MissingFamilyInput } from "../harness/runner.ts";
 import { DEFAULT_NAMES, resourceData } from "../harness/standins/resources-data.ts";
+import { mintOwnerToken, writeQuery } from "./vana-ps-owner.ts";
 
 type Fetch = typeof fetch;
 type Json = Record<string, unknown>;
@@ -61,7 +62,9 @@ function property(stream: ResourceStreamFixture, field: string): Json {
     return { type: "object" };
   }
   if (stream.consentTime?.field === field) {
-    return { type: "string", format: stream.consentTime.type };
+    // The fixture holds a record whose time is null (the cases read how a null time is treated), and the
+    // server checks every written record against this schema, so the schema states that the time may be null.
+    return { type: ["string", "null"], format: stream.consentTime.type };
   }
   return { type: "string" };
 }
@@ -172,15 +175,11 @@ export function vanaResources(config: VanaResourcesConfig, http: Fetch = fetch):
   };
 
   const ownerBearer = async (): Promise<string> => {
-    const response = await http(`${base}/pdpp/v1/owner/token`, {
-      method: "POST",
-      headers: { authorization: `Bearer ${config.ownerBootstrapToken}` },
-    });
-    const body = object(await response.json().catch(() => undefined));
-    if (!(response.ok && typeof body.access_token === "string")) {
+    const token = await mintOwnerToken(base, config.ownerBootstrapToken, sourceId, http);
+    if (token === null) {
       throw new MissingFamilyInput("An owner credential the server accepts at /pdpp/v1/owner/token");
     }
-    return body.access_token;
+    return token;
   };
 
   const authorize = async (
@@ -251,11 +250,14 @@ export function vanaResources(config: VanaResourcesConfig, http: Fetch = fetch):
   };
 
   const ingest = async (stream: string, envelopes: readonly Json[]): Promise<void> => {
-    const response = await http(`${base}/v1/streams/${encodeURIComponent(stream)}/records/ingest`, {
-      method: "POST",
-      headers: { authorization: `Bearer ${need(owner, "An owner bearer")}`, "content-type": "application/json" },
-      body: JSON.stringify(envelopes),
-    });
+    const response = await http(
+      `${base}/v1/streams/${encodeURIComponent(stream)}/records/ingest?${writeQuery(sourceId)}`,
+      {
+        method: "POST",
+        headers: { authorization: `Bearer ${need(owner, "An owner bearer")}`, "content-type": "application/json" },
+        body: JSON.stringify(envelopes),
+      }
+    );
     const body = object(await response.json().catch(() => undefined));
     // The seed counts only on a decoded reply that rejects none and covers exactly the records sent. A record the
     // store already holds with identical data is reported as unchanged, not accepted, and is still seeded.
@@ -264,6 +266,9 @@ export function vanaResources(config: VanaResourcesConfig, http: Fetch = fetch):
     const covered =
       typeof body.accepted === "number" && typeof unchanged === "number" ? body.accepted + unchanged : undefined;
     if (!response.ok || rejected !== 0 || covered !== envelopes.length) {
+      if (process.env.VANA_TRACE) {
+        process.stderr.write(`  ingest ${stream} -> ${response.status} ${JSON.stringify(body).slice(0, 600)}\n`);
+      }
       throw new MissingFamilyInput(
         `A store write the server accepts: ${stream} ingest answered ${response.status} without accepting or already holding exactly the ${envelopes.length} records sent`
       );
@@ -308,7 +313,7 @@ export function vanaResources(config: VanaResourcesConfig, http: Fetch = fetch):
 
   const uploadBlob = async (): Promise<void> => {
     const fixture = need(data, "The fixture seeded").blob;
-    const response = await http(`${base}/v1/blobs/ingest`, {
+    const response = await http(`${base}/v1/blobs/ingest?${writeQuery(sourceId, { instance: fixture.instanceId })}`, {
       method: "POST",
       headers: { authorization: `Bearer ${need(owner, "An owner bearer")}`, "content-type": fixture.contentType },
       body: Uint8Array.from(fixture.bytes),

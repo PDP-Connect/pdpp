@@ -326,7 +326,10 @@ export interface ResourceIntrospectionFacet {
   }>;
   /** Capture the issuer's RFC 8414 metadata to bind token and revocation exchanges. */
   issuerMetadata?: () => Promise<PdppResponse>;
-  /** A bearer for the primary owner scope authorized for record detail and denied record listing. */
+  /**
+   * A bearer for the primary owner scope authorized for record detail and denied record listing.
+   * A fixture may call this operation "record-detail"; Core does not prescribe that label.
+   */
   readonly ownerDetailOnlyToken?: string;
 
   /** Declare false when this deployment omits owner self-export through client query endpoints. */
@@ -837,6 +840,7 @@ export type ResourceFault =
   | "RS-27a"
   | "RS-27b"
   | "8.L2038b"
+  | "metadata-lists-every-source"
   | "8.L2056a"
   | "8.L2060c"
   | "8.L2060d"
@@ -845,6 +849,7 @@ export type ResourceFault =
   | "RS-11b"
   | "S12-extensions-1"
   | "RS-17"
+  | "serves-unknown-kind-labelled-unknown"
   | "RS-25e"
   | "8.L2197b"
   | "8.L2232c"
@@ -1000,6 +1005,7 @@ export const RESOURCE_FAULTS = [
   "RS-27a",
   "RS-27b",
   "8.L2038b",
+  "metadata-lists-every-source",
   "8.L2056a",
   "8.L2060c",
   "8.L2060d",
@@ -1008,6 +1014,7 @@ export const RESOURCE_FAULTS = [
   "RS-11b",
   "S12-extensions-1",
   "RS-17",
+  "serves-unknown-kind-labelled-unknown",
   "RS-25e",
   "8.L2197b",
   "8.L2232c",

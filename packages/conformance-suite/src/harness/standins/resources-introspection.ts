@@ -902,7 +902,8 @@ export async function startIntrospection(options: IntrospectionOptions): Promise
       return { refused: unauthorized("The access token has no usable authorization context.") };
     }
     const provenance = classifyProvenance(object(grant.source).kind);
-    if (provenance === "unknown") {
+    // Seeded fault: the RS serves the unrecognized kind but records an honest "unknown" label for it.
+    if (provenance === "unknown" && options.active() !== "serves-unknown-kind-labelled-unknown") {
       return { provenance, refused: grantInvalid("This provider policy does not accept an unknown provenance class.") };
     }
     // The fixture issuer builds the grant. The controls change only the known members

@@ -50,7 +50,7 @@ import { providerActions } from "./resources-provider-actions.ts";
 import type { SeparatedResourceFault } from "./resources-separated.ts";
 import { separatedClientReads, separatedIssuer, signedBlobDelivery } from "./resources-separated.ts";
 import { startSignedResourceStorage } from "./resources-signed-storage.ts";
-import { forwardSecondResource, secondResource } from "./resources-topology.ts";
+import { forwardSecondResource, isMetadataPath, listEverySource, secondResource } from "./resources-topology.ts";
 
 const QUERY_BASE = "/v1";
 const BEARER = /^Bearer (?<token>[^\s]+)$/iu;
@@ -472,7 +472,16 @@ export async function startResourceStandIn(
       ),
       body: await readBody(request),
     };
-    const routed = await forwardSecondResource(frontUrl, faults.secondSource, exchange, active === "8.L2038b");
+    const combined =
+      active === "metadata-lists-every-source" && faults.secondSource && isMetadataPath(exchange.path)
+        ? listEverySource(
+            frontUrl,
+            faults.secondSource,
+            (await forwardSecondResource(frontUrl, faults.secondSource, exchange, false)) ?? (await forward(exchange))
+          )
+        : undefined;
+    const routed =
+      combined ?? (await forwardSecondResource(frontUrl, faults.secondSource, exchange, active === "8.L2038b"));
     if (routed) {
       response.writeHead(routed.status, routed.headers);
       response.end(routed.body);
@@ -1134,7 +1143,7 @@ export async function startResourceStandIn(
         { name: names.streams.unrelated, field: "label", semantics: "future-stream-semantics" },
       ];
       const deployment = await startResourceStandIn(names, undefined, { provenance: { policy, streams } });
-      deployment.fault(active === "RS-17" ? active : undefined);
+      deployment.fault(active === "RS-17" || active === "serves-unknown-kind-labelled-unknown" ? active : undefined);
       return {
         family: deployment,
         policy,
@@ -1189,7 +1198,7 @@ export async function startResourceStandIn(
           throw error;
         }
       );
-      deployment.fault(active === "8.L2038b" ? active : undefined);
+      deployment.fault(active === "8.L2038b" || active === "metadata-lists-every-source" ? active : undefined);
       return {
         sources: [deployment, secondResource(deployment.resource, second)],
         close: async () => {

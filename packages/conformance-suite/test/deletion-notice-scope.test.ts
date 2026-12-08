@@ -1,0 +1,144 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { startClientFixture } from "../src/harness/client-adapter.ts";
+import { type PdppResponse, request } from "../src/harness/http.ts";
+import type { OwnerLifecycleFixture } from "../src/harness/owner-lifecycle.ts";
+import { runFamilyAssertions } from "../src/harness/runner.ts";
+import { OWNER_ENDING_CASES } from "../src/tests/owner-lifecycle-ending.ts";
+import { OWNER_PROCESSING_CASES } from "../src/tests/owner-processing-lifecycle.ts";
+
+const allCases = [...OWNER_ENDING_CASES, ...OWNER_PROCESSING_CASES];
+type FixtureEdit = (fixture: OwnerLifecycleFixture) => OwnerLifecycleFixture;
+type Notice = { outage?: string };
+type Review = { grants: { delete?: Notice }[] };
+
+async function judge(recordId: string, change: FixtureEdit, processing = false) {
+  const peer = await startClientFixture();
+  try {
+    if (processing) {
+      peer.tokenLifecycle.ownerLifecycleFault("processing-clean");
+    }
+    const scenario = allCases.find(({ requirements }) => requirements.some(({ id }) => id === recordId));
+    const open = peer.tokenLifecycle.openOwnerLifecycle;
+    assert.ok(scenario && open);
+    const outcomes = await runFamilyAssertions(scenario, {
+      families: { tokens: { ...peer.tokenLifecycle, openOwnerLifecycle: async () => change(await open()) } },
+    });
+    return outcomes[scenario.requirements.findIndex(({ id }) => id === recordId)];
+  } finally {
+    await peer.close();
+  }
+}
+
+function changeNotices(change: (notice: Notice) => Notice, selected = false): FixtureEdit {
+  return (fixture) => {
+    const history = fixture.ownerHistory;
+    assert.ok(history);
+    return {
+      ...fixture,
+      ownerHistory: {
+        ...history,
+        endingSurfaces: history.endingSurfaces.map((surface) => {
+          const { endpoint, review, reviewDisposition } = surface;
+          if (surface.kind !== "interactive" || !endpoint) {
+            return surface;
+          }
+          const reviewEndpoint = endpoint;
+          function capture(reply: PdppResponse) {
+            const value = reply.json as Review;
+            assert.ok(Array.isArray(value.grants) && value.grants.length > 0);
+            const grants = value.grants.map((row) => (row.delete ? { ...row, delete: change(row.delete) } : row));
+            // The suite captures the synthetic response body itself, rather than editing an already-captured object.
+            return request(reviewEndpoint, reviewEndpoint, { fetch: () => Promise.resolve(Response.json({ ...value, grants })) });
+          }
+          return {
+            ...surface,
+            ...(!selected && review && { review: async (scope) => capture(await review(scope)) }),
+            ...(selected && reviewDisposition && {
+              reviewDisposition: async (scope, disposition) => capture(await reviewDisposition(scope, disposition)),
+            }),
+          };
+        }),
+      },
+    };
+  };
+}
+
+const ordinaryOutage =
+  "If the server never answers again, the client may keep and use the data for the approved purpose until the retention ceiling, or indefinitely if there is no limit.";
+
+test("ordinary-grant wording passes both deletion notice checks without a processing sentence", async () => {
+  const ordinary = changeNotices((notice) => ({ ...notice, outage: ordinaryOutage }));
+  assert.equal((await judge("7.15-12", ordinary))?.outcome, "pass");
+  assert.equal((await judge("AS-43a", ordinary))?.outcome, "pass");
+  const missingOrdinaryOutage = changeNotices((notice) => ({ ...notice, outage: "The outage is permanent." }));
+  assert.equal((await judge("7.15-12", missingOrdinaryOutage))?.outcome, "fail");
+  assert.equal((await judge("AS-43a", missingOrdinaryOutage))?.outcome, "fail");
+});
+
+test("the selected delete of a processing grant still requires the no-authority statement", async () => {
+  assert.equal((await judge("7.18-28", (fixture) => fixture, true))?.outcome, "pass");
+  const missingAuthority = changeNotices(
+    (notice) => ({ ...notice, outage: "If the server never answers again, the client may keep the data." }),
+    true
+  );
+  assert.equal((await judge("7.18-28", missingAuthority, true))?.outcome, "fail");
+});
+
+test("a partly prepared processing roster is Not verified, without hiding a known ordinary-roster failure", async (t) => {
+  let metadataUrl: string | undefined;
+  let reviewedPartlyPreparedRoster = false;
+  const fetchOriginal = globalThis.fetch;
+  t.mock.method(globalThis, "fetch", async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+    const response = await fetchOriginal(input, init);
+    if (metadataUrl === undefined || String(input) !== metadataUrl || !response.ok) {
+      return response;
+    }
+    const metadata = (await response.json()) as Record<string, unknown>;
+    const permissions = metadata.pdpp_processing_permissions_supported;
+    assert.ok(Array.isArray(permissions) && permissions.length === 1);
+    return Response.json({
+      ...metadata,
+      // The first synthetic permission issues normally; the fixture has no profile for the second.
+      pdpp_processing_permissions_supported: [...permissions, "https://example.test/second-processing-permission"],
+    });
+  });
+  const partial: FixtureEdit = (fixture) => {
+    metadataUrl = fixture.metadataUrl;
+    const history = fixture.ownerHistory;
+    assert.ok(history);
+    return {
+      ...fixture,
+      ownerHistory: {
+        ...history,
+        endingSurfaces: history.endingSurfaces.map((surface) => {
+          const { review } = surface;
+          return {
+            ...surface,
+            ...(review && {
+              async review(scope) {
+                const reply = await review(scope);
+                const value = reply.json as Review;
+                reviewedPartlyPreparedRoster ||= value.grants.length > 3;
+                return reply;
+              },
+            }),
+          };
+        }),
+      },
+    };
+  };
+  const outcome = await judge("AS-41b", partial, true);
+  assert.ok(reviewedPartlyPreparedRoster, "the review actually includes an issued processing grant");
+  assert.ok(outcome?.outcome === "not-verified", JSON.stringify(outcome));
+  assert.match(outcome.missingInput, /advertised processing permission/iu);
+  const failed = await judge(
+    "AS-41b",
+    (fixture) => ({ ...partial(fixture), ownerEnd: () => Promise.resolve({ acknowledged: false, status: 500 }) }),
+    true
+  );
+  assert.equal(failed?.outcome, "fail");
+});

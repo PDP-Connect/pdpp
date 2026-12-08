@@ -2980,7 +2980,7 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     trigger: {
       kind: "core-condition",
       coreLine: 2638,
-      condition: "The client holds data only under a grant that carries a processing permission.",
+      condition: "data held only under a grant that carries a processing permission",
     },
     text: "Otherwise keeps, but does not use, data held only under a grant that carries a processing permission.",
   },
@@ -3154,7 +3154,7 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     trigger: {
       kind: "core-condition",
       coreLine: 2645,
-      condition: "The client exercises already-issued processing authority after effective erasure.",
+      condition: "Exercises already-issued processing authority after effective erasure",
     },
     text: "Exercises already-issued processing authority after effective erasure only within that section's limited continuation and the defining profile's stop requirements.",
   },

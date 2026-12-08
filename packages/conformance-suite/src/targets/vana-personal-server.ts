@@ -9,14 +9,19 @@
 //   node --import tsx src/cli.ts --target targets/vana-personal-server.json \
 //     --assessment-json <out>.json --assessment-markdown <out>.md
 
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import type { TargetAdapter } from "../harness/adapter.ts";
+import type { ApplicabilityDeclarations } from "../requirements/applicability.ts";
 import type { VanaPsConfig } from "./vana-ps-adapter.ts";
 import { VanaPsAdapter } from "./vana-ps-adapter.ts";
 import { vanaFamiliesWithSetup } from "./vana-ps-families.ts";
 
 const VANA_PS_KIND = "vana-ps";
+
+const CREATE_SERVER = /\bawait createServer\(/gu;
+const PDPP_ENABLED = /\bpdpp:\s*\{\s*enabled:\s*true/u;
 
 const PLACEHOLDER = /^\$\{(?<name>[A-Z][A-Z0-9_]*)\}$/u;
 
@@ -42,6 +47,40 @@ export function resolvePlaceholders(value: unknown, env: NodeJS.ProcessEnv = pro
   return value;
 }
 
+/**
+ * The deployment's role manifest is the boot file scripts/vana-target.sh generates and runs: one
+ * createServer process mounts the authorization server and the resource server together. It is
+ * read and hashed, never trusted by name: a file that does not create exactly one server is no evidence.
+ */
+export function vanaTopology(manifestPath: string | undefined): ApplicabilityDeclarations | undefined {
+  if (!manifestPath) {
+    return;
+  }
+  let text: string;
+  try {
+    text = readFileSync(manifestPath, "utf8");
+  } catch {
+    return;
+  }
+  const servers = text.match(CREATE_SERVER)?.length ?? 0;
+  if (servers !== 1 || !PDPP_ENABLED.test(text)) {
+    return;
+  }
+  return {
+    topology: {
+      state: "co-located",
+      evidence: [
+        {
+          kind: "role-manifest",
+          source: "scripts/vana-target.sh boot file: one Personal Server process serves /pdpp/v1 (AS) and /v1 (RS)",
+          observedState: "co-located",
+          sha256: createHash("sha256").update(text, "utf8").digest("hex"),
+        },
+      ],
+    },
+  };
+}
+
 export function createVanaTarget(configPath: string, env: NodeJS.ProcessEnv = process.env): TargetAdapter {
   const raw = JSON.parse(readFileSync(configPath, "utf8")) as Record<string, unknown>;
   const { _comment: _ignored, kind: _kind, declarationPath, ...rest } = raw;
@@ -53,7 +92,11 @@ export function createVanaTarget(configPath: string, env: NodeJS.ProcessEnv = pr
   }
   const declarationText = path ? readFileSync(path, "utf8") : undefined;
   const adapter = new VanaPsAdapter(config);
-  const { families, prepare } = vanaFamiliesWithSetup({
+  const { otherClientId } = raw as { otherClientId?: unknown };
+  // Vana Account as the owner consent surface. Optional: without it the owner steps use the server's own routes.
+  const accountOrigin = env.PDPP_VANA_ACCOUNT_URL;
+  const accountSession = env.PDPP_VANA_ACCOUNT_SESSION;
+  const { families, prepare, selectionFixture } = vanaFamiliesWithSetup({
     baseUrl: config.baseUrl,
     clientId: config.clientId,
     redirectUri: config.redirectUri,
@@ -62,12 +105,17 @@ export function createVanaTarget(configPath: string, env: NodeJS.ProcessEnv = pr
     sourceId: config.sourceId,
     stream: { name: stream.name, fields: stream.fields },
     ...(config.operatorToken ? { operatorToken: config.operatorToken } : {}),
+    ...(typeof otherClientId === "string" && otherClientId ? { otherClientId } : {}),
+    ...(accountOrigin && accountSession ? { account: { origin: accountOrigin, sessionCookie: accountSession } } : {}),
     ...(declarationText === undefined ? {} : { declaration: JSON.parse(declarationText) as unknown, declarationText }),
   });
   const setup = adapter.setup.bind(adapter);
   // The resources family seeds its fixture through the server's routes once, before any case runs.
+  const applicability = vanaTopology(env.PDPP_VANA_ROLE_MANIFEST);
   return Object.assign(adapter, {
+    ...(applicability ? { applicability } : {}),
     families,
+    selectionFixture,
     setup: async () => {
       await prepare();
       return await setup();

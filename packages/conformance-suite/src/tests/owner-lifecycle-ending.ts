@@ -114,8 +114,6 @@ const DELETE_CONTENT = [
   /approved purpose/iu,
   /retention (?:ceiling|limit)|retain until/iu,
   /indefinitely|no time limit/iu,
-  /processing permission/iu,
-  /no (?:new )?(?:use or processing authority|authority to (?:use|process))/iu,
   /as soon as practicable|as soon as (?:reasonably )?(?:possible|feasible)/iu,
   /48 hours|two days/iu,
   /effective (?:time|date|event)/iu,
@@ -139,6 +137,7 @@ const USE_LIMIT = /(?:only|within|limited to)/iu;
 
 const listText = (value: unknown) => (Array.isArray(value) ? value.filter((item) => typeof item === "string") : []);
 
+// These reviews concern ordinary grants. The processing-specific outage statement is judged by 7.18-28.
 function labelledNotice(value: unknown): boolean {
   const text = Object.values(object(value))
     .flatMap((part) => {
@@ -258,7 +257,6 @@ const choices = ownerCase(
     await fixture.ownerEnd([ended.grantId], { [ended.grantId]: "keep" });
     const endedAnswer = await query(ended);
     const processing = await ownerProcessingControls(fixture);
-    const processingGrants = "grants" in processing ? processing.grants : [];
     const extendedReview = await review({ clientId: active.clientId });
     const c = ownerRow(extendedReview, ended.grantId);
     const liveRow = ownerRow(extendedReview, active.grantId);
@@ -266,7 +264,8 @@ const choices = ownerCase(
     const roleRoster = observed(
       successfulRead(earlierRead) &&
         status(endedAnswer, ended.grantId, "revoked", "permitted") &&
-        list(body(extendedReview).grants).length === 3 + processingGrants.length &&
+        // Setup can stop after issuing a processing grant. Its absence from our evidence is not a bad roster.
+        ("missingInput" in processing || list(body(extendedReview).grants).length === 3 + processing.grants.length) &&
         [liveRow, consumedRow, c].every(hasChoices) &&
         liveRow.effect === "end-grant" &&
         consumedRow.effect === "record-disposition" &&
