@@ -63,9 +63,29 @@ test("self-export does not assume a stored second instance is authorized for thi
           ownerExportRecords: { [streams.primary]: [records.shared] },
         },
       };
-      const result = (await runFamilyAssertions(probe, { families: { resources: scoped } }))[0];
+      const [result] = await runFamilyAssertions(probe, { families: { resources: scoped } });
       assert.equal(result?.outcome, "pass");
       assert.ok(result.testedOn?.length);
+    }
+  );
+});
+
+test("the owner export may need a continuation to reach its authorized record witnesses", async () => {
+  const probe = RESOURCE_CASES.find(({ caseId }) => caseId === "RS-13/owner-reads-records-without-a-grant");
+  assert.ok(probe);
+  await behind(
+    (peer) => ({
+      forward: (exchange) => {
+        const url = new URL(exchange.url);
+        if (exchange.headers.authorization === `Bearer ${peer.ownerToken}` && url.pathname.endsWith("/records")) {
+          url.searchParams.set("limit", "1");
+        }
+        return { ...exchange, url };
+      },
+    }),
+    async (family) => {
+      const [result] = await runFamilyAssertions(probe, { families: { resources: family } });
+      assert.equal(result?.outcome, "pass");
     }
   );
 });

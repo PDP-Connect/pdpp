@@ -4,6 +4,7 @@
 // Sub-area 4: blobs, owner self-export and subject privacy.
 
 import { isDeepStrictEqual, MIMEType } from "node:util";
+import type { ResourcesFamily } from "../harness/families/resources.ts";
 import type { PdppResponse } from "../harness/http.ts";
 import type { FamilyCase } from "../harness/runner.ts";
 import { MissingFamilyInput } from "../harness/runner.ts";
@@ -377,6 +378,54 @@ export function hasOwnerRecordList(status: number, body: unknown): boolean {
   return status === 200 && list.object === "list" && Array.isArray(list.data);
 }
 
+async function ownerExportList(
+  seen: Observation,
+  family: ResourcesFamily,
+  path: string,
+  token: string,
+  keys: readonly string[]
+): Promise<ReadonlyMap<string, Record<string, unknown>> | null> {
+  const witnessReplies: PdppResponse[] = [];
+  const found = new Map<string, Record<string, unknown>>();
+  let cursor: string | undefined;
+  for (let index = 0; index < 25; index += 1) {
+    // biome-ignore lint/performance/noAwaitInLoops: the next owner page needs the preceding cursor.
+    const page = await seen.get(family, path, { token, query: { limit: "100", ...(cursor && { cursor }) } });
+    if (!hasOwnerRecordList(page.status, page.json)) {
+      seen.expectResponse(
+        page,
+        false,
+        "",
+        "The owner could not list the authorized records.",
+        "a response to the owner list"
+      );
+      return null;
+    }
+    witnessReplies.push(page);
+    for (const row of dataOf(page)) {
+      if (typeof row.id === "string" && typeof row.instance_id === "string" && keys.includes(row.id)) {
+        found.set(row.id, row);
+      }
+    }
+    if (found.size === keys.length || object(page.json).has_more !== true) {
+      seen.expect(
+        found.size === keys.length,
+        "The owner listed each authorized fixture record without a client grant.",
+        "The owner reply did not list each fixture record authorized for this bearer.",
+        witnessReplies
+      );
+      return found;
+    }
+    const next = object(page.json).next_cursor;
+    if (typeof next !== "string" || next.length === 0 || next === cursor) {
+      break;
+    }
+    cursor = next;
+  }
+  seen.unresolved("A usable owner list continuation that reaches the authorized export witnesses");
+  return null;
+}
+
 const selfExport = defineCase("owner-reads-records-without-a-grant", ["RS-13", "8.L2030b"], async (family) => {
   const { streams: names } = family.fixture.cast;
   const seen = new Observation("Owner self-export", true);
@@ -387,17 +436,9 @@ const selfExport = defineCase("owner-reads-records-without-a-grant", ["RS-13", "
     "Independently arranged records authorized for the tested owner bearer"
   );
   const path = `/streams/${names.primary}/records`;
-  const list = await seen.get(family, path, { token: owner, query: { limit: "100" } });
-  const listed = dataOf(list);
-  const expected = witnesses.map((key) => listed.find(({ id }) => id === key));
-  seen.expectResponse(
-    list,
-    hasOwnerRecordList(list.status, list.json) && expected.every((row) => typeof row?.instance_id === "string"),
-    "The owner listed each authorized fixture record without a client grant.",
-    "The owner reply did not list each fixture record authorized for this bearer.",
-    "a response to the owner listing"
-  );
-  const [detail] = expected;
+  const listed = await ownerExportList(seen, family, path, owner, witnesses);
+  const [first] = witnesses;
+  const detail = first === undefined ? undefined : listed?.get(first);
   if (!seen.failed && typeof detail?.id === "string" && typeof detail.instance_id === "string") {
     const reply = await seen.get(family, `${path}/${encodeURIComponent(detail.id)}`, {
       token: owner,

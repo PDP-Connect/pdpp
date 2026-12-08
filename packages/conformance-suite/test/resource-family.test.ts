@@ -201,6 +201,8 @@ const MISSING_BY_FAULT: Readonly<Partial<Record<ResourceFault, readonly (readonl
     ["8.L2071a/stream-list-counts-match-token-scope", "complete owner record list"],
     ["8.L2416a/owner-current-field-error", "A successful owner-current read"],
     ["8.L2345c/owner-delete-obeys-instance-selector", "A record in the single-instance owner stream"],
+    ["RS-23a/instance-handles-on-records-and-reads", "An independent owner read with the shared key"],
+    ["RS-20d/owner-tombstones-say-why", "The owner instance handle of a stored record for the range probe"],
   ],
   "RS-31a": [
     ["4.7-14a/explicit-fields-syntax-before-stream", "a live granted-stream control"],

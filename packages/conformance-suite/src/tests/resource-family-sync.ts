@@ -597,13 +597,14 @@ const binding: FamilyCase<"resources"> = {
         const other = await grantOf(family, selections);
         await mismatch("under another grant", { token: other.token, query: { ...query, changes_since: resume } });
       });
+      const streamExample = secondStream ? ", stream" : "";
       const pageOutcome = page.sampledOutcome(
         "RS-21a",
-        "Page cursor reuse with changed order, fields, token space, stream, and grant"
+        `Page cursor reuse with changed order, fields, token space${streamExample}, and grant`
       );
       const syncOutcome = sync.sampledOutcome(
         "RS-21a",
-        "Sync checkpoint reuse with changed fields, token space, stream, and grant"
+        `Sync checkpoint reuse with changed fields, token space${streamExample}, and grant`
       );
       return {
         byRecord: {
