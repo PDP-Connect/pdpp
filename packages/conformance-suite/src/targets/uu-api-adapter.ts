@@ -32,7 +32,7 @@ import type {
   PassThroughErasureRecord,
   PassThroughGrant,
 } from "../harness/held-data-pass-through.ts";
-import type { CredentialControl } from "../harness/lifecycle-wire-trace.ts";
+import type { CredentialControl, LifecycleWireTrace } from "../harness/lifecycle-wire-trace.ts";
 import type { AccountPeer } from "./uu-account-peer.ts";
 import type { AccountAuthorizer, AccountAuthorizerInput, AuthorizedResult } from "./uu-api-authorize.ts";
 import { createAccountAuthorizer, FIXTURE_CLIENT_ID } from "./uu-api-authorize.ts";
@@ -385,7 +385,7 @@ function grantSeed(
   };
 }
 
-type LocalGrantReadback = Awaited<ReturnType<ReturnType<typeof createUuLocalObserver>["grant"]>>;
+type LocalGrantReadback = NonNullable<Awaited<ReturnType<ReturnType<typeof createUuLocalObserver>["grant"]>>>;
 
 function noteGrantReadback(before: LocalGrantReadback, after: LocalGrantReadback): void {
   const transition =
@@ -1115,6 +1115,16 @@ export function createUuApiAdapter(
       };
     },
   };
+  // The wire groups on this adapter judge the same trace. Reopening for every row spends the app's session limit.
+  let lifecycleCapture: Promise<LifecycleWireTrace | null> | undefined;
+  async function captureLifecycle(): Promise<LifecycleWireTrace | null> {
+    const client = await heldData.openClient();
+    try {
+      return (await client.lifecycleWireTrace?.()) ?? null;
+    } finally {
+      await client.fixture.close();
+    }
+  }
   return {
     ...(account ? { accountAuthorizer: account } : {}),
     baseUrl: environment.baseUrl,
@@ -1132,15 +1142,9 @@ export function createUuApiAdapter(
     families: { heldData },
     issueGrant: () =>
       Promise.reject(missing("Role: UU API is a client; grant issuance is an AS duty out of scope here.")),
-    // Cases that judge the client's lifecycle requests ask the adapter, not a client: one is opened, driven through
-    // its ordinary routes, read from the peer's own log and closed.
-    lifecycleWireTrace: async () => {
-      const client = await heldData.openClient();
-      try {
-        return (await client.lifecycleWireTrace?.()) ?? null;
-      } finally {
-        await client.fixture.close();
-      }
+    lifecycleWireTrace: () => {
+      lifecycleCapture ??= captureLifecycle();
+      return lifecycleCapture;
     },
     ownerToken: () => Promise.reject(missing("Role: UU API is a client; owner tokens are out of scope here.")),
     revokeGrant: () => Promise.reject(missing("Role: UU API is a client; revocation by the AS is out of scope here.")),
