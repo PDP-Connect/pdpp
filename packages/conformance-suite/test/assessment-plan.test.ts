@@ -161,11 +161,11 @@ test("matrix-linked legacy cases decide client records: partial never passes, fu
   const legacyEntries = plan.entries.filter(
     (entry) => entry.kind === "cases" && entry.cases.some((item) => item.legacy)
   );
-  // The 24 client records whose only deciding cases are matrix-linked legacy cases (7.22-2b and ten more were added
+  // The 23 client records whose only deciding cases are matrix-linked legacy cases (7.22-2b and ten more were added
   // as client-wire, peer-capture and partial rows); the other client records have family cases (the held-data
   // bindings), which decide them directly. CL-20b left the legacy set when the before-use family cases began citing
-  // it.
-  assert.equal(legacyEntries.length, 24);
+  // it. One more left it when the round-3 and UU real-run lines were merged.
+  assert.equal(legacyEntries.length, 23);
   const entryFor = (id: string) => {
     const entry = plan.entries.find(({ record }) => record.id === id);
     assert.ok(entry && entry.kind === "cases", id);
@@ -224,11 +224,19 @@ test("matrix-linked legacy cases decide client records: partial never passes, fu
     adapted.find(({ caseId }) => caseId === "CL-21/C1-reacquisition-restarts-attempts-before-use@7.17-6")?.outcome,
     "pass"
   );
-  const omitted = adapted.find(
-    ({ caseId }) => caseId === "CL-21/assessment-is-associated-with-its-original-request@7.17-3"
+  // Any other legacy-decided record whose case did not run is named, not dropped (7.17-3 left the legacy set once
+  // family assessment cases began citing it, so the example is read from the plan).
+  const otherLegacy = legacyEntries.find(
+    (entry) => entry.kind === "cases" && entry.record.id !== "7.17-6" && entry.cases.some((item) => item.legacy)
   );
+  assert.ok(otherLegacy && otherLegacy.kind === "cases");
+  const otherCase = otherLegacy.cases.find(
+    (item) => item.legacy && !item.legacy.otherRole && item.legacy.caseId !== legacyPass.caseId
+  );
+  assert.ok(otherCase?.legacy);
+  const omitted = adapted.find(({ caseId }) => caseId === otherCase.caseId);
   assert.equal(omitted?.outcome, "not-verified");
-  assert.ok(omitted?.outcome === "not-verified" && omitted.missingInput.includes("CL-21/assessment-is-associated"));
+  assert.ok(omitted?.outcome === "not-verified" && omitted.missingInput.includes(otherCase.legacy.caseId));
 });
 
 // The authorization-server and resource-server bridge: the same crediting rules as the client's,

@@ -170,7 +170,7 @@ test("every holder duty names a Core client record once and cites real Core line
       seen.add(id);
     }
   }
-  assert.equal(seen.size, 143);
+  assert.equal(seen.size, 144);
 });
 
 test("UU's declarations are valid: each inapplicable condition is its record's own, and nothing is both", () => {
@@ -241,10 +241,10 @@ test("a required statement is a slot with its text; an observed failure under it
   assert.equal(assess("CL-8a", declarations, [fail("case-CL-8a")]).records[0]?.outcome, "fail");
 });
 
-test("UU's plan marks 143 records other party and 16 not applicable, leaving no duty of its own unnamed", () => {
+test("UU's plan marks 144 records other party and 16 not applicable, leaving no duty of its own unnamed", () => {
   const plan = buildAssessmentPlan({ roles: ["client"], declarations: UU_API_DECLARATIONS });
   const report = assessPlan({ subject, plan, results: [] });
-  assert.equal(report.counts.otherParty, 143);
+  assert.equal(report.counts.otherParty, 144);
   assert.equal(report.counts.notApplicable, 16);
   assert.equal(report.counts.pass, 0);
   assert.equal(report.counts.inScope, 278);
