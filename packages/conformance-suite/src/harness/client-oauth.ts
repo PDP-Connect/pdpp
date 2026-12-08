@@ -134,7 +134,8 @@ export function createFixtureAuthorization(
   options: ClientFixtureAuthorizationOptions = {},
   issuerFixture?: {
     readonly lifecyclePath: string;
-    readonly mintToken: Parameters<typeof createFixtureGrants>[3];
+    readonly mintToken?: Parameters<typeof createFixtureGrants>[3];
+    readonly sharedGrants?: ReturnType<typeof createFixtureGrants>;
   }
 ) {
   validateCallback(registration?.redirectUri);
@@ -145,14 +146,16 @@ export function createFixtureAuthorization(
   const clock = options.clock ?? Date.now;
   const pushedRequests = options.pushedRequests ?? true;
   const lifecyclePath = issuerFixture?.lifecyclePath ?? FIXTURE_AS_PATHS.lifecycle;
-  const grants = createFixtureGrants(
-    clock,
-    client,
-    options.accessTokenSeconds,
-    issuerFixture?.mintToken,
-    options.ownerHistory,
-    options.mintAccessToken
-  );
+  const grants =
+    issuerFixture?.sharedGrants ??
+    createFixtureGrants(
+      clock,
+      client,
+      options.accessTokenSeconds,
+      issuerFixture?.mintToken,
+      options.ownerHistory,
+      options.mintAccessToken
+    );
   const pushed = new Map<string, { params: URLSearchParams; expiresAt: number }>();
   const codes = new Map<string, PendingCode>();
   const issued: { selection: Detail; grant: FixtureGrant; accessToken: string }[] = [];
@@ -183,7 +186,9 @@ export function createFixtureAuthorization(
       return { error: "access_denied" };
     }
     if (prepared.kind === "recovery") {
-      return prepared.grantIds.every(grants.ownsGrant) ? prepared : { error: "invalid_authorization_details" };
+      return prepared.grantIds.every((id) => grants.ownsClientGrant(id, clientId))
+        ? prepared
+        : { error: "invalid_authorization_details" };
     }
     const terms = approveDetail(prepared.detail, sources, owner);
     if (!terms) {
@@ -306,7 +311,7 @@ export function createFixtureAuthorization(
     const type = form.get("grant_type");
     if (type === "refresh_token") {
       const refresh = form.get("refresh_token");
-      const result = refresh && grants.refresh(refresh);
+      const result = refresh && grants.refresh(refresh, clientId);
       if (result) {
         options.onTokenIssued?.({ issuedAt: clock(), response: result });
         tokenReply(response, result);
@@ -408,10 +413,10 @@ export function createFixtureAuthorization(
       return {};
     }
     const endpoint = url.pathname;
-    const handlers = new Map([
+    const handlers = new Map<string, typeof redeem>([
       [FIXTURE_AS_PATHS.token, redeem],
-      [lifecyclePath, grants.lifecycle],
-      [FIXTURE_AS_PATHS.revocation, grants.revoke],
+      [lifecyclePath, (fields, reply, header) => grants.lifecycle(fields, reply, header, client)],
+      [FIXTURE_AS_PATHS.revocation, (fields, reply, header) => grants.revoke(fields, reply, header, client)],
     ]);
     const handler = handlers.get(endpoint);
     if (

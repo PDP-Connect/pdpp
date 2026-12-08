@@ -368,4 +368,103 @@ const conveyed = ownerCase(
   }
 );
 
-export const OWNER_REPORT_CASES = [reports, retained, conveyed];
+const recoveryWriteLifetime = ownerCase(
+  "recovery-writes-remain-valid-through-the-deletion-bound",
+  ["7.L1808-1"],
+  async (fixture, query) => {
+    const approve = need(fixture.recover, "An ordinary public-client recovery exchange with owner approval");
+    const early = await issue(fixture);
+    const late = await issue(fixture);
+    const fallback = await issue(fixture);
+    const ends = await Promise.all([early, late, fallback].map(({ grantId }) => fixture.ownerErase(grantId, "now")));
+    need(
+      ends.every(({ acknowledged }) => acknowledged),
+      "Three acknowledged owner erasures for recovery"
+    );
+    const issuedAt = fixture.now();
+    const [approval, fallbackApproval] = await Promise.all([
+      approve(early.clientId, [early.grantId, late.grantId]),
+      approve(fallback.clientId, [fallback.grantId]),
+    ]);
+    function issuedToken(reply: typeof approval) {
+      const token = object(reply.body).access_token;
+      return need(
+        reply.status === 200 && reply.request?.method === "POST" && typeof token === "string" && token,
+        "A captured successful recovery token exchange for the public client"
+      );
+    }
+    const token = issuedToken(approval);
+    const fallbackToken = issuedToken(fallbackApproval);
+    need(token !== fallbackToken, "Distinct recovery credentials for the receipt and issuance controls");
+
+    const delivery = async (grant: typeof early, credential: string) => {
+      const reply = await query(grant, {}, credential);
+      const id = instruction(reply, grant.grantId).instruction_id;
+      need(
+        reply.evidence && accepted(reply, grant.grantId) && typeof id === "string" && id,
+        "The first authenticated lifecycle answer carrying the erasure instruction"
+      );
+      return { reply, id: id as string, at: fixture.now() };
+    };
+    const unreported = await delivery(fallback, fallbackToken);
+    await fixture.advanceTo(issuedAt + DAY);
+    const first = await delivery(early, token);
+    const firstReceipt = await query(early, reportFields(first.id, "received", first.at), token);
+    await fixture.advanceTo(issuedAt + 2 * DAY);
+    const last = await delivery(late, token);
+    const lastReceipt = await query(late, reportFields(last.id, "received", last.at), token);
+
+    await fixture.advanceTo(issuedAt + 30 * DAY - 1);
+    const fallbackHistory = await fixture.ownerHistory.instruction(fallback.grantId);
+    need(
+      fallbackHistory.status === 200 &&
+        Array.isArray(body(fallbackHistory).reports) &&
+        recordedTimes(fallbackHistory, "received").length === 0,
+      "A stored instruction with no recorded receipt before the issuance-based deadline"
+    );
+    const fallbackWrite = await query(fallback, reportFields(unreported.id, "received", unreported.at), fallbackToken);
+    await fixture.advanceTo(first.at + 30 * DAY - 1);
+    const earlyWrite = await query(early, reportFields(first.id, "completed", fixture.now()), token);
+    await fixture.advanceTo(last.at + 30 * DAY - 1);
+    const lateWrite = await query(late, reportFields(last.id, "completed", fixture.now()), token);
+
+    const [earlyHistory, lateHistory, writtenFallback] = await Promise.all([
+      fixture.ownerHistory.instruction(early.grantId),
+      fixture.ownerHistory.instruction(late.grantId),
+      fixture.ownerHistory.instruction(fallback.grantId),
+    ]);
+    const writes = [
+      { reply: fallbackWrite, grant: fallback, at: unreported.at, history: writtenFallback, report: "received" },
+      { reply: earlyWrite, grant: early, at: first.at + 30 * DAY - 1, history: earlyHistory, report: "completed" },
+      { reply: lateWrite, grant: late, at: last.at + 30 * DAY - 1, history: lateHistory, report: "completed" },
+    ] as const;
+    const history = [earlyHistory, lateHistory, writtenFallback];
+    const receiptReplies = [firstReceipt, lastReceipt];
+    return {
+      "7.L1808-1": observed(
+        accepted(firstReceipt, early.grantId) &&
+          accepted(lastReceipt, late.grantId) &&
+          isDeepStrictEqual(recordedTimes(earlyHistory, "received"), [first.at]) &&
+          isDeepStrictEqual(recordedTimes(lateHistory, "received"), [last.at]) &&
+          writes.every(
+            ({ reply, grant, at, history: stored, report }) =>
+              accepted(reply, grant.grantId) && isDeepStrictEqual(recordedTimes(stored, report), [at])
+          ),
+        "An issued recovery credential accepts reports just before each of two staggered 30-day receipt deadlines, and a separate credential can write just before its 30-day issuance deadline while no receipt is recorded",
+        [
+          unreported.reply,
+          first.reply,
+          last.reply,
+          ...receiptReplies,
+          ...writes.map(({ reply }) => reply),
+          fallbackHistory,
+          ...history,
+        ],
+        [...receiptReplies, ...writes.map(({ reply }) => reply)].every(decodedAnswer) &&
+          history.every((reply) => reply.status === 200 && Array.isArray(body(reply).reports))
+      ),
+    };
+  }
+);
+
+export const OWNER_REPORT_CASES = [reports, retained, conveyed, recoveryWriteLifetime];

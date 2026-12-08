@@ -12,7 +12,7 @@
 // the same grant the authorization server holds, so for an answer that was not changed the store
 // enforces it; the front enforces a changed answer itself, before any data is served.
 
-import { randomBytes } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { createServer } from "node:http";
 import { invalidSparseFields } from "../client-resources.ts";
@@ -360,12 +360,17 @@ export interface IntrospectionFront {
   ) => Promise<{
     readonly refused?: Reply;
     readonly owner?: OwnerScope;
-    readonly client?: { readonly grant: FixtureGrant; readonly bindings: Bindings };
+    readonly client?: {
+      readonly grant: FixtureGrant;
+      readonly bindings: Bindings;
+      readonly validUntil?: number;
+    };
   }>;
   readonly clearCache: () => void;
   close: () => Promise<void>;
   readonly delayNext: (token: string, seconds: number) => void;
   readonly facet: ResourceIntrospectionFacet;
+  readonly holdPositivePair: NonNullable<ResourceIntrospectionFacet["holdPositivePair"]>;
   /** The next protected request's sequence number. */
   inbound: () => number;
   readonly now: () => number;
@@ -383,6 +388,16 @@ export async function startIntrospection(options: IntrospectionOptions): Promise
   const authorization = `Basic ${Buffer.from(`${rsId}:${rsSecret}`).toString("base64")}`;
   const changes = new Map<string, Change>();
   const stalls = new Map<string, number>();
+  const held = new Map<
+    string,
+    {
+      readonly id: string;
+      arrived: number;
+      answer?: Promise<Json>;
+      release: Promise<void>;
+      ready: (id: string | null) => void;
+    }
+  >();
   const boundaries = new Map<string, { token: string; authenticated?: boolean; matched?: boolean }>();
   const cache = new Map<string, { readonly answer: Json; readonly until: number }>();
   const calls: ResourceIntrospectionCall[] = [];
@@ -405,6 +420,34 @@ export async function startIntrospection(options: IntrospectionOptions): Promise
     return answer.active === true && answer.pdpp_token_kind === "client"
       ? { ...answer, pdpp_instance_bindings: clientBindings(answer) }
       : answer;
+  }
+
+  async function controlledAnswer(token: string) {
+    let result: Json;
+    try {
+      result = await resolve(token);
+    } catch {
+      // A token the authorization server cannot look up is not active (RFC 7662 section 2.2).
+      result = { active: false };
+    }
+    const change = changes.get(token);
+    return change ? applyChange(result, change, now(), unstoredInstance) : result;
+  }
+
+  async function sendHeldAnswer(token: string, response: ServerResponse) {
+    const pending = held.get(token);
+    if (!pending) {
+      return false;
+    }
+    pending.answer ??= controlledAnswer(token);
+    const reply = await pending.answer;
+    pending.arrived += 1;
+    if (pending.arrived === 2) {
+      pending.ready(reply.active === true ? pending.id : null);
+    }
+    await pending.release;
+    send(response, 200, reply, { "X-PDPP-Fixture-Held-Answer": pending.id });
+    return true;
   }
 
   // The authorization server's introspection endpoint. It answers whatever call reaches it: the RS's
@@ -431,15 +474,10 @@ export async function startIntrospection(options: IntrospectionOptions): Promise
         return;
       }
     }
-    let answer: Json;
-    try {
-      answer = await resolve(token);
-    } catch {
-      // A token the authorization server cannot look up is not active (RFC 7662 section 2.2).
-      answer = { active: false };
+    if (await sendHeldAnswer(token, response)) {
+      return;
     }
-    const change = changes.get(token);
-    const reply = change ? applyChange(answer, change, now(), unstoredInstance) : answer;
+    const reply = await controlledAnswer(token);
     const stall = stalls.get(token);
     if (stall !== undefined) {
       stalls.delete(token);
@@ -477,6 +515,7 @@ export async function startIntrospection(options: IntrospectionOptions): Promise
     readonly answer?: Json;
     readonly at: number;
     readonly receivedAt: number;
+    readonly heldAnswer?: string;
   }> {
     const { method, headers, target, body } = lookupRequest(token);
     const separate = options.separated();
@@ -505,6 +544,7 @@ export async function startIntrospection(options: IntrospectionOptions): Promise
     }
     const captured: Partial<Record<string, string>> = captureHeaders(headers);
     const media = captured["content-type"];
+    const heldAnswer = response.headers.get("x-pdpp-fixture-held-answer");
     calls.push({
       at,
       ...(boundary.authenticated === undefined ? {} : { authenticated: boundary.authenticated }),
@@ -512,6 +552,7 @@ export async function startIntrospection(options: IntrospectionOptions): Promise
       ...(json === undefined ? {} : { floorProblems: floorProblems(object(json)) }),
       ...(separate && { receivedAt, context: capturedContext(object(json)) }),
       inbound,
+      ...(heldAnswer && { heldAnswer }),
       // The configured endpoint without its query: a token sent in the query is never recorded.
       request: { method, url: endpoint, headerNames: Object.keys(headers) },
       ...(media === undefined ? {} : { requestMedia: media }),
@@ -519,7 +560,7 @@ export async function startIntrospection(options: IntrospectionOptions): Promise
       ...responseShape(json, text, response.status, at),
     });
     return response.status === 200 && json !== undefined
-      ? { answer: object(json), at, receivedAt }
+      ? { answer: object(json), at, receivedAt, ...(heldAnswer && { heldAnswer }) }
       : { at, receivedAt };
   }
 
@@ -737,7 +778,7 @@ export async function startIntrospection(options: IntrospectionOptions): Promise
     return { owner: useOriginal ? (original ?? scope) : scope };
   }
 
-  function separatedAdmission(exchange: Exchange, token: string, captured: Json) {
+  function separatedAdmission(exchange: Exchange, token: string, captured: Json, validUntil?: number) {
     const answer = faultyContext(token, captured);
     const fault = options.separatedFault;
     const kind = answer.pdpp_token_kind;
@@ -762,15 +803,21 @@ export async function startIntrospection(options: IntrospectionOptions): Promise
     }
     // The fixture issuer builds the grant. The controls change only the known members
     // that the admission checks decode above.
-    return { client: { grant: grant as unknown as FixtureGrant, bindings: boundClientInstances(answer) } };
+    return {
+      client: {
+        grant: grant as unknown as FixtureGrant,
+        bindings: boundClientInstances(answer),
+        ...(validUntil !== undefined && { validUntil }),
+      },
+    };
   }
 
   async function admitSeparated(exchange: Exchange, token: string, inbound: number) {
     const hit = cached(token);
     if (hit) {
-      return separatedAdmission(exchange, token, hit);
+      return separatedAdmission(exchange, token, hit, cache.get(token)?.until);
     }
-    const { answer, at, receivedAt } = await call(token, inbound);
+    const { answer, at, receivedAt, heldAnswer } = await call(token, inbound);
     const fault = options.separatedFault;
     if (fault === "lookup-again") {
       await call(token, inbound);
@@ -778,7 +825,12 @@ export async function startIntrospection(options: IntrospectionOptions): Promise
     if (!answer) {
       return { refused: unauthorized("No authenticated token context was received.") };
     }
-    const start = fault === "age-answer-from-receipt" ? receivedAt : at;
+    const blob = exchange.path.startsWith("/v1/blobs/");
+    const acceptLateHeldAnswer =
+      heldAnswer !== undefined &&
+      ((blob && fault === "accept-late-held-answer-for-blob") ||
+        (!blob && fault === "accept-late-held-answer-for-record"));
+    const start = fault === "age-answer-from-receipt" || acceptLateHeldAnswer ? receivedAt : at;
     const maximum = start + POSITIVE_CACHE_SECONDS;
     const expiry = typeof answer.exp === "number" ? answer.exp : Number.POSITIVE_INFINITY;
     const deadline = fault === "use-expired-answer" ? maximum : Math.min(maximum, expiry);
@@ -786,7 +838,7 @@ export async function startIntrospection(options: IntrospectionOptions): Promise
       return { refused: unauthorized("The token context expired before it arrived.") };
     }
     remember(token, answer, at);
-    return separatedAdmission(exchange, token, answer);
+    return separatedAdmission(exchange, token, answer, deadline);
   }
 
   async function admitLegacy(exchange: Exchange, token: string, inbound: number) {
@@ -820,6 +872,26 @@ export async function startIntrospection(options: IntrospectionOptions): Promise
     now,
     clearCache: () => cache.clear(),
     unstoredInstance,
+    holdPositivePair(token) {
+      if (held.has(token)) {
+        return Promise.reject(new Error("This fixture bearer already has a pending AS answer."));
+      }
+      const id = randomUUID();
+      const done = Promise.withResolvers<void>();
+      const waiting = Promise.withResolvers<string | null>();
+      const timer = setTimeout(() => waiting.resolve(null), 5000);
+      timer.unref();
+      held.set(token, { id, arrived: 0, ready: waiting.resolve, release: done.promise });
+      return Promise.resolve({
+        ready: waiting.promise.finally(() => clearTimeout(timer)),
+        release: () => {
+          held.delete(token);
+          waiting.resolve(null);
+          done.resolve();
+          return Promise.resolve();
+        },
+      });
+    },
     delayNext(token, seconds) {
       stalls.set(token, seconds);
     },

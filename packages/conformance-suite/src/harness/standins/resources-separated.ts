@@ -1,7 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { generateKeyPairSync, randomUUID, sign, verify } from "node:crypto";
+import { createHmac, generateKeyPairSync, randomBytes, randomUUID, sign, timingSafeEqual, verify } from "node:crypto";
 import type { ServerResponse } from "node:http";
 import type { ClientFixtureBlob, ClientFixtureRecord } from "../client-resources.ts";
 import { createFixtureResources, resourceError, resourcePath, selectResourceVersion } from "../client-resources.ts";
@@ -27,7 +27,9 @@ export type SeparatedResourceFault =
   | "lookup-again"
   | "trust-jwt-after-revocation"
   | "use-expired-answer"
-  | "age-answer-from-receipt";
+  | "age-answer-from-receipt"
+  | "accept-late-held-answer-for-record"
+  | "accept-late-held-answer-for-blob";
 
 export type Bindings = NonNullable<ResourceIntrospectionCall["context"]>["bindings"];
 
@@ -86,7 +88,8 @@ export function separatedClientReads(
       version: string | undefined,
       grant: FixtureGrant,
       bindings: Bindings,
-      response: ServerResponse
+      response: ServerResponse,
+      redirectBlob?: (blob: ClientFixtureBlob) => string
     ) {
       response.setHeader("Request-Id", randomUUID());
       if (!selectResourceVersion(version, response)) {
@@ -116,7 +119,48 @@ export function separatedClientReads(
         reader = createFixtureResources(base, sources(), stored, blobs);
         readers.set(key, reader);
       }
-      reader.serve(url, path, grant, response);
+      reader.serve(url, path, grant, response, redirectBlob);
+    },
+  };
+}
+
+/** The signed delivery route receives only the capability URL. The protected blob read validates the grant first. */
+export function signedBlobDelivery(blob: ClientFixtureBlob) {
+  const key = randomBytes(32);
+  const path = "/fixture-signed-blob";
+  const signature = (expiry: string) => createHmac("sha256", key).update(blob.id).update(expiry).digest();
+  return {
+    location(origin: string, deadline: number) {
+      const expiry = String(Math.floor(deadline * 1000));
+      const url = new URL(path, origin);
+      url.searchParams.set("until", expiry);
+      url.searchParams.set("signature", signature(expiry).toString("base64url"));
+      return url.href;
+    },
+    serve(url: URL, method: string, now: number, response: ServerResponse) {
+      if (url.pathname !== path || method !== "GET") {
+        return false;
+      }
+      const expiry = url.searchParams.get("until") ?? "";
+      const supplied = Buffer.from(url.searchParams.get("signature") ?? "", "base64url");
+      const expected = signature(expiry);
+      if (
+        supplied.length !== expected.length ||
+        !timingSafeEqual(supplied, expected) ||
+        !Number.isSafeInteger(Number(expiry)) ||
+        Number(expiry) <= now * 1000
+      ) {
+        resourceError(response, 404, "not_found");
+        return true;
+      }
+      response
+        .writeHead(200, {
+          "Content-Type": blob.contentType,
+          "Content-Length": blob.bytes.byteLength,
+          "Cache-Control": "private, no-store",
+        })
+        .end(blob.bytes);
+      return true;
     },
   };
 }

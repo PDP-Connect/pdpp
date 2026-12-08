@@ -250,6 +250,8 @@ export interface ResourceIntrospectionCall {
   readonly expiresIn?: number;
   /** Local, shape-only observations of the AS's received required_fields arrays. */
   readonly floorProblems?: readonly { readonly stream: string; readonly kind: "non-string" | "duplicate" }[];
+  /** Identity of a single held AS answer delivered to multiple correlated requests, compared locally. */
+  readonly heldAnswer?: string;
   /** The protected request this call served. */
   readonly inbound: number;
   /** `pdpp_token_kind`, compared exactly: anything other than "client" or "owner" is "other". */
@@ -286,13 +288,22 @@ export interface ResourceIntrospectionFacet {
   readonly clientTokenFormat?: "opaque" | "self-contained-jwt";
   /** Stall the next answer after validation starts, then change later answers to inactive. */
   delayNext?: (token: string, seconds: number) => void | Promise<void>;
+  /** Hold one computed active AS result for two concurrent requests until the case releases it. */
+  holdPositivePair?: (token: string) => Promise<{
+    readonly ready: Promise<string | null>;
+    readonly release: () => Promise<void>;
+  }>;
   requests: () => readonly ResourceProtectedRequest[];
   /** Restore the original answer after a case changes a reusable fixture bearer. */
   restore?: (token: string) => void | Promise<void>;
   /** Revoke the issued grant at the AS while its signed token is still valid by signature and exp. */
   revoke?: (grant: ResourceGrant) => Promise<void>;
+  /** A captured successful revocation exchange for the previously issued grant. */
+  revokeWithReceipt?: (grant: ResourceGrant) => Promise<PdppResponse>;
   /** Identity the fixture operator reserved but did not provision in RS storage, used by binding-unstored. */
   readonly unstoredInstance?: string;
+  /** Enable the deployment's normal signed blob delivery path in the disposable resource fixture. */
+  useSignedBlobDelivery?: () => Promise<void>;
 }
 
 /** Witnesses in a disposable owner-query store. Each scoped bearer is supplied by the adapter. */

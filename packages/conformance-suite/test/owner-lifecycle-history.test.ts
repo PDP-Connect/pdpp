@@ -7,11 +7,19 @@ import { startClientFixture } from "../src/harness/client-adapter.ts";
 import { runFamilyAssertions } from "../src/harness/runner.ts";
 import type { OwnerLifecycleFault } from "../src/harness/standins/owner-lifecycle-faults.ts";
 import { FAMILY_CASES } from "../src/tests/family-registry.ts";
+import { OWNER_DIRECT_READ_CASES } from "../src/tests/owner-direct-reads.ts";
+import { OWNER_LIFECYCLE_AUTHORITY_CASES } from "../src/tests/owner-lifecycle-authority.ts";
 import { OWNER_ENDING_CASES } from "../src/tests/owner-lifecycle-ending.ts";
 import { OWNER_INSTRUCTION_CASES } from "../src/tests/owner-lifecycle-instructions.ts";
 import { OWNER_REPORT_CASES } from "../src/tests/owner-lifecycle-reports.ts";
 
-const cases = [...OWNER_ENDING_CASES, ...OWNER_INSTRUCTION_CASES, ...OWNER_REPORT_CASES];
+const cases = [
+  ...OWNER_ENDING_CASES,
+  ...OWNER_LIFECYCLE_AUTHORITY_CASES,
+  ...OWNER_DIRECT_READ_CASES,
+  ...OWNER_INSTRUCTION_CASES,
+  ...OWNER_REPORT_CASES,
+];
 const MISSING_OWNER_OPERATION = /owner-ending and erasure-history operation/u;
 const unverified = new Set(["AS-41b", "AS-43a"]);
 
@@ -91,5 +99,34 @@ for (const [fault, record, sibling] of mutations) {
     if (sibling) {
       assert.equal(resultFor(sibling)?.outcome, "pass", JSON.stringify(results));
     }
+  });
+}
+
+for (const [fault, record, sibling] of [
+  ["recovery-deadline-from-issuance", "7.L1808-1", "D5-4"],
+  ["distinguish-foreign-lifecycle-token", "7-1739-2", "7.21-21b"],
+  ["share-lifecycle-query-quota", "7.21-21b", "7-1739-2"],
+  ["read-with-lifecycle-recovery", "7.22-9b", "7.L1808-1"],
+  ["omit-latest-terminal-event", "7.23-6b", "7.23-9"],
+  ["skip-direct-history-check", "7.23-9", "7.23-6b"],
+  ["trust-restored-history", "7.23-14b", "7.23-16b"],
+  ["read-with-unknown-history", "7.23-16b", "7.23-14b"],
+] as const) {
+  test(`${fault} changes only ${record} in the lifecycle authority and write controls`, async (t) => {
+    const peer = await startClientFixture();
+    t.after(peer.close);
+    peer.tokenLifecycle.ownerLifecycleFault(fault);
+    await Promise.all(
+      [
+        [record, "fail"],
+        [sibling, "pass"],
+      ].map(async ([id, expected]) => {
+        const scenario = cases.find(({ requirements }) => requirements.some(({ id: row }) => row === id));
+        assert.ok(scenario);
+        const results = await runFamilyAssertions(scenario, { families: { tokens: peer.tokenLifecycle } });
+        const verdict = results[scenario.requirements.findIndex(({ id: row }) => row === id)];
+        assert.equal(verdict?.outcome, expected, JSON.stringify(verdict));
+      })
+    );
   });
 }

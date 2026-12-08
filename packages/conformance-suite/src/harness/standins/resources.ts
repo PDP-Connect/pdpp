@@ -39,7 +39,7 @@ import { startIntrospection } from "./resources-introspection.ts";
 import { ownerReads } from "./resources-owner.ts";
 import { ownerData } from "./resources-owner-data.ts";
 import type { SeparatedResourceFault } from "./resources-separated.ts";
-import { separatedClientReads, separatedIssuer } from "./resources-separated.ts";
+import { separatedClientReads, separatedIssuer, signedBlobDelivery } from "./resources-separated.ts";
 
 const QUERY_BASE = "/v1";
 const BEARER = /^Bearer (?<token>[^\s]+)$/iu;
@@ -119,6 +119,9 @@ export async function startResourceStandIn(
   let records: ClientFixtureRecord[] = seeded.initialRecords();
   let separated: ReturnType<typeof separatedIssuer> | undefined;
   let issuerClock = Date.now;
+  let signBlobs = false;
+  const signed = signedBlobDelivery(seeded.blob);
+  const refreshByGrant = new Map<string, string>();
   const clientReads = separatedClientReads(
     QUERY_BASE,
     () => (declaration ? [declaration] : seeded.sources),
@@ -235,6 +238,9 @@ export async function startResourceStandIn(
       throw new Error("The stand-in token response did not include an issued grant.");
     }
     const accessToken = token.access_token;
+    if (typeof token.refresh_token === "string") {
+      refreshByGrant.set(grant.grant_id, token.refresh_token);
+    }
     issued.set(accessToken, streams);
     issuedVersions.set(accessToken, String(object(grant.source_declaration).version));
     return { token: accessToken, grantId: String(grant.grant_id), issuedGrant: grant };
@@ -358,6 +364,9 @@ export async function startResourceStandIn(
   // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: HTTP admission, forwarding and reply-side faults share the same exchange.
   const server = createServer(async (request, response) => {
     const url = new URL(request.url ?? "/", frontUrl);
+    if (signBlobs && signed.serve(url, request.method ?? "GET", introspection.now(), response)) {
+      return;
+    }
     const exchange: Exchange = {
       method: request.method ?? "GET",
       path: url.pathname,
@@ -412,7 +421,16 @@ export async function startResourceStandIn(
         response.writeHead(reply.status, reply.headers);
         response.end(reply.body);
       } else if (admitted.client) {
-        clientReads.serve(url, exchange.method, version, admitted.client.grant, admitted.client.bindings, response);
+        const { grant, bindings, validUntil } = admitted.client;
+        clientReads.serve(
+          url,
+          exchange.method,
+          version,
+          grant,
+          bindings,
+          response,
+          signBlobs && validUntil !== undefined ? () => signed.location(frontUrl, validUntil) : undefined
+        );
       } else {
         resourceError(response, 404, "not_found");
       }
@@ -838,6 +856,27 @@ export async function startResourceStandIn(
       return Promise.resolve({
         ...introspection.facet,
         delayNext: introspection.delayNext,
+        holdPositivePair: introspection.holdPositivePair,
+        useSignedBlobDelivery() {
+          signBlobs = true;
+          return Promise.resolve();
+        },
+        revokeWithReceipt: ({ grantId }) => {
+          const refresh = refreshByGrant.get(grantId);
+          if (!refresh) {
+            return Promise.reject(new Error("The fixture grant has no issued refresh credential."));
+          }
+          return observeRequest(peer.url, FIXTURE_AS_PATHS.revocation, {
+            method: "POST",
+            headers: { "Content-Type": "application/x-www-form-urlencoded" },
+            body: new URLSearchParams({
+              client_id: peer.tokenLifecycle.client.id,
+              token: refresh,
+              token_type_hint: "refresh_token",
+              pdpp_disposition: "keep",
+            }).toString(),
+          });
+        },
         unstoredInstance: introspection.unstoredInstance,
         clientTokenFormat: "self-contained-jwt",
         revoke: ({ grantId }) => {

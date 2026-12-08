@@ -302,7 +302,13 @@ export function createFixtureResources(
     });
   }
 
-  function serveBlob(url: URL, id: string, grant: FixtureGrant, response: ServerResponse) {
+  function serveBlob(
+    url: URL,
+    id: string,
+    grant: FixtureGrant,
+    response: ServerResponse,
+    redirectBlob?: (blob: ClientFixtureBlob) => string
+  ) {
     const instance = url.searchParams.get("instance_id");
     if (!(instance && validQuery(url.searchParams, ["instance_id"]))) {
       resourceError(response, 400, "invalid_request", "instance_id");
@@ -324,6 +330,10 @@ export function createFixtureResources(
     );
     if (!blob) {
       resourceError(response, 404, "blob_not_found");
+      return;
+    }
+    if (redirectBlob) {
+      response.writeHead(302, { Location: redirectBlob(blob), "Cache-Control": "no-store" }).end();
       return;
     }
     response.writeHead(200, {
@@ -489,9 +499,15 @@ export function createFixtureResources(
     servePage(url, grant, stream, fields, rows, response);
   }
 
-  function serve(url: URL, path: ResourcePath, grant: FixtureGrant, response: ServerResponse) {
+  function serve(
+    url: URL,
+    path: ResourcePath,
+    grant: FixtureGrant,
+    response: ServerResponse,
+    redirectBlob?: (blob: ClientFixtureBlob) => string
+  ) {
     if (path.kind === "blob") {
-      serveBlob(url, path.id, grant, response);
+      serveBlob(url, path.id, grant, response, redirectBlob);
       return;
     }
     if (!validQuery(url.searchParams, CORE_RESOURCE_QUERY[path.kind])) {

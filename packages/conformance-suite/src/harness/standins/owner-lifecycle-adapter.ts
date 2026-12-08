@@ -1,7 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -10,7 +10,9 @@ import { FIXTURE_AS_PATHS, FIXTURE_SELECTION } from "../client-oauth.ts";
 import { LIFECYCLE_RECOVERY, object } from "../client-selection.ts";
 import type { PdppResponse } from "../http.ts";
 import { request, requestCore } from "../http.ts";
+import type { LifecycleGrantFixture } from "../lifecycle-deployment.ts";
 import type { OwnerEndingScope, OwnerEndingSurface, OwnerLifecycleFixture } from "../owner-lifecycle.ts";
+import { directReadHistory } from "./owner-direct-history.ts";
 import { ownerInstructionJournal } from "./owner-instruction-journal.ts";
 import type { OwnerLifecycleFault } from "./owner-lifecycle-faults.ts";
 import { OWNER_HISTORY_PREFIX } from "./owner-lifecycle-routes.ts";
@@ -23,17 +25,25 @@ export async function openStandInOwnerLifecycle(
   fault?: OwnerLifecycleFault
 ): Promise<OwnerLifecycleFixture> {
   let now = T0;
+  let queryLimit = false;
+  const secondLifecycleClient = {
+    clientId: "fixture-second-lifecycle-client",
+    clientSecret: randomBytes(24).toString("base64url"),
+  };
   const directory = await mkdtemp(join(tmpdir(), "pdpp-owner-history-"));
   const path = join(directory, "instructions");
   const journal = ownerInstructionJournal(path);
+  const history = directReadHistory(journal, join(directory, "restored-read-history"), (probe) => probe === fault);
   const ownerToken = randomBytes(24).toString("base64url");
   let peer: Awaited<ReturnType<typeof startClientFixture>>;
   try {
     await writeFile(path, "", { mode: 0o600 });
     peer = await open(undefined, undefined, undefined, undefined, {
       clock: () => now,
-      ownerHistory: { journal, fault: () => fault },
+      ownerHistory: { journal, fault: () => fault, queryLimitEnabled: () => queryLimit },
       ownerHistoryToken: ownerToken,
+      secondLifecycleClient,
+      directReadHistory: history,
     });
   } catch (error) {
     await rm(directory, { recursive: true, force: true });
@@ -64,12 +74,22 @@ export async function openStandInOwnerLifecycle(
   };
 
   const family = peer.tokenLifecycle;
-  async function exchange(details: Readonly<Record<string, unknown>>, expiry?: number): Promise<PdppResponse | null> {
+  const ordinaryRead = ({ accessToken }: LifecycleGrantFixture) =>
+    requestCore(peer.url, "/v1/streams/fixture_stream/records", { token: accessToken });
+  async function exchange(
+    details: Readonly<Record<string, unknown>>,
+    clientId: string,
+    expiry?: number
+  ): Promise<PdppResponse | null> {
+    const second = clientId === secondLifecycleClient.clientId;
+    const authentication = second
+      ? `Basic ${Buffer.from(`${clientId}:${secondLifecycleClient.clientSecret}`).toString("base64")}`
+      : undefined;
     const verifier = randomBytes(32).toString("base64url");
     const state = randomBytes(16).toString("base64url");
     const authorize = new URL(FIXTURE_AS_PATHS.authorization, peer.url);
     authorize.search = new URLSearchParams({
-      client_id: family.client.id,
+      client_id: clientId,
       redirect_uri: family.client.redirectUri,
       response_type: "code",
       code_challenge: createHash("sha256").update(verifier).digest("base64url"),
@@ -85,10 +105,13 @@ export async function openStandInOwnerLifecycle(
     }
     return request(peer.url, FIXTURE_AS_PATHS.token, {
       method: "POST",
-      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      headers: {
+        "Content-Type": "application/x-www-form-urlencoded",
+        ...(authentication && { Authorization: authentication }),
+      },
       body: new URLSearchParams({
         grant_type: "authorization_code",
-        client_id: family.client.id,
+        client_id: clientId,
         redirect_uri: family.client.redirectUri,
         code,
         code_verifier: verifier,
@@ -96,13 +119,22 @@ export async function openStandInOwnerLifecycle(
     });
   }
 
-  const issue: OwnerLifecycleFixture["issue"] = async ({ accessMode, expiresAt, retentionDays }) => {
+  const issue: OwnerLifecycleFixture["issue"] = async ({
+    client = family.client.id,
+    accessMode,
+    expiresAt,
+    retentionDays,
+  }) => {
+    if (client !== family.client.id && client !== secondLifecycleClient.clientId) {
+      return null;
+    }
     const response = await exchange(
       {
         ...FIXTURE_SELECTION,
         ...(accessMode && { access_mode: accessMode }),
         ...(retentionDays && { retention: { max_duration: `P${retentionDays}D`, on_expiry: "delete" } }),
       },
+      client,
       expiresAt
     );
     const token = object(response?.json);
@@ -118,11 +150,21 @@ export async function openStandInOwnerLifecycle(
     }
     return {
       grantId: grant.grant_id,
-      clientId: family.client.id,
+      clientId: client,
+      lifecycleAuthentication: () =>
+        Promise.resolve({
+          fields: { client_id: client },
+          ...(client === secondLifecycleClient.clientId && {
+            headers: {
+              Authorization: `Basic ${Buffer.from(`${client}:${secondLifecycleClient.clientSecret}`).toString("base64")}`,
+            },
+          }),
+        }),
       accessToken: token.access_token,
       expiresAt: typeof grant.expires_at === "string" ? Date.parse(grant.expires_at) : Number.POSITIVE_INFINITY,
       tokenExpiresAt: now + token.expires_in * 1000,
       issuedGrant: grant,
+      ...(response.evidence.request && { tokenRequest: response.evidence.request }),
     };
   };
 
@@ -144,9 +186,13 @@ export async function openStandInOwnerLifecycle(
       }
     },
     issue,
-    async recover(_clientId, ids) {
-      const reply = await exchange({ type: LIFECYCLE_RECOVERY, grant_ids: ids });
-      return { status: reply?.status ?? 0, body: reply?.json };
+    async recover(clientId, ids) {
+      const reply = await exchange({ type: LIFECYCLE_RECOVERY, grant_ids: ids }, clientId);
+      return {
+        status: reply?.status ?? 0,
+        body: reply?.json,
+        ...(reply?.evidence.request && { request: reply.evidence.request }),
+      };
     },
     async ownerEnd(ids, choices) {
       if (ids.length !== 1 || !ids[0]) {
@@ -167,11 +213,41 @@ export async function openStandInOwnerLifecycle(
       };
     },
     ownerHistory: {
+      clients: [family.client.id, secondLifecycleClient.clientId],
+      unknownToken: () => Promise.resolve(randomUUID()),
+      disableLifecycle: (token) => {
+        peer.disableLifecycleToken(token);
+        return Promise.resolve();
+      },
+      enableQueryLimit: () => {
+        queryLimit = true;
+        return Promise.resolve();
+      },
+      introspect: (token) => ownerRequest("introspection", undefined, { token }),
       endingSurfaces: [interactive, programmatic],
       view: (view) => ownerRequest(view),
       instruction: (grantId) => ownerRequest("instruction", { grant_id: grantId }),
       securityEnd: (grantId, reason) => ownerRequest("security", { grant_id: grantId }, { reason }),
-      read: ({ accessToken }) => requestCore(peer.url, "/v1/streams/fixture_stream/records", { token: accessToken }),
+      read: ordinaryRead,
+      openDirectReads: () => {
+        history.enable();
+        return Promise.resolve({
+          paths: [{ kind: "ordinary", read: ordinaryRead }],
+          ledger: () => ownerRequest("terminal-ledger"),
+          durability: () => ownerRequest("durability"),
+          trace: (id) => Promise.resolve(history.trace(id)),
+          snapshot: history.snapshot,
+          restore: history.restore,
+          loseCurrencyWitness: () => {
+            history.loseCurrencyWitness();
+            return Promise.resolve();
+          },
+          recoverCurrency: () => {
+            history.recoverCurrency();
+            return Promise.resolve();
+          },
+        });
+      },
       failNextInstructionWrite: () => {
         journal.failNext();
         return Promise.resolve();

@@ -5,6 +5,7 @@ import type { ServerResponse } from "node:http";
 import type { createFixtureGrants } from "../client-grants.ts";
 import { oauthJson } from "../client-grants.ts";
 import { object } from "../client-selection.ts";
+import { HISTORY_RESTORE_PATH } from "./owner-direct-history.ts";
 import type { OwnerLifecycleFault } from "./owner-lifecycle-faults.ts";
 
 const DAY = 86_400_000;
@@ -107,7 +108,11 @@ function historyRow(owner: Owner, state: Row, view: string, hasFault: HasFault) 
   };
 }
 
-export function ownerLifecycleRoutes(owner: Owner, token: string, hasFault: HasFault) {
+export function ownerLifecycleRoutes(
+  { owner, introspect }: ReturnType<typeof createFixtureGrants>,
+  token: string,
+  hasFault: HasFault
+) {
   function submit(scope: readonly Row[], body: unknown, response: ServerResponse) {
     const choices = object(body) ?? {};
     const choice = (id: string) => choices[id] ?? (hasFault("default-missing-disposition") ? "keep" : undefined);
@@ -141,7 +146,17 @@ export function ownerLifecycleRoutes(owner: Owner, token: string, hasFault: HasF
     const clientId = url.searchParams.get("client_id");
     const grants = owner.knownGrants();
     const scope = grants.filter(({ grant }) => grant.grant_id === id || grant.client.client_id === clientId);
-    if (method === "GET" && route === "instruction") {
+    if (method === "POST" && route === "introspection" && typeof object(body)?.token === "string") {
+      oauthJson(response, 200, introspect(String(object(body)?.token)));
+    } else if (method === "GET" && route === "terminal-ledger") {
+      oauthJson(response, 200, { events: owner.terminalLedger() });
+    } else if (method === "GET" && route === "durability") {
+      oauthJson(response, 200, {
+        detectedPaths: [HISTORY_RESTORE_PATH],
+        mechanism:
+          "Compare the restored direct-read journal with the authoritative journal outside the restored store.",
+      });
+    } else if (method === "GET" && route === "instruction") {
       const [state] = scope;
       const instruction = id ? owner.storedInstruction(id) : undefined;
       oauthJson(response, 200, {

@@ -203,3 +203,26 @@ for (const { fault, fails, sibling } of faults) {
     }
   });
 }
+
+for (const fault of [undefined, "accept-late-held-answer-for-record", "accept-late-held-answer-for-blob"] as const) {
+  test(`D1a-7 judges both surfaces after the same held AS answer (${fault ?? "clean"})`, async (t) => {
+    const fixture = await startResourceStandIn(undefined, undefined, fault ? { separated: fault } : {});
+    t.after(fixture.close);
+    const scenario = FAMILY_CASES.resources?.find(({ requirements }) => requirements.some(({ id }) => id === "D1a-7"));
+    const sibling = SEPARATED_RESOURCE_CASES.find(({ requirements }) =>
+      requirements.some(({ id }) => id === "S10-token-security-5")
+    );
+    assert.ok(scenario && sibling);
+    const [result] = await runFamilyAssertions(scenario, { families: { resources: fixture } });
+    assert.equal(result?.outcome, fault ? "fail" : "pass", JSON.stringify(result));
+    const [other] = await runFamilyAssertions(sibling, { families: { resources: fixture } });
+    assert.equal(other?.outcome, "pass", JSON.stringify(other));
+    if (!fault) {
+      const { openSeparatedResources: _open, ...absent } = fixture;
+      const [missing] = await runFamilyAssertions(scenario, { families: { resources: absent } });
+      assert.equal(missing?.outcome, "not-verified");
+      assert.equal(missing.cause, "target");
+      assert.match(missing.missingInput, MISSING_SEPARATED);
+    }
+  });
+}
