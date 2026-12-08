@@ -122,7 +122,7 @@ export class Observation {
       this.unresolved(missingInput);
       return;
     }
-    this.expect(matches, success, failure, matches ? [response] : []);
+    this.expect(matches, success, failure, [response]);
   }
 
   /** Record a needed leg whose response did not decide the protocol question. */

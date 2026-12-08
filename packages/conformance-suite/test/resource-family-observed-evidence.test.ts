@@ -96,3 +96,19 @@ test("version checks accept an exact alternate contract and still reject fallbac
     await peer.close();
   }
 });
+
+test("a failed status check keeps the deciding resource exchange", async () => {
+  const peer = await startResourceStandIn();
+  try {
+    const seen = new Observation("failed status check", true);
+    const response = await seen.raw(peer, peer.protectedUrl, { token: "unissued-fixture-bearer" });
+    seen.expectResponse(response, false, "control passed", "control failed", "a resource reply");
+    const verdict = seen.outcome();
+    assert.equal(verdict.outcome, "fail");
+    assert.ok(
+      verdict.evidence.some(({ observation }) => observation.startsWith("GET ") && observation.includes("HTTP 401"))
+    );
+  } finally {
+    await peer.close();
+  }
+});
