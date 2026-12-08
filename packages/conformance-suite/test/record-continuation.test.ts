@@ -29,6 +29,7 @@ import { RECORD_CONTINUATION_CASES, timeMarkers, tokenDisclosure } from "../src/
 
 const AS_INTEGER = /as an integer/u;
 const EMITTED_AT = /emitted_at/u;
+const EXPIRED_BY_RETENTION = /410 cursor_expired, which Core allows/u;
 
 type Defect =
   | "clean"
@@ -49,6 +50,8 @@ type Defect =
   | "serve-deleted-later"
   | "cursor-missing-later"
   | "cursor-missing-later-no-flag"
+  | "continuation-expired"
+  | "continuation-gone-other-code"
   | "delete-ignored"
   | "sparse-extra-row"
   | "sparse-baseline-duplicate"
@@ -176,6 +179,13 @@ function simulate(defect: Defect, semantics: FixtureSemantics) {
     if (cursor) {
       if (defect === "cursor-key-refused") {
         return reply(500, { error: { code: "server_error" } });
+      }
+      // Core 321 and 2599 let a server expire a session's history and answer a later page with 410 cursor_expired.
+      if (defect === "continuation-expired") {
+        return reply(410, { error: { type: "gone_error", code: "cursor_expired", message: "expired" } });
+      }
+      if (defect === "continuation-gone-other-code") {
+        return reply(410, { error: { type: "gone_error", code: "resource_gone", message: "gone" } });
       }
       state = continuations.get(cursor);
       if (!state) {
@@ -517,6 +527,17 @@ describe("record continuation cases", () => {
         const result = await runCaseWith(DELETION(semantics), defect, semantics);
         assert.equal(result.outcome, "fail", `${semantics} ${defect}: ${result.detail ?? result.outcome}`);
       }
+    }
+  });
+
+  it("leaves 8.12-17 Not verified when the server expires the session with 410 cursor_expired, and fails any other 410", async () => {
+    for (const semantics of ["append_only", "mutable_state"] as const) {
+      // biome-ignore lint/performance/noAwaitInLoops: each semantics owns a loopback server.
+      const expired = await runCaseWith(DELETION(semantics), "continuation-expired", semantics);
+      assert.equal(expired.outcome, "not-verified", `${semantics}: ${expired.detail ?? expired.outcome}`);
+      assert.match(expired.detail ?? "", EXPIRED_BY_RETENTION, semantics);
+      const other = await runCaseWith(DELETION(semantics), "continuation-gone-other-code", semantics);
+      assert.equal(other.outcome, "fail", `${semantics}: ${other.detail ?? other.outcome}`);
     }
   });
 

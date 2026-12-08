@@ -562,3 +562,13 @@ export function errorBody(
   }
   return error as { type?: string; code?: string; message?: string; param?: string };
 }
+
+/**
+ * A resumed session or page the server expired: 410 with error code `cursor_expired`. Core 321 and 2599 let a
+ * resource server expire change history and fail the session this way, with no minimum retention period, so the
+ * answer is allowed. It serves no later page, so what that page would show is unobserved, not failed. A 410 with any
+ * other code is not this answer.
+ */
+export function isCursorExpired(response: PdppResponse): boolean {
+  return response.status === 410 && errorBody(response)?.code === "cursor_expired";
+}

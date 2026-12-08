@@ -3,6 +3,7 @@
 
 import type { ResourcesFamily } from "../harness/families/resources.ts";
 import type { PdppResponse } from "../harness/http.ts";
+import { isCursorExpired } from "../harness/http.ts";
 import { compareCodePoints } from "../harness/record-order.ts";
 import type { FamilyCase } from "../harness/runner.ts";
 import { MissingFamilyInput } from "../harness/runner.ts";
@@ -10,7 +11,7 @@ import {
   dataOf,
   decodedListReply,
   defineCase,
-  errorOf,
+  expiredGap,
   grantOf,
   input,
   Observation,
@@ -19,10 +20,12 @@ import {
   servedHandle,
 } from "./resource-family-kit.ts";
 
-// RS-21b's deletion clause (Core 2600, "does not serve a record deleted after the session's first page") is observed
-// here, where a record is deleted after page one; its order and expansion clauses are observed by the session-order case.
+// 8.12-17 (Core 2255, "MUST NOT serve a record on a later page if the record was deleted after page 1") and RS-21b's
+// deletion clause (Core 2600) are observed here, where a record is deleted after page one; RS-21b's order and expansion
+// clauses are observed by the session-order case. 8.L2255e is the next session's tombstone (Core 2255, fourth sentence).
 export const HORIZON_RECORDS = [
   "8.L2255a",
+  "8.12-17",
   "8.L2255d",
   "8.L2255e",
   "8.L2255f",
@@ -189,16 +192,9 @@ function ownObservation(observations: Readonly<Record<string, Observation>>, id:
   return observation;
 }
 
-/**
- * What an undecodable continuation page leaves unobserved. Core 321 and 2599 let a server expire change history and
- * fail the session with 410 cursor_expired, with no minimum retention period. That answer is allowed, but it serves
- * no later page, so the horizon is unobserved, not failed.
- */
-function continuationGap(continuation: PdppResponse): string {
-  return continuation.status === 410 && errorOf(continuation).code === "cursor_expired"
-    ? "a continuation page of the session; the server expired it with 410 cursor_expired, which Core allows (lines 321, 2599), so no later page was served"
-    : "a decoded continuation page";
-}
+/** What an undecodable continuation page leaves unobserved: the expired session (Core 321, 2599) or an undecodable page. */
+const continuationGap = (continuation: PdppResponse): string =>
+  isCursorExpired(continuation) ? expiredGap("a continuation page of the session") : "a decoded continuation page";
 
 async function judgeHorizon(family: ResourcesFamily) {
   const { records, instances, streams } = family.fixture.cast;
@@ -340,7 +336,7 @@ async function judgeHorizon(family: ResourcesFamily) {
       !row(continuation, reinserted),
       "A deleted-and-reinserted record appeared in the old session."
     );
-    expect("8.L2255e", continuation, !row(continuation, deleted), "A deleted record appeared in the old session.");
+    expect("8.12-17", continuation, !row(continuation, deleted), "A deleted record appeared in the old session.");
     expect(
       "RS-21b",
       continuation,

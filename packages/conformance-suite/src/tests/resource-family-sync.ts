@@ -5,6 +5,7 @@
 
 import type { ResourcesFamily } from "../harness/families/resources.ts";
 import type { PdppResponse } from "../harness/http.ts";
+import { isCursorExpired } from "../harness/http.ts";
 import type { FamilyCase } from "../harness/runner.ts";
 import type { AssertionOutcome } from "../report/result.ts";
 import { isConsentTimeValue } from "../source/consent-time.ts";
@@ -19,6 +20,7 @@ import { lateInsert } from "./resource-family-horizon.ts";
 import {
   dataOf,
   defineCase,
+  expiredGap,
   grantOf,
   idsOf,
   input,
@@ -127,6 +129,10 @@ const delta: FamilyCase<"resources"> = {
         const [row] = matching(id);
         return matching(id).length === 1 && row?.deleted !== true && object(row?.data).title === title;
       };
+      if (isCursorExpired(second)) {
+        seen.unresolved(expiredGap("a resumed session from the opening checkpoint"));
+        return unresolvedDelta(seen.outcome());
+      }
       if (!isSessionList(second)) {
         seen.expectResponse(
           second,
@@ -193,10 +199,10 @@ async function observeCheckpoint(family: ResourcesFamily, path: string, token: s
     } as const;
   }
   const reply = await seen.get(family, path, { token, query: { changes_since: checkpoint, limit: "2" } });
-  if (matchesResourceError(reply, "cursor_expired")) {
+  if (isCursorExpired(reply)) {
     return {
       outcome: "not-verified",
-      missingInput: "a terminal checkpoint still within the target's history retention",
+      missingInput: expiredGap("a session from the terminal checkpoint"),
     } as const;
   }
   seen.expectResponse(
@@ -229,6 +235,14 @@ const terminalOnly: FamilyCase<"resources"> = {
           token,
           query: { changes_since: "beginning", limit: "2", ...(cursor ? { cursor } : {}) },
         });
+        if (isCursorExpired(page)) {
+          // The session ended in the server's retention decision: no page after this one decides a record of the group.
+          const gap = expiredGap(`page ${pages + 1} of the session`);
+          terminal.unresolved(gap);
+          interim.unresolved(gap);
+          sawInterim = true;
+          break;
+        }
         if (!isSessionList(page)) {
           terminal.adopt(paging, page);
           terminal.expectResponse(
@@ -316,6 +330,11 @@ const tombstones = {
       query: { changes_since: resume, limit: "100" },
     });
     shape.adopt(count, second);
+    if (isCursorExpired(second)) {
+      count.unresolved(expiredGap("the resumed client sync after the deletion"));
+      shape.unresolved(expiredGap("the resumed client sync after the deletion"));
+      return { byRecord: { "RS-20a": count.outcome(), "RS-20c": shape.outcome() } };
+    }
     const gone = dataOf(second).filter((row) => row.deleted === true);
     const [tombstone] = gone;
     // The grant names one instance, so a tombstone without an instance_id still identifies the deleted record;
