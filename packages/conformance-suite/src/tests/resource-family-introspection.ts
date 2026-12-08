@@ -19,6 +19,7 @@ import type { FamilyCase } from "../harness/runner.ts";
 import { MissingFamilyInput } from "../harness/runner.ts";
 import type { AssertionOutcome } from "../report/result.ts";
 import {
+  dataOf,
   decodedListReply,
   decodedRecordReply,
   defineCase,
@@ -551,6 +552,38 @@ export const SEPARATED_HANDLE_CASE: FamilyCase<"resources"> = {
     return joinOutcomes([client, owner]);
   }),
 };
+
+export const OWNER_BINDING_LIST_CASE = defineCase("owner-list-follows-remaining-bindings", ["8.L2014c"], (family) => {
+  const { instances, records, streams } = family.fixture.cast;
+  const path = `/streams/${encodeURIComponent(streams.primary)}/records`;
+  const seen = new Observation("Owner record list with one of its bindings omitted", true);
+  const has = (reply: PdppResponse, instance: string) =>
+    dataOf(reply).some((row) => row.instance_id === instance && row.id === records.shared);
+  const complete = (reply: PdppResponse) => decodedListReply(reply) && object(reply.json).has_more === false;
+  return observeLeg(seen, async () => {
+    const { before, after } = await ownerBindingReads(family, seen, path, { limit: "100" });
+    input(
+      complete(before) && has(before, instances.first) && has(before, instances.second),
+      "A complete owner-list response showing both fixture instances before removing a binding"
+    );
+    seen.expect(true, "The original owner list showed both bound instances.", "", [before]);
+    const leaked = dataOf(after).some(({ instance_id }) => instance_id === instances.first);
+    if (!leaked && decodedListReply(after) && !complete(after)) {
+      seen.unresolved("the complete owner list after removing one binding");
+      return;
+    }
+    seen.expectDecision(
+      resourceDecision(
+        after,
+        () => has(after, instances.second) && !leaked,
+        "A decoded owner list after removing one binding",
+        decodedListReply(after)
+      ),
+      "The unchanged bound sibling remained visible and no row from the unbound instance was returned.",
+      "The owner list included the unbound instance or lost the unchanged bound sibling."
+    );
+  });
+});
 
 export const INTROSPECTION_CASES: readonly FamilyCase<"resources">[] = [
   oneAuthenticatedCall,
