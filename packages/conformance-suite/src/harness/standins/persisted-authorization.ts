@@ -1,7 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import type { LifecycleGrantFixture, PersistedReaderObservation } from "../../src/harness/lifecycle-deployment.ts";
+import type { LifecycleGrantFixture, PersistedReaderObservation } from "../lifecycle-deployment.ts";
 
 interface AuthorizationRecord {
   readonly binding?: string;

@@ -11,7 +11,7 @@ import { createPdppClientUnderTest } from "../src/harness/client-adapter.ts";
 import { FIXTURE_AS_PATHS, FIXTURE_SELECTION } from "../src/harness/client-oauth.ts";
 import { makeContext, runCase } from "../src/harness/runner.ts";
 import { ALL_CASES } from "../src/suite.ts";
-import { createLifecycleDeployment } from "./fixtures/lifecycle-deployment.ts";
+import { createLifecycleDeployment } from "../src/harness/standins/lifecycle-deployment.ts";
 
 const unregistered = "https://fixture.invalid/processing/unregistered";
 

@@ -8,7 +8,7 @@ import type { TargetAdapter } from "../src/harness/adapter.ts";
 import { closeLoopback, listenLoopback } from "../src/harness/loopback.ts";
 import { makeContext, runCase } from "../src/harness/runner.ts";
 import { CONTINUOUS_TOKEN_RECOMMENDATION_CASES } from "../src/tests/continuous-token-recommendations.ts";
-import { createLifecycleDeployment } from "./fixtures/lifecycle-deployment.ts";
+import { createLifecycleDeployment } from "../src/harness/standins/lifecycle-deployment.ts";
 
 const recommendationCase = (suffix: string) => {
   const testCase = CONTINUOUS_TOKEN_RECOMMENDATION_CASES.find(({ caseId }) => caseId.endsWith(suffix));

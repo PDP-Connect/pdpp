@@ -1,7 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import type { LifecycleDefect } from "./lifecycle-deployment.ts";
+import type { LifecycleDefect } from "../../src/harness/standins/lifecycle-deployment.ts";
 
 export const LIFECYCLE_PROOFS = [
   ["P1-keep-permits-held-data", "withdrawal-erases"],

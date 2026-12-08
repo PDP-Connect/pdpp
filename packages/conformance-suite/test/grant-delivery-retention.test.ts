@@ -13,7 +13,7 @@ import { ReferenceAsAdapter } from "../src/targets/reference-as-adapter.ts";
 import { GRANT_DELIVERY_CASES } from "../src/tests/grant-delivery.ts";
 import { RETENTION_FORMAT_CASES } from "../src/tests/retention-format.ts";
 import { createHeldDataDeployment } from "./fixtures/held-data-deployment.ts";
-import { createLifecycleDeployment } from "./fixtures/lifecycle-deployment.ts";
+import { createLifecycleDeployment } from "../src/harness/standins/lifecycle-deployment.ts";
 
 const TYPE = "https://pdpp.dev/data-access";
 const FIXTURE_STREAM: SeededStream = {

@@ -36,6 +36,8 @@ import type {
 import type { FamilyAdapters } from "../harness/family.ts";
 import type { InProcessResponse, PdppResponse } from "../harness/http.ts";
 import type { CapturedRequest } from "../harness/http-evidence-shape.ts";
+import type { LifecycleDeployment } from "../harness/lifecycle-deployment.ts";
+import { createLifecycleDeployment } from "../harness/standins/lifecycle-deployment.ts";
 import type { Role } from "../requirements/catalog.ts";
 import { checkDeclaration } from "../source/declaration.ts";
 import { ReferenceFamilies } from "./reference-families.ts";
@@ -466,6 +468,8 @@ export class ReferenceTargetAdapter implements TargetAdapter {
    * Off unless asked for, so a test that builds this target for its legacy cases does not also run every family case.
    */
   private readonly familySupply: ReferenceFamilies | null;
+  /** With the families: the suite's fault-free synthetic lifecycle deployment, for the grant-lifecycle cases. */
+  readonly lifecycleDeployment?: LifecycleDeployment;
   private readonly fixtures: readonly StreamFixture[];
   private readonly defects: ReadonlySet<Defect>;
   /** Monotonic handle/revision source for staged approvals. */
@@ -486,6 +490,9 @@ export class ReferenceTargetAdapter implements TargetAdapter {
     options: { readonly singleUseGrants?: boolean; readonly families?: boolean } = {}
   ) {
     this.familySupply = options.families ? new ReferenceFamilies() : null;
+    if (options.families) {
+      this.lifecycleDeployment = createLifecycleDeployment();
+    }
     this.capabilities = { ...CAPABILITIES, singleUseGrants: options.singleUseGrants ?? CAPABILITIES.singleUseGrants };
     // Clause 5.6-2 binds the AS's view DEFINITIONS, so the violating target is
     // one whose definitions are already bad before any request arrives. The
