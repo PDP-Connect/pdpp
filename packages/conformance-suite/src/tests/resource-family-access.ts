@@ -919,6 +919,119 @@ const metadataMembers = defineCase(
   }
 );
 
+// The metadata's token kinds and its self-export flag are each held against what the resource server does: a
+// client-token read through the client query endpoints, and an owner-token read of the same endpoint with no client
+// grant. A kind the server was seen to accept must be listed; the flag must say whether the owner read was served.
+const metadataTruth = defineCase(
+  "metadata-token-kinds-and-self-export-match-reads",
+  ["8.L2045a", "8.L2046a"],
+  async (family) => {
+    const { instances, streams: names } = family.fixture.cast;
+    const kinds = new Observation("pdpp_token_kinds_supported held against the token kinds the server accepts", true);
+    const selfExport = new Observation(
+      "pdpp_self_export_supported held against an owner-token read with no client grant",
+      true
+    );
+    const metadata = await kinds.raw(family, protectedResourceMetadataUrl(family.resource));
+    selfExport.adopt(kinds, metadata);
+    const decoded =
+      metadata.status === 200 &&
+      metadata.json !== null &&
+      typeof metadata.json === "object" &&
+      !Array.isArray(metadata.json);
+    if (!decoded) {
+      kinds.unresolved("decoded protected-resource metadata");
+      selfExport.unresolved("decoded protected-resource metadata");
+      return { byRecord: { "8.L2045a": kinds.outcome(), "8.L2046a": selfExport.outcome() } };
+    }
+    const document = object(metadata.json);
+    const listed = rows(document.pdpp_token_kinds_supported);
+    kinds.expect(
+      Array.isArray(document.pdpp_token_kinds_supported) &&
+        listed.length > 0 &&
+        listed.every((kind) => typeof kind === "string"),
+      "pdpp_token_kinds_supported is a non-empty list of kind names.",
+      "pdpp_token_kinds_supported is not a non-empty list of kind names.",
+      [metadata]
+    );
+    const flag = document.pdpp_self_export_supported;
+    selfExport.expect(
+      typeof flag === "boolean",
+      "pdpp_self_export_supported is a boolean.",
+      "pdpp_self_export_supported is missing or not a boolean.",
+      [metadata]
+    );
+
+    // A client token reads through the client query endpoints, so the client kind must be listed.
+    const path = `/streams/${names.primary}/records`;
+    const grant = await grantOf(family, [{ name: names.primary, fields: ["id"], instanceIds: [instances.first] }]);
+    const client = await kinds.get(family, path, { token: grant.token, query: { limit: "1" } });
+    if (isNonDecision(client.status)) {
+      kinds.unresolved("a client-token read through the client query endpoints");
+    } else if (decodedListReply(client)) {
+      kinds.expect(
+        listed.includes("client"),
+        "A client token read the store, and the metadata lists the client kind.",
+        "A client token read the store, but pdpp_token_kinds_supported does not list the client kind.",
+        [metadata, client]
+      );
+    } else {
+      kinds.unresolved("a served client-token read through the client query endpoints");
+    }
+
+    // The owner token reads the same endpoint with no client grant.
+    const { ownerToken } = family;
+    if (ownerToken === undefined) {
+      kinds.unresolved("an owner token for the store");
+      selfExport.unresolved("an owner token for the store");
+      return { byRecord: { "8.L2045a": kinds.outcome(), "8.L2046a": selfExport.outcome() } };
+    }
+    const owner = await selfExport.get(family, path, { token: ownerToken, query: { limit: "1" } });
+    kinds.adopt(selfExport, owner);
+    if (isNonDecision(owner.status)) {
+      kinds.unresolved("an owner-token read through the client query endpoints");
+      selfExport.unresolved("an owner-token read through the client query endpoints");
+    } else if (decodedListReply(owner)) {
+      kinds.expect(
+        listed.includes("owner"),
+        "The owner token read the store, and the metadata lists the owner kind.",
+        "The owner token read the store, but pdpp_token_kinds_supported does not list the owner kind.",
+        [metadata, owner]
+      );
+      selfExport.expect(
+        flag === true,
+        "The owner token read through the client query endpoints with no grant, and self-export is declared.",
+        "The owner token read through the client query endpoints with no grant, but pdpp_self_export_supported is not true.",
+        [metadata, owner]
+      );
+    } else if (owner.status !== 401 && owner.status !== 403) {
+      // Only an authorization refusal answers whether the owner token may read here; another error does not.
+      kinds.unresolved("an owner-token read served or refused for its authorization");
+      selfExport.unresolved("an owner-token read served or refused for its authorization");
+    } else {
+      selfExport.expect(
+        flag === false,
+        `The owner-token read was refused (HTTP ${owner.status}), and self-export is not declared.`,
+        `The owner-token read was refused (HTTP ${owner.status}), but pdpp_self_export_supported is true.`,
+        [metadata, owner]
+      );
+      // A refused owner read leaves the owner kind open when it is listed: an owner token may still be accepted
+      // on an owner-only route. An unlisted owner kind agrees with the refusal.
+      if (listed.includes("owner")) {
+        kinds.unresolved("an owner-token exchange the server serves, for the listed owner kind");
+      } else {
+        kinds.expect(
+          true,
+          "The owner-token read was refused, and the metadata does not list the owner kind.",
+          "The owner-token read was refused, and the metadata does not list the owner kind.",
+          [metadata, owner]
+        );
+      }
+    }
+    return { byRecord: { "8.L2045a": kinds.outcome(), "8.L2046a": selfExport.outcome() } };
+  }
+);
+
 export const ACCESS_CASES: readonly FamilyCase<"resources">[] = [
   endpoints,
   enforcement,
@@ -933,4 +1046,5 @@ export const ACCESS_CASES: readonly FamilyCase<"resources">[] = [
   clientMetadataScope,
   protectedMetadata,
   metadataMembers,
+  metadataTruth,
 ];

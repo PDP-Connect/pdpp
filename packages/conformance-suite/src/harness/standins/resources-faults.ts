@@ -386,6 +386,18 @@ export const FAULTS: Readonly<Record<ResourceFault, Fault>> = {
       ? withJson(reply, { ...parsed(reply), pdpp_provider_connect_version: "0.2" })
       : undefined,
 
+  // The metadata lists only the client token kind, though the owner token reads the store.
+  "8.L2045a": ({ exchange, reply }) =>
+    exchange.path.startsWith(METADATA_PATH) && reply.status === 200
+      ? withJson(reply, { ...parsed(reply), pdpp_token_kinds_supported: ["client"] })
+      : undefined,
+
+  // The metadata says owner tokens cannot read through the client query endpoints, though they do with no grant.
+  "8.L2046a": ({ exchange, reply }) =>
+    exchange.path.startsWith(METADATA_PATH) && reply.status === 200
+      ? withJson(reply, { ...parsed(reply), pdpp_self_export_supported: false })
+      : undefined,
+
   // The metadata omits authorization_servers although the issuer set is enumerable.
   "8.L2054a": ({ exchange, reply }) => {
     if (!exchange.path.startsWith(METADATA_PATH) || reply.status !== 200) {

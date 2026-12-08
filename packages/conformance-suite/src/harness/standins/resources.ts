@@ -191,11 +191,18 @@ export async function startResourceStandIn(names: ResourceNames = DEFAULT_NAMES)
         ? Buffer.from(raw.toString("utf8").replaceAll(peer.url, frontUrl))
         : raw;
     const reply = { status: upstream.status, headers: outHeaders, body };
-    // The authorization server stays at the peer's own origin; only the resource moves behind this front.
+    // The authorization server stays at the peer's own origin; only the resource moves behind this front. The front
+    // also serves owner-token reads of the client query endpoints with no client grant, so its metadata says it
+    // accepts the owner kind and supports self-export, where the peer it fronts declares neither.
     if (exchange.path.startsWith("/.well-known/oauth-protected-resource") && upstream.ok) {
       return jsonReply(
         200,
-        { ...object(JSON.parse(body.toString("utf8"))), authorization_servers: [peer.url] },
+        {
+          ...object(JSON.parse(body.toString("utf8"))),
+          authorization_servers: [peer.url],
+          pdpp_token_kinds_supported: ["owner", "client"],
+          pdpp_self_export_supported: true,
+        },
         outHeaders
       );
     }
