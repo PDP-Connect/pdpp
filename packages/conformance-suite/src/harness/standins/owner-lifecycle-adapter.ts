@@ -63,17 +63,23 @@ export async function openStandInOwnerLifecycle(
 
   const queryFor = (scope: OwnerEndingScope) =>
     "grantId" in scope ? { grant_id: scope.grantId } : { client_id: scope.clientId };
+  const endpoint = (route: string) => new URL(`${OWNER_HISTORY_PREFIX}${route}`, peer.url).href;
   const interactive: OwnerEndingSurface = {
+    id: "owner-review",
+    endpoint: endpoint("ending"),
     kind: "interactive",
     review: (scope) => ownerRequest("ending", queryFor(scope)),
     submit: (scope, choices) => ownerRequest("ending", queryFor(scope), choices),
   };
   const programmatic: OwnerEndingSurface = {
+    id: "owner-api",
+    endpoint: endpoint("end-at-api"),
     kind: "programmatic",
     submit: (scope, choices) => ownerRequest("end-at-api", queryFor(scope), choices),
   };
 
   const family = peer.tokenLifecycle;
+  const readEndpoint = new URL("/v1/streams/fixture_stream/records", peer.url).href;
   const ordinaryRead = ({ accessToken }: LifecycleGrantFixture) =>
     requestCore(peer.url, "/v1/streams/fixture_stream/records", { token: accessToken });
   async function exchange(
@@ -165,8 +171,13 @@ export async function openStandInOwnerLifecycle(
       tokenExpiresAt: now + token.expires_in * 1000,
       issuedGrant: grant,
       ...(response.evidence.request && { tokenRequest: response.evidence.request }),
+
+      issuanceCapture: response,
     };
   };
+
+  const recoverWithCapture: NonNullable<OwnerLifecycleFixture["recoverWithCapture"]> = (clientId, ids) =>
+    exchange({ type: LIFECYCLE_RECOVERY, grant_ids: ids }, clientId);
 
   return {
     metadataUrl: family.metadataUrl,
@@ -186,8 +197,9 @@ export async function openStandInOwnerLifecycle(
       }
     },
     issue,
+    recoverWithCapture,
     async recover(clientId, ids) {
-      const reply = await exchange({ type: LIFECYCLE_RECOVERY, grant_ids: ids }, clientId);
+      const reply = await recoverWithCapture(clientId, ids);
       return {
         status: reply?.status ?? 0,
         body: reply?.json,
@@ -224,6 +236,26 @@ export async function openStandInOwnerLifecycle(
         return Promise.resolve();
       },
       introspect: (token) => ownerRequest("introspection", undefined, { token }),
+
+      captures: {
+        endingInventory: () => ownerRequest("inventory"),
+        endpoints: {
+          inventory: endpoint("inventory"),
+          issuance: new URL(FIXTURE_AS_PATHS.token, peer.url).href,
+          read: readEndpoint,
+          introspection: endpoint("introspection"),
+          instruction: endpoint("instruction"),
+          securityEnd: endpoint("security"),
+          erasure: endpoint("erasure"),
+          security: endpoint("security"),
+          decommission: endpoint("decommission"),
+        },
+        instructionFailureDomains: ["instruction journal write and volatile grant ending state"],
+        processing: {
+          supported: false,
+          source: "The synthetic stand-in deployment registers no processing permission profile.",
+        },
+      },
       endingSurfaces: [interactive, programmatic],
       view: (view) => ownerRequest(view),
       instruction: (grantId) => ownerRequest("instruction", { grant_id: grantId }),
@@ -232,10 +264,17 @@ export async function openStandInOwnerLifecycle(
       openDirectReads: () => {
         history.enable();
         return Promise.resolve({
-          paths: [{ kind: "ordinary", read: ordinaryRead }],
+          paths: [{ id: "ordinary-record", kind: "ordinary", endpoint: readEndpoint, read: ordinaryRead }],
+          endpoints: {
+            inventory: endpoint("direct-read-paths"),
+            ledger: endpoint("terminal-ledger"),
+            durability: endpoint("durability"),
+            trace: endpoint("direct-read-trace"),
+          },
+          inventory: () => ownerRequest("direct-read-paths"),
           ledger: () => ownerRequest("terminal-ledger"),
           durability: () => ownerRequest("durability"),
-          trace: (id) => Promise.resolve(history.trace(id)),
+          trace: (id) => ownerRequest("direct-read-trace", { request_id: id }),
           snapshot: history.snapshot,
           restore: history.restore,
           loseCurrencyWitness: () => {

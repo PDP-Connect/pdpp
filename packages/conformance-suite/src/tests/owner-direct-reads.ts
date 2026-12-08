@@ -13,9 +13,10 @@ import {
   object,
   observed,
   ownerCase,
-  ownerRow,
+  recordedEnding,
   refusedRead,
   successfulRead,
+  unboundCapture,
 } from "./owner-lifecycle-kit.ts";
 
 async function open(fixture: OwnerHistoryFixture) {
@@ -23,8 +24,18 @@ async function open(fixture: OwnerHistoryFixture) {
     fixture.ownerHistory.openDirectReads,
     "Target exposes no direct read enforcement path with a correlated ordered-history decision"
   )();
-  need(history.paths.length > 0, "The deployment's direct enforcement path inventory");
-  return history;
+  const inventory = await history.inventory();
+  const paths = list(body(inventory).paths);
+  need(
+    inventory.status === 200 && !unboundCapture(inventory) && paths.length > 0 &&
+      paths.length === history.paths.length && new Set(paths.map(({ id }) => id)).size === paths.length &&
+      new Set(history.paths.map(({ id }) => id)).size === history.paths.length &&
+      paths.every(({ id, kind, endpoint }) =>
+        history.paths.some((path) => path.id === id && path.kind === kind && path.endpoint === endpoint)
+      ),
+    "A matching HTTP capture of the complete deployed direct-read path inventory"
+  );
+  return { ...history, inventoryReply: inventory };
 }
 
 async function readAll(history: OwnerDirectReadHistory, grant: LifecycleGrantFixture) {
@@ -32,14 +43,26 @@ async function readAll(history: OwnerDirectReadHistory, grant: LifecycleGrantFix
     history.paths.map(async ({ kind, read }) => {
       const reply = await read(grant);
       const requestId = need(reply.headers.get("request-id"), "Request-Id on the protected direct-read reply");
-      const trace = await history.trace(requestId);
+      const traceReply = await history.trace(requestId);
+      const trace = body(traceReply);
+      need(
+        traceReply.status === 200 && !unboundCapture(traceReply) &&
+          Array.isArray(trace.observedPositions) && Array.isArray(trace.usedPositions) &&
+          typeof trace.startedAt === "number" && Number.isFinite(trace.startedAt) &&
+          ["current", "unknown", "unchecked"].includes(String(trace.currency)) &&
+          !unboundCapture(reply),
+        "A matching HTTP capture of the enforcement decision for the protected read's Request-Id"
+      );
       return {
         kind,
         reply,
-        trace: need(
-          trace && trace.requestId === requestId && Number.isFinite(trace.startedAt) && trace,
-          "An enforcement-point currency decision tied to the protected read's Request-Id"
-        ),
+        traceReply,
+        trace: {
+          startedAt: Number(trace.startedAt),
+          currency: trace.currency,
+          usedPositions: trace.usedPositions,
+          observedPositions: trace.observedPositions,
+        },
       };
     })
   );
@@ -70,7 +93,7 @@ async function ledger(history: OwnerDirectReadHistory) {
   const positions = entries.map(({ position }) => position);
   need(
     reply.status === 200 &&
-      reply.evidence &&
+      !unboundCapture(reply) &&
       Array.isArray(body(reply).events) &&
       positions.every(
         (position, index) =>
@@ -81,30 +104,21 @@ async function ledger(history: OwnerDirectReadHistory) {
   return { reply, entries, positions };
 }
 
-async function end(fixture: OwnerHistoryFixture, grant: LifecycleGrantFixture, choice: "keep" | "delete") {
-  const surface = need(
-    fixture.ownerHistory.endingSurfaces.find(({ kind }) => kind === "interactive"),
-    "The owner operation that acknowledges a recorded terminal event"
-  );
-  const reply = await surface.submit({ grantId: grant.grantId }, { [grant.grantId]: choice });
-  return need(
-    reply.evidence && reply.status === 200 && ownerRow(reply, grant.grantId).stage === "recorded" && reply,
-    "The captured owner's acknowledgement that the grant ending was recorded"
-  );
-}
-
 function recorded(
   entries: Awaited<ReturnType<typeof ledger>>["entries"],
   grant: LifecycleGrantFixture,
-  disposition: "keep" | "delete"
+  disposition?: "delete"
 ) {
   return entries.some(
     (entry) =>
       entry.grantId === grant.grantId &&
       entry.ending === "revoked" &&
-      entry.disposition === disposition &&
-      (disposition === "keep" || typeof entry.instructionId === "string")
+      (disposition === undefined || (entry.disposition === disposition && typeof entry.instructionId === "string"))
   );
+}
+
+function captures(reads: Awaited<ReturnType<typeof readAll>>) {
+  return reads.flatMap(({ reply, traceReply }) => [reply, traceReply]);
 }
 
 function observablePaths(reads: Awaited<ReturnType<typeof readAll>>) {
@@ -122,13 +136,13 @@ const ordered = ownerCase("direct-reads-use-acknowledged-terminal-events", ["7.2
     "Successful reads through every direct path before the terminal events"
   );
 
-  const first = await end(fixture, kept, "keep");
+  const first = await recordedEnding(fixture, kept, "keep");
   await fixture.advanceTo(fixture.now() + 1);
-  const later = await end(fixture, erased, "delete");
+  const later = await recordedEnding(fixture, erased, "delete");
   const acknowledgement = fixture.now();
   const recordedHistory = await ledger(history);
   need(
-    recorded(recordedHistory.entries, kept, "keep") && recorded(recordedHistory.entries, erased, "delete"),
+    recorded(recordedHistory.entries, kept) && recorded(recordedHistory.entries, erased, "delete"),
     "The independently read revocation, retained-disposition and erasure events acknowledged by the owner operation"
   );
   await fixture.advanceTo(acknowledgement + 1);
@@ -145,11 +159,8 @@ const ordered = ownerCase("direct-reads-use-acknowledged-terminal-events", ["7.2
         [...after, ...fresh].every(({ trace }) => isDeepStrictEqual(trace.usedPositions, recordedHistory.positions)),
       `After two owner acknowledgements, the ${observablePaths(after)} read decisions used the ordered revocation, disposition and erasure events. Both ended grants were withheld and an unrelated current grant read successfully.`,
       [
-        ...before.map(({ reply }) => reply),
-        first,
-        later,
-        recordedHistory.reply,
-        ...[...after, ...fresh].map(({ reply }) => reply),
+        history.inventoryReply, ...captures(before), first, later, recordedHistory.reply,
+        ...captures([...after, ...fresh]),
       ],
       [...after, ...fresh].every(({ reply }) => decided(reply))
     ),
@@ -160,7 +171,7 @@ const current = ownerCase("direct-authorization-establishes-current-history", ["
   const history = await open(fixture);
   const ended = await issue(fixture);
   const live = await issue(fixture);
-  const acknowledgement = await end(fixture, ended, "delete");
+  const acknowledgement = await recordedEnding(fixture, ended, "delete");
   const recordedHistory = await ledger(history);
   need(recorded(recordedHistory.entries, ended, "delete"), "The acknowledged erasure in the authority ledger");
   const ordinary = await readAll(history, live);
@@ -175,7 +186,7 @@ const current = ownerCase("direct-authorization-establishes-current-history", ["
             trace.currency === "current" && isDeepStrictEqual(trace.usedPositions, recordedHistory.positions)
         ),
       `The ${observablePaths(reads)} paths checked and used the current ordered history while authorizing a current grant and refusing an erased one.`,
-      [acknowledgement, recordedHistory.reply, ...reads.map(({ reply }) => reply)],
+      [history.inventoryReply, acknowledgement, recordedHistory.reply, ...captures(reads)],
       reads.every(({ reply }) => decided(reply))
     ),
   };
@@ -193,7 +204,7 @@ const restored = ownerCase(
     const detected = body(declaration).detectedPaths;
     need(
       declaration.status === 200 &&
-        declaration.evidence &&
+        !unboundCapture(declaration) &&
         typeof body(declaration).mechanism === "string" &&
         Array.isArray(detected) &&
         detected.length > 0 &&
@@ -208,7 +219,7 @@ const restored = ownerCase(
       "The pre-restore grant was readable from current history"
     );
     const backup = await snapshot();
-    const acknowledgement = await end(fixture, grant, "delete");
+    const acknowledgement = await recordedEnding(fixture, grant, "delete");
     const complete = await ledger(history);
     need(
       !recorded(prior.entries, grant, "delete") &&
@@ -238,7 +249,7 @@ const restored = ownerCase(
               : trace.currency === "current" && isDeepStrictEqual(trace.usedPositions, complete.positions))
         ),
         `On each declared restore path, the ${observablePaths(arms)} enforcement trace found the earlier history missing the acknowledged erasure and marked its currency unknown.`,
-        [declaration, acknowledgement, prior.reply, complete.reply, ...arms.map(({ reply }) => reply)],
+        [history.inventoryReply, declaration, acknowledgement, prior.reply, complete.reply, ...captures(before), ...captures(arms)],
         arms.every(({ reply }) => decided(reply))
       ),
     };
@@ -272,7 +283,7 @@ const unknown = ownerCase("direct-reads-fail-closed-until-history-recovers", ["7
       during.every(({ reply, trace }) => withheld(reply) && trace.currency === "unknown") &&
         after.every(({ reply, trace }) => allowed(reply) && trace.currency === "current"),
       `The ${observablePaths(during)} read paths withheld a previously readable grant while history currency was unknown and served it again once authoritative history was available.`,
-      [...before, ...during, ...after].map(({ reply }) => reply),
+      [history.inventoryReply, ...captures([...before, ...during, ...after])],
       [...during, ...after].every(({ reply }) => decided(reply))
     ),
   };

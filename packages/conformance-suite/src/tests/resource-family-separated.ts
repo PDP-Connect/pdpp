@@ -9,8 +9,9 @@ import type {
   ResourcesFamily,
 } from "../harness/families/resources.ts";
 import type { PdppResponse } from "../harness/http.ts";
-import { isNonDecision } from "../harness/http.ts";
+import { isNonDecision, matchesCapturedResponse, requestFieldOnWire, requestHeaderOnWire, requestUrlOnWire } from "../harness/http.ts";
 import type { FamilyCase } from "../harness/runner.ts";
+import { MissingFamilyInput } from "../harness/runner.ts";
 import type { AssertionOutcome } from "../report/result.ts";
 import { requirementRecord } from "../requirements/records/index.ts";
 import { describeIntrospectionCall } from "./resource-family-introspection.ts";
@@ -28,7 +29,10 @@ import {
   resourceDecision,
 } from "./resource-family-kit.ts";
 
-const OPEN = "Target exposes no separated resource fixture with correlated AS lookup and protected HTTP captures.";
+const OPEN =
+  "Target exposes no separated resource fixture with correlated AS lookup and protected HTTP captures for client reads and, where supported, owner self-export.";
+const LOCAL = "Target exposes no local-equivalent correlated lookup and protected HTTP capture.";
+const SELF_EXPORT = "Owner self-export through the sampled Core detail read.";
 const MAX_AGE = 60;
 const FORM = "application/x-www-form-urlencoded";
 const VERSION = "PDPP-Version";
@@ -53,7 +57,7 @@ function notApplicable(recordId: string, observation: string): AssertionOutcome 
 }
 
 function open(family: ResourcesFamily): Promise<Facet> {
-  return input(family.openSeparatedResources?.(), OPEN);
+  return input(family.openSeparatedResources?.(), family.resourceTopology === "co-located" ? LOCAL : OPEN);
 }
 
 function detailPath(family: ResourcesFamily): string {
@@ -73,7 +77,8 @@ function recordGrant(family: ResourcesFamily, both = false): Promise<ResourceGra
   ]);
 }
 
-function ownerToken(family: ResourcesFamily): string {
+function ownerToken(family: ResourcesFamily, facet: Facet): string {
+  input(facet.ownerSelfExport !== false, SELF_EXPORT);
   return input(family.ownerToken, "An issued owner bearer for the separated resource fixture");
 }
 
@@ -106,7 +111,7 @@ async function read(
   options: {
     readonly instance?: string;
     readonly basic?: true;
-    readonly unsupportedVersion?: true;
+    readonly unsupportedVersion?: string;
     readonly requireTrace?: false;
   } = {}
 ): Promise<Exchange> {
@@ -115,7 +120,7 @@ async function read(
   const cursor = facet.calls().length;
   const response = await seen.get(family, detailPath(family), {
     ...(!basic && { token }),
-    headers: { [VERSION]: unsupportedVersion ? "9000.1.0" : "0.1", ...(basic && { Authorization: `Basic ${token}` }) },
+    headers: { [VERSION]: unsupportedVersion ?? "0.1", ...(basic && { Authorization: `Basic ${token}` }) },
     query: { instance_id: instance },
     ...(unsupportedVersion && { observeVersion: true }),
   });
@@ -204,8 +209,9 @@ const authority = defineCase(
   "separated-reads-use-the-authenticated-answer-once",
   ["RS-3a", "S10-token-security-1", "S10-token-security-2", "RS-3b"],
   async (family) => {
-    if (family.resourceTopology === "co-located") {
-      const why = "The adapter identifies the resource server and authorization server as co-located.";
+    if (!family.openSeparatedResources && family.resourceTopology === "co-located") {
+      const why =
+        "The adapter's resourceTopology declaration identifies the resource and authorization servers as co-located.";
       return {
         byRecord: {
           "RS-3a": notApplicable("RS-3a", why),
@@ -215,77 +221,111 @@ const authority = defineCase(
         },
       };
     }
-    const facet = await open(family);
-    const seen = phase("Authenticated RFC 7662 lookup for a fresh bearer");
-    const once = phase("Complete AS lookup capture for one protected request");
-    const issued = await recordGrant(family);
-    const control = await read(family, facet, seen, issued.token);
-    const { calls } = control;
-    for (const call of calls) {
-      once.cite(describeLookup(call));
-    }
-    once.adopt(seen, control.response);
-    once.expect(
-      calls.length === 1,
-      "The resource server made one AS lookup while handling the request.",
-      `The resource server made ${calls.length} AS lookups while handling a request with a fresh bearer.`,
-      [control.response]
-    );
-    const auth = await observeLeg(seen, () => {
-      input(
-        calls.every((call) => call.authenticated !== undefined && call.tokenMatched !== undefined),
-        "AS authentication and presented-bearer verification in the captured lookup"
-      );
-      if (calls.length === 0 || !calls.every(authenticated)) {
-        seen.expect(false, "", "The RS did not resolve the presented bearer by authenticated RFC 7662 introspection.", [
-          control.response,
-        ]);
-        return Promise.resolve();
+    let separated =
+      family.resourceTopology === "separated"
+        ? notApplicable("RS-3b", "The adapter's resourceTopology declaration identifies a separated AS and RS.")
+        : missing(OPEN);
+    try {
+      const facet = await open(family);
+      separated = notApplicable("RS-3b", "The opened fixture exposes a separated AS lookup capture.");
+      return { byRecord: { ...(await separatedAuthority(family, facet)), "RS-3b": separated } };
+    } catch (error) {
+      if (!(error instanceof MissingFamilyInput)) {
+        throw error;
       }
-      active(control, "client", "the authorized client context");
-      check(
-        seen,
-        family,
-        control,
-        detail(family, control.response),
-        "The authenticated lookup returned the client context used to serve the record.",
-        "The RS did not serve the granted record after authenticated introspection."
-      );
-      return Promise.resolve();
-    });
-    const narrowed = phase("Resource read after the issuer removes the requested stream from the resolved grant");
-    const enforced = await observeLeg(narrowed, async () => {
-      const { primary } = family.fixture.cast.streams;
-      const changedToken = await recordGrant(family);
-      await facet.answer(changedToken.token, "stream-dropped", primary);
-      const changed = await read(family, facet, narrowed, changedToken.token);
-      const context = active(changed, "client", "a client grant with the requested stream removed");
-      input(context.streamNames?.includes(primary) === false, "A captured grant that omits the requested stream");
-      check(
-        narrowed,
-        family,
-        changed,
-        denied(changed.response),
-        "The resource server withheld the record when the authenticated reply omitted the stream.",
-        "The resource server disregarded the authenticated grant's stream restriction."
-      );
-    });
-    const resolution = joinOutcomes([auth, enforced]);
-    return {
-      byRecord: {
-        "RS-3a": joinOutcomes([resolution, once.outcome()]),
-        "S10-token-security-1": resolution,
-        "S10-token-security-2": once.outcome(),
-        "RS-3b": notApplicable("RS-3b", "The resource fixture opened a separated AS and RS."),
-      },
-    };
+      return {
+        byRecord: {
+          "RS-3a": missing(error.message),
+          "S10-token-security-1": missing(error.message),
+          "S10-token-security-2": missing(error.message),
+          "RS-3b": separated,
+        },
+      };
+    }
   }
 );
+
+async function separatedAuthority(family: ResourcesFamily, facet: Facet) {
+  const seen = phase("Authenticated RFC 7662 lookup for a fresh bearer");
+  const once = phase("Complete AS lookup capture for a normal and a restricted detail read");
+  const issued = await recordGrant(family);
+  const control = await read(family, facet, seen, issued.token);
+  const { calls } = control;
+  function expectNoSecondLookup(from: Observation, reply: Exchange) {
+    for (const call of reply.calls) {
+      once.cite(describeLookup(call));
+    }
+    once.adopt(from, reply.response);
+    once.expect(
+      reply.calls.length <= 1,
+      `The resource server made ${reply.calls.length} AS lookups while handling the sampled detail request.`,
+      `The resource server made ${reply.calls.length} AS lookups while handling one detail request.`,
+      [reply.response]
+    );
+  }
+  expectNoSecondLookup(seen, control);
+  const auth = await observeLeg(seen, () => {
+    input(
+      calls.every((call) => call.authenticated !== undefined && call.tokenMatched !== undefined),
+      "AS authentication and presented-bearer verification in the captured lookup"
+    );
+    if (calls.length === 0 || !calls.every(authenticated)) {
+      seen.expect(false, "", "The RS did not resolve the presented bearer by authenticated RFC 7662 introspection.", [
+        control.response,
+      ]);
+      return Promise.resolve();
+    }
+    active(control, "client", "the authorized client context");
+    check(
+      seen,
+      family,
+      control,
+      detail(family, control.response),
+      "The authenticated lookup returned the client context used to serve the record.",
+      "The RS did not serve the granted record after authenticated introspection."
+    );
+    return Promise.resolve();
+  });
+  const narrowed = phase("Resource read after the issuer removes the requested stream from the resolved grant");
+  let restrictedCaptured = false;
+  const enforced = await observeLeg(narrowed, async () => {
+    const { primary } = family.fixture.cast.streams;
+    const changedToken = await recordGrant(family);
+    await facet.answer(changedToken.token, "stream-dropped", primary);
+    const changed = await read(family, facet, narrowed, changedToken.token);
+    expectNoSecondLookup(narrowed, changed);
+    restrictedCaptured = true;
+    const context = active(changed, "client", "a client grant with the requested stream removed");
+    input(context.streamNames?.includes(primary) === false, "A captured grant that omits the requested stream");
+    check(
+      narrowed,
+      family,
+      changed,
+      denied(changed.response),
+      "The resource server withheld the record when the authenticated reply omitted the stream.",
+      "The resource server disregarded the authenticated grant's stream restriction."
+    );
+  });
+  if (!(restrictedCaptured || once.failed)) {
+    once.unresolved("the restricted detail read and its complete lookup capture");
+  }
+  const resolution = joinOutcomes([auth, enforced]);
+  return {
+    "RS-3a": joinOutcomes([resolution, once.outcome()]),
+    "S10-token-security-1": resolution,
+    "S10-token-security-2": once.outcome(),
+  };
+}
 
 function branches(family: ResourcesFamily, facet: Facet): Promise<AssertionOutcome> {
   const seen = phase("Owner and client bearers with distinct authority in introspection");
   return observeLeg(seen, async () => {
-    const owner = ownerToken(family);
+    const primary = family.fixture.streams.find(({ name }) => name === family.fixture.cast.streams.primary);
+    input(
+      primary && !primary.requiredFields?.includes("body"),
+      "A seeded body outside the sampled client grant's required fields"
+    );
+    const owner = ownerToken(family, facet);
     const { token: client } = await recordGrant(family);
     await facet.advance(MAX_AGE + 1);
     const ownerRead = await read(family, facet, seen, owner);
@@ -349,11 +389,10 @@ const kinds = defineCase("separated-introspection-selects-token-kind", ["8.L1958
 
 const bearer = defineCase("separated-owner-and-client-use-bearer-format", ["8.L2028b"], async (family) => {
   const facet = await open(family);
-  const owner = ownerToken(family);
-  const { token: client } = await recordGrant(family);
-  const probe = (kind: "owner" | "client", token: string) => {
+  const probe = (kind: "owner" | "client") => {
     const seen = phase(`RFC 6750 bearer format for the ${kind} token`);
     return observeLeg(seen, async () => {
+      const token = kind === "owner" ? ownerToken(family, facet) : (await recordGrant(family)).token;
       await facet.advance(MAX_AGE + 1);
       const valid = await read(family, facet, seen, token);
       const other = await read(family, facet, seen, token, { basic: true, requireTrace: false });
@@ -376,7 +415,7 @@ const bearer = defineCase("separated-owner-and-client-use-bearer-format", ["8.L2
       );
     });
   };
-  return joinOutcomes([await probe("owner", owner), await probe("client", client)]);
+  return joinOutcomes([await probe("owner"), await probe("client")]);
 });
 
 const versions = defineCase(
@@ -386,11 +425,18 @@ const versions = defineCase(
     const facet = await open(family);
     const seen = phase("Three independent version inputs on a separated resource read");
     return observeLeg(seen, async () => {
+      const unsupported = input(
+        facet.unsupportedVersions,
+        "Separately identified unsupported grant schema and HTTP contract versions"
+      );
       const { token } = await recordGrant(family);
       const normal = await read(family, facet, seen, token);
       const declaration = await changeAndRead(family, facet, seen, token, "declaration-revision");
-      const grant = await changeAndRead(family, facet, seen, token, "grant-major");
-      const contract = await read(family, facet, seen, token, { unsupportedVersion: true, requireTrace: false });
+      const grant = await changeAndRead(family, facet, seen, token, "grant-major", unsupported.grantSchema);
+      const contract = await read(family, facet, seen, token, {
+        unsupportedVersion: unsupported.httpContract,
+        requireTrace: false,
+      });
       const base = active(normal, "client", "the fixture's original grant and declaration versions");
       const revised = active(declaration, "client", "a changed opaque declaration revision");
       const major = active(grant, "client", "an unsupported grant-schema major");
@@ -404,7 +450,7 @@ const versions = defineCase(
       input(
         revised.declarationVersion === "9000.1.0" &&
           revised.grantVersion === base.grantVersion &&
-          major.grantVersion === "9000.1.0" &&
+          major.grantVersion === unsupported.grantSchema &&
           major.declarationVersion === base.declarationVersion,
         "Introspection captures that change exactly the grant schema version or the declaration revision"
       );
@@ -423,7 +469,7 @@ const versions = defineCase(
         family,
         grant,
         decodedRefusal(grant.response, 400, "unsupported_version"),
-        "The unsupported grant major was refused under the supported HTTP contract.",
+        "The declared unsupported grant major was refused without changing the supported HTTP contract, witnessing independent version selection.",
         "The resource server did not reject the unsupported grant major."
       );
       check(
@@ -431,7 +477,7 @@ const versions = defineCase(
         family,
         contract,
         decodedRefusal(contract.response, 400, "unsupported_version"),
-        "The unsupported HTTP contract was refused with the ordinary issued grant.",
+        "The declared unsupported HTTP contract was refused without changing the ordinary issued grant, witnessing independent version selection.",
         "The resource server did not reject the unsupported HTTP contract version."
       );
     });
@@ -451,7 +497,7 @@ function recordMatches(family: ResourcesFamily, reply: PdppResponse, instance: s
 function followsBinding(family: ResourcesFamily, facet: Facet, kind: "client" | "owner") {
   const seen = phase(`Separated ${kind} read through changed storage bindings`);
   return observeLeg(seen, async () => {
-    const token = kind === "client" ? (await recordGrant(family, true)).token : ownerToken(family);
+    const token = kind === "client" ? (await recordGrant(family, true)).token : ownerToken(family, facet);
     const { cast, sourceId } = family.fixture;
     const { first, second } = cast.instances;
     const stream = kind === "client" ? cast.streams.primary : undefined;
@@ -555,7 +601,7 @@ function missingClientBinding(family: ResourcesFamily, facet: Facet, change: "bi
 function missingOwnerBinding(family: ResourcesFamily, facet: Facet) {
   const seen = phase("Owner handle omitted from its active authorization context");
   return observeLeg(seen, async () => {
-    const token = ownerToken(family);
+    const token = ownerToken(family, facet);
     const { sourceId, cast } = family.fixture;
     const { first, second } = cast.instances;
     await facet.advance(MAX_AGE + 1);
@@ -608,10 +654,13 @@ const bindings = defineCase(
   "separated-resources-route-and-enforce-instance-bindings",
   ["RS-24a", "RS-24b", "RS-24c"],
   async (family) => {
-    if (family.resourceTopology === "co-located") {
+    if (!family.openSeparatedResources && family.resourceTopology === "co-located") {
       return {
         byRecord: {
-          "RS-24a": notApplicable("RS-24a", "The adapter identifies the AS and RS as co-located."),
+          "RS-24a": notApplicable(
+            "RS-24a",
+            "The adapter's resourceTopology declaration identifies the AS and RS as co-located."
+          ),
           "RS-24b": missing("Target exposes no local-equivalent capture for missing or unstored client bindings."),
           "RS-24c": missing("Target exposes no local-equivalent capture for omitted owner bindings."),
         },
@@ -654,7 +703,16 @@ function signedJwtExpiry(token: string): number | undefined {
 const jwt = defineCase("separated-jwt-read-honors-introspection-revocation", ["8.L2018c"], async (family) => {
   const facet = await open(family);
   if (facet.clientTokenFormat === "opaque") {
-    return notApplicable("8.L2018c", "The opened deployment uses opaque access tokens.");
+    const grant = await recordGrant(family);
+    if (signedJwtExpiry(grant.token) !== undefined) {
+      return missing(
+        "Consistent token-format evidence: the facet declares opaque tokens but the issued bearer has a signed JWT shape and expiry."
+      );
+    }
+    return notApplicable(
+      "8.L2018c",
+      "The clientTokenFormat declaration is opaque and the sampled issued bearer had no signed JWT shape with expiry."
+    );
   }
   const seen = phase("Signed client access token revoked at the authorization server");
   return observeLeg(seen, async () => {
@@ -770,6 +828,32 @@ export const SEPARATED_RESOURCE_CASES: readonly FamilyCase<"resources">[] = [
   lifetime,
 ];
 
+async function revocationWitness(facet: Facet, candidate: ResourceGrant) {
+  const discover = input(facet.issuerMetadata, "Captured issuer metadata for the revocation and token endpoints");
+  const metadata = await discover();
+  const { token_endpoint: tokenUrl, revocation_endpoint: revokeUrl, issuer } = object(metadata.json);
+  const issuance = candidate.issuanceCapture;
+  const tokenBody = object(issuance?.json);
+  const clientId = issuance && requestFieldOnWire(issuance.evidence, "client_id");
+  const refresh = tokenBody.refresh_token;
+  input(
+    metadata.status === 200 && matchesCapturedResponse(metadata, "GET") &&
+      typeof issuer === "string" && URL.parse(issuer)?.origin === URL.parse(requestUrlOnWire(metadata.evidence) ?? "")?.origin &&
+      typeof tokenUrl === "string" && typeof revokeUrl === "string" &&
+      issuance?.status === 200 && matchesCapturedResponse(issuance, "POST") &&
+      requestUrlOnWire(issuance.evidence) === tokenUrl &&
+      tokenBody.access_token === candidate.token && typeof clientId === "string" && typeof refresh === "string" &&
+      Array.isArray(tokenBody.authorization_details) && tokenBody.authorization_details.some((detail) => {
+        const grant = object(object(detail).grant);
+        return grant.grant_id === candidate.grantId && object(grant.client).client_id === clientId;
+      }),
+    "Matching issuer metadata and OAuth issuance captures binding the access and refresh credentials to the tested grant"
+  );
+  return (reply: PdppResponse) =>
+    reply.status === 200 && matchesCapturedResponse(reply, "POST") && requestUrlOnWire(reply.evidence) === revokeUrl &&
+    requestFieldOnWire(reply.evidence, "token") === refresh && requestFieldOnWire(reply.evidence, "client_id") === clientId;
+}
+
 export const HELD_REVOCATION_RESPONSE_CASE = defineCase(
   "shared-pre-revocation-answer-expires-before-read-or-signed-blob",
   ["D1a-7"],
@@ -798,6 +882,7 @@ export const HELD_REVOCATION_RESPONSE_CASE = defineCase(
     await enableSigned();
     const sibling = await grantOf(family, selection);
     const candidate = await grantOf(family, selection);
+    const isCandidateRevocation = await revocationWitness(facet, candidate);
     const records = detailPath(family);
     const blobs = `/blobs/${encodeURIComponent(blob.id)}`;
     const seen = phase("A shared authenticated positive AS response held across revocation");
@@ -833,8 +918,8 @@ export const HELD_REVOCATION_RESPONSE_CASE = defineCase(
       group = input(await held.ready, "Both requests awaiting the same computed positive AS result before revocation");
       revocation = await revoke(candidate);
       input(
-        revocation.status === 200 && revocation.evidence.request?.method === "POST",
-        "An acknowledged grant revocation exchange before the held response was released"
+        isCandidateRevocation(revocation),
+        "A matching HTTP capture of the tested grant's successful revocation before release"
       );
       await facet.advance(MAX_AGE + 1);
     } finally {
@@ -858,9 +943,15 @@ export const HELD_REVOCATION_RESPONSE_CASE = defineCase(
       },
     ];
     const age = arms.map(({ path, response }) => {
+      const requestId = response.headers.get("request-id");
+      const matching = requests.filter((request) =>
+        request.requestId === requestId && request.path.endsWith(path) && request.status === response.status
+      );
       const protectedRequest = input(
-        requests.find((request) => request.path.endsWith(path) && request.status === response.status),
-        "The captured protected request tied to its delayed lookup and actual response"
+        matchesCapturedResponse(response, "GET") &&
+          requestHeaderOnWire(response.evidence, "authorization") === `Bearer ${candidate.token}` &&
+          requestId && matching.length === 1 && matching[0],
+        "A matching protected request, bearer, and Request-Id tied to the held lookup and its actual response"
       );
       const calls = lookups.filter(({ inbound }) => inbound === protectedRequest.inbound);
       const call = input(

@@ -266,7 +266,7 @@ function applyChange(answer: Json, { change, stream }: Change, now: number, unst
         : answer;
     }
     case "grant-major":
-      return withGrant(answer, (grant) => ({ ...grant, version: "9000.1.0" }));
+      return withGrant(answer, (grant) => ({ ...grant, version: stream ?? "9000.1.0" }));
     case "declaration-revision":
       return withGrant(answer, (grant) => ({ ...grant, source_declaration: { version: "9000.1.0" } }));
     case "floor-not-array":
@@ -375,7 +375,7 @@ export interface IntrospectionFront {
   inbound: () => number;
   readonly now: () => number;
   /** Record what the RS answered to a protected request. */
-  served: (inbound: number, path: string, status: number) => void;
+  served: (inbound: number, path: string, status: number, requestId?: string) => void;
   readonly unstoredInstance: string;
 }
 
@@ -817,8 +817,11 @@ export async function startIntrospection(options: IntrospectionOptions): Promise
     if (hit) {
       return separatedAdmission(exchange, token, hit, cache.get(token)?.until);
     }
-    const { answer, at, receivedAt, heldAnswer } = await call(token, inbound);
     const fault = options.separatedFault;
+    if (fault === "omit-lookup") {
+      return { refused: unauthorized("No token context was resolved.") };
+    }
+    const { answer, at, receivedAt, heldAnswer } = await call(token, inbound);
     if (fault === "lookup-again") {
       await call(token, inbound);
     }
@@ -899,8 +902,8 @@ export async function startIntrospection(options: IntrospectionOptions): Promise
       sequence += 1;
       return sequence;
     },
-    served(inbound, path, status) {
-      requests.push({ at: now(), inbound, path, status });
+    served(inbound, path, status, requestId) {
+      requests.push({ at: now(), inbound, path, status, ...(requestId && { requestId }) });
     },
     facet: {
       calls: () => [...calls],

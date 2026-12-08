@@ -22,7 +22,7 @@ export function directReadHistory(
   const trace = new Map<string, DirectHistoryDecision>();
 
   function establishCurrency(local: string, authoritative: string | undefined): DirectHistoryDecision["currency"] {
-    if (!restored && witnessReachable && hasFault("skip-direct-history-check")) {
+    if (!restored && witnessReachable && local.length > 0 && hasFault("skip-direct-history-check")) {
       return "unchecked";
     }
     return authoritative === local || (restored && hasFault("trust-restored-history")) ? "current" : "unknown";

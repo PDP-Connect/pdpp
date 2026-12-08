@@ -1061,7 +1061,12 @@ async function startFixture(
   };
   const handleOwnerHistory =
     ownerHistory && options.ownerHistoryToken
-      ? ownerLifecycleRoutes(authorize.grants, options.ownerHistoryToken, (probe) => ownerHistory.fault() === probe)
+      ? ownerLifecycleRoutes(
+          authorize.grants,
+          options.ownerHistoryToken,
+          (probe) => ownerHistory.fault() === probe,
+          options.directReadHistory
+        )
       : undefined;
   const resources = createFixtureResources(
     queryBase,

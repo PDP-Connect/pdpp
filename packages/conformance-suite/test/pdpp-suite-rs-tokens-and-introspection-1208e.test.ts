@@ -128,6 +128,11 @@ test("a target without separated controls names the missing input and a known co
       assert.notEqual(result.cause, "suite");
     }
     const decisions = await runSeparated({ ...absent, resourceTopology: "co-located" });
+    for (const result of decisions) {
+      if (result.outcome === "not-verified") {
+        assert.ok(result.missingInput.includes("local-equivalent"), result.missingInput);
+      }
+    }
     const inapplicable = decisions.filter(({ outcome }) => outcome === "not-applicable");
     assert.deepEqual(
       inapplicable.map(({ caseId }) => caseId.split("@").at(-1)),
@@ -146,6 +151,64 @@ test("a target without separated controls names the missing input and a known co
   }
 });
 
+function resultFor(results: readonly AssertionResult[], id: string) {
+  const result = results.find(
+    ({ caseId }) => caseId.endsWith(`@${id}`) || (!caseId.includes("@") && caseId.startsWith(`${id}/`))
+  );
+  assert.ok(result, id);
+  return result;
+}
+
+test("a separated declaration and an opened seam preserve the co-located exclusion even with missing input", async () => {
+  const fixture = await startResourceStandIn();
+  try {
+    const authority = SEPARATED_RESOURCE_CASES.filter(({ requirements }) =>
+      requirements.some(({ id }) => id === "RS-3b")
+    );
+    const { openSeparatedResources: _open, ...absent } = fixture;
+    const declared = await runSeparated({ ...absent, resourceTopology: "separated" }, authority);
+    assert.equal(resultFor(declared, "RS-3b").outcome, "not-applicable");
+    assert.equal(resultFor(declared, "RS-3a").outcome, "not-verified");
+
+    const opened = await runSeparated({ ...fixture, resourceTopology: "co-located" }, authority);
+    assert.equal(resultFor(opened, "RS-3b").outcome, "not-applicable");
+    assert.equal(resultFor(opened, "RS-3a").outcome, "pass");
+
+    const failedIssue = await runSeparated(
+      {
+        ...fixture,
+        grant: () => Promise.reject(new Error("Fixture cannot issue")),
+      },
+      authority
+    );
+    assert.equal(resultFor(failedIssue, "RS-3b").outcome, "not-applicable");
+    assert.equal(resultFor(failedIssue, "RS-3a").outcome, "not-verified");
+  } finally {
+    await fixture.close();
+  }
+});
+
+test("client-only separated captures preserve client verdicts and name the absent owner operation", async () => {
+  const fixture = await startResourceStandIn();
+  try {
+    const open = fixture.openSeparatedResources;
+    assert.ok(open);
+    const decisions = await runSeparated({
+      ...fixture,
+      openSeparatedResources: async () => ({ ...(await open()), ownerSelfExport: false }),
+    });
+    assert.equal(resultFor(decisions, "RS-3a").outcome, "pass");
+    assert.equal(resultFor(decisions, "RS-24b").outcome, "pass");
+    for (const id of ["8.L1958a", "RS-4", "8.L2028b", "RS-24a", "RS-24c"]) {
+      const result = resultFor(decisions, id);
+      assert.equal(result.outcome, "not-verified", id);
+      assert.ok(result.missingInput.includes("self-export"), result.missingInput);
+    }
+  } finally {
+    await fixture.close();
+  }
+});
+
 const faults: readonly {
   fault: SeparatedResourceFault;
   fails: readonly string[];
@@ -153,6 +216,7 @@ const faults: readonly {
 }[] = [
   { fault: "authenticate-protected-token", fails: ["RS-3a", "S10-token-security-1"], sibling: "S10-token-security-2" },
   { fault: "enforce-issued-grant", fails: ["RS-3a", "S10-token-security-1"], sibling: "S10-token-security-2" },
+  { fault: "omit-lookup", fails: ["RS-3a", "S10-token-security-1"], sibling: "S10-token-security-2" },
   { fault: "lookup-again", fails: ["RS-3a", "S10-token-security-2"], sibling: "S10-token-security-1" },
   { fault: "derive-kind-locally", fails: ["8.L1958a", "RS-4"], sibling: "8.L2028b" },
   { fault: "accept-unknown-kind", fails: ["RS-4"], sibling: "8.L1958a" },
@@ -209,14 +273,12 @@ for (const fault of [undefined, "accept-late-held-answer-for-record", "accept-la
     const fixture = await startResourceStandIn(undefined, undefined, fault ? { separated: fault } : {});
     t.after(fixture.close);
     const scenario = FAMILY_CASES.resources?.find(({ requirements }) => requirements.some(({ id }) => id === "D1a-7"));
-    const sibling = SEPARATED_RESOURCE_CASES.find(({ requirements }) =>
-      requirements.some(({ id }) => id === "S10-token-security-5")
-    );
-    assert.ok(scenario && sibling);
-    const [result] = await runFamilyAssertions(scenario, { families: { resources: fixture } });
-    assert.equal(result?.outcome, fault ? "fail" : "pass", JSON.stringify(result));
-    const [other] = await runFamilyAssertions(sibling, { families: { resources: fixture } });
-    assert.equal(other?.outcome, "pass", JSON.stringify(other));
+    assert.ok(scenario);
+    const decisions = await runSeparated(fixture, [...SEPARATED_RESOURCE_CASES, scenario]);
+    const result = resultFor(decisions, "D1a-7");
+    assert.equal(result.outcome, fault ? "fail" : "pass", JSON.stringify(result));
+    assert.deepEqual(decisions.filter(({ outcome }) => outcome === "fail").map(({ caseId }) => caseId),
+      fault ? [result.caseId] : []);
     if (!fault) {
       const { openSeparatedResources: _open, ...absent } = fixture;
       const [missing] = await runFamilyAssertions(scenario, { families: { resources: absent } });
@@ -226,3 +288,76 @@ for (const fault of [undefined, "accept-late-held-answer-for-record", "accept-la
     }
   });
 }
+
+test("independent version controls use the configured unsupported values", async (t) => {
+  const fixture = await startResourceStandIn();
+  t.after(fixture.close);
+  const open = fixture.openSeparatedResources;
+  assert.ok(open);
+  const cases = SEPARATED_RESOURCE_CASES.filter(({ requirements }) => requirements.some(({ id }) => id === "7-1469-1"));
+  const withoutExclusions = await runSeparated(
+    {
+      ...fixture,
+      openSeparatedResources: async () => {
+        const { unsupportedVersions: _versions, ...facet } = await open();
+        return facet;
+      },
+    },
+    cases
+  );
+  const missing = resultFor(withoutExclusions, "7-1469-1");
+  assert.equal(missing.outcome, "not-verified");
+  assert.ok(missing.missingInput.includes("unsupported grant schema and HTTP contract versions"));
+  const observed = await runSeparated(
+    {
+      ...fixture,
+      openSeparatedResources: async () => ({
+        ...(await open()),
+        unsupportedVersions: { grantSchema: "2.0.0", httpContract: "2.0" },
+      }),
+    },
+    cases
+  );
+  assert.equal(resultFor(observed, "7-1469-1").outcome, "pass");
+});
+
+test("an opaque declaration cannot exclude an observed signed JWT", async (t) => {
+  const fixture = await startResourceStandIn();
+  t.after(fixture.close);
+  const open = fixture.openSeparatedResources;
+  assert.ok(open);
+  const cases = SEPARATED_RESOURCE_CASES.filter(({ requirements }) => requirements.some(({ id }) => id === "8.L2018c"));
+  const replies = await runSeparated(
+    {
+      ...fixture,
+      openSeparatedResources: async () => ({ ...(await open()), clientTokenFormat: "opaque" }),
+    },
+    cases
+  );
+  const verdict = resultFor(replies, "8.L2018c");
+  assert.equal(verdict.outcome, "not-verified");
+  assert.ok(verdict.missingInput.includes("issued bearer has a signed JWT shape"));
+});
+
+test("an owner comparison needs a seeded body outside the granted required fields", async (t) => {
+  const fixture = await startResourceStandIn();
+  t.after(fixture.close);
+  const cases = SEPARATED_RESOURCE_CASES.filter(({ requirements }) => requirements.some(({ id }) => id === "8.L1958a"));
+  const replies = await runSeparated(
+    {
+      ...fixture,
+      fixture: {
+        ...fixture.fixture,
+        streams: fixture.fixture.streams.map((stream) =>
+          stream.name === fixture.fixture.cast.streams.primary
+            ? { ...stream, requiredFields: [...(stream.requiredFields ?? []), "body"] }
+            : stream
+        ),
+      },
+    },
+    cases
+  );
+  const verdict = resultFor(replies, "8.L1958a");
+  assert.equal(verdict.outcome, "not-verified");
+  assert.ok(verdict.missingInput.includes("body outside the sampled client grant"));
+});

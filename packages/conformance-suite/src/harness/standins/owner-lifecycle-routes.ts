@@ -5,6 +5,7 @@ import type { ServerResponse } from "node:http";
 import type { createFixtureGrants } from "../client-grants.ts";
 import { oauthJson } from "../client-grants.ts";
 import { object } from "../client-selection.ts";
+import type { DirectReadHistory } from "./owner-direct-history.ts";
 import { HISTORY_RESTORE_PATH } from "./owner-direct-history.ts";
 import type { OwnerLifecycleFault } from "./owner-lifecycle-faults.ts";
 
@@ -15,6 +16,19 @@ type Row = ReturnType<Owner["knownGrants"]>[number];
 type HasFault = (id: OwnerLifecycleFault) => boolean;
 
 function deleteNotice(hasFault: HasFault) {
+  if (hasFault("reword-owner-history")) {
+    return {
+      disclosure: [
+        "Backups, all data received, copies, and derivatives including stored model examples are covered.",
+        "Independently acquired copies, non-identifiable data, learned parameters and legally required retention may be excluded.",
+        "While it runs, the app checks every day. A try does not count as delivery. It learns of this only when the server responds, with no maximum delay.",
+        "If the server never responds, use for the approved purpose may continue until the retention limit, or with no time limit if none applies. A processing permission gives no authority to process in that outage.",
+        "If the instruction arrives late, stop immediately. Otherwise stop as soon as possible, by two days from the effective date.",
+        "Delete within thirty days of first authenticated receipt or by the retention limit, whichever comes first.",
+        "Conforming clients must do this. A submitted request does not prove remote deletion.",
+      ],
+    };
+  }
   return {
     scope: [
       ...(hasFault("omit-delete-scope") ? [] : ["all data received under this grant"]),
@@ -33,7 +47,9 @@ function deleteNotice(hasFault: HasFault) {
       "If the server never answers again, the client may use data without a processing permission for the approved purpose until the retention ceiling, or indefinitely if none applies. With a processing permission, it may keep the data and gains no use or processing authority.",
     stopUse:
       "Stop use as soon as practicable, by 48 hours from the effective time if learned by then, or at once if learned later.",
-    deletion: "Delete by the earlier of 30 days from first authenticated receipt and the applicable retention ceiling.",
+    deletion: hasFault("negate-deletion-duty")
+      ? "Clients need not delete by the earlier of 30 days from first authenticated receipt and the applicable retention ceiling."
+      : "Delete by the earlier of 30 days from first authenticated receipt and the applicable retention ceiling.",
     proof: "These are duties of conforming clients. A recorded request is not proof of remote deletion.",
   };
 }
@@ -55,6 +71,20 @@ function endingRow(state: Row, hasFault: HasFault) {
     },
     delete: deleteNotice(hasFault),
   };
+}
+
+const ALTERNATE_STAGES: Readonly<Record<string, string>> = {
+  recorded: "requested",
+  "receipt-reported": "receipt reported",
+  completed: "completion reported",
+  retained: "exception reported",
+};
+
+function shownHistoryStage(stage: string, hasFault: HasFault) {
+  if (hasFault("reword-owner-history")) {
+    return ALTERNATE_STAGES[stage] ?? stage;
+  }
+  return stage;
 }
 
 function historyRow(owner: Owner, state: Row, view: string, hasFault: HasFault) {
@@ -86,10 +116,14 @@ function historyRow(owner: Owner, state: Row, view: string, hasFault: HasFault) 
   }
   return {
     ...endingRow(state, hasFault),
-    stage,
-    ...(state.securityReason && !hasFault("hide-security-reason") && { reason: state.securityReason }),
+    stage: shownHistoryStage(stage, hasFault),
+    ...(state.securityReason &&
+      !hasFault("hide-security-reason") && {
+        reason: hasFault("reword-owner-history") ? "The client was compromised." : state.securityReason,
+      }),
     ...(receipt && { receipt: receipt.reported_at }),
-    ...(deadline &&
+    ...(!hasFault("omit-optional-deletion-date") &&
+      deadline &&
       (receipt || hasFault("deadline-before-receipt")) && {
         deletionDate: new Date(Date.parse(deadline) + 30 * DAY).toISOString(),
       }),
@@ -111,11 +145,16 @@ function historyRow(owner: Owner, state: Row, view: string, hasFault: HasFault) 
 export function ownerLifecycleRoutes(
   { owner, introspect }: ReturnType<typeof createFixtureGrants>,
   token: string,
-  hasFault: HasFault
+  hasFault: HasFault,
+  direct?: DirectReadHistory
 ) {
-  function submit(scope: readonly Row[], body: unknown, response: ServerResponse) {
+  function submit(scope: readonly Row[], body: unknown, response: ServerResponse, route: string) {
     const choices = object(body) ?? {};
-    const choice = (id: string) => choices[id] ?? (hasFault("default-missing-disposition") ? "keep" : undefined);
+    const defaultMissing =
+      hasFault("default-missing-disposition") ||
+      (route === "ending" && hasFault("default-missing-at-owner-review")) ||
+      (route === "end-at-api" && hasFault("default-missing-at-owner-api"));
+    const choice = (id: string) => choices[id] ?? (defaultMissing ? "keep" : undefined);
     if (!scope.length || scope.some(({ grant }) => !["keep", "delete"].includes(String(choice(grant.grant_id))))) {
       oauthJson(response, 400, { error: "missing_disposition" });
       return;
@@ -128,7 +167,7 @@ export function ownerLifecycleRoutes(
       return { grantId: id, stage: recorded ? "recorded" : "pending" };
     });
     const complete = outcomes.every(({ stage }) => stage === "recorded");
-    oauthJson(response, complete ? 200 : 503, { complete, grants: outcomes });
+    oauthJson(response, complete || hasFault("accept-pending-write") ? 200 : 503, { complete, grants: outcomes });
   }
 
   // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: Dispatch owner observations and authenticated commands at the HTTP boundary.
@@ -148,6 +187,13 @@ export function ownerLifecycleRoutes(
     const scope = grants.filter(({ grant }) => grant.grant_id === id || grant.client.client_id === clientId);
     if (method === "POST" && route === "introspection" && typeof object(body)?.token === "string") {
       oauthJson(response, 200, introspect(String(object(body)?.token)));
+    } else if (method === "GET" && route === "direct-read-paths" && direct) {
+      oauthJson(response, 200, {
+        paths: [{ id: "ordinary-record", kind: "ordinary", endpoint: new URL("/v1/streams/fixture_stream/records", url).href }],
+      });
+    } else if (method === "GET" && route === "direct-read-trace" && direct) {
+      const trace = direct.trace(url.searchParams.get("request_id") ?? "");
+      oauthJson(response, trace ? 200 : 404, trace ?? { error: "not_found" });
     } else if (method === "GET" && route === "terminal-ledger") {
       oauthJson(response, 200, { events: owner.terminalLedger() });
     } else if (method === "GET" && route === "durability") {
@@ -156,14 +202,28 @@ export function ownerLifecycleRoutes(
         mechanism:
           "Compare the restored direct-read journal with the authoritative journal outside the restored store.",
       });
+    } else if (method === "GET" && route === "inventory") {
+      oauthJson(response, 200, {
+        interfaces: [
+          { id: "owner-review", kind: "interactive" },
+          { id: "owner-api", kind: "programmatic" },
+        ],
+      });
     } else if (method === "GET" && route === "instruction") {
       const [state] = scope;
       const instruction = id ? owner.storedInstruction(id) : undefined;
       oauthJson(response, 200, {
-        ...(instruction && { instruction }),
+        grantId: id,
+        ...(instruction && {
+          instruction: hasFault("extra-history-metadata")
+            ? { ...instruction, audit: "synthetic instruction audit metadata" }
+            : instruction,
+        }),
         ...(state?.firstReturnedAt && { firstReturnedAt: state.firstReturnedAt }),
         reports: id ? owner.reportsFor(id) : [],
       });
+    } else if (method === "GET" && route === "ending" && hasFault("malformed-owner-review")) {
+      oauthJson(response, 200, { review: false });
     } else if (method === "GET" && route === "ending") {
       oauthJson(response, 200, {
         grants: scope
@@ -172,9 +232,14 @@ export function ownerLifecycleRoutes(
       });
     } else if (method === "GET" && ["erasure", "security", "decommission"].includes(route)) {
       const visible = route === "decommission" && hasFault("omit-decommission-grant") ? grants.slice(1) : grants;
-      oauthJson(response, 200, { grants: visible.map((state) => historyRow(owner, state, route, hasFault)) });
+      const rows = visible.map((state) => historyRow(owner, state, route, hasFault));
+      const [first] = rows;
+      if (first && route === "decommission" && hasFault("extra-decommission-grant")) {
+        rows.push({ ...first, grantId: "synthetic-extra-grant" });
+      }
+      oauthJson(response, 200, { grants: rows });
     } else if (method === "POST" && ["ending", "end-at-api"].includes(route)) {
-      submit(scope, body, response);
+      submit(scope, body, response, route);
     } else if (method === "POST" && route === "erase" && id) {
       const timing = object(body)?.timing === "at-end" ? "at-end" : "now";
       const instruction =

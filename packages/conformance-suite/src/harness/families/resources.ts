@@ -64,6 +64,8 @@ export interface ResourceStreamSelection {
 
 export interface ResourceGrant {
   readonly grantId: string;
+  /** Captured OAuth token response for this grant, used locally to bind credential exchanges. */
+  readonly issuanceCapture?: PdppResponse;
   /** Frozen grant from the target's own issuance response when it exposes one. */
   readonly issuedGrant?: unknown;
   /** Bearer for exactly this grant. */
@@ -272,6 +274,7 @@ export interface ResourceProtectedRequest {
   readonly at: number;
   readonly inbound: number;
   readonly path: string;
+  readonly requestId?: string;
   readonly status: number;
 }
 
@@ -282,17 +285,22 @@ export interface ResourceProtectedRequest {
 export interface ResourceIntrospectionFacet {
   /** Move the resource server's clock forward, so cached introspection results age. */
   advance: (seconds: number) => void | Promise<void>;
-  /** Change later answers for this bearer. The optional selector names the stream or instance binding to omit. */
+  /** Change later answers for this bearer. The optional selector names a stream, instance binding or replacement grant major. */
   answer: (token: string, change: IntrospectionAnswerChange, selector?: string) => void | Promise<void>;
   calls: () => readonly ResourceIntrospectionCall[];
   readonly clientTokenFormat?: "opaque" | "self-contained-jwt";
   /** Stall the next answer after validation starts, then change later answers to inactive. */
   delayNext?: (token: string, seconds: number) => void | Promise<void>;
+  /** Capture the issuer's RFC 8414 metadata to bind token and revocation exchanges. */
+  issuerMetadata?: () => Promise<PdppResponse>;
   /** Hold one computed active AS result for two concurrent requests until the case releases it. */
   holdPositivePair?: (token: string) => Promise<{
     readonly ready: Promise<string | null>;
     readonly release: () => Promise<void>;
   }>;
+
+  /** Declare false when this deployment omits owner self-export through client query endpoints. */
+  readonly ownerSelfExport?: boolean;
   requests: () => readonly ResourceProtectedRequest[];
   /** Restore the original answer after a case changes a reusable fixture bearer. */
   restore?: (token: string) => void | Promise<void>;
@@ -304,6 +312,9 @@ export interface ResourceIntrospectionFacet {
   readonly unstoredInstance?: string;
   /** Enable the deployment's normal signed blob delivery path in the disposable resource fixture. */
   useSignedBlobDelivery?: () => Promise<void>;
+
+  /** Excluded versions from the deployment's supported grant-schema and HTTP-contract sets. */
+  readonly unsupportedVersions?: { readonly grantSchema: string; readonly httpContract: string };
 }
 
 /** Witnesses in a disposable owner-query store. Each scoped bearer is supplied by the adapter. */
@@ -456,8 +467,10 @@ export interface ResourcesFamily extends ConformanceFamily<"resources", Resource
   readonly openFailureProbe?: (kind: ResourceFailureKind) => Promise<ResourceFailureProbe>;
   /**
    * Open controls for an isolated, separated deployment. The ordinary resource URLs and bearers on
-   * this family must exercise the configured issuer over HTTP and support owner self-export and client
-   * reads. Capture every AS lookup attributable
+   * this family must exercise the configured issuer over HTTP and support client detail reads. Owner
+   * probes additionally need owner self-export and a seeded body that the client grant does not allow.
+   * Provision tokens that remain active across the 61-second cache-aging steps, and use comparable AS
+   * and RS clocks for the expiry probes. Capture every AS lookup attributable
    * to each protected request, with the actual AS authentication and presented-token match, RS
    * send/receive times, decoded context, and protected response. Mutate only the cooperating AS's
    * replies, and keep the resource store available for independent controls.

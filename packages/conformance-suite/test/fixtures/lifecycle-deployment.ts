@@ -51,6 +51,7 @@ export type LifecycleDefect =
   | "forget-pending-delete"
   | "package-delete-skips-ended-child"
   | "package-retry-resets-clocks"
+  | "package-records-wrong-instruction-clocks"
   | "withdraw-child-revokes-sibling"
   | "narrow-in-place"
   | "transfer-token-binds-to-claimed-recipient"
@@ -488,14 +489,19 @@ export function createLifecycleDeployment(
             failedChild = undefined;
             return { grant_id: grantId, status: "pending" };
           }
+          const recorded = { grant_id: grantId, status: "recorded" };
           const grant = history.get(grantId);
-          if (grant && !(defect === "package-delete-skips-ended-child" && grant.ended !== undefined)) {
-            if (defect === "package-retry-resets-clocks" && grant.erasure) {
-              grant.erasure = { accepted: now, effective: now };
-            }
-            erase(grant, "now");
+          if (!grant || (defect === "package-delete-skips-ended-child" && grant.ended !== undefined)) {
+            return recorded;
           }
-          return { grant_id: grantId, status: "recorded" };
+          if (defect === "package-retry-resets-clocks" && grant.erasure) {
+            grant.erasure = { accepted: now, effective: now };
+          }
+          erase(grant, "now");
+          if (defect === "package-records-wrong-instruction-clocks" && grant.erasure?.accepted === now) {
+            grant.erasure = { ...grant.erasure, accepted: now - 1000 };
+          }
+          return recorded;
         });
         return rows.some((row) => row.status === "pending") && defect !== "report-multi-grant-complete-with-pending"
           ? { status: 503, body: { error: "temporarily_unavailable", grants: rows } }

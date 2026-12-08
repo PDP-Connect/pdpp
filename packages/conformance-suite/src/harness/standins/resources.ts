@@ -217,19 +217,23 @@ export async function startResourceStandIn(
     if (!code) {
       throw new Error("The stand-in authorization server did not approve the requested selection.");
     }
-    const tokenResponse = await post(metadata.token_endpoint, {
-      grant_type: "authorization_code",
-      client_id: client.id,
-      redirect_uri: client.redirectUri,
-      code,
-      code_verifier: verifier,
+    const tokenResponse = await observeRequest(peer.url, String(metadata.token_endpoint), {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({
+        grant_type: "authorization_code",
+        client_id: client.id,
+        redirect_uri: client.redirectUri,
+        code,
+        code_verifier: verifier,
+      }).toString(),
     });
-    const token = object(await tokenResponse.json());
+    const token = object(tokenResponse.json);
     const grant = object(
       object(Array.isArray(token.authorization_details) ? token.authorization_details[0] : {}).grant
     );
     if (
-      !tokenResponse.ok ||
+      tokenResponse.status !== 200 ||
       typeof token.access_token !== "string" ||
       !token.access_token.trim() ||
       typeof grant.grant_id !== "string" ||
@@ -243,7 +247,7 @@ export async function startResourceStandIn(
     }
     issued.set(accessToken, streams);
     issuedVersions.set(accessToken, String(object(grant.source_declaration).version));
-    return { token: accessToken, grantId: String(grant.grant_id), issuedGrant: grant };
+    return { token: accessToken, grantId: String(grant.grant_id), issuedGrant: grant, issuanceCapture: tokenResponse };
   }
 
   /**
@@ -412,7 +416,7 @@ export async function startResourceStandIn(
       const inbound = introspection.inbound();
       const version = fault === "ignore-http-version" ? undefined : exchange.headers["pdpp-version"];
       if (!selectResourceVersion(version, response)) {
-        introspection.served(inbound, exchange.path, response.statusCode);
+        introspection.served(inbound, exchange.path, response.statusCode, String(response.getHeader("Request-Id")));
         return;
       }
       const admitted = await introspection.admit(exchange, token, inbound);
@@ -434,7 +438,7 @@ export async function startResourceStandIn(
       } else {
         resourceError(response, 404, "not_found");
       }
-      introspection.served(inbound, exchange.path, response.statusCode);
+      introspection.served(inbound, exchange.path, response.statusCode, String(response.getHeader("Request-Id")));
       return;
     }
     // Existing deletes use the main owner's local decision. Reads use the AS's resolved scope.
@@ -857,6 +861,7 @@ export async function startResourceStandIn(
         ...introspection.facet,
         delayNext: introspection.delayNext,
         holdPositivePair: introspection.holdPositivePair,
+        issuerMetadata: () => observeRequest(peer.url, peer.tokenLifecycle.metadataUrl),
         useSignedBlobDelivery() {
           signBlobs = true;
           return Promise.resolve();
@@ -879,6 +884,8 @@ export async function startResourceStandIn(
         },
         unstoredInstance: introspection.unstoredInstance,
         clientTokenFormat: "self-contained-jwt",
+        ownerSelfExport: true,
+        unsupportedVersions: { grantSchema: "9000.1.0", httpContract: "9000.1.0" },
         revoke: ({ grantId }) => {
           peer.endGrant(grantId, "keep");
           return Promise.resolve();

@@ -1,13 +1,14 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { LIFECYCLE_RECOVERY } from "../harness/client-selection.ts";
 import type { PdppResponse } from "../harness/http.ts";
 import type { OwnerHistoryFixture } from "../harness/owner-lifecycle.ts";
 import {
   body,
+  capturedRecovery,
   decodedAnswer,
   issue,
+  issuedArtifact,
   list,
   need,
   object,
@@ -16,6 +17,7 @@ import {
   refusedRead,
   status,
   successfulRead,
+  unboundCapture,
 } from "./owner-lifecycle-kit.ts";
 
 async function registeredClientGrants(fixture: OwnerHistoryFixture) {
@@ -23,24 +25,24 @@ async function registeredClientGrants(fixture: OwnerHistoryFixture) {
   need(first !== second, "Distinct client registrations at the lifecycle issuer");
   const a = await issue(fixture, { client: first });
   const b = await issue(fixture, { client: second });
+  const issuance = [
+    need(issuedArtifact(fixture, a), "A captured OAuth issue for the first grant and client"),
+    need(issuedArtifact(fixture, b), "A captured OAuth issue for the second grant and client"),
+  ];
   need(
     a.clientId === first &&
       b.clientId === second &&
       a.accessToken !== b.accessToken &&
-      a.grantId !== b.grantId &&
-      a.tokenRequest &&
-      b.tokenRequest &&
-      object(object(a.issuedGrant).client).client_id === first &&
-      object(object(b.issuedGrant).client).client_id === second,
+      a.grantId !== b.grantId,
     "Separate captured OAuth grants and issued client bindings for both lifecycle clients"
   );
-  return { a, b };
+  return { a, b, issuance: issuance.map(({ reply }) => reply) };
 }
 
 const invalidToken = ownerCase("lifecycle-refuses-each-invalid-token", ["7-1739-2"], async (fixture, query) => {
   const disable = need(fixture.ownerHistory.disableLifecycle, "The issuer's lifecycle-only token disablement control");
   const unissued = need(fixture.ownerHistory.unknownToken, "An unissued token matching the issuer's credential syntax");
-  const { a, b } = await registeredClientGrants(fixture);
+  const { a, b, issuance } = await registeredClientGrants(fixture);
   const aControl = await query(a);
   const bControl = await query(b);
   need(
@@ -59,7 +61,7 @@ const invalidToken = ownerCase("lifecycle-refuses-each-invalid-token", ["7-1739-
       refusals.every((reply) => reply.status === 401 && body(reply).error === "invalid_token") &&
         status(sibling, a.grantId, "active", "permitted"),
       "An unknown, malformed, other-client, or disabled token receives HTTP 401 invalid_token, while the unaffected client still queries its own grant",
-      [aControl, bControl, ...refusals, sibling],
+      [...issuance, aControl, bControl, ...refusals, sibling],
       refusals.every(decodedAnswer) && decodedAnswer(sibling)
     ),
   };
@@ -77,15 +79,17 @@ const queryQuota = ownerCase(
   ["7.21-21b"],
   async (fixture, query) => {
     const enable = need(fixture.ownerHistory.enableQueryLimit, "A clocked quota on the target's lifecycle operation");
-    const { a, b } = await registeredClientGrants(fixture);
+    const { a, b, issuance } = await registeredClientGrants(fixture);
     const anotherA = await issue(fixture, { client: a.clientId });
     const anotherB = await issue(fixture, { client: b.clientId });
+    const otherIssues = [
+      need(issuedArtifact(fixture, anotherA), "A second captured OAuth issue for the first client"),
+      need(issuedArtifact(fixture, anotherB), "A second captured OAuth issue for the second client"),
+    ];
     need(
       new Set([a.grantId, b.grantId, anotherA.grantId, anotherB.grantId]).size === 4 &&
         anotherA.clientId === a.clientId &&
-        anotherB.clientId === b.clientId &&
-        object(object(anotherA.issuedGrant).client).client_id === a.clientId &&
-        object(object(anotherB.issuedGrant).client).client_id === b.clientId,
+        anotherB.clientId === b.clientId,
       "Two independently issued grants bound to each of two clients"
     );
     const aBefore = await query(a);
@@ -133,7 +137,7 @@ const queryQuota = ownerCase(
       "7.21-21b": observed(
         admitted.every(([reply, grant]) => status(reply, grant.grantId, "active", "permitted")),
         "After an observed HTTP 429, each client can still query its other grants within the retry interval and can query each grant again in the next interval",
-        [aLimited, bLimited, ...admitted.map(([reply]) => reply)],
+        [...issuance, ...otherIssues.map(({ reply }) => reply), aLimited, bLimited, ...admitted.map(([reply]) => reply)],
         admitted.every(([reply]) => reply.status === 429 || decodedAnswer(reply))
       ),
     };
@@ -145,43 +149,30 @@ const recoveryRead = ownerCase("inactive-recovery-credential-cannot-read", ["7.2
     fixture.ownerHistory.introspect,
     "A captured introspection decision for the issued recovery bearer"
   );
-  const approve = need(fixture.recover, "An ordinary lifecycle recovery token exchange");
-  const grant = await issue(fixture);
+  const grant = await issue(fixture, { clientAuthentication: "public" });
+  const issuance = need(issuedArtifact(fixture, grant), "The captured OAuth issue of the ordinary control");
   const control = await fixture.ownerHistory.read(grant);
   need(
     successfulRead(control) && list(body(control).data).length > 0,
     "An ordinary Core read that discloses a record under the original grant"
   );
-  const approval = await approve(grant.clientId, [grant.grantId]);
-  const response = object(approval.body);
-  const details = list(response.authorization_details);
-  const [detail] = details;
-  const ids = detail?.grant_ids;
-  const token = need(
-    approval.request &&
-      approval.status === 200 &&
-      details.length === 1 &&
-      detail?.type === LIFECYCLE_RECOVERY &&
-      Array.isArray(ids) &&
-      ids.length === 1 &&
-      ids[0] === grant.grantId &&
-      typeof response.access_token === "string" &&
-      response.access_token !== grant.accessToken &&
-      response.access_token,
-    "A captured issued lifecycle-only credential scoped to the control grant"
-  );
+  const { capture: approval, token } = await capturedRecovery(fixture, grant.clientId, [grant.grantId]);
+  need(token !== grant.accessToken, "A distinct recovery bearer for the ordinary grant");
   const introspection = await capture(token);
+  need(
+    !unboundCapture(introspection) && introspection.status === 200 && body(introspection).active === false,
+    "A matching inactive introspection reply for the issued recovery bearer"
+  );
   const recoveredRead = await fixture.ownerHistory.read({ ...grant, accessToken: token });
   const unchanged = await fixture.ownerHistory.read(grant);
-  const inactive = introspection.status === 200 && body(introspection).active === false;
   return {
     "7.22-9b": observed(
       refusedRead(recoveredRead) &&
         object(body(recoveredRead).error).code === "authentication_error" &&
         successfulRead(unchanged),
       "The resource read refused the exact recovery credential reported inactive by introspection, and the ordinary credential still read records",
-      [control, introspection, recoveredRead, unchanged],
-      inactive && (refusedRead(recoveredRead) || successfulRead(recoveredRead)) && successfulRead(unchanged)
+      [issuance.reply, control, approval, introspection, recoveredRead, unchanged],
+      (refusedRead(recoveredRead) || successfulRead(recoveredRead)) && successfulRead(unchanged)
     ),
   };
 });

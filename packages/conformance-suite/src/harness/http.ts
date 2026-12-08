@@ -11,6 +11,7 @@
 // the way into the record, rather than as a cleanup pass that can be skipped.
 
 import { AsyncLocalStorage } from "node:async_hooks";
+import { isDeepStrictEqual } from "node:util";
 import type { Evidence } from "../report/result.ts";
 import { PreconditionFailed } from "./adapter.ts";
 import {
@@ -247,10 +248,44 @@ const wireUrls = new WeakMap<PdppResponse, string>();
 const observedRequestUrls = new WeakMap<Evidence, string>();
 const observedResponses = new WeakMap<Evidence, unknown>();
 const observedRequestHeaders = new WeakMap<Evidence, Headers>();
+const observedRequestBodies = new WeakMap<Evidence, string>();
+const responseOnWire = new WeakMap<Evidence, { status: number; text: string; method: string; headers: Headers }>();
+
+/** Check an adapter reply against the suite's independent HTTP capture, including projected JSON. */
+export function matchesCapturedResponse(reply: PdppResponse, method?: string): boolean {
+  const captured = responseOnWire.get(reply.evidence);
+  return (
+    !!captured &&
+    captured.status === reply.status &&
+    (method === undefined || method === captured.method) &&
+    isDeepStrictEqual([...reply.headers], [...captured.headers]) &&
+    isDeepStrictEqual(reply.json, parseJson(captured.text))
+  );
+}
 
 /** Internal oracle utility; decoded values are not properties of captured Evidence. */
 export function requestHeaderOnWire(evidence: Evidence, name: string): string | null {
   return observedRequestHeaders.get(evidence)?.get(name) ?? null;
+}
+
+/** Compare a submitted value locally without exposing the request body in evidence. */
+export function requestFieldOnWire(evidence: Evidence, name: string): unknown {
+  const body = observedRequestBodies.get(evidence);
+  const type = requestHeaderOnWire(evidence, "content-type")?.split(";")[0]?.trim().toLowerCase();
+  if (body === undefined) {
+    return;
+  }
+  if (type === "application/x-www-form-urlencoded") {
+    const values = new URLSearchParams(body).getAll(name);
+    return values.length === 1 ? values[0] : undefined;
+  }
+  if (type === "application/json") {
+    const json = parseJson(body);
+    return typeof json === "object" && json !== null && Object.hasOwn(json, name)
+      ? (json as Record<string, unknown>)[name]
+      : undefined;
+  }
+  return undefined;
 }
 
 export function responseJsonOnWire(evidence: Evidence): unknown {
@@ -361,6 +396,14 @@ async function readExchange(baseUrl: string, path: string, options: RequestOptio
   }
 }
 
+function parseJson(text: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return undefined;
+  }
+}
+
 /**
  * Perform a raw request for discovery, OAuth, or a version-negotiation oracle.
  * Ordinary Core RS operations use requestCore() so their evidence is scoped.
@@ -374,12 +417,7 @@ export async function request(baseUrl: string, path: string, options: RequestOpt
   const { url, headers, method, response, routes, body } = await readExchange(baseUrl, path, options);
   const text = new TextDecoder().decode(body);
 
-  let json: unknown;
-  try {
-    json = text.length > 0 ? JSON.parse(text) : undefined;
-  } catch {
-    json = undefined;
-  }
+  const json = parseJson(text);
 
   const result: PdppResponse = {
     status: response.status,
@@ -398,8 +436,17 @@ export async function request(baseUrl: string, path: string, options: RequestOpt
   };
   wireUrls.set(result, response.url || url.href);
   observedResponses.set(result.evidence, json);
+  responseOnWire.set(result.evidence, {
+    status: response.status,
+    text,
+    method,
+    headers: new Headers(response.headers),
+  });
   observedRequestUrls.set(result.evidence, url.href);
   observedRequestHeaders.set(result.evidence, new Headers(headers));
+  if (options.body !== undefined) {
+    observedRequestBodies.set(result.evidence, options.body);
+  }
   return result;
 }
 
