@@ -154,7 +154,7 @@ export const SEC5TO6_RECORDS: readonly RequirementRecord[] = [
     level: "should",
     role: "authorization-server",
     text: "If absent, the AS SHOULD display `streams[].description` or fall back to the stream name.",
-    trigger: { condition: "If absent", coreLine: 815, kind: "core-condition" },
+    trigger: { kind: "core-condition", coreLine: 815, condition: "`display.label` … If absent" },
   },
   {
     coreLine: 816,
@@ -163,7 +163,7 @@ export const SEC5TO6_RECORDS: readonly RequirementRecord[] = [
     level: "may",
     role: "authorization-server",
     text: "If absent, the AS MAY generate a description from the stream schema, or display no detail.",
-    trigger: { condition: "If absent", coreLine: 816, kind: "core-condition" },
+    trigger: { kind: "core-condition", coreLine: 816, condition: "`display.detail` … If absent" },
   },
   {
     coreLine: 817,
@@ -1110,7 +1110,7 @@ export const SEC5TO6_RECORDS: readonly RequirementRecord[] = [
     level: "must",
     role: "authorization-server",
     text: "When present, the AS MUST display it.",
-    trigger: { condition: "When present", coreLine: 1091, kind: "core-condition" },
+    trigger: { kind: "core-condition", coreLine: 1091, condition: "`purpose_description` … When present" },
   },
   {
     coreLine: 1091,
@@ -2989,7 +2989,7 @@ export const SEC5TO6_RECORDS: readonly RequirementRecord[] = [
     level: "must",
     role: "authorization-server",
     text: "that, if the client offers deletion, choosing it inside the client binds the client at once as an instruction, but is not instant physical deletion.",
-    trigger: { condition: "if the client offers deletion", coreLine: 1299, kind: "core-condition" },
+    trigger: { kind: "unconditional" },
   },
   {
     coreLine: 1301,

@@ -317,7 +317,8 @@ const INAPPLICABLE: readonly DeclaredInapplicability[] = [
     ...NO_DPOP,
   ]),
   row("7.21-12", 1715, "A DPoP proof", [...NO_DPOP]),
-  row("7.21-13", 1715, "When `token` is an access token", [...NO_DPOP]),
+  // The service sends no DPoP proof, so the first part of 7.21-13's condition is absent; its `token` is an access token.
+  row("7.21-13", 1715, "A DPoP proof … When `token` is an access token", [...NO_DPOP]),
   row("7-1715-0", 1715, "A client that authenticates with a JWT assertion", [...PUBLIC_CLIENT, ...NO_ASSERTION]),
   row("7-1715-0b", 1715, "A client that authenticates with a JWT assertion", [...PUBLIC_CLIENT, ...NO_ASSERTION]),
   row("6.6-4", 1091, "A detail that carries the AI training permission", [...NO_PROCESSING]),
@@ -328,7 +329,7 @@ const INAPPLICABLE: readonly DeclaredInapplicability[] = [
   row("7.18-21", 1650, "exercise processing authority issued before its effective time", [...NO_PROCESSING]),
   row("CL-19b", 2638, "data held only under a grant that carries a processing permission", [...NO_PROCESSING]),
   row("CL-26b", 2645, "Exercises already-issued processing authority after effective erasure", [...NO_PROCESSING]),
-  row("O9a-2", 2707, "Once applicable", [...NO_PROCESSING]),
+  row("O9a-2", 2707, "a supported registered profile can supply valid processing authority", [...NO_PROCESSING]),
 ];
 
 /** The fixture statement, reviewed for `FIXTURE_AUDITED_REVISION`; pass another revision to model a stale statement. */

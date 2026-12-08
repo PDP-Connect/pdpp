@@ -9,26 +9,29 @@
 import type { FamilyAdapters } from "../harness/family.ts";
 import type { FamilyCase } from "../harness/runner.ts";
 
-// Core 2658: an observation the wire cannot show comes from "a declared deployment adapter". Each input below names the
-// observation that adapter reports, so a target owner knows what to declare.
-const ADAPTER = "A declared deployment adapter (Core 2658)";
-const LOOKUP_TRACE = `${ADAPTER} that reports the resource server's lookups of the current declaration or serving metadata, with their order against the refusal: the status and body are the same whether the refusal came before them or after.`;
+// Each input names the adapter member that supplies it, and the case that reads that member. Where the suite defines no
+// member yet, the input says so: the target cannot supply it until the suite does.
+const NO_MEMBER = "The suite's target adapter defines no member for this yet";
+const LOOKUP_TRACE = `A trace of the resource server's lookups of the current declaration or serving metadata, ordered against the refusal: the status and body are the same whether the refusal came before them or after. ${NO_MEMBER} (the field-refusal fixture's readTrace records source-schema reads for RS-32 only).`;
 const PRE_UPGRADE_STATE =
-  "A declared upgrade fixture (Core 2743, On upgrade): a bearer credential issued by a pre-upgrade build of the target, retained across the upgrade and supplied by the target's launcher, which restarts the target on the upgraded build over the same durable store, to present after it.";
-const SEPARATED_INTROSPECTION = `${ADAPTER} that reports authenticated resource-server introspection captures (the target adapter's separatedIntrospectionFixture member): the suite introspects as a client, which must not receive instance bindings.`;
-const DECLARATION_CHANGE = `${ADAPTER} that changes the source declaration between grant issuance and the read, and reports the declaration version before and after.`;
+  "The lifecycle deployment adapter's issueLegacyFamily and upgradeFamilies members (Core 2743, On upgrade), which AS-21/upgrade-requires-fresh-consent-for-unlinked-family reads; this token case does not read them yet. It needs a bearer issued before the upgrade, to present after it.";
+const SEPARATED_INTROSPECTION =
+  "Authenticated resource-server introspection captures from the target adapter's separatedIntrospectionFixture member: the suite introspects as a client, which must not receive instance bindings.";
+const DECLARATION_CHANGE = `A control that changes the source declaration between grant issuance and the read, and reports the declaration version before and after. ${NO_MEMBER}.`;
+const COLLECTION_TIMELINE =
+  "The resources adapter's openCollectionTimeline member, which the RS-25 collection-freshness cases read; this case does not read it yet.";
 
 /** Case id → record id → the input the target must expose. Each record is also named in the case's `unjudged`. */
 export const TARGET_INPUTS: Readonly<Record<string, Readonly<Record<string, string>>>> = {
   "AS-2a/authorization-family-public-capabilities": {
-    "AS-2b": `${ADAPTER} that reports the retained SourceDeclaration snapshot that the resolution and the grant each used, to show they are the same snapshot (Core 2515).`,
+    "AS-2b": `Adapter evidence of the retained SourceDeclaration snapshot that the resolution and the grant each used, to show they are the same snapshot (Core 2515). ${NO_MEMBER}.`,
     "AS-2c":
       "A private-capability fixture: an owner-accepted capability the public declaration lacks, with a valid request that only that capability makes feasible.",
     "AS-2d":
       "The private-capability fixture of AS-2c and an authenticated owner review of its request, with an optional unapproved stream omitted or a required-stream failure ending in access_denied.",
   },
   "AS-5a/authorization-family-one-selection-form": {
-    "AS-5a": `${ADAPTER} that reports the binding-neutral Source validation verdict for a request with both selection forms and for one with neither (Core 2518); the OAuth mapping alone does not identify the Source verdict.`,
+    "AS-5a": `The binding-neutral Source validation verdict for a request with both selection forms and for one with neither (Core 2518); the OAuth mapping alone does not identify the Source verdict. ${NO_MEMBER}.`,
   },
   "AS-34a/authorization-family-localized-display-binding": {
     "AS-34d":
@@ -64,7 +67,7 @@ export const TARGET_INPUTS: Readonly<Record<string, Readonly<Record<string, stri
       "An ended synthetic grant that still holds data, an owner erasure control for it, and the lifecycle report that follows.",
   },
   "AS-21a/authorization-family-invalid-persisted-state-fails-closed": {
-    "7-1477-1": `${ADAPTER} that changes the deployment's configuration between the persisted-state load and the read.`,
+    "7-1477-1": `A control that changes the deployment's configuration between the persisted-state load and the read. ${NO_MEMBER}.`,
   },
   "AS-48a/authorization-family-retrieval-policy-audit": {
     "AS-48b":
@@ -81,20 +84,18 @@ export const TARGET_INPUTS: Readonly<Record<string, Readonly<Record<string, stri
     "RS-15c": DECLARATION_CHANGE,
   },
   "8.10-1/freshness-lists-each-authorized-instance-once": {
-    "8.L2184a": `${ADAPTER} that reports when the server's last collection really finished, or lets the suite control it.`,
-    "8.10-8": `${ADAPTER} that reports the server's own record of which collections it can establish as relevant to a stream.`,
+    "8.L2184a": `When the server's last collection really finished. ${COLLECTION_TIMELINE}`,
+    "8.10-8": `The server's own record of which collections it can establish as relevant to a stream. ${NO_MEMBER}.`,
   },
   "8.L2195a/client-freshness-is-coarsened-to-one-declared-granularity": {
-    "8.L2195f": `${ADAPTER} that runs two collections in a known order.`,
+    "8.L2195f": `Two collections run in a known order. ${COLLECTION_TIMELINE}`,
   },
   "AS-20/token-family-no-single-use-refresh-token": {
     "S10-token-security-14":
       "The implementer's account of how refresh issuance and family revocation are serialized; one exchange at a time cannot interleave them.",
     "S10-token-security-20": PRE_UPGRADE_STATE,
-    "S10-token-security-21a":
-      "A declared upgrade fixture (Core 2743, On upgrade): a live refresh family with no persisted bearer linkage, issued by a pre-upgrade build of the target and supplied by the target's launcher, which restarts the target on the upgraded build over the same durable store.",
-    "S10-token-security-21b":
-      "A declared upgrade fixture (Core 2743, On upgrade): a live refresh family with no persisted bearer linkage, issued by a pre-upgrade build of the target and supplied by the target's launcher, which restarts the target on the upgraded build over the same durable store; the suite then presents the covered bearer for renewal.",
+    "S10-token-security-21a": PRE_UPGRADE_STATE,
+    "S10-token-security-21b": PRE_UPGRADE_STATE,
   },
   "8.L1995a/token-family-introspection-response-members": {
     "8.L2002a": SEPARATED_INTROSPECTION,

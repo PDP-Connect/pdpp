@@ -1262,7 +1262,7 @@ export const SEC3TO4_RECORDS: readonly RequirementRecord[] = [
     trigger: {
       kind: "core-condition",
       coreLine: 513,
-      condition: "when the platform provides them",
+      condition: "Source timestamps … when the platform provides them",
     },
   },
   {

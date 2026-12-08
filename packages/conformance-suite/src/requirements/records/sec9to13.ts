@@ -3484,7 +3484,7 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     level: "normative-statement",
     role: "authorization-server",
     evidenceMethod: "exchange",
-    trigger: { kind: "core-condition", coreLine: 2670, condition: "Without it" },
+    trigger: { kind: "core-condition", coreLine: 2670, condition: "a reported owner-choice time … Without it" },
     text: "Without it, the AS records no receipt-based date and shows no deletion date.",
   },
   {
@@ -4761,7 +4761,11 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     level: "normative-statement",
     role: "client",
     evidenceMethod: "isolated-control",
-    trigger: { kind: "core-condition", coreLine: 2707, condition: "Once applicable" },
+    trigger: {
+      kind: "core-condition",
+      coreLine: 2707,
+      condition: "a supported registered profile can supply valid processing authority",
+    },
     text: "Once applicable, that exception alone does not authorize independent release.",
   },
   {
@@ -5246,7 +5250,7 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     trigger: {
       kind: "optional-capability",
       coreLine: 2779,
-      condition: "An AS that supports it",
+      condition: "client-initiated revocation … An AS that supports it",
       capability: "RFC 7009 token revocation",
     },
     text: "Support is OPTIONAL.",
@@ -5274,7 +5278,7 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     trigger: {
       kind: "optional-capability",
       coreLine: 2779,
-      condition: "An AS that supports it",
+      condition: "client-initiated revocation … An AS that supports it",
       capability: "RFC 7009 token revocation",
     },
     text: "An AS that supports it MUST advertise `revocation_endpoint` in its [RFC 8414](https://www.rfc-editor.org/rfc/rfc8414) metadata.",
@@ -5358,7 +5362,7 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     trigger: {
       kind: "optional-capability",
       coreLine: 2781,
-      condition: "Absence of that time",
+      condition: "`reported_at` … Absence of that time",
       capability: "RFC 7009 token revocation",
     },
     text: "Absence of that time MUST NOT make the AS record request arrival as first receipt.",

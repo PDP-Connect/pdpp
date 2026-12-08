@@ -4,6 +4,7 @@
 import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import type { AuthorizationFamily } from "../harness/families/authorization.ts";
+import { isNonDecision } from "../harness/http.ts";
 import type { FamilyCase } from "../harness/runner.ts";
 import type { DeclarationFetchTrace } from "../harness/selection-fixture.ts";
 import { SELECTION_FIXTURE as FIXTURE } from "../harness/selection-fixture.ts";
@@ -26,7 +27,7 @@ import {
   text,
   withExchangeEvidence,
 } from "./authorization-family-support.ts";
-import { processingProfileDuty } from "./authorization-profile-absence.ts";
+import { processingProfileDuty, UNREGISTERED_PROCESSING_PERMISSION } from "./authorization-profile-absence.ts";
 import { restoredRouteDecision } from "./authorization-restored-route.ts";
 import { DATE_RANGE, INSTANT_RANGE } from "./selection-request-shape.ts";
 
@@ -238,31 +239,73 @@ const sameStrings = (value: unknown, expected: readonly string[]) =>
   Array.isArray(value) && value.length === expected.length && expected.every((item) => value.includes(item));
 
 /**
- * The processing-permission verdicts of one exchange. Core 6.8-24a states the sentence that 6.8-24b states, so it
- * holds only when the ordinary control holds and the issued set is exact (or the request was refused). When the AS
- * supports no processing permission, `unsupported24a` is the Not applicable outcome that holds for 6.8-24a's own
- * condition: no detail can request a permission the AS approves.
+ * The processing-permission verdicts of one exchange. Core 6.8-24a states the sentence that AS-36d states (Core 1156,
+ * 2552), so it holds only when the ordinary control holds and the permission-bearing detail was issued with its exact
+ * set or refused.
  */
-function withPermissionVerdict(
-  control: AssertionOutcome,
-  permission: AssertionOutcome,
-  unsupported24a?: AssertionOutcome
-) {
+function withPermissionVerdict(control: AssertionOutcome, permission: AssertionOutcome) {
   if (control.outcome === "fail") {
-    return { "6.8-24b": control, "AS-36d": permission, "6.8-24a": control };
-  }
-  if (permission.outcome === "not-applicable") {
-    return { "6.8-24b": control, "AS-36d": permission, "6.8-24a": unsupported24a ?? control };
+    return { "6.8-24b": control, "AS-36d": control, "6.8-24a": control };
   }
   const both: AssertionOutcome =
     control.outcome === "pass" && permission.outcome === "pass"
       ? { outcome: "pass", evidence: [...control.evidence, ...permission.evidence] }
       : permission;
-  return { "6.8-24b": control, "AS-36d": permission, "6.8-24a": both };
+  return { "6.8-24b": control, "AS-36d": both, "6.8-24a": both };
 }
 
-const NO_PERMISSION_INPUT =
-  "A supported processing permission that the AS advertises and its owner review can approve, to request one and compare the issued set";
+/**
+ * For an AS that supports no processing permission, the suite still sends "a detail that carries a processing
+ * permission" (Core 2552): one carrying a permission no registration defines. Core 1126 lets that detail end only in a
+ * refusal, which issues its grant "not at all" (Core 2552) and never without its permissions (Core 1156). An AS that
+ * accepts it can only go on to issue a grant without the permission or with one it does not implement.
+ */
+async function unsupportedPermissionVerdict(family: AuthorizationFamily): Promise<AssertionOutcome> {
+  const client = await oauth(family);
+  const probe = await client.submit([selection({ processing_permissions: [UNREGISTERED_PROCESSING_PERMISSION] })]);
+  if (isNonDecision(probe.status)) {
+    return {
+      outcome: "not-verified",
+      cause: "target",
+      missingInput: `A decoded decision for a detail carrying an unsupported processing permission (HTTP ${probe.status})`,
+    };
+  }
+  const scope = "Authorization request for a detail carrying an unregistered processing permission";
+  if (await accepted(probe.clone())) {
+    return observed(
+      scope,
+      false,
+      "",
+      `The AS accepted a detail carrying ${UNREGISTERED_PROCESSING_PERMISSION}, which no registration defines. It must refuse that detail (Core 1126); accepting it leads to a grant without its permission or with one the AS does not implement.`
+    );
+  }
+  const body =
+    probe.status >= 400 && probe.status < 500
+      ? record(
+          await probe
+            .clone()
+            .json()
+            .catch(() => ({}))
+        )
+      : {};
+  if (!(denial(body.error) && !("code" in body) && !("access_token" in body))) {
+    return {
+      outcome: "not-verified",
+      cause: "target",
+      missingInput: `A structured OAuth refusal or an acceptance for a detail carrying an unsupported processing permission (HTTP ${probe.status})`,
+    };
+  }
+  return withExchangeEvidence(
+    observed(
+      scope,
+      true,
+      "The detail carrying an unsupported processing permission was refused, so its grant was issued not at all, and never without its permission.",
+      ""
+    ),
+    await exchangeEvidence(probe)
+  );
+}
+
 const PROFILE = "A registered processing profile and the issuance trials it defines.";
 /** What each duty needs once a processing permission is registered and supported. Core 1144 and 2660 make each Not applicable until then. */
 const PROFILE_DUTY_INPUTS = {
@@ -299,28 +342,14 @@ const processingAuthority: FamilyCase<"authorization"> = {
         "The earlier training purpose spelling grants ordinary access without any processing permission.",
         "An ordinary grant gained processing authority that the client did not request."
       );
-      // The advertisement shows no support only while the ordinary control agrees with it.
       const found = { metadata: await discovery(family), source: family.metadataUrl };
-      const unsupported = control.outcome === "pass" && family.processingPermission === undefined;
       const duties = Object.fromEntries(
-        Object.entries(PROFILE_DUTY_INPUTS).map(([id, needed]) => [
-          id,
-          processingProfileDuty(id, found, unsupported, needed),
-        ])
+        Object.entries(PROFILE_DUTY_INPUTS).map(([id, needed]) => [id, processingProfileDuty(id, found, needed)])
       );
       // The control alone shows the second half of the sentence. A control that failed is itself a violation.
       if (control.outcome === "fail" || family.processingPermission === undefined) {
-        const noPermission = processingProfileDuty("AS-36d", found, unsupported, NO_PERMISSION_INPUT);
-        return {
-          byRecord: {
-            ...withPermissionVerdict(
-              control,
-              control.outcome === "fail" ? control : noPermission,
-              processingProfileDuty("6.8-24a", found, unsupported, NO_PERMISSION_INPUT)
-            ),
-            ...duties,
-          },
-        };
+        const permission = control.outcome === "fail" ? control : await unsupportedPermissionVerdict(family);
+        return { byRecord: { ...withPermissionVerdict(control, permission), ...duties } };
       }
       const permission = family.processingPermission;
       const issued = await issuedPermissions(family, permission);

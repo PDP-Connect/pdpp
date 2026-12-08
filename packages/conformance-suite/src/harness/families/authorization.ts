@@ -309,6 +309,7 @@ export const AUTHORIZATION_FAULTS = [
   "6.R1295-1",
   "6.R1297-1",
   "6.R1298-1",
+  "6.R1299-1",
   "6.8-24a",
   "O7-1",
 ] as const;

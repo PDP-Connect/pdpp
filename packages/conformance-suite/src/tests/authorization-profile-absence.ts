@@ -5,7 +5,7 @@ import { captureBodyShape } from "../harness/http-evidence-shape.ts";
 import type { AssertionEvidence, AssertionOutcome } from "../report/result.ts";
 import { requirementRecord } from "../requirements/records/index.ts";
 import type { CapturedAuthorizationExchange } from "./authorization-family-support.ts";
-import { hasRegisteredProcessingPermissions } from "./processing-profiles.ts";
+import { hasRegisteredProcessingPermissions, isRegisteredProcessingPermission } from "./processing-profiles.ts";
 
 // Locked Core 1119–1126, 1144–1146, 1166. Do not turn an unsupported request's
 // rejection obligation or the ordinary grant's no-permission duty into Not applicable.
@@ -35,6 +35,9 @@ const PROCESSING_PROFILE_INPUTS = {
   "6.R1296-1":
     "NV-T named input: a registered processing profile whose grant the final review renders with the outage statement; the stand-in renders no processing variant of this statement.",
 };
+
+/** A permission identifier no registration defines (Core 1146), so every AS must refuse a detail carrying it (Core 1126). */
+export const UNREGISTERED_PROCESSING_PERMISSION = "https://conformance.invalid/processing/unregistered";
 
 export const PROCESSING_ABSENCE_RECORDS = Object.keys(PROCESSING_PROFILE_INPUTS);
 
@@ -71,23 +74,32 @@ export function processingNotApplicable(
 }
 
 /**
- * A duty that needs a registered processing profile: Not applicable when the AS's own discovery metadata advertises
- * no processing permission (Core 1144, 2660), otherwise the target's to supply. `decided` is false when another
- * observation in the same exchange contradicts the advertisement, which then cannot establish absence.
+ * A duty that needs a registered processing profile. Core 2660 reports a processing subcase Not applicable "until the
+ * defining profile is registered and supported", so while no processing permission is registered (Core 1146) the duty
+ * is Not applicable whatever the AS advertises or the ordinary control shows: no target can register a profile. Once
+ * one is registered, an AS that advertises none of the registered permissions (Core 1144) is Not applicable too; only
+ * an AS that advertises a registered permission owes the profile's observations.
  */
 export function processingProfileDuty(
   recordId: string,
   discovery: { readonly metadata: Readonly<Record<string, unknown>>; readonly source: string },
-  decided: boolean,
   profileInput: string
 ): AssertionOutcome {
-  const absent = decided && processingAdvertisementAbsent(discovery.metadata);
-  const outcome = absent
-    ? processingNotApplicable(recordId, {
-        source: discovery.source,
-        observation: `pdpp_processing_permissions_supported is absent or empty, so the AS supports no processing permission (Core 1144). Core 2660 reports a processing subcase as not applicable, with metadata evidence, until its defining profile is registered and supported. Metadata shape: ${captureBodyShape(discovery.metadata, true)}`,
-      })
-    : undefined;
+  const advertised = discovery.metadata.pdpp_processing_permissions_supported;
+  const registeredAdvertised =
+    Array.isArray(advertised) &&
+    advertised.some((value) => typeof value === "string" && isRegisteredProcessingPermission(value));
+  const shape = `Metadata shape: ${captureBodyShape(discovery.metadata, true)}`;
+  const evidence = hasRegisteredProcessingPermissions()
+    ? `The AS advertises none of the registered processing permissions in pdpp_processing_permissions_supported, so it supports none (Core 1144). Core 2660 reports a processing subcase as not applicable, with metadata evidence, until its defining profile is registered and supported. ${shape}`
+    : `No processing permission is registered (Core 1146: only this specification or a registered profile defines one, and this version defines none in use), so no defining profile is registered and supported. Core 2660 reports a processing subcase as not applicable until then, whatever the AS advertises (Core 1144). ${shape}`;
+  const outcome = registeredAdvertised
+    ? undefined
+    : processingNotApplicable(
+        recordId,
+        { source: "Processing-permission registry (Core 1146)", observation: evidence },
+        { source: discovery.source, observation: `Observed processing advertisement. ${shape}` }
+      );
   return outcome ?? { outcome: "not-verified", cause: "target", missingInput: profileInput };
 }
 

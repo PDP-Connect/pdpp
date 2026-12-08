@@ -63,7 +63,7 @@ function displayLinks(display: Detail | undefined): Record<string, string> {
 
 /**
  * The post-ending statement each seeded disclosure fault omits. Each entry is the one facet that the Core
- * record named by the fault (6.R1288-1 through 6.R1297-1) requires the final review to show.
+ * record named by the fault (6.R1288-1 through 6.R1299-1) requires the final review to show.
  */
 const OMITTED_DISCLOSURE: Partial<Record<AuthorizationFault, DisclosureFacet>> = {
   "AS-45": "attempt-not-answer",
@@ -74,6 +74,7 @@ const OMITTED_DISCLOSURE: Partial<Record<AuthorizationFault, DisclosureFacet>> =
   "6.R1294-1": "not-running-does-not-check",
   "6.R1295-1": "outage-keeps-indefinitely",
   "6.R1297-1": "erasure-scope",
+  "6.R1299-1": "offered-deletion-instruction",
 };
 
 /** Core 6.R1298-1: the owner can decline a grant that states no retention limit; the fault leaves that out. */
@@ -122,6 +123,12 @@ function disclosure(retention: unknown, fault?: AuthorizationFault): readonly Di
       facet: "erasure-scope",
       language: "en",
       text: "Deletion covers the data received under the grant, its derivatives, and processor and backup copies, subject to the protocol exclusions and legal-retention exception.",
+    },
+    {
+      // Core 1299, worded as Core 1652's example owner statement: the AS cannot know whether the app offers deletion.
+      facet: "offered-deletion-instruction",
+      language: "en",
+      text: "If the app offers deletion, deleting inside it binds the app at once. That is an instruction, not instant physical deletion.",
     },
     ...(limit
       ? []

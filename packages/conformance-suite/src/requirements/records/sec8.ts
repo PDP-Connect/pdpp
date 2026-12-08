@@ -343,9 +343,8 @@ export const SEC8_RECORDS: readonly RequirementRecord[] = [
     text: "If the action response would disclose unauthorized data, the server MUST redact that data or refuse the operation.",
     trigger: {
       kind: "core-condition",
-      coreLine: 1975,
-      condition:
-        "Provider-defined permissions continue to govern actions such as posting, sending, editing, and deleting",
+      coreLine: 1985,
+      condition: "If the action response would disclose unauthorized data",
     },
   },
   {
@@ -2632,7 +2631,7 @@ export const SEC8_RECORDS: readonly RequirementRecord[] = [
     role: "resource-server",
     evidenceMethod: "exchange",
     text: "`Content-Length` if known",
-    trigger: { kind: "core-condition", coreLine: 2368, condition: "if known" },
+    trigger: { kind: "core-condition", coreLine: 2368, condition: "`Content-Length` if known" },
   },
   {
     id: "8.L2369a",

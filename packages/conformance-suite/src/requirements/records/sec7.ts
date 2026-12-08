@@ -520,7 +520,12 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     role: "profile-publisher",
     evidenceMethod: "signed-statement",
     text: "A binding supporting such tokens MUST preserve each grant's source and client association during enforcement.",
-    trigger: { kind: "core-condition", coreLine: 1421, condition: "A binding supporting such tokens" },
+    trigger: {
+      kind: "core-condition",
+      coreLine: 1421,
+      condition:
+        "a credential that a companion binding defines to cover several grants … A binding supporting such tokens",
+    },
   },
   {
     id: "7.3-12",
@@ -681,7 +686,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     trigger: {
       kind: "core-condition",
       coreLine: 1483,
-      condition: "The window opens at the first client access token issuance for the grant",
+      condition: "`single_use` … The window opens at the first client access token issuance for the grant",
     },
   },
   {
@@ -726,7 +731,12 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     role: "profile-publisher",
     evidenceMethod: "signed-statement",
     text: "A binding that allows this MUST let the resource server enforce the window end, including under a cached introspection result and for a signed blob URL.",
-    trigger: { kind: "core-condition", coreLine: 1483, condition: "A binding that allows this" },
+    trigger: {
+      kind: "core-condition",
+      coreLine: 1483,
+      condition:
+        "A later access token in the same refresh-token family MAY carry the grant, but only inside the window … A binding that allows this",
+    },
   },
   {
     id: "7.8-3",
@@ -744,7 +754,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     role: "authorization-server",
     evidenceMethod: "exchange",
     text: "After first issuance, the AS MUST reject further access-token issuance against the consumed grant, except a successor access token from the same refresh-token family issued before the window ends.",
-    trigger: { kind: "core-condition", coreLine: 1483, condition: "After first issuance" },
+    trigger: { kind: "core-condition", coreLine: 1483, condition: "`single_use` … After first issuance" },
   },
   {
     id: "7-1484-4",
@@ -1645,7 +1655,11 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     role: "authorization-server",
     evidenceMethod: "isolated-control",
     text: "The AS MUST reject a request that lacks one and MUST NOT apply a default.",
-    trigger: { kind: "core-condition", coreLine: 1576, condition: "a request that lacks one" },
+    trigger: {
+      kind: "core-condition",
+      coreLine: 1576,
+      condition: "an explicit disposition for every grant in the action's scope … a request that lacks one",
+    },
   },
   {
     id: "7.15-9b",
@@ -1654,7 +1668,11 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     role: "authorization-server",
     evidenceMethod: "isolated-control",
     text: "The AS MUST reject a request that lacks one and MUST NOT apply a default.",
-    trigger: { kind: "core-condition", coreLine: 1576, condition: "a request that lacks one" },
+    trigger: {
+      kind: "core-condition",
+      coreLine: 1576,
+      condition: "an explicit disposition for every grant in the action's scope … a request that lacks one",
+    },
   },
   {
     id: "7.15-10",
@@ -2421,7 +2439,11 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     role: "client",
     evidenceMethod: "signed-statement",
     text: "The client MUST hold valid processing authority under the permission's defining profile when it discloses the data.",
-    trigger: { kind: "core-condition", coreLine: 1668, condition: "when it discloses the data" },
+    trigger: {
+      kind: "core-condition",
+      coreLine: 1668,
+      condition: "a registered processing permission expressly covers that disclosure … when it discloses the data",
+    },
   },
   {
     id: "7.20-3",
@@ -2632,7 +2654,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     role: "client",
     evidenceMethod: "exchange",
     text: "When `token` is an access token, the proof MUST carry `ath` for that token.",
-    trigger: { kind: "core-condition", coreLine: 1715, condition: "When `token` is an access token" },
+    trigger: { kind: "core-condition", coreLine: 1715, condition: "A DPoP proof … When `token` is an access token" },
   },
   {
     id: "7.21-14",
@@ -2761,7 +2783,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     role: "authorization-server",
     evidenceMethod: "exchange",
     text: "When it is absent, the AS records the erasure request but MUST NOT infer a receipt time or a receipt-based deadline from the request's arrival.",
-    trigger: { kind: "core-condition", coreLine: 1746, condition: "When it is absent" },
+    trigger: { kind: "core-condition", coreLine: 1746, condition: "`reported_at` … When it is absent" },
   },
   {
     id: "7.21-25",

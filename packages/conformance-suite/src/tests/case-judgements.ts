@@ -94,6 +94,11 @@ export const LEGACY_RECORD_CASES: Readonly<Record<string, { caseIds: readonly st
   "O6-1": { caseIds: ["RS-2/O6-fresh-owner-grant-uses-own-recipient"] },
   "O6-2": { caseIds: ["RS-2/O6-fresh-owner-grant-uses-own-recipient"] },
   "8.L2226c": { caseIds: ["RS-7/expired-sync-cursor-reported-as-gone"] },
+  // Core 2670 (P4 variant) and 2783: only this case reads the lifecycle deployment's crashAfterRetainingRevocation and
+  // restartAfterRevocationCrash seams, so it states each record's own outcome.
+  "P4-7": { caseIds: ["AS-44/P4-revocation-completes-after-durable-request-crash"] },
+  "S10-revocation-16": { caseIds: ["AS-44/P4-revocation-completes-after-durable-request-crash"] },
+  "S10-revocation-17": { caseIds: ["AS-44/P4-revocation-completes-after-durable-request-crash"] },
 };
 
 /** The verdict judges every cited record. */
@@ -332,18 +337,10 @@ export const CASE_JUDGEMENTS: Readonly<Record<string, Readonly<Record<string, st
   },
   "S10-token-security-12/token-family-code-replay-refused": ALL,
   "AS-19a/token-family-concurrent-code-redemption": ALL,
-  // Confidential revocation after an interrupted request. The suite's one interruption control, `crashAfterNextRevocation`,
-  // stops the AS after every effect is applied. These records need a stop between durable retention and the first effect,
-  // or between the family revocation and the disposition write. The suite defines no fault-injection control for either
-  // point and no case asks for one, so no deployed target can supply the observation yet: the suite owes it.
-  "AS-25/token-family-retired-refresh-disposition-after-interruption": {
-    "S10-revocation-16":
-      "needs an optional fault-injection control (a launcher that stops and restarts its own AS on one durable store) that stops the AS after it durably retains a disposition-bearing revocation and before it applies any effect, and a case that reads the retained scope after the restart. The suite defines neither: `crashAfterNextRevocation` stops the AS only after every effect is applied",
-    "S10-revocation-17":
-      "needs the same fault-injection control with a second stop point, after the family revocation and before the disposition is recorded, to show the disposition is recorded before or atomically with it. The suite defines no such point, and `crashAfterNextRevocation` cannot fall between the two",
-    "P4-7":
-      "needs the stop between durable retention and the request's effects that S10-revocation-16 describes. The suite's only interruption control stops the AS after the effects, so the variant in which the AS crashes before completing them is never run",
-  },
+  // Its interruption control, `crashAfterNextRevocation`, stops the AS after every effect. The records that need a stop
+  // between durable retention and the first effect (S10-revocation-16, S10-revocation-17, P4-7) are decided by
+  // AS-44/P4-revocation-completes-after-durable-request-crash, which reads the lifecycle deployment's crash seams.
+  "AS-25/token-family-retired-refresh-disposition-after-interruption": ALL,
   "8.10-1/freshness-lists-each-authorized-instance-once": {
     "8.L2184a":
       "when the server's last collection really finished is neither controllable nor observable from the wire, so a last_success_at cannot be checked against it",

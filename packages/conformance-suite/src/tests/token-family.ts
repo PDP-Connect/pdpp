@@ -1340,17 +1340,7 @@ const confidentialDisposition = defineCase(
       },
     };
   },
-  [
-    "P4-2",
-    "P4-6",
-    "P4-8",
-    "P4-9",
-    "S10-revocation-12a",
-    "S10-revocation-12b",
-    "S10-revocation-16",
-    "S10-revocation-17",
-    "P4-7",
-  ],
+  ["P4-2", "P4-6", "P4-8", "P4-9", "S10-revocation-12a", "S10-revocation-12b"],
   "per-record"
 );
 

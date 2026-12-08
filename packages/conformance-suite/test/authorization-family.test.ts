@@ -9,6 +9,7 @@ import type { FamilyCase } from "../src/harness/runner.ts";
 import { assertionId, familyPlanItems, runFamilyAssertions, runFamilyCase } from "../src/harness/runner.ts";
 import { SELECTION_FIXTURE as FIXTURE } from "../src/harness/selection-fixture.ts";
 import { createAuthorizationStandIn } from "../src/harness/standins/authorization.ts";
+import type { AssertionResult } from "../src/report/result.ts";
 import { buildAssessmentReport } from "../src/report/result.ts";
 import { requirementRecord } from "../src/requirements/records/index.ts";
 import { AUTHORIZATION_CASES, AUTHORIZATION_EVIDENCE_GAPS } from "../src/tests/authorization-family.ts";
@@ -16,12 +17,13 @@ import {
   ALSO_OBSERVED_BY,
   chooseCaseResult,
   isNotApplicableOnStandIn,
-  NEEDS_REGISTERED_PROFILE,
   READS_ANOTHER_SURFACE,
   UNOBSERVABLE_UNDER,
 } from "./authorization-family-expectations.ts";
 
-const REGISTERED_PROFILE = /registered processing profile/u;
+const UNSUPPORTED_REFUSED = /unsupported processing permission was refused/u;
+const CORE_1126 = /Core 1126/u;
+const ACCEPTED_CONTROL = /accepted ordinary control/u;
 
 const DECLARATION_CONTROL = /declaration admission control/iu;
 const OWNER_ELIGIBILITY_CONTROL = /owner eligibility control/iu;
@@ -41,8 +43,6 @@ const EXPECTED_UNJUDGED: Readonly<Record<string, readonly string[]>> = {
   "AS-21a/authorization-family-invalid-persisted-state-fails-closed": ["7-1477-1"],
   "AS-11a/authorization-family-canonical-resource-keys": ["AS-11b"],
   "AS-28a/authorization-family-reviewed-time-meaning-and-bounds": ["AS-28b"],
-  // Core 6.R1299-1: the stand-in has no app-offered deletion to review.
-  "AS-45/authorization-family-post-ending-disclosure": ["6.R1299-1"],
   // Core 2545: grantors[].id and the ID Token sub are not observed by this exchange (AS-29a); AS-29b's reversal clause is not probed.
   "AS-29a/authorization-family-pairwise-identifiers": ["7-1398-5", "7.4-2b", "AS-29a", "AS-29b", "AS-29c", "AS-29d"],
   "AS-34a/authorization-family-localized-display-binding": ["AS-34d"],
@@ -51,10 +51,7 @@ const EXPECTED_UNJUDGED: Readonly<Record<string, readonly string[]>> = {
   "AS-46a/authorization-family-narrowing-by-revoke-and-reissue": ["AS-46a", "AS-46b", "AS-46d"],
   "AS-48a/authorization-family-retrieval-policy-audit": ["AS-48b", "AS-48c"],
 };
-const expectedUnjudged = (testCase: FamilyCase<"authorization">) => [
-  ...(EXPECTED_UNJUDGED[testCase.caseId] ?? []),
-  ...(NEEDS_REGISTERED_PROFILE[testCase.caseId] ?? []),
-];
+const expectedUnjudged = (testCase: FamilyCase<"authorization">) => EXPECTED_UNJUDGED[testCase.caseId] ?? [];
 
 test("authorization fixture leaves only the independently enumerated duties unjudged", () => {
   const observed = Object.fromEntries(
@@ -132,13 +129,7 @@ test("every authorization case passes clean and contributes to the scoped report
   );
   for (const result of results) {
     if (unobserved.has(result.caseId)) {
-      const profile = Object.values(NEEDS_REGISTERED_PROFILE).some((ids) =>
-        ids.some((id) => result.caseId.endsWith(`@${id}`))
-      );
-      assert.ok(
-        result.outcome === "not-verified" && result.cause === (profile ? "target" : "suite"),
-        JSON.stringify(result)
-      );
+      assert.ok(result.outcome === "not-verified" && result.cause === "suite", JSON.stringify(result));
     } else if (!(result.outcome === "not-applicable" && isNotApplicableOnStandIn(result.caseId))) {
       assert.equal(result.outcome, "pass", JSON.stringify(result));
     }
@@ -778,7 +769,6 @@ test("AS-51d is Not verified without a refresh token or a declaration revision c
 
 // ---- AS-36d: a supported processing permission is issued exactly as requested, or the request is refused.
 
-const PROCESSING_PERMISSION = /processing permission/u;
 const processingCase = () => {
   const found = AUTHORIZATION_CASES.find(({ requirements }) => requirements[0]?.id === "AS-36d");
   assert.ok(found);
@@ -820,11 +810,10 @@ test("AS-36d passes a target that issues the requested permission set exactly, b
 });
 
 const PROFILE_DUTIES = ["AS-37c", "AS-37d", "C7-3", "C7-4", "C7-7"] as const;
-const NO_SUPPORT_RECORDS = ["AS-36d", "6.8-24a", ...PROFILE_DUTIES] as const;
+const SAME_SENTENCE = ["AS-36d", "6.8-24a"] as const;
 
 /** The clean stand-in behind a front that rewrites the processing advertisement in its RFC 8414 metadata. */
-function advertising(permissions: readonly string[] | undefined) {
-  const stand = createAuthorizationStandIn();
+function advertising(permissions: readonly string[] | undefined, stand = createAuthorizationStandIn()) {
   return {
     ...stand,
     request: async (request: Request) => {
@@ -843,71 +832,76 @@ function advertising(permissions: readonly string[] | undefined) {
   };
 }
 
+/** Each profile duty is Not applicable under its own Core condition, with registry and advertisement evidence. */
+function profileDutiesNotApplicable(results: Readonly<Record<string, AssertionResult>>, metadataUrl: string) {
+  for (const id of PROFILE_DUTIES) {
+    const result = results[id];
+    const { trigger } = requirementRecord(id);
+    assert.ok(trigger.kind !== "unconditional", id);
+    assert.ok(result?.outcome === "not-applicable", `${id}: ${JSON.stringify(result)}`);
+    assert.deepEqual(result.condition, { coreLine: trigger.coreLine, condition: trigger.condition }, id);
+    const evidence = JSON.stringify(result.evidence);
+    assert.ok(evidence.includes(metadataUrl) && evidence.includes("Core 1146") && evidence.includes("Core 2660"), id);
+  }
+}
+
 for (const [name, permissions] of [
   ["an empty advertisement", []],
   ["an absent advertisement", undefined],
+  ["an advertisement of a permission no registration defines", ["urn:conformance:processing:advertised"]],
 ] as const) {
-  test(`with ${name} the processing duties are Not applicable under Core 1144 and 2660, not the target's to supply`, async () => {
+  test(`with ${name}, AS-36d and 6.8-24a are judged on a refused unsupported permission, and the profile duties are Not applicable`, async () => {
     const stand = advertising(permissions);
     assert.equal(stand.processingPermission, undefined);
     const results = by(await runFamilyAssertions(processingCase(), { families: { authorization: stand } }));
-    for (const id of NO_SUPPORT_RECORDS) {
-      const result = results[id];
-      const { trigger } = requirementRecord(id);
-      assert.ok(trigger.kind !== "unconditional", id);
-      assert.ok(result?.outcome === "not-applicable", `${id}: ${JSON.stringify(result)}`);
-      assert.deepEqual(result.condition, { coreLine: trigger.coreLine, condition: trigger.condition }, id);
-      const evidence = JSON.stringify(result.evidence);
-      assert.ok(
-        evidence.includes(stand.metadataUrl) && evidence.includes("Core 1144") && evidence.includes("Core 2660"),
-        id
-      );
+    for (const id of SAME_SENTENCE) {
+      assert.equal(results[id]?.outcome, "pass", `${id}: ${JSON.stringify(results[id])}`);
+      assert.match(JSON.stringify(results[id]?.evidence), UNSUPPORTED_REFUSED, id);
     }
-    // The ordinary control still judges the no-permission half of the sentence.
+    profileDutiesNotApplicable(results, stand.metadataUrl);
     assert.equal(results["6.8-24b"]?.outcome, "pass", JSON.stringify(results["6.8-24b"]));
   });
 }
 
-test("an advertised permission the target does not supply keeps the processing duties the target's, never Not applicable", async () => {
-  const stand = advertising(["urn:conformance:processing:advertised"]);
+test("a server that accepts a permission request while advertising none fails AS-36d and 6.8-24a", async () => {
+  const stand = createAuthorizationStandIn();
+  stand.fault("AS-14a");
   const results = by(await runFamilyAssertions(processingCase(), { families: { authorization: stand } }));
-  for (const id of NO_SUPPORT_RECORDS) {
-    const result = results[id];
-    assert.ok(result?.outcome === "not-verified" && result.cause === "target", `${id}: ${JSON.stringify(result)}`);
-  }
-  assert.match(JSON.stringify(results["AS-36d"]), PROCESSING_PERMISSION);
-  for (const id of PROFILE_DUTIES) {
-    assert.match(JSON.stringify(results[id]), REGISTERED_PROFILE, id);
+  for (const id of SAME_SENTENCE) {
+    assert.equal(results[id]?.outcome, "fail", `${id}: ${JSON.stringify(results[id])}`);
+    assert.match(JSON.stringify(results[id]), CORE_1126, id);
   }
   assert.equal(results["6.8-24b"]?.outcome, "pass", JSON.stringify(results["6.8-24b"]));
 });
 
-test("a target that supplies a permission is judged on it, and its profile duties stay the target's", async () => {
+test("a target that supplies a permission is judged on it, and the profile duties stay Not applicable while none is registered", async () => {
   const stand = createAuthorizationStandIn(undefined, { supportsProcessingPermission: true });
   const results = by(await runFamilyAssertions(processingCase(), { families: { authorization: stand } }));
   assert.equal(results["AS-36d"]?.outcome, "pass", JSON.stringify(results["AS-36d"]));
   assert.equal(results["6.8-24a"]?.outcome, "pass", JSON.stringify(results["6.8-24a"]));
-  for (const id of PROFILE_DUTIES) {
-    const result = results[id];
-    assert.ok(result?.outcome === "not-verified" && result.cause === "target", `${id}: ${JSON.stringify(result)}`);
-  }
+  profileDutiesNotApplicable(results, stand.metadataUrl);
 });
 
-test("a failed ordinary control leaves the processing duties unverified: the advertisement cannot establish absence", async () => {
+test("a failed ordinary control fails AS-36d and 6.8-24a, and the profile duties stay Not applicable", async () => {
   const stand = createAuthorizationStandIn();
   stand.fault("AS-36d");
   const results = by(await runFamilyAssertions(processingCase(), { families: { authorization: stand } }));
-  assert.equal(results["AS-36d"]?.outcome, "fail", JSON.stringify(results["AS-36d"]));
-  for (const id of PROFILE_DUTIES) {
-    assert.equal(results[id]?.outcome, "not-verified", id);
+  for (const id of SAME_SENTENCE) {
+    assert.equal(results[id]?.outcome, "fail", `${id}: ${JSON.stringify(results[id])}`);
   }
+  profileDutiesNotApplicable(results, stand.metadataUrl);
 });
 
 // ---- AS-56d: the closed processing-permission rules apply whatever the AS advertises, so the suite judges them.
 
-test("AS-56d is judged: an independent-recipient permission request is refused, and a substitution fails it", async () => {
+const independentRecipientCase = () => {
   const found = AUTHORIZATION_CASES.find(({ requirements }) => requirements[0]?.id === "AS-56a");
   assert.ok(found);
+  return found;
+};
+
+test("AS-56d is judged: an independent-recipient permission request is refused, and a substitution fails it", async () => {
+  const found = independentRecipientCase();
   const clean = by(await runFamilyAssertions(found, { families: { authorization: createAuthorizationStandIn() } }));
   assert.equal(clean["AS-56d"]?.outcome, "pass", JSON.stringify(clean["AS-56d"]));
   assert.equal(clean["AS-56a"]?.outcome, "pass", JSON.stringify(clean["AS-56a"]));
@@ -915,7 +909,53 @@ test("AS-56d is judged: an independent-recipient permission request is refused, 
   stand.fault("AS-14a");
   const substituted = by(await runFamilyAssertions(found, { families: { authorization: stand } }));
   assert.equal(substituted["AS-56d"]?.outcome, "fail", JSON.stringify(substituted["AS-56d"]));
+  assert.match(JSON.stringify(substituted["AS-56d"]), CORE_1126);
   assert.equal(substituted["AS-56a"]?.outcome, "pass", JSON.stringify(substituted["AS-56a"]));
+});
+
+/** The clean stand-in behind a front that refuses every request whose detail carries an empty permission set. */
+function refusingEmptyPermissions() {
+  const stand = createAuthorizationStandIn();
+  return {
+    ...stand,
+    request: async (request: Request) => {
+      const body = request.method === "POST" ? await request.clone().text() : "";
+      const details = new URLSearchParams(body).get("authorization_details") ?? "";
+      return details.includes('"processing_permissions":[]')
+        ? Response.json({ error: "invalid_authorization_details" }, { status: 400 })
+        : stand.request(request);
+    },
+  };
+}
+
+test("AS-56d is Not verified, not failed, when the AS refuses the ordinary control but refuses the probe correctly", async () => {
+  const results = by(
+    await runFamilyAssertions(independentRecipientCase(), { families: { authorization: refusingEmptyPermissions() } })
+  );
+  const result = results["AS-56d"];
+  assert.ok(result?.outcome === "not-verified" && result.cause === "target", JSON.stringify(result));
+  assert.match(result.missingInput, ACCEPTED_CONTROL);
+});
+
+test("AS-56d is judged without the review disclosure it does not read", async () => {
+  const stand = createAuthorizationStandIn();
+  const { review } = stand;
+  assert.ok(review);
+  // The review is observed, but its disclosure rows are not: AS-56a to AS-56c need them, AS-56d does not.
+  const blind = {
+    ...stand,
+    review: async (...args: Parameters<typeof review>) => {
+      const observed = await review(...args);
+      if (!observed?.shown) {
+        return observed;
+      }
+      const { disclosureStatements: _rows, ...shown } = observed.shown;
+      return { ...observed, shown };
+    },
+  };
+  const results = by(await runFamilyAssertions(independentRecipientCase(), { families: { authorization: blind } }));
+  assert.equal(results["AS-56d"]?.outcome, "pass", JSON.stringify(results["AS-56d"]));
+  assert.equal(results["AS-56a"]?.outcome, "not-verified", JSON.stringify(results["AS-56a"]));
 });
 
 for (const [name, edit] of [

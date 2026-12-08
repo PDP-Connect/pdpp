@@ -34,7 +34,11 @@ import {
   text,
   withExchangeEvidence,
 } from "./authorization-family-support.ts";
-import { PROCESSING_ABSENCE_RECORDS, processingAbsenceOutcomes } from "./authorization-profile-absence.ts";
+import {
+  PROCESSING_ABSENCE_RECORDS,
+  processingAbsenceOutcomes,
+  UNREGISTERED_PROCESSING_PERMISSION,
+} from "./authorization-profile-absence.ts";
 import { judged } from "./case-judgements.ts";
 import { isRegisteredProcessingPermission } from "./processing-profiles.ts";
 import { DATE_RANGE, INSTANT_RANGE, PURPOSE_DESCRIPTION } from "./selection-request-shape.ts";
@@ -325,7 +329,7 @@ export const AUTHORIZATION_CASES: readonly FamilyCase<"authorization">[] = [
           [
             [processing],
             [processing, processing],
-            ["https://conformance.invalid/processing/unregistered"],
+            [UNREGISTERED_PROCESSING_PERMISSION],
             ["relative"],
             [55],
             processing,

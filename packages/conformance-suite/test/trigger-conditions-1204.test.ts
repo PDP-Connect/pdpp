@@ -51,8 +51,8 @@ test("O9a-1 applies while no supported registered profile can yet supply valid p
     condition: "Not applicable until a supported registered profile can supply valid processing authority",
   });
   sound("O9a-1");
-  // O9a-2 is the duty that starts once such a profile exists.
-  assert.equal(trigger("O9a-2").condition, "Once applicable");
+  // O9a-2 is the duty that starts once such a profile exists, so it quotes the same span (Core 2707).
+  assert.equal(trigger("O9a-2").condition, "a supported registered profile can supply valid processing authority");
 });
 
 test("8.L2187a applies to an operation confined to data outside the freshness scope", () => {

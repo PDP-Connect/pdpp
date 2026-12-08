@@ -12,7 +12,6 @@ import { AUTHORIZATION_CASES } from "../src/tests/authorization-family.ts";
 import {
   ALSO_OBSERVED_BY,
   chooseCaseResult,
-  NEEDS_REGISTERED_PROFILE,
   READS_ANOTHER_SURFACE,
   UNOBSERVABLE_UNDER,
 } from "./authorization-family-expectations.ts";
@@ -41,9 +40,8 @@ async function run(testCase: FamilyCase<"authorization">, fault?: AuthorizationF
   }
   // A case that states its records apart fails when any record fails and passes only when every one passes.
   // A record the case declares it does not judge is Not verified by design; it neither passes nor fails the case.
-  const unjudged = [...Object.keys(testCase.unjudged ?? {}), ...(NEEDS_REGISTERED_PROFILE[testCase.caseId] ?? [])];
   const results = (await runFamilyAssertions(testCase, { families: { authorization } })).filter(
-    ({ caseId }) => !unjudged.some((id) => caseId.endsWith(`@${id}`))
+    ({ caseId }) => !Object.keys(testCase.unjudged ?? {}).some((id) => caseId.endsWith(`@${id}`))
   );
   const chosen = chooseCaseResult(results);
   return chosen
