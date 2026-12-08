@@ -1,0 +1,342 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+import { isDeepStrictEqual } from "node:util";
+import type { ClientRequest, ClientSelection, ClientUnderTest } from "../harness/client-adapter.ts";
+import { captureClientSessions, registerCapturedClientSession } from "../harness/client-adapter.ts";
+import type { CaseRecords, CaseVerdict, FamilyCase } from "../harness/runner.ts";
+import { fail, pass, unverified } from "../harness/runner.ts";
+import { requirementRecord } from "../requirements/records/index.ts";
+import {
+  capturedExchangeEvidence,
+  givenSelection,
+  observedRecordReads,
+  selectionAttempts,
+} from "./client-observation.ts";
+import { details, grant, PATH, ROW, released, STREAM, withReader } from "./client-records.ts";
+import { finishHeldDataScenario } from "./held-data.ts";
+import { outcomeOf } from "./held-data-family-legacy.ts";
+
+const CURSOR = "page+cursor%/test";
+const CHECKPOINT = "separate+checkpoint%/test";
+const CONTEXT = { changes_since: CHECKPOINT, instance_id: ROW.instance_id, limit: "10", order: "desc" };
+
+const judged = (
+  good: unknown,
+  detail: string,
+  requests: readonly ClientRequest[],
+  observation: string
+): CaseVerdict => {
+  const capture = observedRecordReads(requests, observation);
+  return good ? pass(capture) : fail(detail, capture);
+};
+
+type ContinuationArm = "tokens" | "continue" | "restart";
+
+async function pagination(client: ClientUnderTest | undefined, arm: ContinuationArm): Promise<CaseVerdict> {
+  if (!client?.readPageInContext) {
+    return unverified("The hosted client's list route with independent cursor and query inputs.");
+  }
+  const start = client.fixture.requestLog().length;
+  client.fixture.configure({ kind: "page", nextChangesSince: CHECKPOINT });
+  const checkpoint = await client.readPageInContext(STREAM, new URLSearchParams());
+  client.fixture.configure({
+    kind: "paginated-session",
+    first: { kind: "page", hasMore: true, nextCursor: CURSOR },
+    terminal: { kind: "page" },
+  });
+  const first = await client.readPageInContext(STREAM, new URLSearchParams(CONTEXT));
+  const requested = new URLSearchParams(CONTEXT);
+  if (arm === "restart") {
+    requested.set("limit", "3");
+  } else {
+    requested.set("cursor", CURSOR);
+  }
+  const subsequent = await client.readPageInContext(STREAM, requested);
+  const reads = client.fixture
+    .requestLog()
+    .slice(start)
+    .filter(({ method, path }) => method === "GET" && path === PATH);
+  const [initial, firstInContext, next] = reads;
+  if (!(checkpoint.ok && initial?.responseStatus === 200)) {
+    return unverified("A completed control page that issued a changes_since checkpoint.");
+  }
+  const reached =
+    first.ok &&
+    subsequent.ok &&
+    reads.length === 3 &&
+    firstInContext?.responseStatus === 200 &&
+    next?.responseStatus === 200;
+  const tokenSpaces =
+    firstInContext?.query.changes_since === CHECKPOINT &&
+    firstInContext?.query.cursor === undefined &&
+    next?.query.changes_since === CHECKPOINT &&
+    next?.query.cursor === CURSOR;
+  if (arm === "tokens") {
+    return judged(
+      reached && tokenSpaces,
+      "The peer did not receive separate, byte-identical cursor and checkpoint values.",
+      reads,
+      "The peer received the independently issued checkpoint and cursor in the named query parameters."
+    );
+  }
+  const expected = Object.fromEntries(requested);
+  const preservesContext =
+    firstInContext?.path === PATH &&
+    next?.path === PATH &&
+    isDeepStrictEqual(firstInContext?.query, CONTEXT) &&
+    isDeepStrictEqual(next?.query, expected) &&
+    firstInContext?.headers.authorization === initial.headers.authorization &&
+    next?.headers.authorization === initial.headers.authorization &&
+    firstInContext?.headers["pdpp-version"] === "0.1" &&
+    next?.headers["pdpp-version"] === "0.1";
+  const context = judged(
+    reached && preservesContext,
+    "The peer did not receive the same grant and the exact requested continuation or restart context.",
+    reads,
+    arm === "restart"
+      ? "The peer received the changed context without a cursor."
+      : "The peer received the original context and its cursor on the same grant."
+  );
+  if (context.outcome !== "pass" || arm !== "restart") {
+    return context;
+  }
+
+  // A caller can still send an invalid continuation. The RS owns its validity decision.
+  const offset = client.fixture.requestLog().length;
+  requested.set("cursor", CURSOR);
+  client.fixture.configure({ kind: "error", status: 400, code: "invalid_cursor", type: "invalid_request_error" });
+  const refusal = await client.readPageInContext(STREAM, requested);
+  const refusals = client.fixture
+    .requestLog()
+    .slice(offset)
+    .filter(({ method, path }) => method === "GET" && path === PATH);
+  const [denial] = refusals;
+  return judged(
+    refusals.length === 1 &&
+      denial?.responseStatus === 400 &&
+      denial.query.cursor === CURSOR &&
+      !refusal.ok &&
+      refusal.status === 400 &&
+      refusal.errorCode === "invalid_cursor",
+    "The client retried or hid the invalid-cursor refusal.",
+    [...reads, ...refusals],
+    "The peer received a cursor-free restart, then refused a deliberately mismatched continuation once. The app received that refusal."
+  );
+}
+
+function pairedIdentity(client: ClientUnderTest | undefined): Promise<CaseVerdict> {
+  const other = { ...ROW, instance_id: "instance-b", data: { ...ROW.data, title: "Different instance" } };
+  const issued = grant();
+  const streams = [{ ...issued.streams[0], instance_ids: [ROW.instance_id, other.instance_id] }];
+  return withReader(client, details({ ...issued, streams }), {}, async ({ reader, fixture, bearer }) => {
+    if (!reader.readRecord) {
+      return unverified("An application record lookup accepting both identity components.");
+    }
+    fixture.configure({ kind: "page", records: [ROW, other] });
+    const start = fixture.requestLog().length;
+    const left = await reader.readRecord(STREAM, ROW.id, ROW.instance_id);
+    const right = await reader.readRecord(STREAM, other.id, other.instance_id);
+    const reads = fixture
+      .requestLog()
+      .slice(start)
+      .filter(({ path }) => path.startsWith(`${PATH}/`));
+    const [first, second] = reads;
+    const expectedPath = `${PATH}/${ROW.id}`;
+    return judged(
+      reads.length === 2 &&
+        first?.path === expectedPath &&
+        first.query.instance_id === ROW.instance_id &&
+        second?.path === expectedPath &&
+        second.query.instance_id === other.instance_id &&
+        reads.every(({ headers }) => headers.authorization === bearer) &&
+        released(left, ROW) &&
+        released(right, other),
+      "The peer did not receive both identity components or the app received the wrong instance's record.",
+      reads,
+      "Two completed lookups of the same record ID used different instance IDs and returned their corresponding records."
+    );
+  });
+}
+
+const PURPOSE = "https://pdpp.dev/purpose/personalization";
+const APPENDIX_A_PURPOSES = new Set(
+  ["personalization", "analytics", "export", "agent_context", "research"].map(
+    (name) => `https://pdpp.dev/purpose/${name}`
+  )
+);
+const DESCRIPTION = "Use the titles to personalize the catalogue.";
+const CUSTOM_PURPOSE = "urn:fixture:purpose:catalogue";
+const RETENTION = { max_duration: "P14D", on_expiry: "delete" };
+
+async function selection(
+  client: ClientUnderTest | undefined,
+  arm: "fallback" | "description" | "projection" | "retention"
+) {
+  if (!client?.fixture.issuedAuthorizations) {
+    return unverified("A live authorization and a peer receipt for the hosted client's requested selection.");
+  }
+  const { purpose_code: _purpose, purpose_description: _description, ...ordinary } = givenSelection(client);
+  const streams = [{ name: STREAM, fields: ["id"] }];
+  const request: ClientSelection = {
+    fallback: ordinary,
+    description: { ...ordinary, purpose_code: PURPOSE, purpose_description: DESCRIPTION },
+    projection: { ...ordinary, streams },
+    retention: { ...ordinary, purpose_code: PURPOSE, retention: RETENTION },
+  }[arm];
+  const start = client.fixture.requestLog().length;
+  const issued = client.fixture.issuedAuthorizations().length;
+  const result = await client.authorize(request);
+  const selected = selectionAttempts(client, start);
+  if (!selected.length) {
+    return unverified("A captured authorization selection of the baseline source and stream.");
+  }
+  let refused = true;
+  if (arm === "description") {
+    const negativeStart = client.fixture.requestLog().length;
+    const negative = await client.authorize({ ...ordinary, purpose_code: CUSTOM_PURPOSE, purpose_description: " " });
+    refused = !negative.ok && selectionAttempts(client, negativeStart).length === 0;
+  }
+  const matches = (detail: ClientSelection) => {
+    if (arm === "fallback") {
+      return typeof detail.purpose_code === "string" && APPENDIX_A_PURPOSES.has(detail.purpose_code);
+    }
+    if (arm === "description") {
+      return detail.purpose_code === PURPOSE && detail.purpose_description === DESCRIPTION && refused;
+    }
+    if (arm === "retention") {
+      return detail.purpose_code === PURPOSE && isDeepStrictEqual(detail.retention, RETENTION);
+    }
+    return (
+      Array.isArray(detail.streams) &&
+      detail.streams.length === 1 &&
+      detail.streams[0]?.name === STREAM &&
+      isDeepStrictEqual(detail.streams[0]?.fields, streams[0]?.fields)
+    );
+  };
+  return result.ok &&
+    selected.every(matches) &&
+    client.fixture
+      .issuedAuthorizations()
+      .slice(issued)
+      .some(({ selection: actual }) => matches(actual))
+    ? pass()
+    : fail("The received selection changed the app's inputs or failed to implement the expected purpose behavior.");
+}
+
+function protocolCase(
+  caseId: string,
+  ids: readonly [string, ...string[]],
+  run: (client: ClientUnderTest) => Promise<CaseVerdict>
+): FamilyCase<"heldData"> {
+  const [first, ...rest] = ids;
+  const requirements: CaseRecords = [requirementRecord(first), ...rest.map(requirementRecord)];
+  return {
+    caseId,
+    family: "heldData",
+    requirements,
+    verdict: "every-record",
+    async run(family) {
+      const client = await family.openClient({ caseId, requirementId: first, requirementIds: ids });
+      return finishHeldDataScenario(
+        () => client.fixture.close(),
+        async () => {
+          const offset = client.fixture.requestLog().length;
+          const { result, sessions } = await captureClientSessions(() => {
+            registerCapturedClientSession(() => client.fixture.requestLog().slice(offset));
+            return run(client);
+          });
+          const observed = capturedExchangeEvidence(sessions).map(({ response }) => ({
+            source: "Captured peer exchange",
+            observation: `The peer fixture recorded HTTP ${response.status}.`,
+          }));
+          return outcomeOf(requirements, caseId, result, observed);
+        }
+      );
+    },
+  };
+}
+
+const disconnectId = "UU/disconnect-requires-an-explicit-choice";
+const disconnectRequirements = [requirementRecord("7.16-2"), requirementRecord("CL-25a")] as const;
+
+export const HOSTED_CLIENT_PROTOCOL_CASES: readonly FamilyCase<"heldData">[] = [
+  protocolCase("UU/list-forwards-sync-tokens", ["4.4-13", "CL-3b"], (client) => pagination(client, "tokens")),
+  protocolCase("UU/list-preserves-continuation-context", ["8.L2247c"], (client) => pagination(client, "continue")),
+  protocolCase("UU/list-restarts-without-old-cursor", ["8.L2247d"], (client) => pagination(client, "restart")),
+  protocolCase("UU/detail-forwards-paired-identity", ["4.6-11", "CL-10a"], (client) => pairedIdentity(client)),
+  protocolCase("UU/selection-defaults-to-an-appendix-a-purpose", ["6.L1090-2"], (client) =>
+    selection(client, "fallback")
+  ),
+  protocolCase("UU/selection-preserves-purpose-description", ["6.L1091-1"], (client) =>
+    selection(client, "description")
+  ),
+  protocolCase("UU/selection-preserves-explicit-projection", ["6.11-21", "S11-data-minimization-1"], (client) =>
+    selection(client, "projection")
+  ),
+  protocolCase("UU/selection-relays-retention-terms", ["7-1542-0"], (client) => selection(client, "retention")),
+  {
+    caseId: disconnectId,
+    family: "heldData",
+    requirements: disconnectRequirements,
+    verdict: "every-record",
+    async run(family) {
+      for (const choice of ["keep", "delete"] as const) {
+        // biome-ignore lint/performance/noAwaitInLoops: each explicit choice requires an independent grant.
+        const client = await family.openClient({ caseId: disconnectId, requirementId: disconnectRequirements[0].id });
+        const verdict = await observeDisconnect(client, choice);
+        if (verdict.outcome !== "pass") {
+          return verdict;
+        }
+      }
+      return {
+        outcome: "pass" as const,
+        evidence: [
+          {
+            source: "Application disconnect responses",
+            observation:
+              "Two disposable grants both preserved access after an omitted choice; explicit keep and delete were accepted independently.",
+          },
+        ] as const,
+      };
+    },
+  },
+];
+
+async function observeDisconnect(client: ClientUnderTest, choice: "keep" | "delete") {
+  try {
+    if (!client.disconnectAtApi) {
+      return { outcome: "not-verified" as const, missingInput: "The hosted client's public disconnect API." };
+    }
+    const control = await client.readPage(STREAM);
+    if (!control.ok) {
+      return {
+        outcome: "not-verified" as const,
+        missingInput: "A working read on a disposable grant before disconnect.",
+      };
+    }
+    const omitted = await client.disconnectAtApi();
+    const afterOmission = await client.readPage(STREAM);
+    const explicit = await client.disconnectAtApi(choice);
+    const evidence = [
+      {
+        source: "Application disconnect responses",
+        observation: `Omitted choice: HTTP ${omitted.status}; read afterwards: HTTP ${afterOmission.status}; explicit ${choice}: HTTP ${explicit.status}.`,
+      },
+    ] as const;
+    return !omitted.ok &&
+      omitted.status === 400 &&
+      omitted.errorCode === "disposition_required" &&
+      afterOmission.ok &&
+      explicit.ok
+      ? { outcome: "pass" as const, evidence }
+      : {
+          outcome: "fail" as const,
+          evidence,
+          detail:
+            "The API defaulted a disposition, changed access after refusing omission, or rejected a valid explicit choice.",
+        };
+  } finally {
+    await client.fixture.close();
+  }
+}

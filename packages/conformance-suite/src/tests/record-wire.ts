@@ -368,7 +368,7 @@ export const RECORD_WIRE_CASES: readonly ConformanceCase[] = [
     requirementId: "RS-23",
     assertion:
       "A served blob reference includes its instance on fetch_url, and the same authorized blob fetch without it returns 400 invalid_request.",
-    appliesWhen: (adapter) => adapter.capabilities.blobs,
+    appliesWhen: (adapter) => adapter.capabilities.blobs === true,
     async run({ adapter, path }) {
       const fixture = await adapter.blobFixture?.();
       if (!fixture) {

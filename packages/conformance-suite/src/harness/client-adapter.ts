@@ -402,6 +402,8 @@ export interface ClientUnderTest {
    * needs policy evidence. False or absent does not independently establish that the condition is inapplicable.
    */
   readonly declaresProvenancePolicy?: boolean;
+  /** Drive the public disconnect API after grant issuance, including an omitted choice. */
+  readonly disconnectAtApi?: (disposition?: "keep" | "delete") => Promise<ClientActionResult>;
   readonly fixture: ClientFixture;
   readonly heldDataDeployment?: HeldDataDeployment;
   /**
@@ -435,6 +437,8 @@ export interface ClientUnderTest {
     readonly registration?: ClientFixtureRegistration;
   }>;
   readPage: (stream: string, cursor?: string) => Promise<ClientActionResult>;
+  /** Forward the app's list inputs through the public API, including parameters independent of the cursor. */
+  readonly readPageInContext?: (stream: string, query: URLSearchParams) => Promise<ClientActionResult>;
   /**
    * The data-access selection this client is given to authorize, when it cannot name the suite's synthetic
    * source because it can request only sources of its own catalog. The fixture's AS must declare that source.

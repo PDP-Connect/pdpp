@@ -783,7 +783,7 @@ export const HELD_DATA_RECONCILIATION_CASES = [
   retryAfter,
   pendingPassThrough(
     resumeRetry,
-    "A power-off and a clock the suite sets: a hosted client runs on real time and holds no schedule of its own, so the suite cannot make a daily attempt fall due while it is off. Decision for Tim: whether the resume clause of CL-21c binds a service that keeps no schedule."
+    "An independent observation of the data-holding app resuming after a scheduled attempt fell due during suspension or power-off."
   ),
   assessmentAssociation,
   ...replayCases,

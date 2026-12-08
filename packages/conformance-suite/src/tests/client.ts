@@ -31,7 +31,7 @@ import {
   surfacesPeerOutcome,
 } from "./client-observation.ts";
 import { CLIENT_READ_DECISION_CASES } from "./client-read-decisions.ts";
-import { CLIENT_RECORD_CASES } from "./client-records.ts";
+import { CLIENT_RECORD_CASES, observeHostedProvenanceTransit } from "./client-records.ts";
 import { CLIENT_VIEW_CASES } from "./client-view-opacity.ts";
 
 const STREAM = "fixture_stream";
@@ -882,6 +882,9 @@ const CLIENT_CASE_LIST: readonly ConformanceCase[] = [
       const { client } = context;
       if (!client) {
         return unverified("Requires a ClientUnderTest adapter with a fixture request log.");
+      }
+      if (client.heldDataPassThrough && !client.declaresProvenancePolicy) {
+        return observeHostedProvenanceTransit(client);
       }
       if (client.declaresProvenancePolicy === undefined) {
         return unverified("Requires an adapter declaring its provenance policy.");

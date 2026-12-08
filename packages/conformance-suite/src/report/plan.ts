@@ -6,11 +6,16 @@
 
 import type { ClauseRole, ExternalClauseActor, RequirementRecord } from "../requirements/catalog.ts";
 import { CORE_ROLES } from "../requirements/catalog.ts";
-import type { PlannedDeclaration, TargetDeclarations } from "../requirements/declared-outcomes.ts";
+import type {
+  ImplementationStatement,
+  PlannedDeclaration,
+  TargetDeclarations,
+} from "../requirements/declared-outcomes.ts";
 import { declarationFor } from "../requirements/declared-outcomes.ts";
 import { clauseById, isPartialFor } from "../requirements/matrix.ts";
 import type { NotTestedRecord } from "../requirements/not-tested.ts";
 import { NOT_TESTED_DIRECTLY, statesRequirement } from "../requirements/not-tested.ts";
+import type { OtherPartyDuty } from "../requirements/other-party.ts";
 import { CORE_RECORDS } from "../requirements/records/index.ts";
 import { registeredFamilyCases } from "../tests/family-registry.ts";
 import { caseRole } from "./requirements.ts";
@@ -49,6 +54,15 @@ export type PlannedRecord =
       readonly declaration: PlannedDeclaration;
       readonly underlying: PlannedCaseRecord;
     }
+  /** A service's observed part and the app's separate duty under the same Core record. */
+  | {
+      readonly kind: "scoped";
+      readonly record: RequirementRecord;
+      readonly cases: readonly AssertionPlanItem[];
+      readonly appDuty: OtherPartyDuty;
+      readonly serviceDuty: string;
+      readonly missingInput?: string;
+    }
   /** Not verified before anything runs. `suite` means this suite has no case; `target` means an input is missing. */
   | {
       readonly kind: "gap";
@@ -65,7 +79,7 @@ function entryCases(entry: PlannedRecord): readonly AssertionPlanItem[] {
   if (entry.kind === "declared") {
     return entryCases(entry.underlying);
   }
-  return entry.kind === "cases" ? entry.cases : [];
+  return entry.kind === "cases" || entry.kind === "scoped" ? entry.cases : [];
 }
 
 /** A declaration sits over a record a case, a slot or a missing suite case would decide; never over another outcome. */
@@ -81,6 +95,7 @@ export interface AssessmentPlan {
   readonly cases: readonly AssertionPlanItem[];
   /** One entry per in-scope record, in Core order. */
   readonly entries: readonly PlannedRecord[];
+  readonly implementationStatement?: ImplementationStatement;
   /** Records of roles the subject does not claim. */
   readonly outOfScope: readonly RequirementRecord[];
 }
@@ -151,6 +166,31 @@ function uncoveredEntry(record: RequirementRecord, reasons: ReadonlyMap<string, 
   };
 }
 
+function scopedEntry(
+  record: RequirementRecord,
+  candidates: readonly AssertionPlanItem[],
+  declarations: TargetDeclarations | undefined
+): PlannedRecord | undefined {
+  const allocation = declarations?.hostedClientDuties?.[record.id]?.service;
+  const app = allocation && declarationFor(record, declarations);
+  if (!(allocation && app?.kind === "other-party")) {
+    return;
+  }
+  const found = candidates.filter(({ caseId }) => allocation.caseIds.includes(caseId));
+  const unregistered = allocation.caseIds.filter((id) => !found.some(({ caseId }) => caseId === id));
+  const missingInput = unregistered.length
+    ? `Registered assertions for ${unregistered.join(", ")}`
+    : allocation.missingInput;
+  return {
+    kind: "scoped",
+    record,
+    cases: found.map((item) => ({ ...item, assessedPart: allocation.basis })),
+    appDuty: app.duty,
+    serviceDuty: allocation.basis,
+    ...(missingInput === undefined ? {} : { missingInput }),
+  };
+}
+
 /**
  * Plan every Core duty for the claimed roles.
  *
@@ -188,7 +228,12 @@ export function buildAssessmentPlan({
     }
     byRecord.set(item.requirement.id, [...(byRecord.get(item.requirement.id) ?? []), item]);
   }
-  const reasons = notTestedReasons(notTested, records, byRecord);
+  const regularCases = cases.filter((item) => !item.hostedClientOnly);
+  const reasons = notTestedReasons(
+    notTested,
+    records,
+    Map.groupBy(regularCases, ({ requirement }) => requirement.id)
+  );
   const entries: PlannedRecord[] = [];
   const outOfScope: RequirementRecord[] = [];
   for (const record of records) {
@@ -205,7 +250,12 @@ export function buildAssessmentPlan({
       });
       continue;
     }
-    const found = byRecord.get(record.id);
+    const scoped = scopedEntry(record, byRecord.get(record.id) ?? [], declarations);
+    if (scoped) {
+      entries.push(scoped);
+      continue;
+    }
+    const found = byRecord.get(record.id)?.filter((item) => !item.hostedClientOnly);
     if (record.evidenceMethod === "signed-statement") {
       entries.push(declaredEntry({ kind: "statement-slot", record }, declarations));
     } else if (found?.length) {
@@ -215,11 +265,12 @@ export function buildAssessmentPlan({
     }
   }
   const plannedCases = entries.flatMap(entryCases);
-  const planned = new Set(plannedCases);
+  const byCaseId = new Map(plannedCases.filter((item) => !item.legacy).map((item) => [item.caseId, item]));
   return {
     entries,
     outOfScope,
-    cases: [...cases.filter((item) => planned.has(item)), ...plannedCases.filter((item) => item.legacy)],
+    ...(declarations?.implementationStatement && { implementationStatement: declarations.implementationStatement }),
+    cases: [...cases.flatMap((item) => byCaseId.get(item.caseId) ?? []), ...plannedCases.filter((item) => item.legacy)],
   };
 }
 

@@ -7,7 +7,7 @@
 
 import type { AssertionEvidence } from "../report/result.ts";
 import type { CoreCondition, RequirementRecord } from "./catalog.ts";
-import type { HostedClientService, OtherPartyDuty } from "./other-party.ts";
+import type { HostedClientDuty, HostedClientService, OtherPartyDuty } from "./other-party.ts";
 import { otherPartyDuty } from "./other-party.ts";
 
 /**
@@ -26,10 +26,20 @@ export interface RequiredStatement {
   readonly statement: string;
 }
 
+/** A source-based implementation conformance statement. Run configuration belongs in the test harness. */
+export interface ImplementationStatement {
+  readonly facts: Readonly<Record<string, readonly [AssertionEvidence, ...AssertionEvidence[]]>>;
+  readonly implementation: string;
+  readonly revision: string;
+  readonly schemaVersion: 1;
+}
+
 /** What a target declares for the plan. A target that declares nothing is planned exactly as before. */
 export interface TargetDeclarations {
+  readonly hostedClientDuties?: Readonly<Record<string, HostedClientDuty>>;
   /** Records whose duty falls on the party that holds the data. */
   readonly hostedClientService?: HostedClientService;
+  readonly implementationStatement?: ImplementationStatement;
   /** Records whose Core condition the maker shows to be false. */
   readonly inapplicable?: readonly DeclaredInapplicability[];
   /** Records settled only by a signed statement with this text. */
@@ -89,7 +99,11 @@ export function declarationFor(
     return { kind: "statement", statement: required.statement };
   }
   if (record.role === "client") {
-    const duty = otherPartyDuty(record.id, declarations.hostedClientService);
+    const duty = otherPartyDuty(
+      record.id,
+      declarations.hostedClientService,
+      declarations.hostedClientDuties?.[record.id]
+    );
     if (duty) {
       return { kind: "other-party", duty };
     }

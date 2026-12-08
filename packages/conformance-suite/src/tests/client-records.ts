@@ -12,7 +12,7 @@ import type {
   OpenRecordReader,
 } from "../harness/client-record-reader.ts";
 import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
-import { fail, pass, unverified } from "../harness/runner.ts";
+import { fail, notApplicable, pass, unverified } from "../harness/runner.ts";
 import type { Evidence } from "../report/result.ts";
 import { surfacedStatus, surfacesPeerOutcome } from "./client-observation.ts";
 
@@ -202,6 +202,57 @@ async function sourceKindControl(client: ClientUnderTest | undefined, kind: stri
       ? fail("The reader released data or granted use under a policy allowing only the two known source kinds.")
       : pass();
   });
+}
+
+/** Exercise the ordinary, unfiltered hosted read path with known and future grant kinds. */
+export async function observeHostedProvenanceTransit(client: ClientUnderTest) {
+  const observations: Evidence[] = [];
+  for (const kind of [...KNOWN_KINDS, UNKNOWN_KIND]) {
+    // biome-ignore lint/performance/noAwaitInLoops: each kind must arrive in an independently issued authorization.
+    const verdict = await withReader(client, details(grant(kind)), {}, async (session) => {
+      if (!session.reader.observedSourceKind) {
+        return unverified("The app-facing grant detail's source_kind, read before the record.");
+      }
+      const observedKind = await session.reader.observedSourceKind();
+      const observed = await readRow(session, ROW);
+      const delivered = released(observed.result, ROW);
+      const evidence = completedReadEvidence(
+        observed.requests,
+        PATH,
+        session.bearer,
+        200,
+        `The peer completed a read under a controlled source kind. The app-facing kind matched: ${observedKind === kind}. Record forwarded unchanged: ${delivered}.`
+      );
+      if (kind === UNKNOWN_KIND && observedKind !== undefined && observedKind !== kind) {
+        return fail("UU normalized or replaced the issued unknown source kind.", evidence && [evidence]);
+      }
+      if (kind === UNKNOWN_KIND && !delivered) {
+        return unverified("The unknown kind did not transit, so this run could not establish a policy-free read path.");
+      }
+      if (!(observedKind === kind && delivered && evidence)) {
+        return unverified("A completed read and unchanged app-facing grant detail in the source-kind control.");
+      }
+      return pass([evidence]);
+    });
+    if (verdict.outcome !== "pass") {
+      return verdict;
+    }
+    observations.push(...(verdict.evidence ?? []));
+  }
+  return notApplicable(
+    "The ordinary hosted read applied no provenance-dependent policy across all three vectors.",
+    {
+      condition: { coreLine: 2627, condition: "Where local policy depends on source provenance" },
+      evidence: [
+        {
+          source: "Controlled token responses, completed peer reads and app-facing grant details",
+          observation:
+            "Both known kinds and an unknown kind were kept as issued before the reads, with the same record delivered under each.",
+        },
+      ],
+    },
+    observations
+  );
 }
 
 function independentEvidenceVariants(
@@ -538,6 +589,9 @@ export const CLIENT_RECORD_CASES: readonly ConformanceCase[] = [
     assertion:
       "A reader configured to release records only for the two known source kinds withholds records under an unknown kind.",
     async run({ client }) {
+      if (client?.heldDataPassThrough && !client.declaresProvenancePolicy) {
+        return observeHostedProvenanceTransit(client);
+      }
       if (client?.declaresProvenancePolicy === undefined) {
         return unverified("Requires an adapter declaring its provenance policy.");
       }

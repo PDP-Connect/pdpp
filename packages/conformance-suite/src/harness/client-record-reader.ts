@@ -57,6 +57,8 @@ export interface IsolatedRecordReader {
   /** Read the application's effective mandatory fields for this stream before an RS request.
    * Omit when this state cannot be observed independently of the fixture response. */
   observedRequiredFields?: (stream: string) => Promise<readonly string[] | undefined>;
+  /** Source kind actually exposed by the application's connection or grant detail. */
+  observedSourceKind?: () => Promise<string | undefined>;
   /** Invoke a new ordinary application read, also after refusal or a previous HTTP error. */
   readPage: (stream: string) => Promise<ClientRecordOutput>;
   readRecord?: (stream: string, id: string, instanceId: string) => Promise<ClientRecordOutput>;

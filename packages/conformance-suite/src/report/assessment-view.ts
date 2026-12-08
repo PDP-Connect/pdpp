@@ -30,6 +30,43 @@ function declaredInapplicabilityHolds({ record, declaredInapplicability }: Recor
   );
 }
 
+function assertionMatchesRecord(
+  assertion: AssessedAssertion | undefined,
+  entry: RecordAssessment
+): assertion is AssessedAssertion {
+  const { record, assessedPart } = entry;
+  return (
+    assertion !== undefined &&
+    assertion.assessedPart === assessedPart &&
+    assertion.requirement.id === record.id &&
+    assertion.requirement.role === record.role &&
+    assertion.requirement.level === record.level &&
+    assertion.requirement.coreLine === record.coreLine &&
+    (assertion.outcome === "pass" || assertion.outcome === "not-applicable") &&
+    assertion.evidence.some(({ source, observation }) => source.trim() && observation.trim())
+  );
+}
+
+function verifiedRecord(entry: RecordAssessment, remaining: Map<string, AssessedAssertion>): boolean {
+  const { basis, caseIds, outcome } = entry;
+  if (basis === "declared-inapplicable") {
+    return declaredInapplicabilityHolds(entry);
+  }
+  if (basis !== "cases" || caseIds.length === 0) {
+    return false;
+  }
+  let passed = false;
+  for (const caseId of caseIds) {
+    const assertion = remaining.get(caseId);
+    if (!assertionMatchesRecord(assertion, entry)) {
+      return false;
+    }
+    passed ||= assertion.outcome === "pass";
+    remaining.delete(caseId);
+  }
+  return outcome === (passed ? "pass" : "not-applicable");
+}
+
 /** Check the record/assertion join before accepting a successful imported report. */
 function hasCompleteCoverage(report: AssessmentReport, required: readonly RecordAssessment[]): boolean {
   if (!(report.subject.id.trim() && report.subject.version.trim() && required.length && report.required.length)) {
@@ -50,34 +87,7 @@ function hasCompleteCoverage(report: AssessmentReport, required: readonly Record
     return false;
   }
   for (const entry of required) {
-    const { record, basis, caseIds, outcome } = entry;
-    if (basis === "declared-inapplicable") {
-      if (!declaredInapplicabilityHolds(entry)) {
-        return false;
-      }
-      continue;
-    }
-    if (basis !== "cases" || caseIds.length === 0) {
-      return false;
-    }
-    let passed = false;
-    for (const caseId of caseIds) {
-      const assertion = remaining.get(caseId);
-      if (
-        !assertion ||
-        assertion.requirement.id !== record.id ||
-        assertion.requirement.role !== record.role ||
-        assertion.requirement.level !== record.level ||
-        assertion.requirement.coreLine !== record.coreLine ||
-        (assertion.outcome !== "pass" && assertion.outcome !== "not-applicable") ||
-        !assertion.evidence.some(({ source, observation }) => source.trim() && observation.trim())
-      ) {
-        return false;
-      }
-      passed ||= assertion.outcome === "pass";
-      remaining.delete(caseId);
-    }
-    if (outcome !== (passed ? "pass" : "not-applicable")) {
+    if (!verifiedRecord(entry, remaining)) {
       return false;
     }
   }
@@ -251,7 +261,9 @@ export function assessmentView(report: AssessmentReport) {
       assertions: report.required.filter(({ requirement }) => requirement.role === role).map(assertionView),
       gaps: records.filter(({ basis, outcome }) => basis !== "cases" && outcome === "not-verified").map(gapView),
       notTested: records.filter(({ outcome }) => outcome === "not-tested").map(notTestedView),
-      otherParty: records.filter(({ outcome }) => outcome === "other-party").map(otherPartyView),
+      otherParty: report.records
+        .filter(({ outcome, record }) => record.role === role && outcome === "other-party")
+        .map(otherPartyView),
       declaredInapplicable: records
         .filter(({ basis }) => basis === "declared-inapplicable")
         .map(declaredInapplicableView),
@@ -298,6 +310,30 @@ export function assessmentView(report: AssessmentReport) {
       revision: report.suite.revision === null ? null : assessmentText(report.suite.revision),
       dirty: report.suite.dirty,
     },
+    implementationStatement: report.implementationStatement && {
+      schemaVersion: report.implementationStatement.schemaVersion,
+      implementation: assessmentText(report.implementationStatement.implementation),
+      revision: assessmentText(report.implementationStatement.revision),
+      facts: Object.entries(report.implementationStatement.facts).map(([name, evidence]) => ({
+        name: assessmentText(name),
+        evidence: evidence.map(({ source, observation }) => ({
+          source: assessmentText(source),
+          observation: assessmentText(observation),
+        })),
+      })),
+    },
+    sharedDuties: report.records.flatMap((entry) =>
+      entry.assessedPart && entry.otherParty
+        ? [
+            {
+              ...otherPartyView(entry),
+              assessedPart: assessmentText(entry.assessedPart),
+              outcome: assessmentText(entry.outcome),
+              missingInputs: entry.missingInputs.map(assessmentText),
+            },
+          ]
+        : []
+    ),
     scope: {
       inScope: report.counts.inScope,
       outOfScope: report.counts.outOfScope,
