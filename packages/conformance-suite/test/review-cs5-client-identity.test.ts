@@ -77,6 +77,10 @@ describe("URL-hosted client identity: only a validating refusal passes", () => {
     const result = await run(POSITIVE, new Scripted({ accepted: true, status: 200, documentFetched: false }, ACCEPT));
     assert.equal(result.outcome, "not-verified", result.detail ?? "");
   });
+  it("an HTTP fixture refused before document validation cannot fail the HTTPS identity rule", async () => {
+    const result = await run(POSITIVE, new Scripted({ accepted: false, status: 400 }, ACCEPT));
+    assert.equal(result.outcome, "not-verified", result.detail ?? "");
+  });
   it("a valid document accepted after a fetch passes", async () => {
     const result = await run(POSITIVE, new Scripted(ACCEPT, ACCEPT));
     assert.equal(result.outcome, "pass", result.detail ?? "");

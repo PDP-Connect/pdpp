@@ -585,7 +585,10 @@ export const GRANT_INTEGRITY_CASES: readonly ConformanceCase[] = [
           `A family-linked access token was refused, but introspection gave no observed inactive state (${reason}). A refusal alone does not show that the AS revoked the family.`
         );
       }
-      return pass([...introspection.evidence, afterReuse.evidence]);
+      return unverified(
+        "A decoded post-reuse decision for the successor refresh credential. This case observed the family's access credentials become inactive.",
+        [...introspection.evidence, afterReuse.evidence]
+      );
     },
   },
 ];

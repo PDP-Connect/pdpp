@@ -101,6 +101,17 @@ function includesPrivate(value: unknown, syntheticInternalId?: string): boolean 
     : syntheticInternalId !== undefined && value === syntheticInternalId;
 }
 
+/** Check disclosed components against independently observed synthetic identities. */
+function exposesIdentity(disclosed: string, internal: string | undefined): boolean {
+  return (
+    !!internal &&
+    (disclosed === internal ||
+      disclosed.startsWith(`${internal}:`) ||
+      disclosed.endsWith(`:${internal}`) ||
+      disclosed.includes(`:${internal}:`))
+  );
+}
+
 function issuanceMatches(capture: IntrospectedIssuance): boolean {
   const { approved, introspection, tokenResult } = capture;
   const context = object(introspection.body);
@@ -114,6 +125,8 @@ function issuanceMatches(capture: IntrospectedIssuance): boolean {
     context.pdpp_token_kind !== "client" ||
     typeof pairwise !== "string" ||
     !pairwise ||
+    exposesIdentity(pairwise, approved.internalSubject) ||
+    approved.streams.some(({ instances }) => instances.some(({ handle, stored }) => exposesIdentity(handle, stored))) ||
     context.subject_id !== (approved.internalSubject ?? pairwise) ||
     context.grant_id !== delivered?.grant_id ||
     context.client_id !== approved.clientId ||
@@ -393,12 +406,9 @@ type TimeType = keyof typeof INTROSPECTION_TIME_VECTORS;
 
 function capturedConstraint(evidence: TimeReadEvidence, type: TimeType) {
   const { constrained, constraint } = evidence;
-  const { since, until } = INTROSPECTION_TIME_VECTORS[type];
   const context = object(constrained.introspection.body);
   const grant = coreGrant(context);
   if (
-    constraint.since !== since ||
-    constraint.until !== until ||
     constrained.introspection.status !== 200 ||
     context?.active !== true ||
     context.pdpp_token_kind !== "client" ||
@@ -413,7 +423,10 @@ function capturedConstraint(evidence: TimeReadEvidence, type: TimeType) {
 function timedRead(evidence: TimeReadEvidence, type: TimeType): CaseVerdict {
   const { control, constrained, constraint, records } = evidence;
   const distinct = Object.values(records);
-  const expectedValues = INTROSPECTION_TIME_VECTORS[type].values;
+  const { since, until, values: expectedValues } = INTROSPECTION_TIME_VECTORS[type];
+  if (constraint.since !== since || constraint.until !== until) {
+    return unverified("The exact independently seeded boundary vectors for the resource-server read.");
+  }
   const controlRows = rows(control.result.body);
   const observedValues = Object.entries(records).every(([name, id]) => {
     const row = controlRows?.find((entry) => entry.id === id);

@@ -141,8 +141,8 @@ export const CLIENT_IDENTITY_CASES: readonly ConformanceCase[] = [
           );
         }
         if (!outcome.accepted) {
-          return fail(
-            `A valid client ID metadata document, served from a host this deployment trusts and asserting the URL it was retrieved from, was refused (${outcome.status ?? "no status"}, ${outcome.errorCode ?? "no error code"}). Core Section 6: a conforming AS MUST NOT reject a valid client ID metadata document solely because the client is not preregistered, and MUST accept a valid URL-hosted client identity unless local policy denies authorization. A server that requires preregistration is interoperable only with clients it has already met out of band.`,
+          return unverified(
+            "A document retrieved over HTTPS from its own client_id URL. Refusal of the loopback HTTP fixture does not decide this duty.",
             evidence
           );
         }

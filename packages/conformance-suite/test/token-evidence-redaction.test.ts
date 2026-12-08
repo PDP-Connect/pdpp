@@ -104,7 +104,7 @@ it("a lookalike or a quoted value does not fulfill Cache-Control: no-store", asy
   for (const value of ["x-no-store", 'other="x, no-store, y"']) {
     // biome-ignore lint/performance/noAwaitInLoops: Check each independent captured header.
     const report = await runSuite(new CredentialResponseAdapter(false, value), [conformanceCase]);
-    const result = report.requirements.flatMap((r) => r.cases).find((c) => c.caseId === conformanceCase.caseId);
-    assert.equal(result?.outcome, "fail", value);
+    const reported = report.requirements.flatMap(({ cases }) => cases);
+    assert.equal(reported.find(({ caseId }) => caseId === conformanceCase.caseId)?.outcome, "fail", value);
   }
 });

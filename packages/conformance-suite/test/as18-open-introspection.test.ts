@@ -19,7 +19,7 @@ import { makeContext, runCase } from "../src/harness/runner.ts";
 import { ALL_CASES } from "../src/suite.ts";
 import { ReferenceTargetAdapter } from "../src/targets/reference-adapter.ts";
 
-type Refusal = "oauth" | "reference" | "generic";
+type Refusal = "oauth" | "reference" | "generic" | "private-context";
 
 const AS18 =
   ALL_CASES.find((c) => c.caseId === "AS-18/introspection-requires-authentication") ??
@@ -28,6 +28,7 @@ const AS18 =
 class IntrospectionServer {
   private server?: Server;
   private port = 0;
+  context: unknown = { active: true };
   private readonly requireCredential: boolean;
 
   private readonly shape: Refusal;
@@ -56,11 +57,15 @@ class IntrospectionServer {
             oauth: { error: "invalid_client" },
             reference: { error: { type: "authentication_error", code: "context.authentication_failed" } },
             generic: {},
+            "private-context": {
+              error: "invalid_client",
+              pdpp_instance_bindings: [{ instance_id: "fixture-handle", rs_instance: "fixture-store" }],
+            },
           };
           res.end(JSON.stringify(bodies[this.shape]));
           return;
         }
-        res.end(JSON.stringify({ active: true }));
+        res.end(JSON.stringify(this.context));
         return;
       }
       res.statusCode = 404;
@@ -97,6 +102,37 @@ async function runAgainstIntrospection(requireCredential: boolean, shape: Refusa
   const as = new IntrospectionServer(requireCredential, shape);
   await as.start();
   const adapter = new SeparatedAdapter(as.baseUrl);
+  const issue = adapter.issueGrant.bind(adapter);
+  adapter.issueGrant = async (request) => {
+    const issued = await issue(request);
+    const result = issued?.tokenResponseBody as
+      | {
+          authorization_details?: {
+            grant: { grant_id: string; source: { id: string }; streams: { name: string; instance_ids: string[] }[] };
+          }[];
+        }
+      | undefined;
+    const grant = result?.authorization_details?.[0]?.grant;
+    if (shape !== "generic" && grant) {
+      as.context = {
+        active: true,
+        pdpp_token_kind: "client",
+        grant_id: grant.grant_id,
+        client_id: "fixture-client",
+        subject_id: "fixture-subject",
+        authorization_details: result.authorization_details,
+        pdpp_instance_bindings: grant.streams.flatMap(({ name, instance_ids }) =>
+          instance_ids.map((handle) => ({
+            stream: name,
+            instance_id: handle,
+            source_id: grant.source.id,
+            rs_instance: "fixture-stored",
+          }))
+        ),
+      };
+    }
+    return issued;
+  };
   const { streams } = await adapter.setup();
   try {
     return await runCase(AS18, makeContext(adapter, streams));
@@ -127,4 +163,9 @@ describe("AS-18 discriminates an authenticated from an open introspection endpoi
     assert.equal(result.outcome, "fail", result.detail ?? "expected fail");
     assert.ok(result.detail);
   });
+});
+
+it("AS-18 fails a captured authentication error that still carries RS-only context", async () => {
+  const result = await runAgainstIntrospection(true, "private-context");
+  assert.equal(result.outcome, "fail", result.detail ?? "");
 });
