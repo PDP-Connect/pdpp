@@ -4,7 +4,12 @@
 // Sub-area 1: endpoints, grant enforcement, request shape, errors, API versioning and metadata.
 
 import type { ResourcesFamily } from "../harness/families/resources.ts";
-import { UNHELD_RECORD_PROBE_ID, UNISSUED_TOKEN_PROBE } from "../harness/families/resources.ts";
+import {
+  FIELD_ORDER_PROBE_LIMIT,
+  RESOURCE_PROBE_HEADER,
+  UNHELD_RECORD_PROBE_ID,
+  UNISSUED_TOKEN_PROBE,
+} from "../harness/families/resources.ts";
 import { isNonDecision, resolveResponseLink } from "../harness/http.ts";
 import { captureBodyShape } from "../harness/http-evidence-shape.ts";
 import type { FamilyCase } from "../harness/runner.ts";
@@ -85,7 +90,10 @@ function fieldOrder(record: "4.7-14a" | "4.7-14b" | "4.7-14c", slug: string): Fa
     ]);
     const reader = new Observation("Explicit fields decision order");
     const read = (stream: string, fields: string) =>
-      reader.get(family, `/streams/${encodeURIComponent(stream)}/records`, { token, query: { fields } });
+      reader.get(family, `/streams/${encodeURIComponent(stream)}/records`, {
+        token,
+        query: { fields, limit: FIELD_ORDER_PROBE_LIMIT },
+      });
     const baseline = await read(streams.primary, "body");
     if (introspection) {
       introspection.answer(token, "inactive");
@@ -1180,7 +1188,10 @@ async function compareStreamCounts(
   expected: readonly string[],
   label: string
 ) {
-  const listing = await seen.get(family, "/streams", { token: bearer });
+  const listing = await seen.get(family, "/streams", {
+    token: bearer,
+    headers: { [RESOURCE_PROBE_HEADER]: "stream-count" },
+  });
   const streamItems = dataOf(listing);
   const names = streamItems.map((row) => row.name).filter((name) => typeof name === "string");
   const listDecoded = decodedListReply(listing);

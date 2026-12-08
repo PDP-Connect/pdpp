@@ -24,7 +24,6 @@ const WITHHELD = "Sync horizon unchanged reinsertion";
 const NEW_ROW = "Sync horizon newly written record";
 const STABLE = "Sync horizon ordinary edit control";
 
-// biome-ignore lint/complexity/noExcessiveCognitiveComplexity: The staged sync and its two checkpoints bound separate verdicts.
 async function judgeHorizon(family: ResourcesFamily) {
   const { records, instances, streams } = family.fixture.cast;
   const path = `/streams/${streams.primary}/records`;

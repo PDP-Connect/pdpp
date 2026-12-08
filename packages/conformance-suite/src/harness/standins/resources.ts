@@ -20,7 +20,7 @@ import type {
   ResourceStreamSelection,
   ResourceWrite,
 } from "../families/resources.ts";
-import { RECORD_BLOB_PROBE_HEADER, RESOURCE_FAULTS } from "../families/resources.ts";
+import { RESOURCE_FAULTS, RESOURCE_PROBE_HEADER } from "../families/resources.ts";
 import type { ResourceNames } from "./resources-data.ts";
 import { DEFAULT_NAMES, resourceData, SOURCE_ID } from "./resources-data.ts";
 import type { Exchange, FaultContext, Reply } from "./resources-faults.ts";
@@ -265,7 +265,7 @@ export async function startResourceStandIn(
       return failure(404, "not_found_error", "not_found");
     }
     if (instance === undefined) {
-      if (active === "8.L2345c" && exchange.headers[RECORD_BLOB_PROBE_HEADER] === "record-blob") {
+      if (active === "8.L2345c" && exchange.headers[RESOURCE_PROBE_HEADER] === "record-blob") {
         return { status: 204, headers: common, body: undefined };
       }
       return failure(400, "invalid_request_error", "invalid_request", "instance_id");
@@ -350,7 +350,7 @@ export async function startResourceStandIn(
       reply = (active ? await FAULTS[active](context) : undefined) ?? upstream;
       if (
         active === "8.L2356b" &&
-        exchange.headers[RECORD_BLOB_PROBE_HEADER] === "record-blob" &&
+        exchange.headers[RESOURCE_PROBE_HEADER] === "record-blob" &&
         presented &&
         exchange.method === "GET" &&
         exchange.path.startsWith(`${QUERY_BASE}/blobs/`)

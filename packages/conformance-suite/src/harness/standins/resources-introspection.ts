@@ -23,6 +23,7 @@ import type {
   ResourceIntrospectionFacet,
   ResourceProtectedRequest,
 } from "../families/resources.ts";
+import { FIELD_ORDER_PROBE_LIMIT } from "../families/resources.ts";
 import { captureBodyShape, captureHeaders } from "../http-evidence-shape.ts";
 import type { Exchange, Reply } from "./resources-faults.ts";
 import type { OwnerBinding, OwnerScope } from "./resources-owner-data.ts";
@@ -41,6 +42,7 @@ export const POSITIVE_CACHE_SECONDS = 60;
 export const COMPANION_KIND = "https://kinds.conformance.invalid/companion";
 const UNGRANTED_FIELD = "pdpp-not-granted-field";
 const FORM = "application/x-www-form-urlencoded";
+const FIELD_ORDER_FAULTS = new Set<ResourceFault | undefined>(["4.7-14a", "4.7-14c"]);
 const RECORDS_PATH = /^\/v1\/streams\/[^/]+\/records$/u;
 const STREAM_PATH = /^\/v1\/streams\/(?<stream>[^/]+)(?:\/|$)/u;
 
@@ -540,7 +542,7 @@ export async function startIntrospection(options: IntrospectionOptions): Promise
         return owner ? { owner } : { refused: grantInvalid("The owner context is invalid.") };
       }
       const fault = options.active();
-      const probesFieldOrder = fault === "4.7-14a" || fault === "4.7-14c";
+      const probesFieldOrder = exchange.query.get("limit") === FIELD_ORDER_PROBE_LIMIT && FIELD_ORDER_FAULTS.has(fault);
       const refused =
         changes.has(token) || options.owners.has(token) || probesFieldOrder ? enforce(exchange, answer) : undefined;
       return refused ? { refused } : {};

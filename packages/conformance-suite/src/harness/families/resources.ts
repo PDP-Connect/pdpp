@@ -6,8 +6,9 @@ import type { PdppResponse } from "../http.ts";
 import { requestUrlOnWire } from "../http.ts";
 import type { CapturedRequest } from "../http-evidence-shape.ts";
 
+/** Selects a fixture exchange without changing its Core query parameters. */
+export const RESOURCE_PROBE_HEADER = "x-pdpp-conformance-control";
 /** Fixture key whose encoded spelling is itself a different canonical key. */
-export const RECORD_BLOB_PROBE_HEADER = "x-pdpp-conformance-control";
 export const ENCODED_KEY_PROBE = "change-probe/%?# é";
 const METHODS = new Set(["DELETE", "GET", "HEAD", "OPTIONS", "PATCH", "POST", "PUT"]);
 
@@ -362,6 +363,7 @@ export const SYNC_LATE_INSERT_TITLE = "synthetic write after page one";
 
 export const RESOURCE_SCOPE_PROBE_LIMITS = { perStream: "96", fanIn: "97", unrestricted: "98" } as const;
 
+export const FIELD_ORDER_PROBE_LIMIT = "93";
 export const SPARSE_LIST_PROBE_LIMIT = "94";
 
 export type ResourceFault =

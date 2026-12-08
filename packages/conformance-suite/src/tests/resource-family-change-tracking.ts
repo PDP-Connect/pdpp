@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { ResourcesFamily } from "../harness/families/resources.ts";
-import { ENCODED_KEY_PROBE, RECORD_BLOB_PROBE_HEADER } from "../harness/families/resources.ts";
+import { ENCODED_KEY_PROBE, RESOURCE_PROBE_HEADER } from "../harness/families/resources.ts";
 import type { PdppResponse } from "../harness/http.ts";
 import {
   dataOf,
@@ -16,7 +16,7 @@ import {
   resourceDecision,
 } from "./resource-family-kit.ts";
 
-const PROBE_HEADERS = { [RECORD_BLOB_PROBE_HEADER]: "record-blob" };
+const PROBE_HEADERS = { [RESOURCE_PROBE_HEADER]: "record-blob" };
 
 const isRecord = (reply: PdppResponse) =>
   reply.status === 200 && object(reply.json).object === "record" && typeof object(reply.json).id === "string";

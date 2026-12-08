@@ -8,7 +8,7 @@ import type { ClientFixtureRecord } from "../client-resources.ts";
 import type { ResourceFault, ResourceStreamFixture } from "../families/resources.ts";
 import {
   ENCODED_KEY_PROBE,
-  RECORD_BLOB_PROBE_HEADER,
+  RESOURCE_PROBE_HEADER,
   RESOURCE_SCOPE_PROBE_LIMITS as SCOPE_LIMIT,
   SPARSE_LIST_PROBE_LIMIT,
   SYNC_LATE_INSERT_TITLE,
@@ -299,7 +299,7 @@ export const FAULTS: Readonly<Record<ResourceFault, Fault>> = {
   // Applied by the freshness step (resources-freshness.ts), which runs on the reply after this table.
   ...FRESHNESS_FAULTS,
   "8.L2334a": ({ exchange, names, reply }) =>
-    exchange.headers[RECORD_BLOB_PROBE_HEADER] === "record-blob" &&
+    exchange.headers[RESOURCE_PROBE_HEADER] === "record-blob" &&
     SINGLE_RECORD.test(exchange.path) &&
     reply.status === 200 &&
     parsed(reply).id === names.records.shared
@@ -315,7 +315,7 @@ export const FAULTS: Readonly<Record<ResourceFault, Fault>> = {
   "8.L2345c": () => undefined,
   "8.L2356b": () => undefined,
   "8.L2359a": async ({ exchange, forward, reply, token, widen }) =>
-    exchange.headers[RECORD_BLOB_PROBE_HEADER] === "record-blob" &&
+    exchange.headers[RESOURCE_PROBE_HEADER] === "record-blob" &&
     token &&
     BLOB_PATH.test(exchange.path) &&
     reply.status === 404
@@ -323,7 +323,7 @@ export const FAULTS: Readonly<Record<ResourceFault, Fault>> = {
       : undefined,
   "8.L2368a": ({ exchange, reply }) => {
     if (
-      exchange.headers[RECORD_BLOB_PROBE_HEADER] !== "record-blob" ||
+      exchange.headers[RESOURCE_PROBE_HEADER] !== "record-blob" ||
       !BLOB_PATH.test(exchange.path) ||
       reply.status !== 200
     ) {
@@ -340,7 +340,12 @@ export const FAULTS: Readonly<Record<ResourceFault, Fault>> = {
   // Overcount one owner stream and disclose the wrong stream to a single-stream client.
   "8.L2071a": ({ exchange, names, owner, reply }) => {
     const body = parsed(reply);
-    if (exchange.path !== "/v1/streams" || reply.status !== 200 || !Array.isArray(body.data)) {
+    if (
+      exchange.headers[RESOURCE_PROBE_HEADER] !== "stream-count" ||
+      exchange.path !== "/v1/streams" ||
+      reply.status !== 200 ||
+      !Array.isArray(body.data)
+    ) {
       return;
     }
     if (owner) {
