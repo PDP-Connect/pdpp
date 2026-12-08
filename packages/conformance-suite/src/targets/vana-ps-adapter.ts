@@ -1337,13 +1337,17 @@ export class VanaPsAdapter implements TargetAdapter {
     // returns 400 "grant_id is required", the revoke never lands, and the
     // revocation oracle then reports a target that enforces revocation correctly
     // as failing to — which is exactly what this adapter got wrong first time.
+    //
+    // The route also requires the owner's disposition for the data the client
+    // holds and answers 400 without one. "keep" ends the grant and removes
+    // nothing, which is all the revocation oracles need.
     await fetch(`${this.config.baseUrl}/pdpp/v1/revoke`, {
       method: "POST",
       headers: {
         "content-type": "application/x-www-form-urlencoded",
         ...(owner ? { authorization: `Bearer ${owner}` } : {}),
       },
-      body: new URLSearchParams({ grant_id: grantId }).toString(),
+      body: new URLSearchParams({ grant_id: grantId, disposition: "keep" }).toString(),
     });
   }
 
