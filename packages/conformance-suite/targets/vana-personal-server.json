@@ -30,6 +30,7 @@
     "The ref is pinned in scripts/vana-target.sh and is the integration owner's",
     "to change, not this suite's. When they publish a new commit, override it",
     "rather than editing anything here:  PDPP_VANA_REF=<sha> vana-target.sh up",
+    "The pinned ref is personal-server-ts main (a SHA, never a branch name).",
     "",
     "ownerBootstrapToken resolves from the PDPP_VANA_OWNER_TOKEN environment",
     "variable at run time. The server mints a fresh dev token on every boot, so",

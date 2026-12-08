@@ -1,8 +1,8 @@
 # Vana Personal Server: what the case families can observe
 
 Product: the Vana Personal Server, `vana-com/personal-server-ts`, pinned at
-`9b19e89c348bc152927034217d26c89c975f10c2` (the integration owner's composed
-tree; the pin lives in `scripts/vana-target.sh`). Its hooks come from PR #369
+`31958b7054fc6f023ce714453452943aa7e005d7` (its `main`, which carries both
+PDPP halves; the pin lives in `scripts/vana-target.sh`). Its hooks come from PR #369
 (`volod/conformance-vana-hooks`), folded in unchanged except for a compile
 repair.
 

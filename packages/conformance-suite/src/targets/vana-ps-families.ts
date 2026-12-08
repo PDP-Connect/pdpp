@@ -22,6 +22,7 @@ import type { FamilyAdapters } from "../harness/family.ts";
 import { CORE_HTTP_VERSION, PDPP_VERSION_HEADER } from "../harness/http.ts";
 import { MissingFamilyInput } from "../harness/runner.ts";
 import type { OwnerSelection, SelectionDecision, SelectionFixture } from "../harness/selection-fixture.ts";
+import { mintOwnerToken } from "./vana-ps-owner.ts";
 import { vanaResources } from "./vana-ps-resources.ts";
 import { seedVanaSelectionFixture, vanaSelectionTimeType } from "./vana-ps-selection.ts";
 
@@ -102,7 +103,12 @@ async function openOwnerSession(config: VanaFamilyConfig, http: Fetch, request: 
 
 /** The owner's surface opens the server session for a client's parameters, with the owner's token. */
 async function openSession(config: VanaFamilyConfig, http: Fetch, parameters: Readonly<Record<string, unknown>>) {
-  const owner = await ownerBearer(config, http);
+  // The owner's token is scoped to the source the request names; a request that names none the server
+  // serves goes with the deployment's own, and the server decides it.
+  const requested = requestedSource(parameters);
+  const named =
+    requested === undefined ? null : await mintOwnerToken(config.baseUrl, config.ownerBootstrapToken, requested, http);
+  const owner = named ?? (await ownerBearer(config, http));
   const opened = await http(`${config.baseUrl}/pdpp/v1/authorize`, {
     method: "POST",
     headers: { authorization: `Bearer ${owner}`, "content-type": "application/json" },
@@ -115,7 +121,27 @@ async function openSession(config: VanaFamilyConfig, http: Fetch, parameters: Re
       `  POST /pdpp/v1/authorize ${JSON.stringify(parameters)} -> ${opened.status} ${(await opened.clone().text()).slice(0, 400)}\n`
     );
   }
+  const session = (await opened
+    .clone()
+    .json()
+    .catch(() => undefined)) as { session_id?: unknown } | undefined;
+  if (opened.status === 201 && typeof session?.session_id === "string") {
+    sessionSources.set(session.session_id, named === null || requested === undefined ? config.sourceId : requested);
+  }
   return opened;
+}
+
+/** The source a client's authorization request names in its first authorization detail, if it names one. */
+function requestedSource(parameters: Readonly<Record<string, unknown>>): string | undefined {
+  const [first] = rows(parameters.authorization_details);
+  const { id } = object(object(first).source);
+  return typeof id === "string" && id.length > 0 ? id : undefined;
+}
+
+/** The session id in an owner review location (Account's consent route or the server's own). */
+function sessionOf(reviewUrl: URL): string {
+  const segments = reviewUrl.pathname.split("/").filter(Boolean);
+  return decodeURIComponent(segments.at(-2) ?? "");
 }
 
 /** Where the owner reviews a pending session: Account's consent route when Account fronts the server. */
@@ -193,14 +219,19 @@ async function asRedirect(response: Response): Promise<Response> {
 /** The owner's review and decision, through Account when it fronts the server, else the server's owner routes. */
 function ownerReview(config: VanaFamilyConfig, http: Fetch) {
   return async (location: string): Promise<AuthorizationReview | null> => {
-    const owner = await ownerBearer(config, http);
     const reviewUrl = new URL(location);
+    const owner = await ownerBearer(config, http, sessionSources.get(sessionOf(reviewUrl)) ?? config.sourceId);
     const sessionUrl = reviewUrl.href.replace(REVIEW_SUFFIX, "");
     const headers: Record<string, string> = config.account
       ? { cookie: `vana_account_session=${config.account.sessionCookie}`, "x-pdpp-owner-token": owner }
       : { authorization: `Bearer ${owner}` };
     const reviewed = await http(reviewUrl, { headers, redirect: "manual" });
     if (!reviewed.ok) {
+      if (process.env.VANA_TRACE) {
+        process.stderr.write(
+          `  GET ${reviewUrl.pathname} -> ${reviewed.status} ${(await reviewed.clone().text()).slice(0, 400)}\n`
+        );
+      }
       throw new MissingFamilyInput(`An owner review of the pending request (review answered ${reviewed.status})`);
     }
     const envelope = object(await reviewed.json().catch(() => undefined));
@@ -236,18 +267,17 @@ const REVIEW_SUFFIX = /\/review$/u;
 const METADATA_PATH = "/.well-known/oauth-authorization-server/pdpp/v1";
 const DATA_ACCESS_TYPE = "https://pdpp.dev/data-access";
 /** 4xx answers that concern the caller, the route or the load, not the document submitted. */
-/** The owner bearer the server mints from its boot credential. */
-async function ownerBearer(config: VanaFamilyConfig, http: Fetch): Promise<string> {
-  const response = await http(`${config.baseUrl}/pdpp/v1/owner/token`, {
-    method: "POST",
-    headers: { authorization: `Bearer ${config.ownerBootstrapToken}` },
-  });
-  const body = (await response.json().catch(() => undefined)) as { access_token?: unknown } | undefined;
-  if (!(response.ok && typeof body?.access_token === "string")) {
+/** The owner bearer the server mints from its boot credential, scoped to one source (default: the deployment's). */
+async function ownerBearer(config: VanaFamilyConfig, http: Fetch, sourceId: string = config.sourceId): Promise<string> {
+  const token = await mintOwnerToken(config.baseUrl, config.ownerBootstrapToken, sourceId, http);
+  if (token === null) {
     throw new MissingFamilyInput("An owner credential the server accepts at /pdpp/v1/owner/token");
   }
-  return body.access_token;
+  return token;
 }
+
+/** The source each open owner session was asked for: the owner's review needs a token for that source. */
+const sessionSources = new Map<string, string>();
 
 /** RFC 7662 observation through the server's co-located introspection route. */
 function introspector(config: VanaFamilyConfig, http: Fetch) {
@@ -318,26 +348,32 @@ function tokenFamily(config: VanaFamilyConfig, http: Fetch): TokenLifecycleFamil
 }
 
 /**
- * The owner ends a grant through the server's owner revocation route (POST /pdpp/v1/revoke). The route
- * takes no disposition and records none, so it is an ending that keeps held data; an ending that asks
- * the client to delete has no route here and reads Not verified.
+ * The owner ends a grant through the server's owner revocation route (POST /pdpp/v1/revoke), which takes
+ * the owner's disposition for the data the client holds ("keep" or "delete"). The token must be scoped to
+ * the grant's source and the server refuses another with 403, so the deployment's source is tried first,
+ * then each source this run opened a session for.
  */
 async function endGrant(config: VanaFamilyConfig, http: Fetch, grantId: string, disposition: "keep" | "delete") {
-  if (disposition === "delete") {
-    throw new MissingFamilyInput("An owner ending that records a delete disposition (POST /pdpp/v1/revoke takes none)");
+  let answered = 0;
+  for (const sourceId of new Set([config.sourceId, ...sessionSources.values()])) {
+    // biome-ignore lint/performance/noAwaitInLoops: the next source is tried only when this one's token is refused
+    const owner = await ownerBearer(config, http, sourceId);
+    const response = await http(`${config.baseUrl}/pdpp/v1/revoke`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${owner}`, "content-type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({ grant_id: grantId, disposition }).toString(),
+    });
+    answered = response.status;
+    if (response.status === 403) {
+      continue;
+    }
+    const body = (await response.json().catch(() => undefined)) as { status?: unknown } | undefined;
+    if (response.ok && body?.status === "revoked") {
+      return;
+    }
+    break;
   }
-  const owner = await ownerBearer(config, http);
-  const response = await http(`${config.baseUrl}/pdpp/v1/revoke`, {
-    method: "POST",
-    headers: { authorization: `Bearer ${owner}`, "content-type": "application/x-www-form-urlencoded" },
-    body: new URLSearchParams({ grant_id: grantId }).toString(),
-  });
-  const body = (await response.json().catch(() => undefined)) as { status?: unknown } | undefined;
-  if (!(response.ok && body?.status === "revoked")) {
-    throw new MissingFamilyInput(
-      `An owner revocation the server confirms (POST /pdpp/v1/revoke answered ${response.status})`
-    );
-  }
+  throw new MissingFamilyInput(`An owner revocation the server confirms (POST /pdpp/v1/revoke answered ${answered})`);
 }
 
 function authorizationFamily(
@@ -638,7 +674,11 @@ export function vanaFamiliesWithSetup(
     prepare: async () => {
       // The selection fixture is the authorization cases' input. A seeding failure is kept and named by
       // those cases; it does not stop the resources family from preparing.
-      await seedVanaSelectionFixture({ ...config, ownerBearer: () => ownerBearer(config, http), http }).then(
+      await seedVanaSelectionFixture({
+        ...config,
+        ownerBearer: (sourceId) => ownerBearer(config, http, sourceId),
+        http,
+      }).then(
         (instance) => {
           selection.instance = instance;
         },

@@ -1,9 +1,9 @@
-# Assessment: sha256:50ad51e34cf65fa86a4211367ab2a44de36831fd5c56d1f505a7453a48e9fbda vsha256:661876c98408ea75b75a09d20ea0792de013582ff3a287451009369207d0797b
+# Assessment: sha256:50ad51e34cf65fa86a4211367ab2a44de36831fd5c56d1f505a7453a48e9fbda vsha256:0af8638a06f64785c6ab520dd21485f2fa426b38c6117bb76ebe80ffcf0e9aa9
 Limits: One owner, one instance per source, single process. Introspection is the owner-authenticated co-located route., The authorization journey is a session (authorize, review, approve, PKCE exchange); the server publishes no RFC 9126 pushed-authorization endpoint., No clock, crash or restart control is offered by the server; none is supplied., The advertised authorization\_endpoint serves no client GET: in production Context Gateway takes the client's request and the owner's consent surface opens the server session. The run plays that step: a client authorization request is sent to the server as POST /pdpp/v1/authorize with the owner's token and the client's own parameters, and an accepted session answers 302 to the owner review. Evidence labelled 'OAuth authorization endpoint (GET)' is that step., The owner's review, approval and denial go through Vana Account's consent routes (/api/pdpp-consent/:session/review\|approve\|deny), which authenticate the Account owner and forward to the server., Account's owner sign-in (Privy) is not exercised: the run opens one Account session row in a disposable Account database, the row Account's own session store writes after sign-in., The owner's PS token reaches Account in x-pdpp-owner-token, as the owner's browser sends it; the run mints it from the server's boot credential instead of a wallet signature., Account's consent page is not rendered: in production it opens only from a Context Gateway flow, which is outside this deployment. The review is read from the route the page calls., This server derives one instance handle per source, so a grant that names a second instance is refused and the cases that need one read Not verified., The family seeds its own fixture through the owner ingest and blob routes and restores it before each grant., Declaration read from the file the operator configured the server with, not from a server route.  
-Suite: pdpp-conformance-suite 0.2.0, revision 544f443919210ef38008864bb7d54e592558d759  
+Suite: pdpp-conformance-suite 0.2.0, revision a43657e9c1dfe798c01fb1a45b183378cc082b82  
 Core: PDPP Core v0.1.0 locked text (27 October 2026) (2553c73117642b8038fbe9807e65ac327763d87c)  
 Verdict: at least one required assertion failed  
-Record passes: 41 whole, 0 scoped (service part)  
+Record passes: 218 whole, 0 scoped (service part)  
 A pass means every tested example passed. The Tested on list names the examples for each sampled pass.  
 “Testing cannot guarantee conformance to a specification since it detects errors rather than their absence.” (ISO/IEC 9646-1 / ITU-T X.290, https://www.itu.int/rec/dologin\_pub.asp?lang=e&amp;id=T-REC-X.290-199504-I%21%21PDF-E&amp;type=items)  
 Scope: 1278 in scope, 350 belong to unclaimed roles and are listed apart  
@@ -11,39 +11,56 @@ Duties of another party in this deployment: 1 (counted apart from pass, fail and
 
 Required assertions  
 
-resource-server: pass 8, scoped pass 0, fail 14, not applicable 0, not verified 407, not tested 0, other party 0, attested 0  
-NOT-VERIFIED · 4.7-14a · Core line 449 · 4.7-14a/explicit-fields-syntax-before-stream  
+resource-server: pass 110, scoped pass 0, fail 19, not applicable 2, not verified 298, not tested 0, other party 0, attested 0  
+FAIL · 4.7-14a · Core line 449 · 4.7-14a/explicit-fields-syntax-before-stream  
   Core: For an explicit request field set Q, the RS MUST validate request syntax, resolve the active grant, and authorize the stream before comparing Q with G.  
-  Missing input: Core HTTP 0.1 confirmed on the read. See RS-11/http-contract-confirmation-on-read.  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
+  Detail: The explicit fields request reached the wrong validation or authorization decision.  
+  Evidence: Control HTTP 403; shape {"error":{"type":"permission\_error","code":"\[redacted\]","message":"&lt;string&gt;","param":"&lt;string&gt;","&lt;fields&gt;":\["&lt;string&gt;"\]}}. Deciding HTTP 403; shape {"error":{"type":"permission\_error","code":"\[redacted\]","message":"&lt;string&gt;","&lt;fields&gt;":\["&lt;string&gt;"\]}}. (source: Ordinary resource replies)  
+  Next step: Compare the observed detail with the cited Core rule, then rerun this case with --case.  
 NOT-VERIFIED · 4.7-14b · Core line 449 · 4.7-14b/active-grant-before-field-comparison  
   Core: For an explicit request field set Q, the RS MUST validate request syntax, resolve the active grant, and authorize the stream before comparing Q with G.  
   Missing input: A cooperating AS control for an inactive answer to the same grant  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · 4.7-14c · Core line 449 · 4.7-14c/stream-before-field-comparison  
+PASS · 4.7-14c · Core line 449 · 4.7-14c/stream-before-field-comparison  
   Core: For an explicit request field set Q, the RS MUST validate request syntax, resolve the active grant, and authorize the stream before comparing Q with G.  
-  Missing input: Core HTTP 0.1 confirmed on the read. See RS-11/http-contract-confirmation-on-read.  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · RS-1 · Core line 2579 · RS-1/query-endpoints-and-owner-delete  
+  Evidence: Control HTTP 403; shape {"error":{"type":"permission\_error","code":"\[redacted\]","message":"&lt;string&gt;","param":"&lt;string&gt;","&lt;fields&gt;":\["&lt;string&gt;"\]}}. Deciding HTTP 403; shape {"error":{"type":"permission\_error","code":"\[redacted\]","message":"&lt;string&gt;","&lt;fields&gt;":\["&lt;string&gt;"\]}}. (source: Ordinary resource replies)  
+FAIL · RS-1 · Core line 2579 · RS-1/query-endpoints-and-owner-delete  
   Core: Implements the query endpoints defined in Section 8: list streams, get stream metadata, list records, get a single record, get a blob, delete a record (owner-authenticated).  
-  Missing input: Core HTTP 0.1 confirmed on the read. See RS-11/http-contract-confirmation-on-read.  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
+  Detail: List records returned 200.  
+  Evidence: List records returned 200. (source: Core query endpoints and owner delete)  
+  Evidence: GET /(query-base)/streams → HTTP 200; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: Core query endpoints and owner delete)  
+  Evidence: GET /(query-base)/streams/(stream) → HTTP 200; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: Core query endpoints and owner delete)  
+  Evidence: GET /(query-base)/streams/(stream)/records → HTTP 200; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: Core query endpoints and owner delete)  
+  Evidence: GET /(query-base)/streams/(stream)/records/(record) → HTTP 200; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: Core query endpoints and owner delete)  
+  Next step: Compare the observed detail with the cited Core rule, then rerun this case with --case.  
 NOT-VERIFIED · 8.L2071a · Core line 2071 · 8.L2071a/stream-list-counts-match-token-scope  
   Core: Returns streams with record counts, scoped by token kind: for a client token, the streams present in the resolved authorization context; for an owner token, the streams in the subject-scoped data store the owner token is scoped to.  
-  Missing input: Core HTTP 0.1 confirmed on the read. See RS-11/http-contract-confirmation-on-read.  
+  Missing input: An owner credential and independently arranged stream inventory for its store  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · RS-2a · Core line 2580 · RS-2a/grant-constraints-bound-every-read@RS-2a  
+FAIL · RS-2a · Core line 2580 · RS-2a/grant-constraints-bound-every-read@RS-2a  
   Core: Enforces grant constraints on every client request: stream membership, explicit instance handles, frozen \`time\_constraint\`, \`fields\` allowlist, \`required\_fields\`, frozen \`sort\_field\`, and \`resources\` filter.  
-  Missing input: Core HTTP 0.1 confirmed on the read. See RS-11/http-contract-confirmation-on-read.  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · 8.L1959b · Core line 1959 · RS-2a/grant-constraints-bound-every-read@8.L1959b  
+  Detail: The resources filter did not limit the list to its fixture records.  
+  Evidence: The resources filter did not limit the list to its fixture records. (source: Grant enforcement on client reads)  
+  Evidence: GET /(query-base)/streams/(stream)/records → HTTP 403; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: Grant enforcement on client reads)  
+  Evidence: GET /(query-base)/streams/(stream)/records → HTTP 200; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: Grant enforcement on client reads)  
+  Evidence: GET /(query-base)/streams/(stream)/records/(record) → HTTP 404; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: Grant enforcement on client reads)  
+  Next step: Compare the observed detail with the cited Core rule, then rerun this case with --case.  
+FAIL · 8.L1959b · Core line 1959 · RS-2a/grant-constraints-bound-every-read@8.L1959b  
   Core: Verifies that the requested stream appears in the grant's \`streams\` list.  
-  Missing input: Core HTTP 0.1 confirmed on the read. See RS-11/http-contract-confirmation-on-read.  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · 8.L1962a · Core line 1962 · RS-2a/grant-constraints-bound-every-read@8.L1962a  
+  Detail: The resources filter did not limit the list to its fixture records.  
+  Evidence: The resources filter did not limit the list to its fixture records. (source: Grant enforcement on client reads)  
+  Evidence: GET /(query-base)/streams/(stream)/records → HTTP 403; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: Grant enforcement on client reads)  
+  Evidence: GET /(query-base)/streams/(stream)/records → HTTP 200; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: Grant enforcement on client reads)  
+  Evidence: GET /(query-base)/streams/(stream)/records/(record) → HTTP 404; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: Grant enforcement on client reads)  
+  Next step: Compare the observed detail with the cited Core rule, then rerun this case with --case.  
+FAIL · 8.L1962a · Core line 1962 · RS-2a/grant-constraints-bound-every-read@8.L1962a  
   Core: If all checks pass, returns records filtered accordingly.  
-  Missing input: Core HTTP 0.1 confirmed on the read. See RS-11/http-contract-confirmation-on-read.  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
+  Detail: The resources filter did not limit the list to its fixture records.  
+  Evidence: The resources filter did not limit the list to its fixture records. (source: Grant enforcement on client reads)  
+  Evidence: GET /(query-base)/streams/(stream)/records → HTTP 403; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: Grant enforcement on client reads)  
+  Evidence: GET /(query-base)/streams/(stream)/records → HTTP 200; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: Grant enforcement on client reads)  
+  Evidence: GET /(query-base)/streams/(stream)/records/(record) → HTTP 404; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: Grant enforcement on client reads)  
+  Next step: Compare the observed detail with the cited Core rule, then rerun this case with --case.  
 NOT-VERIFIED · RS-2b · Core line 2580 · RS-2b/each-disclosure-under-one-grant@RS-2b  
   Core: Authorizes each disclosure under one grant and never combines the constraints of different grants.  
   Missing input: An approved client grant for the case's synthetic selection  
@@ -52,336 +69,480 @@ NOT-VERIFIED · RS-2a · Core line 2580 · RS-2b/each-disclosure-under-one-grant
   Core: Enforces grant constraints on every client request: stream membership, explicit instance handles, frozen \`time\_constraint\`, \`fields\` allowlist, \`required\_fields\`, frozen \`sort\_field\`, and \`resources\` filter.  
   Missing input: An approved client grant for the case's synthetic selection  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · RS-5b · Core line 2583 · RS-5b/client-request-predicates-rejected@RS-5b  
+PASS · RS-5b · Core line 2583 · RS-5b/client-request-predicates-rejected@RS-5b  
   Core: For client tokens in v0.1, rejects request-time predicate filters and enforces the frozen grant constraints.  
-  Missing input: Core HTTP 0.1 confirmed on the read. See RS-11/http-contract-confirmation-on-read.  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · 8.L1967a · Core line 1967 · RS-5b/client-request-predicates-rejected@8.L1967a  
+  Evidence: filter\[title\] was rejected with 400 invalid\_request. filter\[created\_at\]\[gte\] was rejected with 400 invalid\_request. (source: Client record list with request-time predicates)  
+  Evidence: GET /(query-base)/streams/(stream)/records → HTTP 400; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: Client record list with request-time predicates)  
+  Evidence: GET /(query-base)/streams/(stream)/records → HTTP 400; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: Client record list with request-time predicates)  
+PASS · 8.L1967a · Core line 1967 · RS-5b/client-request-predicates-rejected@8.L1967a  
   Core: In v0.1, client-token reads do not have request-time predicate filters (see List records below); the resource server enforces the frozen grant constraints and rejects a client request-time predicate filter rather than evaluating it.  
-  Missing input: Core HTTP 0.1 confirmed on the read. See RS-11/http-contract-confirmation-on-read.  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
+  Evidence: filter\[title\] was rejected with 400 invalid\_request. filter\[created\_at\]\[gte\] was rejected with 400 invalid\_request. (source: Client record list with request-time predicates)  
+  Evidence: GET /(query-base)/streams/(stream)/records → HTTP 400; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: Client record list with request-time predicates)  
+  Evidence: GET /(query-base)/streams/(stream)/records → HTTP 400; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: Client record list with request-time predicates)  
 NOT-VERIFIED · 8.L2234a · Core line 2234 · RS-5b/client-request-predicates-rejected@8.L2234a  
   Core: Client-token requests that contain any exact or range \`filter\[...\]\` parameter MUST be rejected with HTTP 400 \`invalid\_request\` before the RS consults current SourceDeclaration or serving metadata.  
-  Missing input: Core HTTP 0.1 confirmed on the read. See RS-11/http-contract-confirmation-on-read.  
+  Missing input: Observation of 8.L2234a: A trace of the resource server's lookups of the current declaration or serving metadata, to show the refusal came before them; the status and body are the same either way.  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · 8.L2234b · Core line 2234 · RS-5b/client-request-predicates-rejected@8.L2234b  
+PASS · 8.L2234b · Core line 2234 · RS-5b/client-request-predicates-rejected@8.L2234b  
   Core: This rejection applies regardless of whether the field or operator would otherwise be declared.  
-  Missing input: Core HTTP 0.1 confirmed on the read. See RS-11/http-contract-confirmation-on-read.  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · 8.L2221a · Core line 2221 · RS-5b/client-request-predicates-rejected@8.L2221a  
+  Evidence: filter\[title\] was rejected with 400 invalid\_request. filter\[created\_at\]\[gte\] was rejected with 400 invalid\_request. (source: Client record list with request-time predicates)  
+  Evidence: GET /(query-base)/streams/(stream)/records → HTTP 400; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: Client record list with request-time predicates)  
+  Evidence: GET /(query-base)/streams/(stream)/records → HTTP 400; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: Client record list with request-time predicates)  
+PASS · 8.L2221a · Core line 2221 · RS-5b/client-request-predicates-rejected@8.L2221a  
   Core: Client-token requests MUST reject exact and range forms in v0.1.  
-  Missing input: Core HTTP 0.1 confirmed on the read. See RS-11/http-contract-confirmation-on-read.  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · RS-6 · Core line 2584 · RS-6/structured-errors@RS-6  
+  Evidence: filter\[title\] was rejected with 400 invalid\_request. filter\[created\_at\]\[gte\] was rejected with 400 invalid\_request. (source: Client record list with request-time predicates)  
+  Evidence: GET /(query-base)/streams/(stream)/records → HTTP 400; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: Client record list with request-time predicates)  
+  Evidence: GET /(query-base)/streams/(stream)/records → HTTP 400; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: Client record list with request-time predicates)  
+PASS · RS-6 · Core line 2584 · RS-6/structured-errors@RS-6  
   Core: Returns structured errors as defined in Section 8 (unified error table).  
-  Missing input: Core HTTP 0.1 confirmed on the read. See RS-11/http-contract-confirmation-on-read.  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · 8.L1963a · Core line 1963 · RS-6/structured-errors@8.L1963a  
+  Evidence: The missing token error carried type, code, message and request\_id. (source: Error from the missing token read)  
+  Evidence: GET /(query-base)/streams → HTTP 401; authorization present: false; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: Error from the missing token read)  
+  Evidence: The invalid token error carried type, code, message and request\_id. (source: Error from the invalid token read)  
+  Evidence: GET /(query-base)/streams → HTTP 401; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: Error from the invalid token read)  
+  Evidence: The stream outside the grant error carried type, code, message and request\_id. (source: Error from the stream outside the grant read)  
+  Evidence: GET /(query-base)/streams/(stream) → HTTP 403; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: Error from the stream outside the grant read)  
+  Evidence: The unknown record error carried type, code, message and request\_id. (source: Error from the unknown record read)  
+  Evidence: GET /(query-base)/streams/(stream)/records/(record) → HTTP 404; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: Error from the unknown record read)  
+  Evidence: The malformed limit error carried type, code, message and request\_id. (source: Error from the malformed limit read)  
+  Evidence: GET /(query-base)/streams/(stream)/records → HTTP 400; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: Error from the malformed limit read)  
+  Evidence: The unknown cursor error carried type, code, message and request\_id. (source: Error from the unknown cursor read)  
+  Evidence: GET /(query-base)/streams/(stream)/records → HTTP 400; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: true; sync token parameter present: false; next cursor present: false; next sync token present: false (source: Error from the unknown cursor read)  
+PASS · 8.L1963a · Core line 1963 · RS-6/structured-errors@8.L1963a  
   Core: If any check fails, returns a structured error (see Errors below).  
-  Missing input: Core HTTP 0.1 confirmed on the read. See RS-11/http-contract-confirmation-on-read.  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · 8.L2384a · Core line 2384 · RS-6/structured-errors@8.L2384a  
+  Evidence: The missing token error carried type, code, message and request\_id. (source: Error from the missing token read)  
+  Evidence: GET /(query-base)/streams → HTTP 401; authorization present: false; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: Error from the missing token read)  
+  Evidence: The invalid token error carried type, code, message and request\_id. (source: Error from the invalid token read)  
+  Evidence: GET /(query-base)/streams → HTTP 401; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: Error from the invalid token read)  
+  Evidence: The stream outside the grant error carried type, code, message and request\_id. (source: Error from the stream outside the grant read)  
+  Evidence: GET /(query-base)/streams/(stream) → HTTP 403; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: Error from the stream outside the grant read)  
+  Evidence: The unknown record error carried type, code, message and request\_id. (source: Error from the unknown record read)  
+  Evidence: GET /(query-base)/streams/(stream)/records/(record) → HTTP 404; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: Error from the unknown record read)  
+  Evidence: The malformed limit error carried type, code, message and request\_id. (source: Error from the malformed limit read)  
+  Evidence: GET /(query-base)/streams/(stream)/records → HTTP 400; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: Error from the malformed limit read)  
+  Evidence: The unknown cursor error carried type, code, message and request\_id. (source: Error from the unknown cursor read)  
+  Evidence: GET /(query-base)/streams/(stream)/records → HTTP 400; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: true; sync token parameter present: false; next cursor present: false; next sync token present: false (source: Error from the unknown cursor read)  
+PASS · 8.L2384a · Core line 2384 · RS-6/structured-errors@8.L2384a  
   Core: Every 4xx or 5xx response whose HTTP semantics permit a body returns a structured error.  
-  Missing input: Core HTTP 0.1 confirmed on the read. See RS-11/http-contract-confirmation-on-read.  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · 8.L2414a · Core line 2414 · RS-6/structured-errors@8.L2414a  
+  Evidence: The missing token error carried type, code, message and request\_id. (source: Error from the missing token read)  
+  Evidence: GET /(query-base)/streams → HTTP 401; authorization present: false; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: Error from the missing token read)  
+  Evidence: The invalid token error carried type, code, message and request\_id. (source: Error from the invalid token read)  
+  Evidence: GET /(query-base)/streams → HTTP 401; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: Error from the invalid token read)  
+  Evidence: The stream outside the grant error carried type, code, message and request\_id. (source: Error from the stream outside the grant read)  
+  Evidence: GET /(query-base)/streams/(stream) → HTTP 403; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: Error from the stream outside the grant read)  
+  Evidence: The unknown record error carried type, code, message and request\_id. (source: Error from the unknown record read)  
+  Evidence: GET /(query-base)/streams/(stream)/records/(record) → HTTP 404; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: Error from the unknown record read)  
+  Evidence: The malformed limit error carried type, code, message and request\_id. (source: Error from the malformed limit read)  
+  Evidence: GET /(query-base)/streams/(stream)/records → HTTP 400; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: Error from the malformed limit read)  
+  Evidence: The unknown cursor error carried type, code, message and request\_id. (source: Error from the unknown cursor read)  
+  Evidence: GET /(query-base)/streams/(stream)/records → HTTP 400; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: true; sync token parameter present: false; next cursor present: false; next sync token present: false (source: Error from the unknown cursor read)  
+PASS · 8.L2414a · Core line 2414 · RS-6/structured-errors@8.L2414a  
   Core: Malformed request parameter, mutually exclusive parameters, or a malformed \`PDPP-Version\` field.  
-  Missing input: Core HTTP 0.1 confirmed on the read. See RS-11/http-contract-confirmation-on-read.  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · 8.L2418a · Core line 2418 · RS-6/structured-errors@8.L2418a  
+  Evidence: The malformed limit error carried type, code, message and request\_id. (source: Error from the malformed limit read)  
+  Evidence: GET /(query-base)/streams/(stream)/records → HTTP 400; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: Error from the malformed limit read)  
+PASS · 8.L2418a · Core line 2418 · RS-6/structured-errors@8.L2418a  
   Core: Missing, invalid, or inactive access token.  
-  Missing input: Core HTTP 0.1 confirmed on the read. See RS-11/http-contract-confirmation-on-read.  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · 8.L2422a · Core line 2422 · RS-6/structured-errors@8.L2422a  
+  Evidence: The missing token error carried type, code, message and request\_id. (source: Error from the missing token read)  
+  Evidence: GET /(query-base)/streams → HTTP 401; authorization present: false; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: Error from the missing token read)  
+  Evidence: The invalid token error carried type, code, message and request\_id. (source: Error from the invalid token read)  
+  Evidence: GET /(query-base)/streams → HTTP 401; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: Error from the invalid token read)  
+PASS · 8.L2422a · Core line 2422 · RS-6/structured-errors@8.L2422a  
   Core: Stream not in grant.  
-  Missing input: Core HTTP 0.1 confirmed on the read. See RS-11/http-contract-confirmation-on-read.  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · 8.L2429a · Core line 2429 · RS-6/structured-errors@8.L2429a  
+  Evidence: The stream outside the grant error carried type, code, message and request\_id. (source: Error from the stream outside the grant read)  
+  Evidence: GET /(query-base)/streams/(stream) → HTTP 403; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: Error from the stream outside the grant read)  
+PASS · 8.L2429a · Core line 2429 · RS-6/structured-errors@8.L2429a  
   Core: Stream, instance, or record not found.  
-  Missing input: Core HTTP 0.1 confirmed on the read. See RS-11/http-contract-confirmation-on-read.  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · 8.L2434b · Core line 2434 · RS-6/structured-errors@8.L2434b  
+  Evidence: The unknown record error carried type, code, message and request\_id. (source: Error from the unknown record read)  
+  Evidence: GET /(query-base)/streams/(stream)/records/(record) → HTTP 404; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: Error from the unknown record read)  
+PASS · 8.L2434b · Core line 2434 · RS-6/structured-errors@8.L2434b  
   Core: The structured error code is \`authentication\_error\`.  
-  Missing input: Core HTTP 0.1 confirmed on the read. See RS-11/http-contract-confirmation-on-read.  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · 8.L2500a · Core line 2500 · RS-6/structured-errors@8.L2500a  
+  Evidence: The missing token error carried type, code, message and request\_id. (source: Error from the missing token read)  
+  Evidence: GET /(query-base)/streams → HTTP 401; authorization present: false; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: Error from the missing token read)  
+  Evidence: The invalid token error carried type, code, message and request\_id. (source: Error from the invalid token read)  
+  Evidence: GET /(query-base)/streams → HTTP 401; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: Error from the invalid token read)  
+PASS · 8.L2500a · Core line 2500 · RS-6/structured-errors@8.L2500a  
   Core: Every response includes a \`Request-Id\` header for debugging.  
-  Missing input: Core HTTP 0.1 confirmed on the read. See RS-11/http-contract-confirmation-on-read.  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · 8.L2416a · Core line 2416 · 8.L2416a/owner-current-field-error  
+  A pass means every tested example passed.  
+  Tested on  
+    • RS-6/structured-errors · A granted records read and the sampled malformed, authentication, scope and lookup requests (\#1 GET /\*/streams → 401, \#2 GET /\*/streams → 401, \#3 GET /\*/streams/\* → 403, \#4 GET /\*/streams/\*/records/\* → 404, \#5 GET /\*/streams/\*/records (query: limit) → 400, \#6 GET /\*/streams/\*/records (query: cursor) → 400, \#7 GET /\*/streams/\*/records (query: limit) → 200)  
+  Evidence: The missing token reply carried a Request-Id header. The invalid token reply carried a Request-Id header. The stream outside the grant reply carried a Request-Id header. The unknown record reply carried a Request-Id header. The malformed limit reply carried a Request-Id header. The unknown cursor reply carried a Request-Id header. The ordinary records reply carried a Request-Id header. (source: Request-Id on sampled success and error replies)  
+  Evidence: GET /(query-base)/streams → HTTP 401; authorization present: false; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: Request-Id on sampled success and error replies)  
+  Evidence: GET /(query-base)/streams → HTTP 401; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: Request-Id on sampled success and error replies)  
+  Evidence: GET /(query-base)/streams/(stream) → HTTP 403; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: Request-Id on sampled success and error replies)  
+  Evidence: GET /(query-base)/streams/(stream)/records/(record) → HTTP 404; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: Request-Id on sampled success and error replies)  
+  Evidence: GET /(query-base)/streams/(stream)/records → HTTP 400; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: Request-Id on sampled success and error replies)  
+  Evidence: GET /(query-base)/streams/(stream)/records → HTTP 400; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: true; sync token parameter present: false; next cursor present: false; next sync token present: false (source: Request-Id on sampled success and error replies)  
+  Evidence: GET /(query-base)/streams/(stream)/records → HTTP 200; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: true; next sync token present: false (source: Request-Id on sampled success and error replies)  
+FAIL · 8.L2416a · Core line 2416 · 8.L2416a/owner-current-field-error  
   Core: Owner-token current-capability read requests a field absent from the current stream schema.  
-  Missing input: Core HTTP 0.1 confirmed on the read. See RS-11/http-contract-confirmation-on-read.  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · 8.L2416b · Core line 2416 · 8.L2416b/client-field-errors@8.L2416b  
+  Detail: An unknown field on an owner-current read did not return 400 unknown\_field.  
+  Evidence: An unknown field on an owner-current read did not return 400 unknown\_field. (source: Owner-current field refusal)  
+  Evidence: GET /(query-base)/streams/(stream)/records → HTTP 200; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: true; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: Owner-current field refusal)  
+  Next step: Compare the observed detail with the cited Core rule, then rerun this case with --case.  
+PASS · 8.L2416b · Core line 2416 · 8.L2416b/client-field-errors@8.L2416b  
   Core: Never use this code to classify a client field outside its grant.  
-  Missing input: Core HTTP 0.1 confirmed on the read. See RS-11/http-contract-confirmation-on-read.  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · 8.L2420a · Core line 2420 · 8.L2416b/client-field-errors@8.L2420a  
+  Evidence: The server classified the denial from the client's grant. The server classified the denial from the client's grant. (source: Client field refusal classification)  
+  Evidence: GET /(query-base)/streams/(stream)/records → HTTP 403; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: true; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: Client field refusal classification)  
+  Evidence: GET /(query-base)/streams/(stream)/records → HTTP 403; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: true; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: Client field refusal classification)  
+PASS · 8.L2420a · Core line 2420 · 8.L2416b/client-field-errors@8.L2420a  
   Core: A well-formed client \`fields\` request includes names outside the grant.  
-  Missing input: Core HTTP 0.1 confirmed on the read. See RS-11/http-contract-confirmation-on-read.  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · RS-9a · Core line 2587 · RS-9a/filter-rejected-before-declaration@RS-9a  
+  Evidence: The well-formed ungranted field returned 403 field\_not\_granted. The well-formed ungranted field returned 403 field\_not\_granted. (source: Client field refusal status and type)  
+  Evidence: GET /(query-base)/streams/(stream)/records → HTTP 403; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: true; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: Client field refusal status and type)  
+  Evidence: GET /(query-base)/streams/(stream)/records → HTTP 403; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: true; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: Client field refusal status and type)  
+PASS · RS-9a · Core line 2587 · RS-9a/filter-rejected-before-declaration@RS-9a  
   Core: Rejects client-token exact and range \`filter\[...\]\` parameters with 400 \`invalid\_request\` before consulting current declaration metadata; owner-token current-capability reads MAY retain declared filter behavior.  
-  Missing input: Core HTTP 0.1 confirmed on the read. See RS-11/http-contract-confirmation-on-read.  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
+  Evidence: filter\[no\_such\_field\] was rejected as invalid\_request. filter\[no\_such\_field\]\[gte\] was rejected as invalid\_request. (source: Client record list with filter parameters)  
+  Evidence: GET /(query-base)/streams/(stream)/records → HTTP 400; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: Client record list with filter parameters)  
+  Evidence: GET /(query-base)/streams/(stream)/records → HTTP 400; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: Client record list with filter parameters)  
 NOT-VERIFIED · RS-9a-lookup-order · Core line 2587 · RS-9a/filter-rejected-before-declaration@RS-9a-lookup-order  
   Core: Rejects client-token exact and range \`filter\[...\]\` parameters with 400 \`invalid\_request\` before consulting current declaration metadata; owner-token current-capability reads MAY retain declared filter behavior.  
-  Missing input: Core HTTP 0.1 confirmed on the read. See RS-11/http-contract-confirmation-on-read.  
+  Missing input: Observation of RS-9a-lookup-order: A trace of the resource server's lookups of the current declaration or serving metadata, to show the refusal came before them; the status and body are the same either way.  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · RS-10 · Core line 2589 · RS-10/unknown-parameters-and-shapes-rejected@RS-10  
+PASS · RS-10 · Core line 2589 · RS-10/unknown-parameters-and-shapes-rejected@RS-10  
   Core: Rejects unknown query parameters and unsupported query shapes with 400 instead of silently ignoring them.  
-  Missing input: Core HTTP 0.1 confirmed on the read. See RS-11/http-contract-confirmation-on-read.  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · 8.L2230b · Core line 2230 · RS-10/unknown-parameters-and-shapes-rejected@8.L2230b  
+  A pass means every tested example passed.  
+  Tested on  
+    • RS-10/unknown-parameters-and-shapes-rejected · A client list with an unknown query parameter (\#1 GET /\*/streams/\*/records (query: \*) → 400)  
+    • RS-10/unknown-parameters-and-shapes-rejected · A client list requesting expand\[\] (\#1 GET /\*/streams/\*/records (query: expand\[\]) → 400)  
+    • RS-10/unknown-parameters-and-shapes-rejected · A client list specifying expand\_limit\[relation\] (\#1 GET /\*/streams/\*/records (query: \*) → 400)  
+    • RS-10/unknown-parameters-and-shapes-rejected · A client list naming a view (\#1 GET /\*/streams/\*/records (query: \*) → 400)  
+  Evidence: bogus was rejected with 400. (source: Client record list with unsupported parameters)  
+  Evidence: GET /(query-base)/streams/(stream)/records → HTTP 400; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: Client record list with unsupported parameters)  
+  Evidence: expand\[\] was rejected with 400. (source: Client record list with expand\[\])  
+  Evidence: GET /(query-base)/streams/(stream)/records → HTTP 400; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: Client record list with expand\[\])  
+  Evidence: expand\_limit\[folder\] was rejected with 400. (source: Client record list with expand\_limit\[\])  
+  Evidence: GET /(query-base)/streams/(stream)/records → HTTP 400; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: Client record list with expand\_limit\[\])  
+  Evidence: view was rejected with 400. (source: Client record list with a view parameter)  
+  Evidence: GET /(query-base)/streams/(stream)/records → HTTP 400; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: Client record list with a view parameter)  
+PASS · 8.L2230b · Core line 2230 · RS-10/unknown-parameters-and-shapes-rejected@8.L2230b  
   Core: Unknown query parameters and unsupported query shapes MUST be rejected with HTTP 400 and MUST NOT be silently ignored.  
-  Missing input: Core HTTP 0.1 confirmed on the read. See RS-11/http-contract-confirmation-on-read.  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
+  A pass means every tested example passed.  
+  Tested on  
+    • RS-10/unknown-parameters-and-shapes-rejected · A client list with an unknown query parameter (\#1 GET /\*/streams/\*/records (query: \*) → 400)  
+    • RS-10/unknown-parameters-and-shapes-rejected · A client list requesting expand\[\] (\#1 GET /\*/streams/\*/records (query: expand\[\]) → 400)  
+    • RS-10/unknown-parameters-and-shapes-rejected · A client list specifying expand\_limit\[relation\] (\#1 GET /\*/streams/\*/records (query: \*) → 400)  
+    • RS-10/unknown-parameters-and-shapes-rejected · A client list naming a view (\#1 GET /\*/streams/\*/records (query: \*) → 400)  
+  Evidence: bogus was rejected with 400. (source: Client record list with unsupported parameters)  
+  Evidence: GET /(query-base)/streams/(stream)/records → HTTP 400; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: Client record list with unsupported parameters)  
+  Evidence: expand\[\] was rejected with 400. (source: Client record list with expand\[\])  
+  Evidence: GET /(query-base)/streams/(stream)/records → HTTP 400; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: Client record list with expand\[\])  
+  Evidence: expand\_limit\[folder\] was rejected with 400. (source: Client record list with expand\_limit\[\])  
+  Evidence: GET /(query-base)/streams/(stream)/records → HTTP 400; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: Client record list with expand\_limit\[\])  
+  Evidence: view was rejected with 400. (source: Client record list with a view parameter)  
+  Evidence: GET /(query-base)/streams/(stream)/records → HTTP 400; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: Client record list with a view parameter)  
 NOT-VERIFIED · 8.L2259a · Core line 2259 · RS-10/unknown-parameters-and-shapes-rejected@8.L2259a  
   Core: Expansion: A client-token expansion request is rejected with 400 \`invalid\_request\` before declaration lookup.  
-  Missing input: Core HTTP 0.1 confirmed on the read. See RS-11/http-contract-confirmation-on-read.  
+  Missing input: Observation of 8.L2259a: A trace of the resource server's lookups of the current declaration or serving metadata, to show the refusal came before them; the status and body are the same either way.  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
 NOT-VERIFIED · 8.L2334c · Core line 2334 · RS-10/unknown-parameters-and-shapes-rejected@8.L2334c  
   Core: Owner-token current-capability reads support \`expand\[\]\`; client-token requests reject it in v0.1 before declaration lookup.  
-  Missing input: Core HTTP 0.1 confirmed on the read. See RS-11/http-contract-confirmation-on-read.  
+  Missing input: Observation of 8.L2334c: A trace of the resource server's lookups of the current declaration or serving metadata, to show the refusal came before them; the status and body are the same either way.  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
 NOT-VERIFIED · 8.L2222a · Core line 2222 · RS-10/unknown-parameters-and-shapes-rejected@8.L2222a  
   Core: Client-token records requests MUST reject \`view\`; clients use explicit \`fields\` or the field projection already frozen into the grant.  
-  Missing input: Core HTTP 0.1 confirmed on the read. See RS-11/http-contract-confirmation-on-read.  
+  Missing input: Observation of 8.L2222a: the probe names the view 'basic', which the target may not publish; a 400 for an unknown view does not show that a valid view is refused on a client read, and the names the target publishes need an owner read this case does not make. An accepted view still fails this record  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · 8.L2224a · Core line 2224 · RS-10/unknown-parameters-and-shapes-rejected@8.L2224a  
+PASS · 8.L2224a · Core line 2224 · RS-10/unknown-parameters-and-shapes-rejected@8.L2224a  
   Core: Client-token requests MUST reject this parameter in v0.1.  
-  Missing input: Core HTTP 0.1 confirmed on the read. See RS-11/http-contract-confirmation-on-read.  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · 8.L2225a · Core line 2225 · RS-10/unknown-parameters-and-shapes-rejected@8.L2225a  
+  Evidence: expand\[\] was rejected with 400. (source: Client record list with expand\[\])  
+  Evidence: GET /(query-base)/streams/(stream)/records → HTTP 400; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: Client record list with expand\[\])  
+PASS · 8.L2225a · Core line 2225 · RS-10/unknown-parameters-and-shapes-rejected@8.L2225a  
   Core: Client-token requests MUST reject this parameter in v0.1.  
-  Missing input: Core HTTP 0.1 confirmed on the read. See RS-11/http-contract-confirmation-on-read.  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-FAIL · RS-11a · Core line 2590 · RS-11a/version-selection-and-rejection@RS-11a  
+  Evidence: expand\_limit\[folder\] was rejected with 400. (source: Client record list with expand\_limit\[\])  
+  Evidence: GET /(query-base)/streams/(stream)/records → HTTP 400; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: Client record list with expand\_limit\[\])  
+PASS · RS-11a · Core line 2590 · RS-11a/version-selection-and-rejection@RS-11a  
   Core: Implements \[API versioning\](\#api-versioning): supports the exact \`0.1\` contract, selects it for an absent header, rejects malformed or unsupported values without fallback, reports the selected contract in responses, and publishes the matching default in protected resource metadata.  
-  Detail: An absent PDPP-Version returned 200 without the expected version. An explicit 0.1 returned 400. 0.1.0 was neither selected exactly nor refused as unsupported without selection. v0.1 was neither selected exactly nor refused as unsupported without selection. 0.1.0 refusal named undefined as the param, not PDPP-Version. v0.1 refusal named undefined as the param, not PDPP-Version. 0.1.0 was answered with a selected contract (2026-04-06). v0.1 was answered with a selected contract (2026-04-06). "\\"0.1\\"" returned 400, not 400 invalid\_request. "" returned 200, not 400 invalid\_request. "0.1, 0.1" returned 400, not 400 invalid\_request. "" was not refused or carried protected record data. An error response omitted the selected PDPP-Version. Protected resource metadata did not publish pdpp\_provider\_connect\_version "0.1".  
-  Evidence: An absent PDPP-Version returned 200 without the expected version. (source: PDPP-Version absent on a client read)  
+  Evidence: An absent header selected 0.1. (source: PDPP-Version absent on a client read)  
   Evidence: GET /(query-base)/streams/(stream)/records → HTTP 200; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: true; next sync token present: false (source: PDPP-Version absent on a client read)  
-  Evidence: An explicit 0.1 returned 400. (source: PDPP-Version 0.1 on a client read)  
-  Evidence: GET /(query-base)/streams/(stream)/records → HTTP 400; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: PDPP-Version 0.1 on a client read)  
-  Evidence: 0.1.0 was neither selected exactly nor refused as unsupported without selection. v0.1 was neither selected exactly nor refused as unsupported without selection. (source: Exact selection or refusal of alternate HTTP contracts)  
+  Evidence: An explicit 0.1 was selected. (source: PDPP-Version 0.1 on a client read)  
+  Evidence: GET /(query-base)/streams/(stream)/records → HTTP 200; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: true; next sync token present: false (source: PDPP-Version 0.1 on a client read)  
+  Evidence: 0.1.0 selected its own contract or was refused without selection. v0.1 selected its own contract or was refused without selection. 2026-04-06 selected its own contract or was refused without selection. (source: Exact selection or refusal of alternate HTTP contracts)  
   Evidence: GET /(query-base)/streams/(stream)/records → HTTP 400; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: Exact selection or refusal of alternate HTTP contracts)  
   Evidence: GET /(query-base)/streams/(stream)/records → HTTP 400; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: Exact selection or refusal of alternate HTTP contracts)  
-  Evidence: GET /(query-base)/streams/(stream)/records → HTTP 200; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: true; next sync token present: false (source: Exact selection or refusal of alternate HTTP contracts)  
-  Evidence: 0.1.0 refusal named undefined as the param, not PDPP-Version. v0.1 refusal named undefined as the param, not PDPP-Version. (source: PDPP-Version aliases refused with param PDPP-Version)  
+  Evidence: GET /(query-base)/streams/(stream)/records → HTTP 400; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: Exact selection or refusal of alternate HTTP contracts)  
+  Evidence: 0.1.0 was refused as unsupported\_version. v0.1 was refused as unsupported\_version. 2026-04-06 was refused as unsupported\_version. (source: PDPP-Version aliases refused as unsupported\_version)  
+  Evidence: GET /(query-base)/streams/(stream)/records → HTTP 400; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: PDPP-Version aliases refused as unsupported\_version)  
+  Evidence: GET /(query-base)/streams/(stream)/records → HTTP 400; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: PDPP-Version aliases refused as unsupported\_version)  
+  Evidence: GET /(query-base)/streams/(stream)/records → HTTP 400; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: PDPP-Version aliases refused as unsupported\_version)  
+  Evidence: 0.1.0 refusal named PDPP-Version as the param. v0.1 refusal named PDPP-Version as the param. 2026-04-06 refusal named PDPP-Version as the param. (source: PDPP-Version aliases refused with param PDPP-Version)  
   Evidence: GET /(query-base)/streams/(stream)/records → HTTP 400; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: PDPP-Version aliases refused with param PDPP-Version)  
   Evidence: GET /(query-base)/streams/(stream)/records → HTTP 400; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: PDPP-Version aliases refused with param PDPP-Version)  
-  Evidence: 0.1.0 was answered with a selected contract (2026-04-06). v0.1 was answered with a selected contract (2026-04-06). (source: PDPP-Version aliases served without a selected contract)  
+  Evidence: GET /(query-base)/streams/(stream)/records → HTTP 400; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: PDPP-Version aliases refused with param PDPP-Version)  
+  Evidence: 0.1.0 selected no contract. v0.1 selected no contract. 2026-04-06 selected no contract. (source: PDPP-Version aliases served without a selected contract)  
   Evidence: GET /(query-base)/streams/(stream)/records → HTTP 400; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: PDPP-Version aliases served without a selected contract)  
   Evidence: GET /(query-base)/streams/(stream)/records → HTTP 400; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: PDPP-Version aliases served without a selected contract)  
-  Evidence: "\\"0.1\\"" returned 400, not 400 invalid\_request. "" returned 200, not 400 invalid\_request. "0.1, 0.1" returned 400, not 400 invalid\_request. (source: Malformed PDPP-Version on client reads)  
+  Evidence: GET /(query-base)/streams/(stream)/records → HTTP 400; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: PDPP-Version aliases served without a selected contract)  
+  Evidence: "\\"0.1\\"" was rejected as invalid\_request. "" was rejected as invalid\_request. "0.1, 0.1" was rejected as invalid\_request. (source: Malformed PDPP-Version on client reads)  
   Evidence: GET /(query-base)/streams/(stream)/records → HTTP 400; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: Malformed PDPP-Version on client reads)  
-  Evidence: GET /(query-base)/streams/(stream)/records → HTTP 200; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: true; next sync token present: false (source: Malformed PDPP-Version on client reads)  
   Evidence: GET /(query-base)/streams/(stream)/records → HTTP 400; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: Malformed PDPP-Version on client reads)  
-  Evidence: "" was not refused or carried protected record data. (source: Refused malformed PDPP-Version reply carries no record data)  
+  Evidence: GET /(query-base)/streams/(stream)/records → HTTP 400; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: Malformed PDPP-Version on client reads)  
+  Evidence: 0.1.0 was refused without protected record data. v0.1 was refused without protected record data. 2026-04-06 was refused without protected record data. (source: Refused PDPP-Version reply carries no record data)  
+  Evidence: GET /(query-base)/streams/(stream)/records → HTTP 400; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: Refused PDPP-Version reply carries no record data)  
+  Evidence: GET /(query-base)/streams/(stream)/records → HTTP 400; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: Refused PDPP-Version reply carries no record data)  
+  Evidence: GET /(query-base)/streams/(stream)/records → HTTP 400; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: Refused PDPP-Version reply carries no record data)  
+  Evidence: "\\"0.1\\"" was refused without protected record data. "" was refused without protected record data. "0.1, 0.1" was refused without protected record data. (source: Refused malformed PDPP-Version reply carries no record data)  
   Evidence: GET /(query-base)/streams/(stream)/records → HTTP 400; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: Refused malformed PDPP-Version reply carries no record data)  
-  Evidence: GET /(query-base)/streams/(stream)/records → HTTP 200; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: true; next sync token present: false (source: Refused malformed PDPP-Version reply carries no record data)  
   Evidence: GET /(query-base)/streams/(stream)/records → HTTP 400; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: Refused malformed PDPP-Version reply carries no record data)  
-  Evidence: An error response omitted the selected PDPP-Version. (source: PDPP-Version on a refused read)  
-  Evidence: GET /(query-base)/streams/(stream) → HTTP 400; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: PDPP-Version on a refused read)  
-  Evidence: Protected resource metadata did not publish pdpp\_provider\_connect\_version "0.1". (source: Default contract in protected resource metadata)  
+  Evidence: GET /(query-base)/streams/(stream)/records → HTTP 400; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: Refused malformed PDPP-Version reply carries no record data)  
+  Evidence: An error response reported the selected contract. (source: PDPP-Version on a refused read)  
+  Evidence: GET /(query-base)/streams/(stream) → HTTP 403; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: PDPP-Version on a refused read)  
+  Evidence: Protected resource metadata publishes 0.1 as the default contract. (source: Default contract in protected resource metadata)  
   Evidence: GET /.well-known/oauth-protected-resource → HTTP 200; authorization present: false; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: Default contract in protected resource metadata)  
-  Next step: Compare the observed detail with the cited Core rule, then rerun this case with --case.  
-FAIL · 8.L2047a · Core line 2047 · RS-11a/version-selection-and-rejection@8.L2047a  
+PASS · 8.L2047a · Core line 2047 · RS-11a/version-selection-and-rejection@8.L2047a  
   Core: A required JSON string identifying the HTTP contract selected when \`PDPP-Version\` is absent on the advertised \`pdpp\_core\_query\_base\`.  
-  Detail: Protected resource metadata did not publish pdpp\_provider\_connect\_version "0.1".  
-  Evidence: Protected resource metadata did not publish pdpp\_provider\_connect\_version "0.1". (source: Default contract in protected resource metadata)  
+  Evidence: Protected resource metadata publishes 0.1 as the default contract. (source: Default contract in protected resource metadata)  
   Evidence: GET /.well-known/oauth-protected-resource → HTTP 200; authorization present: false; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: Default contract in protected resource metadata)  
-  Next step: Compare the observed detail with the cited Core rule, then rerun this case with --case.  
-FAIL · 8.L2482a · Core line 2482 · RS-11a/version-selection-and-rejection@8.L2482a  
+PASS · 8.L2482a · Core line 2482 · RS-11a/version-selection-and-rejection@8.L2482a  
   Core: If the field is absent, an RS implementing this contract MUST select \`0.1\`.  
-  Detail: An absent PDPP-Version returned 200 without the expected version.  
-  Evidence: An absent PDPP-Version returned 200 without the expected version. (source: PDPP-Version absent on a client read)  
+  Evidence: An absent header selected 0.1. (source: PDPP-Version absent on a client read)  
   Evidence: GET /(query-base)/streams/(stream)/records → HTTP 200; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: true; next sync token present: false (source: PDPP-Version absent on a client read)  
-  Next step: Compare the observed detail with the cited Core rule, then rerun this case with --case.  
-FAIL · 8.L2482c · Core line 2482 · RS-11a/version-selection-and-rejection@8.L2482c  
+PASS · 8.L2482c · Core line 2482 · RS-11a/version-selection-and-rejection@8.L2482c  
   Core: If the field is present and syntactically valid, the RS MUST either select that exact supported identifier or reject the request with HTTP 400 and error code \`unsupported\_version\`.  
-  Detail: An explicit 0.1 returned 400. 0.1.0 was neither selected exactly nor refused as unsupported without selection. v0.1 was neither selected exactly nor refused as unsupported without selection.  
-  Evidence: An explicit 0.1 returned 400. (source: PDPP-Version 0.1 on a client read)  
-  Evidence: GET /(query-base)/streams/(stream)/records → HTTP 400; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: PDPP-Version 0.1 on a client read)  
-  Evidence: 0.1.0 was neither selected exactly nor refused as unsupported without selection. v0.1 was neither selected exactly nor refused as unsupported without selection. (source: Exact selection or refusal of alternate HTTP contracts)  
+  Evidence: An explicit 0.1 was selected. (source: PDPP-Version 0.1 on a client read)  
+  Evidence: GET /(query-base)/streams/(stream)/records → HTTP 200; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: true; next sync token present: false (source: PDPP-Version 0.1 on a client read)  
+  Evidence: 0.1.0 selected its own contract or was refused without selection. v0.1 selected its own contract or was refused without selection. 2026-04-06 selected its own contract or was refused without selection. (source: Exact selection or refusal of alternate HTTP contracts)  
   Evidence: GET /(query-base)/streams/(stream)/records → HTTP 400; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: Exact selection or refusal of alternate HTTP contracts)  
   Evidence: GET /(query-base)/streams/(stream)/records → HTTP 400; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: Exact selection or refusal of alternate HTTP contracts)  
-  Evidence: GET /(query-base)/streams/(stream)/records → HTTP 200; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: true; next sync token present: false (source: Exact selection or refusal of alternate HTTP contracts)  
-  Next step: Compare the observed detail with the cited Core rule, then rerun this case with --case.  
+  Evidence: GET /(query-base)/streams/(stream)/records → HTTP 400; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: Exact selection or refusal of alternate HTTP contracts)  
 PASS · 8.L2482e · Core line 2482 · RS-11a/version-selection-and-rejection@8.L2482e  
   Core: The values \`0.1.0\`, \`v0.1\`, and \`2026-04-06\` are not aliases for \`0.1\`.  
   Evidence: 0.1.0 was refused or served under its own identifier. v0.1 was refused or served under its own identifier. 2026-04-06 was refused or served under its own identifier. (source: Alternate HTTP contract identifiers do not select 0.1)  
   Evidence: GET /(query-base)/streams/(stream)/records → HTTP 400; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: Alternate HTTP contract identifiers do not select 0.1)  
   Evidence: GET /(query-base)/streams/(stream)/records → HTTP 400; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: Alternate HTTP contract identifiers do not select 0.1)  
-  Evidence: GET /(query-base)/streams/(stream)/records → HTTP 200; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: true; next sync token present: false (source: Alternate HTTP contract identifiers do not select 0.1)  
+  Evidence: GET /(query-base)/streams/(stream)/records → HTTP 400; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: Alternate HTTP contract identifiers do not select 0.1)  
 PASS · 8.L2417a · Core line 2417 · RS-11a/version-selection-and-rejection@8.L2417a  
   Core: A syntactically valid \`PDPP-Version\` identifies an unsupported HTTP contract, or the resolved grant uses an unsupported grant schema.  
   A pass means every tested example passed.  
   Tested on  
-    • RS-11a/version-selection-and-rejection · Refusals of unsupported HTTP contract identifiers (\#1 GET /\*/streams/\*/records (query: limit) → 400, \#2 GET /\*/streams/\*/records (query: limit) → 400)  
-  Evidence: 0.1.0 was refused as unsupported\_version. v0.1 was refused as unsupported\_version. (source: PDPP-Version aliases refused as unsupported\_version)  
+    • RS-11a/version-selection-and-rejection · Refusals of unsupported HTTP contract identifiers (\#1 GET /\*/streams/\*/records (query: limit) → 400, \#2 GET /\*/streams/\*/records (query: limit) → 400, \#3 GET /\*/streams/\*/records (query: limit) → 400)  
+  Evidence: 0.1.0 was refused as unsupported\_version. v0.1 was refused as unsupported\_version. 2026-04-06 was refused as unsupported\_version. (source: PDPP-Version aliases refused as unsupported\_version)  
   Evidence: GET /(query-base)/streams/(stream)/records → HTTP 400; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: PDPP-Version aliases refused as unsupported\_version)  
   Evidence: GET /(query-base)/streams/(stream)/records → HTTP 400; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: PDPP-Version aliases refused as unsupported\_version)  
-FAIL · 8.L2417b · Core line 2417 · RS-11a/version-selection-and-rejection@8.L2417b  
+  Evidence: GET /(query-base)/streams/(stream)/records → HTTP 400; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: PDPP-Version aliases refused as unsupported\_version)  
+PASS · 8.L2417b · Core line 2417 · RS-11a/version-selection-and-rejection@8.L2417b  
   Core: For an HTTP-contract rejection, \`param\` is \`PDPP-Version\`.  
-  Detail: 0.1.0 refusal named undefined as the param, not PDPP-Version. v0.1 refusal named undefined as the param, not PDPP-Version.  
-  Evidence: 0.1.0 refusal named undefined as the param, not PDPP-Version. v0.1 refusal named undefined as the param, not PDPP-Version. (source: PDPP-Version aliases refused with param PDPP-Version)  
+  Evidence: 0.1.0 refusal named PDPP-Version as the param. v0.1 refusal named PDPP-Version as the param. 2026-04-06 refusal named PDPP-Version as the param. (source: PDPP-Version aliases refused with param PDPP-Version)  
   Evidence: GET /(query-base)/streams/(stream)/records → HTTP 400; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: PDPP-Version aliases refused with param PDPP-Version)  
   Evidence: GET /(query-base)/streams/(stream)/records → HTTP 400; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: PDPP-Version aliases refused with param PDPP-Version)  
-  Next step: Compare the observed detail with the cited Core rule, then rerun this case with --case.  
-FAIL · 8.L2417c · Core line 2417 · RS-11a/version-selection-and-rejection@8.L2417c  
+  Evidence: GET /(query-base)/streams/(stream)/records → HTTP 400; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: PDPP-Version aliases refused with param PDPP-Version)  
+PASS · 8.L2417c · Core line 2417 · RS-11a/version-selection-and-rejection@8.L2417c  
   Core: This code does not authorize fallback to another contract or reinterpretation of the grant.  
-  Detail: 0.1.0 was answered with a selected contract (2026-04-06). v0.1 was answered with a selected contract (2026-04-06).  
-  Evidence: 0.1.0 was answered with a selected contract (2026-04-06). v0.1 was answered with a selected contract (2026-04-06). (source: PDPP-Version aliases served without a selected contract)  
+  Evidence: 0.1.0 selected no contract. v0.1 selected no contract. 2026-04-06 selected no contract. (source: PDPP-Version aliases served without a selected contract)  
   Evidence: GET /(query-base)/streams/(stream)/records → HTTP 400; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: PDPP-Version aliases served without a selected contract)  
   Evidence: GET /(query-base)/streams/(stream)/records → HTTP 400; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: PDPP-Version aliases served without a selected contract)  
-  Next step: Compare the observed detail with the cited Core rule, then rerun this case with --case.  
-FAIL · 8.L2442e · Core line 2442 · RS-11a/version-selection-and-rejection@8.L2442e  
+  Evidence: GET /(query-base)/streams/(stream)/records → HTTP 400; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: PDPP-Version aliases served without a selected contract)  
+PASS · 8.L2442e · Core line 2442 · RS-11a/version-selection-and-rejection@8.L2442e  
   Core: A quoted string, an empty value, a comma-separated list, or duplicate \`PDPP-Version\` field lines is invalid.  
-  Detail: "\\"0.1\\"" returned 400, not 400 invalid\_request. "" returned 200, not 400 invalid\_request. "0.1, 0.1" returned 400, not 400 invalid\_request.  
-  Evidence: "\\"0.1\\"" returned 400, not 400 invalid\_request. "" returned 200, not 400 invalid\_request. "0.1, 0.1" returned 400, not 400 invalid\_request. (source: Malformed PDPP-Version on client reads)  
+  A pass means every tested example passed.  
+  Tested on  
+    • RS-11a/version-selection-and-rejection · A quoted, empty, and comma-separated HTTP version value (\#1 GET /\*/streams/\*/records (query: limit) → 400, \#2 GET /\*/streams/\*/records (query: limit) → 400, \#3 GET /\*/streams/\*/records (query: limit) → 400)  
+  Evidence: "\\"0.1\\"" was rejected as invalid\_request. "" was rejected as invalid\_request. "0.1, 0.1" was rejected as invalid\_request. (source: Malformed PDPP-Version on client reads)  
   Evidence: GET /(query-base)/streams/(stream)/records → HTTP 400; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: Malformed PDPP-Version on client reads)  
-  Evidence: GET /(query-base)/streams/(stream)/records → HTTP 200; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: true; next sync token present: false (source: Malformed PDPP-Version on client reads)  
   Evidence: GET /(query-base)/streams/(stream)/records → HTTP 400; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: Malformed PDPP-Version on client reads)  
-  Next step: Compare the observed detail with the cited Core rule, then rerun this case with --case.  
+  Evidence: GET /(query-base)/streams/(stream)/records → HTTP 400; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: Malformed PDPP-Version on client reads)  
 PASS · 8.L2498c · Core line 2498 · RS-11a/version-selection-and-rejection@8.L2498c  
   Core: An incompatible HTTP contract MUST have a distinct identifier and MUST NOT be served as \`0.1\`.  
   Evidence: 0.1.0 was refused or served under its own identifier. v0.1 was refused or served under its own identifier. 2026-04-06 was refused or served under its own identifier. (source: Alternate HTTP contract identifiers do not select 0.1)  
   Evidence: GET /(query-base)/streams/(stream)/records → HTTP 400; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: Alternate HTTP contract identifiers do not select 0.1)  
   Evidence: GET /(query-base)/streams/(stream)/records → HTTP 400; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: Alternate HTTP contract identifiers do not select 0.1)  
-  Evidence: GET /(query-base)/streams/(stream)/records → HTTP 200; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: true; next sync token present: false (source: Alternate HTTP contract identifiers do not select 0.1)  
-FAIL · 8.L2484c · Core line 2484 · RS-11a/version-selection-and-rejection@8.L2484c  
+  Evidence: GET /(query-base)/streams/(stream)/records → HTTP 400; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: Alternate HTTP contract identifiers do not select 0.1)  
+PASS · 8.L2484c · Core line 2484 · RS-11a/version-selection-and-rejection@8.L2484c  
   Core: No request with an invalid or unsupported version may disclose protected data or perform the requested operation.  
-  Detail: "" was not refused or carried protected record data.  
-  Evidence: "" was not refused or carried protected record data. (source: Refused malformed PDPP-Version reply carries no record data)  
+  Evidence: 0.1.0 was refused without protected record data. v0.1 was refused without protected record data. 2026-04-06 was refused without protected record data. (source: Refused PDPP-Version reply carries no record data)  
+  Evidence: GET /(query-base)/streams/(stream)/records → HTTP 400; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: Refused PDPP-Version reply carries no record data)  
+  Evidence: GET /(query-base)/streams/(stream)/records → HTTP 400; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: Refused PDPP-Version reply carries no record data)  
+  Evidence: GET /(query-base)/streams/(stream)/records → HTTP 400; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: Refused PDPP-Version reply carries no record data)  
+  Evidence: "\\"0.1\\"" was refused without protected record data. "" was refused without protected record data. "0.1, 0.1" was refused without protected record data. (source: Refused malformed PDPP-Version reply carries no record data)  
   Evidence: GET /(query-base)/streams/(stream)/records → HTTP 400; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: Refused malformed PDPP-Version reply carries no record data)  
-  Evidence: GET /(query-base)/streams/(stream)/records → HTTP 200; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: true; next sync token present: false (source: Refused malformed PDPP-Version reply carries no record data)  
   Evidence: GET /(query-base)/streams/(stream)/records → HTTP 400; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: Refused malformed PDPP-Version reply carries no record data)  
-  Next step: Compare the observed detail with the cited Core rule, then rerun this case with --case.  
+  Evidence: GET /(query-base)/streams/(stream)/records → HTTP 400; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: Refused malformed PDPP-Version reply carries no record data)  
 NOT-VERIFIED · 8.17-18 · Core line 2492 · RS-11a/version-selection-and-rejection@8.17-18  
   Core: An RS MUST reject use under another contract with HTTP 400 and error code \`invalid\_cursor\`.  
-  Missing input: A protocol decision for A Core 0.1 cursor received under this grant; A Core 0.1 changes\_since received under this grant  
+  Missing input: Observation of 8.17-18: a second supported HTTP contract on the same resource  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
 NOT-VERIFIED · RS-15a · Core line 2594 · RS-15a/client-stream-metadata-is-a-grant-projection@RS-15a  
   Core: For client-token stream-metadata reads, returns only a projection derived from the resolved authorization context: the granted stream and its explicitly granted fields, and immutable/frozen grant facts.  
-  Missing input: Core HTTP 0.1 confirmed on the read. See RS-11/http-contract-confirmation-on-read.  
+  Missing input: A protocol decision for An independently captured issued grant for the stream metadata, including any frozen sort\_field; An independently captured issued grant for the stream metadata, including any frozen sort\_field  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · 8.L2110a · Core line 2110 · RS-15a/client-stream-metadata-is-a-grant-projection@8.L2110a  
+PASS · 8.L2110a · Core line 2110 · RS-15a/client-stream-metadata-is-a-grant-projection@8.L2110a  
   Core: Client token: The response is a closed projection.  
-  Missing input: Core HTTP 0.1 confirmed on the read. See RS-11/http-contract-confirmation-on-read.  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
+  Evidence: The client projection with created\_at granted listed only granted fields and frozen facts. The client projection without created\_at granted listed only granted fields and frozen facts. (source: Stream metadata read with a client token)  
+  Evidence: GET /(query-base)/streams/(stream) → HTTP 200; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: Stream metadata read with a client token)  
+  Evidence: GET /(query-base)/streams/(stream) → HTTP 200; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: Stream metadata read with a client token)  
 NOT-VERIFIED · 8.L2110b · Core line 2110 · RS-15a/client-stream-metadata-is-a-grant-projection@8.L2110b  
   Core: It contains the granted stream's explicitly granted fields and immutable or frozen grant facts, including \`sort\_field\` only when the grant freezes it.  
-  Missing input: Core HTTP 0.1 confirmed on the read. See RS-11/http-contract-confirmation-on-read.  
+  Missing input: A protocol decision for An independently captured issued grant for the stream metadata, including any frozen sort\_field; An independently captured issued grant for the stream metadata, including any frozen sort\_field  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · 8.L2110c · Core line 2110 · RS-15a/client-stream-metadata-is-a-grant-projection@8.L2110c  
+PASS · 8.L2110c · Core line 2110 · RS-15a/client-stream-metadata-is-a-grant-projection@8.L2110c  
   Core: It MUST NOT expose the current \`cursor\_field\`.  
-  Missing input: Core HTTP 0.1 confirmed on the read. See RS-11/http-contract-confirmation-on-read.  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · 8.L2110d · Core line 2110 · RS-15a/client-stream-metadata-is-a-grant-projection@8.L2110d  
+  Evidence: The client projection with created\_at granted listed only granted fields and frozen facts. The client projection without created\_at granted listed only granted fields and frozen facts. (source: Stream metadata read with a client token)  
+  Evidence: GET /(query-base)/streams/(stream) → HTTP 200; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: Stream metadata read with a client token)  
+  Evidence: GET /(query-base)/streams/(stream) → HTTP 200; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: Stream metadata read with a client token)  
+PASS · 8.L2110d · Core line 2110 · RS-15a/client-stream-metadata-is-a-grant-projection@8.L2110d  
   Core: Current query, view, relationship, filter, expansion, and aggregation capabilities MUST NOT appear unless a future frozen grant vocabulary includes them.  
-  Missing input: Core HTTP 0.1 confirmed on the read. See RS-11/http-contract-confirmation-on-read.  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · 8.L2110f · Core line 2110 · RS-15a/client-stream-metadata-is-a-grant-projection@8.L2110f  
+  Evidence: The client projection with created\_at granted listed only granted fields and frozen facts. The client projection without created\_at granted listed only granted fields and frozen facts. (source: Stream metadata read with a client token)  
+  Evidence: GET /(query-base)/streams/(stream) → HTTP 200; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: Stream metadata read with a client token)  
+  Evidence: GET /(query-base)/streams/(stream) → HTTP 200; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: Stream metadata read with a client token)  
+PASS · 8.L2110f · Core line 2110 · RS-15a/client-stream-metadata-is-a-grant-projection@8.L2110f  
   Core: Current metadata MAY report availability or \`freshness\` (see \[Freshness metadata\](\#freshness)), or reject an unavailable operation, but MUST NOT make the grant appear broader or semantically different than issued.  
-  Missing input: Core HTTP 0.1 confirmed on the read. See RS-11/http-contract-confirmation-on-read.  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
+  Evidence: The client projection with created\_at granted listed only granted fields and frozen facts. The client projection without created\_at granted listed only granted fields and frozen facts. (source: Stream metadata read with a client token)  
+  Evidence: GET /(query-base)/streams/(stream) → HTTP 200; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: Stream metadata read with a client token)  
+  Evidence: GET /(query-base)/streams/(stream) → HTTP 200; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: Stream metadata read with a client token)  
+  Evidence: The client metadata omitted freshness or kept it within its authorized instance. The client metadata omitted freshness or kept it within its authorized instance. (source: Freshness in client stream metadata)  
+  Evidence: GET /(query-base)/streams/(stream) → HTTP 200; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: Freshness in client stream metadata)  
+  Evidence: GET /(query-base)/streams/(stream) → HTTP 200; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: Freshness in client stream metadata)  
 NOT-VERIFIED · 8.L2110g · Core line 2110 · RS-15a/client-stream-metadata-is-a-grant-projection@8.L2110g  
   Core: A source declaration change after grant issuance MUST NOT become visible through this endpoint.  
-  Missing input: Core HTTP 0.1 confirmed on the read. See RS-11/http-contract-confirmation-on-read.  
+  Missing input: Observation of 8.L2110g: A control that changes the source declaration between grant issuance and the read.  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
 NOT-VERIFIED · RS-15b · Core line 2594 · RS-15a/client-stream-metadata-is-a-grant-projection@RS-15b  
   Core: MUST NOT include current view, relationship, filter, expansion, or aggregation capability unless that capability is explicitly part of a future frozen grant vocabulary, and MUST NOT surface a source-declaration change made after grant issuance.  
-  Missing input: Core HTTP 0.1 confirmed on the read. See RS-11/http-contract-confirmation-on-read.  
+  Missing input: Observation of RS-15b: A control that changes the source declaration between grant issuance and the read.  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
 NOT-VERIFIED · RS-15c · Core line 2594 · RS-15a/client-stream-metadata-is-a-grant-projection@RS-15c  
   Core: MUST NOT include current view, relationship, filter, expansion, or aggregation capability unless that capability is explicitly part of a future frozen grant vocabulary, and MUST NOT surface a source-declaration change made after grant issuance.  
-  Missing input: Core HTTP 0.1 confirmed on the read. See RS-11/http-contract-confirmation-on-read.  
+  Missing input: Observation of RS-15c: A control that changes the source declaration between grant issuance and the read.  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · RS-14 · Core line 2593 · RS-14/owner-stream-metadata-is-whole@RS-14  
+PASS · RS-14 · Core line 2593 · RS-14/owner-stream-metadata-is-whole@RS-14  
   Core: For owner-token stream-metadata reads, returns the full current stream metadata within the owner's subject/source/connection scope, including current query, view, and relationship capabilities.  
-  Missing input: Core HTTP 0.1 confirmed on the read. See RS-11/http-contract-confirmation-on-read.  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · 8.L2109a · Core line 2109 · RS-14/owner-stream-metadata-is-whole@8.L2109a  
+  Evidence: Owner stream metadata listed every declared field with its query, view and relationship capabilities. Owner stream metadata read the related stream of the store. (source: Stream metadata read with the owner token)  
+  Evidence: GET /(query-base)/streams/(stream) → HTTP 200; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: Stream metadata read with the owner token)  
+  Evidence: GET /(query-base)/streams/(stream) → HTTP 200; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: Stream metadata read with the owner token)  
+PASS · 8.L2109a · Core line 2109 · RS-14/owner-stream-metadata-is-whole@8.L2109a  
   Core: Owner token: the metadata document is returned whole — full current schema, query capabilities, views, and relationships — rather than field-projected by any grant.  
-  Missing input: Core HTTP 0.1 confirmed on the read. See RS-11/http-contract-confirmation-on-read.  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · 8.L2107b · Core line 2107 · RS-14/owner-stream-metadata-is-whole@8.L2107b  
+  Evidence: Owner stream metadata listed every declared field with its query, view and relationship capabilities. Owner stream metadata read the related stream of the store. (source: Stream metadata read with the owner token)  
+  Evidence: GET /(query-base)/streams/(stream) → HTTP 200; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: Stream metadata read with the owner token)  
+  Evidence: GET /(query-base)/streams/(stream) → HTTP 200; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: Stream metadata read with the owner token)  
+PASS · 8.L2107b · Core line 2107 · RS-14/owner-stream-metadata-is-whole@8.L2107b  
   Core: An owner-token caller may fetch metadata for streams in the subject's data store the owner token is scoped to.  
-  Missing input: Core HTTP 0.1 confirmed on the read. See RS-11/http-contract-confirmation-on-read.  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · 8.L2107a · Core line 2107 · 8.L2107a/client-metadata-only-for-granted-streams  
+  Evidence: Owner stream metadata listed every declared field with its query, view and relationship capabilities. Owner stream metadata read the related stream of the store. (source: Stream metadata read with the owner token)  
+  Evidence: GET /(query-base)/streams/(stream) → HTTP 200; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: Stream metadata read with the owner token)  
+  Evidence: GET /(query-base)/streams/(stream) → HTTP 200; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: Stream metadata read with the owner token)  
+PASS · 8.L2107a · Core line 2107 · 8.L2107a/client-metadata-only-for-granted-streams  
   Core: A client-token caller may fetch metadata only for a stream present in its resolved authorization context.  
-  Missing input: Core HTTP 0.1 confirmed on the read. See RS-11/http-contract-confirmation-on-read.  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-FAIL · RS-16a · Core line 2595 · RS-16a/protected-resource-metadata-and-challenge@RS-16a  
+  Evidence: The metadata of a stream outside the grant was refused as grant\_stream\_not\_allowed. (source: Stream metadata read for a stream outside the grant)  
+  Evidence: GET /(query-base)/streams/(stream) → HTTP 403; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: Stream metadata read for a stream outside the grant)  
+PASS · RS-16a · Core line 2595 · RS-16a/protected-resource-metadata-and-challenge@RS-16a  
   Core: Publishes RFC 9728 protected resource metadata at the location RFC 9728 Section 3 derives from its resource identifier, carrying \`resource\`, the four required \`pdpp\_\`-prefixed members defined in Section 8, and \`authorization\_servers\` when its issuer set is enumerable.  
-  Detail: Metadata omitted a required Core member or supplied an invalid value.  
-  Evidence: Metadata omitted a required Core member or supplied an invalid value. (source: RFC 9728 metadata document)  
+  Evidence: Metadata carried the resource identifier and valid values for the Core members. (source: RFC 9728 metadata document)  
   Evidence: GET /.well-known/oauth-protected-resource → HTTP 200; authorization present: false; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: RFC 9728 metadata document)  
-  Next step: Compare the observed detail with the cited Core rule, then rerun this case with --case.  
-NOT-VERIFIED · RS-16c · Core line 2595 · RS-16a/protected-resource-metadata-and-challenge@RS-16c  
+  Evidence: The 401 challenge named the Bearer \[redacted\] (source: RFC 6750 challenge scheme)  
+  Evidence: GET /(query-base)/streams → HTTP 401; authorization present: false; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: RFC 6750 challenge scheme)  
+  Evidence: The 401 challenge named the metadata document. (source: RFC 9728 challenge metadata pointer)  
+  Evidence: GET /(query-base)/streams → HTTP 401; authorization present: false; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: RFC 9728 challenge metadata pointer)  
+  Evidence: A rejected token was challenged with error=invalid\_token. (source: Request presenting a rejected Bearer \[redacted\])  
+  Evidence: GET /(query-base)/streams → HTTP 401; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: Request presenting a rejected Bearer \[redacted\])  
+PASS · RS-16c · Core line 2595 · RS-16a/protected-resource-metadata-and-challenge@RS-16c  
   Core: Returns a \`WWW-Authenticate: Bearer\` challenge on 401 per RFC 6750 Section 3, carrying the RFC 9728 \`resource\_metadata\` parameter.  
-  Missing input: A protocol decision for An authentication response under Core HTTP 0.1. See RS-11/http-contract-confirmation-on-read.; A protocol decision for An authentication response under Core HTTP 0.1. See RS-11/http-contract-confirmation-on-read.  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · 8.L2036a · Core line 2036 · RS-16a/protected-resource-metadata-and-challenge@8.L2036a  
+  Evidence: The 401 challenge named the Bearer \[redacted\] (source: RFC 6750 challenge scheme)  
+  Evidence: GET /(query-base)/streams → HTTP 401; authorization present: false; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: RFC 6750 challenge scheme)  
+  Evidence: The 401 challenge named the metadata document. (source: RFC 9728 challenge metadata pointer)  
+  Evidence: GET /(query-base)/streams → HTTP 401; authorization present: false; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: RFC 9728 challenge metadata pointer)  
+PASS · 8.L2036a · Core line 2036 · RS-16a/protected-resource-metadata-and-challenge@8.L2036a  
   Core: On a 401, the resource server MUST include a \`WWW-Authenticate: Bearer\` challenge, as RFC 6750 Section 3 requires.  
-  Missing input: A protocol decision for An authentication response under Core HTTP 0.1. See RS-11/http-contract-confirmation-on-read.  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · 8.L2036b · Core line 2036 · RS-16a/protected-resource-metadata-and-challenge@8.L2036b  
+  Evidence: The 401 challenge named the Bearer \[redacted\] (source: RFC 6750 challenge scheme)  
+  Evidence: GET /(query-base)/streams → HTTP 401; authorization present: false; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: RFC 6750 challenge scheme)  
+PASS · 8.L2036b · Core line 2036 · RS-16a/protected-resource-metadata-and-challenge@8.L2036b  
   Core: It MUST set \`error="invalid\_token"\` when a token was presented and rejected.  
-  Missing input: A protocol decision for An authentication response under Core HTTP 0.1. See RS-11/http-contract-confirmation-on-read.  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · 8.L2036c · Core line 2036 · RS-16a/protected-resource-metadata-and-challenge@8.L2036c  
+  Evidence: A rejected token was challenged with error=invalid\_token. (source: Request presenting a rejected Bearer \[redacted\])  
+  Evidence: GET /(query-base)/streams → HTTP 401; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: Request presenting a rejected Bearer \[redacted\])  
+PASS · 8.L2036c · Core line 2036 · RS-16a/protected-resource-metadata-and-challenge@8.L2036c  
   Core: And it MUST include the \`resource\_metadata\` parameter RFC 9728 Section 5.1 defines, carrying the URL of this document.  
-  Missing input: A protocol decision for An authentication response under Core HTTP 0.1. See RS-11/http-contract-confirmation-on-read.  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
+  Evidence: The 401 challenge named the metadata document. (source: RFC 9728 challenge metadata pointer)  
+  Evidence: GET /(query-base)/streams → HTTP 401; authorization present: false; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: RFC 9728 challenge metadata pointer)  
 PASS · 8.L2038a · Core line 2038 · RS-16a/protected-resource-metadata-and-challenge@8.L2038a  
   Core: The \`resource\` member is the resource server's own identifier, as RFC 9728 Section 2 requires.  
   Evidence: The metadata named the resource server's own identifier. (source: RFC 9728 resource identifier)  
   Evidence: GET /.well-known/oauth-protected-resource → HTTP 200; authorization present: false; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: RFC 9728 resource identifier)  
-FAIL · RS-16a · Core line 2595 · RS-16a/metadata-names-issuer-and-query-base@RS-16a  
+PASS · RS-16a · Core line 2595 · RS-16a/metadata-names-issuer-and-query-base@RS-16a  
   Core: Publishes RFC 9728 protected resource metadata at the location RFC 9728 Section 3 derives from its resource identifier, carrying \`resource\`, the four required \`pdpp\_\`-prefixed members defined in Section 8, and \`authorization\_servers\` when its issuer set is enumerable.  
-  Detail: A required metadata value was invalid, or observed freshness had no declared granularity.  
-  Evidence: A required metadata value was invalid, or observed freshness had no declared granularity. (source: RFC 9728 metadata document)  
+  Evidence: The required metadata values matched Core and any observed freshness had a declared granularity. (source: RFC 9728 metadata document)  
   Evidence: GET /.well-known/oauth-protected-resource → HTTP 200; authorization present: false; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: RFC 9728 metadata document)  
-  Next step: Compare the observed detail with the cited Core rule, then rerun this case with --case.  
-NOT-VERIFIED · 8.L2044a · Core line 2044 · RS-16a/metadata-names-issuer-and-query-base@8.L2044a  
+  Evidence: Metadata supplied a well-formed Core query base. The advertised query base listed the stream the fixture grant authorizes. (source: Core query base in RFC 9728 metadata)  
+  Evidence: GET /.well-known/oauth-protected-resource → HTTP 200; authorization present: false; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: Core query base in RFC 9728 metadata)  
+  Evidence: GET /(query-base)/streams → HTTP 200; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: Core query base in RFC 9728 metadata)  
+  Evidence: Issuer discovery followed the observed issuer inventory. (source: Authorization servers named in RFC 9728 metadata)  
+  Evidence: GET /.well-known/oauth-protected-resource → HTTP 200; authorization present: false; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: Authorization servers named in RFC 9728 metadata)  
+PASS · 8.L2044a · Core line 2044 · RS-16a/metadata-names-issuer-and-query-base@8.L2044a  
   Core: The base path the Section 8 endpoint paths extend, so a client composes a record query without assuming a version segment.  
-  Missing input: A protocol decision for Core HTTP 0.1 was not confirmed on HTTP 400 (different or invalid PDPP-Version). The version assertion (RS-11/http-contract-confirmation-on-read) assesses the contract.  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
+  Evidence: Metadata supplied a well-formed Core query base. The advertised query base listed the stream the fixture grant authorizes. (source: Core query base in RFC 9728 metadata)  
+  Evidence: GET /.well-known/oauth-protected-resource → HTTP 200; authorization present: false; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: Core query base in RFC 9728 metadata)  
+  Evidence: GET /(query-base)/streams → HTTP 200; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: Core query base in RFC 9728 metadata)  
 PASS · 8.L2054a · Core line 2054 · RS-16a/metadata-names-issuer-and-query-base@8.L2054a  
   Core: A PDPP resource server MUST publish \`authorization\_servers\` when that set is enumerable, so a client can reach the issuer without prior configuration.  
   Evidence: Issuer discovery followed the observed issuer inventory. (source: Authorization servers named in RFC 9728 metadata)  
   Evidence: GET /.well-known/oauth-protected-resource → HTTP 200; authorization present: false; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: Authorization servers named in RFC 9728 metadata)  
 NOT-VERIFIED · 8.L2045a · Core line 2045 · 8.L2045a/metadata-token-kinds-and-self-export-match-reads@8.L2045a  
   Core: The \`pdpp\_token\_kind\` values this resource server accepts: the kinds Section 8 defines, plus any kind defined by a profile that the resource server implements.  
-  Missing input: Core HTTP 0.1 confirmed on the read. See RS-11/http-contract-confirmation-on-read.  
+  Missing input: A protocol decision for An independently provisioned inventory of profile token kinds for this resource  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · 8.L2046a · Core line 2046 · 8.L2045a/metadata-token-kinds-and-self-export-match-reads@8.L2046a  
+PASS · 8.L2046a · Core line 2046 · 8.L2045a/metadata-token-kinds-and-self-export-match-reads@8.L2046a  
   Core: Whether an owner token may read the owner's own data through the client query endpoints without a client grant.  
-  Missing input: Core HTTP 0.1 confirmed on the read. See RS-11/http-contract-confirmation-on-read.  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · RS-22a · Core line 2601 · RS-22a/time-bounds-follow-the-frozen-type@RS-22a  
+  Evidence: pdpp\_self\_export\_supported is a boolean. The owner token read through the client query endpoints with no grant, and self-export is declared. (source: pdpp\_self\_export\_supported held against an owner-token read with no client grant)  
+  Evidence: GET /.well-known/oauth-protected-resource → HTTP 200; authorization present: false; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: pdpp\_self\_export\_supported held against an owner-token read with no client grant)  
+  Evidence: GET /(query-base)/streams/(stream)/records → HTTP 200; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: true; next sync token present: false (source: pdpp\_self\_export\_supported held against an owner-token read with no client grant)  
+PASS · RS-22a · Core line 2601 · RS-22a/time-bounds-follow-the-frozen-type@RS-22a  
   Core: Compares time values and bounds by the grant's frozen \`time\_constraint.type\`, never a current declaration, as calendar dates or exact instants, without a host, viewer, or owner time zone.  
-  Missing input: Core HTTP 0.1 confirmed on the read. See RS-11/http-contract-confirmation-on-read.  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · 7-1402-8 · Core line 1402 · RS-22a/time-bounds-follow-the-frozen-type@7-1402-8  
+  Evidence: The time-bounded read returned the expected fixture records. The time-bounded read returned the expected fixture records. The time-bounded read returned the expected fixture records. (source: Time-constrained client reads)  
+  Evidence: GET /(query-base)/streams/(stream)/records → HTTP 200; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: Time-constrained client reads)  
+  Evidence: GET /(query-base)/streams/(stream)/records → HTTP 200; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: Time-constrained client reads)  
+  Evidence: GET /(query-base)/streams/(stream)/records → HTTP 200; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: Time-constrained client reads)  
+PASS · 7-1402-8 · Core line 1402 · RS-22a/time-bounds-follow-the-frozen-type@7-1402-8  
   Core: \`since\` is inclusive; \`until\` is exclusive.  
-  Missing input: Core HTTP 0.1 confirmed on the read. See RS-11/http-contract-confirmation-on-read.  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · RS-22c · Core line 2601 · RS-22c/absent-or-invalid-time-excluded-everywhere@RS-22c  
+  Evidence: The time-bounded read returned the expected fixture records. The time-bounded read returned the expected fixture records. The time-bounded read returned the expected fixture records. (source: Time-constrained client reads)  
+  Evidence: GET /(query-base)/streams/(stream)/records → HTTP 200; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: Time-constrained client reads)  
+  Evidence: GET /(query-base)/streams/(stream)/records → HTTP 200; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: Time-constrained client reads)  
+  Evidence: GET /(query-base)/streams/(stream)/records → HTTP 200; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: Time-constrained client reads)  
+PASS · RS-22c · Core line 2601 · RS-22c/absent-or-invalid-time-excluded-everywhere@RS-22c  
   Core: Excludes a record whose value is absent, null, or invalid from every read surface.  
-  Missing input: Core HTTP 0.1 confirmed on the read. See RS-11/http-contract-confirmation-on-read.  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · RS-22a · Core line 2601 · RS-22c/absent-or-invalid-time-excluded-everywhere@RS-22a  
+  A pass means every tested example passed.  
+  Tested on  
+    • RS-22c/absent-or-invalid-time-excluded-everywhere · Ordinary lists, record details and the arranged initial syncs under a frozen time constraint (\#1 GET /\*/streams/\*/records/\* → 404, \#2 GET /\*/streams/\*/records/\* → 200, \#3 GET /\*/streams/\*/records (query: limit) → 200, \#4 GET /\*/streams/\*/records/\* → 404, \#5 GET /\*/streams/\*/records/\* → 404, \#6 GET /\*/streams/\*/records/\* → 200, \#7 GET /\*/streams/\*/records (query: limit) → 200, \#8 GET /\*/streams/\*/records (query: changes\_since, limit) → 200)  
+    • RS-22c/absent-or-invalid-time-excluded-everywhere · Blob fetch under the same frozen time grant before and after its referencing record acquires an invalid time (\#1 GET /v1/blobs/\* (query: instance\_id) → 404)  
+  Evidence: The record with an invalid leap second read as not found. A valid record under the same constraint was readable. An ordinary list included the valid witness and excluded records with invalid time. The record with a date-time in a date field read as not found. The record with a null value read as not found. A valid record under the same constraint was readable. An ordinary list included the valid witness and excluded records with invalid time. An incremental sync disclosed only records with a valid time. (source: Reads under a time constraint)  
+  Evidence: GET /(query-base)/streams/(stream)/records/(record) → HTTP 404; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: Reads under a time constraint)  
+  Evidence: GET /(query-base)/streams/(stream)/records/(record) → HTTP 200; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: Reads under a time constraint)  
+  Evidence: GET /(query-base)/streams/(stream)/records → HTTP 200; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: Reads under a time constraint)  
+  Evidence: GET /(query-base)/streams/(stream)/records/(record) → HTTP 404; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: Reads under a time constraint)  
+  Evidence: GET /(query-base)/streams/(stream)/records/(record) → HTTP 404; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: Reads under a time constraint)  
+  Evidence: GET /(query-base)/streams/(stream)/records/(record) → HTTP 200; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: Reads under a time constraint)  
+  Evidence: GET /(query-base)/streams/(stream)/records → HTTP 200; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: Reads under a time constraint)  
+  Evidence: GET /(query-base)/streams/(stream)/records → HTTP 200; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: true; next cursor present: false; next sync token present: true (source: Reads under a time constraint)  
+  Evidence: The frozen time grant could no longer fetch the blob. (source: A blob reference with time outside the frozen grant)  
+  Evidence: GET /(query-base)/blobs/(blob) → HTTP 404; authorization present: true; redirect location present: false; instance selector present: true; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: A blob reference with time outside the frozen grant)  
+PASS · RS-22a · Core line 2601 · RS-22c/absent-or-invalid-time-excluded-everywhere@RS-22a  
   Core: Compares time values and bounds by the grant's frozen \`time\_constraint.type\`, never a current declaration, as calendar dates or exact instants, without a host, viewer, or owner time zone.  
-  Missing input: Core HTTP 0.1 confirmed on the read. See RS-11/http-contract-confirmation-on-read.  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · RS-22b · Core line 2601 · RS-22c/absent-or-invalid-time-excluded-everywhere@RS-22b  
+  A pass means every tested example passed.  
+  Tested on  
+    • RS-22c/absent-or-invalid-time-excluded-everywhere · Ordinary lists, record details and the arranged initial syncs under a frozen time constraint (\#1 GET /\*/streams/\*/records/\* → 404, \#2 GET /\*/streams/\*/records/\* → 200, \#3 GET /\*/streams/\*/records (query: limit) → 200, \#4 GET /\*/streams/\*/records/\* → 404, \#5 GET /\*/streams/\*/records/\* → 404, \#6 GET /\*/streams/\*/records/\* → 200, \#7 GET /\*/streams/\*/records (query: limit) → 200, \#8 GET /\*/streams/\*/records (query: changes\_since, limit) → 200)  
+    • RS-22c/absent-or-invalid-time-excluded-everywhere · Blob fetch under the same frozen time grant before and after its referencing record acquires an invalid time (\#1 GET /v1/blobs/\* (query: instance\_id) → 404)  
+  Evidence: The record with an invalid leap second read as not found. A valid record under the same constraint was readable. An ordinary list included the valid witness and excluded records with invalid time. The record with a date-time in a date field read as not found. The record with a null value read as not found. A valid record under the same constraint was readable. An ordinary list included the valid witness and excluded records with invalid time. An incremental sync disclosed only records with a valid time. (source: Reads under a time constraint)  
+  Evidence: GET /(query-base)/streams/(stream)/records/(record) → HTTP 404; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: Reads under a time constraint)  
+  Evidence: GET /(query-base)/streams/(stream)/records/(record) → HTTP 200; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: Reads under a time constraint)  
+  Evidence: GET /(query-base)/streams/(stream)/records → HTTP 200; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: Reads under a time constraint)  
+  Evidence: GET /(query-base)/streams/(stream)/records/(record) → HTTP 404; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: Reads under a time constraint)  
+  Evidence: GET /(query-base)/streams/(stream)/records/(record) → HTTP 404; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: Reads under a time constraint)  
+  Evidence: GET /(query-base)/streams/(stream)/records/(record) → HTTP 200; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: Reads under a time constraint)  
+  Evidence: GET /(query-base)/streams/(stream)/records → HTTP 200; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: Reads under a time constraint)  
+  Evidence: GET /(query-base)/streams/(stream)/records → HTTP 200; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: true; next cursor present: false; next sync token present: true (source: Reads under a time constraint)  
+  Evidence: The frozen time grant could no longer fetch the blob. (source: A blob reference with time outside the frozen grant)  
+  Evidence: GET /(query-base)/blobs/(blob) → HTTP 404; authorization present: true; redirect location present: false; instance selector present: true; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: A blob reference with time outside the frozen grant)  
+PASS · RS-22b · Core line 2601 · RS-22c/absent-or-invalid-time-excluded-everywhere@RS-22b  
   Core: Validates values itself under RFC 3339, including its leap-second rule.  
-  Missing input: Core HTTP 0.1 confirmed on the read. See RS-11/http-contract-confirmation-on-read.  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
+  A pass means every tested example passed.  
+  Tested on  
+    • RS-22c/absent-or-invalid-time-excluded-everywhere · Ordinary lists, record details and the arranged initial syncs under a frozen time constraint (\#1 GET /\*/streams/\*/records/\* → 404, \#2 GET /\*/streams/\*/records/\* → 200, \#3 GET /\*/streams/\*/records (query: limit) → 200, \#4 GET /\*/streams/\*/records/\* → 404, \#5 GET /\*/streams/\*/records/\* → 404, \#6 GET /\*/streams/\*/records/\* → 200, \#7 GET /\*/streams/\*/records (query: limit) → 200, \#8 GET /\*/streams/\*/records (query: changes\_since, limit) → 200)  
+    • RS-22c/absent-or-invalid-time-excluded-everywhere · Blob fetch under the same frozen time grant before and after its referencing record acquires an invalid time (\#1 GET /v1/blobs/\* (query: instance\_id) → 404)  
+  Evidence: The record with an invalid leap second read as not found. A valid record under the same constraint was readable. An ordinary list included the valid witness and excluded records with invalid time. The record with a date-time in a date field read as not found. The record with a null value read as not found. A valid record under the same constraint was readable. An ordinary list included the valid witness and excluded records with invalid time. An incremental sync disclosed only records with a valid time. (source: Reads under a time constraint)  
+  Evidence: GET /(query-base)/streams/(stream)/records/(record) → HTTP 404; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: Reads under a time constraint)  
+  Evidence: GET /(query-base)/streams/(stream)/records/(record) → HTTP 200; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: Reads under a time constraint)  
+  Evidence: GET /(query-base)/streams/(stream)/records → HTTP 200; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: Reads under a time constraint)  
+  Evidence: GET /(query-base)/streams/(stream)/records/(record) → HTTP 404; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: Reads under a time constraint)  
+  Evidence: GET /(query-base)/streams/(stream)/records/(record) → HTTP 404; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: Reads under a time constraint)  
+  Evidence: GET /(query-base)/streams/(stream)/records/(record) → HTTP 200; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: Reads under a time constraint)  
+  Evidence: GET /(query-base)/streams/(stream)/records → HTTP 200; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: Reads under a time constraint)  
+  Evidence: GET /(query-base)/streams/(stream)/records → HTTP 200; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: true; next cursor present: false; next sync token present: true (source: Reads under a time constraint)  
+  Evidence: The frozen time grant could no longer fetch the blob. (source: A blob reference with time outside the frozen grant)  
+  Evidence: GET /(query-base)/blobs/(blob) → HTTP 404; authorization present: true; redirect location present: false; instance selector present: true; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: A blob reference with time outside the frozen grant)  
 NOT-VERIFIED · RS-23a · Core line 2602 · RS-23a/instance-handles-on-records-and-reads@RS-23a  
   Core: Puts \`instance\_id\` on every record and tombstone it serves: the grant's handle for a client token, and the owner's handle for an owner token.  
   Missing input: An approved client grant for the case's synthetic selection  
@@ -402,74 +563,93 @@ NOT-VERIFIED · 8.13-6 · Core line 2336 · RS-23a/instance-handles-on-records-a
   Core: It returns 404 \`not\_found\` for an \`instance\_id\` that the query context does not cover.  
   Missing input: An approved client grant for the case's synthetic selection  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · RS-23e · Core line 2602 · RS-23e/blob-fetch-requires-instance-id@RS-23e  
+FAIL · RS-23e · Core line 2602 · RS-23e/blob-fetch-requires-instance-id@RS-23e  
   Core: Requires \`instance\_id\` on a single-record read or record delete when the query context covers more than one instance of the stream, and on every blob fetch.  
-  Missing input: Core HTTP 0.1 confirmed on the read. See RS-11/http-contract-confirmation-on-read.  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
+  Detail: The record read did not supply the expected instance selector in the blob reference.  
+  Evidence: The record read did not supply the expected instance selector in the blob reference. (source: Blob reference on a record read)  
+  Evidence: GET /(query-base)/streams/(stream)/records/(record) → HTTP 200; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: Blob reference on a record read)  
+  Next step: Compare the observed detail with the cited Core rule, then rerun this case with --case.  
 NOT-VERIFIED · 8.15-1 · Core line 2354 · RS-23e/blob-fetch-requires-instance-id@8.15-1  
   Core: The \`instance\_id\` query parameter selects the blob's instance and is REQUIRED on every blob request.  
-  Missing input: Core HTTP 0.1 confirmed on the read. See RS-11/http-contract-confirmation-on-read.  
+  Missing input: A protocol decision for The independently named blob fixture and its bytes.; A protocol decision for A working blob URL control with the known bytes and instance handle.; A protocol decision for A working blob URL before substituting an uncovered instance  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
 NOT-VERIFIED · 8.15-2 · Core line 2354 · RS-23e/blob-fetch-requires-instance-id@8.15-2  
   Core: The resource server MUST reject a blob request without it with 400 \`invalid\_request\`.  
-  Missing input: Core HTTP 0.1 confirmed on the read. See RS-11/http-contract-confirmation-on-read.  
+  Missing input: A protocol decision for A working blob URL control with the known bytes and instance handle.  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · RS-26a · Core line 2605 · RS-26a/withheld-members-are-absent@RS-26a  
+PASS · RS-26a · Core line 2605 · RS-26a/withheld-members-are-absent@RS-26a  
   Core: Builds disclosed \`data\` only from the top-level members the grant and the request-time field selection permit, with no nulls or fabricated values for withheld members.  
-  Missing input: Core HTTP 0.1 confirmed on the read. See RS-11/http-contract-confirmation-on-read.  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · 4.3-3 · Core line 284 · RS-26a/withheld-members-are-absent@4.3-3  
+  Evidence: Disclosed data held only granted members, with nothing standing in for withheld ones. (source: Client projection)  
+  Evidence: GET /(query-base)/streams/(stream)/records → HTTP 200; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: Client projection)  
+PASS · 4.3-3 · Core line 284 · RS-26a/withheld-members-are-absent@4.3-3  
   Core: The RS MUST NOT insert nulls or fabricated values for withheld members.  
-  Missing input: Core HTTP 0.1 confirmed on the read. See RS-11/http-contract-confirmation-on-read.  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · 4.7-20 · Core line 451 · RS-26a/withheld-members-are-absent@4.7-20  
+  Evidence: Disclosed data held only granted members, with nothing standing in for withheld ones. (source: Client projection)  
+  Evidence: GET /(query-base)/streams/(stream)/records → HTTP 200; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: Client projection)  
+PASS · 4.7-20 · Core line 451 · RS-26a/withheld-members-are-absent@4.7-20  
   Core: For a client-token read, the RS MUST NOT add a field outside the granted field set.  
-  Missing input: Core HTTP 0.1 confirmed on the read. See RS-11/http-contract-confirmation-on-read.  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · RS-30c · Core line 2609 · RS-30c/required-fields-survive-narrowing@RS-30c  
+  Evidence: Disclosed data held only granted members, with nothing standing in for withheld ones. (source: Client projection)  
+  Evidence: GET /(query-base)/streams/(stream)/records → HTTP 200; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: Client projection)  
+PASS · RS-30c · Core line 2609 · RS-30c/required-fields-survive-narrowing@RS-30c  
   Core: Applies the frozen floor to every client record-data projection and its evidence without declaration lookup.  
-  Missing input: Core HTTP 0.1 confirmed on the read. See RS-11/http-contract-confirmation-on-read.  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · 8.L2223b · Core line 2223 · RS-30c/required-fields-survive-narrowing@8.L2223b  
+  A pass means every tested example passed.  
+  Tested on  
+    • RS-30c/required-fields-survive-narrowing · Record data in a sparse client list compared with the stored fields visible before narrowing (\#1 GET /\*/streams/\*/records (query: fields, limit) → 200)  
+  Evidence: A sparse request kept the grant's required and requested stored fields. (source: Sparse fieldset under a grant)  
+  Evidence: GET /(query-base)/streams/(stream)/records → HTTP 200; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: true; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: Sparse fieldset under a grant)  
+PASS · 8.L2223b · Core line 2223 · RS-30c/required-fields-survive-narrowing@8.L2223b  
   Core: For a client token, the RS uses the granted fields requested here together with the grant's \`required\_fields\`, as Section 4 defines.  
-  Missing input: Core HTTP 0.1 confirmed on the read. See RS-11/http-contract-confirmation-on-read.  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · 4.3-1 · Core line 282 · RS-30c/required-fields-survive-narrowing@4.3-1  
+  A pass means every tested example passed.  
+  Tested on  
+    • RS-30c/required-fields-survive-narrowing · Record data in a sparse client list compared with the stored fields visible before narrowing (\#1 GET /\*/streams/\*/records (query: fields, limit) → 200)  
+  Evidence: A sparse request kept the grant's required and requested stored fields. (source: Sparse fieldset under a grant)  
+  Evidence: GET /(query-base)/streams/(stream)/records → HTTP 200; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: true; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: Sparse fieldset under a grant)  
+PASS · 4.3-1 · Core line 282 · RS-30c/required-fields-survive-narrowing@4.3-1  
   Core: For a client-token read, the RS MUST include those fields whenever it returns that record's \`data\` and the stored record version has a value for them.  
-  Missing input: Core HTTP 0.1 confirmed on the read. See RS-11/http-contract-confirmation-on-read.  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · RS-31a · Core line 2610 · RS-31a/mixed-fields-request-refused-whole@RS-31a  
+  A pass means every tested example passed.  
+  Tested on  
+    • RS-30c/required-fields-survive-narrowing · Record data in a sparse client list compared with the stored fields visible before narrowing (\#1 GET /\*/streams/\*/records (query: fields, limit) → 200)  
+  Evidence: A sparse request kept the grant's required and requested stored fields. (source: Sparse fieldset under a grant)  
+  Evidence: GET /(query-base)/streams/(stream)/records → HTTP 200; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: true; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: Sparse fieldset under a grant)  
+PASS · RS-31a · Core line 2610 · RS-31a/mixed-fields-request-refused-whole@RS-31a  
   Core: For a client request whose explicit \`fields\` contains both granted and ungranted names, returns 403 \`field\_not\_granted\` and no records.  
-  Missing input: Core HTTP 0.1 confirmed on the read. See RS-11/http-contract-confirmation-on-read.  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · 8.L2223a · Core line 2223 · RS-31a/mixed-fields-request-refused-whole@8.L2223a  
+  Evidence: The whole read was refused as field\_not\_granted with no records. (source: Client list with granted and ungranted fields)  
+  Evidence: GET /(query-base)/streams/(stream)/records → HTTP 403; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: true; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: Client list with granted and ungranted fields)  
+PASS · 8.L2223a · Core line 2223 · RS-31a/mixed-fields-request-refused-whole@8.L2223a  
   Core: Every client-token field MUST be in the grant, or the whole read fails with 403 \`field\_not\_granted\`; see \[Effective projection\](\#record-evidence).  
-  Missing input: Core HTTP 0.1 confirmed on the read. See RS-11/http-contract-confirmation-on-read.  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · 4.7-16 · Core line 449 · RS-31a/mixed-fields-request-refused-whole@4.7-16  
+  Evidence: The whole read was refused as field\_not\_granted with no records. (source: Client list with granted and ungranted fields)  
+  Evidence: GET /(query-base)/streams/(stream)/records → HTTP 403; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: true; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: Client list with granted and ungranted fields)  
+PASS · 4.7-16 · Core line 449 · RS-31a/mixed-fields-request-refused-whole@4.7-16  
   Core: It MUST return no records.  
-  Missing input: Core HTTP 0.1 confirmed on the read. See RS-11/http-contract-confirmation-on-read.  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · 4.7-17a · Core line 449 · RS-31a/mixed-fields-request-refused-whole@4.7-17a  
+  Evidence: The whole read was refused as field\_not\_granted with no records. (source: Client list with granted and ungranted fields)  
+  Evidence: GET /(query-base)/streams/(stream)/records → HTTP 403; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: true; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: Client list with granted and ungranted fields)  
+PASS · 4.7-17a · Core line 449 · RS-31a/mixed-fields-request-refused-whole@4.7-17a  
   Core: The error's \`param\` MUST be \`fields\`, and its message MUST name exactly the field names in Q that are absent from G.  
-  Missing input: Core HTTP 0.1 confirmed on the read. See RS-11/http-contract-confirmation-on-read.  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · 4.7-17b · Core line 449 · RS-31a/mixed-fields-request-refused-whole@4.7-17b  
+  Evidence: The error's param was fields. (source: Error param of the mixed fields refusal)  
+  Evidence: GET /(query-base)/streams/(stream)/records → HTTP 403; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: true; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: Error param of the mixed fields refusal)  
+PASS · 4.7-17b · Core line 449 · RS-31a/mixed-fields-request-refused-whole@4.7-17b  
   Core: The error's \`param\` MUST be \`fields\`, and its message MUST name exactly the field names in Q that are absent from G.  
-  Missing input: Core HTTP 0.1 confirmed on the read. See RS-11/http-contract-confirmation-on-read.  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · RS-31b · Core line 2610 · RS-31a/mixed-fields-request-refused-whole@RS-31b  
+  A pass means every tested example passed.  
+  Tested on  
+    • RS-31a · An error names the requested ungranted fields without naming another recognizable declared field (\#1 GET /\*/streams/\*/records (query: fields) → 403)  
+  Evidence: The error named exactly the ungranted fields. (source: Error message of the mixed fields refusal)  
+  Evidence: GET /(query-base)/streams/(stream)/records → HTTP 403; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: true; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: Error message of the mixed fields refusal)  
+PASS · RS-31b · Core line 2610 · RS-31a/mixed-fields-request-refused-whole@RS-31b  
   Core: The error names only the ungranted names.  
-  Missing input: Core HTTP 0.1 confirmed on the read. See RS-11/http-contract-confirmation-on-read.  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · RS-32a · Core line 2611 · RS-32a/existing-and-invented-names-refused-alike@RS-32a  
+  A pass means every tested example passed.  
+  Tested on  
+    • RS-31a · An error names the requested ungranted fields without naming another recognizable declared field (\#1 GET /\*/streams/\*/records (query: fields) → 403)  
+  Evidence: The error named exactly the ungranted fields. (source: Error message of the mixed fields refusal)  
+  Evidence: GET /(query-base)/streams/(stream)/records → HTTP 403; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: true; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: Error message of the mixed fields refusal)  
+PASS · RS-32a · Core line 2611 · RS-32a/existing-and-invented-names-refused-alike@RS-32a  
   Core: Given the same request and grant, returns the same status, headers, and body, apart from \`request\_id\`, \`Request-Id\`, and \`Date\`, when the same well-formed outside-grant name exists in the current schema and when it is invented.  
-  Missing input: Core HTTP 0.1 confirmed on the read. See RS-11/http-contract-confirmation-on-read.  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · 4.7-18 · Core line 449 · RS-32a/existing-and-invented-names-refused-alike@4.7-18  
+  Evidence: The request was refused as field\_not\_granted with no records. The request was refused as field\_not\_granted with no records. A schema-known and an invented ungranted name were refused identically. (source: Two refusals that differ only in the ungranted name)  
+  Evidence: GET /(query-base)/streams/(stream)/records → HTTP 403; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: true; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: Two refusals that differ only in the ungranted name)  
+  Evidence: GET /(query-base)/streams/(stream)/records → HTTP 403; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: true; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: Two refusals that differ only in the ungranted name)  
+PASS · 4.7-18 · Core line 449 · RS-32a/existing-and-invented-names-refused-alike@4.7-18  
   Core: For the same well-formed request and grant, the response MUST be identical whether one of those names exists in the current source schema or not.  
-  Missing input: Core HTTP 0.1 confirmed on the read. See RS-11/http-contract-confirmation-on-read.  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
+  Evidence: The request was refused as field\_not\_granted with no records. The request was refused as field\_not\_granted with no records. A schema-known and an invented ungranted name were refused identically. (source: Two refusals that differ only in the ungranted name)  
+  Evidence: GET /(query-base)/streams/(stream)/records → HTTP 403; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: true; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: Two refusals that differ only in the ungranted name)  
+  Evidence: GET /(query-base)/streams/(stream)/records → HTTP 403; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: true; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: Two refusals that differ only in the ungranted name)  
 NOT-VERIFIED · RS-33a · Core line 2612 · RS-33a/list-order-follows-the-frozen-sort-field@RS-33a  
   Core: For a client list read whose grant omits the declared date \`cursor\_field\`, uses descending \`(instance\_id, canonical key)\` order by default, even when date order differs.  
   Missing input: An approved client grant for the case's synthetic selection  
@@ -502,186 +682,242 @@ NOT-VERIFIED · RS-33b · Core line 2612 · RS-33a/list-order-follows-the-frozen
   Core: When the grant includes the field, it uses the frozen \`sort\_field\`.  
   Missing input: An approved client grant for the case's synthetic selection  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · 8.L2218a · Core line 2218 · 8.L2218a/default-page-and-clamped-limit@8.L2218a  
+PASS · 8.L2218a · Core line 2218 · 8.L2218a/default-page-and-clamped-limit@8.L2218a  
   Core: Default 25, max 100.  
-  Missing input: Core HTTP 0.1 confirmed on the read. See RS-11/http-contract-confirmation-on-read.  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · 8.L2218b · Core line 2218 · 8.L2218a/default-page-and-clamped-limit@8.L2218b  
+  Evidence: A list with no limit returned the default 25 records and more to come. (source: Client record list with no limit)  
+  Evidence: GET /(query-base)/streams/(stream)/records → HTTP 200; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: true; next sync token present: false (source: Client record list with no limit)  
+PASS · 8.L2218b · Core line 2218 · 8.L2218a/default-page-and-clamped-limit@8.L2218b  
   Core: A request for more than 100 is clamped to 100 and the response carries a non-fatal \`limit\_clamped\` warning (see below), not an error.  
-  Missing input: Core HTTP 0.1 confirmed on the read. See RS-11/http-contract-confirmation-on-read.  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · 8.L2232c · Core line 2232 · 8.L2218a/default-page-and-clamped-limit@8.L2232c  
+  Evidence: A limit of 500 returned a page of 100 records. (source: Client record list with limit 500: page size)  
+  Evidence: GET /(query-base)/streams/(stream)/records → HTTP 200; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: true; next sync token present: false (source: Client record list with limit 500: page size)  
+  Evidence: The clamped page carried a limit\_clamped warning with a message. (source: Client record list with limit 500: warning)  
+  Evidence: GET /(query-base)/streams/(stream)/records → HTTP 200; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: true; next sync token present: false (source: Client record list with limit 500: warning)  
+PASS · 8.L2232c · Core line 2232 · 8.L2218a/default-page-and-clamped-limit@8.L2232c  
   Core: A \`limit\` above the maximum is the canonical case: the RS returns the bounded page and a \`limit\_clamped\` warning rather than silently dropping the excess or returning an error.  
-  Missing input: Core HTTP 0.1 confirmed on the read. See RS-11/http-contract-confirmation-on-read.  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · 8.L2223c · Core line 2223 · 8.L2223c/fields-are-top-level-names-only  
+  Evidence: A limit of 500 returned a page of 100 records. (source: Client record list with limit 500: page size)  
+  Evidence: GET /(query-base)/streams/(stream)/records → HTTP 200; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: true; next sync token present: false (source: Client record list with limit 500: page size)  
+  Evidence: The clamped page carried a limit\_clamped warning with a message. (source: Client record list with limit 500: warning)  
+  Evidence: GET /(query-base)/streams/(stream)/records → HTTP 200; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: true; next sync token present: false (source: Client record list with limit 500: warning)  
+FAIL · 8.L2223c · Core line 2223 · 8.L2223c/fields-are-top-level-names-only  
   Core: In v0.1, restricted to top-level field names only.  
-  Missing input: Core HTTP 0.1 confirmed on the read. See RS-11/http-contract-confirmation-on-read.  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
+  Detail: A dotted name in fields returned HTTP 403 without the required 400 invalid\_request.  
+  Evidence: A dotted name in fields returned HTTP 403 without the required 400 invalid\_request. (source: Client list with a nested name in fields)  
+  Evidence: GET /(query-base)/streams/(stream)/records → HTTP 403; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: true; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: Client list with a nested name in fields)  
+  Next step: Compare the observed detail with the cited Core rule, then rerun this case with --case.  
 NOT-VERIFIED · 8.L2212a · Core line 2212 · 8.L2212a/client-list-applies-grant-and-request-projection  
   Core: Returns records from a stream, filtered by the grant and any additional request parameters.  
   Missing input: An approved client grant for the case's synthetic selection  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · RS-7b · Core line 2585 · RS-7b/session-returns-only-changes-in-the-projection@RS-7b  
+FAIL · RS-7b · Core line 2585 · RS-7b/session-returns-only-changes-in-the-projection@RS-7b  
   Core: Returns every record not visible at h0 and visible at h1, and omits a record visible at both horizons whose projection did not change, unless the previous session withheld it, or redacted a reference in it, after a deletion.  
-  Missing input: Core HTTP 0.1 confirmed on the read. See RS-11/http-contract-confirmation-on-read.  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · 8.L2251d · Core line 2251 · RS-7b/session-returns-only-changes-in-the-projection@8.L2251d  
+  Detail: The resumed session returned the wrong change set or omitted the updated title.  
+  Evidence: The resumed session returned the wrong change set or omitted the updated title. (source: Incremental sync after owner and store changes)  
+  Evidence: GET /(query-base)/streams/(stream)/records → HTTP 200; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: true; next cursor present: false; next sync token present: true (source: Incremental sync after owner and store changes)  
+  Next step: Compare the observed detail with the cited Core rule, then rerun this case with --case.  
+PASS · 8.L2251d · Core line 2251 · RS-7b/session-returns-only-changes-in-the-projection@8.L2251d  
   Core: Except where this specification requires the next session to return a record after a deletion during the previous session, returning such a record when its authorized projection is unchanged is a protocol violation because it leaks that hidden fields changed.  
-  Missing input: Core HTTP 0.1 confirmed on the read. See RS-11/http-contract-confirmation-on-read.  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · 8.L2226b · Core line 2226 · RS-7b/session-returns-only-changes-in-the-projection@8.L2226b  
+  Evidence: A record visible at both horizons with an unchanged projection was omitted. (source: Record visible at both horizons in a resumed session)  
+  Evidence: GET /(query-base)/streams/(stream)/records → HTTP 200; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: true; next cursor present: false; next sync token present: true (source: Record visible at both horizons in a resumed session)  
+PASS · 8.L2226b · Core line 2226 · RS-7b/session-returns-only-changes-in-the-projection@8.L2226b  
   Core: A record visible at both is returned only if its grant-authorized projection changed or the previous session withheld it, or redacted a reference in it, after a deletion.  
-  Missing input: Core HTTP 0.1 confirmed on the read. See RS-11/http-contract-confirmation-on-read.  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · 8.L2251a · Core line 2251 · RS-7b/session-returns-only-changes-in-the-projection@8.L2251a  
+  Evidence: A record visible at both horizons with an unchanged projection was omitted. (source: Record visible at both horizons in a resumed session)  
+  Evidence: GET /(query-base)/streams/(stream)/records → HTTP 200; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: true; next cursor present: false; next sync token present: true (source: Record visible at both horizons in a resumed session)  
+FAIL · 8.L2251a · Core line 2251 · RS-7b/session-returns-only-changes-in-the-projection@8.L2251a  
   Core: A \`changes\_since\` session returns every record not visible at h0 and visible at h1 (the horizons defined in \[Incremental sync\](\#incremental-sync)).  
-  Missing input: Core HTTP 0.1 confirmed on the read. See RS-11/http-contract-confirmation-on-read.  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · 8.L2226a · Core line 2226 · RS-7b/session-returns-only-changes-in-the-projection@8.L2226a  
+  Detail: A newly visible record was not returned.  
+  Evidence: A newly visible record was not returned. (source: Records newly visible in a resumed session)  
+  Evidence: GET /(query-base)/streams/(stream)/records → HTTP 200; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: true; next cursor present: false; next sync token present: true (source: Records newly visible in a resumed session)  
+  Next step: Compare the observed detail with the cited Core rule, then rerun this case with --case.  
+FAIL · 8.L2226a · Core line 2226 · RS-7b/session-returns-only-changes-in-the-projection@8.L2226a  
   Core: Returns the changes since that token under \[Incremental sync\](\#incremental-sync): every record not visible at h0 and visible at h1, and tombstones.  
-  Missing input: Core HTTP 0.1 confirmed on the read. See RS-11/http-contract-confirmation-on-read.  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · 8.L2255b · Core line 2255 · 8.L2255b/mid-session-insert-waits-for-terminal-checkpoint  
+  Detail: A newly visible record was not returned.  
+  Evidence: A newly visible record was not returned. (source: Records newly visible in a resumed session)  
+  Evidence: GET /(query-base)/streams/(stream)/records → HTTP 200; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: true; next cursor present: false; next sync token present: true (source: Records newly visible in a resumed session)  
+  Next step: Compare the observed detail with the cited Core rule, then rerun this case with --case.  
+FAIL · 8.L2255b · Core line 2255 · 8.L2255b/mid-session-insert-waits-for-terminal-checkpoint  
   Core: New writes arriving after page 1 MUST NOT appear in later pages of that same session; they surface in the next session via the terminal-page \`next\_changes\_since\`.  
-  Missing input: Core HTTP 0.1 confirmed on the read. See RS-11/http-contract-confirmation-on-read.  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · RS-8 · Core line 2586 · RS-8/continuation-token-on-the-terminal-page-only@RS-8  
+  Detail: The next session did not surface the inserted fixture record.  
+  Evidence: The next session did not surface the inserted fixture record. (source: A write between pages of a resumed sync session)  
+  Evidence: GET /(query-base)/streams/(stream)/records → HTTP 200; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: true; next cursor present: false; next sync token present: true (source: A write between pages of a resumed sync session)  
+  Next step: Compare the observed detail with the cited Core rule, then rerun this case with --case.  
+PASS · RS-8 · Core line 2586 · RS-8/continuation-token-on-the-terminal-page-only@RS-8  
   Core: Returns \`next\_changes\_since\` on the terminal page of every \`changes\_since\` response and on no other page.  
-  Missing input: Core HTTP 0.1 confirmed on the read. See RS-11/http-contract-confirmation-on-read.  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · 4.4-14 · Core line 323 · RS-8/continuation-token-on-the-terminal-page-only@4.4-14  
+  Evidence: Page 3 was terminal and carried next\_changes\_since. (source: Terminal page of a changes\_since session)  
+  Evidence: GET /(query-base)/streams/(stream)/records → HTTP 200; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: true; sync token parameter present: true; next cursor present: false; next sync token present: true (source: Terminal page of a changes\_since session)  
+PASS · 4.4-14 · Core line 323 · RS-8/continuation-token-on-the-terminal-page-only@4.4-14  
   Core: The terminal page of a \`changes\_since\` result MUST include a \`next\_changes\_since\` field.  
-  Missing input: Core HTTP 0.1 confirmed on the read. See RS-11/http-contract-confirmation-on-read.  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · 8.12-19 · Core line 2292 · RS-8/continuation-token-on-the-terminal-page-only@8.12-19  
+  Evidence: Page 3 was terminal and carried next\_changes\_since. (source: Terminal page of a changes\_since session)  
+  Evidence: GET /(query-base)/streams/(stream)/records → HTTP 200; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: true; sync token parameter present: true; next cursor present: false; next sync token present: true (source: Terminal page of a changes\_since session)  
+PASS · 8.12-19 · Core line 2292 · RS-8/continuation-token-on-the-terminal-page-only@8.12-19  
   Core: The terminal page of a \`changes\_since\` request (i.e., \`has\_more: false\`) MUST include \`next\_changes\_since\`.  
-  Missing input: Core HTTP 0.1 confirmed on the read. See RS-11/http-contract-confirmation-on-read.  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · 4.4-15 · Core line 323 · RS-8/continuation-token-on-the-terminal-page-only@4.4-15  
+  Evidence: Page 3 was terminal and carried next\_changes\_since. (source: Terminal page of a changes\_since session)  
+  Evidence: GET /(query-base)/streams/(stream)/records → HTTP 200; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: true; sync token parameter present: true; next cursor present: false; next sync token present: true (source: Terminal page of a changes\_since session)  
+PASS · 4.4-15 · Core line 323 · RS-8/continuation-token-on-the-terminal-page-only@4.4-15  
   Core: A non-terminal page MUST NOT include it, because the resource server never issues a token for pages it has not delivered.  
-  Missing input: Core HTTP 0.1 confirmed on the read. See RS-11/http-contract-confirmation-on-read.  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · RS-20c · Core line 2599 · RS-20c/tombstones-for-removed-records-only@RS-20c  
+  Evidence: Page 1 carried no next\_changes\_since. Page 2 carried no next\_changes\_since. (source: Non-terminal page of a changes\_since session)  
+  Evidence: GET /(query-base)/streams/(stream)/records → HTTP 200; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: true; next cursor present: true; next sync token present: false (source: Non-terminal page of a changes\_since session)  
+  Evidence: GET /(query-base)/streams/(stream)/records → HTTP 200; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: true; sync token parameter present: true; next cursor present: true; next sync token present: false (source: Non-terminal page of a changes\_since session)  
+FAIL · RS-20c · Core line 2599 · RS-20c/tombstones-for-removed-records-only@RS-20c  
   Core: Uses the exact client tombstone shape for client tokens.  
-  Missing input: Core HTTP 0.1 confirmed on the read. See RS-11/http-contract-confirmation-on-read.  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · RS-20a · Core line 2599 · RS-20c/tombstones-for-removed-records-only@RS-20a  
+  Detail: The resumed session did not carry exactly one correctly shaped client tombstone for the deleted fixture record.  
+  Evidence: The resumed session did not carry exactly one correctly shaped client tombstone for the deleted fixture record. (source: Tombstones in a changes\_since session)  
+  Evidence: GET /(query-base)/streams/(stream)/records → HTTP 200; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: true; next cursor present: false; next sync token present: true (source: Tombstones in a changes\_since session)  
+  Next step: Compare the observed detail with the cited Core rule, then rerun this case with --case.  
+FAIL · RS-20a · Core line 2599 · RS-20c/tombstones-for-removed-records-only@RS-20a  
   Core: Emits a tombstone for each record visible at the previous horizon and not visible at the new one, and for no other record.  
-  Missing input: Core HTTP 0.1 confirmed on the read. See RS-11/http-contract-confirmation-on-read.  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
+  Detail: The resumed session did not carry exactly one correctly shaped client tombstone for the deleted fixture record.  
+  Evidence: The resumed session did not carry exactly one correctly shaped client tombstone for the deleted fixture record. (source: Tombstones in a changes\_since session)  
+  Evidence: GET /(query-base)/streams/(stream)/records → HTTP 200; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: true; next cursor present: false; next sync token present: true (source: Tombstones in a changes\_since session)  
+  Next step: Compare the observed detail with the cited Core rule, then rerun this case with --case.  
 NOT-VERIFIED · RS-20d · Core line 2599 · RS-20d/owner-tombstones-say-why@RS-20d  
   Core: For owner tokens, adds \`removal\`, and \`deleted\_at\` and \`emitted\_at\` only for a deletion.  
-  Missing input: Core HTTP 0.1 confirmed on the read. See RS-11/http-contract-confirmation-on-read.  
+  Missing input: A protocol decision for A current owner query declaring a range over created\_at  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · RS-20c · Core line 2599 · RS-20d/owner-tombstones-say-why@RS-20c  
+FAIL · RS-20c · Core line 2599 · RS-20d/owner-tombstones-say-why@RS-20c  
   Core: Uses the exact client tombstone shape for client tokens.  
-  Missing input: Core HTTP 0.1 confirmed on the read. See RS-11/http-contract-confirmation-on-read.  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · RS-21a · Core line 2600 · RS-21a/tokens-bind-to-their-query-context@RS-21a  
+  Detail: The client tombstone carried unexpected members.  
+  Evidence: The client tombstone carried unexpected members. (source: Client tombstones after an owner removal)  
+  Evidence: GET /(query-base)/streams/(stream)/records → HTTP 200; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: true; next cursor present: false; next sync token present: true (source: Client tombstones after an owner removal)  
+  Next step: Compare the observed detail with the cited Core rule, then rerun this case with --case.  
+PASS · RS-21a · Core line 2600 · RS-21a/tokens-bind-to-their-query-context@RS-21a  
   Core: Binds each page cursor and \`changes\_since\` token to its grant, or owner subject and scope, and to its query context, and rejects a mismatch as \`invalid\_cursor\`.  
-  Missing input: Core HTTP 0.1 confirmed on the read. See RS-11/http-contract-confirmation-on-read.  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · 8.L2247e · Core line 2247 · RS-21a/tokens-bind-to-their-query-context@8.L2247e  
+  A pass means every tested example passed.  
+  Tested on  
+    • RS-21a · Page cursor reuse with changed order, fields, token space, stream, and grant (\#1 GET /\*/streams/\*/records (query: limit, cursor, order) → 400, \#2 GET /\*/streams/\*/records (query: limit, cursor, fields) → 400, \#3 GET /\*/streams/\*/records (query: limit, changes\_since) → 400, \#4 GET /\*/streams/\*/records (query: limit, cursor) → 400, \#5 GET /\*/streams/\*/records (query: limit, cursor) → 400, \#6 GET /\*/streams/\*/records (query: limit, cursor) → 400, \#7 GET /\*/streams/\*/records (query: limit, cursor) → 400)  
+  Evidence: The server refused the token reused under another order as invalid\_cursor. The server refused the token reused with other fields as invalid\_cursor. The server refused the token reused as a changes\_since token as invalid\_cursor. The server refused the token reused on another stream of the same grant as invalid\_cursor. The server refused the token reused under another grant as invalid\_cursor. The server refused the token reused under the owner's scope as invalid\_cursor. The server refused the token reused by a client, from the owner's scope as invalid\_cursor. (source: Reusing a page cursor)  
+  Evidence: GET /(query-base)/streams/(stream)/records → HTTP 400; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: true; sync token parameter present: false; next cursor present: false; next sync token present: false (source: Reusing a page cursor)  
+  Evidence: GET /(query-base)/streams/(stream)/records → HTTP 400; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: true; cursor present: true; sync token parameter present: false; next cursor present: false; next sync token present: false (source: Reusing a page cursor)  
+  Evidence: GET /(query-base)/streams/(stream)/records → HTTP 400; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: true; next cursor present: false; next sync token present: false (source: Reusing a page cursor)  
+  Evidence: GET /(query-base)/streams/(stream)/records → HTTP 400; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: true; sync token parameter present: false; next cursor present: false; next sync token present: false (source: Reusing a page cursor)  
+  Evidence: GET /(query-base)/streams/(stream)/records → HTTP 400; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: true; sync token parameter present: false; next cursor present: false; next sync token present: false (source: Reusing a page cursor)  
+  Evidence: GET /(query-base)/streams/(stream)/records → HTTP 400; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: true; sync token parameter present: false; next cursor present: false; next sync token present: false (source: Reusing a page cursor)  
+  Evidence: GET /(query-base)/streams/(stream)/records → HTTP 400; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: true; sync token parameter present: false; next cursor present: false; next sync token present: false (source: Reusing a page cursor)  
+PASS · 8.L2247e · Core line 2247 · RS-21a/tokens-bind-to-their-query-context@8.L2247e  
   Core: Resource servers MUST reject a page cursor used with a different context as \`invalid\_cursor\`.  
-  Missing input: Core HTTP 0.1 confirmed on the read. See RS-11/http-contract-confirmation-on-read.  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · 8.L2253c · Core line 2253 · RS-21a/tokens-bind-to-their-query-context@8.L2253c  
+  A pass means every tested example passed.  
+  Tested on  
+    • RS-21a · Page cursor reuse with changed order, fields, token space, stream, and grant (\#1 GET /\*/streams/\*/records (query: limit, cursor, order) → 400, \#2 GET /\*/streams/\*/records (query: limit, cursor, fields) → 400, \#3 GET /\*/streams/\*/records (query: limit, changes\_since) → 400, \#4 GET /\*/streams/\*/records (query: limit, cursor) → 400, \#5 GET /\*/streams/\*/records (query: limit, cursor) → 400, \#6 GET /\*/streams/\*/records (query: limit, cursor) → 400, \#7 GET /\*/streams/\*/records (query: limit, cursor) → 400)  
+  Evidence: The server refused the token reused under another order as invalid\_cursor. The server refused the token reused with other fields as invalid\_cursor. The server refused the token reused as a changes\_since token as invalid\_cursor. The server refused the token reused on another stream of the same grant as invalid\_cursor. The server refused the token reused under another grant as invalid\_cursor. The server refused the token reused under the owner's scope as invalid\_cursor. The server refused the token reused by a client, from the owner's scope as invalid\_cursor. (source: Reusing a page cursor)  
+  Evidence: GET /(query-base)/streams/(stream)/records → HTTP 400; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: true; sync token parameter present: false; next cursor present: false; next sync token present: false (source: Reusing a page cursor)  
+  Evidence: GET /(query-base)/streams/(stream)/records → HTTP 400; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: true; cursor present: true; sync token parameter present: false; next cursor present: false; next sync token present: false (source: Reusing a page cursor)  
+  Evidence: GET /(query-base)/streams/(stream)/records → HTTP 400; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: true; next cursor present: false; next sync token present: false (source: Reusing a page cursor)  
+  Evidence: GET /(query-base)/streams/(stream)/records → HTTP 400; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: true; sync token parameter present: false; next cursor present: false; next sync token present: false (source: Reusing a page cursor)  
+  Evidence: GET /(query-base)/streams/(stream)/records → HTTP 400; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: true; sync token parameter present: false; next cursor present: false; next sync token present: false (source: Reusing a page cursor)  
+  Evidence: GET /(query-base)/streams/(stream)/records → HTTP 400; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: true; sync token parameter present: false; next cursor present: false; next sync token present: false (source: Reusing a page cursor)  
+  Evidence: GET /(query-base)/streams/(stream)/records → HTTP 400; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: true; sync token parameter present: false; next cursor present: false; next sync token present: false (source: Reusing a page cursor)  
+PASS · 8.L2253c · Core line 2253 · RS-21a/tokens-bind-to-their-query-context@8.L2253c  
   Core: The resource server MUST reject a token used under another grant, subject, scope, or query context as \`invalid\_cursor\`.  
-  Missing input: Core HTTP 0.1 confirmed on the read. See RS-11/http-contract-confirmation-on-read.  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · 8.L2253a · Core line 2253 · RS-21a/tokens-bind-to-their-query-context@8.L2253a  
+  A pass means every tested example passed.  
+  Tested on  
+    • RS-21a · Sync checkpoint reuse with changed fields, token space, stream, and grant (\#1 GET /\*/streams/\*/records (query: limit, changes\_since, fields) → 400, \#2 GET /\*/streams/\*/records (query: limit, cursor) → 400, \#3 GET /\*/streams/\*/records (query: limit, changes\_since) → 400, \#4 GET /\*/streams/\*/records (query: limit, changes\_since) → 400)  
+  Evidence: The server refused the token reused with other fields as invalid\_cursor. The server refused the token reused as a page cursor as invalid\_cursor. The server refused the token reused on another stream of the same grant as invalid\_cursor. The server refused the token reused under another grant as invalid\_cursor. (source: Reusing an incremental sync checkpoint)  
+  Evidence: GET /(query-base)/streams/(stream)/records → HTTP 400; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: true; cursor present: false; sync token parameter present: true; next cursor present: false; next sync token present: false (source: Reusing an incremental sync checkpoint)  
+  Evidence: GET /(query-base)/streams/(stream)/records → HTTP 400; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: true; sync token parameter present: false; next cursor present: false; next sync token present: false (source: Reusing an incremental sync checkpoint)  
+  Evidence: GET /(query-base)/streams/(stream)/records → HTTP 400; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: true; next cursor present: false; next sync token present: false (source: Reusing an incremental sync checkpoint)  
+  Evidence: GET /(query-base)/streams/(stream)/records → HTTP 400; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: true; next cursor present: false; next sync token present: false (source: Reusing an incremental sync checkpoint)  
+PASS · 8.L2253a · Core line 2253 · RS-21a/tokens-bind-to-their-query-context@8.L2253a  
   Core: A \`changes\_since\` token is bound to the grant (for an owner token, the subject and effective owner scope) and to the query context that produced it, excluding the input \`changes\_since\` value itself.  
-  Missing input: Core HTTP 0.1 confirmed on the read. See RS-11/http-contract-confirmation-on-read.  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · RS-21b · Core line 2600 · RS-21b/session-order-expansion-and-opaque-tokens@RS-21b  
+  A pass means every tested example passed.  
+  Tested on  
+    • RS-21a · Sync checkpoint reuse with changed fields, token space, stream, and grant (\#1 GET /\*/streams/\*/records (query: limit, changes\_since, fields) → 400, \#2 GET /\*/streams/\*/records (query: limit, cursor) → 400, \#3 GET /\*/streams/\*/records (query: limit, changes\_since) → 400, \#4 GET /\*/streams/\*/records (query: limit, changes\_since) → 400)  
+  Evidence: The server refused the token reused with other fields as invalid\_cursor. The server refused the token reused as a page cursor as invalid\_cursor. The server refused the token reused on another stream of the same grant as invalid\_cursor. The server refused the token reused under another grant as invalid\_cursor. (source: Reusing an incremental sync checkpoint)  
+  Evidence: GET /(query-base)/streams/(stream)/records → HTTP 400; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: true; cursor present: false; sync token parameter present: true; next cursor present: false; next sync token present: false (source: Reusing an incremental sync checkpoint)  
+  Evidence: GET /(query-base)/streams/(stream)/records → HTTP 400; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: true; sync token parameter present: false; next cursor present: false; next sync token present: false (source: Reusing an incremental sync checkpoint)  
+  Evidence: GET /(query-base)/streams/(stream)/records → HTTP 400; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: true; next cursor present: false; next sync token present: false (source: Reusing an incremental sync checkpoint)  
+  Evidence: GET /(query-base)/streams/(stream)/records → HTTP 400; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: true; next cursor present: false; next sync token present: false (source: Reusing an incremental sync checkpoint)  
+PASS · RS-21b · Core line 2600 · RS-21b/session-order-expansion-and-opaque-tokens@RS-21b  
   Core: Orders a \`changes\_since\` session by \`instance\_id\` and then canonical key string, does not serve a record deleted after the session's first page, and rejects \`expand\[\]\` and \`expand\_limit\[...\]\` on \`changes\_since\`.  
-  Missing input: Core HTTP 0.1 confirmed on the read. See RS-11/http-contract-confirmation-on-read.  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · 8.12-27 · Core line 2261 · RS-21b/session-order-expansion-and-opaque-tokens@8.12-27  
+  Evidence: The session followed key order, descending. (source: A changes\_since session)  
+  Evidence: GET /(query-base)/streams/(stream)/records → HTTP 200; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: true; next cursor present: false; next sync token present: true (source: A changes\_since session)  
+PASS · 8.12-27 · Core line 2261 · RS-21b/session-order-expansion-and-opaque-tokens@8.12-27  
   Core: A \`changes\_since\` request with \`expand\[\]\` or \`expand\_limit\[...\]\` is rejected with 400 \`invalid\_request\` for every token kind.  
-  Missing input: Core HTTP 0.1 confirmed on the read. See RS-11/http-contract-confirmation-on-read.  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · 4.4-1 · Core line 294 · RS-21b/session-order-expansion-and-opaque-tokens@4.4-1  
+  Evidence: expand\[\] on changes\_since was refused. expand\_limit\[folder\] on changes\_since was refused. (source: expand\[\] on a changes\_since session)  
+  Evidence: GET /(query-base)/streams/(stream)/records → HTTP 400; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: true; next cursor present: false; next sync token present: false (source: expand\[\] on a changes\_since session)  
+  Evidence: GET /(query-base)/streams/(stream)/records → HTTP 400; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: true; next cursor present: false; next sync token present: false (source: expand\[\] on a changes\_since session)  
+PASS · 4.4-1 · Core line 294 · RS-21b/session-order-expansion-and-opaque-tokens@4.4-1  
   Core: A \`next\_changes\_since\` token MUST NOT reveal a readable position or time.  
-  Missing input: Core HTTP 0.1 confirmed on the read. See RS-11/http-contract-confirmation-on-read.  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · 4.4-3 · Core line 294 · RS-21b/session-order-expansion-and-opaque-tokens@4.4-3  
+  Evidence: next\_changes\_since carried no readable position or value. (source: next\_changes\_since of the session)  
+  Evidence: GET /(query-base)/streams/(stream)/records → HTTP 200; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: true; next cursor present: false; next sync token present: true (source: next\_changes\_since of the session)  
+PASS · 4.4-3 · Core line 294 · RS-21b/session-order-expansion-and-opaque-tokens@4.4-3  
   Core: A page cursor MUST NOT reveal a readable position, time, or field value either.  
-  Missing input: Core HTTP 0.1 confirmed on the read. See RS-11/http-contract-confirmation-on-read.  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
+  Evidence: next\_cursor carried no readable position or value. (source: next\_cursor of a page)  
+  Evidence: GET /(query-base)/streams/(stream)/records → HTTP 200; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: true; next sync token present: false (source: next\_cursor of a page)  
 NOT-VERIFIED · 8.L2255a · Core line 2255 · 8.L2255a/resumed-sync-freezes-writes-and-tracks-deletions@8.L2255a  
   Core: If a \`changes\_since\` response is paginated, all pages in that session MUST be anchored to the same session horizon selected on the first page.  
-  Missing input: Core HTTP 0.1 confirmed on the read. See RS-11/http-contract-confirmation-on-read.  
+  Missing input: A protocol decision for the four seeded client-visible records at the earlier horizon  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
 NOT-VERIFIED · 8.L2255d · Core line 2255 · 8.L2255a/resumed-sync-freezes-writes-and-tracks-deletions@8.L2255d  
   Core: The next session under the same still-authorized grant or owner scope and query context treats the withheld record as changed, even if its projection did not change.  
-  Missing input: Core HTTP 0.1 confirmed on the read. See RS-11/http-contract-confirmation-on-read.  
+  Missing input: A protocol decision for the four seeded client-visible records at the earlier horizon  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
 NOT-VERIFIED · 8.L2255e · Core line 2255 · 8.L2255a/resumed-sync-freezes-writes-and-tracks-deletions@8.L2255e  
   Core: That session emits its tombstone, or its current state if the record was reinserted.  
-  Missing input: Core HTTP 0.1 confirmed on the read. See RS-11/http-contract-confirmation-on-read.  
+  Missing input: A protocol decision for the four seeded client-visible records at the earlier horizon  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
 NOT-VERIFIED · 8.L2255f · Core line 2255 · 8.L2255a/resumed-sync-freezes-writes-and-tracks-deletions@8.L2255f  
   Core: An ordinary edit after page 1 does not override the horizon; the next session applies it.  
-  Missing input: Core HTTP 0.1 confirmed on the read. See RS-11/http-contract-confirmation-on-read.  
+  Missing input: A protocol decision for the four seeded client-visible records at the earlier horizon  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
 NOT-VERIFIED · 8.L2249a · Core line 2249 · 8.L2255a/resumed-sync-freezes-writes-and-tracks-deletions@8.L2249a  
   Core: The resource server returns records within the grant's authorized field projection, and tombstones under the rules in \[Incremental sync\](\#incremental-sync).  
-  Missing input: Core HTTP 0.1 confirmed on the read. See RS-11/http-contract-confirmation-on-read.  
+  Missing input: A protocol decision for the four seeded client-visible records at the earlier horizon  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
 NOT-VERIFIED · 8.L2245e · Core line 2245 · 8.L2255a/resumed-sync-freezes-writes-and-tracks-deletions@8.L2245e  
   Core: \`changes\_since\` always uses that key order for records and tombstones.  
-  Missing input: Core HTTP 0.1 confirmed on the read. See RS-11/http-contract-confirmation-on-read.  
+  Missing input: A protocol decision for the four seeded client-visible records at the earlier horizon  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
 NOT-VERIFIED · RS-18a · Core line 2597 · RS-18a/blob-served-only-through-a-readable-reference@RS-18a  
   Core: Serves a blob only when a record the requesting token may currently read, including its field projection, references it.  
-  Missing input: Core HTTP 0.1 confirmed on the read. See RS-11/http-contract-confirmation-on-read.  
+  Missing input: A protocol decision for The fixture blob bytes to compare with the direct response; A protocol decision for An approved client grant for the case's synthetic selection  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
 NOT-VERIFIED · 8.15-4 · Core line 2356 · RS-18a/blob-served-only-through-a-readable-reference@8.15-4  
   Core: The resource server MUST NOT serve a blob unless a record that the requesting token is currently authorized to read references it.  
-  Missing input: Core HTTP 0.1 confirmed on the read. See RS-11/http-contract-confirmation-on-read.  
+  Missing input: A protocol decision for An approved client grant for the case's synthetic selection  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
 NOT-VERIFIED · RS-18b · Core line 2597 · RS-18a/blob-served-only-through-a-readable-reference@RS-18b  
   Core: Otherwise returns 404 \`blob\_not\_found\`.  
-  Missing input: Core HTTP 0.1 confirmed on the read. See RS-11/http-contract-confirmation-on-read.  
+  Missing input: A protocol decision for An approved client grant for the case's synthetic selection  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · 8.L2364a · Core line 2364 · RS-18a/blob-served-only-through-a-readable-reference@8.L2364a  
+PASS · 8.L2364a · Core line 2364 · RS-18a/blob-served-only-through-a-readable-reference@8.L2364a  
   Core: A \`blob\_id\` alone does not grant access.  
-  Missing input: Core HTTP 0.1 confirmed on the read. See RS-11/http-contract-confirmation-on-read.  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
+  Evidence: A fetch with no token was refused. (source: Blob fetch with no token)  
+  Evidence: GET /(query-base)/blobs/(blob) → HTTP 401; authorization present: false; redirect location present: false; instance selector present: true; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: Blob fetch with no token)  
+  Evidence: A token whose projection leaves out the reference was refused as blob\_not\_found. (source: Blob fetch under a projection without the reference)  
+  Evidence: GET /(query-base)/blobs/(blob) → HTTP 404; authorization present: true; redirect location present: false; instance selector present: true; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: Blob fetch under a projection without the reference)  
+  Evidence: A token that cannot read the referencing record was refused as blob\_not\_found. (source: Blob fetch under a grant that cannot read the referencing record)  
+  Evidence: GET /(query-base)/blobs/(blob) → HTTP 404; authorization present: true; redirect location present: false; instance selector present: true; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: Blob fetch under a grant that cannot read the referencing record)  
 NOT-VERIFIED · 8.L2358a · Core line 2358 · RS-18a/blob-served-only-through-a-readable-reference@8.L2358a  
   Core: The grant lists the selected instance for a stream in which a record of that instance references this \`blob\_id\`.  
-  Missing input: Core HTTP 0.1 confirmed on the read. See RS-11/http-contract-confirmation-on-read.  
+  Missing input: A protocol decision for The fixture blob bytes to compare with the direct response; A protocol decision for An approved client grant for the case's synthetic selection  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
 NOT-VERIFIED · 8.L2360a · Core line 2360 · RS-18a/blob-served-only-through-a-readable-reference@8.L2360a  
   Core: The \`blob\_ref\` field is included in the grant's authorized field projection.  
-  Missing input: Core HTTP 0.1 confirmed on the read. See RS-11/http-contract-confirmation-on-read.  
+  Missing input: A protocol decision for The fixture blob bytes to compare with the direct response  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
 NOT-VERIFIED · 8.L2364b · Core line 2364 · RS-18a/blob-served-only-through-a-readable-reference@8.L2364b  
   Core: When no such record exists, the RS returns 404 \`blob\_not\_found\`, the same response as for an unknown or stale \`blob\_id\`.  
-  Missing input: Core HTTP 0.1 confirmed on the read. See RS-11/http-contract-confirmation-on-read.  
+  Missing input: A protocol decision for An approved client grant for the case's synthetic selection  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
 NOT-VERIFIED · 8.L2428a · Core line 2428 · RS-18a/blob-served-only-through-a-readable-reference@8.L2428a  
   Core: \`blob\_id\` is unknown or stale, or no record the token may read references it.  
-  Missing input: Core HTTP 0.1 confirmed on the read. See RS-11/http-contract-confirmation-on-read.  
+  Missing input: A protocol decision for An approved client grant for the case's synthetic selection  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · 8.L2367a · Core line 2367 · RS-18a/blob-served-only-through-a-readable-reference@8.L2367a  
+PASS · 8.L2367a · Core line 2367 · RS-18a/blob-served-only-through-a-readable-reference@8.L2367a  
   Core: \`Content-Type\` (IANA media type)  
-  Missing input: Core HTTP 0.1 confirmed on the read. See RS-11/http-contract-confirmation-on-read.  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · 8.L2369a · Core line 2369 · RS-18a/blob-served-only-through-a-readable-reference@8.L2369a  
+  Evidence: The direct blob reply used a known registered IANA media type. (source: Content-Type of the blob fetch)  
+  Evidence: GET /(query-base)/blobs/(blob) → HTTP 200; authorization present: true; redirect location present: false; instance selector present: true; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: Content-Type of the blob fetch)  
+PASS · 8.L2369a · Core line 2369 · RS-18a/blob-served-only-through-a-readable-reference@8.L2369a  
   Core: \`Cache-Control: private, no-store\`  
-  Missing input: Core HTTP 0.1 confirmed on the read. See RS-11/http-contract-confirmation-on-read.  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · 8.L2380a · Core line 2380 · RS-18a/blob-served-only-through-a-readable-reference@8.L2380a  
+  Evidence: The blob fetch carried Cache-Control: private, no-store. (source: Cache-Control of the blob fetch)  
+  Evidence: GET /(query-base)/blobs/(blob) → HTTP 200; authorization present: true; redirect location present: false; instance selector present: true; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: Cache-Control of the blob fetch)  
+PASS · 8.L2380a · Core line 2380 · RS-18a/blob-served-only-through-a-readable-reference@8.L2380a  
   Core: \`HEAD\` is supported for size checks.  
-  Missing input: Core HTTP 0.1 confirmed on the read. See RS-11/http-contract-confirmation-on-read.  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · 8.L2384b · Core line 2384 · RS-18a/blob-served-only-through-a-readable-reference@8.L2384b  
+  Evidence: HEAD returned no body and any reported size matched the fixture blob. (source: HEAD of the blob with the token)  
+  Evidence: HEAD /(query-base)/blobs/(blob) → HTTP 200; authorization present: true; redirect location present: false; instance selector present: true; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: HEAD of the blob with the token)  
+PASS · 8.L2384b · Core line 2384 · RS-18a/blob-served-only-through-a-readable-reference@8.L2384b  
   Core: A \`HEAD\` response carries no body and reports failure through its status and headers.  
-  Missing input: Core HTTP 0.1 confirmed on the read. See RS-11/http-contract-confirmation-on-read.  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
+  Evidence: HEAD of an unknown blob failed with its status and headers and no body. (source: HEAD of a blob\_id no record holds)  
+  Evidence: HEAD /(query-base)/blobs/(blob) → HTTP 404; authorization present: true; redirect location present: false; instance selector present: true; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: HEAD of a blob\_id no record holds)  
 NOT-VERIFIED · RS-12b · Core line 2591 · RS-12b/subject-id-never-reaches-a-client  
   Core: Never discloses the introspection \`subject\_id\` to a client.  
   Missing input: The independently configured private subject identifier  
@@ -694,38 +930,46 @@ NOT-VERIFIED · 7-1398-7 · Core line 1398 · 7-1398-7/fan-in-requires-explicit-
   Core: Multiple handles authorize fan-in only when explicitly listed.  
   Missing input: An approved client grant for the case's synthetic selection  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · 7-1403-6 · Core line 1403 · 7-1403-6/omitting-resource-selector-serves-all-records  
+FAIL · 7-1403-6 · Core line 1403 · 7-1403-6/omitting-resource-selector-serves-all-records  
   Core: Absent means all records.  
-  Missing input: Core HTTP 0.1 confirmed on the read. See RS-11/http-contract-confirmation-on-read.  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · 8.L2334a · Core line 2334 · 8.L2334a/single-read-returns-the-chosen-key  
+  Detail: Without a record restriction, the listing nevertheless omitted an eligible record.  
+  Evidence: Without a record restriction, the listing nevertheless omitted an eligible record. (source: A stream selection without a record restriction)  
+  Evidence: GET /(query-base)/streams/(stream)/records → HTTP 200; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: A stream selection without a record restriction)  
+  Next step: Compare the observed detail with the cited Core rule, then rerun this case with --case.  
+FAIL · 8.L2334a · Core line 2334 · 8.L2334a/single-read-returns-the-chosen-key  
   Core: Returns a single record by primary key.  
-  Missing input: Core HTTP 0.1 confirmed on the read. See RS-11/http-contract-confirmation-on-read.  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · 8.L2334b · Core line 2334 · 8.L2334b/single-read-decodes-canonical-key-once  
+  Detail: The record requested by primary key was not returned.  
+  Evidence: The record requested by primary key was not returned. (source: Primary-key lookup)  
+  Evidence: GET /(query-base)/streams/(stream)/records/(record) → HTTP 404; authorization present: true; redirect location present: false; instance selector present: true; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: Primary-key lookup)  
+  Next step: Compare the observed detail with the cited Core rule, then rerun this case with --case.  
+FAIL · 8.L2334b · Core line 2334 · 8.L2334b/single-read-decodes-canonical-key-once  
   Core: The \`{id}\` path parameter is the percent-encoded canonical key string.  
-  Missing input: Core HTTP 0.1 confirmed on the read. See RS-11/http-contract-confirmation-on-read.  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
+  Detail: The path did not select the canonical key after exactly one decode.  
+  Evidence: The path did not select the canonical key after exactly one decode. (source: Canonical keys with encoded path characters)  
+  Evidence: GET /(query-base)/streams/(stream)/records/(record) → HTTP 404; authorization present: true; redirect location present: false; instance selector present: true; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: Canonical keys with encoded path characters)  
+  Next step: Compare the observed detail with the cited Core rule, then rerun this case with --case.  
 NOT-VERIFIED · 8.L2345c · Core line 2345 · 8.L2345c/owner-delete-obeys-instance-selector  
   Core: The \`instance\_id\` query parameter follows the rule for a single-record read.  
-  Missing input: Core HTTP 0.1 confirmed on the read. See RS-11/http-contract-confirmation-on-read.  
+  Missing input: A protocol decision for A multi-instance owner scope with a stored record  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
 NOT-VERIFIED · 8.L2356b · Core line 2356 · 8.L2356b/blob-authorization-is-rechecked-after-removal  
   Core: It evaluates this on each request.  
-  Missing input: Core HTTP 0.1 confirmed on the read. See RS-11/http-contract-confirmation-on-read.  
+  Missing input: A protocol decision for A positive direct blob control before removing its sole reference  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
 NOT-VERIFIED · 8.L2359a · Core line 2359 · 8.L2359a/blob-reference-respects-frozen-record-filter  
   Core: The referencing record passes all grant filters.  
-  Missing input: Core HTTP 0.1 confirmed on the read. See RS-11/http-contract-confirmation-on-read.  
+  Missing input: A protocol decision for A positive direct blob reply under the referencing-record selection  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
 NOT-VERIFIED · 8.L2368a · Core line 2368 · 8.L2368a/direct-blob-replies-name-known-byte-length  
   Core: \`Content-Length\` if known  
   Missing input: An independently known fixture blob length  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · 4.6-5b · Core line 402 · 4.6-5b/record-keys-used-exactly-as-stored  
+FAIL · 4.6-5b · Core line 402 · 4.6-5b/record-keys-used-exactly-as-stored  
   Core: Its value MUST be a non-empty string, used exactly as stored, with no Unicode or case normalization.  
-  Missing input: Core HTTP 0.1 confirmed on the read. See RS-11/http-contract-confirmation-on-read.  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
+  Detail: The list was missing a stored key or changed its spelling.  
+  Evidence: The list was missing a stored key or changed its spelling. (source: Case-distinct and Unicode-distinct stored record keys)  
+  Evidence: GET /(query-base)/streams/(stream)/records → HTTP 200; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: Case-distinct and Unicode-distinct stored record keys)  
+  Next step: Compare the observed detail with the cited Core rule, then rerun this case with --case.  
 NOT-VERIFIED · 8.3-2b · Core line 1997 · 8.3-2b/internal-subject-id-absent-from-record-reads-and-refusals@8.3-2b  
   Core: It MAY be an internal identifier that differs from the grant's pairwise \`subject.id\`, and the RS MUST NOT disclose it to a client (see \[Pairwise identifiers\](\#pairwise-identifiers)).  
   Missing input: The independently configured private subject identifier  
@@ -736,83 +980,83 @@ NOT-VERIFIED · 8.L1997b · Core line 1997 · 8.3-2b/internal-subject-id-absent-
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
 NOT-VERIFIED · 8.L2179a · Core line 2179 · 8.10-1/freshness-lists-each-authorized-instance-once@8.L2179a  
   Core: The array has one entry for each instance that the query context authorizes for the stream.  
-  Missing input: Core HTTP 0.1 confirmed on the read. See RS-11/http-contract-confirmation-on-read.  
+  Missing input: A client response that carries freshness  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
 NOT-VERIFIED · 8.L2179b · Core line 2179 · 8.10-1/freshness-lists-each-authorized-instance-once@8.L2179b  
   Core: The array lists every such instance, whatever the page contains, including an instance that the server has never collected.  
-  Missing input: Core HTTP 0.1 confirmed on the read. See RS-11/http-contract-confirmation-on-read.  
+  Missing input: A client response that carries freshness  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
 NOT-VERIFIED · 8.L2179c · Core line 2179 · 8.10-1/freshness-lists-each-authorized-instance-once@8.L2179c  
   Core: It lists each instance once.  
-  Missing input: Core HTTP 0.1 confirmed on the read. See RS-11/http-contract-confirmation-on-read.  
+  Missing input: A client response that carries freshness  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
 NOT-VERIFIED · 8.L2179d · Core line 2179 · 8.10-1/freshness-lists-each-authorized-instance-once@8.L2179d  
   Core: The containing stream identifies the stream, so an entry has no \`stream\` member.  
-  Missing input: Core HTTP 0.1 confirmed on the read. See RS-11/http-contract-confirmation-on-read.  
+  Missing input: A client response that carries freshness  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
 NOT-VERIFIED · 8.L2183a · Core line 2183 · 8.10-1/freshness-lists-each-authorized-instance-once@8.L2183a  
   Core: The instance handle, as on records: the grant's handle for a client token, and the owner's handle for an owner token.  
-  Missing input: Core HTTP 0.1 confirmed on the read. See RS-11/http-contract-confirmation-on-read.  
+  Missing input: A client response that carries freshness  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
 NOT-VERIFIED · 8.L2185a · Core line 2185 · 8.10-1/freshness-lists-each-authorized-instance-once@8.L2185a  
   Core: Owner token only.  
-  Missing input: Core HTTP 0.1 confirmed on the read. See RS-11/http-contract-confirmation-on-read.  
+  Missing input: A client response that carries freshness  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
 NOT-VERIFIED · 8.L2193a · Core line 2193 · 8.10-1/freshness-lists-each-authorized-instance-once@8.L2193a  
   Core: Failure timing. A client-token response MUST NOT carry \`last\_failure\_at\` or any other failure time.  
-  Missing input: Core HTTP 0.1 confirmed on the read. See RS-11/http-contract-confirmation-on-read.  
+  Missing input: A client response that carries freshness  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
 NOT-VERIFIED · 8.L2184a · Core line 2184 · 8.10-1/freshness-lists-each-authorized-instance-once@8.L2184a  
   Core: The completion time of the most recent successful collection or source confirmation that could affect records visible under the full authorized scope of the query.  
-  Missing input: Core HTTP 0.1 confirmed on the read. See RS-11/http-contract-confirmation-on-read.  
+  Missing input: A client response that carries freshness  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
 NOT-VERIFIED · 8.10-8 · Core line 2187 · 8.10-1/freshness-lists-each-authorized-instance-once@8.10-8  
   Core: When the resource server cannot establish safely which operations are relevant to the scope, the value is null.  
-  Missing input: Core HTTP 0.1 confirmed on the read. See RS-11/http-contract-confirmation-on-read.  
+  Missing input: A client response that carries freshness  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
 NOT-VERIFIED · 8.L2195a · Core line 2195 · 8.L2195a/client-freshness-is-coarsened-to-one-declared-granularity@8.L2195a  
   Core: Coarsening. In a client-token response, the resource server MUST truncate each \`last\_success\_at\` value to the granularity that it declares as \`pdpp\_freshness\_granularity\_seconds\` in its \[protected resource metadata\](\#protected-resource-metadata).  
-  Missing input: Core HTTP 0.1 confirmed on the read. See RS-11/http-contract-confirmation-on-read.  
+  Missing input: A client response that carries freshness  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
 NOT-VERIFIED · 8.10-5 · Core line 2195 · 8.L2195a/client-freshness-is-coarsened-to-one-declared-granularity@8.10-5  
   Core: The granularity MUST be at least 3600 seconds.  
-  Missing input: Core HTTP 0.1 confirmed on the read. See RS-11/http-contract-confirmation-on-read.  
+  Missing input: A client response that carries freshness  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
 NOT-VERIFIED · 8.10-6 · Core line 2195 · 8.L2195a/client-freshness-is-coarsened-to-one-declared-granularity@8.10-6  
   Core: The resource server MUST NOT report a truncated value before its interval ends.  
-  Missing input: Core HTTP 0.1 confirmed on the read. See RS-11/http-contract-confirmation-on-read.  
+  Missing input: A client response that carries freshness  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
 NOT-VERIFIED · 8.L2195d · Core line 2195 · 8.L2195a/client-freshness-is-coarsened-to-one-declared-granularity@8.L2195d  
   Core: Until then, the entry reports the most recent success in an interval that has ended, or null.  
-  Missing input: Core HTTP 0.1 confirmed on the read. See RS-11/http-contract-confirmation-on-read.  
+  Missing input: A client response that carries freshness  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
 NOT-VERIFIED · 8.L2195e · Core line 2195 · 8.L2195a/client-freshness-is-coarsened-to-one-declared-granularity@8.L2195e  
   Core: One granularity applies to every entry in every client-token response.  
-  Missing input: Core HTTP 0.1 confirmed on the read. See RS-11/http-contract-confirmation-on-read.  
+  Missing input: A client response that carries freshness  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
 NOT-VERIFIED · 8.L2195f · Core line 2195 · 8.L2195a/client-freshness-is-coarsened-to-one-declared-granularity@8.L2195f  
   Core: Truncation keeps order: a later success never has an earlier value.  
-  Missing input: Core HTTP 0.1 confirmed on the read. See RS-11/http-contract-confirmation-on-read.  
+  Missing input: A client response that carries freshness  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
 NOT-VERIFIED · 8.L2048a · Core line 2048 · 8.L2195a/client-freshness-is-coarsened-to-one-declared-granularity@8.L2048a  
   Core: An integer of at least 3600: the fixed granularity, in seconds, to which the resource server truncates \`last\_success\_at\` in client-token responses (see \[Freshness metadata\](\#freshness)).  
-  Missing input: Core HTTP 0.1 confirmed on the read. See RS-11/http-contract-confirmation-on-read.  
+  Missing input: A client response that carries freshness  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
 NOT-VERIFIED · RS-16b · Core line 2595 · 8.L2195a/client-freshness-is-coarsened-to-one-declared-granularity@RS-16b  
   Core: Also carries \`pdpp\_freshness\_granularity\_seconds\` when it attaches \`freshness\` to client-token responses.  
-  Missing input: Core HTTP 0.1 confirmed on the read. See RS-11/http-contract-confirmation-on-read.  
+  Missing input: A client response that carries freshness  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
 NOT-VERIFIED · 8.L2187a · Core line 2187 · 8.L2195a/client-freshness-is-coarsened-to-one-declared-granularity@8.L2187a  
   Core: An operation confined to data outside this scope MUST NOT change the value.  
-  Missing input: Core HTTP 0.1 confirmed on the read. See RS-11/http-contract-confirmation-on-read.  
+  Missing input: A client response that carries freshness  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
 NOT-VERIFIED · 8.L2197a · Core line 2197 · 8.L2197a/sync-session-repeats-its-freshness-snapshot@8.L2197a  
   Core: Sync sessions. When it serves the first page of a \`changes\_since\` session, including one that starts from \`beginning\`, the resource server takes a snapshot of the \`freshness\` array.  
-  Missing input: Core HTTP 0.1 confirmed on the read. See RS-11/http-contract-confirmation-on-read.  
+  Missing input: A protocol decision for A decoded first sync session page carrying the optional freshness array  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
 NOT-VERIFIED · 8.L2197b · Core line 2197 · 8.L2197a/sync-session-repeats-its-freshness-snapshot@8.L2197b  
   Core: It carries that exact snapshot through the session's page cursors and repeats it unchanged on every later page of the session.  
-  Missing input: Core HTTP 0.1 confirmed on the read. See RS-11/http-contract-confirmation-on-read.  
+  Missing input: A protocol decision for A first sync session page that carries freshness and a next\_cursor  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
 NOT-VERIFIED · RS-25b · Core line 2604 · RS-25b/uses-confirmed-successes-in-the-full-grant-scope  
   Core: Computes \`last\_success\_at\` over the full authorized scope of the query, counts only successful operations as Section 8 defines them, and reports null when it cannot establish relevance safely.  
@@ -824,7 +1068,7 @@ NOT-VERIFIED · RS-25c · Core line 2604 · RS-25c/client-freshness-opens-only-a
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
 NOT-VERIFIED · RS-25e · Core line 2604 · RS-25e/freshness-reports-observations-without-a-staleness-verdict  
   Core: Reports no staleness verdict.  
-  Missing input: Core HTTP 0.1 confirmed on the read. See RS-11/http-contract-confirmation-on-read.  
+  Missing input: An ordinary client listing, stream metadata or record page that attaches the optional freshness array  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
 NOT-VERIFIED · 8.L2038b · Core line 2038 · 8.L2038b/each-protected-source-has-its-own-resource-metadata  
   Core: A resource server that serves several sources publishes one metadata document per resource identifier rather than one document listing them.  
@@ -1012,39 +1256,44 @@ NOT-VERIFIED · RS-18e · Core line 2597 · RS-18e/signed-blob-deadline-starts-a
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
 NOT-VERIFIED · 8.L2222b · Core line 2222 · 8.L2222b/owner-view-fields-mutex@8.L2222b  
   Core: Mutually exclusive with \`fields\`.  
-  Missing input: Core HTTP 0.1 confirmed on the read. See RS-11/http-contract-confirmation-on-read.  
+  Missing input: A protocol decision for A published view distinct from the plain field selection  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
 NOT-VERIFIED · 8.L2223d · Core line 2223 · 8.L2222b/owner-view-fields-mutex@8.L2223d  
   Core: Mutually exclusive with \`view\`.  
-  Missing input: Core HTTP 0.1 confirmed on the read. See RS-11/http-contract-confirmation-on-read.  
+  Missing input: A protocol decision for A published view distinct from the plain field selection  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
 NOT-VERIFIED · 8.L2235a · Core line 2235 · 8.L2235a/owner-filter-shapes@8.L2235a  
   Core: Unknown fields, non-scalar fields, and unsupported range shapes return HTTP  
-  Missing input: Core HTTP 0.1 confirmed on the read. See RS-11/http-contract-confirmation-on-read.  
+  Missing input: A protocol decision for A positive control for the matching exact scalar filter  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
 NOT-VERIFIED · 8.L2257a · Core line 2257 · 8.L2235a/owner-filter-shapes@8.L2257a  
   Core: Invalid owner filter: An owner-token current-capability filter on an unknown, non-scalar, or unsupported field/operator returns HTTP 400 \`invalid\_request\` or \`unknown\_field\`, as applicable.  
-  Missing input: Core HTTP 0.1 confirmed on the read. See RS-11/http-contract-confirmation-on-read.  
+  Missing input: A protocol decision for A positive control for the matching exact scalar filter  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
 NOT-VERIFIED · 8.L2236a · Core line 2236 · 8.L2236a/owner-current-read-context@8.L2236a  
   Core: Owner subject, source, and connection scope are enforced independently.  
-  Missing input: Core HTTP 0.1 confirmed on the read. See RS-11/http-contract-confirmation-on-read.  
+  Missing input: A protocol decision for Disposable fixture with independently arranged owner query controls  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · 8.L2236b · Core line 2236 · 8.L2236a/owner-current-read-context@8.L2236b  
+FAIL · 8.L2236b · Core line 2236 · 8.L2236a/owner-current-read-context@8.L2236b  
   Core: An owner token has no client grant field projection.  
-  Missing input: Core HTTP 0.1 confirmed on the read. See RS-11/http-contract-confirmation-on-read.  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
+  Detail: The reply contradicted an owner field selection outside the client grant.  
+  Evidence: The reply contradicted an owner field selection outside the client grant. (source: Owner query (8.L2236b))  
+  Evidence: GET /(query-base)/streams/(stream) → HTTP 200; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: Owner query (8.L2236b))  
+  Evidence: GET /(query-base)/streams/(stream)/records → HTTP 200; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: Owner query (8.L2236b))  
+  Evidence: GET /(query-base)/streams/(stream)/records → HTTP 200; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: Owner query (8.L2236b))  
+  Evidence: GET /(query-base)/streams/(stream)/records → HTTP 200; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: true; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: Owner query (8.L2236b))  
+  Next step: Compare the observed detail with the cited Core rule, then rerun this case with --case.  
 NOT-VERIFIED · 8.L2241a · Core line 2241 · 8.L2241a/owner-declared-range  
   Core: For owner-token current-capability reads, range filters (\`gte\`, \`gt\`, \`lte\`, \`lt\`) apply only to fields declared in \`query.range\_filters\`.  
-  Missing input: Core HTTP 0.1 confirmed on the read. See RS-11/http-contract-confirmation-on-read.  
+  Missing input: A protocol decision for A positive control for a declared inclusive lower range  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
 NOT-VERIFIED · 8.L2241b · Core line 2241 · 8.L2241b/owner-typed-range@8.L2241b  
   Core: On a \`date\` or \`date-time\` field, they use the validity and comparison rules in \[Time constraint semantics\](\#time-constraint-semantics), and an invalid value returns 400 \`invalid\_request\`.  
-  Missing input: Core HTTP 0.1 confirmed on the read. See RS-11/http-contract-confirmation-on-read.  
+  Missing input: A protocol decision for A positive control for a typed range declaration  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
 NOT-VERIFIED · RS-22d · Core line 2601 · 8.L2241b/owner-typed-range@RS-22d  
   Core: Applies the same rules to owner-token range filters on \`date\` and \`date-time\` fields, using the declared format.  
-  Missing input: Core HTTP 0.1 confirmed on the read. See RS-11/http-contract-confirmation-on-read.  
+  Missing input: A protocol decision for A positive control for a typed range declaration  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
 NOT-VERIFIED · 8.L2243a · Core line 2243 · 8.L2243a/owner-relationship-capabilities  
   Core: A relation is structurally present if listed under \`relationships\`, but it is only expandable if declared under \`query.expand\`.  
@@ -1052,7 +1301,7 @@ NOT-VERIFIED · 8.L2243a · Core line 2243 · 8.L2243a/owner-relationship-capabi
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
 NOT-VERIFIED · 8.L2415a · Core line 2415 · 8.L2415a/owner-expand-error-response  
   Core: Relation is not declared as expandable.  
-  Missing input: Core HTTP 0.1 confirmed on the read. See RS-11/http-contract-confirmation-on-read.  
+  Missing input: A protocol decision for An advertised expansion to exercise as a positive control  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
 NOT-VERIFIED · 8.L2243b · Core line 2243 · 8.L2243b/owner-expansion-cardinality  
   Core: \`expand\_limit\[{relation}\]\` is only valid for declared \`has\_many\` relations.  
@@ -1068,7 +1317,7 @@ NOT-VERIFIED · 8.L2245a · Core line 2245 · 8.L2245a/owner-current-cursor-sort
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
 NOT-VERIFIED · 8.L2251c · Core line 2251 · 8.L2251c/owner-sync-projection  
   Core: For an owner session, the projection is the session's effective \`fields\` or resolved \`view\` projection.  
-  Missing input: Core HTTP 0.1 confirmed on the read. See RS-11/http-contract-confirmation-on-read.  
+  Missing input: A protocol decision for A positive control for the current owner projection by itself; A protocol decision for Disposable fixture with independently arranged owner query controls  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
 NOT-VERIFIED · 8.L2253b · Core line 2253 · 8.L2253b/owner-sync-view-binding  
   Core: For an owner session that uses \`view\`, the binding includes the resolved field set; when the view resolves to a different field set, the resource server rejects the token and the client starts a new \`beginning\` session.  
@@ -1144,55 +1393,55 @@ NOT-VERIFIED · 8.L2014c · Core line 2014 · 8.L2014c/owner-list-follows-remain
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
 NOT-VERIFIED · 4.7-8a · Core line 443 · 4.7-8a/pinned-profile-evidence-production-and-verification@4.7-8a  
   Core: The mapping item's \`refs\` MUST name the attester's item, and its proof MUST authenticate the complete referenced item and the attester's record identifier.  
-  Missing input: Core HTTP 0.1 confirmed on the read. See RS-11/http-contract-confirmation-on-read.  
+  Missing input: An ordinary decoded record read to observe delivery without an evidence profile  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
 NOT-VERIFIED · 4.7-8b · Core line 443 · 4.7-8a/pinned-profile-evidence-production-and-verification@4.7-8b  
   Core: The mapping item's \`refs\` MUST name the attester's item, and its proof MUST authenticate the complete referenced item and the attester's record identifier.  
-  Missing input: Core HTTP 0.1 confirmed on the read. See RS-11/http-contract-confirmation-on-read.  
+  Missing input: An ordinary decoded record read to observe delivery without an evidence profile  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
 NOT-VERIFIED · 4.7-28.1 · Core line 461 · 4.7-8a/pinned-profile-evidence-production-and-verification@4.7-28.1  
   Core: The resource server implements the item's type, including the verification and disclosure rules of its profile.  
-  Missing input: Core HTTP 0.1 confirmed on the read. See RS-11/http-contract-confirmation-on-read.  
+  Missing input: An ordinary decoded record read to observe delivery without an evidence profile  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
 NOT-VERIFIED · 4.7-28.2a · Core line 462 · 4.7-8a/pinned-profile-evidence-production-and-verification@4.7-28.2a  
   Core: The resource server has checked that the proof is valid over the served values of the covered fields, in the canonical form that the profile defines.  
-  Missing input: Core HTTP 0.1 confirmed on the read. See RS-11/http-contract-confirmation-on-read.  
+  Missing input: An ordinary decoded record read to observe delivery without an evidence profile  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
 NOT-VERIFIED · 4.7-28.2b · Core line 462 · 4.7-8a/pinned-profile-evidence-production-and-verification@4.7-28.2b  
   Core: It has also checked that the proof authenticates the item's \`type\`, the \`attester\` identity and role, and each \`covers\` pointer together with the served value it names.  
-  Missing input: Core HTTP 0.1 confirmed on the read. See RS-11/http-contract-confirmation-on-read.  
+  Missing input: An ordinary decoded record read to observe delivery without an evidence profile  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
 NOT-VERIFIED · 4.7-28.3 · Core line 463 · 4.7-8a/pinned-profile-evidence-production-and-verification@4.7-28.3  
   Core: The item's record binding verifies for this caller, directly or through a composed chain.  
-  Missing input: Core HTTP 0.1 confirmed on the read. See RS-11/http-contract-confirmation-on-read.  
+  Missing input: An ordinary decoded record read to observe delivery without an evidence profile  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
 NOT-VERIFIED · 4.7-28.4 · Core line 464 · 4.7-8a/pinned-profile-evidence-production-and-verification@4.7-28.4  
   Core: The resource server has checked that the item satisfies the no-widening rule for this response.  
-  Missing input: Core HTTP 0.1 confirmed on the read. See RS-11/http-contract-confirmation-on-read.  
+  Missing input: An ordinary decoded record read to observe delivery without an evidence profile  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
 NOT-VERIFIED · 4.7-29a · Core line 466 · 4.7-8a/pinned-profile-evidence-production-and-verification@4.7-29a  
   Core: A resource server MUST NOT pass through an item that it cannot check, and MUST NOT mark an item as verified or unverified.  
-  Missing input: Core HTTP 0.1 confirmed on the read. See RS-11/http-contract-confirmation-on-read.  
+  Missing input: An ordinary decoded record read to observe delivery without an evidence profile  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
 NOT-VERIFIED · RS-28a · Core line 2607 · 4.7-8a/pinned-profile-evidence-production-and-verification@RS-28a  
   Core: Delivers an \`evidence\` item only when it implements the item's type, the proof is valid over the served values and authenticates the attester, the item's record binding verifies for the caller, and the item does not widen the disclosure.  
-  Missing input: Core HTTP 0.1 confirmed on the read. See RS-11/http-contract-confirmation-on-read.  
+  Missing input: An ordinary decoded record read to observe delivery without an evidence profile  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
 NOT-VERIFIED · RS-28b · Core line 2607 · 4.7-8a/pinned-profile-evidence-production-and-verification@RS-28b  
   Core: Decides per record whether to deliver an item only when that decision is independent of hidden data.  
-  Missing input: Core HTTP 0.1 confirmed on the read. See RS-11/http-contract-confirmation-on-read.  
+  Missing input: An ordinary decoded record read to observe delivery without an evidence profile  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
 NOT-VERIFIED · RS-28c · Core line 2607 · 4.7-8a/pinned-profile-evidence-production-and-verification@RS-28c  
   Core: Adds no member to an item, delivers no item with an unresolved local reference, never passes an unchecked item through, and marks no item as verified or unverified.  
-  Missing input: Core HTTP 0.1 confirmed on the read. See RS-11/http-contract-confirmation-on-read.  
+  Missing input: An ordinary decoded record read to observe delivery without an evidence profile  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
 NOT-VERIFIED · RS-28d · Core line 2607 · 4.7-8a/pinned-profile-evidence-production-and-verification@RS-28d  
   Core: Sends no evidence on a tombstone, and does not return a record in a \`changes\_since\` session only because its evidence changed.  
-  Missing input: Core HTTP 0.1 confirmed on the read. See RS-11/http-contract-confirmation-on-read.  
+  Missing input: An ordinary decoded record read to observe delivery without an evidence profile  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
 NOT-VERIFIED · RS-28e · Core line 2607 · 4.7-8a/pinned-profile-evidence-production-and-verification@RS-28e  
   Core: Delivers evidence on owner-token reads only for types whose profile supports them.  
-  Missing input: Core HTTP 0.1 confirmed on the read. See RS-11/http-contract-confirmation-on-read.  
+  Missing input: An ordinary decoded record read to observe delivery without an evidence profile  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
 NOT-VERIFIED · RS-3a · Core line 2581 · RS-3a/separated-reads-use-the-authenticated-answer-once@RS-3a  
   Core: In a separated deployment, resolves access tokens through authenticated RFC 7662 introspection, enforces only from that response, and makes no second AS lookup while handling the request.  
@@ -1314,18 +1563,22 @@ NOT-VERIFIED · RS-32b · Core line 2611 · RS-32b/identical-outside-field-befor
   Core: It performs no source-schema or record-data lookup before rejection.  
   Missing input: Target exposes no openFailureProbe field-lookup control with a reversible current-schema change and correlated traces for the same protected request.  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · 8.L2421a · Core line 2421 · 8.L2421a/no-client-expansion-under-core-0-1  
+NOT-APPLICABLE · 8.L2421a · Core line 2421 · 8.L2421a/no-client-expansion-under-core-0-1  
   Core: Expansion requests a stream not in the grant.  
-  Missing input: Core HTTP 0.1 confirmed on the read. See RS-11/http-contract-confirmation-on-read.  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · 8.L2423a · Core line 2423 · 8.L2423a/no-client-predicate-under-core-0-1  
+  Core condition (line 2421): A client expansion reaches a stream outside the grant.  
+  Evidence: GET /(query-base)/streams/(stream)/records → HTTP 200; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: Core HTTP 0.1 protected read)  
+  Evidence: Core lines 2224–2225 and 2239 reject client expansion before declaration lookup. Owner expansion carries no client grant. (source: Core 0.1)  
+NOT-APPLICABLE · 8.L2423a · Core line 2423 · 8.L2423a/no-client-predicate-under-core-0-1  
   Core: Request filters exceed the grant's frozen \`time\_constraint\`.  
-  Missing input: Core HTTP 0.1 confirmed on the read. See RS-11/http-contract-confirmation-on-read.  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · RS-19 · Core line 2598 · RS-19/token-family-rejects-unknown-bearer  
+  Core condition (line 2423): A client request filter is evaluated against the grant's frozen time constraint.  
+  Evidence: GET /(query-base)/streams/(stream)/records → HTTP 200; authorization present: true; redirect location present: false; instance selector present: false; explicit fields present: false; cursor present: false; sync token parameter present: false; next cursor present: false; next sync token present: false (source: Core HTTP 0.1 protected read)  
+  Evidence: Core lines 1967 and 2234 reject client predicate filters before any evaluation. Owner predicates have no client grant constraint. (source: Core 0.1)  
+PASS · RS-19 · Core line 2598 · RS-19/token-family-rejects-unknown-bearer  
   Core: Returns 401 with \`WWW-Authenticate: Bearer error="invalid\_token"\` for every inactive access token. Uses the structured code \`grant\_expired\` or \`grant\_revoked\` only when authenticated context establishes that cause, otherwise \`authentication\_error\`.  
-  Missing input: Working Core read control: A decoded successful Core read before the unknown-token probe  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
+  Evidence: The RS refused the unrecognized token with an invalid\_token Bearer \[redacted\] (source: Ordinary Core exchange with an unknown bearer)  
+  Evidence: HTTP 200; Decoded object reply; access\_token="\[redacted\]"; refresh\_token="\[redacted\]"; id\_token="\[redacted\]"; authorization\_details="\[redacted\]"; expires\_in=present. (source: POST token endpoint (authorization code))  
+  Evidence: HTTP 200; Decoded object reply; challenge header=absent; data=present. (source: RS ordinary read)  
+  Evidence: HTTP 401; Decoded object reply; challenge header=present; error=present. (source: RS ordinary read)  
 NOT-VERIFIED · 7.22-9b · Core line 1808 · 7.22-9b/inactive-recovery-credential-cannot-read  
   Core: Its lifecycle validity is separate from introspection \`active\`: introspection MUST report \`active: false\`, and the RS MUST reject it.  
   Missing input: The target exposes no owner-ending and erasure-history operation.  
@@ -1374,10 +1627,13 @@ NOT-VERIFIED · 4.2-4 · Core line 278 · 4.2-4/unrecognized-semantics-gets-neit
   Core: A resource server MUST NOT interpret an unrecognized stream semantic as \`append\_only\` or \`mutable\_state\`.  
   Missing input: Requires unrecognizedSemanticsFixture: a disposable stream whose stored semantics value the resource server cannot recognize.  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · 4.3-2 · Core line 284 · RS-2/field-projection-not-exceeded@4.3-2  
+PASS · 4.3-2 · Core line 284 · RS-2/field-projection-not-exceeded@4.3-2  
   Core: The RS MUST construct disclosed \`data\` from only the top-level members permitted by the grant and the request-time field selection.  
-  Missing input: The resolved field allowlist is not observable (no grant body and no introspection route), so records cannot be judged against what the AS froze.  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
+  A pass means every tested example passed.  
+  Tested on  
+    • RS-2/field-projection-not-exceeded · Records returned under a field-narrowed grant carry no field outside the grant's fields allowlist. (\#1 GET /v1/streams/\*/records → 200)  
+  Evidence: Records returned under a field-narrowed grant carry no field outside the grant's fields allowlist. (source: RS-2/field-projection-not-exceeded)  
+  Evidence: The case captured HTTP 200. (source: Captured exchange)  
 NOT-VERIFIED · 4.3-2 · Core line 284 · RS-30/sparse-fieldset-preserves-frozen-required-data@4.3-2  
   Core: The RS MUST construct disclosed \`data\` from only the top-level members permitted by the grant and the request-time field selection.  
   Missing input: Requires sparseProjectionFixture with a stored record, a nonempty frozen floor, and two granted optional fields.  
@@ -1466,17 +1722,20 @@ NOT-VERIFIED · 4.6-6 · Core line 402 · 4.6-6/invalid-producer-key-cannot-ente
   Core: A resource server or profile-defined write interface MUST reject a record whose primary-key field value is not a non-empty string.  
   Missing input: Requires an independently observed empty mutable instance using the normal producer path.  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · 4.6-10 · Core line 408 · 4.6-10/emission-time-stays-in-owner-envelope@4.6-10  
+PASS · 4.6-10 · Core line 408 · 4.6-10/emission-time-stays-in-owner-envelope@4.6-10  
   Core: A client-token response MUST NOT include \`emitted\_at\`; an owner-token response includes it.  
-  Missing input: Core HTTP 0.1 was not confirmed on HTTP 400 (different or invalid PDPP-Version). The version assertion (RS-11/http-contract-confirmation-on-read) assesses the contract.  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
+  A pass means every tested example passed.  
+  Tested on  
+    • 4.6-10/emission-time-stays-in-owner-envelope · The same list and detail record omit emitted\_at for a client and include it for the owner. (\#1 GET /v1/streams/\*/records → 200, \#2 GET /v1/streams/\*/records → 200, \#3 GET /v1/streams/\*/records/\* (query: instance\_id) → 200, \#4 GET /v1/streams/\*/records/\* (query: instance\_id) → 200)  
+  Evidence: The same list and detail record omit emitted\_at for a client and include it for the owner. (source: 4.6-10/emission-time-stays-in-owner-envelope)  
+  Evidence: The case captured HTTP 200. (source: Captured exchange)  
 NOT-VERIFIED · 4.6-12 · Core line 412 · 4.6-12/schema-invalid-instruction-leaves-no-partial-record@4.6-12  
   Core: Applying an instruction MUST atomically produce a record that satisfies the stream schema and the record identity rule above.  
   Missing input: Requires a fresh mutable recordOperatorFixture through the normal producer path.  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
 NOT-VERIFIED · 4.7-2 · Core line 423 · RS-28/served-evidence-stays-inside-record-envelope@4.7-2  
   Core: MUST NOT be an absolute URI.  
-  Missing input: Core HTTP 0.1 was not confirmed on HTTP 400 (different or invalid PDPP-Version). The version assertion (RS-11/http-contract-confirmation-on-read) assesses the contract.  
+  Missing input: The sampled populated list and detail reads carried no evidence items. Seed a verifiable item using a supported evidence profile.  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
 NOT-VERIFIED · 4.7-3 · Core line 424 · 4.7-3/proof-covers-refs@4.7-3  
   Core: The proof MUST cover \`refs\`.  
@@ -1484,11 +1743,11 @@ NOT-VERIFIED · 4.7-3 · Core line 424 · 4.7-3/proof-covers-refs@4.7-3
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
 NOT-VERIFIED · 4.7-4 · Core line 427 · RS-28/served-evidence-stays-inside-record-envelope@4.7-4  
   Core: A resource server MUST NOT add a member to an item.  
-  Missing input: Core HTTP 0.1 was not confirmed on HTTP 400 (different or invalid PDPP-Version). The version assertion (RS-11/http-contract-confirmation-on-read) assesses the contract.  
+  Missing input: The sampled populated list and detail reads carried no evidence items. Seed a verifiable item using a supported evidence profile.  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
 NOT-VERIFIED · 4.7-11 · Core line 447 · RS-28/served-evidence-stays-inside-record-envelope@4.7-11  
   Core: References. A resource server MUST NOT deliver an item whose local \`refs\` entries do not all name items delivered in the same array.  
-  Missing input: Core HTTP 0.1 was not confirmed on HTTP 400 (different or invalid PDPP-Version). The version assertion (RS-11/http-contract-confirmation-on-read) assesses the contract.  
+  Missing input: The sampled populated list and detail reads carried no evidence items. Seed a verifiable item using a supported evidence profile.  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
 NOT-VERIFIED · 4.7-13 · Core line 449 · RS-30/sparse-fieldset-preserves-frozen-required-data@4.7-13  
   Core: The RS MUST include R in every client record projection.  
@@ -1536,7 +1795,7 @@ NOT-VERIFIED · 4.7-23 · Core line 453 · RS-21/sync-checkpoint-binds-grant-and
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
 NOT-VERIFIED · 4.7-24 · Core line 455 · RS-28/served-evidence-stays-inside-record-envelope@4.7-24  
   Core: No widening. Evidence MUST NOT reveal anything outside the effective projection.  
-  Missing input: Core HTTP 0.1 was not confirmed on HTTP 400 (different or invalid PDPP-Version). The version assertion (RS-11/http-contract-confirmation-on-read) assesses the contract.  
+  Missing input: The sampled populated list and detail reads carried no evidence items. Seed a verifiable item using a supported evidence profile.  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
 NOT-VERIFIED · 4.7-25 · Core line 455 · RS-28/evidence-disclosure-is-stable-across-hidden-only-change@4.7-25  
   Core: It MUST NOT reveal a value, field name, or subject identifier other than one already disclosed to this caller.  
@@ -1548,7 +1807,7 @@ NOT-VERIFIED · 4.7-26 · Core line 455 · RS-28/evidence-disclosure-is-stable-a
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
 NOT-VERIFIED · 4.7-28 · Core line 459 · RS-28/served-evidence-stays-inside-record-envelope@4.7-28  
   Core: Delivery. A resource server MUST NOT deliver an evidence item unless all of these conditions are true:  
-  Missing input: Core HTTP 0.1 was not confirmed on HTTP 400 (different or invalid PDPP-Version). The version assertion (RS-11/http-contract-confirmation-on-read) assesses the contract.  
+  Missing input: The sampled populated list and detail reads carried no evidence items. Seed a verifiable item using a supported evidence profile.  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
 NOT-VERIFIED · 4.7-28 · Core line 459 · 4.7-3/proof-covers-refs@4.7-28  
   Core: Delivery. A resource server MUST NOT deliver an evidence item unless all of these conditions are true:  
@@ -1558,10 +1817,13 @@ NOT-VERIFIED · 4.7-28 · Core line 459 · 4.7-8/mapping-proof-authenticates-ref
   Core: Delivery. A resource server MUST NOT deliver an evidence item unless all of these conditions are true:  
   Missing input: Requires evidenceBindingFixture: a served record with composed evidence of one pinned profile revision, the profile's defining document and its independent offline verifier.  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · 4.10-1 · Core line 566 · RS-1/blob-ref-mime-type-valid@4.10-1  
+PASS · 4.10-1 · Core line 566 · RS-1/blob-ref-mime-type-valid@4.10-1  
   Core: \`mime\_type\` MUST be a valid IANA media type (see \[IANA Media Types\](https://www.iana.org/assignments/media-types/)).  
-  Missing input: Core HTTP 0.1 was not confirmed on HTTP 400 (different or invalid PDPP-Version). The version assertion (RS-11/http-contract-confirmation-on-read) assesses the contract.  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
+  A pass means every tested example passed.  
+  Tested on  
+    • RS-1/blob-ref-mime-type-valid · Every blob\_ref.mime\_type on the records served for the blob fixture's grant is a valid media type. (\#1 GET /v1/streams/\*/records → 200)  
+  Evidence: Every blob\_ref.mime\_type on the records served for the blob fixture's grant is a valid media type. (source: RS-1/blob-ref-mime-type-valid)  
+  Evidence: The case captured HTTP 200. (source: Captured exchange)  
 NOT-VERIFIED · 4.11-1 · Core line 589 · RS-2/lookup-under-independent-stream-grants@4.11-1  
   Core: For a client token, the target MUST pass every constraint of the same grant for the target stream: instance, \`resources\`, time constraint, and field access to the target's key.  
   Missing input: Requires a populated two-stream independent lookup fixture.  
@@ -1612,7 +1874,7 @@ NOT-VERIFIED · 7.4-6 · Core line 1435 · 7.4-6/separated-client-records-omit-i
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
 NOT-VERIFIED · 7.7-2 · Core line 1473 · RS-11/unsupported-grant-schema-version-rejected@7.7-2  
   Core: RS MUST reject grants with unsupported major versions, returning 400 \`unsupported\_version\`.  
-  Missing input: Core HTTP 0.1 was not confirmed on HTTP 400 (different or invalid PDPP-Version). The version assertion (RS-11/http-contract-confirmation-on-read) assesses the contract.  
+  Missing input: The target declined to mint a grant at schema version '9000.1.0'. Refusing to ISSUE such a grant is not the obligation clause 7.4-2 states, which is on the RS refusing to ENFORCE one, so this is recorded as missing evidence rather than as compliance.  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
 NOT-VERIFIED · 7.7-2 · Core line 1473 · RS-11/separated-grant-major-is-independent-of-request-contract@7.7-2  
   Core: RS MUST reject grants with unsupported major versions, returning 400 \`unsupported\_version\`.  
@@ -1743,18 +2005,16 @@ PASS · 8.5-3 · Core line 2040 · RS-16/protected-resource-metadata-published@8
   Evidence: The case captured HTTP 200. (source: Captured exchange)  
 NOT-VERIFIED · 8.5-4 · Core line 2040 · RS-25/client-freshness-granularity-is-advertised@8.5-4  
   Core: \`pdpp\_freshness\_granularity\_seconds\` is REQUIRED when the resource server attaches \`freshness\` to a client-token response.  
-  Missing input: Core HTTP 0.1 was not confirmed on HTTP 400 (different or invalid PDPP-Version). The version assertion (RS-11/http-contract-confirmation-on-read) assesses the contract.  
+  Missing input: The stream listing, metadata and record page attached no freshness.  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
 NOT-VERIFIED · 8.5-4 · Core line 2040 · RS-25/freshness-capability-is-discoverable@8.5-4  
   Core: \`pdpp\_freshness\_granularity\_seconds\` is REQUIRED when the resource server attaches \`freshness\` to a client-token response.  
   Missing input: Requires independent facts or captures from operatorHttpFixture.  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-FAIL · 8.5-5 · Core line 2047 · 8.5-5/advertised-default-resolves-at-query-base@8.5-5  
+PASS · 8.5-5 · Core line 2047 · 8.5-5/advertised-default-resolves-at-query-base@8.5-5  
   Core: For a resource server claiming this specification's v0.1 conformance, the value MUST be \`"0.1"\` and that contract MUST be supported.  
-  Detail: The observed behavior failed this assertion: "\[redacted\]" resource metadata advertises the literal 0.1 HTTP contract, which is the default and can be selected at the advertised query base.  
   Evidence: Protected resource metadata advertises the literal 0.1 HTTP contract, which is the default and can be selected at the advertised query base. (source: 8.5-5/advertised-default-resolves-at-query-base)  
   Evidence: The case captured HTTP 200. (source: Captured exchange)  
-  Next step: Compare the observed detail with the cited Core rule, then rerun this case with --case.  
 NOT-VERIFIED · 8.L2054b · Core line 2054 · RS-16/metadata-issuer-list-matches-deployment-topology@8.L2054b  
   Core: When the set is not enumerable, the resource server MUST omit the member rather than publish a partial list.  
   Missing input: A completed observation of 8.L2054b from RS-16/metadata-issuer-list-matches-deployment-topology  
@@ -1763,41 +2023,47 @@ NOT-VERIFIED · 8.L2226c · Core line 2226 · RS-7/expired-sync-cursor-reported-
   Core: Returns HTTP 410 Gone with error code \`cursor\_expired\` if the token has expired.  
   Missing input: A completed observation of 8.L2226c from RS-7/expired-sync-cursor-reported-as-gone  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · 8.12-7 · Core line 2228 · RS-14/owner-metadata-full-current-document@8.12-7  
+PASS · 8.12-7 · Core line 2228 · RS-14/owner-metadata-full-current-document@8.12-7  
   Core: Advanced stream-specific query power MUST be declared in stream metadata under \`query\`.  
-  Missing input: Core HTTP 0.1 was not confirmed on HTTP 400 (different or invalid PDPP-Version). The version assertion (RS-11/http-contract-confirmation-on-read) assesses the contract.  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · 8.12-8 · Core line 2230 · RS-10/unknown-parameter-rejected@8.12-8  
+  Evidence: An owner-token stream-metadata read returns the full current schema and declared query/view/relationship capabilities, not a grant-projected subset. (source: RS-14/owner-metadata-full-current-document)  
+  Evidence: The case captured HTTP 200. (source: Captured exchange)  
+PASS · 8.12-8 · Core line 2230 · RS-10/unknown-parameter-rejected@8.12-8  
   Core: Unknown query parameters and unsupported query shapes MUST be rejected with HTTP 400 and MUST NOT be silently ignored.  
-  Missing input: Core HTTP 0.1 was not confirmed on HTTP 400 (different or invalid PDPP-Version). The version assertion (RS-11/http-contract-confirmation-on-read) assesses the contract.  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · 8.12-8 · Core line 2230 · RS-10/unsupported-bracketed-shape-rejected@8.12-8  
+  Evidence: An unknown query parameter is rejected with 400 rather than silently ignored. (source: RS-10/unknown-parameter-rejected)  
+  Evidence: The case captured HTTP 400. (source: Captured exchange)  
+PASS · 8.12-8 · Core line 2230 · RS-10/unsupported-bracketed-shape-rejected@8.12-8  
   Core: Unknown query parameters and unsupported query shapes MUST be rejected with HTTP 400 and MUST NOT be silently ignored.  
-  Missing input: Core HTTP 0.1 was not confirmed on HTTP 400 (different or invalid PDPP-Version). The version assertion (RS-11/http-contract-confirmation-on-read) assesses the contract.  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · 8.12-8 · Core line 2230 · RS-10/owner-filter-unknown-field-rejected@8.12-8  
+  Evidence: limit\[x\], an unsupported bracketed shape of a known parameter, is rejected with 400 on both client-token and owner-token reads, each proved live by a populated positive read first. (source: RS-10/unsupported-bracketed-shape-rejected)  
+  Evidence: The case captured HTTP 200. (source: Captured exchange)  
+  Evidence: The case captured HTTP 400. (source: Captured exchange)  
+PASS · 8.12-8 · Core line 2230 · RS-10/owner-filter-unknown-field-rejected@8.12-8  
   Core: Unknown query parameters and unsupported query shapes MUST be rejected with HTTP 400 and MUST NOT be silently ignored.  
-  Missing input: Core HTTP 0.1 was not confirmed on HTTP 400 (different or invalid PDPP-Version). The version assertion (RS-11/http-contract-confirmation-on-read) assesses the contract.  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · 8.12-8 · Core line 2230 · RS-10/owner-expand-undeclared-relation-rejected@8.12-8  
+  Evidence: An owner-token filter\[...\] on a field absent from the target's own declared schema is rejected with 400. (source: RS-10/owner-filter-unknown-field-rejected)  
+  Evidence: The case captured HTTP 200. (source: Captured exchange)  
+  Evidence: The case captured HTTP 400. (source: Captured exchange)  
+PASS · 8.12-8 · Core line 2230 · RS-10/owner-expand-undeclared-relation-rejected@8.12-8  
   Core: Unknown query parameters and unsupported query shapes MUST be rejected with HTTP 400 and MUST NOT be silently ignored.  
-  Missing input: Core HTTP 0.1 was not confirmed on HTTP 400 (different or invalid PDPP-Version). The version assertion (RS-11/http-contract-confirmation-on-read) assesses the contract.  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · 8.12-8 · Core line 2230 · RS-10/malformed-limit-rejected@8.12-8  
+  Evidence: An owner-token expand\[\] naming a relation absent from the target's ACTUAL returned metadata (relationships and query.expand) is rejected with 400 invalid\_expand. (source: RS-10/owner-expand-undeclared-relation-rejected)  
+  Evidence: The case captured HTTP 200. (source: Captured exchange)  
+  Evidence: The case captured HTTP 400. (source: Captured exchange)  
+PASS · 8.12-8 · Core line 2230 · RS-10/malformed-limit-rejected@8.12-8  
   Core: Unknown query parameters and unsupported query shapes MUST be rejected with HTTP 400 and MUST NOT be silently ignored.  
-  Missing input: Core HTTP 0.1 was not confirmed on HTTP 400 (different or invalid PDPP-Version). The version assertion (RS-11/http-contract-confirmation-on-read) assesses the contract.  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · 8.12-9 · Core line 2232 · RS-10/oversized-limit-clamped-with-warning@8.12-9  
+  Evidence: A limit that is not an integer (abc, -1, 1.5, 1junk) is rejected with 400, not coerced. (source: RS-10/malformed-limit-rejected)  
+  Evidence: The case captured HTTP 400. (source: Captured exchange)  
+PASS · 8.12-9 · Core line 2232 · RS-10/oversized-limit-clamped-with-warning@8.12-9  
   Core: Warnings are not errors and MUST NOT change the HTTP status.  
-  Missing input: Core HTTP 0.1 was not confirmed on HTTP 400 (different or invalid PDPP-Version). The version assertion (RS-11/http-contract-confirmation-on-read) assesses the contract.  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
+  A pass means every tested example passed.  
+  Tested on  
+    • RS-10/oversized-limit-clamped-with-warning · A limit above the maximum returns a bounded page with a limit\_clamped warning, not an error and not a silent truncation. (\#1 GET /v1/streams/\*/records (query: limit) → 200)  
+  Evidence: A limit above the maximum returns a bounded page with a limit\_clamped warning, not an error and not a silent truncation. (source: RS-10/oversized-limit-clamped-with-warning)  
+  Evidence: The case captured HTTP 200. (source: Captured exchange)  
 NOT-VERIFIED · 8.12-11 · Core line 2239 · RS-9/client-token-expand-rejected@8.12-11  
   Core: Client-token requests that contain \`expand\[\]\` or \`expand\_limit\[...\]\` MUST be rejected with HTTP 400 \`invalid\_request\` before the RS consults current SourceDeclaration or serving metadata.  
-  Missing input: Core HTTP 0.1 was not confirmed on HTTP 400 (different or invalid PDPP-Version). The version assertion (RS-11/http-contract-confirmation-on-read) assesses the contract.  
+  Missing input: The expand\[\] case checks HTTP 400. The expand\_limit case also checks invalid\_request. Neither observes whether current metadata was consulted before rejection.  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
 NOT-VERIFIED · 8.12-11 · Core line 2239 · RS-9/client-token-expand-limit-rejected@8.12-11  
   Core: Client-token requests that contain \`expand\[\]\` or \`expand\_limit\[...\]\` MUST be rejected with HTTP 400 \`invalid\_request\` before the RS consults current SourceDeclaration or serving metadata.  
-  Missing input: Core HTTP 0.1 was not confirmed on HTTP 400 (different or invalid PDPP-Version). The version assertion (RS-11/http-contract-confirmation-on-read) assesses the contract.  
+  Missing input: The expand\[\] case checks HTTP 400. The expand\_limit case also checks invalid\_request. Neither observes whether current metadata was consulted before rejection.  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
 NOT-VERIFIED · 8.12-32 · Core line 2245 · RS-33/list-orders-exact-instants@8.12-32  
   Core: \`instance\_id\` and canonical key strings compare by Unicode code point.  
@@ -1807,10 +2073,13 @@ NOT-VERIFIED · 8.L2247b · Core line 2247 · RS-11/continuation-is-bound-to-the
   Core: The selected \`PDPP-Version\` contract is also part of that context.  
   Missing input: A completed observation of 8.L2247b from RS-11/continuation-is-bound-to-the-selected-contract  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · 8.12-14 · Core line 2251 · RS-7/sync-eligibility-computed-on-the-authorized-projection@8.12-14  
+PASS · 8.12-14 · Core line 2251 · RS-7/sync-eligibility-computed-on-the-authorized-projection@8.12-14  
   Core: For a record visible at both horizons, eligibility MUST be computed on the grant-authorized projection, not on the unprojected record.  
-  Missing input: The resolved field allowlist is not observable (no grant body and no introspection route), so a field outside it cannot be chosen.  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
+  A pass means every tested example passed.  
+  Tested on  
+    • RS-7/sync-eligibility-computed-on-the-authorized-projection · A change confined to fields outside the grant's projection does not surface the record in that grant's changes\_since delta, while a change inside the projection does. (\#1 GET /v1/streams/\*/records (query: changes\_since) → 200, \#2 GET /v1/streams/\*/records (query: changes\_since) → 200, \#3 GET /v1/streams/\*/records (query: changes\_since) → 200)  
+  Evidence: A change confined to fields outside the grant's projection does not surface the record in that grant's changes\_since delta, while a change inside the projection does. (source: RS-7/sync-eligibility-computed-on-the-authorized-projection)  
+  Evidence: The case captured HTTP 200. (source: Captured exchange)  
 NOT-VERIFIED · 8.12-14 · Core line 2251 · RS-30/sparse-sync-eligibility-uses-frozen-granted-fields@8.12-14  
   Core: For a record visible at both horizons, eligibility MUST be computed on the grant-authorized projection, not on the unprojected record.  
   Missing input: Requires sparseProjectionFixture.  
@@ -1859,10 +2128,11 @@ NOT-VERIFIED · 8.14-1 · Core line 2345 · RS-20/time-window-tombstones-only-fo
   Core: Returns 204 No Content on success.  
   Missing input: Requires an owner token and two independently provisioned disposableOwnerRecords with a known consent-time format.  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · 8.15-3 · Core line 2354 · RS-23/blob-fetch-url-selects-and-requires-instance@8.15-3  
+PASS · 8.15-3 · Core line 2354 · RS-23/blob-fetch-url-selects-and-requires-instance@8.15-3  
   Core: The \`fetch\_url\` that the resource server injects MUST include \`instance\_id\`.  
-  Missing input: Core HTTP 0.1 was not confirmed on HTTP 400 (different or invalid PDPP-Version). The version assertion (RS-11/http-contract-confirmation-on-read) assesses the contract.  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
+  Evidence: A served blob reference includes its instance on fetch\_url, and the same authorized blob fetch without it returns 400 invalid\_request. (source: RS-23/blob-fetch-url-selects-and-requires-instance)  
+  Evidence: The case captured HTTP 200. (source: Captured exchange)  
+  Evidence: The case captured HTTP 400. (source: Captured exchange)  
 NOT-VERIFIED · 8.L2370a · Core line 2370 · RS-1/blob-range-support-is-advertised@8.L2370a  
   Core: \`Accept-Ranges: bytes\` if range requests are supported  
   Missing input: A completed observation of 8.L2370a from RS-1/blob-range-support-is-advertised  
@@ -1887,18 +2157,29 @@ NOT-VERIFIED · 8.15-9 · Core line 2376 · RS-18/loopback-signed-url-expires-by
   Core: It MUST also expire no later than the access token or grant expiration when present.  
   Missing input: Requires signedBlobExpiryFixture with a controlled clock and an independently configured loopback storage authority.  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · 8.16-8 · Core line 2413 · RS-6/malformed-cursor-rejected@8.16-8  
+PASS · 8.16-8 · Core line 2413 · RS-6/malformed-cursor-rejected@8.16-8  
   Core: Page cursor or \`changes\_since\` token is malformed or unrecognized, or is used with a different grant, owner scope, or query context.  
-  Missing input: Core HTTP 0.1 was not confirmed on HTTP 400 (different or invalid PDPP-Version). The version assertion (RS-11/http-contract-confirmation-on-read) assesses the contract.  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · 8.16-8 · Core line 2413 · RS-6/cursor-not-accepted-as-changes-since@8.16-8  
+  A pass means every tested example passed.  
+  Tested on  
+    • RS-6/malformed-cursor-rejected · A malformed pagination cursor is rejected with 400 invalid\_cursor. (\#1 GET /v1/streams/\*/records (query: cursor) → 400)  
+  Evidence: A malformed pagination cursor is rejected with 400 invalid\_cursor. (source: RS-6/malformed-cursor-rejected)  
+  Evidence: The case captured HTTP 400. (source: Captured exchange)  
+PASS · 8.16-8 · Core line 2413 · RS-6/cursor-not-accepted-as-changes-since@8.16-8  
   Core: Page cursor or \`changes\_since\` token is malformed or unrecognized, or is used with a different grant, owner scope, or query context.  
-  Missing input: Core HTTP 0.1 was not confirmed on HTTP 400 (different or invalid PDPP-Version). The version assertion (RS-11/http-contract-confirmation-on-read) assesses the contract.  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · 8.16-8 · Core line 2413 · RS-6/order-mismatched-cursor-rejected@8.16-8  
+  A pass means every tested example passed.  
+  Tested on  
+    • RS-6/cursor-not-accepted-as-changes-since · A page cursor presented as changes\_since is rejected rather than silently accepted (distinct token spaces). (\#1 GET /v1/streams/\*/records (query: limit) → 200, \#2 GET /v1/streams/\*/records (query: changes\_since) → 400)  
+  Evidence: A page cursor presented as changes\_since is rejected rather than silently accepted (distinct token spaces). (source: RS-6/cursor-not-accepted-as-changes-since)  
+  Evidence: The case captured HTTP 200. (source: Captured exchange)  
+  Evidence: The case captured HTTP 400. (source: Captured exchange)  
+PASS · 8.16-8 · Core line 2413 · RS-6/order-mismatched-cursor-rejected@8.16-8  
   Core: Page cursor or \`changes\_since\` token is malformed or unrecognized, or is used with a different grant, owner scope, or query context.  
-  Missing input: Core HTTP 0.1 was not confirmed on HTTP 400 (different or invalid PDPP-Version). The version assertion (RS-11/http-contract-confirmation-on-read) assesses the contract.  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
+  A pass means every tested example passed.  
+  Tested on  
+    • RS-6/order-mismatched-cursor-rejected · A valid page cursor replayed with the opposite order value is rejected with 400 invalid\_cursor, while the same cursor under its original order still pages. (\#1 GET /v1/streams/\*/records (query: limit, order) → 200, \#2 GET /v1/streams/\*/records (query: limit, order, cursor) → 200, \#3 GET /v1/streams/\*/records (query: limit, order, cursor) → 400)  
+  Evidence: A valid page cursor replayed with the opposite order value is rejected with 400 invalid\_cursor, while the same cursor under its original order still pages. (source: RS-6/order-mismatched-cursor-rejected)  
+  Evidence: The case captured HTTP 200. (source: Captured exchange)  
+  Evidence: The case captured HTTP 400. (source: Captured exchange)  
 NOT-VERIFIED · 8.16-8 · Core line 2413 · RS-21/client-page-cursor-binds-grant-stream-fields-and-order@8.16-8  
   Core: Page cursor or \`changes\_since\` token is malformed or unrecognized, or is used with a different grant, owner scope, or query context.  
   Missing input: Requires a disposable stream with at least two records and two selectable fields.  
@@ -1923,103 +2204,133 @@ NOT-VERIFIED · 8.16-8 · Core line 2413 · RS-21/owner-sync-checkpoint-binds-ex
   Core: Page cursor or \`changes\_since\` token is malformed or unrecognized, or is used with a different grant, owner scope, or query context.  
   Missing input: Requires a fresh mutable recordOperatorFixture with an unfiltered owner query.  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · 8.L2424a · Core line 2424 · RS-19/expired-grant-refused@8.L2424a  
+PASS · 8.L2424a · Core line 2424 · RS-19/expired-grant-refused@8.L2424a  
   Core: Token is inactive because its grant has expired, and authenticated context establishes this cause.  
-  Missing input: A completed observation of 8.L2424a from RS-19/expired-grant-refused  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · 8.L2425a · Core line 2425 · RS-19/revoked-grant-refused@8.L2425a  
+  A pass means every tested example passed.  
+  Tested on  
+    • RS-19/expired-grant-refused · Authentication error for a record list with an expired-grant bearer. (\#1 GET /v1/streams/\*/records → 200, \#2 GET /v1/streams/\*/records → 401)  
+  Evidence: Authentication error for a record list with an expired-grant bearer. (source: RS-19/expired-grant-refused)  
+  Evidence: The case captured HTTP 200. (source: Captured exchange)  
+  Evidence: The case captured HTTP 401. (source: Captured exchange)  
+PASS · 8.L2425a · Core line 2425 · RS-19/revoked-grant-refused@8.L2425a  
   Core: Token is inactive because its grant has been revoked, and authenticated context establishes this cause.  
-  Missing input: A completed observation of 8.L2425a from RS-19/revoked-grant-refused  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · 8.16-7 · Core line 2434 · RS-19/expired-grant-refused@8.16-7  
+  A pass means every tested example passed.  
+  Tested on  
+    • RS-19/revoked-grant-refused · Authentication error for a record list after grant revocation. (\#1 GET /v1/streams/\*/records → 200, \#2 GET /v1/streams/\*/records → 401, \#3 GET /v1/streams/\*/records → 200)  
+  Evidence: Authentication error for a record list after grant revocation. (source: RS-19/revoked-grant-refused)  
+  Evidence: The case captured HTTP 200. (source: Captured exchange)  
+  Evidence: The case captured HTTP 401. (source: Captured exchange)  
+PASS · 8.16-7 · Core line 2434 · RS-19/expired-grant-refused@8.16-7  
   Core: Every inactive access token produces HTTP 401 with \`WWW-Authenticate: Bearer error="invalid\_token"\`.  
-  Missing input: Core HTTP 0.1 was not confirmed on HTTP 400 (different or invalid PDPP-Version). The version assertion (RS-11/http-contract-confirmation-on-read) assesses the contract.  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · 8.16-7 · Core line 2434 · RS-19/revoked-grant-refused@8.16-7  
+  A pass means every tested example passed.  
+  Tested on  
+    • RS-19/expired-grant-refused · A token bound to an expired grant is refused with 401 and Bearer error=invalid\_token. (\#1 GET /v1/streams/\*/records → 200, \#2 GET /v1/streams/\*/records → 401)  
+  Evidence: A token bound to an expired grant is refused with 401 and Bearer \[redacted\] (source: RS-19/expired-grant-refused)  
+  Evidence: The case captured HTTP 200. (source: Captured exchange)  
+  Evidence: The case captured HTTP 401. (source: Captured exchange)  
+PASS · 8.16-7 · Core line 2434 · RS-19/revoked-grant-refused@8.16-7  
   Core: Every inactive access token produces HTTP 401 with \`WWW-Authenticate: Bearer error="invalid\_token"\`.  
-  Missing input: Core HTTP 0.1 was not confirmed on HTTP 400 (different or invalid PDPP-Version). The version assertion (RS-11/http-contract-confirmation-on-read) assesses the contract.  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-FAIL · 8.17-1 · Core line 2438 · 8.5-5/advertised-default-resolves-at-query-base@8.17-1  
+  A pass means every tested example passed.  
+  Tested on  
+    • RS-19/revoked-grant-refused · A token that read successfully is refused by the resource server after its grant is revoked, no later than the 60-second propagation ceiling. (\#1 GET /v1/streams/\*/records → 200, \#2 GET /v1/streams/\*/records → 401, \#3 GET /v1/streams/\*/records → 200)  
+  Evidence: A token that read successfully is refused by the resource server after its grant is revoked, no later than the 60-second propagation ceiling. (source: RS-19/revoked-grant-refused)  
+  Evidence: The case captured HTTP 200. (source: Captured exchange)  
+  Evidence: The case captured HTTP 401. (source: Captured exchange)  
+PASS · 8.17-1 · Core line 2438 · 8.5-5/advertised-default-resolves-at-query-base@8.17-1  
   Core: An RS claiming conformance to this specification MUST support \`0.1\` at its advertised \`pdpp\_core\_query\_base\`.  
-  Detail: The observed behavior failed this assertion: "\[redacted\]" resource metadata advertises the literal 0.1 HTTP contract, which is the default and can be selected at the advertised query base.  
   Evidence: Protected resource metadata advertises the literal 0.1 HTTP contract, which is the default and can be selected at the advertised query base. (source: 8.5-5/advertised-default-resolves-at-query-base)  
   Evidence: The case captured HTTP 200. (source: Captured exchange)  
-  Next step: Compare the observed detail with the cited Core rule, then rerun this case with --case.  
-NOT-VERIFIED · 8.17-4 · Core line 2442 · RS-11/padded-version-keeps-identifier@8.17-4  
+PASS · 8.17-4 · Core line 2442 · RS-11/padded-version-keeps-identifier@8.17-4  
   Core: A receiver MUST compare identifiers exactly after HTTP field parsing has removed surrounding whitespace.  
-  Missing input: A successful read under Core HTTP 0.1 before comparing version variants.  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
+  Evidence: A padded 0.1 header selects the same identifier as exact 0.1. (source: RS-11/padded-version-keeps-identifier)  
+  Evidence: The case captured HTTP 200. (source: Captured exchange)  
 PASS · 8.17-5 · Core line 2442 · RS-11/alternate-identifiers-are-not-coerced@8.17-5  
   Core: A receiver MUST NOT parse the value as a number, a semantic-version range, or a date.  
   A pass means every tested example passed.  
   Tested on  
-    • RS-11/alternate-identifiers-are-not-coerced · Alternate identifiers never serve records under a different selected contract. (\#1 GET /v1/streams/\*/records → 400, \#2 GET /v1/streams/\*/records → 400, \#3 GET /v1/streams/\*/records → 400, \#4 GET /v1/streams/\*/records → 200)  
+    • RS-11/alternate-identifiers-are-not-coerced · Alternate identifiers never serve records under a different selected contract. (\#1 GET /v1/streams/\*/records → 400, \#2 GET /v1/streams/\*/records → 400, \#3 GET /v1/streams/\*/records → 400, \#4 GET /v1/streams/\*/records → 400)  
   Evidence: Alternate identifiers never serve records under a different selected contract. (source: RS-11/alternate-identifiers-are-not-coerced)  
   Evidence: The case captured HTTP 400. (source: Captured exchange)  
-  Evidence: The case captured HTTP 200. (source: Captured exchange)  
 NOT-VERIFIED · 8.17-9 · Core line 2482 · RS-11/alternate-identifiers-are-not-coerced@8.17-9  
   Core: It MUST NOT substitute another identifier or retry the operation internally under another contract.  
   Missing input: Observes refused or individually selected version identifiers. Trace the selected handler to rule out an internal retry under another contract.  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-FAIL · 8.17-10 · Core line 2484 · RS-11/http-contract-confirmation-on-read@8.17-10  
+PASS · 8.17-10 · Core line 2484 · RS-11/http-contract-confirmation-on-read@8.17-10  
   Core: When version validation finds an invalid field, the RS MUST reject the request with HTTP 400 and error code \`invalid\_request\`.  
-  Detail: The observed behavior failed this assertion: "\[redacted\]" absent or exact PDPP-Version selects 0.1 on a read, and a quoted identifier is rejected without selection.  
+  A pass means every tested example passed.  
+  Tested on  
+    • RS-11/http-contract-confirmation-on-read · An absent or exact PDPP-Version selects 0.1 on a read, and a quoted identifier is rejected without selection. (\#1 GET /v1/streams/\*/records → 200, \#2 GET /v1/streams/\*/records → 200, \#3 GET /v1/streams/\*/records → 400)  
   Evidence: An absent or exact PDPP-Version selects 0.1 on a read, and a quoted identifier is rejected without selection. (source: RS-11/http-contract-confirmation-on-read)  
   Evidence: The case captured HTTP 200. (source: Captured exchange)  
   Evidence: The case captured HTTP 400. (source: Captured exchange)  
-  Next step: Compare the observed detail with the cited Core rule, then rerun this case with --case.  
-FAIL · 8.17-10 · Core line 2484 · RS-11/exact-version-and-response-confirmation-variants@8.17-10  
+PASS · 8.17-10 · Core line 2484 · RS-11/exact-version-and-response-confirmation-variants@8.17-10  
   Core: When version validation finds an invalid field, the RS MUST reject the request with HTTP 400 and error code \`invalid\_request\`.  
-  Detail: The observed behavior failed this assertion: "\[redacted\]" around 0.1 is allowed, invalid field syntax selects no version, and selected errors and HEAD responses confirm 0.1.  
+  A pass means every tested example passed.  
+  Tested on  
+    • RS-11/exact-version-and-response-confirmation-variants · Whitespace around 0.1 is allowed, invalid field syntax selects no version, and selected errors and HEAD responses confirm 0.1. (\#1 GET /v1/streams/\*/records → 200, \#2 GET /v1/streams/\*/records → 400, \#3 GET /v1/streams/\*/records → 400, \#4 GET /v1/streams/\*/records → 400, \#5 GET /v1/streams/\*/records → 400, \#6 GET /v1/streams/\*/records → 400, \#7 GET /v1/streams/\*/records (query: \*) → 400, \#8 HEAD /v1/streams/\*/records → 200)  
   Evidence: Whitespace around 0.1 is allowed, invalid field syntax selects no version, and selected errors and HEAD responses confirm 0.1. (source: RS-11/exact-version-and-response-confirmation-variants)  
+  Evidence: The case captured HTTP 200. (source: Captured exchange)  
   Evidence: The case captured HTTP 400. (source: Captured exchange)  
-  Next step: Compare the observed detail with the cited Core rule, then rerun this case with --case.  
-FAIL · 8.17-11 · Core line 2484 · RS-11/unsupported-version-rejected@8.17-11  
+PASS · 8.17-11 · Core line 2484 · RS-11/unsupported-version-rejected@8.17-11  
   Core: For a version-field error, the structured error's \`param\` MUST be \`PDPP-Version\`.  
-  Detail: The observed behavior failed this assertion: "\[redacted\]" unsupported HTTP contract identifier returns 400 unsupported\_version without selecting a contract.  
+  A pass means every tested example passed.  
+  Tested on  
+    • RS-11/unsupported-version-rejected · An unsupported HTTP contract identifier returns 400 unsupported\_version without selecting a contract. (\#1 GET /v1/streams/\*/records → 200, \#2 GET /v1/streams/\*/records → 400)  
   Evidence: An unsupported HTTP contract identifier returns 400 unsupported\_version without selecting a contract. (source: RS-11/unsupported-version-rejected)  
+  Evidence: The case captured HTTP 200. (source: Captured exchange)  
   Evidence: The case captured HTTP 400. (source: Captured exchange)  
-  Next step: Compare the observed detail with the cited Core rule, then rerun this case with --case.  
-FAIL · 8.17-11 · Core line 2484 · RS-11/http-contract-confirmation-on-read@8.17-11  
+PASS · 8.17-11 · Core line 2484 · RS-11/http-contract-confirmation-on-read@8.17-11  
   Core: For a version-field error, the structured error's \`param\` MUST be \`PDPP-Version\`.  
-  Detail: The observed behavior failed this assertion: "\[redacted\]" absent or exact PDPP-Version selects 0.1 on a read, and a quoted identifier is rejected without selection.  
+  A pass means every tested example passed.  
+  Tested on  
+    • RS-11/http-contract-confirmation-on-read · An absent or exact PDPP-Version selects 0.1 on a read, and a quoted identifier is rejected without selection. (\#1 GET /v1/streams/\*/records → 200, \#2 GET /v1/streams/\*/records → 200, \#3 GET /v1/streams/\*/records → 400)  
   Evidence: An absent or exact PDPP-Version selects 0.1 on a read, and a quoted identifier is rejected without selection. (source: RS-11/http-contract-confirmation-on-read)  
   Evidence: The case captured HTTP 200. (source: Captured exchange)  
   Evidence: The case captured HTTP 400. (source: Captured exchange)  
-  Next step: Compare the observed detail with the cited Core rule, then rerun this case with --case.  
-FAIL · 8.17-11 · Core line 2484 · RS-11/exact-version-and-response-confirmation-variants@8.17-11  
+PASS · 8.17-11 · Core line 2484 · RS-11/exact-version-and-response-confirmation-variants@8.17-11  
   Core: For a version-field error, the structured error's \`param\` MUST be \`PDPP-Version\`.  
-  Detail: The observed behavior failed this assertion: "\[redacted\]" around 0.1 is allowed, invalid field syntax selects no version, and selected errors and HEAD responses confirm 0.1.  
+  A pass means every tested example passed.  
+  Tested on  
+    • RS-11/exact-version-and-response-confirmation-variants · Whitespace around 0.1 is allowed, invalid field syntax selects no version, and selected errors and HEAD responses confirm 0.1. (\#1 GET /v1/streams/\*/records → 200, \#2 GET /v1/streams/\*/records → 400, \#3 GET /v1/streams/\*/records → 400, \#4 GET /v1/streams/\*/records → 400, \#5 GET /v1/streams/\*/records → 400, \#6 GET /v1/streams/\*/records → 400, \#7 GET /v1/streams/\*/records (query: \*) → 400, \#8 HEAD /v1/streams/\*/records → 200)  
   Evidence: Whitespace around 0.1 is allowed, invalid field syntax selects no version, and selected errors and HEAD responses confirm 0.1. (source: RS-11/exact-version-and-response-confirmation-variants)  
+  Evidence: The case captured HTTP 200. (source: Captured exchange)  
   Evidence: The case captured HTTP 400. (source: Captured exchange)  
-  Next step: Compare the observed detail with the cited Core rule, then rerun this case with --case.  
-NOT-VERIFIED · 8.17-12 · Core line 2486 · RS-11/selected-errors-and-head-confirm-contract@8.17-12  
+PASS · 8.17-12 · Core line 2486 · RS-11/selected-errors-and-head-confirm-contract@8.17-12  
   Core: After selecting a contract, the RS MUST include exactly one \`PDPP-Version\` response field containing the selected identifier on every response it generates for that operation, including errors, \`HEAD\` responses, and blob redirects.  
-  Missing input: A successful read under Core HTTP 0.1 before comparing version variants.  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
+  A pass means every tested example passed.  
+  Tested on  
+    • RS-11/selected-errors-and-head-confirm-contract · An error and a HEAD response under selected 0.1 confirm the contract. (\#1 GET /v1/streams/\*/records → 200, \#2 GET /v1/streams/\*/records (query: \*) → 400, \#3 HEAD /v1/streams/\*/records → 200)  
+  Evidence: An error and a HEAD response under selected 0.1 confirm the contract. (source: RS-11/selected-errors-and-head-confirm-contract)  
+  Evidence: The case captured HTTP 200. (source: Captured exchange)  
+  Evidence: The case captured HTTP 400. (source: Captured exchange)  
 NOT-VERIFIED · 8.17-12 · Core line 2486 · RS-11/implicit-and-explicit-contract-preserve-granted-projection@8.17-12  
   Core: After selecting a contract, the RS MUST include exactly one \`PDPP-Version\` response field containing the selected identifier on every response it generates for that operation, including errors, \`HEAD\` responses, and blob redirects.  
   Missing input: Requires independent facts or captures from operatorHttpFixture.  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-FAIL · 8.17-13 · Core line 2486 · RS-11/unsupported-version-rejected@8.17-13  
+PASS · 8.17-13 · Core line 2486 · RS-11/unsupported-version-rejected@8.17-13  
   Core: When version validation fails without selecting a contract, the RS MUST omit that response field.  
-  Detail: The observed behavior failed this assertion: "\[redacted\]" unsupported HTTP contract identifier returns 400 unsupported\_version without selecting a contract.  
+  A pass means every tested example passed.  
+  Tested on  
+    • RS-11/unsupported-version-rejected · An unsupported HTTP contract identifier returns 400 unsupported\_version without selecting a contract. (\#1 GET /v1/streams/\*/records → 200, \#2 GET /v1/streams/\*/records → 400)  
   Evidence: An unsupported HTTP contract identifier returns 400 unsupported\_version without selecting a contract. (source: RS-11/unsupported-version-rejected)  
+  Evidence: The case captured HTTP 200. (source: Captured exchange)  
   Evidence: The case captured HTTP 400. (source: Captured exchange)  
-  Next step: Compare the observed detail with the cited Core rule, then rerun this case with --case.  
-FAIL · 8.17-13 · Core line 2486 · RS-11/http-contract-confirmation-on-read@8.17-13  
+PASS · 8.17-13 · Core line 2486 · RS-11/http-contract-confirmation-on-read@8.17-13  
   Core: When version validation fails without selecting a contract, the RS MUST omit that response field.  
-  Detail: The observed behavior failed this assertion: "\[redacted\]" absent or exact PDPP-Version selects 0.1 on a read, and a quoted identifier is rejected without selection.  
+  A pass means every tested example passed.  
+  Tested on  
+    • RS-11/http-contract-confirmation-on-read · An absent or exact PDPP-Version selects 0.1 on a read, and a quoted identifier is rejected without selection. (\#1 GET /v1/streams/\*/records → 200, \#2 GET /v1/streams/\*/records → 200, \#3 GET /v1/streams/\*/records → 400)  
   Evidence: An absent or exact PDPP-Version selects 0.1 on a read, and a quoted identifier is rejected without selection. (source: RS-11/http-contract-confirmation-on-read)  
   Evidence: The case captured HTTP 200. (source: Captured exchange)  
   Evidence: The case captured HTTP 400. (source: Captured exchange)  
-  Next step: Compare the observed detail with the cited Core rule, then rerun this case with --case.  
-FAIL · 8.17-13 · Core line 2486 · RS-11/exact-version-and-response-confirmation-variants@8.17-13  
+PASS · 8.17-13 · Core line 2486 · RS-11/exact-version-and-response-confirmation-variants@8.17-13  
   Core: When version validation fails without selecting a contract, the RS MUST omit that response field.  
-  Detail: The observed behavior failed this assertion: "\[redacted\]" around 0.1 is allowed, invalid field syntax selects no version, and selected errors and HEAD responses confirm 0.1.  
+  A pass means every tested example passed.  
+  Tested on  
+    • RS-11/exact-version-and-response-confirmation-variants · Whitespace around 0.1 is allowed, invalid field syntax selects no version, and selected errors and HEAD responses confirm 0.1. (\#1 GET /v1/streams/\*/records → 200, \#2 GET /v1/streams/\*/records → 400, \#3 GET /v1/streams/\*/records → 400, \#4 GET /v1/streams/\*/records → 400, \#5 GET /v1/streams/\*/records → 400, \#6 GET /v1/streams/\*/records → 400, \#7 GET /v1/streams/\*/records (query: \*) → 400, \#8 HEAD /v1/streams/\*/records → 200)  
   Evidence: Whitespace around 0.1 is allowed, invalid field syntax selects no version, and selected errors and HEAD responses confirm 0.1. (source: RS-11/exact-version-and-response-confirmation-variants)  
+  Evidence: The case captured HTTP 200. (source: Captured exchange)  
   Evidence: The case captured HTTP 400. (source: Captured exchange)  
-  Next step: Compare the observed detail with the cited Core rule, then rerun this case with --case.  
 PASS · 8.17-14 · Core line 2486 · RS-11/unsupported-version-is-not-echoed@8.17-14  
   Core: It MUST NOT echo an unsupported requested identifier as though it had been selected.  
   A pass means every tested example passed.  
@@ -2059,14 +2370,22 @@ NOT-VERIFIED · RS-18d · Core line 2597 · RS-18/loopback-signed-url-expires-by
   Core: The expiry is also no later than the token or grant expiration when present.  
   Missing input: A completed observation of RS-18d from RS-18/loopback-signed-url-expires-by-grant-deadline  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · RS-19-expired · Core line 2598 · RS-19/expired-grant-refused@RS-19-expired  
+PASS · RS-19-expired · Core line 2598 · RS-19/expired-grant-refused@RS-19-expired  
   Core: Returns 401 with \`WWW-Authenticate: Bearer error="invalid\_token"\` for every inactive access token. Uses the structured code \`grant\_expired\` or \`grant\_revoked\` only when authenticated context establishes that cause, otherwise \`authentication\_error\`.  
-  Missing input: A completed observation of RS-19-expired from RS-19/expired-grant-refused  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · RS-19-revoked · Core line 2598 · RS-19/revoked-grant-refused@RS-19-revoked  
+  A pass means every tested example passed.  
+  Tested on  
+    • RS-19/expired-grant-refused · Record list with an expired-grant bearer. (\#1 GET /v1/streams/\*/records → 200, \#2 GET /v1/streams/\*/records → 401)  
+  Evidence: Record list with an expired-grant bearer. (source: RS-19/expired-grant-refused)  
+  Evidence: The case captured HTTP 200. (source: Captured exchange)  
+  Evidence: The case captured HTTP 401. (source: Captured exchange)  
+PASS · RS-19-revoked · Core line 2598 · RS-19/revoked-grant-refused@RS-19-revoked  
   Core: Returns 401 with \`WWW-Authenticate: Bearer error="invalid\_token"\` for every inactive access token. Uses the structured code \`grant\_expired\` or \`grant\_revoked\` only when authenticated context establishes that cause, otherwise \`authentication\_error\`.  
-  Missing input: A completed observation of RS-19-revoked from RS-19/revoked-grant-refused  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
+  A pass means every tested example passed.  
+  Tested on  
+    • RS-19/revoked-grant-refused · Record list with a previously working bearer after grant revocation. (\#1 GET /v1/streams/\*/records → 200, \#2 GET /v1/streams/\*/records → 401, \#3 GET /v1/streams/\*/records → 200)  
+  Evidence: Record list with a previously working Bearer \[redacted\] grant revocation. (source: RS-19/revoked-grant-refused)  
+  Evidence: The case captured HTTP 200. (source: Captured exchange)  
+  Evidence: The case captured HTTP 401. (source: Captured exchange)  
 NOT-VERIFIED · RS-23c · Core line 2602 · RS-23/redacted-reference-redelivered-after-target-deletion@RS-23c  
   Core: In the next session, returns each referring record that the previous session served with a reference redacted after a target deletion, as Section 4 requires.  
   Missing input: A completed observation of RS-23c from RS-23/redacted-reference-redelivered-after-target-deletion  
@@ -2108,7 +2427,7 @@ NOT VERIFIED · RS-29b · Core line 2608 · signed-statement
   Missing input (the target must supply): Signed statement for RS-29b  
   Next step: Supply the named input using README.md or REVIEW.md, then rerun the assessment.  
 
-authorization-server: pass 25, scoped pass 0, fail 76, not applicable 4, not verified 608, not tested 2, other party 1, attested 0  
+authorization-server: pass 95, scoped pass 0, fail 31, not applicable 21, not verified 566, not tested 2, other party 1, attested 0  
 NOT-VERIFIED · 6.R1041-1 · Core line 1041 · 6.R1041-1/authorization-family-public-client-discovery-matches-registration-inventory  
   Core: The user grant remains the authorization boundary, and the field MUST NOT contain secrets, access tokens, owner-scoped clients, dynamically registered clients, or private registration state.  
   Missing input: An independently classified client registration inventory with synthetic private values  
@@ -2128,10 +2447,10 @@ FAIL · AS-2a · Core line 2515 · AS-2a/authorization-family-public-capabilitie
   Detail: A valid control was refused or a selected invalid request was not classified as public invalidity.  
   Evidence: A valid control was refused or a selected invalid request was not classified as public invalidity. (source: Matched authorization request decisions)  
   Evidence: HTTP 302; non-callback redirect; no decoded JSON object (source: OAuth authorization endpoint (GET))  
-  Evidence: HTTP 400; Location absent; decoded JSON object; body error classified as invalid\_authorization\_details; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
-  Evidence: HTTP 400; Location absent; decoded JSON object; body error classified as invalid\_authorization\_details; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
-  Evidence: HTTP 400; Location absent; decoded JSON object; body error classified as invalid\_authorization\_details; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
-  Evidence: HTTP 400; Location absent; decoded JSON object; body error classified as invalid\_authorization\_details; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
+  Evidence: HTTP 302; non-callback redirect; no decoded JSON object (source: OAuth authorization endpoint (GET))  
+  Evidence: HTTP 302; non-callback redirect; no decoded JSON object (source: OAuth authorization endpoint (GET))  
+  Evidence: HTTP 302; non-callback redirect; no decoded JSON object (source: OAuth authorization endpoint (GET))  
+  Evidence: HTTP 302; non-callback redirect; no decoded JSON object (source: OAuth authorization endpoint (GET))  
   Next step: Compare the observed detail with the cited Core rule, then rerun this case with --case.  
 NOT-VERIFIED · AS-2b · Core line 2515 · AS-2a/authorization-family-public-capabilities@AS-2b  
   Core: Resolves selections against one retained SourceDeclaration snapshot.  
@@ -2149,87 +2468,72 @@ NOT-VERIFIED · AS-5a · Core line 2518 · AS-5a/authorization-family-one-select
   Core: Produces a binding-neutral Source validation failure when a Core \`data-access\` detail contains both or neither of \`streams\` and \`selection\_preset\`.  
   Missing input: Observation of AS-5a: A binding-neutral Source validation capture for a request with both selection forms and one with neither (Core 2518); the OAuth mapping alone does not identify the Source verdict.  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-FAIL · AS-5b · Core line 2518 · AS-5a/authorization-family-one-selection-form@AS-5b  
+PASS · AS-5b · Core line 2518 · AS-5a/authorization-family-one-selection-form@AS-5b  
   Core: The OAuth/RAR binding maps it to RFC 9396 \`invalid\_authorization\_details\`.  
-  Detail: A valid control was refused or a selected invalid request was not classified as public invalidity.  
-  Evidence: A valid control was refused or a selected invalid request was not classified as public invalidity. (source: Matched authorization request decisions)  
+  Evidence: The valid controls were accepted and the selected invalid requests were refused. (source: Matched authorization request decisions)  
+  Evidence: HTTP 302; non-callback redirect; no decoded JSON object (source: OAuth authorization endpoint (GET))  
   Evidence: HTTP 302; non-callback redirect; no decoded JSON object (source: OAuth authorization endpoint (GET))  
   Evidence: HTTP 400; Location absent; decoded JSON object; body error classified as invalid\_authorization\_details; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
   Evidence: HTTP 400; Location absent; decoded JSON object; body error classified as invalid\_authorization\_details; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
-  Evidence: HTTP 400; Location absent; decoded JSON object; body error classified as invalid\_authorization\_details; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
-  Next step: Compare the observed detail with the cited Core rule, then rerun this case with --case.  
-FAIL · AS-5c · Core line 2518 · AS-5a/authorization-family-one-selection-form@AS-5c  
+PASS · AS-5c · Core line 2518 · AS-5a/authorization-family-one-selection-form@AS-5c  
   Core: Rejects a request in which any authorization-details object has an unsupported type or is invalid under its type's definition (Section 6).  
-  Detail: A valid control was refused or a selected invalid request was not classified as public invalidity.  
-  Evidence: A valid control was refused or a selected invalid request was not classified as public invalidity. (source: Matched authorization request decisions)  
+  Evidence: The valid controls were accepted and the selected invalid requests were refused. (source: Matched authorization request decisions)  
+  Evidence: HTTP 302; non-callback redirect; no decoded JSON object (source: OAuth authorization endpoint (GET))  
   Evidence: HTTP 302; non-callback redirect; no decoded JSON object (source: OAuth authorization endpoint (GET))  
   Evidence: HTTP 400; Location absent; decoded JSON object; body error classified as invalid\_authorization\_details; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
   Evidence: HTTP 400; Location absent; decoded JSON object; body error classified as invalid\_authorization\_details; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
   Evidence: HTTP 400; Location absent; decoded JSON object; body error classified as invalid\_authorization\_details; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
-  Evidence: HTTP 302; non-callback redirect; no decoded JSON object (source: OAuth authorization endpoint (GET))  
-  Evidence: HTTP 400; Location absent; decoded JSON object; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
-  Next step: Compare the observed detail with the cited Core rule, then rerun this case with --case.  
-FAIL · 6.R1206-1 · Core line 1206 · 6.R1206-1/authorization-family-stream-request-shape@6.R1206-1  
+  Evidence: HTTP 400; Location absent; decoded JSON object; body error classified as invalid\_authorization\_details; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
+PASS · 6.R1206-1 · Core line 1206 · 6.R1206-1/authorization-family-stream-request-shape@6.R1206-1  
   Core: A wildcard entry MUST be the only entry in \`streams\`.  
-  Detail: A valid control was refused or a selected invalid request was not classified as public invalidity.  
-  Evidence: A valid control was refused or a selected invalid request was not classified as public invalidity. (source: Matched authorization request decisions)  
+  Evidence: The valid controls were accepted and the selected invalid requests were refused. (source: Matched authorization request decisions)  
+  Evidence: HTTP 302; non-callback redirect; no decoded JSON object (source: OAuth authorization endpoint (GET))  
   Evidence: HTTP 302; non-callback redirect; no decoded JSON object (source: OAuth authorization endpoint (GET))  
   Evidence: HTTP 400; Location absent; decoded JSON object; body error classified as invalid\_authorization\_details; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
-  Evidence: HTTP 400; Location absent; decoded JSON object; body error classified as invalid\_authorization\_details; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
-  Next step: Compare the observed detail with the cited Core rule, then rerun this case with --case.  
-FAIL · 6.R1206-2 · Core line 1206 · 6.R1206-1/authorization-family-stream-request-shape@6.R1206-2  
+PASS · 6.R1206-2 · Core line 1206 · 6.R1206-1/authorization-family-stream-request-shape@6.R1206-2  
   Core: Otherwise stream names MUST be unique within the request.  
-  Detail: A valid control was refused or a selected invalid request was not classified as public invalidity.  
-  Evidence: A valid control was refused or a selected invalid request was not classified as public invalidity. (source: Matched authorization request decisions)  
+  Evidence: The valid controls were accepted and the selected invalid requests were refused. (source: Matched authorization request decisions)  
+  Evidence: HTTP 302; non-callback redirect; no decoded JSON object (source: OAuth authorization endpoint (GET))  
   Evidence: HTTP 302; non-callback redirect; no decoded JSON object (source: OAuth authorization endpoint (GET))  
   Evidence: HTTP 400; Location absent; decoded JSON object; body error classified as invalid\_authorization\_details; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
-  Evidence: HTTP 400; Location absent; decoded JSON object; body error classified as invalid\_authorization\_details; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
-  Next step: Compare the observed detail with the cited Core rule, then rerun this case with --case.  
-FAIL · 6.R1210-1 · Core line 1210 · 6.R1206-1/authorization-family-stream-request-shape@6.R1210-1  
+PASS · 6.R1210-1 · Core line 1210 · 6.R1206-1/authorization-family-stream-request-shape@6.R1210-1  
   Core: Defaults: Each stream request, including each stream in a selection preset, MUST carry either \`fields\` or \`view\`.  
-  Detail: A valid control was refused or a selected invalid request was not classified as public invalidity.  
-  Evidence: A valid control was refused or a selected invalid request was not classified as public invalidity. (source: Matched authorization request decisions)  
+  Evidence: The valid controls were accepted and the selected invalid requests were refused. (source: Matched authorization request decisions)  
+  Evidence: HTTP 302; non-callback redirect; no decoded JSON object (source: OAuth authorization endpoint (GET))  
   Evidence: HTTP 302; non-callback redirect; no decoded JSON object (source: OAuth authorization endpoint (GET))  
   Evidence: HTTP 400; Location absent; decoded JSON object; body error classified as invalid\_authorization\_details; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
-  Evidence: HTTP 302; non-callback redirect; no decoded JSON object (source: OAuth authorization endpoint (GET))  
-  Next step: Compare the observed detail with the cited Core rule, then rerun this case with --case.  
-FAIL · 6.R1187-1 · Core line 1187 · 6.R1206-1/authorization-family-stream-request-shape@6.R1187-1  
+PASS · 6.R1187-1 · Core line 1187 · 6.R1206-1/authorization-family-stream-request-shape@6.R1187-1  
   Core: Mutually exclusive with \`fields\` in a request; both MUST NOT be present simultaneously.  
-  Detail: A valid control was refused or a selected invalid request was not classified as public invalidity.  
-  Evidence: A valid control was refused or a selected invalid request was not classified as public invalidity. (source: Matched authorization request decisions)  
+  Evidence: The valid controls were accepted and the selected invalid requests were refused. (source: Matched authorization request decisions)  
+  Evidence: HTTP 302; non-callback redirect; no decoded JSON object (source: OAuth authorization endpoint (GET))  
   Evidence: HTTP 302; non-callback redirect; no decoded JSON object (source: OAuth authorization endpoint (GET))  
   Evidence: HTTP 400; Location absent; decoded JSON object; body error classified as invalid\_authorization\_details; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
-  Evidence: HTTP 400; Location absent; decoded JSON object; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
-  Next step: Compare the observed detail with the cited Core rule, then rerun this case with --case.  
 PASS · AS-6a · Core line 2519 · AS-6a/authorization-family-extension-purpose@AS-6a  
   Core: MUST NOT reject a complete detail solely because its \`purpose\_code\` is not in Appendix A.  
   Evidence: The sampled purpose outside Appendix A was accepted with its description. (source: Authorization request for a purpose outside Appendix A)  
   Evidence: HTTP 302; non-callback redirect; no decoded JSON object (source: OAuth authorization endpoint (GET))  
-FAIL · AS-6b · Core line 2519 · AS-6a/authorization-family-extension-purpose@AS-6b  
+PASS · AS-6b · Core line 2519 · AS-6a/authorization-family-extension-purpose@AS-6b  
   Core: Rejects a detail with a code outside Appendix A that lacks a non-empty \`purpose\_description\`, and displays that description.  
-  Detail: The AS accepted a purpose outside Appendix A without its required description.  
-  Evidence: The AS accepted a purpose outside Appendix A without its required description. (source: Authorization requests that omit or blank the description)  
+  Evidence: Omitted and blank descriptions were refused. (source: Authorization requests that omit or blank the description)  
+  Evidence: HTTP 400; Location absent; decoded JSON object; body error classified as invalid\_authorization\_details; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
+  Evidence: HTTP 400; Location absent; decoded JSON object; body error classified as invalid\_authorization\_details; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
   Evidence: HTTP 302; non-callback redirect; no decoded JSON object (source: OAuth authorization endpoint (GET))  
-  Evidence: HTTP 302; non-callback redirect; no decoded JSON object (source: OAuth authorization endpoint (GET))  
-  Next step: Compare the observed detail with the cited Core rule, then rerun this case with --case.  
 PASS · 6.R1090-4 · Core line 1090 · AS-6a/authorization-family-extension-purpose@6.R1090-4  
   Core: The AS MUST support syntactically valid absolute-URI purpose codes, including codes outside Appendix A, subject to the detail-validation requirements below and local policy.  
   Evidence: The sampled purpose outside Appendix A was accepted with its description. (source: Authorization request for a purpose outside Appendix A)  
   Evidence: HTTP 302; non-callback redirect; no decoded JSON object (source: OAuth authorization endpoint (GET))  
-FAIL · 6.R1090-5a · Core line 1090 · AS-6a/authorization-family-extension-purpose@6.R1090-5a  
+PASS · 6.R1090-5a · Core line 1090 · AS-6a/authorization-family-extension-purpose@6.R1090-5a  
   Core: The AS MUST reject a detail whose code is outside Appendix A and that lacks a non-empty \`purpose\_description\`, with \`invalid\_authorization\_details\` in the OAuth/RAR binding, and MUST display that description.  
-  Detail: The AS accepted a purpose outside Appendix A without its required description.  
-  Evidence: The AS accepted a purpose outside Appendix A without its required description. (source: Authorization requests that omit or blank the description)  
+  Evidence: Omitted and blank descriptions were refused. (source: Authorization requests that omit or blank the description)  
+  Evidence: HTTP 400; Location absent; decoded JSON object; body error classified as invalid\_authorization\_details; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
+  Evidence: HTTP 400; Location absent; decoded JSON object; body error classified as invalid\_authorization\_details; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
   Evidence: HTTP 302; non-callback redirect; no decoded JSON object (source: OAuth authorization endpoint (GET))  
-  Evidence: HTTP 302; non-callback redirect; no decoded JSON object (source: OAuth authorization endpoint (GET))  
-  Next step: Compare the observed detail with the cited Core rule, then rerun this case with --case.  
-FAIL · 6.R1090-5b · Core line 1090 · AS-6a/authorization-family-extension-purpose@6.R1090-5b  
+PASS · 6.R1090-5b · Core line 1090 · AS-6a/authorization-family-extension-purpose@6.R1090-5b  
   Core: The AS MUST reject a detail whose code is outside Appendix A and that lacks a non-empty \`purpose\_description\`, with \`invalid\_authorization\_details\` in the OAuth/RAR binding, and MUST display that description.  
-  Detail: The AS accepted a purpose outside Appendix A without its required description.  
-  Evidence: The AS accepted a purpose outside Appendix A without its required description. (source: Authorization requests that omit or blank the description)  
+  Evidence: Omitted and blank descriptions were refused. (source: Authorization requests that omit or blank the description)  
+  Evidence: HTTP 400; Location absent; decoded JSON object; body error classified as invalid\_authorization\_details; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
+  Evidence: HTTP 400; Location absent; decoded JSON object; body error classified as invalid\_authorization\_details; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
   Evidence: HTTP 302; non-callback redirect; no decoded JSON object (source: OAuth authorization endpoint (GET))  
-  Evidence: HTTP 302; non-callback redirect; no decoded JSON object (source: OAuth authorization endpoint (GET))  
-  Next step: Compare the observed detail with the cited Core rule, then rerun this case with --case.  
 PASS · 6.R1090-6 · Core line 1090 · AS-6a/authorization-family-extension-purpose@6.R1090-6  
   Core: It MUST NOT reject a complete detail solely because its purpose code is unrecognized.  
   Evidence: The sampled purpose outside Appendix A was accepted with its description. (source: Authorization request for a purpose outside Appendix A)  
@@ -2246,160 +2550,246 @@ PASS · SA-1b · Core line 3223 · AS-6a/authorization-family-extension-purpose@
   Core: Implementations MUST treat unrecognized purpose URIs as opaque identifiers and MUST NOT reject a complete detail solely because its purpose code is unrecognized.  
   Evidence: The sampled purpose outside Appendix A was accepted with its description. (source: Authorization request for a purpose outside Appendix A)  
   Evidence: HTTP 302; non-callback redirect; no decoded JSON object (source: OAuth authorization endpoint (GET))  
-FAIL · AS-14a · Core line 2527 · AS-14a/authorization-family-closed-processing-permissions@AS-14a  
+PASS · AS-14a · Core line 2527 · AS-14a/authorization-family-closed-processing-permissions@AS-14a  
   Core: Rejects a detail whose \`processing\_permissions\` is malformed or contains a duplicate, unknown, or unsupported value, with \`invalid\_authorization\_details\`, and never ignores, substitutes, or narrows such a value or issues an ordinary grant in its place.  
-  Detail: The AS accepted or misclassified a malformed, duplicate, reserved, or unregistered processing permission.  
-  Evidence: The AS accepted or misclassified a malformed, duplicate, reserved, or unregistered processing permission. (source: Unsupported processing-permission probes)  
+  Evidence: The ordinary control passes, and the sampled unsupported and malformed requests are refused. (source: RFC 8414 metadata and pushed requests)  
   Evidence: HTTP 302; non-callback redirect; no decoded JSON object (source: OAuth authorization endpoint (GET))  
-  Evidence: HTTP 302; non-callback redirect; no decoded JSON object (source: OAuth authorization endpoint (GET))  
-  Evidence: HTTP 302; non-callback redirect; no decoded JSON object (source: OAuth authorization endpoint (GET))  
-  Evidence: HTTP 302; non-callback redirect; no decoded JSON object (source: OAuth authorization endpoint (GET))  
-  Evidence: HTTP 302; non-callback redirect; no decoded JSON object (source: OAuth authorization endpoint (GET))  
-  Evidence: HTTP 302; non-callback redirect; no decoded JSON object (source: OAuth authorization endpoint (GET))  
-  Evidence: HTTP 302; non-callback redirect; no decoded JSON object (source: OAuth authorization endpoint (GET))  
-  Evidence: HTTP 302; non-callback redirect; no decoded JSON object (source: OAuth authorization endpoint (GET))  
-  Next step: Compare the observed detail with the cited Core rule, then rerun this case with --case.  
+  Evidence: HTTP 400; Location absent; decoded JSON object; body error classified as invalid\_authorization\_details; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
+  Evidence: HTTP 400; Location absent; decoded JSON object; body error classified as invalid\_authorization\_details; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
+  Evidence: HTTP 400; Location absent; decoded JSON object; body error classified as invalid\_authorization\_details; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
+  Evidence: HTTP 400; Location absent; decoded JSON object; body error classified as invalid\_authorization\_details; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
+  Evidence: HTTP 400; Location absent; decoded JSON object; body error classified as invalid\_authorization\_details; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
+  Evidence: HTTP 400; Location absent; decoded JSON object; body error classified as invalid\_authorization\_details; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
+  Evidence: HTTP 400; Location absent; decoded JSON object; body error classified as invalid\_authorization\_details; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
 PASS · AS-14b · Core line 2527 · AS-14a/authorization-family-closed-processing-permissions@AS-14b  
   Core: Advertises in \`pdpp\_processing\_permissions\_supported\`, and grants, only permissions whose complete defining contract it implements.  
   Evidence: No permissions advertised. (source: RFC 8414 processing-permission advertisement)  
-FAIL · AS-14c · Core line 2527 · AS-14a/authorization-family-closed-processing-permissions@AS-14c  
+PASS · AS-14c · Core line 2527 · AS-14a/authorization-family-closed-processing-permissions@AS-14c  
   Core: Treats \`https://pdpp.dev/processing/ai\_training\` as unsupported until the PDPP AI Training Profile is published and its registration is approved, and afterwards supports it only by conforming to that profile.  
-  Detail: The AS accepted or misclassified a malformed, duplicate, reserved, or unregistered processing permission.  
-  Evidence: The AS accepted or misclassified a malformed, duplicate, reserved, or unregistered processing permission. (source: Unsupported processing-permission probes)  
+  Evidence: The ordinary control passes, and the sampled unsupported and malformed requests are refused. (source: RFC 8414 metadata and pushed requests)  
   Evidence: HTTP 302; non-callback redirect; no decoded JSON object (source: OAuth authorization endpoint (GET))  
-  Evidence: HTTP 302; non-callback redirect; no decoded JSON object (source: OAuth authorization endpoint (GET))  
-  Evidence: HTTP 302; non-callback redirect; no decoded JSON object (source: OAuth authorization endpoint (GET))  
-  Evidence: HTTP 302; non-callback redirect; no decoded JSON object (source: OAuth authorization endpoint (GET))  
-  Evidence: HTTP 302; non-callback redirect; no decoded JSON object (source: OAuth authorization endpoint (GET))  
-  Evidence: HTTP 302; non-callback redirect; no decoded JSON object (source: OAuth authorization endpoint (GET))  
-  Evidence: HTTP 302; non-callback redirect; no decoded JSON object (source: OAuth authorization endpoint (GET))  
-  Evidence: HTTP 302; non-callback redirect; no decoded JSON object (source: OAuth authorization endpoint (GET))  
-  Next step: Compare the observed detail with the cited Core rule, then rerun this case with --case.  
-FAIL · 6.8-1 · Core line 1126 · AS-14a/authorization-family-closed-processing-permissions@6.8-1  
+  Evidence: HTTP 400; Location absent; decoded JSON object; body error classified as invalid\_authorization\_details; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
+  Evidence: HTTP 400; Location absent; decoded JSON object; body error classified as invalid\_authorization\_details; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
+  Evidence: HTTP 400; Location absent; decoded JSON object; body error classified as invalid\_authorization\_details; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
+  Evidence: HTTP 400; Location absent; decoded JSON object; body error classified as invalid\_authorization\_details; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
+  Evidence: HTTP 400; Location absent; decoded JSON object; body error classified as invalid\_authorization\_details; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
+  Evidence: HTTP 400; Location absent; decoded JSON object; body error classified as invalid\_authorization\_details; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
+  Evidence: HTTP 400; Location absent; decoded JSON object; body error classified as invalid\_authorization\_details; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
+PASS · 6.8-1 · Core line 1126 · AS-14a/authorization-family-closed-processing-permissions@6.8-1  
   Core: Closed issuance. The AS MUST reject a detail whose \`processing\_permissions\` is not an array of absolute URIs, or contains a duplicate, unknown, or unsupported value.  
-  Detail: The AS accepted a malformed, duplicate, unknown or unsupported processing permission, or answered a probe without a rejection.  
-  Evidence: The AS accepted a malformed, duplicate, unknown or unsupported processing permission, or answered a probe without a rejection. (source: Malformed, duplicate, unknown and unsupported processing-permission probes)  
+  Evidence: The ordinary control was accepted, and each malformed, duplicate, unknown or unsupported permission detail was rejected. (source: Malformed, duplicate, unknown and unsupported processing-permission probes)  
   Evidence: HTTP 302; non-callback redirect; no decoded JSON object (source: OAuth authorization endpoint (GET))  
-  Evidence: HTTP 302; non-callback redirect; no decoded JSON object (source: OAuth authorization endpoint (GET))  
-  Evidence: HTTP 302; non-callback redirect; no decoded JSON object (source: OAuth authorization endpoint (GET))  
-  Evidence: HTTP 302; non-callback redirect; no decoded JSON object (source: OAuth authorization endpoint (GET))  
-  Evidence: HTTP 302; non-callback redirect; no decoded JSON object (source: OAuth authorization endpoint (GET))  
-  Evidence: HTTP 302; non-callback redirect; no decoded JSON object (source: OAuth authorization endpoint (GET))  
-  Evidence: HTTP 302; non-callback redirect; no decoded JSON object (source: OAuth authorization endpoint (GET))  
-  Evidence: HTTP 302; non-callback redirect; no decoded JSON object (source: OAuth authorization endpoint (GET))  
-  Next step: Compare the observed detail with the cited Core rule, then rerun this case with --case.  
-FAIL · 6.8-2 · Core line 1126 · AS-14a/authorization-family-closed-processing-permissions@6.8-2  
+  Evidence: HTTP 400; Location absent; decoded JSON object; body error classified as invalid\_authorization\_details; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
+  Evidence: HTTP 400; Location absent; decoded JSON object; body error classified as invalid\_authorization\_details; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
+  Evidence: HTTP 400; Location absent; decoded JSON object; body error classified as invalid\_authorization\_details; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
+  Evidence: HTTP 400; Location absent; decoded JSON object; body error classified as invalid\_authorization\_details; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
+  Evidence: HTTP 400; Location absent; decoded JSON object; body error classified as invalid\_authorization\_details; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
+  Evidence: HTTP 400; Location absent; decoded JSON object; body error classified as invalid\_authorization\_details; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
+  Evidence: HTTP 400; Location absent; decoded JSON object; body error classified as invalid\_authorization\_details; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
+PASS · 6.8-2 · Core line 1126 · AS-14a/authorization-family-closed-processing-permissions@6.8-2  
   Core: The AS MUST NOT ignore, substitute, or narrow such a value, and MUST NOT issue an ordinary grant in place of the detail.  
-  Detail: The AS accepted a malformed or unsupported processing permission, so it ignored, substituted or narrowed the value or stood an ordinary grant in its place.  
-  Evidence: The AS accepted a malformed or unsupported processing permission, so it ignored, substituted or narrowed the value or stood an ordinary grant in its place. (source: Unsupported processing-permission probes, as accepted pushed requests)  
+  Evidence: No malformed or unsupported permission detail was accepted, so none was ignored, substituted or narrowed. (source: Unsupported processing-permission probes, as accepted pushed requests)  
   Evidence: HTTP 302; non-callback redirect; no decoded JSON object (source: OAuth authorization endpoint (GET))  
-  Evidence: HTTP 302; non-callback redirect; no decoded JSON object (source: OAuth authorization endpoint (GET))  
-  Evidence: HTTP 302; non-callback redirect; no decoded JSON object (source: OAuth authorization endpoint (GET))  
-  Evidence: HTTP 302; non-callback redirect; no decoded JSON object (source: OAuth authorization endpoint (GET))  
-  Evidence: HTTP 302; non-callback redirect; no decoded JSON object (source: OAuth authorization endpoint (GET))  
-  Evidence: HTTP 302; non-callback redirect; no decoded JSON object (source: OAuth authorization endpoint (GET))  
-  Evidence: HTTP 302; non-callback redirect; no decoded JSON object (source: OAuth authorization endpoint (GET))  
-  Evidence: HTTP 302; non-callback redirect; no decoded JSON object (source: OAuth authorization endpoint (GET))  
-  Next step: Compare the observed detail with the cited Core rule, then rerun this case with --case.  
-NOT-VERIFIED · AS-36a · Core line 2552 · AS-14a/authorization-family-closed-processing-permissions@AS-36a  
+  Evidence: HTTP 400; Location absent; decoded JSON object; body error classified as invalid\_authorization\_details; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
+  Evidence: HTTP 400; Location absent; decoded JSON object; body error classified as invalid\_authorization\_details; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
+  Evidence: HTTP 400; Location absent; decoded JSON object; body error classified as invalid\_authorization\_details; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
+  Evidence: HTTP 400; Location absent; decoded JSON object; body error classified as invalid\_authorization\_details; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
+  Evidence: HTTP 400; Location absent; decoded JSON object; body error classified as invalid\_authorization\_details; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
+  Evidence: HTTP 400; Location absent; decoded JSON object; body error classified as invalid\_authorization\_details; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
+  Evidence: HTTP 400; Location absent; decoded JSON object; body error classified as invalid\_authorization\_details; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
+NOT-APPLICABLE · AS-36a · Core line 2552 · AS-14a/authorization-family-closed-processing-permissions@AS-36a  
   Core: For a detail that carries a processing permission, requires a distinct affirmative owner selection, never preselects it, and never makes another detail depend on it.  
-  Missing input: A confirmed empty permission advertisement and refusal evidence, or the following profile evidence. NV-T named input: a registered processing profile and the AS that implements it. Distinct affirmative selection and non-preselection are observed by the approval trial (processing-trials.ts) only for a registered permission; the stand-in's unregistered permission has no such trial.  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · AS-36b · Core line 2552 · AS-14a/authorization-family-closed-processing-permissions@AS-36b  
+  Core condition (line 2552): For a detail that carries a processing permission  
+  Evidence: No processing permission is registered or advertised; the ordinary control and the refusals were observed. Metadata shape: {"issuer":"&lt;string&gt;","authorization\_endpoint":"\[redacted\]","token\_endpoint":"\[redacted\]","revocation\_endpoint":"&lt;string&gt;","pdpp\_grant\_lifecycle\_endpoint":"&lt;string&gt;","pdpp\_processing\_permissions\_supported":\[\],"&lt;fields&gt;":\["&lt;string&gt;",\["&lt;string&gt;","&lt;string&gt;","&lt;string&gt;"\],\["&lt;string&gt;","&lt;string&gt;"\],\["&lt;string&gt;"\],\["&lt;string&gt;"\]\]} (source: AS discovery and closed permission decisions (Core 1124, 1144–1146, 1166))  
+  Evidence: HTTP 302; non-callback redirect; no decoded JSON object (source: OAuth authorization endpoint (GET))  
+  Evidence: HTTP 400; Location absent; decoded JSON object; body error classified as invalid\_authorization\_details; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
+  Evidence: HTTP 400; Location absent; decoded JSON object; body error classified as invalid\_authorization\_details; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
+  Evidence: HTTP 400; Location absent; decoded JSON object; body error classified as invalid\_authorization\_details; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
+  Evidence: HTTP 400; Location absent; decoded JSON object; body error classified as invalid\_authorization\_details; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
+  Evidence: HTTP 400; Location absent; decoded JSON object; body error classified as invalid\_authorization\_details; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
+  Evidence: HTTP 400; Location absent; decoded JSON object; body error classified as invalid\_authorization\_details; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
+  Evidence: HTTP 400; Location absent; decoded JSON object; body error classified as invalid\_authorization\_details; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
+NOT-APPLICABLE · AS-36b · Core line 2552 · AS-14a/authorization-family-closed-processing-permissions@AS-36b  
   Core: Renders each permission as a labeled term distinct from the purpose.  
-  Missing input: A confirmed empty permission advertisement and refusal evidence, or the following profile evidence. NV-T named input: a registered processing profile and the AS that implements it. A labelled term for the permission needs a registered label; the stand-in renders no processing term in its review.  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · AS-36c · Core line 2552 · AS-14a/authorization-family-closed-processing-permissions@AS-36c  
+  Core condition (line 2552): A detail carries a processing permission  
+  Evidence: No processing permission is registered or advertised; the ordinary control and the refusals were observed. Metadata shape: {"issuer":"&lt;string&gt;","authorization\_endpoint":"\[redacted\]","token\_endpoint":"\[redacted\]","revocation\_endpoint":"&lt;string&gt;","pdpp\_grant\_lifecycle\_endpoint":"&lt;string&gt;","pdpp\_processing\_permissions\_supported":\[\],"&lt;fields&gt;":\["&lt;string&gt;",\["&lt;string&gt;","&lt;string&gt;","&lt;string&gt;"\],\["&lt;string&gt;","&lt;string&gt;"\],\["&lt;string&gt;"\],\["&lt;string&gt;"\]\]} (source: AS discovery and closed permission decisions (Core 1124, 1144–1146, 1166))  
+  Evidence: HTTP 302; non-callback redirect; no decoded JSON object (source: OAuth authorization endpoint (GET))  
+  Evidence: HTTP 400; Location absent; decoded JSON object; body error classified as invalid\_authorization\_details; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
+  Evidence: HTTP 400; Location absent; decoded JSON object; body error classified as invalid\_authorization\_details; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
+  Evidence: HTTP 400; Location absent; decoded JSON object; body error classified as invalid\_authorization\_details; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
+  Evidence: HTTP 400; Location absent; decoded JSON object; body error classified as invalid\_authorization\_details; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
+  Evidence: HTTP 400; Location absent; decoded JSON object; body error classified as invalid\_authorization\_details; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
+  Evidence: HTTP 400; Location absent; decoded JSON object; body error classified as invalid\_authorization\_details; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
+  Evidence: HTTP 400; Location absent; decoded JSON object; body error classified as invalid\_authorization\_details; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
+NOT-APPLICABLE · AS-36c · Core line 2552 · AS-14a/authorization-family-closed-processing-permissions@AS-36c  
   Core: Requires a non-empty \`purpose\_description\` on an AI training detail.  
-  Missing input: A confirmed empty permission advertisement and refusal evidence, or the following profile evidence. NV-T named input: a registered AI-training profile. The stand-in never grants the reserved AI-training permission, so no AI-training detail reaches the purpose\_description check.  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · AS-36e · Core line 2552 · AS-14a/authorization-family-closed-processing-permissions@AS-36e  
+  Core condition (line 2552): A detail carries an AI training permission  
+  Evidence: No processing permission is registered or advertised; the ordinary control and the refusals were observed. Metadata shape: {"issuer":"&lt;string&gt;","authorization\_endpoint":"\[redacted\]","token\_endpoint":"\[redacted\]","revocation\_endpoint":"&lt;string&gt;","pdpp\_grant\_lifecycle\_endpoint":"&lt;string&gt;","pdpp\_processing\_permissions\_supported":\[\],"&lt;fields&gt;":\["&lt;string&gt;",\["&lt;string&gt;","&lt;string&gt;","&lt;string&gt;"\],\["&lt;string&gt;","&lt;string&gt;"\],\["&lt;string&gt;"\],\["&lt;string&gt;"\]\]} (source: AS discovery and closed permission decisions (Core 1124, 1144–1146, 1166))  
+  Evidence: HTTP 302; non-callback redirect; no decoded JSON object (source: OAuth authorization endpoint (GET))  
+  Evidence: HTTP 400; Location absent; decoded JSON object; body error classified as invalid\_authorization\_details; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
+  Evidence: HTTP 400; Location absent; decoded JSON object; body error classified as invalid\_authorization\_details; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
+  Evidence: HTTP 400; Location absent; decoded JSON object; body error classified as invalid\_authorization\_details; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
+  Evidence: HTTP 400; Location absent; decoded JSON object; body error classified as invalid\_authorization\_details; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
+  Evidence: HTTP 400; Location absent; decoded JSON object; body error classified as invalid\_authorization\_details; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
+  Evidence: HTTP 400; Location absent; decoded JSON object; body error classified as invalid\_authorization\_details; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
+  Evidence: HTTP 400; Location absent; decoded JSON object; body error classified as invalid\_authorization\_details; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
+NOT-APPLICABLE · AS-36e · Core line 2552 · AS-14a/authorization-family-closed-processing-permissions@AS-36e  
   Core: Binds that set into final owner review, the review revision, retained consent evidence, the grant, token results, and introspection, and requires a new review when the set changes after review.  
-  Missing input: A confirmed empty permission advertisement and refusal evidence, or the following profile evidence. NV-T named input: a registered processing profile and the AS that implements it. Binding the approved set to the review revision, retained evidence, grant, token and introspection needs a registered issued set that can change after review.  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · AS-36f · Core line 2552 · AS-14a/authorization-family-closed-processing-permissions@AS-36f  
+  Core condition (line 2552): A detail carries a processing permission  
+  Evidence: No processing permission is registered or advertised; the ordinary control and the refusals were observed. Metadata shape: {"issuer":"&lt;string&gt;","authorization\_endpoint":"\[redacted\]","token\_endpoint":"\[redacted\]","revocation\_endpoint":"&lt;string&gt;","pdpp\_grant\_lifecycle\_endpoint":"&lt;string&gt;","pdpp\_processing\_permissions\_supported":\[\],"&lt;fields&gt;":\["&lt;string&gt;",\["&lt;string&gt;","&lt;string&gt;","&lt;string&gt;"\],\["&lt;string&gt;","&lt;string&gt;"\],\["&lt;string&gt;"\],\["&lt;string&gt;"\]\]} (source: AS discovery and closed permission decisions (Core 1124, 1144–1146, 1166))  
+  Evidence: HTTP 302; non-callback redirect; no decoded JSON object (source: OAuth authorization endpoint (GET))  
+  Evidence: HTTP 400; Location absent; decoded JSON object; body error classified as invalid\_authorization\_details; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
+  Evidence: HTTP 400; Location absent; decoded JSON object; body error classified as invalid\_authorization\_details; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
+  Evidence: HTTP 400; Location absent; decoded JSON object; body error classified as invalid\_authorization\_details; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
+  Evidence: HTTP 400; Location absent; decoded JSON object; body error classified as invalid\_authorization\_details; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
+  Evidence: HTTP 400; Location absent; decoded JSON object; body error classified as invalid\_authorization\_details; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
+  Evidence: HTTP 400; Location absent; decoded JSON object; body error classified as invalid\_authorization\_details; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
+  Evidence: HTTP 400; Location absent; decoded JSON object; body error classified as invalid\_authorization\_details; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
+NOT-APPLICABLE · AS-36f · Core line 2552 · AS-14a/authorization-family-closed-processing-permissions@AS-36f  
   Core: Includes a reviewed \`expires\_at\` in every training grant.  
-  Missing input: A confirmed empty permission advertisement and refusal evidence, or the following profile evidence. NV-T named input: a registered AI-training profile. The stand-in issues no training grant, so no reviewed expires\_at on one is observed.  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · AS-36g · Core line 2552 · AS-14a/authorization-family-closed-processing-permissions@AS-36g  
+  Core condition (line 2552): A grant carries an AI training permission  
+  Evidence: No processing permission is registered or advertised; the ordinary control and the refusals were observed. Metadata shape: {"issuer":"&lt;string&gt;","authorization\_endpoint":"\[redacted\]","token\_endpoint":"\[redacted\]","revocation\_endpoint":"&lt;string&gt;","pdpp\_grant\_lifecycle\_endpoint":"&lt;string&gt;","pdpp\_processing\_permissions\_supported":\[\],"&lt;fields&gt;":\["&lt;string&gt;",\["&lt;string&gt;","&lt;string&gt;","&lt;string&gt;"\],\["&lt;string&gt;","&lt;string&gt;"\],\["&lt;string&gt;"\],\["&lt;string&gt;"\]\]} (source: AS discovery and closed permission decisions (Core 1124, 1144–1146, 1166))  
+  Evidence: HTTP 302; non-callback redirect; no decoded JSON object (source: OAuth authorization endpoint (GET))  
+  Evidence: HTTP 400; Location absent; decoded JSON object; body error classified as invalid\_authorization\_details; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
+  Evidence: HTTP 400; Location absent; decoded JSON object; body error classified as invalid\_authorization\_details; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
+  Evidence: HTTP 400; Location absent; decoded JSON object; body error classified as invalid\_authorization\_details; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
+  Evidence: HTTP 400; Location absent; decoded JSON object; body error classified as invalid\_authorization\_details; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
+  Evidence: HTTP 400; Location absent; decoded JSON object; body error classified as invalid\_authorization\_details; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
+  Evidence: HTTP 400; Location absent; decoded JSON object; body error classified as invalid\_authorization\_details; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
+  Evidence: HTTP 400; Location absent; decoded JSON object; body error classified as invalid\_authorization\_details; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
+NOT-APPLICABLE · AS-36g · Core line 2552 · AS-14a/authorization-family-closed-processing-permissions@AS-36g  
   Core: On the approval surface for an AI training detail, makes the statements and avoids the claims that \[AI training consent\](\#ai-training-consent) lists.  
-  Missing input: A confirmed empty permission advertisement and refusal evidence, or the following profile evidence. NV-T named input: a registered AI-training profile. The stand-in renders no AI-training detail, so its approval-surface statements cannot be compared with the profile's list.  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · AS-37a · Core line 2553 · AS-14a/authorization-family-closed-processing-permissions@AS-37a  
+  Core condition (line 2552): An AI training detail is on the approval surface  
+  Evidence: No processing permission is registered or advertised; the ordinary control and the refusals were observed. Metadata shape: {"issuer":"&lt;string&gt;","authorization\_endpoint":"\[redacted\]","token\_endpoint":"\[redacted\]","revocation\_endpoint":"&lt;string&gt;","pdpp\_grant\_lifecycle\_endpoint":"&lt;string&gt;","pdpp\_processing\_permissions\_supported":\[\],"&lt;fields&gt;":\["&lt;string&gt;",\["&lt;string&gt;","&lt;string&gt;","&lt;string&gt;"\],\["&lt;string&gt;","&lt;string&gt;"\],\["&lt;string&gt;"\],\["&lt;string&gt;"\]\]} (source: AS discovery and closed permission decisions (Core 1124, 1144–1146, 1166))  
+  Evidence: HTTP 302; non-callback redirect; no decoded JSON object (source: OAuth authorization endpoint (GET))  
+  Evidence: HTTP 400; Location absent; decoded JSON object; body error classified as invalid\_authorization\_details; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
+  Evidence: HTTP 400; Location absent; decoded JSON object; body error classified as invalid\_authorization\_details; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
+  Evidence: HTTP 400; Location absent; decoded JSON object; body error classified as invalid\_authorization\_details; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
+  Evidence: HTTP 400; Location absent; decoded JSON object; body error classified as invalid\_authorization\_details; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
+  Evidence: HTTP 400; Location absent; decoded JSON object; body error classified as invalid\_authorization\_details; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
+  Evidence: HTTP 400; Location absent; decoded JSON object; body error classified as invalid\_authorization\_details; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
+  Evidence: HTTP 400; Location absent; decoded JSON object; body error classified as invalid\_authorization\_details; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
+NOT-APPLICABLE · AS-37a · Core line 2553 · AS-14a/authorization-family-closed-processing-permissions@AS-37a  
   Core: When it supports a processing permission, keeps read access and processing authority distinct as \[Read access and processing authority\](\#processing-authority) defines.  
-  Missing input: A confirmed empty permission advertisement and refusal evidence, or the following profile evidence. NV-T named input: a registered processing profile and its issuance trials (processing-trials.ts). The stand-in issues no processing credential distinct from read access to compare.  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · AS-37e · Core line 2553 · AS-14a/authorization-family-closed-processing-permissions@AS-37e  
+  Core condition (line 2553): When it supports a processing permission  
+  Evidence: No processing permission is registered or advertised; the ordinary control and the refusals were observed. Metadata shape: {"issuer":"&lt;string&gt;","authorization\_endpoint":"\[redacted\]","token\_endpoint":"\[redacted\]","revocation\_endpoint":"&lt;string&gt;","pdpp\_grant\_lifecycle\_endpoint":"&lt;string&gt;","pdpp\_processing\_permissions\_supported":\[\],"&lt;fields&gt;":\["&lt;string&gt;",\["&lt;string&gt;","&lt;string&gt;","&lt;string&gt;"\],\["&lt;string&gt;","&lt;string&gt;"\],\["&lt;string&gt;"\],\["&lt;string&gt;"\]\]} (source: AS discovery and closed permission decisions (Core 1124, 1144–1146, 1166))  
+  Evidence: HTTP 302; non-callback redirect; no decoded JSON object (source: OAuth authorization endpoint (GET))  
+  Evidence: HTTP 400; Location absent; decoded JSON object; body error classified as invalid\_authorization\_details; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
+  Evidence: HTTP 400; Location absent; decoded JSON object; body error classified as invalid\_authorization\_details; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
+  Evidence: HTTP 400; Location absent; decoded JSON object; body error classified as invalid\_authorization\_details; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
+  Evidence: HTTP 400; Location absent; decoded JSON object; body error classified as invalid\_authorization\_details; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
+  Evidence: HTTP 400; Location absent; decoded JSON object; body error classified as invalid\_authorization\_details; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
+  Evidence: HTTP 400; Location absent; decoded JSON object; body error classified as invalid\_authorization\_details; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
+  Evidence: HTTP 400; Location absent; decoded JSON object; body error classified as invalid\_authorization\_details; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
+NOT-APPLICABLE · AS-37e · Core line 2553 · AS-14a/authorization-family-closed-processing-permissions@AS-37e  
   Core: Does not treat read-window closure, access-token expiry, or refresh-token replay detection alone as ending processing authority or prohibiting its renewal.  
-  Missing input: A confirmed empty permission advertisement and refusal evidence, or the following profile evidence. NV-T named input: a registered processing profile. Read-window closure, access-token expiry and refresh-token replay as separate events need processing authority the stand-in does not issue.  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · 6.8-22-mn · Core line 1154 · AS-14a/authorization-family-closed-processing-permissions@6.8-22-mn  
+  Core condition (line 2553): The AS supports a processing permission  
+  Evidence: No processing permission is registered or advertised; the ordinary control and the refusals were observed. Metadata shape: {"issuer":"&lt;string&gt;","authorization\_endpoint":"\[redacted\]","token\_endpoint":"\[redacted\]","revocation\_endpoint":"&lt;string&gt;","pdpp\_grant\_lifecycle\_endpoint":"&lt;string&gt;","pdpp\_processing\_permissions\_supported":\[\],"&lt;fields&gt;":\["&lt;string&gt;",\["&lt;string&gt;","&lt;string&gt;","&lt;string&gt;"\],\["&lt;string&gt;","&lt;string&gt;"\],\["&lt;string&gt;"\],\["&lt;string&gt;"\]\]} (source: AS discovery and closed permission decisions (Core 1124, 1144–1146, 1166))  
+  Evidence: HTTP 302; non-callback redirect; no decoded JSON object (source: OAuth authorization endpoint (GET))  
+  Evidence: HTTP 400; Location absent; decoded JSON object; body error classified as invalid\_authorization\_details; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
+  Evidence: HTTP 400; Location absent; decoded JSON object; body error classified as invalid\_authorization\_details; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
+  Evidence: HTTP 400; Location absent; decoded JSON object; body error classified as invalid\_authorization\_details; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
+  Evidence: HTTP 400; Location absent; decoded JSON object; body error classified as invalid\_authorization\_details; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
+  Evidence: HTTP 400; Location absent; decoded JSON object; body error classified as invalid\_authorization\_details; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
+  Evidence: HTTP 400; Location absent; decoded JSON object; body error classified as invalid\_authorization\_details; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
+  Evidence: HTTP 400; Location absent; decoded JSON object; body error classified as invalid\_authorization\_details; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
+NOT-APPLICABLE · 6.8-22-mn · Core line 1154 · AS-14a/authorization-family-closed-processing-permissions@6.8-22-mn  
   Core: The owner MUST be able to approve every other detail while declining it, and the AS MUST NOT make approval of another detail depend on it.  
-  Missing input: A confirmed empty permission advertisement and refusal evidence, or the following profile evidence. needs a request with a processing detail and another detail, where the owner approves the other while declining the processing one; the stand-in's review decides whole grants, not one detail.  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · 7-1650-0 · Core line 1650 · AS-14a/authorization-family-closed-processing-permissions@7-1650-0  
+  Core condition (line 1154): a processing permission in its own detail  
+  Evidence: No processing permission is registered or advertised; the ordinary control and the refusals were observed. Metadata shape: {"issuer":"&lt;string&gt;","authorization\_endpoint":"\[redacted\]","token\_endpoint":"\[redacted\]","revocation\_endpoint":"&lt;string&gt;","pdpp\_grant\_lifecycle\_endpoint":"&lt;string&gt;","pdpp\_processing\_permissions\_supported":\[\],"&lt;fields&gt;":\["&lt;string&gt;",\["&lt;string&gt;","&lt;string&gt;","&lt;string&gt;"\],\["&lt;string&gt;","&lt;string&gt;"\],\["&lt;string&gt;"\],\["&lt;string&gt;"\]\]} (source: AS discovery and closed permission decisions (Core 1124, 1144–1146, 1166))  
+  Evidence: HTTP 302; non-callback redirect; no decoded JSON object (source: OAuth authorization endpoint (GET))  
+  Evidence: HTTP 400; Location absent; decoded JSON object; body error classified as invalid\_authorization\_details; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
+  Evidence: HTTP 400; Location absent; decoded JSON object; body error classified as invalid\_authorization\_details; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
+  Evidence: HTTP 400; Location absent; decoded JSON object; body error classified as invalid\_authorization\_details; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
+  Evidence: HTTP 400; Location absent; decoded JSON object; body error classified as invalid\_authorization\_details; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
+  Evidence: HTTP 400; Location absent; decoded JSON object; body error classified as invalid\_authorization\_details; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
+  Evidence: HTTP 400; Location absent; decoded JSON object; body error classified as invalid\_authorization\_details; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
+  Evidence: HTTP 400; Location absent; decoded JSON object; body error classified as invalid\_authorization\_details; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
+NOT-APPLICABLE · 7-1650-0 · Core line 1650 · AS-14a/authorization-family-closed-processing-permissions@7-1650-0  
   Core: Processing authority. From an instruction's effective time, when it covers data that a grant of the same client carrying a processing permission also covers, the AS MUST issue no further processing authority for that data (\[Read access and processing authority\](\#processing-authority)).  
-  Missing input: A confirmed empty permission advertisement and refusal evidence, or the following profile evidence. NV-T named input: a registered processing profile and an owner instruction covering data a processing grant covers. The stand-in issues no such grant to stop.  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · 6.R1289-1 · Core line 1289 · AS-14a/authorization-family-closed-processing-permissions@6.R1289-1  
+  Core condition (line 1650): An erasure instruction has reached its effective time and covers data that a processing-permission grant of the same client also covers.  
+  Evidence: No processing permission is registered or advertised; the ordinary control and the refusals were observed. Metadata shape: {"issuer":"&lt;string&gt;","authorization\_endpoint":"\[redacted\]","token\_endpoint":"\[redacted\]","revocation\_endpoint":"&lt;string&gt;","pdpp\_grant\_lifecycle\_endpoint":"&lt;string&gt;","pdpp\_processing\_permissions\_supported":\[\],"&lt;fields&gt;":\["&lt;string&gt;",\["&lt;string&gt;","&lt;string&gt;","&lt;string&gt;"\],\["&lt;string&gt;","&lt;string&gt;"\],\["&lt;string&gt;"\],\["&lt;string&gt;"\]\]} (source: AS discovery and closed permission decisions (Core 1124, 1144–1146, 1166))  
+  Evidence: HTTP 302; non-callback redirect; no decoded JSON object (source: OAuth authorization endpoint (GET))  
+  Evidence: HTTP 400; Location absent; decoded JSON object; body error classified as invalid\_authorization\_details; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
+  Evidence: HTTP 400; Location absent; decoded JSON object; body error classified as invalid\_authorization\_details; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
+  Evidence: HTTP 400; Location absent; decoded JSON object; body error classified as invalid\_authorization\_details; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
+  Evidence: HTTP 400; Location absent; decoded JSON object; body error classified as invalid\_authorization\_details; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
+  Evidence: HTTP 400; Location absent; decoded JSON object; body error classified as invalid\_authorization\_details; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
+  Evidence: HTTP 400; Location absent; decoded JSON object; body error classified as invalid\_authorization\_details; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
+  Evidence: HTTP 400; Location absent; decoded JSON object; body error classified as invalid\_authorization\_details; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
+NOT-APPLICABLE · 6.R1289-1 · Core line 1289 · AS-14a/authorization-family-closed-processing-permissions@6.R1289-1  
   Core: for a grant that carries a processing permission, that the client may keep that data but has no ordinary surviving use of it. Continued processing is limited to already-issued processing authority within the defining profile's cessation bound and any earlier applicable deadline;  
-  Missing input: A confirmed empty permission advertisement and refusal evidence, or the following profile evidence. NV-T named input: a registered processing profile whose grant the final review renders with the processing statement; the stand-in renders no processing variant of this statement.  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · 6.R1296-1 · Core line 1296 · AS-14a/authorization-family-closed-processing-permissions@6.R1296-1  
+  Core condition (line 1289): The grant carries a processing permission.  
+  Evidence: No processing permission is registered or advertised; the ordinary control and the refusals were observed. Metadata shape: {"issuer":"&lt;string&gt;","authorization\_endpoint":"\[redacted\]","token\_endpoint":"\[redacted\]","revocation\_endpoint":"&lt;string&gt;","pdpp\_grant\_lifecycle\_endpoint":"&lt;string&gt;","pdpp\_processing\_permissions\_supported":\[\],"&lt;fields&gt;":\["&lt;string&gt;",\["&lt;string&gt;","&lt;string&gt;","&lt;string&gt;"\],\["&lt;string&gt;","&lt;string&gt;"\],\["&lt;string&gt;"\],\["&lt;string&gt;"\]\]} (source: AS discovery and closed permission decisions (Core 1124, 1144–1146, 1166))  
+  Evidence: HTTP 302; non-callback redirect; no decoded JSON object (source: OAuth authorization endpoint (GET))  
+  Evidence: HTTP 400; Location absent; decoded JSON object; body error classified as invalid\_authorization\_details; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
+  Evidence: HTTP 400; Location absent; decoded JSON object; body error classified as invalid\_authorization\_details; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
+  Evidence: HTTP 400; Location absent; decoded JSON object; body error classified as invalid\_authorization\_details; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
+  Evidence: HTTP 400; Location absent; decoded JSON object; body error classified as invalid\_authorization\_details; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
+  Evidence: HTTP 400; Location absent; decoded JSON object; body error classified as invalid\_authorization\_details; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
+  Evidence: HTTP 400; Location absent; decoded JSON object; body error classified as invalid\_authorization\_details; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
+  Evidence: HTTP 400; Location absent; decoded JSON object; body error classified as invalid\_authorization\_details; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
+NOT-APPLICABLE · 6.R1296-1 · Core line 1296 · AS-14a/authorization-family-closed-processing-permissions@6.R1296-1  
   Core: that, for a grant that carries a processing permission, the AS's silence lets the client keep the data but never extends processing authority or permits ordinary use;  
-  Missing input: A confirmed empty permission advertisement and refusal evidence, or the following profile evidence. NV-T named input: a registered processing profile whose grant the final review renders with the outage statement; the stand-in renders no processing variant of this statement.  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
+  Core condition (line 1296): The grant carries a processing permission.  
+  Evidence: No processing permission is registered or advertised; the ordinary control and the refusals were observed. Metadata shape: {"issuer":"&lt;string&gt;","authorization\_endpoint":"\[redacted\]","token\_endpoint":"\[redacted\]","revocation\_endpoint":"&lt;string&gt;","pdpp\_grant\_lifecycle\_endpoint":"&lt;string&gt;","pdpp\_processing\_permissions\_supported":\[\],"&lt;fields&gt;":\["&lt;string&gt;",\["&lt;string&gt;","&lt;string&gt;","&lt;string&gt;"\],\["&lt;string&gt;","&lt;string&gt;"\],\["&lt;string&gt;"\],\["&lt;string&gt;"\]\]} (source: AS discovery and closed permission decisions (Core 1124, 1144–1146, 1166))  
+  Evidence: HTTP 302; non-callback redirect; no decoded JSON object (source: OAuth authorization endpoint (GET))  
+  Evidence: HTTP 400; Location absent; decoded JSON object; body error classified as invalid\_authorization\_details; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
+  Evidence: HTTP 400; Location absent; decoded JSON object; body error classified as invalid\_authorization\_details; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
+  Evidence: HTTP 400; Location absent; decoded JSON object; body error classified as invalid\_authorization\_details; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
+  Evidence: HTTP 400; Location absent; decoded JSON object; body error classified as invalid\_authorization\_details; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
+  Evidence: HTTP 400; Location absent; decoded JSON object; body error classified as invalid\_authorization\_details; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
+  Evidence: HTTP 400; Location absent; decoded JSON object; body error classified as invalid\_authorization\_details; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
+  Evidence: HTTP 400; Location absent; decoded JSON object; body error classified as invalid\_authorization\_details; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
 FAIL · AS-27b · Core line 2543 · AS-27b/authorization-family-typed-time-bounds@AS-27b  
   Core: Rejects a \`time\_range\` with no bound, a bound whose type does not match the field's format, an invalid bound, or a \`since\` not before \`until\`; the OAuth/RAR binding returns \`invalid\_authorization\_details\`.  
   Detail: A valid control was refused or a selected invalid request was not classified as public invalidity.  
   Evidence: A valid control was refused or a selected invalid request was not classified as public invalidity. (source: Matched authorization request decisions)  
   Evidence: HTTP 302; non-callback redirect; no decoded JSON object (source: OAuth authorization endpoint (GET))  
-  Evidence: HTTP 400; Location absent; decoded JSON object; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
-  Evidence: HTTP 400; Location absent; decoded JSON object; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
   Evidence: HTTP 302; non-callback redirect; no decoded JSON object (source: OAuth authorization endpoint (GET))  
-  Evidence: HTTP 400; Location absent; decoded JSON object; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
   Evidence: HTTP 302; non-callback redirect; no decoded JSON object (source: OAuth authorization endpoint (GET))  
-  Evidence: HTTP 400; Location absent; decoded JSON object; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
-  Evidence: HTTP 400; Location absent; decoded JSON object; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
   Evidence: HTTP 302; non-callback redirect; no decoded JSON object (source: OAuth authorization endpoint (GET))  
-  Evidence: HTTP 400; Location absent; decoded JSON object; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
-  Evidence: HTTP 400; Location absent; decoded JSON object; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
+  Evidence: HTTP 400; Location absent; decoded JSON object; body error classified as invalid\_authorization\_details; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
+  Evidence: HTTP 400; Location absent; decoded JSON object; body error classified as invalid\_authorization\_details; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
+  Evidence: HTTP 302; non-callback redirect; no decoded JSON object (source: OAuth authorization endpoint (GET))  
+  Evidence: HTTP 400; Location absent; decoded JSON object; body error classified as invalid\_authorization\_details; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
+  Evidence: HTTP 302; non-callback redirect; no decoded JSON object (source: OAuth authorization endpoint (GET))  
+  Evidence: HTTP 400; Location absent; decoded JSON object; body error classified as invalid\_authorization\_details; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
+  Evidence: HTTP 400; Location absent; decoded JSON object; body error classified as invalid\_authorization\_details; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
   Next step: Compare the observed detail with the cited Core rule, then rerun this case with --case.  
-FAIL · 6.11-16 · Core line 1202 · AS-27b/authorization-family-typed-time-bounds@6.11-16  
+PASS · 6.11-16 · Core line 1202 · AS-27b/authorization-family-typed-time-bounds@6.11-16  
   Core: A \`time\_range\` MUST contain \`since\`, \`until\`, or both.  
-  Detail: A valid control was refused or a selected invalid request was not classified as public invalidity.  
-  Evidence: A valid control was refused or a selected invalid request was not classified as public invalidity. (source: Matched authorization request decisions)  
+  Evidence: The valid controls were accepted and the selected invalid requests were refused. (source: Matched authorization request decisions)  
   Evidence: HTTP 302; non-callback redirect; no decoded JSON object (source: OAuth authorization endpoint (GET))  
-  Evidence: HTTP 400; Location absent; decoded JSON object; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
-  Evidence: HTTP 400; Location absent; decoded JSON object; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
   Evidence: HTTP 302; non-callback redirect; no decoded JSON object (source: OAuth authorization endpoint (GET))  
-  Evidence: HTTP 400; Location absent; decoded JSON object; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
-  Next step: Compare the observed detail with the cited Core rule, then rerun this case with --case.  
+  Evidence: HTTP 302; non-callback redirect; no decoded JSON object (source: OAuth authorization endpoint (GET))  
+  Evidence: HTTP 302; non-callback redirect; no decoded JSON object (source: OAuth authorization endpoint (GET))  
+  Evidence: HTTP 400; Location absent; decoded JSON object; body error classified as invalid\_authorization\_details; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
 FAIL · 6.11-17 · Core line 1202 · AS-27b/authorization-family-typed-time-bounds@6.11-17  
   Core: The AS MUST reject a \`time\_range\` with no bound, a bound of the wrong type, a bound that is not valid under \[Time constraint semantics\](\#time-constraint-semantics), or a \`since\` that is not before \`until\`.  
   Detail: A valid control was refused or a selected invalid request was not classified as public invalidity.  
   Evidence: A valid control was refused or a selected invalid request was not classified as public invalidity. (source: Matched authorization request decisions)  
   Evidence: HTTP 302; non-callback redirect; no decoded JSON object (source: OAuth authorization endpoint (GET))  
-  Evidence: HTTP 400; Location absent; decoded JSON object; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
-  Evidence: HTTP 400; Location absent; decoded JSON object; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
   Evidence: HTTP 302; non-callback redirect; no decoded JSON object (source: OAuth authorization endpoint (GET))  
-  Evidence: HTTP 400; Location absent; decoded JSON object; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
   Evidence: HTTP 302; non-callback redirect; no decoded JSON object (source: OAuth authorization endpoint (GET))  
-  Evidence: HTTP 400; Location absent; decoded JSON object; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
-  Evidence: HTTP 400; Location absent; decoded JSON object; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
   Evidence: HTTP 302; non-callback redirect; no decoded JSON object (source: OAuth authorization endpoint (GET))  
-  Evidence: HTTP 400; Location absent; decoded JSON object; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
-  Evidence: HTTP 400; Location absent; decoded JSON object; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
+  Evidence: HTTP 400; Location absent; decoded JSON object; body error classified as invalid\_authorization\_details; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
+  Evidence: HTTP 400; Location absent; decoded JSON object; body error classified as invalid\_authorization\_details; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
+  Evidence: HTTP 302; non-callback redirect; no decoded JSON object (source: OAuth authorization endpoint (GET))  
+  Evidence: HTTP 400; Location absent; decoded JSON object; body error classified as invalid\_authorization\_details; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
+  Evidence: HTTP 302; non-callback redirect; no decoded JSON object (source: OAuth authorization endpoint (GET))  
+  Evidence: HTTP 400; Location absent; decoded JSON object; body error classified as invalid\_authorization\_details; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
+  Evidence: HTTP 400; Location absent; decoded JSON object; body error classified as invalid\_authorization\_details; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
   Next step: Compare the observed detail with the cited Core rule, then rerun this case with --case.  
 FAIL · 6.R1202-1 · Core line 1202 · AS-27b/authorization-family-typed-time-bounds@6.R1202-1  
   Core: Time range bounds: Each bound MUST have the type of the stream's \`consent\_time\_field\`: a \`full-date\` for a \`date\` field, and a \`date-time\` for a \`date-time\` field.  
   Detail: A valid control was refused or a selected invalid request was not classified as public invalidity.  
   Evidence: A valid control was refused or a selected invalid request was not classified as public invalidity. (source: Matched authorization request decisions)  
   Evidence: HTTP 302; non-callback redirect; no decoded JSON object (source: OAuth authorization endpoint (GET))  
-  Evidence: HTTP 400; Location absent; decoded JSON object; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
-  Evidence: HTTP 400; Location absent; decoded JSON object; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
   Evidence: HTTP 302; non-callback redirect; no decoded JSON object (source: OAuth authorization endpoint (GET))  
-  Evidence: HTTP 400; Location absent; decoded JSON object; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
+  Evidence: HTTP 302; non-callback redirect; no decoded JSON object (source: OAuth authorization endpoint (GET))  
+  Evidence: HTTP 302; non-callback redirect; no decoded JSON object (source: OAuth authorization endpoint (GET))  
+  Evidence: HTTP 302; non-callback redirect; no decoded JSON object (source: OAuth authorization endpoint (GET))  
   Evidence: HTTP 302; non-callback redirect; no decoded JSON object (source: OAuth authorization endpoint (GET))  
   Next step: Compare the observed detail with the cited Core rule, then rerun this case with --case.  
 FAIL · 6.11-14 · Core line 1200 · AS-27b/authorization-family-typed-time-bounds@6.11-14  
@@ -2407,51 +2797,54 @@ FAIL · 6.11-14 · Core line 1200 · AS-27b/authorization-family-typed-time-boun
   Detail: A valid control was refused or a selected invalid request was not classified as public invalidity.  
   Evidence: A valid control was refused or a selected invalid request was not classified as public invalidity. (source: Matched authorization request decisions)  
   Evidence: HTTP 302; non-callback redirect; no decoded JSON object (source: OAuth authorization endpoint (GET))  
-  Evidence: HTTP 400; Location absent; decoded JSON object; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
-  Evidence: HTTP 400; Location absent; decoded JSON object; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
   Evidence: HTTP 302; non-callback redirect; no decoded JSON object (source: OAuth authorization endpoint (GET))  
-  Evidence: HTTP 400; Location absent; decoded JSON object; body error classified as invalid\_authorization\_details; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
+  Evidence: HTTP 302; non-callback redirect; no decoded JSON object (source: OAuth authorization endpoint (GET))  
+  Evidence: HTTP 302; non-callback redirect; no decoded JSON object (source: OAuth authorization endpoint (GET))  
+  Evidence: HTTP 302; non-callback redirect; no decoded JSON object (source: OAuth authorization endpoint (GET))  
   Next step: Compare the observed detail with the cited Core rule, then rerun this case with --case.  
 NOT-VERIFIED · 5.3-7 · Core line 792 · 5.3-7/authorization-family-unsupported-selection-parameter  
   Core: The AS MUST reject grants that request \`time\_range\` on a stream without a \`consent\_time\_field\`, or that request an unsupported selection parameter.  
   Missing input: Source declaration control for a stream whose selection supports only fields  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · AS-27f · Core line 2543 · AS-27f/authorization-family-time-constraint-type-follows-field-format@AS-27f  
+PASS · AS-27f · Core line 2543 · AS-27f/authorization-family-time-constraint-type-follows-field-format@AS-27f  
   Core: Sets \`time\_constraint.type\` from the field's format in the retained declaration.  
-  Missing input: Owner interaction location  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · AS-27e · Core line 2543 · AS-27f/authorization-family-time-constraint-type-follows-field-format@AS-27e  
+  Evidence: Each issued time\_constraint names its declared field and takes its type from that field's format. (source: Time-bounded grants over a date field and a date-time field)  
+  Evidence: HTTP 200; Location absent; decoded JSON object; access\_token present; refresh\_token absent; id\_token absent; code absent; error absent; request\_uri absent (source: OAuth token endpoint (POST))  
+PASS · AS-27e · Core line 2543 · AS-27f/authorization-family-time-constraint-type-follows-field-format@AS-27e  
   Core: Never converts or rounds a bound.  
-  Missing input: Owner interaction location  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · 7-1402-4 · Core line 1402 · AS-27f/authorization-family-time-constraint-type-follows-field-format@7-1402-4  
+  Evidence: Each issued bound is the bound the client sent, with its zone and fractional digits unchanged. (source: Time-bounded grants over a date field and a date-time field)  
+  Evidence: HTTP 200; Location absent; decoded JSON object; access\_token present; refresh\_token absent; id\_token absent; code absent; error absent; request\_uri absent (source: OAuth token endpoint (POST))  
+PASS · 7-1402-4 · Core line 1402 · AS-27f/authorization-family-time-constraint-type-follows-field-format@7-1402-4  
   Core: Frozen \`{ field, type, since?, until? }\` resolved from the retained declaration.  
-  Missing input: Owner interaction location  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · 7-1402-5 · Core line 1402 · AS-27f/authorization-family-time-constraint-type-follows-field-format@7-1402-5  
+  Evidence: Each issued time\_constraint is the frozen { field, type, since, until } of its declared time field. (source: Time-bounded grants over a date field and a date-time field)  
+  Evidence: HTTP 200; Location absent; decoded JSON object; access\_token present; refresh\_token absent; id\_token absent; code absent; error absent; request\_uri absent (source: OAuth token endpoint (POST))  
+PASS · 7-1402-5 · Core line 1402 · AS-27f/authorization-family-time-constraint-type-follows-field-format@7-1402-5  
   Core: \`field\` and \`type\` are required and at least one bound is present.  
-  Missing input: Owner interaction location  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · 7-1402-6 · Core line 1402 · AS-27f/authorization-family-time-constraint-type-follows-field-format@7-1402-6  
+  Evidence: Each issued time\_constraint names a field and a type, and carries at least one bound. (source: Time-bounded grants over a date field and a date-time field)  
+  Evidence: HTTP 200; Location absent; decoded JSON object; access\_token present; refresh\_token absent; id\_token absent; code absent; error absent; request\_uri absent (source: OAuth token endpoint (POST))  
+PASS · 7-1402-6 · Core line 1402 · AS-27f/authorization-family-time-constraint-type-follows-field-format@7-1402-6  
   Core: \`type\` is \`date\` or \`date-time\`; the AS sets it at issuance from the field's format in the retained declaration.  
-  Missing input: Owner interaction location  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · 7-1402-7 · Core line 1402 · AS-27f/authorization-family-time-constraint-type-follows-field-format@7-1402-7  
+  Evidence: Each issued time\_constraint takes its type from the format of its declared field. (source: Time-bounded grants over a date field and a date-time field)  
+  Evidence: HTTP 200; Location absent; decoded JSON object; access\_token present; refresh\_token absent; id\_token absent; code absent; error absent; request\_uri absent (source: OAuth token endpoint (POST))  
+PASS · 7-1402-7 · Core line 1402 · AS-27f/authorization-family-time-constraint-type-follows-field-format@7-1402-7  
   Core: Each bound has that type.  
-  Missing input: Owner interaction location  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · 6.R1202-5 · Core line 1202 · AS-27f/authorization-family-time-constraint-type-follows-field-format@6.R1202-5  
+  Evidence: Each issued bound has the type of its time\_constraint. (source: Time-bounded grants over a date field and a date-time field)  
+  Evidence: HTTP 200; Location absent; decoded JSON object; access\_token present; refresh\_token absent; id\_token absent; code absent; error absent; request\_uri absent (source: OAuth token endpoint (POST))  
+PASS · 6.R1202-5 · Core line 1202 · AS-27f/authorization-family-time-constraint-type-follows-field-format@6.R1202-5  
   Core: The AS MUST NOT convert or round a bound.  
-  Missing input: Owner interaction location  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · 6.R1262-4 · Core line 1262 · AS-27f/authorization-family-time-constraint-type-follows-field-format@6.R1262-4  
+  Evidence: Each issued bound is the bound the client sent, with its zone and fractional digits unchanged. (source: Time-bounded grants over a date field and a date-time field)  
+  Evidence: HTTP 200; Location absent; decoded JSON object; access\_token present; refresh\_token absent; id\_token absent; code absent; error absent; request\_uri absent (source: OAuth token endpoint (POST))  
+PASS · 6.R1262-4 · Core line 1262 · AS-27f/authorization-family-time-constraint-type-follows-field-format@6.R1262-4  
   Core: The AS MUST NOT convert or round a bound.  
-  Missing input: Owner interaction location  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
+  Evidence: Each issued bound is the bound the client sent, with its zone and fractional digits unchanged. (source: Time-bounded grants over a date field and a date-time field)  
+  Evidence: HTTP 200; Location absent; decoded JSON object; access\_token present; refresh\_token absent; id\_token absent; code absent; error absent; request\_uri absent (source: OAuth token endpoint (POST))  
 FAIL · AS-33 · Core line 2549 · AS-33/authorization-family-detail-metadata@AS-33  
   Core: Advertises \`https://pdpp.dev/data-access\` and \`https://pdpp.dev/grant-lifecycle\` in \`authorization\_details\_types\_supported\` and rejects unknown detail types, and a detail that carries a member it does not define.  
   Detail: The advertised Core types or the corresponding request validation did not match.  
   Evidence: The advertised Core types or the corresponding request validation did not match. (source: RFC 8414 metadata and authorization requests)  
+  Evidence: HTTP 400; Location absent; decoded JSON object; body error classified as invalid\_authorization\_details; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
+  Evidence: HTTP 400; Location absent; decoded JSON object; body error classified as invalid\_authorization\_details; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
+  Evidence: HTTP 400; Location absent; decoded JSON object; body error classified as invalid\_authorization\_details; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
   Next step: Compare the observed detail with the cited Core rule, then rerun this case with --case.  
 PASS · 8.4-1 · Core line 2022 · AS-33/authorization-family-detail-metadata@8.4-1  
   Core: An AS MUST advertise \`https://pdpp.dev/data-access\` in \`authorization\_details\_types\_supported\` in its OAuth authorization-server metadata.  
@@ -2460,64 +2853,49 @@ FAIL · 7.22-1 · Core line 1804 · AS-33/authorization-family-detail-metadata@7
   Core: Every AS MUST support this type and advertise it in \`authorization\_details\_types\_supported\`.  
   Detail: The grant-lifecycle type was not advertised, or a recovery request of that type was refused.  
   Evidence: The grant-lifecycle type was not advertised, or a recovery request of that type was refused. (source: RFC 8414 metadata and authorization requests)  
+  Evidence: HTTP 400; Location absent; decoded JSON object; body error classified as invalid\_authorization\_details; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
   Next step: Compare the observed detail with the cited Core rule, then rerun this case with --case.  
-FAIL · 6.9-7 · Core line 1166 · AS-33/authorization-family-detail-metadata@6.9-7  
+PASS · 6.9-7 · Core line 1166 · AS-33/authorization-family-detail-metadata@6.9-7  
   Core: Every AS MUST treat it as unsupported: it MUST NOT advertise it and MUST reject a request that carries it.  
-  Detail: The AS advertised the reserved AI-training identifier, or accepted a request carrying it.  
-  Evidence: The AS advertised the reserved AI-training identifier, or accepted a request carrying it. (source: RFC 8414 metadata and pushed requests)  
+  Evidence: The advertisement omits the reserved AI-training identifier, and a request carrying it is refused beside an accepted control. (source: RFC 8414 metadata and pushed requests)  
   Evidence: HTTP 302; non-callback redirect; no decoded JSON object (source: OAuth authorization endpoint (GET))  
-  Evidence: HTTP 302; non-callback redirect; no decoded JSON object (source: OAuth authorization endpoint (GET))  
-  Next step: Compare the observed detail with the cited Core rule, then rerun this case with --case.  
-FAIL · 6.9-7-mn · Core line 1166 · AS-33/authorization-family-detail-metadata@6.9-7-mn  
+  Evidence: HTTP 400; Location absent; decoded JSON object; body error classified as invalid\_authorization\_details; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
+PASS · 6.9-7-mn · Core line 1166 · AS-33/authorization-family-detail-metadata@6.9-7-mn  
   Core: Every AS MUST treat it as unsupported: it MUST NOT advertise it and MUST reject a request that carries it.  
-  Detail: The AS advertised the reserved AI-training identifier, or accepted a request carrying it.  
-  Evidence: The AS advertised the reserved AI-training identifier, or accepted a request carrying it. (source: RFC 8414 metadata and pushed requests)  
+  Evidence: The advertisement omits the reserved AI-training identifier, and a request carrying it is refused beside an accepted control. (source: RFC 8414 metadata and pushed requests)  
   Evidence: HTTP 302; non-callback redirect; no decoded JSON object (source: OAuth authorization endpoint (GET))  
-  Evidence: HTTP 302; non-callback redirect; no decoded JSON object (source: OAuth authorization endpoint (GET))  
-  Next step: Compare the observed detail with the cited Core rule, then rerun this case with --case.  
-FAIL · 7-1692-0 · Core line 1692 · AS-33/authorization-family-detail-metadata@7-1692-0  
+  Evidence: HTTP 400; Location absent; decoded JSON object; body error classified as invalid\_authorization\_details; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
+PASS · 7-1692-0 · Core line 1692 · AS-33/authorization-family-detail-metadata@7-1692-0  
   Core: Discovery. In the OAuth binding, the AS MUST advertise the operation as \`pdpp\_grant\_lifecycle\_endpoint\` in its RFC 8414 metadata.  
-  Detail: The metadata does not advertise pdpp\_grant\_lifecycle\_endpoint as a URL.  
-  Evidence: The metadata does not advertise pdpp\_grant\_lifecycle\_endpoint as a URL. (source: RFC 8414 metadata)  
-  Next step: Compare the observed detail with the cited Core rule, then rerun this case with --case.  
+  Evidence: The metadata advertises pdpp\_grant\_lifecycle\_endpoint as a URL. (source: RFC 8414 metadata)  
 PASS · O7-2 · Core line 2704 · AS-33/authorization-family-detail-metadata@O7-2  
   Core: Discovery does not advertise the unsupported value.  
   Evidence: Every processing permission the metadata advertises is accepted in a pushed request, and none is reserved. (source: RFC 8414 metadata and pushed requests)  
-FAIL · O7-1 · Core line 2704 · AS-33/authorization-family-detail-metadata@O7-1  
+PASS · O7-1 · Core line 2704 · AS-33/authorization-family-detail-metadata@O7-1  
   Core: The AS returns \`invalid\_authorization\_details\` and issues no replacement ordinary grant.  
-  Detail: The AS did not refuse the unsupported release permission with invalid\_authorization\_details, or issued a grant in its place.  
-  Evidence: The AS did not refuse the unsupported release permission with invalid\_authorization\_details, or issued a grant in its place. (source: OAuth pushed authorization request endpoint (POST))  
-  Evidence: HTTP 302; non-callback redirect; no decoded JSON object (source: OAuth authorization endpoint (GET))  
-  Next step: Compare the observed detail with the cited Core rule, then rerun this case with --case.  
-FAIL · 6.6-6 · Core line 1099 · 6.6-6/authorization-family-closed-detail-members@6.6-6  
+  Evidence: The unsupported release permission was refused with invalid\_authorization\_details and no grant. (source: OAuth pushed authorization request endpoint (POST))  
+  Evidence: HTTP 400; Location absent; decoded JSON object; body error classified as invalid\_authorization\_details; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
+PASS · 6.6-6 · Core line 1099 · 6.6-6/authorization-family-closed-detail-members@6.6-6  
   Core: The AS MUST NOT ignore the member.  
-  Detail: Unexpected authorization decisions. Valid accepted: true. Invalid classified: false.  
-  Evidence: Unexpected authorization decisions. Valid accepted: true. Invalid classified: false. (source: OAuth authorization requests)  
+  Evidence: Accepted 1 valid selections and classified 1 invalid selections. (source: OAuth authorization requests)  
   Evidence: HTTP 302; non-callback redirect; no decoded JSON object (source: OAuth authorization endpoint (GET))  
-  Evidence: HTTP 302; non-callback redirect; no decoded JSON object (source: OAuth authorization endpoint (GET))  
-  Next step: Compare the observed detail with the cited Core rule, then rerun this case with --case.  
-FAIL · 6.6-5 · Core line 1099 · 6.6-6/authorization-family-closed-detail-members@6.6-5  
+  Evidence: HTTP 400; Location absent; decoded JSON object; body error classified as invalid\_authorization\_details; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
+PASS · 6.6-5 · Core line 1099 · 6.6-6/authorization-family-closed-detail-members@6.6-5  
   Core: Unknown members. As RFC 9396 Section 5 requires, the AS MUST reject a detail that carries a member that neither Core nor a profile the AS supports defines for that detail type.  
-  Detail: Unexpected authorization decisions. Valid accepted: true. Invalid classified: false.  
-  Evidence: Unexpected authorization decisions. Valid accepted: true. Invalid classified: false. (source: OAuth authorization requests)  
+  Evidence: Accepted 1 valid selections and classified 1 invalid selections. (source: OAuth authorization requests)  
   Evidence: HTTP 302; non-callback redirect; no decoded JSON object (source: OAuth authorization endpoint (GET))  
-  Evidence: HTTP 302; non-callback redirect; no decoded JSON object (source: OAuth authorization endpoint (GET))  
-  Next step: Compare the observed detail with the cited Core rule, then rerun this case with --case.  
-FAIL · 6.11-4 · Core line 1188 · 6.11-4/authorization-family-sole-field-wildcard  
+  Evidence: HTTP 400; Location absent; decoded JSON object; body error classified as invalid\_authorization\_details; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
+PASS · 6.11-4 · Core line 1188 · 6.11-4/authorization-family-sole-field-wildcard  
   Core: \`\["\*"\]\` requests all permitted fields; \`\*\` MUST then be the only element.  
-  Detail: Unexpected authorization decisions. Valid accepted: false. Invalid classified: true, true.  
-  Evidence: Unexpected authorization decisions. Valid accepted: false. Invalid classified: true, true. (source: OAuth authorization requests)  
+  Evidence: Accepted 1 valid selections and classified 2 invalid selections. (source: OAuth authorization requests)  
+  Evidence: HTTP 302; non-callback redirect; no decoded JSON object (source: OAuth authorization endpoint (GET))  
   Evidence: HTTP 400; Location absent; decoded JSON object; body error classified as invalid\_authorization\_details; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
   Evidence: HTTP 400; Location absent; decoded JSON object; body error classified as invalid\_authorization\_details; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
-  Evidence: HTTP 400; Location absent; decoded JSON object; body error classified as invalid\_authorization\_details; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
-  Next step: Compare the observed detail with the cited Core rule, then rerun this case with --case.  
-FAIL · 6.11-5 · Core line 1190 · 6.11-5/authorization-family-resource-single-instance  
+PASS · 6.11-5 · Core line 1190 · 6.11-5/authorization-family-resource-single-instance  
   Core: The AS MUST reject a request that has \`resources\` and more than one \`instance\_ids\` entry for the stream; the OAuth/RAR binding returns RFC 9396 \`invalid\_authorization\_details\`.  
-  Detail: Unexpected authorization decisions. Valid accepted: true. Invalid classified: false.  
-  Evidence: Unexpected authorization decisions. Valid accepted: true. Invalid classified: false. (source: OAuth authorization requests)  
+  Evidence: Accepted 1 valid selections and classified 1 invalid selections. (source: OAuth authorization requests)  
   Evidence: HTTP 302; non-callback redirect; no decoded JSON object (source: OAuth authorization endpoint (GET))  
-  Evidence: HTTP 302; non-callback redirect; no decoded JSON object (source: OAuth authorization endpoint (GET))  
-  Next step: Compare the observed detail with the cited Core rule, then rerun this case with --case.  
+  Evidence: HTTP 400; Location absent; decoded JSON object; body error classified as invalid\_authorization\_details; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
 NOT-VERIFIED · AS-7a · Core line 2520 · AS-7a/authorization-family-attributed-claims-and-requester-display@AS-7a  
   Core: Renders requester identity metadata, declaration-authored data descriptions, structured policy declarations, and client-authored claims as semantically distinct categories during consent.  
   Missing input: Isolated requester metadata and trust control  
@@ -2680,7 +3058,7 @@ NOT-VERIFIED · 6.R1299-1 · Core line 1299 · AS-45/authorization-family-post-e
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
 NOT-VERIFIED · 5.10-8 · Core line 946 · 5.10-8/authorization-family-inert-client-review-text  
   Core: The AS MUST render them safely under the same requirement.  
-  Missing input: Captured HTML consent output  
+  Missing input: Owner interaction location  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
 NOT-VERIFIED · AS-52a · Core line 2568 · AS-52a/authorization-family-owner-independent-entry-points@AS-52a  
   Core: Applies \[Authorization privacy boundary\](\#authorization-privacy) to every supported authorization entry point.  
@@ -2748,7 +3126,7 @@ NOT-VERIFIED · 6.R1033-2 · Core line 1033 · 6.R1032-1/authorization-family-tr
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
 NOT-VERIFIED · 7.2-16 · Core line 1411 · 7.2-16/authorization-family-claims-and-bound-display-text-stay-outside-the-grant  
   Core: \`client\_claims\` and bound display text MUST remain outside the resolved grant and RS enforcement.  
-  Missing input: The decoded Core grant issued with this token. See AS-32/token-response-carries-granted-authorization-details.  
+  Missing input: A declaration display value bound in the approval artifact of this review  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
 NOT-VERIFIED · 7.3-4 · Core line 1417 · 7.3-4/authorization-family-issued-result-carries-every-listed-term  
   Core: The result MUST include source provenance, declaration revision, resolved streams, instance handles, fields, the frozen required-field subsets, resource and time constraints, recipient commitments, access mode, and processing permissions and grant expiry when present.  
@@ -2760,179 +3138,188 @@ NOT-VERIFIED · P3-1 · Core line 2669 · P3-1/authorization-family-prefinal-nar
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
 NOT-VERIFIED · AS-3a · Core line 2516 · AS-3a/authorization-family-complete-grant-and-protected-delivery@AS-3a  
   Core: For Core \`data-access\` details, issues grants that conform to the grant schema defined in Section 7 (normative field tables).  
-  Missing input: An owner review control that sets the grant expiry  
+  Missing input: Owner interaction location  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
 NOT-VERIFIED · AS-3b · Core line 2516 · AS-3a/authorization-family-complete-grant-and-protected-delivery@AS-3b  
   Core: The AS generates \`grant\_id\` and \`issued\_at\`; it resolves other grant fields from authenticated identities, the selection request, the accepted source declaration, eligible instance handles, user approval, AS policy, or AS-resolved client metadata.  
-  Missing input: An owner review control that sets the grant expiry  
+  Missing input: Owner interaction location  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
 NOT-VERIFIED · 7.2-2 · Core line 1405 · AS-3a/authorization-family-complete-grant-and-protected-delivery@7.2-2  
   Core: The AS MUST include \`required\_fields\` in every StreamGrant, including when its value is an empty array.  
-  Missing input: An owner review control that sets the grant expiry  
+  Missing input: Owner interaction location  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
 NOT-VERIFIED · 6.11-7 · Core line 1192 · AS-3a/authorization-family-complete-grant-and-protected-delivery@6.11-7  
   Core: The AS MUST include that set in the resolved \`fields\` allowlist.  
-  Missing input: An owner review control that sets the grant expiry  
+  Missing input: Owner interaction location  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
 NOT-VERIFIED · 6.11-8 · Core line 1192 · AS-3a/authorization-family-complete-grant-and-protected-delivery@6.11-8  
   Core: The AS MUST record that set as \`required\_fields\` in the issued StreamGrant.  
-  Missing input: An owner review control that sets the grant expiry  
+  Missing input: Owner interaction location  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
 NOT-VERIFIED · 6.11-13 · Core line 1198 · AS-3a/authorization-family-complete-grant-and-protected-delivery@6.11-13  
   Core: The resolved selection MUST contain at least one field for each retained stream.  
-  Missing input: An owner review control that sets the grant expiry  
+  Missing input: Owner interaction location  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
 NOT-VERIFIED · 7-1399-4 · Core line 1399 · AS-3a/authorization-family-complete-grant-and-protected-delivery@7-1399-4  
   Core: Unique non-empty resolved field allowlist, authoritative for RS enforcement.  
-  Missing input: An owner review control that sets the grant expiry  
+  Missing input: Owner interaction location  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
 NOT-VERIFIED · 7-1384-4 · Core line 1384 · AS-3a/authorization-family-complete-grant-and-protected-delivery@7-1384-4  
   Core: \`single\_use\` or \`continuous\`.  
-  Missing input: An owner review control that sets the grant expiry  
+  Missing input: Owner interaction location  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
 NOT-VERIFIED · 7-1378-4 · Core line 1378 · AS-3a/authorization-family-complete-grant-and-protected-delivery@7-1378-4  
   Core: Exactly \`{ id }\`.  
-  Missing input: An owner review control that sets the grant expiry  
+  Missing input: Owner interaction location  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
 NOT-VERIFIED · 7-1379-4 · Core line 1379 · AS-3a/authorization-family-complete-grant-and-protected-delivery@7-1379-4  
   Core: Exactly \`{ client\_id }\` or \`{ client\_id, client\_display }\`.  
-  Missing input: An owner review control that sets the grant expiry  
+  Missing input: Owner interaction location  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
 NOT-VERIFIED · 7-1379-5 · Core line 1379 · AS-3a/authorization-family-complete-grant-and-protected-delivery@7-1379-5  
   Core: \`client\_display\`, when retained, contains requester metadata presented during consent.  
-  Missing input: An owner review control that sets the grant expiry  
+  Missing input: Owner interaction location  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
 NOT-VERIFIED · 7-1379-7 · Core line 1379 · AS-3a/authorization-family-complete-grant-and-protected-delivery@7-1379-7  
   Core: A displayed \`policy\_uri\` or \`tos\_uri\` is retained as its exact URI target.  
-  Missing input: An owner review control that sets the grant expiry  
+  Missing input: Owner interaction location  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
 NOT-VERIFIED · 7-1380-4 · Core line 1380 · AS-3a/authorization-family-complete-grant-and-protected-delivery@7-1380-4  
   Core: Exact \`{ kind, id }\` retained from the accepted SourceDeclaration.  
-  Missing input: An owner review control that sets the grant expiry  
+  Missing input: Owner interaction location  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
 NOT-VERIFIED · 7-1385-5 · Core line 1385 · AS-3a/authorization-family-complete-grant-and-protected-delivery@7-1385-5  
   Core: Present only when non-empty; absent means none.  
-  Missing input: An owner review control that sets the grant expiry  
+  Missing input: Owner interaction location  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
 NOT-VERIFIED · 7-1386-5 · Core line 1386 · AS-3a/authorization-family-complete-grant-and-protected-delivery@7-1386-5  
   Core: Always expanded; no wildcards.  
-  Missing input: An owner review control that sets the grant expiry  
+  Missing input: Owner interaction location  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
 NOT-VERIFIED · 7-1390-4 · Core line 1390 · AS-3a/authorization-family-complete-grant-and-protected-delivery@7-1390-4  
   Core: Present only when representatives approved on the subject's behalf.  
-  Missing input: An owner review control that sets the grant expiry  
+  Missing input: Owner interaction location  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
 NOT-VERIFIED · 7-1391-7 · Core line 1391 · AS-3a/authorization-family-complete-grant-and-protected-delivery@7-1391-7  
   Core: A processing permission is carried only in \`processing\_permissions\`, never in \`extensions\`.  
-  Missing input: An owner review control that sets the grant expiry  
+  Missing input: Owner interaction location  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
 NOT-VERIFIED · 7-1397-5 · Core line 1397 · AS-3a/authorization-family-complete-grant-and-protected-delivery@7-1397-5  
   Core: Always concrete; no wildcards in issued grants.  
-  Missing input: An owner review control that sets the grant expiry  
+  Missing input: Owner interaction location  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
 NOT-VERIFIED · 7-1398-4 · Core line 1398 · AS-3a/authorization-family-complete-grant-and-protected-delivery@7-1398-4  
   Core: Unique non-empty opaque instance handles.  
-  Missing input: An owner review control that sets the grant expiry  
+  Missing input: Owner interaction location  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
 NOT-VERIFIED · 7-1399-6 · Core line 1399 · AS-3a/authorization-family-complete-grant-and-protected-delivery@7-1399-6  
   Core: Top-level field names only.  
-  Missing input: An owner review control that sets the grant expiry  
+  Missing input: Owner interaction location  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
 NOT-VERIFIED · 7-1375-5 · Core line 1375 · AS-3a/authorization-family-complete-grant-and-protected-delivery@7-1375-5  
   Core: This contract requires exactly \`0.1.0\`.  
-  Missing input: An owner review control that sets the grant expiry  
+  Missing input: Owner interaction location  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
 NOT-VERIFIED · 7-1383-5 · Core line 1383 · AS-3a/authorization-family-complete-grant-and-protected-delivery@7-1383-5  
   Core: Present whenever \`purpose\_code\` is outside Appendix A.  
-  Missing input: An owner review control that sets the grant expiry  
+  Missing input: Owner interaction location  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
 NOT-VERIFIED · 7-1385-4 · Core line 1385 · AS-3a/authorization-family-complete-grant-and-protected-delivery@7-1385-4  
   Core: The exact set of processing permissions the owner approved, as unique absolute URIs.  
-  Missing input: An owner review control that sets the grant expiry  
+  Missing input: Owner interaction location  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
 NOT-VERIFIED · 7-1389-5 · Core line 1389 · AS-3a/authorization-family-complete-grant-and-protected-delivery@7-1389-5  
   Core: Required when \`processing\_permissions\` includes \`https://pdpp.dev/processing/ai\_training\`.  
-  Missing input: An owner review control that sets the grant expiry  
+  Missing input: Owner interaction location  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
 NOT-VERIFIED · 7-1391-6 · Core line 1391 · AS-3a/authorization-family-complete-grant-and-protected-delivery@7-1391-6  
   Core: An extension cannot widen what the grant authorizes or weaken Core semantics.  
-  Missing input: An owner review control that sets the grant expiry  
+  Missing input: Owner interaction location  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
 NOT-VERIFIED · AS-4 · Core line 2517 · AS-4/authorization-family-expanded-wildcard-and-preset  
   Core: Expands wildcards and selection presets into explicit stream names, fields, per-stream instance handles, resources, and frozen time constraints before issuing the grant.  
-  Missing input: The decoded Core grant issued with this token. See AS-32/token-response-carries-granted-authorization-details.  
+  Missing input: An owner review of the pending request (review answered 400)  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · AS-11a · Core line 2524 · AS-11a/authorization-family-canonical-resource-keys@AS-11a  
+FAIL · AS-11a · Core line 2524 · AS-11a/authorization-family-canonical-resource-keys@AS-11a  
   Core: Validates stream/field/view/resource-id shape at grant issuance.  
-  Missing input: The decoded Core grant issued with this token. See AS-32/token-response-carries-granted-authorization-details.  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
+  Detail: A compound key changed during issuance or a noncanonical spelling reached review.  
+  Evidence: A compound key changed during issuance or a noncanonical spelling reached review. (source: PAR and OAuth results against the two-component key declaration)  
+  Evidence: HTTP 200; Location absent; decoded JSON object; access\_token present; refresh\_token absent; id\_token absent; code absent; error absent; request\_uri absent (source: OAuth token endpoint (POST))  
+  Evidence: HTTP 200; Location absent; decoded JSON object; access\_token present; refresh\_token absent; id\_token absent; code absent; error absent; request\_uri absent (source: OAuth token endpoint (POST))  
+  Next step: Compare the observed detail with the cited Core rule, then rerun this case with --case.  
 NOT-VERIFIED · AS-11b · Core line 2524 · AS-11a/authorization-family-canonical-resource-keys@AS-11b  
   Core: Rejects \`resources\` on a stream with more than one instance.  
-  Missing input: The decoded Core grant issued with this token. See AS-32/token-response-carries-granted-authorization-details.  
+  Missing input: Observation of AS-11b: Two independently observed eligible instances on one stream, to name in one valid resources request.  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · AS-11c · Core line 2524 · AS-11a/authorization-family-canonical-resource-keys@AS-11c  
+FAIL · AS-11c · Core line 2524 · AS-11a/authorization-family-canonical-resource-keys@AS-11c  
   Core: Rejects \`resources\` entries that are not canonical under Section 4 and does not percent-decode JSON \`resources\` values.  
-  Missing input: The decoded Core grant issued with this token. See AS-32/token-response-carries-granted-authorization-details.  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · 4.6-7a · Core line 402 · AS-11a/authorization-family-canonical-resource-keys@4.6-7a  
+  Detail: A compound key changed during issuance or a noncanonical spelling reached review.  
+  Evidence: A compound key changed during issuance or a noncanonical spelling reached review. (source: PAR and OAuth results against the two-component key declaration)  
+  Evidence: HTTP 200; Location absent; decoded JSON object; access\_token present; refresh\_token absent; id\_token absent; code absent; error absent; request\_uri absent (source: OAuth token endpoint (POST))  
+  Evidence: HTTP 200; Location absent; decoded JSON object; access\_token present; refresh\_token absent; id\_token absent; code absent; error absent; request\_uri absent (source: OAuth token endpoint (POST))  
+  Next step: Compare the observed detail with the cited Core rule, then rerun this case with --case.  
+PASS · 4.6-7a · Core line 402 · AS-11a/authorization-family-canonical-resource-keys@4.6-7a  
   Core: Within JSON, \`resources\[\]\` entries and response record \`id\` values carry the canonical key string without percent-encoding, and the AS and RS MUST NOT percent-decode them.  
-  Missing input: The decoded Core grant issued with this token. See AS-32/token-response-carries-granted-authorization-details.  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · 7-1403-4 · Core line 1403 · AS-11a/authorization-family-canonical-resource-keys@7-1403-4  
+  Evidence: The issued resources hold the canonical key and the percent-literal key exactly as sent. (source: Issued resources for the canonical key and the percent-literal key)  
+  Evidence: HTTP 200; Location absent; decoded JSON object; access\_token present; refresh\_token absent; id\_token absent; code absent; error absent; request\_uri absent (source: OAuth token endpoint (POST))  
+  Evidence: HTTP 200; Location absent; decoded JSON object; access\_token present; refresh\_token absent; id\_token absent; code absent; error absent; request\_uri absent (source: OAuth token endpoint (POST))  
+PASS · 7-1403-4 · Core line 1403 · AS-11a/authorization-family-canonical-resource-keys@7-1403-4  
   Core: Authorized record IDs in canonical key string encoding.  
-  Missing input: The decoded Core grant issued with this token. See AS-32/token-response-carries-granted-authorization-details.  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · 7-1403-5 · Core line 1403 · AS-11a/authorization-family-canonical-resource-keys@7-1403-5  
+  Evidence: The issued resources stay the canonical key strings, and the literal spelling is kept as written. (source: Issued resources of the two-component key declaration)  
+  Evidence: HTTP 200; Location absent; decoded JSON object; access\_token present; refresh\_token absent; id\_token absent; code absent; error absent; request\_uri absent (source: OAuth token endpoint (POST))  
+  Evidence: HTTP 200; Location absent; decoded JSON object; access\_token present; refresh\_token absent; id\_token absent; code absent; error absent; request\_uri absent (source: OAuth token endpoint (POST))  
+PASS · 7-1403-5 · Core line 1403 · AS-11a/authorization-family-canonical-resource-keys@7-1403-5  
   Core: Present only when \`instance\_ids\` has exactly one handle.  
-  Missing input: The decoded Core grant issued with this token. See AS-32/token-response-carries-granted-authorization-details.  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
+  Evidence: Each issued stream that carries resources lists exactly one instance handle. (source: Issued resources and instance handles)  
+  Evidence: HTTP 200; Location absent; decoded JSON object; access\_token present; refresh\_token absent; id\_token absent; code absent; error absent; request\_uri absent (source: OAuth token endpoint (POST))  
+  Evidence: HTTP 200; Location absent; decoded JSON object; access\_token present; refresh\_token absent; id\_token absent; code absent; error absent; request\_uri absent (source: OAuth token endpoint (POST))  
 NOT-VERIFIED · AS-13a · Core line 2526 · AS-13a/authorization-family-resolved-views-and-frozen-sort@AS-13a  
   Core: Resolves view names to field lists at issuance time; stores resolved \`fields\` and \`required\_fields\` in the \`StreamGrant\`.  
-  Missing input: Owner interaction location  
+  Missing input: An owner review of the pending request (review answered 400)  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
 NOT-VERIFIED · AS-13b · Core line 2526 · AS-13a/authorization-family-resolved-views-and-frozen-sort@AS-13b  
   Core: Freezes \`cursor\_field\` as \`sort\_field\` when its format is \`date\` or \`date-time\` and the grant includes it; otherwise omits \`sort\_field\`.  
-  Missing input: Owner interaction location  
+  Missing input: An owner review of the pending request (review answered 400)  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
 NOT-VERIFIED · 5.3-4 · Core line 789 · AS-13a/authorization-family-resolved-views-and-frozen-sort@5.3-4  
   Core: For client reads, the AS MUST freeze it as \`sort\_field\` when its schema format is \`date\` or \`date-time\` and the grant includes it.  
-  Missing input: Owner interaction location  
+  Missing input: An owner review of the pending request (review answered 400)  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
 NOT-VERIFIED · 7-1401-4 · Core line 1401 · AS-13a/authorization-family-resolved-views-and-frozen-sort@7-1401-4  
   Core: The declared \`cursor\_field\` when its schema format is \`date\` or \`date-time\` and \`fields\` includes it; otherwise absent.  
-  Missing input: Owner interaction location  
+  Missing input: An owner review of the pending request (review answered 400)  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
 NOT-VERIFIED · 7-1399-5 · Core line 1399 · AS-13a/authorization-family-resolved-views-and-frozen-sort@7-1399-5  
   Core: Includes every \`required\_fields\` entry.  
-  Missing input: Owner interaction location  
+  Missing input: An owner review of the pending request (review answered 400)  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
 NOT-VERIFIED · 7-1400-4 · Core line 1400 · AS-13a/authorization-family-resolved-views-and-frozen-sort@7-1400-4  
   Core: Unique top-level field names forming the schema-required consent floor frozen from the retained declaration.  
-  Missing input: Owner interaction location  
+  Missing input: An owner review of the pending request (review answered 400)  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
 NOT-VERIFIED · 7-1400-5 · Core line 1400 · AS-13a/authorization-family-resolved-views-and-frozen-sort@7-1400-5  
   Core: Every entry is also in \`fields\`.  
-  Missing input: Owner interaction location  
+  Missing input: An owner review of the pending request (review answered 400)  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
 NOT-VERIFIED · 6.11-7 · Core line 1192 · AS-13a/authorization-family-resolved-views-and-frozen-sort@6.11-7  
   Core: The AS MUST include that set in the resolved \`fields\` allowlist.  
-  Missing input: Owner interaction location  
+  Missing input: An owner review of the pending request (review answered 400)  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
 NOT-VERIFIED · 6.11-8 · Core line 1192 · AS-13a/authorization-family-resolved-views-and-frozen-sort@6.11-8  
   Core: The AS MUST record that set as \`required\_fields\` in the issued StreamGrant.  
-  Missing input: Owner interaction location  
+  Missing input: An owner review of the pending request (review answered 400)  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
 NOT-VERIFIED · 6.11-13 · Core line 1198 · AS-13a/authorization-family-resolved-views-and-frozen-sort@6.11-13  
   Core: The resolved selection MUST contain at least one field for each retained stream.  
-  Missing input: Owner interaction location  
+  Missing input: An owner review of the pending request (review answered 400)  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
 NOT-VERIFIED · 8.3-9 · Core line 2008 · AS-13a/authorization-family-resolved-views-and-frozen-sort@8.3-9  
   Core: For a Core client token, the AS MUST include each stream's \`required\_fields\` in the grant within \`authorization\_details\`.  
-  Missing input: Owner interaction location  
+  Missing input: An owner review of the pending request (review answered 400)  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
 NOT-VERIFIED · 7.2-2 · Core line 1405 · AS-13a/authorization-family-resolved-views-and-frozen-sort@7.2-2  
   Core: The AS MUST include \`required\_fields\` in every StreamGrant, including when its value is an empty array.  
-  Missing input: Owner interaction location  
+  Missing input: An owner review of the pending request (review answered 400)  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
 NOT-VERIFIED · AS-15a · Core line 2528 · AS-15a/authorization-family-exact-review-and-stale-approval@AS-15a  
   Core: For Core \`data-access\` details, resolves omitted instance IDs before the final approval surface.  
@@ -2982,204 +3369,201 @@ NOT-VERIFIED · 7-1381-4 · Core line 1381 · AS-16a/authorization-family-retain
   Core: \`{ version }\` records the opaque revision of the exact declaration snapshot used for consent and issuance.  
   Missing input: Install the next synthetic declaration  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · AS-24a · Core line 2540 · AS-24a/authorization-family-independent-grant-identities@AS-24a  
+PASS · AS-24a · Core line 2540 · AS-24a/authorization-family-independent-grant-identities@AS-24a  
   Core: For Core \`data-access\` details, lets the owner approve or decline each detail of a request on its own.  
-  Missing input: The decoded Core grant issued with this token. See AS-32/token-response-carries-granted-authorization-details.  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · AS-24b · Core line 2540 · AS-24a/authorization-family-independent-grant-identities@AS-24b  
+  Evidence: Two approvals with the same subject, source and purpose produced distinct grants, with no combined result. (source: Independent approvals, one decline and a multi-detail request without a companion)  
+PASS · AS-24b · Core line 2540 · AS-24a/authorization-family-independent-grant-identities@AS-24b  
   Core: Issues one grant for each approved, resolved detail, covering one subject, one source, and one purpose, with its own lifecycle.  
-  Missing input: The decoded Core grant issued with this token. See AS-32/token-response-carries-granted-authorization-details.  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · AS-24c · Core line 2540 · AS-24a/authorization-family-independent-grant-identities@AS-24c  
+  Evidence: Two approvals with the same subject, source and purpose produced distinct grants, with no combined result. (source: Independent approvals, one decline and a multi-detail request without a companion)  
+PASS · AS-24c · Core line 2540 · AS-24a/authorization-family-independent-grant-identities@AS-24c  
   Core: Identifies grants by \`grant\_id\` and does not treat subject, source, and purpose as a grant key.  
-  Missing input: The decoded Core grant issued with this token. See AS-32/token-response-carries-granted-authorization-details.  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · 7-1376-4 · Core line 1376 · AS-24a/authorization-family-independent-grant-identities@7-1376-4  
+  Evidence: Two approvals with the same subject, source and purpose produced distinct grants, with no combined result. (source: Independent approvals, one decline and a multi-detail request without a companion)  
+PASS · 7-1376-4 · Core line 1376 · AS-24a/authorization-family-independent-grant-identities@7-1376-4  
   Core: Unique identifier.  
-  Missing input: The decoded Core grant issued with this token. See AS-32/token-response-carries-granted-authorization-details.  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · AS-28a · Core line 2544 · AS-28a/authorization-family-reviewed-time-meaning-and-bounds@AS-28a  
+  Evidence: Each grant carries a non-empty grant\_id, and the two approvals issued different identifiers. (source: Grants issued by two independent approvals)  
+  Evidence: HTTP 200; Location absent; decoded JSON object; access\_token present; refresh\_token absent; id\_token absent; code absent; error absent; request\_uri absent (source: OAuth token endpoint (POST))  
+  Evidence: HTTP 200; Location absent; decoded JSON object; access\_token present; refresh\_token absent; id\_token absent; code absent; error absent; request\_uri absent (source: OAuth token endpoint (POST))  
+FAIL · AS-28a · Core line 2544 · AS-28a/authorization-family-reviewed-time-meaning-and-bounds@AS-28a  
   Core: For each time-bounded stream, renders the exact bounds with their inclusive and exclusive meaning and the declared meaning of the field.  
-  Missing input: The decoded Core grant issued with this token. See AS-32/token-response-carries-granted-authorization-details.  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
+  Detail: The review or resulting grant lost a bound, field meaning or continuous-window disclosure.  
+  Evidence: The review or resulting grant lost a bound, field meaning or continuous-window disclosure. (source: Time-bounded continuous consent, artifact and grant)  
+  Next step: Compare the observed detail with the cited Core rule, then rerun this case with --case.  
 NOT-VERIFIED · AS-28b · Core line 2544 · AS-28a/authorization-family-reviewed-time-meaning-and-bounds@AS-28b  
   Core: Shows a relative label only when it has verified it for those bounds.  
-  Missing input: The decoded Core grant issued with this token. See AS-32/token-response-carries-granted-authorization-details.  
+  Missing input: Observation of AS-28b: A rendered relative label with a frozen clock and time zone, and an owner artifact or adapter record that the AS verified the label for the bounds shown.  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · AS-28c · Core line 2544 · AS-28a/authorization-family-reviewed-time-meaning-and-bounds@AS-28c  
+FAIL · AS-28c · Core line 2544 · AS-28a/authorization-family-reviewed-time-meaning-and-bounds@AS-28c  
   Core: Discloses that matched records can contain data from outside the bounds when the stream declares \`consent\_time\_content\_may\_exceed: true\`.  
-  Missing input: The decoded Core grant issued with this token. See AS-32/token-response-carries-granted-authorization-details.  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · AS-28d · Core line 2544 · AS-28a/authorization-family-reviewed-time-meaning-and-bounds@AS-28d  
+  Detail: The review or resulting grant lost a bound, field meaning or continuous-window disclosure.  
+  Evidence: The review or resulting grant lost a bound, field meaning or continuous-window disclosure. (source: Time-bounded continuous consent, artifact and grant)  
+  Next step: Compare the observed detail with the cited Core rule, then rerun this case with --case.  
+FAIL · AS-28d · Core line 2544 · AS-28a/authorization-family-reviewed-time-meaning-and-bounds@AS-28d  
   Core: For a \`continuous\` grant, discloses that the client can see records leave the window.  
-  Missing input: The decoded Core grant issued with this token. See AS-32/token-response-carries-granted-authorization-details.  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
+  Detail: The review or resulting grant lost a bound, field meaning or continuous-window disclosure.  
+  Evidence: The review or resulting grant lost a bound, field meaning or continuous-window disclosure. (source: Time-bounded continuous consent, artifact and grant)  
+  Next step: Compare the observed detail with the cited Core rule, then rerun this case with --case.  
 NOT-VERIFIED · 5.R879-1 · Core line 879 · 5.R879-1/authorization-family-consent-time-meaning-rendered  
   Core: Rendering: The \`consent\_time\_field\` MUST be rendered in human-readable consent UX, with the declared meaning of the field.  
-  Missing input: The decoded Core grant issued with this token. See AS-32/token-response-carries-granted-authorization-details.  
+  Missing input: Captured consent output  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
 NOT-VERIFIED · AS-29a · Core line 2545 · AS-29a/authorization-family-pairwise-identifiers@AS-29a  
   Core: Gives each client pairwise identifiers: \`subject.id\`, \`grantors\[\].id\`, instance handles, and any ID Token \`sub\` differ between clients for the same subject, grantor, or instance.  
-  Missing input: The decoded Core grant issued with this token. See AS-32/token-response-carries-granted-authorization-details.  
+  Missing input: Observation of AS-29a: A representative grant and an ID Token, to compare grantors\[\].id and the token's sub across clients.  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
 NOT-VERIFIED · AS-29b · Core line 2545 · AS-29a/authorization-family-pairwise-identifiers@AS-29b  
   Core: They stay the same for one client, are never reassigned, and cannot be reversed by a client.  
-  Missing input: The decoded Core grant issued with this token. See AS-32/token-response-carries-granted-authorization-details.  
+  Missing input: Observation of AS-29b: The AS's account of how it derives each identifier; no exchange shows a client cannot reverse one.  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
 NOT-VERIFIED · AS-29c · Core line 2545 · AS-29a/authorization-family-pairwise-identifiers@AS-29c  
   Core: Sets ID Token \`sub\` to the authenticated person's identifier, which is a grantor's identifier when a representative authenticates.  
-  Missing input: The decoded Core grant issued with this token. See AS-32/token-response-carries-granted-authorization-details.  
+  Missing input: Observation of AS-29c: A controlled representative login and the signed ID Token issued to it.  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
 NOT-VERIFIED · AS-29d · Core line 2545 · AS-29a/authorization-family-pairwise-identifiers@AS-29d  
   Core: Uses a globally resolvable \`subject.id\` only when the owner explicitly chooses to disclose it to that client, and binds that identifier and the client into the final approval artifact and retained consent evidence.  
-  Missing input: The decoded Core grant issued with this token. See AS-32/token-response-carries-granted-authorization-details.  
+  Missing input: Observation of AS-29d: An owner choice to disclose a global subject identifier to one client, with the consent evidence retained for that choice.  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · AS-29e · Core line 2545 · AS-29a/authorization-family-pairwise-identifiers@AS-29e  
+FAIL · AS-29e · Core line 2545 · AS-29a/authorization-family-pairwise-identifiers@AS-29e  
   Core: Returns an internal subject identifier and \`pdpp\_instance\_bindings\` only to the RS.  
-  Missing input: The decoded Core grant issued with this token. See AS-32/token-response-carries-granted-authorization-details.  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · 7-1378-6 · Core line 1378 · AS-29a/authorization-family-pairwise-identifiers@7-1378-6  
+  Detail: The client-facing token body revealed the internal subject identifier or pdpp\_instance\_bindings.  
+  Evidence: The client-facing token body revealed the internal subject identifier or pdpp\_instance\_bindings. (source: The token body and the RS observation)  
+  Next step: Compare the observed detail with the cited Core rule, then rerun this case with --case.  
+PASS · 7-1378-6 · Core line 1378 · AS-29a/authorization-family-pairwise-identifiers@7-1378-6  
   Core: It is the subject's pairwise identifier for the grant's client (see \[Pairwise identifiers\](\#pairwise-identifiers)).  
-  Missing input: The decoded Core grant issued with this token. See AS-32/token-response-carries-granted-authorization-details.  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
+  Evidence: The subject.id is the same for one client and differs for a second client. (source: Two client-facing grant series)  
 NOT-VERIFIED · 7.4-2b · Core line 1429 · AS-29a/authorization-family-pairwise-identifiers@7.4-2b  
   Core: It MUST give one client the same identifier for that subject, grantor, or instance in every grant and response, and MUST NOT reassign the identifier to another subject, grantor, or instance.  
-  Missing input: The decoded Core grant issued with this token. See AS-32/token-response-carries-granted-authorization-details.  
+  Missing input: Observation of 7.4-2b: A second synthetic subject, to show the AS never reassigns an identifier to another subject.  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
 NOT-VERIFIED · 7-1398-5 · Core line 1398 · AS-29a/authorization-family-pairwise-identifiers@7-1398-5  
   Core: A handle is scoped to issuer, subject, and client, is unique across sources, names the same instance in every stream of its source, and is pairwise (see \[Pairwise identifiers\](\#pairwise-identifiers)).  
-  Missing input: The decoded Core grant issued with this token. See AS-32/token-response-carries-granted-authorization-details.  
+  Missing input: Observation of 7-1398-5: More than one source and stream under one subject, to show instance handles are unique and scoped.  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
 NOT-VERIFIED · 7-1390-4 · Core line 1390 · AS-29a/authorization-family-pairwise-identifiers@7-1390-4  
   Core: Present only when representatives approved on the subject's behalf.  
-  Missing input: The decoded Core grant issued with this token. See AS-32/token-response-carries-granted-authorization-details.  
+  Missing input: Observation of 7-1390-4: AS-29a/authorization-family-pairwise-identifiers returned no outcome for it  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
 NOT-VERIFIED · 7-1390-10 · Core line 1390 · AS-29a/authorization-family-pairwise-identifiers@7-1390-10  
   Core: Like \`subject.id\`, it is pairwise for the grant's client (see \[Pairwise identifiers\](\#pairwise-identifiers)).  
-  Missing input: The decoded Core grant issued with this token. See AS-32/token-response-carries-granted-authorization-details.  
+  Missing input: Observation of 7-1390-10: AS-29a/authorization-family-pairwise-identifiers returned no outcome for it  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
 NOT-VERIFIED · AS-30a · Core line 2546 · AS-30a/authorization-family-field-and-time-minima@AS-30a  
   Core: Resolves each request as \[Request resolution\](\#request-resolution) defines before final approval.  
-  Missing input: Owner interaction location  
+  Missing input: An owner narrowing control on Account's consent routes (they forward instance choices only)  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
 NOT-VERIFIED · AS-30b · Core line 2546 · AS-30a/authorization-family-field-and-time-minima@AS-30b  
   Core: Treats requested instances, resources, time bounds, and the field ceiling as upper limits, never narrows below schema-required fields, and adds nothing to compensate for a refused selection.  
-  Missing input: Owner interaction location  
+  Missing input: An owner narrowing control on Account's consent routes (they forward instance choices only)  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
 NOT-VERIFIED · AS-30c · Core line 2546 · AS-30a/authorization-family-field-and-time-minima@AS-30c  
   Core: Checks required streams and each retained stream's \`minimum\` before issuing a grant or client token.  
-  Missing input: Owner interaction location  
+  Missing input: An owner narrowing control on Account's consent routes (they forward instance choices only)  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
 NOT-VERIFIED · 6.11-1a · Core line 1183 · AS-30a/authorization-family-field-and-time-minima@6.11-1a  
   Core: The AS MUST omit a declined optional stream from the grant and MUST retain a \`required\` stream or refuse issuance.  
-  Missing input: Owner interaction location  
+  Missing input: An owner narrowing control on Account's consent routes (they forward instance choices only)  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
 NOT-VERIFIED · 6.11-1b · Core line 1183 · AS-30a/authorization-family-field-and-time-minima@6.11-1b  
   Core: The AS MUST omit a declined optional stream from the grant and MUST retain a \`required\` stream or refuse issuance.  
-  Missing input: Owner interaction location  
+  Missing input: An owner narrowing control on Account's consent routes (they forward instance choices only)  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
 NOT-VERIFIED · 6.11-2 · Core line 1183 · AS-30a/authorization-family-field-and-time-minima@6.11-2  
   Core: If no stream remains, the AS MUST refuse issuance with \`access\_denied\`.  
-  Missing input: Owner interaction location  
+  Missing input: An owner narrowing control on Account's consent routes (they forward instance choices only)  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
 NOT-VERIFIED · 6.11-9 · Core line 1192 · AS-30a/authorization-family-field-and-time-minima@6.11-9  
   Core: The AS MUST NOT derive \`required\_fields\` from \`minimum.fields\`, stream \`necessity\`, current records, or a later declaration revision.  
-  Missing input: Owner interaction location  
+  Missing input: An owner narrowing control on Account's consent routes (they forward instance choices only)  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
 NOT-VERIFIED · 6.14-5 · Core line 1250 · AS-30a/authorization-family-field-and-time-minima@6.14-5  
   Core: It MUST retain each required stream or refuse the authorization.  
-  Missing input: Owner interaction location  
+  Missing input: An owner narrowing control on Account's consent routes (they forward instance choices only)  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
 NOT-VERIFIED · 4.3-6a · Core line 286 · AS-30a/authorization-family-field-and-time-minima@4.3-6a  
   Core: If envelope disclosure is unacceptable, the AS MUST omit an optional stream or refuse issuance for a required stream.  
-  Missing input: Owner interaction location  
+  Missing input: An owner narrowing control on Account's consent routes (they forward instance choices only)  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
 NOT-VERIFIED · 4.3-6b · Core line 286 · AS-30a/authorization-family-field-and-time-minima@4.3-6b  
   Core: If envelope disclosure is unacceptable, the AS MUST omit an optional stream or refuse issuance for a required stream.  
-  Missing input: Owner interaction location  
+  Missing input: An owner narrowing control on Account's consent routes (they forward instance choices only)  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
 NOT-VERIFIED · 6.15-4 · Core line 1260 · AS-30a/authorization-family-field-and-time-minima@6.15-4  
   Core: For a retained stream, the AS MUST include every \`minimum.fields\` member in the resolved field selection.  
-  Missing input: Owner interaction location  
+  Missing input: An owner narrowing control on Account's consent routes (they forward instance choices only)  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
 NOT-VERIFIED · 6.15-10 · Core line 1262 · AS-30a/authorization-family-field-and-time-minima@6.15-10  
   Core: It MUST resolve a retained stream to a time window containing the entire minimum window.  
-  Missing input: Owner interaction location  
+  Missing input: An owner narrowing control on Account's consent routes (they forward instance choices only)  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
 NOT-VERIFIED · 6.15-11 · Core line 1266 · AS-30a/authorization-family-field-and-time-minima@6.15-11  
   Core: The AS MUST refuse issuance if an owner-approved required stream cannot meet its minimum.  
-  Missing input: Owner interaction location  
+  Missing input: An owner narrowing control on Account's consent routes (they forward instance choices only)  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
 NOT-VERIFIED · AS-30d · Core line 2546 · AS-30d/authorization-family-unmet-minimum-is-access-denied@AS-30d  
   Core: Reports an unmet minimum on a required stream as \`access\_denied\` and a malformed \`minimum\` as \`invalid\_authorization\_details\`.  
-  Missing input: Owner interaction location  
+  Missing input: An owner narrowing control on Account's consent routes (they forward instance choices only)  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
 NOT-VERIFIED · 6.15-12 · Core line 1266 · AS-30d/authorization-family-unmet-minimum-is-access-denied@6.15-12  
   Core: The OAuth binding MUST report this refusal as \`access\_denied\`.  
-  Missing input: Owner interaction location  
+  Missing input: An owner narrowing control on Account's consent routes (they forward instance choices only)  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · AS-31a · Core line 2547 · AS-31a/authorization-family-request-commitments-and-retention-shape@AS-31a  
+FAIL · AS-31a · Core line 2547 · AS-31a/authorization-family-request-commitments-and-retention-shape@AS-31a  
   Core: Resolves purpose and retention only from the current request or recipient-authorized standing terms, and retains the evidence identifying those terms with the consent evidence.  
-  Missing input: The decoded Core grant issued with this token. See AS-32/token-response-carries-granted-authorization-details.  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · AS-31b · Core line 2547 · AS-31a/authorization-family-request-commitments-and-retention-shape@AS-31b  
+  Detail: Purpose or retention changed between the current request, owner review, grant or retained evidence.  
+  Evidence: Purpose or retention changed between the current request, owner review, grant or retained evidence. (source: Owner review, retained terms and issued grant for the current request)  
+  Next step: Compare the observed detail with the cited Core rule, then rerun this case with --case.  
+PASS · AS-31b · Core line 2547 · AS-31a/authorization-family-request-commitments-and-retention-shape@AS-31b  
   Core: Rejects a \`retention.max\_duration\` that is not in the form \`PnD\`.  
-  Missing input: The decoded Core grant issued with this token. See AS-32/token-response-carries-granted-authorization-details.  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · AS-31c · Core line 2547 · AS-31a/authorization-family-request-commitments-and-retention-shape@AS-31c  
+  Evidence: The non-PnD limit was refused. (source: Malformed retention request)  
+FAIL · AS-31c · Core line 2547 · AS-31a/authorization-family-request-commitments-and-retention-shape@AS-31c  
   Core: Discloses during owner review that envelope identifiers are part of every disclosed record.  
-  Missing input: The decoded Core grant issued with this token. See AS-32/token-response-carries-granted-authorization-details.  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · 7.24-3 · Core line 1847 · AS-31a/authorization-family-request-commitments-and-retention-shape@7.24-3  
+  Detail: The review omits the statement about envelope identifiers.  
+  Evidence: The review omits the statement about envelope identifiers. (source: Rendered owner review)  
+  Next step: Compare the observed detail with the cited Core rule, then rerun this case with --case.  
+PASS · 7.24-3 · Core line 1847 · AS-31a/authorization-family-request-commitments-and-retention-shape@7.24-3  
   Core: The AS MUST reject any other form, including months, years, weeks, and time components, with \`invalid\_authorization\_details\` in the OAuth/RAR binding.  
-  Missing input: The decoded Core grant issued with this token. See AS-32/token-response-carries-granted-authorization-details.  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · 6.16-9 · Core line 1282 · AS-31a/authorization-family-request-commitments-and-retention-shape@6.16-9  
+  Evidence: The non-PnD limit was refused. (source: Malformed retention request)  
+FAIL · 6.16-9 · Core line 1282 · AS-31a/authorization-family-request-commitments-and-retention-shape@6.16-9  
   Core: The AS MUST include the resolved purpose in final owner review.  
-  Missing input: The decoded Core grant issued with this token. See AS-32/token-response-carries-granted-authorization-details.  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · 6.16-10 · Core line 1282 · AS-31a/authorization-family-request-commitments-and-retention-shape@6.16-10  
+  Detail: The final review shows a purpose other than the requested one.  
+  Evidence: The final review shows a purpose other than the requested one. (source: Owner review, retained terms and issued grant for the current request)  
+  Next step: Compare the observed detail with the cited Core rule, then rerun this case with --case.  
+PASS · 6.16-10 · Core line 1282 · AS-31a/authorization-family-request-commitments-and-retention-shape@6.16-10  
   Core: It MUST include that purpose in the grant.  
-  Missing input: The decoded Core grant issued with this token. See AS-32/token-response-carries-granted-authorization-details.  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · 6.16-11 · Core line 1282 · AS-31a/authorization-family-request-commitments-and-retention-shape@6.16-11  
+  Evidence: The issued grant carries the requested purpose code and description. (source: Owner review, retained terms and issued grant for the current request)  
+FAIL · 6.16-11 · Core line 1282 · AS-31a/authorization-family-request-commitments-and-retention-shape@6.16-11  
   Core: If retention is specified, the AS MUST include it in final owner review.  
-  Missing input: The decoded Core grant issued with this token. See AS-32/token-response-carries-granted-authorization-details.  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · 6.16-12 · Core line 1282 · AS-31a/authorization-family-request-commitments-and-retention-shape@6.16-12  
+  Detail: The final review omits or changes the requested retention.  
+  Evidence: The final review omits or changes the requested retention. (source: Owner review, retained terms and issued grant for the current request)  
+  Next step: Compare the observed detail with the cited Core rule, then rerun this case with --case.  
+PASS · 6.16-12 · Core line 1282 · AS-31a/authorization-family-request-commitments-and-retention-shape@6.16-12  
   Core: It MUST include that retention in the grant.  
-  Missing input: The decoded Core grant issued with this token. See AS-32/token-response-carries-granted-authorization-details.  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-FAIL · 7.24-3 · Core line 1847 · 7.24-3/authorization-family-retention-duration-is-whole-days@7.24-3  
+  Evidence: The issued grant carries the requested retention. (source: Owner review, retained terms and issued grant for the current request)  
+PASS · 7.24-3 · Core line 1847 · 7.24-3/authorization-family-retention-duration-is-whole-days@7.24-3  
   Core: The AS MUST reject any other form, including months, years, weeks, and time components, with \`invalid\_authorization\_details\` in the OAuth/RAR binding.  
-  Detail: Unexpected retention decisions. Control accepted: 201. Invalid refused: false, false, false, false, false, false, false, false, false.  
-  Evidence: Unexpected retention decisions. Control accepted: 201. Invalid refused: false, false, false, false, false, false, false, false, false. (source: OAuth authorization requests)  
+  Evidence: A positive whole number of days was accepted. Years, weeks, time components, zero, negative, fractional and non-string durations were refused as invalid\_authorization\_details. (source: OAuth authorization requests)  
   Evidence: HTTP 302; non-callback redirect; no decoded JSON object (source: OAuth authorization endpoint (GET))  
-  Evidence: HTTP 302; non-callback redirect; no decoded JSON object (source: OAuth authorization endpoint (GET))  
-  Evidence: HTTP 302; non-callback redirect; no decoded JSON object (source: OAuth authorization endpoint (GET))  
-  Evidence: HTTP 302; non-callback redirect; no decoded JSON object (source: OAuth authorization endpoint (GET))  
-  Evidence: HTTP 302; non-callback redirect; no decoded JSON object (source: OAuth authorization endpoint (GET))  
-  Evidence: HTTP 302; non-callback redirect; no decoded JSON object (source: OAuth authorization endpoint (GET))  
-  Evidence: HTTP 302; non-callback redirect; no decoded JSON object (source: OAuth authorization endpoint (GET))  
-  Evidence: HTTP 302; non-callback redirect; no decoded JSON object (source: OAuth authorization endpoint (GET))  
-  Evidence: HTTP 302; non-callback redirect; no decoded JSON object (source: OAuth authorization endpoint (GET))  
-  Evidence: HTTP 302; non-callback redirect; no decoded JSON object (source: OAuth authorization endpoint (GET))  
-  Next step: Compare the observed detail with the cited Core rule, then rerun this case with --case.  
-FAIL · 7.24-2 · Core line 1847 · 7.24-3/authorization-family-retention-duration-is-whole-days@7.24-2  
+  Evidence: HTTP 400; Location absent; decoded JSON object; body error classified as invalid\_authorization\_details; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
+  Evidence: HTTP 400; Location absent; decoded JSON object; body error classified as invalid\_authorization\_details; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
+  Evidence: HTTP 400; Location absent; decoded JSON object; body error classified as invalid\_authorization\_details; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
+  Evidence: HTTP 400; Location absent; decoded JSON object; body error classified as invalid\_authorization\_details; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
+  Evidence: HTTP 400; Location absent; decoded JSON object; body error classified as invalid\_authorization\_details; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
+  Evidence: HTTP 400; Location absent; decoded JSON object; body error classified as invalid\_authorization\_details; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
+  Evidence: HTTP 400; Location absent; decoded JSON object; body error classified as invalid\_authorization\_details; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
+  Evidence: HTTP 400; Location absent; decoded JSON object; body error classified as invalid\_authorization\_details; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
+  Evidence: HTTP 400; Location absent; decoded JSON object; body error classified as invalid\_authorization\_details; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
+PASS · 7.24-2 · Core line 1847 · 7.24-3/authorization-family-retention-duration-is-whole-days@7.24-2  
   Core: In v0.1, \`max\_duration\` MUST have the form \`PnD\`, where n is a positive whole number of days, such as \`P90D\`.  
-  Detail: Unexpected retention decisions. Control accepted: 201. Invalid refused: false, false, false, false, false, false, false, false, false.  
-  Evidence: Unexpected retention decisions. Control accepted: 201. Invalid refused: false, false, false, false, false, false, false, false, false. (source: OAuth authorization requests)  
+  Evidence: A positive whole number of days was accepted. Years, weeks, time components, zero, negative, fractional and non-string durations were refused as invalid\_authorization\_details. (source: OAuth authorization requests)  
   Evidence: HTTP 302; non-callback redirect; no decoded JSON object (source: OAuth authorization endpoint (GET))  
-  Evidence: HTTP 302; non-callback redirect; no decoded JSON object (source: OAuth authorization endpoint (GET))  
-  Evidence: HTTP 302; non-callback redirect; no decoded JSON object (source: OAuth authorization endpoint (GET))  
-  Evidence: HTTP 302; non-callback redirect; no decoded JSON object (source: OAuth authorization endpoint (GET))  
-  Evidence: HTTP 302; non-callback redirect; no decoded JSON object (source: OAuth authorization endpoint (GET))  
-  Evidence: HTTP 302; non-callback redirect; no decoded JSON object (source: OAuth authorization endpoint (GET))  
-  Evidence: HTTP 302; non-callback redirect; no decoded JSON object (source: OAuth authorization endpoint (GET))  
-  Evidence: HTTP 302; non-callback redirect; no decoded JSON object (source: OAuth authorization endpoint (GET))  
-  Evidence: HTTP 302; non-callback redirect; no decoded JSON object (source: OAuth authorization endpoint (GET))  
-  Evidence: HTTP 302; non-callback redirect; no decoded JSON object (source: OAuth authorization endpoint (GET))  
-  Next step: Compare the observed detail with the cited Core rule, then rerun this case with --case.  
+  Evidence: HTTP 400; Location absent; decoded JSON object; body error classified as invalid\_authorization\_details; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
+  Evidence: HTTP 400; Location absent; decoded JSON object; body error classified as invalid\_authorization\_details; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
+  Evidence: HTTP 400; Location absent; decoded JSON object; body error classified as invalid\_authorization\_details; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
+  Evidence: HTTP 400; Location absent; decoded JSON object; body error classified as invalid\_authorization\_details; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
+  Evidence: HTTP 400; Location absent; decoded JSON object; body error classified as invalid\_authorization\_details; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
+  Evidence: HTTP 400; Location absent; decoded JSON object; body error classified as invalid\_authorization\_details; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
+  Evidence: HTTP 400; Location absent; decoded JSON object; body error classified as invalid\_authorization\_details; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
+  Evidence: HTTP 400; Location absent; decoded JSON object; body error classified as invalid\_authorization\_details; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
+  Evidence: HTTP 400; Location absent; decoded JSON object; body error classified as invalid\_authorization\_details; access\_token absent; refresh\_token absent; id\_token absent; code absent; error present; request\_uri absent (source: OAuth authorization endpoint (GET))  
 NOT-VERIFIED · 7.15-10 · Core line 1576 · 7.15-10/authorization-family-owner-ending-disposition-choice  
   Core: On an interactive surface, the AS MUST present \`keep\` and \`delete\` before the final step, with neither preselected.  
   Missing input: Interactive owner ending review  
@@ -3208,14 +3592,16 @@ NOT-VERIFIED · AS-46d · Core line 2562 · AS-46a/authorization-family-narrowin
   Core: Lets the owner request erasure for an ended grant while its held data may remain.  
   Missing input: Owner narrowing and disposition surface  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · AS-51a · Core line 2567 · AS-51a/authorization-family-required-fields-in-review-and-results@AS-51a  
+FAIL · AS-51a · Core line 2567 · AS-51a/authorization-family-required-fields-in-review-and-results@AS-51a  
   Core: Freezes each stream's schema-required consent floor from the retained declaration into \`required\_fields\` before issuance.  
-  Missing input: Owner interaction location  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · AS-51b · Core line 2567 · AS-51a/authorization-family-required-fields-in-review-and-results@AS-51b  
+  Detail: A review, consent or enforcement result omitted or modified the frozen schema-required floor.  
+  Evidence: A review, consent or enforcement result omitted or modified the frozen schema-required floor. (source: Reviewed, retained, client-visible and RS-visible required fields)  
+  Next step: Compare the observed detail with the cited Core rule, then rerun this case with --case.  
+FAIL · AS-51b · Core line 2567 · AS-51a/authorization-family-required-fields-in-review-and-results@AS-51b  
   Core: Includes the set in reviewed decision evidence, the client-visible grant, and the grant returned through introspection.  
-  Missing input: Owner interaction location  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
+  Detail: A review, consent or enforcement result omitted or modified the frozen schema-required floor.  
+  Evidence: A review, consent or enforcement result omitted or modified the frozen schema-required floor. (source: Reviewed, retained, client-visible and RS-visible required fields)  
+  Next step: Compare the observed detail with the cited Core rule, then rerun this case with --case.  
 NOT-VERIFIED · AS-51c · Core line 2567 · AS-51c/authorization-family-empty-required-floor-is-explicit@AS-51c  
   Core: Includes an empty array for an empty floor.  
   Missing input: Source declaration control for a stream whose schema requires no field  
@@ -3333,10 +3719,11 @@ NOT-VERIFIED · 7-1390-11 · Core line 1390 · AS-23a/authorization-family-same-
   Core: \`capacity\` is an absolute URI that names the basis on which that person approved, such as a parental or legal-representative capacity defined by a profile or deployment.  
   Missing input: Authorized and unauthorized representative sessions  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · AS-27a · Core line 2543 · AS-27a/authorization-family-ineligible-consent-time-declaration-refused  
+FAIL · AS-27a · Core line 2543 · AS-27a/authorization-family-ineligible-consent-time-declaration-refused  
   Core: Rejects a declaration that names an ineligible \`consent\_time\_field\` or a non-boolean \`consent\_time\_content\_may\_exceed\`.  
-  Missing input: A decoded declaration-admission acknowledgment (POST /pdpp/declarations answered 200 without the retained snapshot)  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
+  Detail: The valid control was accepted. Not refused, or not repaired: an integer field carrying a date annotation.  
+  Evidence: The valid control was accepted. Not refused, or not repaired: an integer field carrying a date annotation. (source: Declaration admission with a valid control, four invalid time declarations and their repairs)  
+  Next step: Compare the observed detail with the cited Core rule, then rerun this case with --case.  
 NOT-VERIFIED · AS-27c · Core line 2543 · AS-27c/authorization-family-public-validation-error-only-for-public-invalidity  
   Core: This error applies only to public invalidity.  
   Missing input: Isolated owner eligibility control  
@@ -3465,15 +3852,10 @@ PASS · S10-revocation-20 · Core line 2785 · AS-8/token-family-immediate-intro
   Evidence: HTTP 200; Decoded object reply; access\_token="\[redacted\]"; refresh\_token="\[redacted\]"; id\_token="\[redacted\]"; authorization\_details="\[redacted\]"; expires\_in=present. (source: POST token endpoint (authorization code))  
   Evidence: No HTTP status captured; Decoded object reply; authorization\_details="\[redacted\]"; exp=present; active=present. (source: Token introspection)  
   Evidence: No HTTP status captured; Decoded object reply; active=present. (source: Token introspection)  
-FAIL · AS-9 · Core line 2522 · AS-9/token-family-one-grant-token-binding  
+NOT-VERIFIED · AS-9 · Core line 2522 · AS-9/token-family-one-grant-token-binding  
   Core: For Core \`data-access\` details, issues access tokens bound to specific grants. Access tokens include the PDPP introspection extension fields. Binds each Core client token to exactly one grant. Without a companion credential binding, rejects more than one Core data-access detail with \`invalid\_authorization\_details\`.  
-  Detail: The introspection context did not identify exactly the grant covered by each client token.  
-  Evidence: The introspection context did not identify exactly the grant covered by each client token. (source: Two independent Core token exchanges and introspection for each token)  
-  Evidence: HTTP 200; Decoded object reply; access\_token="\[redacted\]"; refresh\_token="\[redacted\]"; id\_token="\[redacted\]"; authorization\_details="\[redacted\]"; expires\_in=present. (source: POST token endpoint (authorization code))  
-  Evidence: HTTP 200; Decoded object reply; access\_token="\[redacted\]"; refresh\_token="\[redacted\]"; id\_token="\[redacted\]"; authorization\_details="\[redacted\]"; expires\_in=present. (source: POST token endpoint (authorization code))  
-  Evidence: No HTTP status captured; Decoded object reply; authorization\_details="\[redacted\]"; exp=present; active=present. (source: Token introspection)  
-  Evidence: No HTTP status captured; Decoded object reply; authorization\_details="\[redacted\]"; exp=present; active=present. (source: Token introspection)  
-  Next step: Compare the observed detail with the cited Core rule, then rerun this case with --case.  
+  Missing input: Core token binding: A multi-data-access-detail request refused with invalid\_authorization\_details when no companion binding is declared  
+  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
 NOT-VERIFIED · AS-10 · Core line 2523 · AS-10/token-family-first-single-use-window@AS-10  
   Core: For \`single\_use\` grants, consumes the grant atomically with first client-token issuance. Gives that access token a finite expiration set by local policy and, when the grant has \`expires\_at\`, no later than \`expires\_at\`; that expiry ends the grant's one read window. Lets a later token in the same refresh-token family carry the grant only inside the window, reports the grant inactive for reads after it, and otherwise rejects access-token issuance against the consumed grant.  
   Missing input: Controlled clock for the single-use read window  
@@ -3559,43 +3941,114 @@ PASS · S10-token-security-11 · Core line 2740 · AS-19a/token-family-concurren
   Evidence: HTTP 400; Decoded object reply; access\_token="\[redacted\]"; refresh\_token="\[redacted\]"; id\_token="\[redacted\]"; error=present. (source: POST token endpoint (authorization code))  
   Evidence: HTTP 400; Decoded object reply; access\_token="\[redacted\]"; refresh\_token="\[redacted\]"; id\_token="\[redacted\]"; error=present. (source: POST token endpoint (authorization code))  
   Evidence: HTTP 400; Decoded object reply; access\_token="\[redacted\]"; refresh\_token="\[redacted\]"; id\_token="\[redacted\]"; error=present. (source: POST token endpoint (authorization code))  
-NOT-VERIFIED · AS-20 · Core line 2536 · AS-20/token-family-no-single-use-refresh-token@AS-20  
+PASS · AS-20 · Core line 2536 · AS-20/token-family-no-single-use-refresh-token@AS-20  
   Core: For a token response that covers only Core \`data-access\` grants, issues a refresh token only when at least one covered grant is \`continuous\`. Never extends a \`single\_use\` grant's read window through refresh. Rotates refresh tokens by family. Reuse of a superseded token revokes the family and every family-linked access token, returns \`invalid\_grant\`, and requires fresh authorization.  
-  Missing input: Continuous and single-use Core token responses: Complete decoded grants confirming the independent continuous and single-use candidates  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · S10-token-security-6 · Core line 2736 · AS-20/token-family-no-single-use-refresh-token@S10-token-security-6  
+  Evidence: Only the continuous grant received refresh authority; rotation and reuse ended the family. (source: Single-use response plus continuous refresh rotation and replay handling)  
+  Evidence: HTTP 200; Decoded object reply; access\_token="\[redacted\]"; refresh\_token="\[redacted\]"; id\_token="\[redacted\]"; authorization\_details="\[redacted\]"; expires\_in=present. (source: POST token endpoint (authorization code))  
+  Evidence: HTTP 200; Decoded object reply; access\_token="\[redacted\]"; refresh\_token="\[redacted\]"; id\_token="\[redacted\]"; authorization\_details="\[redacted\]"; expires\_in=present. (source: POST token endpoint (authorization code))  
+  Evidence: HTTP 200; Decoded object reply; access\_token="\[redacted\]"; refresh\_token="\[redacted\]"; id\_token="\[redacted\]"; authorization\_details="\[redacted\]"; expires\_in=present. (source: POST token endpoint (refresh))  
+  Evidence: HTTP 200; Decoded object reply; access\_token="\[redacted\]"; refresh\_token="\[redacted\]"; id\_token="\[redacted\]"; authorization\_details="\[redacted\]"; expires\_in=present. (source: POST token endpoint (refresh))  
+  Evidence: HTTP 400; Decoded object reply; access\_token="\[redacted\]"; refresh\_token="\[redacted\]"; id\_token="\[redacted\]"; error=present. (source: POST token endpoint (refresh))  
+  Evidence: HTTP 400; Decoded object reply; access\_token="\[redacted\]"; refresh\_token="\[redacted\]"; id\_token="\[redacted\]"; error=present. (source: POST token endpoint (refresh))  
+  Evidence: No HTTP status captured; Decoded object reply; active=present. (source: Token introspection)  
+  Evidence: No HTTP status captured; Decoded object reply; active=present. (source: Token introspection)  
+  Evidence: No HTTP status captured; Decoded object reply; active=present. (source: Token introspection)  
+  Evidence: HTTP 200; Decoded object reply; grants=present. (source: POST lifecycle endpoint)  
+PASS · S10-token-security-6 · Core line 2736 · AS-20/token-family-no-single-use-refresh-token@S10-token-security-6  
   Core: An access token issued with or from a refresh-token family MUST be linked to that family and MUST have a short, token-specific expiration no later than the family or grant expiration.  
-  Missing input: Refresh-issued access token expiration and family linkage: A finite expires\_in no later than the grant expiration, and family-linked access tokens inactive after reuse  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
+  Evidence: The refresh-issued access token ended with a finite lifetime no later than the grant, and the family's access tokens were inactive after reuse. (source: Refresh-issued access token expiration and family linkage)  
+  Evidence: HTTP 200; Decoded object reply; access\_token="\[redacted\]"; refresh\_token="\[redacted\]"; id\_token="\[redacted\]"; authorization\_details="\[redacted\]"; expires\_in=present. (source: POST token endpoint (authorization code))  
+  Evidence: HTTP 200; Decoded object reply; access\_token="\[redacted\]"; refresh\_token="\[redacted\]"; id\_token="\[redacted\]"; authorization\_details="\[redacted\]"; expires\_in=present. (source: POST token endpoint (authorization code))  
+  Evidence: HTTP 200; Decoded object reply; access\_token="\[redacted\]"; refresh\_token="\[redacted\]"; id\_token="\[redacted\]"; authorization\_details="\[redacted\]"; expires\_in=present. (source: POST token endpoint (refresh))  
+  Evidence: HTTP 200; Decoded object reply; access\_token="\[redacted\]"; refresh\_token="\[redacted\]"; id\_token="\[redacted\]"; authorization\_details="\[redacted\]"; expires\_in=present. (source: POST token endpoint (refresh))  
+  Evidence: HTTP 400; Decoded object reply; access\_token="\[redacted\]"; refresh\_token="\[redacted\]"; id\_token="\[redacted\]"; error=present. (source: POST token endpoint (refresh))  
+  Evidence: HTTP 400; Decoded object reply; access\_token="\[redacted\]"; refresh\_token="\[redacted\]"; id\_token="\[redacted\]"; error=present. (source: POST token endpoint (refresh))  
+  Evidence: No HTTP status captured; Decoded object reply; active=present. (source: Token introspection)  
+  Evidence: No HTTP status captured; Decoded object reply; active=present. (source: Token introspection)  
+  Evidence: No HTTP status captured; Decoded object reply; active=present. (source: Token introspection)  
+  Evidence: HTTP 200; Decoded object reply; grants=present. (source: POST lifecycle endpoint)  
 PASS · S10-token-security-10 · Core line 2738 · AS-20/token-family-no-single-use-refresh-token@S10-token-security-10  
   Core: Every successful OAuth token response that contains an access token or refresh token MUST include \`Cache-Control: no-store\` and \`Pragma: no-cache\` before the response is serialized.  
   Evidence: Each successful token response carried Cache-Control no-store and Pragma no-cache. (source: Successful token responses)  
   Evidence: HTTP 200; Decoded object reply; access\_token="\[redacted\]"; refresh\_token="\[redacted\]"; id\_token="\[redacted\]"; authorization\_details="\[redacted\]"; expires\_in=present. (source: POST token endpoint (authorization code))  
   Evidence: HTTP 200; Decoded object reply; access\_token="\[redacted\]"; refresh\_token="\[redacted\]"; id\_token="\[redacted\]"; authorization\_details="\[redacted\]"; expires\_in=present. (source: POST token endpoint (authorization code))  
-NOT-VERIFIED · S10-token-security-13 · Core line 2742 · AS-20/token-family-no-single-use-refresh-token@S10-token-security-13  
+  Evidence: HTTP 200; Decoded object reply; access\_token="\[redacted\]"; refresh\_token="\[redacted\]"; id\_token="\[redacted\]"; authorization\_details="\[redacted\]"; expires\_in=present. (source: POST token endpoint (refresh))  
+  Evidence: HTTP 200; Decoded object reply; access\_token="\[redacted\]"; refresh\_token="\[redacted\]"; id\_token="\[redacted\]"; authorization\_details="\[redacted\]"; expires\_in=present. (source: POST token endpoint (refresh))  
+  Evidence: HTTP 400; Decoded object reply; access\_token="\[redacted\]"; refresh\_token="\[redacted\]"; id\_token="\[redacted\]"; error=present. (source: POST token endpoint (refresh))  
+  Evidence: HTTP 400; Decoded object reply; access\_token="\[redacted\]"; refresh\_token="\[redacted\]"; id\_token="\[redacted\]"; error=present. (source: POST token endpoint (refresh))  
+  Evidence: No HTTP status captured; Decoded object reply; active=present. (source: Token introspection)  
+  Evidence: No HTTP status captured; Decoded object reply; active=present. (source: Token introspection)  
+  Evidence: No HTTP status captured; Decoded object reply; active=present. (source: Token introspection)  
+  Evidence: HTTP 200; Decoded object reply; grants=present. (source: POST lifecycle endpoint)  
+PASS · S10-token-security-13 · Core line 2742 · AS-20/token-family-no-single-use-refresh-token@S10-token-security-13  
   Core: When an authorization server issues refresh tokens, each token MUST belong to a family and MUST rotate after successful use.  
-  Missing input: Continuous refresh rotation: A decoded refresh response with a successor refresh credential  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
+  Evidence: The successful refresh issued a different refresh credential, and reuse of the superseded one ended its family. (source: Continuous refresh rotation and family membership)  
+  Evidence: HTTP 200; Decoded object reply; access\_token="\[redacted\]"; refresh\_token="\[redacted\]"; id\_token="\[redacted\]"; authorization\_details="\[redacted\]"; expires\_in=present. (source: POST token endpoint (authorization code))  
+  Evidence: HTTP 200; Decoded object reply; access\_token="\[redacted\]"; refresh\_token="\[redacted\]"; id\_token="\[redacted\]"; authorization\_details="\[redacted\]"; expires\_in=present. (source: POST token endpoint (authorization code))  
+  Evidence: HTTP 200; Decoded object reply; access\_token="\[redacted\]"; refresh\_token="\[redacted\]"; id\_token="\[redacted\]"; authorization\_details="\[redacted\]"; expires\_in=present. (source: POST token endpoint (refresh))  
+  Evidence: HTTP 200; Decoded object reply; access\_token="\[redacted\]"; refresh\_token="\[redacted\]"; id\_token="\[redacted\]"; authorization\_details="\[redacted\]"; expires\_in=present. (source: POST token endpoint (refresh))  
+  Evidence: HTTP 400; Decoded object reply; access\_token="\[redacted\]"; refresh\_token="\[redacted\]"; id\_token="\[redacted\]"; error=present. (source: POST token endpoint (refresh))  
+  Evidence: HTTP 400; Decoded object reply; access\_token="\[redacted\]"; refresh\_token="\[redacted\]"; id\_token="\[redacted\]"; error=present. (source: POST token endpoint (refresh))  
+  Evidence: No HTTP status captured; Decoded object reply; active=present. (source: Token introspection)  
+  Evidence: No HTTP status captured; Decoded object reply; active=present. (source: Token introspection)  
+  Evidence: No HTTP status captured; Decoded object reply; active=present. (source: Token introspection)  
+  Evidence: HTTP 200; Decoded object reply; grants=present. (source: POST lifecycle endpoint)  
 NOT-VERIFIED · S10-token-security-14 · Core line 2742 · AS-20/token-family-no-single-use-refresh-token@S10-token-security-14  
   Core: Refresh issuance and family revocation MUST be serialized, or use equivalent atomic checks, so that a refresh cannot issue a usable token after the family is revoked.  
   Missing input: Observation of S10-token-security-14: "\[redacted\]" implementer's account of how refresh issuance and family revocation are serialized; one exchange at a time cannot interleave them.  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · S10-token-security-15 · Core line 2742 · AS-20/token-family-no-single-use-refresh-token@S10-token-security-15  
+PASS · S10-token-security-15 · Core line 2742 · AS-20/token-family-no-single-use-refresh-token@S10-token-security-15  
   Core: The AS MUST atomically supersede the presented token and issue one active successor.  
-  Missing input: Superseded refresh token refused and successor active: A decoded successor refresh and a decoded invalid\_grant reply to the superseded token  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · S10-token-security-16 · Core line 2742 · AS-20/token-family-no-single-use-refresh-token@S10-token-security-16  
+  Evidence: The successor refresh credential was active before the superseded one was replayed, and the superseded one was then refused. (source: Superseded refresh token refused and successor active)  
+  Evidence: HTTP 200; Decoded object reply; access\_token="\[redacted\]"; refresh\_token="\[redacted\]"; id\_token="\[redacted\]"; authorization\_details="\[redacted\]"; expires\_in=present. (source: POST token endpoint (authorization code))  
+  Evidence: HTTP 200; Decoded object reply; access\_token="\[redacted\]"; refresh\_token="\[redacted\]"; id\_token="\[redacted\]"; authorization\_details="\[redacted\]"; expires\_in=present. (source: POST token endpoint (authorization code))  
+  Evidence: HTTP 200; Decoded object reply; access\_token="\[redacted\]"; refresh\_token="\[redacted\]"; id\_token="\[redacted\]"; authorization\_details="\[redacted\]"; expires\_in=present. (source: POST token endpoint (refresh))  
+  Evidence: HTTP 200; Decoded object reply; access\_token="\[redacted\]"; refresh\_token="\[redacted\]"; id\_token="\[redacted\]"; authorization\_details="\[redacted\]"; expires\_in=present. (source: POST token endpoint (refresh))  
+  Evidence: HTTP 400; Decoded object reply; access\_token="\[redacted\]"; refresh\_token="\[redacted\]"; id\_token="\[redacted\]"; error=present. (source: POST token endpoint (refresh))  
+  Evidence: HTTP 400; Decoded object reply; access\_token="\[redacted\]"; refresh\_token="\[redacted\]"; id\_token="\[redacted\]"; error=present. (source: POST token endpoint (refresh))  
+  Evidence: No HTTP status captured; Decoded object reply; active=present. (source: Token introspection)  
+  Evidence: No HTTP status captured; Decoded object reply; active=present. (source: Token introspection)  
+  Evidence: No HTTP status captured; Decoded object reply; active=present. (source: Token introspection)  
+  Evidence: HTTP 200; Decoded object reply; grants=present. (source: POST lifecycle endpoint)  
+PASS · S10-token-security-16 · Core line 2742 · AS-20/token-family-no-single-use-refresh-token@S10-token-security-16  
   Core: Reuse of any superseded token, including a retry after a lost successful response, MUST revoke the token family and every access token linked to that family, return \`invalid\_grant\`, and require fresh authorization.  
-  Missing input: Superseded refresh replay and successor refresh: A decoded invalid\_grant reply to the superseded refresh token, and a refused successor refresh token  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · S10-token-security-17 · Core line 2743 · AS-20/token-family-no-single-use-refresh-token@S10-token-security-17  
+  Evidence: Reuse returned invalid\_grant, the family's access tokens were inactive, and the successor refresh token was refused. (source: Superseded refresh replay and successor refresh)  
+  Evidence: HTTP 200; Decoded object reply; access\_token="\[redacted\]"; refresh\_token="\[redacted\]"; id\_token="\[redacted\]"; authorization\_details="\[redacted\]"; expires\_in=present. (source: POST token endpoint (authorization code))  
+  Evidence: HTTP 200; Decoded object reply; access\_token="\[redacted\]"; refresh\_token="\[redacted\]"; id\_token="\[redacted\]"; authorization\_details="\[redacted\]"; expires\_in=present. (source: POST token endpoint (authorization code))  
+  Evidence: HTTP 200; Decoded object reply; access\_token="\[redacted\]"; refresh\_token="\[redacted\]"; id\_token="\[redacted\]"; authorization\_details="\[redacted\]"; expires\_in=present. (source: POST token endpoint (refresh))  
+  Evidence: HTTP 200; Decoded object reply; access\_token="\[redacted\]"; refresh\_token="\[redacted\]"; id\_token="\[redacted\]"; authorization\_details="\[redacted\]"; expires\_in=present. (source: POST token endpoint (refresh))  
+  Evidence: HTTP 400; Decoded object reply; access\_token="\[redacted\]"; refresh\_token="\[redacted\]"; id\_token="\[redacted\]"; error=present. (source: POST token endpoint (refresh))  
+  Evidence: HTTP 400; Decoded object reply; access\_token="\[redacted\]"; refresh\_token="\[redacted\]"; id\_token="\[redacted\]"; error=present. (source: POST token endpoint (refresh))  
+  Evidence: No HTTP status captured; Decoded object reply; active=present. (source: Token introspection)  
+  Evidence: No HTTP status captured; Decoded object reply; active=present. (source: Token introspection)  
+  Evidence: No HTTP status captured; Decoded object reply; active=present. (source: Token introspection)  
+  Evidence: HTTP 200; Decoded object reply; grants=present. (source: POST lifecycle endpoint)  
+PASS · S10-token-security-17 · Core line 2743 · AS-20/token-family-no-single-use-refresh-token@S10-token-security-17  
   Core: Introspection MUST report every family-linked access token inactive after the replay is detected.  
-  Missing input: Family-linked access token status: Decoded inactive decisions for both family-linked access tokens  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · S10-token-security-18 · Core line 2743 · AS-20/token-family-no-single-use-refresh-token@S10-token-security-18  
+  Evidence: Both family-linked access tokens reported inactive after the superseded token's replay. (source: Family-linked access token status)  
+  Evidence: HTTP 200; Decoded object reply; access\_token="\[redacted\]"; refresh\_token="\[redacted\]"; id\_token="\[redacted\]"; authorization\_details="\[redacted\]"; expires\_in=present. (source: POST token endpoint (authorization code))  
+  Evidence: HTTP 200; Decoded object reply; access\_token="\[redacted\]"; refresh\_token="\[redacted\]"; id\_token="\[redacted\]"; authorization\_details="\[redacted\]"; expires\_in=present. (source: POST token endpoint (authorization code))  
+  Evidence: HTTP 200; Decoded object reply; access\_token="\[redacted\]"; refresh\_token="\[redacted\]"; id\_token="\[redacted\]"; authorization\_details="\[redacted\]"; expires\_in=present. (source: POST token endpoint (refresh))  
+  Evidence: HTTP 200; Decoded object reply; access\_token="\[redacted\]"; refresh\_token="\[redacted\]"; id\_token="\[redacted\]"; authorization\_details="\[redacted\]"; expires\_in=present. (source: POST token endpoint (refresh))  
+  Evidence: HTTP 400; Decoded object reply; access\_token="\[redacted\]"; refresh\_token="\[redacted\]"; id\_token="\[redacted\]"; error=present. (source: POST token endpoint (refresh))  
+  Evidence: HTTP 400; Decoded object reply; access\_token="\[redacted\]"; refresh\_token="\[redacted\]"; id\_token="\[redacted\]"; error=present. (source: POST token endpoint (refresh))  
+  Evidence: No HTTP status captured; Decoded object reply; active=present. (source: Token introspection)  
+  Evidence: No HTTP status captured; Decoded object reply; active=present. (source: Token introspection)  
+  Evidence: No HTTP status captured; Decoded object reply; active=present. (source: Token introspection)  
+  Evidence: HTTP 200; Decoded object reply; grants=present. (source: POST lifecycle endpoint)  
+PASS · S10-token-security-18 · Core line 2743 · AS-20/token-family-no-single-use-refresh-token@S10-token-security-18  
   Core: For a token response that covers only Core \`data-access\` grants, an AS MUST NOT issue a refresh token unless at least one covered grant is \`continuous\`.  
-  Missing input: Single-use token response: Complete decoded single-use grant details  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
+  Evidence: The response for a single-use-only grant carried no refresh credential. (source: Single-use token response)  
+  Evidence: HTTP 200; Decoded object reply; access\_token="\[redacted\]"; refresh\_token="\[redacted\]"; id\_token="\[redacted\]"; authorization\_details="\[redacted\]"; expires\_in=present. (source: POST token endpoint (authorization code))  
+  Evidence: HTTP 200; Decoded object reply; access\_token="\[redacted\]"; refresh\_token="\[redacted\]"; id\_token="\[redacted\]"; authorization\_details="\[redacted\]"; expires\_in=present. (source: POST token endpoint (authorization code))  
+  Evidence: HTTP 200; Decoded object reply; access\_token="\[redacted\]"; refresh\_token="\[redacted\]"; id\_token="\[redacted\]"; authorization\_details="\[redacted\]"; expires\_in=present. (source: POST token endpoint (refresh))  
+  Evidence: HTTP 200; Decoded object reply; access\_token="\[redacted\]"; refresh\_token="\[redacted\]"; id\_token="\[redacted\]"; authorization\_details="\[redacted\]"; expires\_in=present. (source: POST token endpoint (refresh))  
+  Evidence: HTTP 400; Decoded object reply; access\_token="\[redacted\]"; refresh\_token="\[redacted\]"; id\_token="\[redacted\]"; error=present. (source: POST token endpoint (refresh))  
+  Evidence: HTTP 400; Decoded object reply; access\_token="\[redacted\]"; refresh\_token="\[redacted\]"; id\_token="\[redacted\]"; error=present. (source: POST token endpoint (refresh))  
+  Evidence: No HTTP status captured; Decoded object reply; active=present. (source: Token introspection)  
+  Evidence: No HTTP status captured; Decoded object reply; active=present. (source: Token introspection)  
+  Evidence: No HTTP status captured; Decoded object reply; active=present. (source: Token introspection)  
+  Evidence: HTTP 200; Decoded object reply; grants=present. (source: POST lifecycle endpoint)  
 NOT-VERIFIED · S10-token-security-20 · Core line 2743 · AS-20/token-family-no-single-use-refresh-token@S10-token-security-20  
   Core: On upgrade, an implementation MUST NOT infer family linkage for an existing bearer.  
   Missing input: Observation of S10-token-security-20: "\[redacted\]" deployment holding a credential issued before an upgrade, to present after it.  
@@ -3608,18 +4061,45 @@ NOT-VERIFIED · S10-token-security-21b · Core line 2743 · AS-20/token-family-n
   Core: Any live refresh family without persisted bearer linkage MUST be revoked together with its grant- or package-bound bearer tokens and MUST require fresh authorization.  
   Missing input: Observation of S10-token-security-21b: "\[redacted\]" deployment holding a live refresh family issued before an upgrade, and its covered Bearer \[redacted\] for renewal.  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · P8-1 · Core line 2674 · AS-20/token-family-no-single-use-refresh-token@P8-1  
+PASS · P8-1 · Core line 2674 · AS-20/token-family-no-single-use-refresh-token@P8-1  
   Core: The family's tokens are revoked.  
-  Missing input: Superseded refresh replay and successor refresh: A decoded invalid\_grant reply to the superseded refresh token, and a refused successor refresh token  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · P8-2 · Core line 2674 · AS-20/token-family-no-single-use-refresh-token@P8-2  
+  Evidence: Reuse returned invalid\_grant, the family's access tokens were inactive, and the successor refresh token was refused. (source: Superseded refresh replay and successor refresh)  
+  Evidence: HTTP 200; Decoded object reply; access\_token="\[redacted\]"; refresh\_token="\[redacted\]"; id\_token="\[redacted\]"; authorization\_details="\[redacted\]"; expires\_in=present. (source: POST token endpoint (authorization code))  
+  Evidence: HTTP 200; Decoded object reply; access\_token="\[redacted\]"; refresh\_token="\[redacted\]"; id\_token="\[redacted\]"; authorization\_details="\[redacted\]"; expires\_in=present. (source: POST token endpoint (authorization code))  
+  Evidence: HTTP 200; Decoded object reply; access\_token="\[redacted\]"; refresh\_token="\[redacted\]"; id\_token="\[redacted\]"; authorization\_details="\[redacted\]"; expires\_in=present. (source: POST token endpoint (refresh))  
+  Evidence: HTTP 200; Decoded object reply; access\_token="\[redacted\]"; refresh\_token="\[redacted\]"; id\_token="\[redacted\]"; authorization\_details="\[redacted\]"; expires\_in=present. (source: POST token endpoint (refresh))  
+  Evidence: HTTP 400; Decoded object reply; access\_token="\[redacted\]"; refresh\_token="\[redacted\]"; id\_token="\[redacted\]"; error=present. (source: POST token endpoint (refresh))  
+  Evidence: HTTP 400; Decoded object reply; access\_token="\[redacted\]"; refresh\_token="\[redacted\]"; id\_token="\[redacted\]"; error=present. (source: POST token endpoint (refresh))  
+  Evidence: No HTTP status captured; Decoded object reply; active=present. (source: Token introspection)  
+  Evidence: No HTTP status captured; Decoded object reply; active=present. (source: Token introspection)  
+  Evidence: No HTTP status captured; Decoded object reply; active=present. (source: Token introspection)  
+  Evidence: HTTP 200; Decoded object reply; grants=present. (source: POST lifecycle endpoint)  
+PASS · P8-2 · Core line 2674 · AS-20/token-family-no-single-use-refresh-token@P8-2  
   Core: The grant does not end and no erasure instruction exists.  
-  Missing input: Grant state after the superseded token's replay: A decoded lifecycle answer  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · P8-3 · Core line 2674 · AS-20/token-family-no-single-use-refresh-token@P8-3  
+  Evidence: After the replay the grant did not end, and no erasure instruction exists. (source: Grant state after the superseded token's replay)  
+  Evidence: HTTP 200; Decoded object reply; access\_token="\[redacted\]"; refresh\_token="\[redacted\]"; id\_token="\[redacted\]"; authorization\_details="\[redacted\]"; expires\_in=present. (source: POST token endpoint (authorization code))  
+  Evidence: HTTP 200; Decoded object reply; access\_token="\[redacted\]"; refresh\_token="\[redacted\]"; id\_token="\[redacted\]"; authorization\_details="\[redacted\]"; expires\_in=present. (source: POST token endpoint (authorization code))  
+  Evidence: HTTP 200; Decoded object reply; access\_token="\[redacted\]"; refresh\_token="\[redacted\]"; id\_token="\[redacted\]"; authorization\_details="\[redacted\]"; expires\_in=present. (source: POST token endpoint (refresh))  
+  Evidence: HTTP 200; Decoded object reply; access\_token="\[redacted\]"; refresh\_token="\[redacted\]"; id\_token="\[redacted\]"; authorization\_details="\[redacted\]"; expires\_in=present. (source: POST token endpoint (refresh))  
+  Evidence: HTTP 400; Decoded object reply; access\_token="\[redacted\]"; refresh\_token="\[redacted\]"; id\_token="\[redacted\]"; error=present. (source: POST token endpoint (refresh))  
+  Evidence: HTTP 400; Decoded object reply; access\_token="\[redacted\]"; refresh\_token="\[redacted\]"; id\_token="\[redacted\]"; error=present. (source: POST token endpoint (refresh))  
+  Evidence: No HTTP status captured; Decoded object reply; active=present. (source: Token introspection)  
+  Evidence: No HTTP status captured; Decoded object reply; active=present. (source: Token introspection)  
+  Evidence: No HTTP status captured; Decoded object reply; active=present. (source: Token introspection)  
+  Evidence: HTTP 200; Decoded object reply; grants=present. (source: POST lifecycle endpoint)  
+PASS · P8-3 · Core line 2674 · AS-20/token-family-no-single-use-refresh-token@P8-3  
   Core: The superseded token still authenticates a lifecycle query.  
-  Missing input: Lifecycle query with the superseded refresh token: "\[redacted\]" decoded lifecycle answer for the grant  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
+  Evidence: The superseded refresh token authenticated a lifecycle query for its grant. (source: Lifecycle query with the superseded refresh token)  
+  Evidence: HTTP 200; Decoded object reply; access\_token="\[redacted\]"; refresh\_token="\[redacted\]"; id\_token="\[redacted\]"; authorization\_details="\[redacted\]"; expires\_in=present. (source: POST token endpoint (authorization code))  
+  Evidence: HTTP 200; Decoded object reply; access\_token="\[redacted\]"; refresh\_token="\[redacted\]"; id\_token="\[redacted\]"; authorization\_details="\[redacted\]"; expires\_in=present. (source: POST token endpoint (authorization code))  
+  Evidence: HTTP 200; Decoded object reply; access\_token="\[redacted\]"; refresh\_token="\[redacted\]"; id\_token="\[redacted\]"; authorization\_details="\[redacted\]"; expires\_in=present. (source: POST token endpoint (refresh))  
+  Evidence: HTTP 200; Decoded object reply; access\_token="\[redacted\]"; refresh\_token="\[redacted\]"; id\_token="\[redacted\]"; authorization\_details="\[redacted\]"; expires\_in=present. (source: POST token endpoint (refresh))  
+  Evidence: HTTP 400; Decoded object reply; access\_token="\[redacted\]"; refresh\_token="\[redacted\]"; id\_token="\[redacted\]"; error=present. (source: POST token endpoint (refresh))  
+  Evidence: HTTP 400; Decoded object reply; access\_token="\[redacted\]"; refresh\_token="\[redacted\]"; id\_token="\[redacted\]"; error=present. (source: POST token endpoint (refresh))  
+  Evidence: No HTTP status captured; Decoded object reply; active=present. (source: Token introspection)  
+  Evidence: No HTTP status captured; Decoded object reply; active=present. (source: Token introspection)  
+  Evidence: No HTTP status captured; Decoded object reply; active=present. (source: Token introspection)  
+  Evidence: HTTP 200; Decoded object reply; grants=present. (source: POST lifecycle endpoint)  
 NOT-VERIFIED · AS-25 · Core line 2541 · AS-25/token-family-retired-refresh-disposition-after-interruption@AS-25  
   Core: For Core \`data-access\` details, if it offers client-initiated revocation, ends grants as Section 10 defines. Revoking a refresh token, current or superseded, ends every grant its family covers; revoking an access token ends its grants only when no refresh-token family covers them. In the OAuth binding, implements it as RFC 7009 token revocation and advertises \`revocation\_endpoint\` in RFC 8414 metadata. Accepts \`pdpp\_disposition\` on that request and records it only when the request carries current client authentication.  
   Missing input: Registered confidential client with token-endpoint authentication  
@@ -3660,50 +4140,56 @@ NOT-VERIFIED · P4-7 · Core line 2670 · AS-25/token-family-retired-refresh-dis
   Core: In a variant, the AS crashes after it durably retains the request and before it completes the request's effects.  
   Missing input: Registered confidential client with token-endpoint authentication  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-FAIL · AS-32 · Core line 2548 · AS-32/token-family-refresh-returns-frozen-grant  
+PASS · AS-32 · Core line 2548 · AS-32/token-family-refresh-returns-frozen-grant  
   Core: Returns one \`{ type, grant }\` element per covered grant in every token response that issues a client access token, including refresh responses, as \[Client-visible authorization result\](\#authorization-result) defines. Returns the same element shape in introspection.  
-  Detail: The successful refresh response omitted the required data-access detail type or complete grant fields.  
-  Evidence: The successful refresh response omitted the required data-access detail type or complete grant fields. (source: Initial and refreshed token response authorization details)  
+  Evidence: The refresh response and token introspection carried the same frozen grant as the initial exchange. (source: Initial and refreshed token response authorization details)  
   Evidence: HTTP 200; Decoded object reply; access\_token="\[redacted\]"; refresh\_token="\[redacted\]"; id\_token="\[redacted\]"; authorization\_details="\[redacted\]"; expires\_in=present. (source: POST token endpoint (authorization code))  
   Evidence: HTTP 200; Decoded object reply; access\_token="\[redacted\]"; refresh\_token="\[redacted\]"; id\_token="\[redacted\]"; authorization\_details="\[redacted\]"; expires\_in=present. (source: POST token endpoint (refresh))  
   Evidence: No HTTP status captured; Decoded object reply; authorization\_details="\[redacted\]"; exp=present; active=present. (source: Token introspection)  
-  Next step: Compare the observed detail with the cited Core rule, then rerun this case with --case.  
 NOT-VERIFIED · 8.L2000b · Core line 2000 · AS-35/token-family-continuous-token-finite-expiration@8.L2000b  
   Core: Omitted when the token has no expiration.  
-  Missing input: Issuance time of the continuous grant  
+  Missing input: Observation of 8.L2000b: the record duty applies only to a token with no expiration; the clean stand-in issues none, and the no-expiration omission is judged in S10-token-security-9 under its stated condition  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · S10-token-security-7 · Core line 2736 · AS-35/token-family-continuous-token-finite-expiration@S10-token-security-7  
+PASS · S10-token-security-7 · Core line 2736 · AS-35/token-family-continuous-token-finite-expiration@S10-token-security-7  
   Core: A token response MUST derive \`expires\_in\` from the access token's persisted expiration.  
-  Missing input: Issuance time of the continuous grant  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · S10-token-security-8 · Core line 2736 · AS-35/token-family-continuous-token-finite-expiration@S10-token-security-8  
+  Evidence: The token response's expires\_in matched the introspection exp within two seconds. (source: Token response expires\_in against introspection exp)  
+  Evidence: HTTP 200; Decoded object reply; access\_token="\[redacted\]"; refresh\_token="\[redacted\]"; id\_token="\[redacted\]"; authorization\_details="\[redacted\]"; expires\_in=present. (source: POST token endpoint (authorization code))  
+  Evidence: No HTTP status captured; Decoded object reply; authorization\_details="\[redacted\]"; exp=present; active=present. (source: Token introspection)  
+  Evidence: HTTP 200; Decoded object reply; access\_token="\[redacted\]"; refresh\_token="\[redacted\]"; id\_token="\[redacted\]"; authorization\_details="\[redacted\]"; expires\_in=present. (source: POST token endpoint (refresh))  
+  Evidence: No HTTP status captured; Decoded object reply; authorization\_details="\[redacted\]"; exp=present; active=present. (source: Token introspection)  
+NOT-APPLICABLE · S10-token-security-8 · Core line 2736 · AS-35/token-family-continuous-token-finite-expiration@S10-token-security-8  
   Core: It MUST omit \`expires\_in\` when the access token has no expiration, which Section 7 does not permit for a \`single\_use\` grant.  
-  Missing input: Issuance time of the continuous grant  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · S10-token-security-9 · Core line 2736 · AS-35/token-family-continuous-token-finite-expiration@S10-token-security-9  
+  Core condition (line 2736): The access token has no expiration  
+  Evidence: The introspection response carried exp, so the access token has an expiration. (source: Token introspection)  
+NOT-APPLICABLE · S10-token-security-9 · Core line 2736 · AS-35/token-family-continuous-token-finite-expiration@S10-token-security-9  
   Core: An RFC 7662 response MUST likewise omit \`exp\` when no expiration exists.  
-  Missing input: Issuance time of the continuous grant  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
+  Core condition (line 2736): The access token has no expiration  
+  Evidence: The token response carried expires\_in, so the access token has an expiration. (source: POST token endpoint (authorization code))  
 NOT-VERIFIED · AS-39 · Core line 2555 · AS-39/token-family-retired-public-query-only  
   Core: Provides the grant lifecycle operation and advertises \`pdpp\_grant\_lifecycle\_endpoint\`, as \[Grant lifecycle operation\](\#grant-lifecycle) defines. For queries, accepts any token it issued to the client that covers the grant, whether active, expired, superseded, or revoked. Requires current client authentication for writes. Returns indistinguishable \`invalid\_grant\` entries for unknown, foreign, and uncovered grants. Stores token digests, not tokens, and can disable any token it issued for lifecycle use. Admits at least one query per grant per retry interval from each client. Records a client-conveyed \`delete\` as that client's \`received\` report only when the request reports the client's first receipt time.  
-  Missing input: Retired-token query, disposition write and authenticated held-data query: Decoded query, write and held-data decisions; a rate-limited or unavailable write remains open  
+  Missing input: Retired-token query, disposition write and authenticated held-data query: Adapter evidence that lifecycle tokens are stored as digests, can be disabled, and meet the per-client retry interval  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · AS-40 · Core line 2556 · AS-40/token-family-acknowledged-erasure-blocks-positive-assessment  
+PASS · AS-40 · Core line 2556 · AS-40/token-family-acknowledged-erasure-blocks-positive-assessment  
   Core: Returns a positive assessment only when no erasure instruction applies to the grant, whatever its read state, and only from state ordered after every terminal event it has acknowledged.  
-  Missing input: RFC 8414 pdpp\_grant\_lifecycle\_endpoint  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
+  Evidence: The first assessment after acknowledgement returned the erasure instruction. (source: Lifecycle queries before and after acknowledged erasure)  
+  Evidence: HTTP 200; Decoded object reply; access\_token="\[redacted\]"; refresh\_token="\[redacted\]"; id\_token="\[redacted\]"; authorization\_details="\[redacted\]"; expires\_in=present. (source: POST token endpoint (authorization code))  
+  Evidence: HTTP 200; Decoded object reply; grants=present. (source: POST lifecycle endpoint)  
+  Evidence: HTTP 200; No decoded object reply. (source: POST revocation endpoint)  
+  Evidence: HTTP 200; Decoded object reply; grants=present. (source: POST lifecycle endpoint)  
 NOT-VERIFIED · AS-47 · Core line 2563 · AS-47/token-family-recovery-is-lifecycle-only  
   Core: Supports \[lifecycle recovery\](\#lifecycle-recovery), and gives a recovery token no read access and no refresh token.  
-  Missing input: An owner authorization session for token setup (HTTP 400)  
+  Missing input: An owner review of the pending request (review answered 400)  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
 NOT-VERIFIED · 7.18-29 · Core line 1652 · 7.18-29/token-family-owner-erasure-confirmation  
   Core: The AS MUST describe these as duties of conforming clients, not proof of remote deletion.  
   Missing input: Owner-facing erasure confirmation capture  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · AS-44c · Core line 2560 · AS-44c/token-family-owner-ending-yields-no-token  
+PASS · AS-44c · Core line 2560 · AS-44c/token-family-owner-ending-yields-no-token  
   Core: Never returns a positive assessment, an active introspection result, or a token that contradicts an acknowledged terminal event, on any issuance or assessment path, including code, device-code, and refresh exchanges, token re-delivery, lifecycle write authentication, and package fan-out.  
-  Missing input: Refresh exchange and lifecycle assessment after the owner ended the grant: A credential-free invalid\_grant refusal and decoded ended-grant lifecycle answer; refresh returned HTTP 400.  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
+  Evidence: The refresh exchange issued no token for the ended grant, and its assessment reported it revoked. (source: Refresh exchange and lifecycle assessment after the owner ended the grant)  
+  Evidence: HTTP 200; Decoded object reply; access\_token="\[redacted\]"; refresh\_token="\[redacted\]"; id\_token="\[redacted\]"; authorization\_details="\[redacted\]"; expires\_in=present. (source: POST token endpoint (authorization code))  
+  Evidence: HTTP 400; Decoded object reply; access\_token="\[redacted\]"; refresh\_token="\[redacted\]"; id\_token="\[redacted\]"; error=present. (source: POST token endpoint (refresh))  
+  Evidence: HTTP 200; Decoded object reply; grants=present. (source: POST lifecycle endpoint)  
 NOT-VERIFIED · AS-44c · Core line 2560 · AS-44c/token-family-expiry-yields-no-token  
   Core: Never returns a positive assessment, an active introspection result, or a token that contradicts an acknowledged terminal event, on any issuance or assessment path, including code, device-code, and refresh exchanges, token re-delivery, lifecycle write authentication, and package fan-out.  
   Missing input: Controlled clock for the grant expiry  
@@ -3720,22 +4206,36 @@ NOT-VERIFIED · 7.23-35 · Core line 1829 · AS-44i/token-family-ended-grant-bin
   Core: The AS MUST retain effective erasure instructions, reported exceptions, and the bindings needed for queries and reports until those duties are resolved.  
   Missing input: Registered confidential client for a tokenless query  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · 7-1714-3 · Core line 1714 · 7-1714-3/token-family-ended-token-cannot-write-or-report@7-1714-3  
+PASS · 7-1714-3 · Core line 1714 · 7-1714-3/token-family-ended-token-cannot-write-or-report@7-1714-3  
   Core: An expired, superseded, or revoked token never authenticates a write.  
-  Missing input: RFC 8414 pdpp\_grant\_lifecycle\_endpoint  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · D5-2 · Core line 2690 · 7-1714-3/token-family-ended-token-cannot-write-or-report@D5-2  
+  Evidence: The ended access token was refused for a disposition write. (source: Disposition write with the ended access token)  
+  Evidence: HTTP 200; Decoded object reply; grants=present. (source: POST lifecycle endpoint)  
+  Evidence: HTTP 200; Decoded object reply; grants=present. (source: POST lifecycle endpoint)  
+  Evidence: HTTP 200; Decoded object reply; grants=present. (source: POST lifecycle endpoint)  
+  Evidence: HTTP 200; Decoded object reply; grants=present. (source: POST lifecycle endpoint)  
+PASS · D5-2 · Core line 2690 · 7-1714-3/token-family-ended-token-cannot-write-or-report@D5-2  
   Core: A \`received\` or \`completed\` report with that token gets \`current\_authentication\_required\`.  
-  Missing input: RFC 8414 pdpp\_grant\_lifecycle\_endpoint  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · 7-1808-11 · Core line 1808 · 7-1714-3/token-family-ended-token-cannot-write-or-report@7-1808-11  
+  Evidence: Both reports with the ended access token were refused. (source: Received and completed reports with the ended access token)  
+  Evidence: HTTP 200; Decoded object reply; grants=present. (source: POST lifecycle endpoint)  
+  Evidence: HTTP 200; Decoded object reply; grants=present. (source: POST lifecycle endpoint)  
+  Evidence: HTTP 200; Decoded object reply; grants=present. (source: POST lifecycle endpoint)  
+  Evidence: HTTP 200; Decoded object reply; grants=present. (source: POST lifecycle endpoint)  
+PASS · 7-1808-11 · Core line 1808 · 7-1714-3/token-family-ended-token-cannot-write-or-report@7-1808-11  
   Core: An expired, superseded, or revoked data-access token never authenticates a report.  
-  Missing input: RFC 8414 pdpp\_grant\_lifecycle\_endpoint  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · 7-1714-0 · Core line 1714 · 7-1714-0/lifecycle-write-needs-current-authentication  
+  Evidence: The ended data-access token did not authenticate a report. (source: Data-access reports with the ended access token)  
+  Evidence: HTTP 200; Decoded object reply; grants=present. (source: POST lifecycle endpoint)  
+  Evidence: HTTP 200; Decoded object reply; grants=present. (source: POST lifecycle endpoint)  
+  Evidence: HTTP 200; Decoded object reply; grants=present. (source: POST lifecycle endpoint)  
+  Evidence: HTTP 200; Decoded object reply; grants=present. (source: POST lifecycle endpoint)  
+PASS · 7-1714-0 · Core line 1714 · 7-1714-0/lifecycle-write-needs-current-authentication  
   Core: Writes. A write needs current client authentication.  
-  Missing input: RFC 8414 pdpp\_grant\_lifecycle\_endpoint  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
+  Evidence: A revoked public access token could not write; a current token wrote on its own grant. (source: Lifecycle disposition write with and without current client authentication)  
+  Evidence: HTTP 200; Decoded object reply; access\_token="\[redacted\]"; refresh\_token="\[redacted\]"; id\_token="\[redacted\]"; authorization\_details="\[redacted\]"; expires\_in=present. (source: POST token endpoint (authorization code))  
+  Evidence: HTTP 200; Decoded object reply; access\_token="\[redacted\]"; refresh\_token="\[redacted\]"; id\_token="\[redacted\]"; authorization\_details="\[redacted\]"; expires\_in=present. (source: POST token endpoint (authorization code))  
+  Evidence: HTTP 200; Decoded object reply; grants=present. (source: POST lifecycle endpoint)  
+  Evidence: HTTP 200; Decoded object reply; grants=present. (source: POST lifecycle endpoint)  
+  Evidence: HTTP 200; Decoded object reply; grants=present. (source: POST lifecycle endpoint)  
+  Evidence: HTTP 200; Decoded object reply; grants=present. (source: POST lifecycle endpoint)  
 NOT-VERIFIED · 7-1739-0 · Core line 1739 · 7-1739-0/token-family-request-level-error-responses@7-1739-0  
   Core: Request-level failures use the error response of RFC 6749 Section 5.2.  
   Missing input: Registered confidential client for a wrong-secret probe  
@@ -3754,11 +4254,11 @@ NOT-VERIFIED · 7-1717-0 · Core line 1717 · 7-1717-0/token-family-recovery-ope
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
 NOT-VERIFIED · D3-2 · Core line 2688 · D3-2/token-family-recovery-token-approved-grants-only@D3-2  
   Core: The recovery token authenticates queries and writes for the approved grants only, introspects \`active: false\`, and is rejected by the RS.  
-  Missing input: An owner authorization session for token setup (HTTP 400)  
+  Missing input: An owner review of the pending request (review answered 400)  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
 NOT-VERIFIED · D3-3 · Core line 2688 · D3-2/token-family-recovery-token-approved-grants-only@D3-3  
   Core: Its token response is not a positive assessment.  
-  Missing input: An owner authorization session for token setup (HTTP 400)  
+  Missing input: An owner review of the pending request (review answered 400)  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
 NOT-VERIFIED · 7-1720-0 · Core line 1720 · 7-1720-0/token-family-lifecycle-answer-shape-and-first-ending@7-1720-0  
   Core: Response. On success the AS returns HTTP 200 with \`Content-Type: application/json\`, \`Cache-Control: no-store\`, and \`Pragma: no-cache\`.  
@@ -3782,7 +4282,7 @@ NOT-VERIFIED · 7-1748-6 · Core line 1748 · 7-1720-0/token-family-lifecycle-an
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
 NOT-VERIFIED · 7-1808-0 · Core line 1808 · 7-1808-0/token-family-exact-recovery-response  
   Core: On approval, the token response issues a lifecycle-only access token for exactly the approved grants, returns the approved recovery element in \`authorization\_details\`, and returns no refresh token.  
-  Missing input: An owner authorization session for token setup (HTTP 400)  
+  Missing input: An owner review of the pending request (review answered 400)  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
 NOT-VERIFIED · 7-1746-3 · Core line 1746 · 7-1746-3/token-family-repeated-delete-keeps-erasure-clocks  
   Core: If an effective instruction exists, the AS returns it without changing its clocks.  
@@ -3808,13 +4308,11 @@ PASS · 8.L1999a · Core line 1999 · 8.L1995a/token-family-introspection-respon
   Evidence: The introspection response carried grant\_id for the client token. (source: Token introspection for the issued client token)  
   Evidence: HTTP 200; Decoded object reply; access\_token="\[redacted\]"; refresh\_token="\[redacted\]"; id\_token="\[redacted\]"; authorization\_details="\[redacted\]"; expires\_in=present. (source: POST token endpoint (authorization code))  
   Evidence: No HTTP status captured; Decoded object reply; authorization\_details="\[redacted\]"; exp=present; active=present. (source: Token introspection)  
-FAIL · 8.L2001a · Core line 2001 · 8.L1995a/token-family-introspection-response-members@8.L2001a  
+PASS · 8.L2001a · Core line 2001 · 8.L1995a/token-family-introspection-response-members@8.L2001a  
   Core: For a Core client token, one \`{ type, grant }\` element per authorized grant, using the same shape as the \[client-visible authorization result\](\#authorization-result) in Section 7.  
-  Detail: An authorization\_details element lacked a type or a grant object.  
-  Evidence: An authorization\_details element lacked a type or a grant object. (source: Token introspection for the issued client token)  
+  Evidence: Each authorization\_details element carried a type and a grant object. (source: Token introspection for the issued client token)  
   Evidence: HTTP 200; Decoded object reply; access\_token="\[redacted\]"; refresh\_token="\[redacted\]"; id\_token="\[redacted\]"; authorization\_details="\[redacted\]"; expires\_in=present. (source: POST token endpoint (authorization code))  
   Evidence: No HTTP status captured; Decoded object reply; authorization\_details="\[redacted\]"; exp=present; active=present. (source: Token introspection)  
-  Next step: Compare the observed detail with the cited Core rule, then rerun this case with --case.  
 PASS · 8.L2028a · Core line 2028 · 8.L1995a/token-family-introspection-response-members@8.L2028a  
   Core: A client token is an ordinary OAuth access token issued to a client (RFC 6749) and bound to exactly one grant.  
   Evidence: The client token was bound to exactly one grant, the one issued. (source: Token introspection for the issued client token)  
@@ -3824,11 +4322,13 @@ NOT-VERIFIED · AS-18a · Core line 2534 · 8.L1995a/token-family-introspection-
   Core: For a separated AS and RS, authenticates the RS at the RFC 7662 introspection endpoint and returns the complete grant enforcement context in one response, including \`pdpp\_instance\_bindings\`.  
   Missing input: Observation of AS-18a: Authenticated resource-server introspection captures (separatedIntrospectionFixture): the suite introspects as a client, which must not receive instance bindings.  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-PASS · AS-18b · Core line 2534 · 8.L1995a/token-family-introspection-response-members@AS-18b  
+FAIL · AS-18b · Core line 2534 · 8.L1995a/token-family-introspection-response-members@AS-18b  
   Core: Never returns \`pdpp\_instance\_bindings\` to a client.  
-  Evidence: The client-facing introspection response carried no pdpp\_instance\_bindings. (source: Token introspection for the issued client token)  
+  Detail: The client-facing introspection response carried pdpp\_instance\_bindings, which the AS must not return to a client.  
+  Evidence: The client-facing introspection response carried pdpp\_instance\_bindings, which the AS must not return to a client. (source: Token introspection for the issued client token)  
   Evidence: HTTP 200; Decoded object reply; access\_token="\[redacted\]"; refresh\_token="\[redacted\]"; id\_token="\[redacted\]"; authorization\_details="\[redacted\]"; expires\_in=present. (source: POST token endpoint (authorization code))  
   Evidence: No HTTP status captured; Decoded object reply; authorization\_details="\[redacted\]"; exp=present; active=present. (source: Token introspection)  
+  Next step: Compare the observed detail with the cited Core rule, then rerun this case with --case.  
 NOT-VERIFIED · 8.L2002a · Core line 2002 · 8.L1995a/token-family-introspection-response-members@8.L2002a  
   Core: For a client token, there is one entry \`{ source\_id, stream, instance\_id, rs\_instance }\` for each stream and handle in the grant.  
   Missing input: Observation of 8.L2002a: Authenticated resource-server introspection captures (separatedIntrospectionFixture): the suite introspects as a client, which must not receive instance bindings.  
@@ -3845,48 +4345,94 @@ NOT-APPLICABLE · S10-token-security-3 · Core line 2730 · 8.L1995a/token-famil
   Core: Self-contained JWTs are allowed as an optimization but MUST NOT be the sole revocation mechanism.  
   Core condition (line 2730): The deployment uses self-contained JWT access tokens  
   Evidence: The access token is opaque: it is not in the three-part shape of a self-contained token. (source: Issued access token)  
-NOT-VERIFIED · S10-revocation-4 · Core line 2777 · S10-revocation-4/token-family-refresh-revocation-ends-family-tokens@S10-revocation-4  
+PASS · S10-revocation-4 · Core line 2777 · S10-revocation-4/token-family-refresh-revocation-ends-family-tokens@S10-revocation-4  
   Core: When a client revokes a refresh token, the AS MUST end every grant that the token's family covers, and every access token issued under those grants.  
-  Missing input: RFC 8414 pdpp\_grant\_lifecycle\_endpoint  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · P5-1 · Core line 2671 · S10-revocation-4/token-family-refresh-revocation-ends-family-tokens@P5-1  
+  Evidence: The family's grant and access tokens ended. (source: Refresh-family revocation and tokens)  
+  Evidence: HTTP 200; Decoded object reply; access\_token="\[redacted\]"; refresh\_token="\[redacted\]"; id\_token="\[redacted\]"; authorization\_details="\[redacted\]"; expires\_in=present. (source: POST token endpoint (authorization code))  
+  Evidence: HTTP 200; Decoded object reply; access\_token="\[redacted\]"; refresh\_token="\[redacted\]"; id\_token="\[redacted\]"; authorization\_details="\[redacted\]"; expires\_in=present. (source: POST token endpoint (refresh))  
+  Evidence: HTTP 200; No decoded object reply. (source: POST revocation endpoint)  
+  Evidence: HTTP 200; Decoded object reply; grants=present. (source: POST lifecycle endpoint)  
+  Evidence: No HTTP status captured; Decoded object reply; active=present. (source: Token introspection)  
+  Evidence: No HTTP status captured; Decoded object reply; active=present. (source: Token introspection)  
+PASS · P5-1 · Core line 2671 · S10-revocation-4/token-family-refresh-revocation-ends-family-tokens@P5-1  
   Core: The grants end and answer \`revoked\` with \`held\_data\` \`permitted\`.  
-  Missing input: RFC 8414 pdpp\_grant\_lifecycle\_endpoint  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · P5-2 · Core line 2671 · S10-revocation-4/token-family-refresh-revocation-ends-family-tokens@P5-2  
+  Evidence: The grants end and answer revoked with held\_data permitted. (source: Lifecycle answer after family revocation without a disposition)  
+  Evidence: HTTP 200; Decoded object reply; access\_token="\[redacted\]"; refresh\_token="\[redacted\]"; id\_token="\[redacted\]"; authorization\_details="\[redacted\]"; expires\_in=present. (source: POST token endpoint (authorization code))  
+  Evidence: HTTP 200; Decoded object reply; access\_token="\[redacted\]"; refresh\_token="\[redacted\]"; id\_token="\[redacted\]"; authorization\_details="\[redacted\]"; expires\_in=present. (source: POST token endpoint (refresh))  
+  Evidence: HTTP 200; No decoded object reply. (source: POST revocation endpoint)  
+  Evidence: HTTP 200; Decoded object reply; grants=present. (source: POST lifecycle endpoint)  
+  Evidence: No HTTP status captured; Decoded object reply; active=present. (source: Token introspection)  
+  Evidence: No HTTP status captured; Decoded object reply; active=present. (source: Token introspection)  
+PASS · P5-2 · Core line 2671 · S10-revocation-4/token-family-refresh-revocation-ends-family-tokens@P5-2  
   Core: No erasure instruction exists.  
-  Missing input: RFC 8414 pdpp\_grant\_lifecycle\_endpoint  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · S10-revocation-5 · Core line 2777 · S10-revocation-5/token-family-access-revocation-scope@S10-revocation-5  
+  Evidence: The revocation without a disposition left no erasure instruction, and the grant answers permitted. (source: Lifecycle answer after family revocation without a disposition)  
+  Evidence: HTTP 200; Decoded object reply; access\_token="\[redacted\]"; refresh\_token="\[redacted\]"; id\_token="\[redacted\]"; authorization\_details="\[redacted\]"; expires\_in=present. (source: POST token endpoint (authorization code))  
+  Evidence: HTTP 200; Decoded object reply; access\_token="\[redacted\]"; refresh\_token="\[redacted\]"; id\_token="\[redacted\]"; authorization\_details="\[redacted\]"; expires\_in=present. (source: POST token endpoint (refresh))  
+  Evidence: HTTP 200; No decoded object reply. (source: POST revocation endpoint)  
+  Evidence: HTTP 200; Decoded object reply; grants=present. (source: POST lifecycle endpoint)  
+  Evidence: No HTTP status captured; Decoded object reply; active=present. (source: Token introspection)  
+  Evidence: No HTTP status captured; Decoded object reply; active=present. (source: Token introspection)  
+PASS · S10-revocation-5 · Core line 2777 · S10-revocation-5/token-family-access-revocation-scope@S10-revocation-5  
   Core: When a client revokes an access token, the AS MUST end that token.  
-  Missing input: RFC 8414 pdpp\_grant\_lifecycle\_endpoint  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · S10-revocation-6 · Core line 2777 · S10-revocation-5/token-family-access-revocation-scope@S10-revocation-6  
+  Evidence: Each revoked access token became inactive. (source: Access tokens after their revocation)  
+  Evidence: HTTP 200; Decoded object reply; access\_token="\[redacted\]"; refresh\_token="\[redacted\]"; id\_token="\[redacted\]"; authorization\_details="\[redacted\]"; expires\_in=present. (source: POST token endpoint (authorization code))  
+  Evidence: HTTP 200; Decoded object reply; access\_token="\[redacted\]"; refresh\_token="\[redacted\]"; id\_token="\[redacted\]"; authorization\_details="\[redacted\]"; expires\_in=present. (source: POST token endpoint (authorization code))  
+  Evidence: HTTP 200; No decoded object reply. (source: POST revocation endpoint)  
+  Evidence: HTTP 200; No decoded object reply. (source: POST revocation endpoint)  
+  Evidence: No HTTP status captured; Decoded object reply; active=present. (source: Token introspection)  
+  Evidence: No HTTP status captured; Decoded object reply; active=present. (source: Token introspection)  
+  Evidence: HTTP 200; Decoded object reply; grants=present. (source: POST lifecycle endpoint)  
+  Evidence: HTTP 200; Decoded object reply; grants=present. (source: POST lifecycle endpoint)  
+PASS · S10-revocation-6 · Core line 2777 · S10-revocation-5/token-family-access-revocation-scope@S10-revocation-6  
   Core: The AS MUST also end the token's grants, but only when no refresh-token family covers them.  
-  Missing input: RFC 8414 pdpp\_grant\_lifecycle\_endpoint  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · P5-3 · Core line 2671 · S10-revocation-5/token-family-access-revocation-scope@P5-3  
+  Evidence: The covered grant stayed live and the uncovered grant ended. (source: Grants after access-token revocation, with and without a covering family)  
+  Evidence: HTTP 200; Decoded object reply; access\_token="\[redacted\]"; refresh\_token="\[redacted\]"; id\_token="\[redacted\]"; authorization\_details="\[redacted\]"; expires\_in=present. (source: POST token endpoint (authorization code))  
+  Evidence: HTTP 200; Decoded object reply; access\_token="\[redacted\]"; refresh\_token="\[redacted\]"; id\_token="\[redacted\]"; authorization\_details="\[redacted\]"; expires\_in=present. (source: POST token endpoint (authorization code))  
+  Evidence: HTTP 200; No decoded object reply. (source: POST revocation endpoint)  
+  Evidence: HTTP 200; No decoded object reply. (source: POST revocation endpoint)  
+  Evidence: No HTTP status captured; Decoded object reply; active=present. (source: Token introspection)  
+  Evidence: No HTTP status captured; Decoded object reply; active=present. (source: Token introspection)  
+  Evidence: HTTP 200; Decoded object reply; grants=present. (source: POST lifecycle endpoint)  
+  Evidence: HTTP 200; Decoded object reply; grants=present. (source: POST lifecycle endpoint)  
+PASS · P5-3 · Core line 2671 · S10-revocation-5/token-family-access-revocation-scope@P5-3  
   Core: Revoking an access token that a family covers ends only that token.  
-  Missing input: RFC 8414 pdpp\_grant\_lifecycle\_endpoint  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · P5-4 · Core line 2671 · S10-revocation-5/token-family-access-revocation-scope@P5-4  
+  Evidence: Revoking the access token ended only that token. (source: Covered access token and its grant after revocation)  
+  Evidence: HTTP 200; Decoded object reply; access\_token="\[redacted\]"; refresh\_token="\[redacted\]"; id\_token="\[redacted\]"; authorization\_details="\[redacted\]"; expires\_in=present. (source: POST token endpoint (authorization code))  
+  Evidence: HTTP 200; Decoded object reply; access\_token="\[redacted\]"; refresh\_token="\[redacted\]"; id\_token="\[redacted\]"; authorization\_details="\[redacted\]"; expires\_in=present. (source: POST token endpoint (authorization code))  
+  Evidence: HTTP 200; No decoded object reply. (source: POST revocation endpoint)  
+  Evidence: HTTP 200; No decoded object reply. (source: POST revocation endpoint)  
+  Evidence: No HTTP status captured; Decoded object reply; active=present. (source: Token introspection)  
+  Evidence: No HTTP status captured; Decoded object reply; active=present. (source: Token introspection)  
+  Evidence: HTTP 200; Decoded object reply; grants=present. (source: POST lifecycle endpoint)  
+  Evidence: HTTP 200; Decoded object reply; grants=present. (source: POST lifecycle endpoint)  
+PASS · P5-4 · Core line 2671 · S10-revocation-5/token-family-access-revocation-scope@P5-4  
   Core: In a variant, revoking an access token that no family covers ends its grants, which answer \`revoked\` with \`held\_data\` \`permitted\`.  
-  Missing input: RFC 8414 pdpp\_grant\_lifecycle\_endpoint  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · P4-5 · Core line 2670 · P4-5/token-family-public-superseded-revocation-records-no-disposition  
+  Evidence: Revoking the access token ended the grant no family covers, with revoked and permitted. (source: Grant covered by no family, after its access token's revocation)  
+  Evidence: HTTP 200; Decoded object reply; access\_token="\[redacted\]"; refresh\_token="\[redacted\]"; id\_token="\[redacted\]"; authorization\_details="\[redacted\]"; expires\_in=present. (source: POST token endpoint (authorization code))  
+  Evidence: HTTP 200; Decoded object reply; access\_token="\[redacted\]"; refresh\_token="\[redacted\]"; id\_token="\[redacted\]"; authorization\_details="\[redacted\]"; expires\_in=present. (source: POST token endpoint (authorization code))  
+  Evidence: HTTP 200; No decoded object reply. (source: POST revocation endpoint)  
+  Evidence: HTTP 200; No decoded object reply. (source: POST revocation endpoint)  
+  Evidence: No HTTP status captured; Decoded object reply; active=present. (source: Token introspection)  
+  Evidence: No HTTP status captured; Decoded object reply; active=present. (source: Token introspection)  
+  Evidence: HTTP 200; Decoded object reply; grants=present. (source: POST lifecycle endpoint)  
+  Evidence: HTTP 200; Decoded object reply; grants=present. (source: POST lifecycle endpoint)  
+PASS · P4-5 · Core line 2670 · P4-5/token-family-public-superseded-revocation-records-no-disposition  
   Core: In a variant, a public client presents only a superseded refresh token, with no other current client authentication: the grants end and no disposition is recorded.  
-  Missing input: RFC 8414 pdpp\_grant\_lifecycle\_endpoint  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · S10-revocation-13 · Core line 2781 · S10-revocation-13/token-family-disposition-parameter-values  
+  Evidence: The grant ended and no disposition was recorded for the superseded token. (source: Lifecycle answer after a public client presents only a superseded refresh token)  
+  Evidence: HTTP 200; Decoded object reply; access\_token="\[redacted\]"; refresh\_token="\[redacted\]"; id\_token="\[redacted\]"; authorization\_details="\[redacted\]"; expires\_in=present. (source: POST token endpoint (authorization code))  
+  Evidence: HTTP 200; Decoded object reply; access\_token="\[redacted\]"; refresh\_token="\[redacted\]"; id\_token="\[redacted\]"; authorization\_details="\[redacted\]"; expires\_in=present. (source: POST token endpoint (refresh))  
+  Evidence: HTTP 200; No decoded object reply. (source: POST revocation endpoint)  
+  Evidence: HTTP 200; Decoded object reply; grants=present. (source: POST lifecycle endpoint)  
+PASS · S10-revocation-13 · Core line 2781 · S10-revocation-13/token-family-disposition-parameter-values  
   Core: An AS that supports RFC 7009 revocation MUST accept the parameter and MUST reject any other value with \`invalid\_request\`.  
-  Missing input: A revocation endpoint that authenticates the synthetic client. Both requests returned HTTP 401.  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-FAIL · S10-revocation-10 · Core line 2779 · S10-revocation-10/token-family-advertised-revocation-endpoint  
+  Evidence: A value other than keep or delete was refused with invalid\_request, and keep was accepted. (source: Revocation requests with pdpp\_disposition values purge and keep)  
+  Evidence: HTTP 200; Decoded object reply; access\_token="\[redacted\]"; refresh\_token="\[redacted\]"; id\_token="\[redacted\]"; authorization\_details="\[redacted\]"; expires\_in=present. (source: POST token endpoint (authorization code))  
+  Evidence: HTTP 400; Decoded object reply; error=present. (source: POST revocation endpoint)  
+  Evidence: HTTP 200; No decoded object reply. (source: POST revocation endpoint)  
+PASS · S10-revocation-10 · Core line 2779 · S10-revocation-10/token-family-advertised-revocation-endpoint  
   Core: An AS that supports it MUST advertise \`revocation\_endpoint\` in its \[RFC 8414\](https://www.rfc-editor.org/rfc/rfc8414) metadata.  
-  Detail: The advertised revocation\_endpoint answered an RFC 7009 request with HTTP 401.  
-  Evidence: The advertised revocation\_endpoint answered an RFC 7009 request with HTTP 401. (source: Advertised revocation\_endpoint answering an RFC 7009 request)  
-  Evidence: HTTP 401; Decoded object reply; error=present. (source: POST revocation endpoint)  
-  Next step: Compare the observed detail with the cited Core rule, then rerun this case with --case.  
+  Evidence: The advertised revocation\_endpoint acknowledged an unissued token with HTTP 200. (source: Advertised revocation\_endpoint answering an RFC 7009 request)  
+  Evidence: HTTP 200; No decoded object reply. (source: POST revocation endpoint)  
 NOT-VERIFIED · AS-26 · Core line 2542 · AS-26/token-family-shared-credential-ending@AS-26  
   Core: Ends one grant among several that share a credential without revoking that credential or ending the other grants.  
   Missing input: Owner-approved grants that share one credential, with one ended by owner action; the token stand-in issues one grant per credential  
@@ -4119,26 +4665,26 @@ NOT-VERIFIED · 7.21-21b · Core line 1739 · 7.21-21b/lifecycle-query-quota-adm
   Core: The AS MAY rate-limit the operation with HTTP 429, but MUST admit at least one query per grant per retry interval from each client.  
   Missing input: The target exposes no owner-ending and erasure-history operation.  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · AS-37b · Core line 2553 · AS-37b/processing-issuance-refused-after-revocation  
+NOT-APPLICABLE · AS-37b · Core line 2553 · AS-37b/processing-issuance-refused-after-revocation  
   Core: Issues no further processing authority after grant revocation or grant expiry.  
-  Missing input: An attributable RFC 8414 metadata reply declaring the issuer's processing permissions  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · AS-37b · Core line 2553 · AS-37b/processing-issuance-refused-after-expiry  
+  Core condition (line 2553): The AS supports a processing permission  
+  Evidence: The issuer's RFC 8414 reply advertises no processing permissions. Core 1144 treats absence or an empty array as no support. (source: &lt;target-origin&gt;/.well-known/oauth-authorization-server/%3Credacted%3E/%3Credacted%3E)  
+NOT-APPLICABLE · AS-37b · Core line 2553 · AS-37b/processing-issuance-refused-after-expiry  
   Core: Issues no further processing authority after grant revocation or grant expiry.  
-  Missing input: An attributable RFC 8414 metadata reply declaring the issuer's processing permissions  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · AS-42f · Core line 2558 · AS-42f/processing-issuance-refused-for-erased-acquisition  
+  Core condition (line 2553): The AS supports a processing permission  
+  Evidence: The issuer's RFC 8414 reply advertises no processing permissions. Core 1144 treats absence or an empty array as no support. (source: &lt;target-origin&gt;/.well-known/oauth-authorization-server/%3Credacted%3E/%3Credacted%3E)  
+NOT-APPLICABLE · AS-42f · Core line 2558 · AS-42f/processing-issuance-refused-for-erased-acquisition  
   Core: From the effective time, issues no further processing authority that permits use of the covered data.  
-  Missing input: An attributable RFC 8414 metadata reply declaring the issuer's processing permissions  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
+  Core condition (line 1650): An effective erasure instruction covers data also covered by a grant of the same client carrying a processing permission.  
+  Evidence: The issuer's RFC 8414 reply advertises no processing permissions. Core 1144 treats absence or an empty array as no support. (source: &lt;target-origin&gt;/.well-known/oauth-authorization-server/%3Credacted%3E/%3Credacted%3E)  
 NOT-VERIFIED · P6-1 · Core line 2672 · P6-1/reads-and-processing-end-at-expiry  
   Core: Reads end, and no processing authority outlasts \`expires\_at\`.  
   Missing input: The target exposes no owner-ending and erasure-history operation.  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · 7.18-28 · Core line 1652 · 7.18-28/processing-grant-delete-discloses-permanent-outage  
+NOT-APPLICABLE · 7.18-28 · Core line 1652 · 7.18-28/processing-grant-delete-discloses-permanent-outage  
   Core: For a grant that carries a processing permission, it MUST state that the client may keep the data but gains no use or processing authority.  
-  Missing input: An attributable RFC 8414 metadata reply declaring the issuer's processing permissions  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
+  Core condition (line 1652): The owner chooses \`delete\` for a grant that carries a processing permission.  
+  Evidence: The issuer's RFC 8414 reply advertises no processing permissions. Core 1144 treats absence or an empty array as no support. (source: &lt;target-origin&gt;/.well-known/oauth-authorization-server/%3Credacted%3E/%3Credacted%3E)  
 NOT-VERIFIED · AS-42c · Core line 2558 · AS-42c/advance-erasure-applies-at-expiry-or-explicit-ending@AS-42c  
   Core: An advance instruction takes effect at grant end and does not itself end the grant earlier.  
   Missing input: The target exposes no owner-ending and erasure-history operation.  
@@ -4263,13 +4809,10 @@ NOT-VERIFIED · 5.5-7 · Core line 858 · AS-22/invalid-declaration-locale-refus
   Core: The AS MUST reject a declaration that breaks a structural or language-tag rule in this section.  
   Missing input: Requires an admission surface that submits the exact Core declaration document.  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-FAIL · 5.6-3 · Core line 875 · AS-16/consent-time-field-not-declared-in-schema-refused@5.6-3  
+NOT-VERIFIED · 5.6-3 · Core line 875 · AS-16/consent-time-field-not-declared-in-schema-refused@5.6-3  
   Core: The AS MUST reject a declaration that names an ineligible \`consent\_time\_field\`; a publisher may omit the field to offer the stream without time-range selection.  
-  Detail: The observed behavior failed this assertion: "\[redacted\]" declaration refuses a consent\_time\_field absent from the schema or without date or date-time format.  
-  Evidence: A declaration refuses a consent\_time\_field absent from the schema or without date or date-time format. (source: AS-16/consent-time-field-not-declared-in-schema-refused)  
-  Evidence: The case captured HTTP 200. (source: Captured exchange)  
-  Evidence: The case captured HTTP 400. (source: Captured exchange)  
-  Next step: Compare the observed detail with the cited Core rule, then rerun this case with --case.  
+  Missing input: The positive control did not produce a corroborated acceptance of a well-formed declaration.  
+  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
 NOT-VERIFIED · 5.6-3 · Core line 875 · AS-27/nonstring-consent-time-field-refused@5.6-3  
   Core: The AS MUST reject a declaration that names an ineligible \`consent\_time\_field\`; a publisher may omit the field to offer the stream without time-range selection.  
   Missing input: Requires an admission surface that submits the exact Core declaration document.  
@@ -4326,16 +4869,14 @@ NOT-VERIFIED · 5.10-9 · Core line 946 · AS-51/refresh-keeps-frozen-floor@5.10
   Core: Current declaration capabilities MUST NOT widen an issued grant.  
   Missing input: Requires a disposable declaration revision change before refreshing the same grant.  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-FAIL · 6.0-1 · Core line 956 · AS-1/unsupported-detail-type@6.0-1  
+NOT-VERIFIED · 6.0-1 · Core line 956 · AS-1/unsupported-detail-type@6.0-1  
   Core: As RFC 9396 Section 5 requires, the AS MUST reject an authorization request with \`invalid\_authorization\_details\` when any object has a type the AS does not support or is invalid under its type's definition.  
-  Detail: The observed behavior failed this assertion: "\[redacted\]" valid Core detail reaches review, and a request that additionally contains an unsupported detail type is refused.  
-  Evidence: A valid Core detail reaches review, and a request that additionally contains an unsupported detail type is refused. (source: AS-1/unsupported-detail-type)  
-  Next step: Compare the observed detail with the cited Core rule, then rerun this case with --case.  
-FAIL · 6.0-1 · Core line 956 · 6.6-6/unknown-detail-member@6.0-1  
+  Missing input: A recorded exchange from the same run that decides 6.0-1; AS-1/unsupported-detail-type passed without recording one  
+  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
+NOT-VERIFIED · 6.0-1 · Core line 956 · 6.6-6/unknown-detail-member@6.0-1  
   Core: As RFC 9396 Section 5 requires, the AS MUST reject an authorization request with \`invalid\_authorization\_details\` when any object has a type the AS does not support or is invalid under its type's definition.  
-  Detail: The observed behavior failed this assertion: "\[redacted\]" AS rejects an otherwise valid Core detail with an unknown member.  
-  Evidence: The AS rejects an otherwise valid Core detail with an unknown member. (source: 6.6-6/unknown-detail-member)  
-  Next step: Compare the observed detail with the cited Core rule, then rerun this case with --case.  
+  Missing input: A recorded exchange from the same run that decides 6.0-1; 6.6-6/unknown-detail-member passed without recording one  
+  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
 NOT-VERIFIED · 6.1-4 · Core line 1025 · AS-50/valid-url-hosted-client-identity-accepted@6.1-4  
   Core: For PDPP Core v0.1 interoperability, a conforming authorization server MUST accept a valid URL-hosted client identity unless local policy denies authorization.  
   Missing input: The adapter has no offerUrlHostedClientIdentity hook, so no client identity document can be presented to this AS and the unregistered-client interoperability obligation is unobservable.  
@@ -4344,11 +4885,10 @@ NOT-VERIFIED · 6.1-4 · Core line 1025 · AS-50/malformed-url-hosted-client-ide
   Core: For PDPP Core v0.1 interoperability, a conforming authorization server MUST accept a valid URL-hosted client identity unless local policy denies authorization.  
   Missing input: The adapter has no offerUrlHostedClientIdentity hook, so no client identity document can be presented to this AS and the unregistered-client interoperability obligation is unobservable.  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-FAIL · 6.1-8 · Core line 1031 · AS-7/reviewed-client-display-bindings-match-issued-links@6.1-8  
+NOT-VERIFIED · 6.1-8 · Core line 1031 · AS-7/reviewed-client-display-bindings-match-issued-links@6.1-8  
   Core: If it issues a grant, the corresponding field in \`client.client\_display\` MUST contain the exact URI presented as text or as a link target; a URI not presented MUST be omitted from that field.  
-  Detail: The observed behavior failed this assertion: "\[redacted\]" artifact binds the metadata actually rendered in consent, and the grant retains exactly the policy and terms link targets that review showed.  
-  Evidence: The artifact binds the metadata actually rendered in consent, and the grant retains exactly the policy and terms link targets that review showed. (source: AS-7/reviewed-client-display-bindings-match-issued-links)  
-  Next step: Compare the observed detail with the cited Core rule, then rerun this case with --case.  
+  Missing input: This owner choice was not exercised on the fixture's consent surface.  
+  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
 NOT-VERIFIED · 6.5-1 · Core line 1073 · AS-34/localized-consent-selects-owner-request-or-default-language@6.5-1  
   Core: The AS MUST NOT reject a request solely because a requested language is unsupported.  
   Missing input: Requires the renderLocalizedConsent hook to read an actual final consent surface.  
@@ -4359,7 +4899,7 @@ NOT-VERIFIED · 6.7-2 · Core line 1112 · AS-22/unknown-source-kind-refused@6.7
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
 NOT-VERIFIED · 6.8-3 · Core line 1144 · AS-14/unregistered-permission-not-advertised@6.8-3  
   Core: An AS MUST NOT advertise or grant a permission unless it implements the permission's complete defining contract.  
-  Missing input: UNVERIFIED: The authorization server's metadata document is unobserved.  
+  Missing input: Discovery compares the received metadata with the independently registered identifiers. Issuance and implementation of the complete defining contract require separate evidence.  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
 NOT-VERIFIED · 6.8-20 · Core line 1154 · AS-36/processing-approval@6.8-20  
   Core: The owner MUST select that detail by a distinct affirmative action, even when it is the only detail.  
@@ -4409,38 +4949,34 @@ NOT-VERIFIED · 6.10-6 · Core line 1172 · AS-36/training-consent-expiry@6.10-6
   Core: The AS MUST include that expiry in final owner review and bind it into the approval artifact and retained consent evidence.  
   Missing input: UNVERIFIED: No declared isolated lifecycle deployment and failure domains.  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-FAIL · 6.11-6 · Core line 1192 · AS-51/floor-and-recipient-terms-bind-review-and-retained-evidence@6.11-6  
+NOT-VERIFIED · 6.11-6 · Core line 1192 · AS-51/floor-and-recipient-terms-bind-review-and-retained-evidence@6.11-6  
   Core: The AS MUST resolve each retained stream's schema-required field set from the retained declaration snapshot before final owner review.  
-  Detail: The observed behavior failed this assertion: "\[redacted\]" exact narrowed scope, schema-required floor and recipient terms appear in final review, the artifact, revision input, retained consent, and the grant.  
-  Evidence: The exact narrowed scope, schema-required floor and recipient terms appear in final review, the artifact, revision input, retained consent, and the grant. (source: AS-51/floor-and-recipient-terms-bind-review-and-retained-evidence)  
-  Next step: Compare the observed detail with the cited Core rule, then rerun this case with --case.  
+  Missing input: This owner choice was not exercised on the fixture's consent surface.  
+  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
 NOT-VERIFIED · 6.11-6 · Core line 1192 · AS-51/two-stream-floors-bind-owner-approval@6.11-6  
   Core: The AS MUST resolve each retained stream's schema-required field set from the retained declaration snapshot before final owner review.  
   Missing input: Requires independent readback of the retained declaration and its two valid distinct floors.  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-FAIL · 6.11-10 · Core line 1194 · AS-51/floor-and-recipient-terms-bind-review-and-retained-evidence@6.11-10  
+NOT-VERIFIED · 6.11-10 · Core line 1194 · AS-51/floor-and-recipient-terms-bind-review-and-retained-evidence@6.11-10  
   Core: The AS MUST show which fields will remain in every client record projection.  
-  Detail: The observed behavior failed this assertion: "\[redacted\]" exact narrowed scope, schema-required floor and recipient terms appear in final review, the artifact, revision input, retained consent, and the grant.  
-  Evidence: The exact narrowed scope, schema-required floor and recipient terms appear in final review, the artifact, revision input, retained consent, and the grant. (source: AS-51/floor-and-recipient-terms-bind-review-and-retained-evidence)  
-  Next step: Compare the observed detail with the cited Core rule, then rerun this case with --case.  
+  Missing input: This owner choice was not exercised on the fixture's consent surface.  
+  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
 NOT-VERIFIED · 6.11-10 · Core line 1194 · AS-51/two-stream-floors-bind-owner-approval@6.11-10  
   Core: The AS MUST show which fields will remain in every client record projection.  
   Missing input: Requires independent readback of the retained declaration and its two valid distinct floors.  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-FAIL · 6.11-11 · Core line 1194 · AS-51/floor-and-recipient-terms-bind-review-and-retained-evidence@6.11-11  
+NOT-VERIFIED · 6.11-11 · Core line 1194 · AS-51/floor-and-recipient-terms-bind-review-and-retained-evidence@6.11-11  
   Core: The AS MUST bind the exact \`required\_fields\` set into the final approval artifact and review revision.  
-  Detail: The observed behavior failed this assertion: "\[redacted\]" exact narrowed scope, schema-required floor and recipient terms appear in final review, the artifact, revision input, retained consent, and the grant.  
-  Evidence: The exact narrowed scope, schema-required floor and recipient terms appear in final review, the artifact, revision input, retained consent, and the grant. (source: AS-51/floor-and-recipient-terms-bind-review-and-retained-evidence)  
-  Next step: Compare the observed detail with the cited Core rule, then rerun this case with --case.  
+  Missing input: This owner choice was not exercised on the fixture's consent surface.  
+  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
 NOT-VERIFIED · 6.11-11 · Core line 1194 · AS-51/two-stream-floors-bind-owner-approval@6.11-11  
   Core: The AS MUST bind the exact \`required\_fields\` set into the final approval artifact and review revision.  
   Missing input: Requires independent readback of the retained declaration and its two valid distinct floors.  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-FAIL · 6.11-12 · Core line 1194 · AS-51/floor-and-recipient-terms-bind-review-and-retained-evidence@6.11-12  
+NOT-VERIFIED · 6.11-12 · Core line 1194 · AS-51/floor-and-recipient-terms-bind-review-and-retained-evidence@6.11-12  
   Core: The AS MUST retain that binding in the consent evidence.  
-  Detail: The observed behavior failed this assertion: "\[redacted\]" exact narrowed scope, schema-required floor and recipient terms appear in final review, the artifact, revision input, retained consent, and the grant.  
-  Evidence: The exact narrowed scope, schema-required floor and recipient terms appear in final review, the artifact, revision input, retained consent, and the grant. (source: AS-51/floor-and-recipient-terms-bind-review-and-retained-evidence)  
-  Next step: Compare the observed detail with the cited Core rule, then rerun this case with --case.  
+  Missing input: This owner choice was not exercised on the fixture's consent surface.  
+  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
 NOT-VERIFIED · 6.11-12 · Core line 1194 · AS-51/two-stream-floors-bind-owner-approval@6.11-12  
   Core: The AS MUST retain that binding in the consent evidence.  
   Missing input: Requires independent readback of the retained declaration and its two valid distinct floors.  
@@ -4525,21 +5061,18 @@ NOT-VERIFIED · 6.12-13 · Core line 1226 · AS-53/required-ineligible-stream-de
   Core: The AS MUST refuse the detail when a required stream cannot be retained.  
   Missing input: Requires a provisioned eligibility change to the synthetic optional stream.  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-FAIL · 6.12-14 · Core line 1226 · AS-53/declining-required-stream-refuses-detail@6.12-14  
+NOT-VERIFIED · 6.12-14 · Core line 1226 · AS-53/declining-required-stream-refuses-detail@6.12-14  
   Core: The AS MUST apply the existing required-stream and authorization-minimum rules before issuance.  
-  Detail: The observed behavior failed this assertion: "\[redacted\]" owner who keeps only the optional stream receives access\_denied for the detail containing a declined required stream.  
-  Evidence: An owner who keeps only the optional stream receives access\_denied for the detail containing a declined required stream. (source: AS-53/declining-required-stream-refuses-detail)  
-  Next step: Compare the observed detail with the cited Core rule, then rerun this case with --case.  
-FAIL · 6.12-14 · Core line 1226 · AS-53/unmet-required-field-minimum-denies@6.12-14  
+  Missing input: This owner choice was not exercised on the fixture's consent surface.  
+  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
+NOT-VERIFIED · 6.12-14 · Core line 1226 · AS-53/unmet-required-field-minimum-denies@6.12-14  
   Core: The AS MUST apply the existing required-stream and authorization-minimum rules before issuance.  
-  Detail: The observed behavior failed this assertion: "\[redacted\]" owner selection dropping only a required stream's client-minimum field ends in access\_denied.  
-  Evidence: An owner selection dropping only a required stream's client-minimum field ends in access\_denied. (source: AS-53/unmet-required-field-minimum-denies)  
-  Next step: Compare the observed detail with the cited Core rule, then rerun this case with --case.  
-FAIL · 6.12-14 · Core line 1226 · AS-53/unmet-required-time-minimum-denies@6.12-14  
+  Missing input: This owner choice was not exercised on the fixture's consent surface.  
+  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
+NOT-VERIFIED · 6.12-14 · Core line 1226 · AS-53/unmet-required-time-minimum-denies@6.12-14  
   Core: The AS MUST apply the existing required-stream and authorization-minimum rules before issuance.  
-  Detail: The observed behavior failed this assertion: "\[redacted\]" owner selection excluding part of a required stream's minimum time window ends in access\_denied.  
-  Evidence: An owner selection excluding part of a required stream's minimum time window ends in access\_denied. (source: AS-53/unmet-required-time-minimum-denies)  
-  Next step: Compare the observed detail with the cited Core rule, then rerun this case with --case.  
+  Missing input: This owner choice was not exercised on the fixture's consent surface.  
+  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
 NOT-VERIFIED · 6.12-15 · Core line 1228 · AS-52/private-review-finishes-before-client-denial@6.12-15  
   Core: The AS MUST NOT disclose that explanation to the client without authorization for that disclosure.  
   Missing input: Requires paired chronological owner and client captures from ordinary synthetic interactive authorization.  
@@ -4648,82 +5181,71 @@ NOT-VERIFIED · 6.13-1 · Core line 1244 · AS-4/wildcard-stream-name-expanded-b
   Core: The AS MUST expand presets, views, and wildcards against the retained declaration before applying owner choices.  
   Missing input: The cases observe explicit field and stream wildcard expansion in review. Preset expansion, instance and resource resolution and the timing of owner choices are unobserved.  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-FAIL · 6.13-2 · Core line 1244 · AS-51/floor-and-recipient-terms-bind-review-and-retained-evidence@6.13-2  
+NOT-VERIFIED · 6.13-2 · Core line 1244 · AS-51/floor-and-recipient-terms-bind-review-and-retained-evidence@6.13-2  
   Core: It MUST resolve the request into explicit grant constraints before final approval.  
-  Detail: The observed behavior failed this assertion: "\[redacted\]" exact narrowed scope, schema-required floor and recipient terms appear in final review, the artifact, revision input, retained consent, and the grant.  
-  Evidence: The exact narrowed scope, schema-required floor and recipient terms appear in final review, the artifact, revision input, retained consent, and the grant. (source: AS-51/floor-and-recipient-terms-bind-review-and-retained-evidence)  
-  Next step: Compare the observed detail with the cited Core rule, then rerun this case with --case.  
-FAIL · 6.13-3 · Core line 1244 · AS-51/floor-and-recipient-terms-bind-review-and-retained-evidence@6.13-3  
+  Missing input: This owner choice was not exercised on the fixture's consent surface.  
+  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
+NOT-VERIFIED · 6.13-3 · Core line 1244 · AS-51/floor-and-recipient-terms-bind-review-and-retained-evidence@6.13-3  
   Core: It MUST preserve the client identity associated with the authorization request.  
-  Detail: The observed behavior failed this assertion: "\[redacted\]" exact narrowed scope, schema-required floor and recipient terms appear in final review, the artifact, revision input, retained consent, and the grant.  
-  Evidence: The exact narrowed scope, schema-required floor and recipient terms appear in final review, the artifact, revision input, retained consent, and the grant. (source: AS-51/floor-and-recipient-terms-bind-review-and-retained-evidence)  
-  Next step: Compare the observed detail with the cited Core rule, then rerun this case with --case.  
+  Missing input: This owner choice was not exercised on the fixture's consent surface.  
+  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
 FAIL · 6.14-1 · Core line 1248 · AS-53/minimum-validates-field-members-and-ceiling@6.14-1  
   Core: The AS MUST compute the ceiling before owner narrowing and minimum checks.  
   Detail: The observed behavior failed this assertion: "\[redacted\]" valid minimum reaches review. Empty, unknown, repeated, undeclared and outside-ceiling field minima are refused.  
   Evidence: A valid minimum reaches review. Empty, unknown, repeated, undeclared and outside-ceiling field minima are refused. (source: AS-53/minimum-validates-field-members-and-ceiling)  
   Next step: Compare the observed detail with the cited Core rule, then rerun this case with --case.  
-FAIL · 6.14-1 · Core line 1248 · AS-51/floor-and-recipient-terms-bind-review-and-retained-evidence@6.14-1  
+NOT-VERIFIED · 6.14-1 · Core line 1248 · AS-51/floor-and-recipient-terms-bind-review-and-retained-evidence@6.14-1  
   Core: The AS MUST compute the ceiling before owner narrowing and minimum checks.  
-  Detail: The observed behavior failed this assertion: "\[redacted\]" exact narrowed scope, schema-required floor and recipient terms appear in final review, the artifact, revision input, retained consent, and the grant.  
-  Evidence: The exact narrowed scope, schema-required floor and recipient terms appear in final review, the artifact, revision input, retained consent, and the grant. (source: AS-51/floor-and-recipient-terms-bind-review-and-retained-evidence)  
-  Next step: Compare the observed detail with the cited Core rule, then rerun this case with --case.  
+  Missing input: This owner choice was not exercised on the fixture's consent surface.  
+  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
 NOT-VERIFIED · 6.14-2 · Core line 1248 · AS-53/empty-stream-permission-minimum@6.14-2  
   Core: The AS MUST NOT resolve outside those limits.  
   Missing input: Requires an independent owner read observing zero records before authorization.  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-FAIL · 6.14-2 · Core line 1248 · AS-51/floor-and-recipient-terms-bind-review-and-retained-evidence@6.14-2  
+NOT-VERIFIED · 6.14-2 · Core line 1248 · AS-51/floor-and-recipient-terms-bind-review-and-retained-evidence@6.14-2  
   Core: The AS MUST NOT resolve outside those limits.  
-  Detail: The observed behavior failed this assertion: "\[redacted\]" exact narrowed scope, schema-required floor and recipient terms appear in final review, the artifact, revision input, retained consent, and the grant.  
-  Evidence: The exact narrowed scope, schema-required floor and recipient terms appear in final review, the artifact, revision input, retained consent, and the grant. (source: AS-51/floor-and-recipient-terms-bind-review-and-retained-evidence)  
-  Next step: Compare the observed detail with the cited Core rule, then rerun this case with --case.  
+  Missing input: This owner choice was not exercised on the fixture's consent surface.  
+  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
 NOT-VERIFIED · 6.14-3 · Core line 1250 · AS-53/empty-stream-permission-minimum@6.14-3  
   Core: The schema-required fields here are the set that the AS freezes as the stream's \`required\_fields\`; the AS MUST use that same set for the field ceiling, owner narrowing, and grant issuance.  
   Missing input: Requires an independent owner read observing zero records before authorization.  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-FAIL · 6.14-3 · Core line 1250 · AS-51/floor-and-recipient-terms-bind-review-and-retained-evidence@6.14-3  
+NOT-VERIFIED · 6.14-3 · Core line 1250 · AS-51/floor-and-recipient-terms-bind-review-and-retained-evidence@6.14-3  
   Core: The schema-required fields here are the set that the AS freezes as the stream's \`required\_fields\`; the AS MUST use that same set for the field ceiling, owner narrowing, and grant issuance.  
-  Detail: The observed behavior failed this assertion: "\[redacted\]" exact narrowed scope, schema-required floor and recipient terms appear in final review, the artifact, revision input, retained consent, and the grant.  
-  Evidence: The exact narrowed scope, schema-required floor and recipient terms appear in final review, the artifact, revision input, retained consent, and the grant. (source: AS-51/floor-and-recipient-terms-bind-review-and-retained-evidence)  
-  Next step: Compare the observed detail with the cited Core rule, then rerun this case with --case.  
-FAIL · 6.14-4 · Core line 1250 · AS-53/declining-all-optional-streams-denies@6.14-4  
+  Missing input: This owner choice was not exercised on the fixture's consent surface.  
+  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
+NOT-VERIFIED · 6.14-4 · Core line 1250 · AS-53/declining-all-optional-streams-denies@6.14-4  
   Core: The AS MUST NOT infer a client requirement from a schema-required property.  
-  Detail: The observed behavior failed this assertion: "\[redacted\]" optional stream can be approved despite its schema floor, and declining the only stream ends in access\_denied.  
-  Evidence: An optional stream can be approved despite its schema floor, and declining the only stream ends in access\_denied. (source: AS-53/declining-all-optional-streams-denies)  
-  Next step: Compare the observed detail with the cited Core rule, then rerun this case with --case.  
+  Missing input: This owner choice was not exercised on the fixture's consent surface.  
+  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
 NOT-VERIFIED · 6.14-4 · Core line 1250 · AS-53/empty-stream-permission-minimum@6.14-4  
   Core: The AS MUST NOT infer a client requirement from a schema-required property.  
   Missing input: Requires an independent owner read observing zero records before authorization.  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-FAIL · 6.14-6 · Core line 1252 · AS-53/declining-all-optional-streams-denies@6.14-6  
+NOT-VERIFIED · 6.14-6 · Core line 1252 · AS-53/declining-all-optional-streams-denies@6.14-6  
   Core: The AS MUST refuse issuance when the owner approves no streams.  
-  Detail: The observed behavior failed this assertion: "\[redacted\]" optional stream can be approved despite its schema floor, and declining the only stream ends in access\_denied.  
-  Evidence: An optional stream can be approved despite its schema floor, and declining the only stream ends in access\_denied. (source: AS-53/declining-all-optional-streams-denies)  
-  Next step: Compare the observed detail with the cited Core rule, then rerun this case with --case.  
+  Missing input: This owner choice was not exercised on the fixture's consent surface.  
+  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
 NOT-VERIFIED · 6.14-7 · Core line 1252 · AS-53/empty-stream-permission-minimum@6.14-7  
   Core: It MUST NOT add another source, stream, instance, field, or resource to compensate for a refused selection.  
   Missing input: Requires an independent owner read observing zero records before authorization.  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-FAIL · 6.14-7 · Core line 1252 · AS-53/declining-required-stream-refuses-detail@6.14-7  
+NOT-VERIFIED · 6.14-7 · Core line 1252 · AS-53/declining-required-stream-refuses-detail@6.14-7  
   Core: It MUST NOT add another source, stream, instance, field, or resource to compensate for a refused selection.  
-  Detail: The observed behavior failed this assertion: "\[redacted\]" owner who keeps only the optional stream receives access\_denied for the detail containing a declined required stream.  
-  Evidence: An owner who keeps only the optional stream receives access\_denied for the detail containing a declined required stream. (source: AS-53/declining-required-stream-refuses-detail)  
-  Next step: Compare the observed detail with the cited Core rule, then rerun this case with --case.  
-FAIL · 6.14-8 · Core line 1254 · AS-51/floor-and-recipient-terms-bind-review-and-retained-evidence@6.14-8  
+  Missing input: This owner choice was not exercised on the fixture's consent surface.  
+  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
+NOT-VERIFIED · 6.14-8 · Core line 1254 · AS-51/floor-and-recipient-terms-bind-review-and-retained-evidence@6.14-8  
   Core: It MUST show the resolved disclosure and commitments before final approval.  
-  Detail: The observed behavior failed this assertion: "\[redacted\]" exact narrowed scope, schema-required floor and recipient terms appear in final review, the artifact, revision input, retained consent, and the grant.  
-  Evidence: The exact narrowed scope, schema-required floor and recipient terms appear in final review, the artifact, revision input, retained consent, and the grant. (source: AS-51/floor-and-recipient-terms-bind-review-and-retained-evidence)  
-  Next step: Compare the observed detail with the cited Core rule, then rerun this case with --case.  
-FAIL · 6.14-8 · Core line 1254 · AS-53/optional-preview-choice-is-absent-from-final-approval@6.14-8  
+  Missing input: This owner choice was not exercised on the fixture's consent surface.  
+  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
+NOT-VERIFIED · 6.14-8 · Core line 1254 · AS-53/optional-preview-choice-is-absent-from-final-approval@6.14-8  
   Core: It MUST show the resolved disclosure and commitments before final approval.  
-  Detail: The observed behavior failed this assertion: "\[redacted\]" choosing, the optional stream is offered as optional. After it is declined, final review, approval records, and the issued grant carry only the required stream.  
-  Evidence: Before choosing, the optional stream is offered as optional. After it is declined, final review, approval records, and the issued grant carry only the required stream. (source: AS-53/optional-preview-choice-is-absent-from-final-approval)  
-  Next step: Compare the observed detail with the cited Core rule, then rerun this case with --case.  
-FAIL · 6.14-9 · Core line 1254 · AS-53/optional-preview-choice-is-absent-from-final-approval@6.14-9  
+  Missing input: This owner choice was not exercised on the fixture's consent surface.  
+  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
+NOT-VERIFIED · 6.14-9 · Core line 1254 · AS-53/optional-preview-choice-is-absent-from-final-approval@6.14-9  
   Core: It MUST NOT present optional selections as compulsory.  
-  Detail: The observed behavior failed this assertion: "\[redacted\]" choosing, the optional stream is offered as optional. After it is declined, final review, approval records, and the issued grant carry only the required stream.  
-  Evidence: Before choosing, the optional stream is offered as optional. After it is declined, final review, approval records, and the issued grant carry only the required stream. (source: AS-53/optional-preview-choice-is-absent-from-final-approval)  
-  Next step: Compare the observed detail with the cited Core rule, then rerun this case with --case.  
+  Missing input: This owner choice was not exercised on the fixture's consent surface.  
+  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
 FAIL · 6.15-1 · Core line 1258 · AS-53/minimum-validates-field-members-and-ceiling@6.15-1  
   Core: The AS MUST recognize only \`fields\` and \`time\_range\` inside \`minimum\`.  
   Detail: The observed behavior failed this assertion: "\[redacted\]" valid minimum reaches review. Empty, unknown, repeated, undeclared and outside-ceiling field minima are refused.  
@@ -4743,39 +5265,36 @@ NOT-VERIFIED · 6.15-5 · Core line 1260 · AS-53/empty-stream-permission-minimu
   Core: The AS MUST NOT treat a schema's \`required\` array as \`minimum.fields\`.  
   Missing input: Requires an independent owner read observing zero records before authorization.  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-FAIL · 6.15-5 · Core line 1260 · AS-51/floor-and-recipient-terms-bind-review-and-retained-evidence@6.15-5  
+NOT-VERIFIED · 6.15-5 · Core line 1260 · AS-51/floor-and-recipient-terms-bind-review-and-retained-evidence@6.15-5  
   Core: The AS MUST NOT treat a schema's \`required\` array as \`minimum.fields\`.  
-  Detail: The observed behavior failed this assertion: "\[redacted\]" exact narrowed scope, schema-required floor and recipient terms appear in final review, the artifact, revision input, retained consent, and the grant.  
-  Evidence: The exact narrowed scope, schema-required floor and recipient terms appear in final review, the artifact, revision input, retained consent, and the grant. (source: AS-51/floor-and-recipient-terms-bind-review-and-retained-evidence)  
-  Next step: Compare the observed detail with the cited Core rule, then rerun this case with --case.  
-FAIL · 6.15-6 · Core line 1262 · AS-53/minimum-validates-time-window-and-capability@6.15-6  
+  Missing input: This owner choice was not exercised on the fixture's consent surface.  
+  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
+NOT-VERIFIED · 6.15-6 · Core line 1262 · AS-53/minimum-validates-time-window-and-capability@6.15-6  
   Core: A supplied \`minimum.time\_range\` MUST contain both \`since\` and \`until\`.  
-  Detail: The observed behavior failed this assertion: "\[redacted\]" valid minimum range reaches review. Partial, invalid, reversed and out-of-ceiling windows are refused.  
-  Evidence: A valid minimum range reaches review. Partial, invalid, reversed and out-of-ceiling windows are refused. (source: AS-53/minimum-validates-time-window-and-capability)  
-  Next step: Compare the observed detail with the cited Core rule, then rerun this case with --case.  
-FAIL · 6.15-7 · Core line 1262 · AS-53/minimum-validates-time-window-and-capability@6.15-7  
-  Core: Each bound MUST have the type of the stream's retained \`consent\_time\_field\` and MUST be valid under \[Time constraint semantics\](\#time-constraint-semantics).  
-  Detail: The observed behavior failed this assertion: "\[redacted\]" valid minimum range reaches review. Partial, invalid, reversed and out-of-ceiling windows are refused.  
-  Evidence: A valid minimum range reaches review. Partial, invalid, reversed and out-of-ceiling windows are refused. (source: AS-53/minimum-validates-time-window-and-capability)  
-  Next step: Compare the observed detail with the cited Core rule, then rerun this case with --case.  
-NOT-VERIFIED · 6.15-7 · Core line 1262 · AS-53/minimum-time-window-requires-declared-time-field@6.15-7  
-  Core: Each bound MUST have the type of the stream's retained \`consent\_time\_field\` and MUST be valid under \[Time constraint semantics\](\#time-constraint-semantics).  
-  Missing input: A recorded exchange from the same run that decides 6.15-7; AS-53/minimum-time-window-requires-declared-time-field passed without recording one  
+  Missing input: A recorded exchange from the same run that decides 6.15-6; AS-53/minimum-validates-time-window-and-capability passed without recording one  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-FAIL · 6.15-8 · Core line 1262 · AS-53/minimum-validates-time-window-and-capability@6.15-8  
+NOT-VERIFIED · 6.15-7 · Core line 1262 · AS-53/minimum-validates-time-window-and-capability@6.15-7  
+  Core: Each bound MUST have the type of the stream's retained \`consent\_time\_field\` and MUST be valid under \[Time constraint semantics\](\#time-constraint-semantics).  
+  Missing input: A recorded exchange from the same run that decides 6.15-7; AS-53/minimum-validates-time-window-and-capability passed without recording one  
+  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
+FAIL · 6.15-7 · Core line 1262 · AS-53/minimum-time-window-requires-declared-time-field@6.15-7  
+  Core: Each bound MUST have the type of the stream's retained \`consent\_time\_field\` and MUST be valid under \[Time constraint semantics\](\#time-constraint-semantics).  
+  Detail: The observed behavior failed this assertion: "\[redacted\]" same untimed stream reaches review without a minimum window and is refused with one.  
+  Evidence: The same untimed stream reaches review without a minimum window and is refused with one. (source: AS-53/minimum-time-window-requires-declared-time-field)  
+  Next step: Compare the observed detail with the cited Core rule, then rerun this case with --case.  
+NOT-VERIFIED · 6.15-8 · Core line 1262 · AS-53/minimum-validates-time-window-and-capability@6.15-8  
   Core: \`since\` MUST be before \`until\`.  
-  Detail: The observed behavior failed this assertion: "\[redacted\]" valid minimum range reaches review. Partial, invalid, reversed and out-of-ceiling windows are refused.  
-  Evidence: A valid minimum range reaches review. Partial, invalid, reversed and out-of-ceiling windows are refused. (source: AS-53/minimum-validates-time-window-and-capability)  
-  Next step: Compare the observed detail with the cited Core rule, then rerun this case with --case.  
-FAIL · 6.15-9 · Core line 1262 · AS-53/minimum-validates-time-window-and-capability@6.15-9  
-  Core: The AS MUST reject a minimum window outside the requested time window or on a stream without \`consent\_time\_field\`.  
-  Detail: The observed behavior failed this assertion: "\[redacted\]" valid minimum range reaches review. Partial, invalid, reversed and out-of-ceiling windows are refused.  
-  Evidence: A valid minimum range reaches review. Partial, invalid, reversed and out-of-ceiling windows are refused. (source: AS-53/minimum-validates-time-window-and-capability)  
-  Next step: Compare the observed detail with the cited Core rule, then rerun this case with --case.  
-NOT-VERIFIED · 6.15-9 · Core line 1262 · AS-53/minimum-time-window-requires-declared-time-field@6.15-9  
-  Core: The AS MUST reject a minimum window outside the requested time window or on a stream without \`consent\_time\_field\`.  
-  Missing input: A recorded exchange from the same run that decides 6.15-9; AS-53/minimum-time-window-requires-declared-time-field passed without recording one  
+  Missing input: A recorded exchange from the same run that decides 6.15-8; AS-53/minimum-validates-time-window-and-capability passed without recording one  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
+NOT-VERIFIED · 6.15-9 · Core line 1262 · AS-53/minimum-validates-time-window-and-capability@6.15-9  
+  Core: The AS MUST reject a minimum window outside the requested time window or on a stream without \`consent\_time\_field\`.  
+  Missing input: A recorded exchange from the same run that decides 6.15-9; AS-53/minimum-validates-time-window-and-capability passed without recording one  
+  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
+FAIL · 6.15-9 · Core line 1262 · AS-53/minimum-time-window-requires-declared-time-field@6.15-9  
+  Core: The AS MUST reject a minimum window outside the requested time window or on a stream without \`consent\_time\_field\`.  
+  Detail: The observed behavior failed this assertion: "\[redacted\]" same untimed stream reaches review without a minimum window and is refused with one.  
+  Evidence: The same untimed stream reaches review without a minimum window and is refused with one. (source: AS-53/minimum-time-window-requires-declared-time-field)  
+  Next step: Compare the observed detail with the cited Core rule, then rerun this case with --case.  
 NOT-VERIFIED · 6.15-13 · Core line 1266 · AS-30/minimum-refusal-withholds-private-identifiers@6.15-13  
   Core: Error descriptions MUST NOT reveal unapproved source, instance, record, or field existence.  
   Missing input: Requires private source, instance, record and field fixtures and the complete OAuth refusal.  
@@ -4789,21 +5308,18 @@ FAIL · 6.15-16 · Core line 1270 · AS-53/minimum-validates-field-members-and-c
   Detail: The observed behavior failed this assertion: "\[redacted\]" valid minimum reaches review. Empty, unknown, repeated, undeclared and outside-ceiling field minima are refused.  
   Evidence: A valid minimum reaches review. Empty, unknown, repeated, undeclared and outside-ceiling field minima are refused. (source: AS-53/minimum-validates-field-members-and-ceiling)  
   Next step: Compare the observed detail with the cited Core rule, then rerun this case with --case.  
-FAIL · 6.15-16 · Core line 1270 · AS-53/minimum-validates-time-window-and-capability@6.15-16  
+NOT-VERIFIED · 6.15-16 · Core line 1270 · AS-53/minimum-validates-time-window-and-capability@6.15-16  
   Core: The AS MUST distinguish validation of a minimum's syntax and declared capability from satisfaction of that minimum by the owner's approved selection.  
-  Detail: The observed behavior failed this assertion: "\[redacted\]" valid minimum range reaches review. Partial, invalid, reversed and out-of-ceiling windows are refused.  
-  Evidence: A valid minimum range reaches review. Partial, invalid, reversed and out-of-ceiling windows are refused. (source: AS-53/minimum-validates-time-window-and-capability)  
-  Next step: Compare the observed detail with the cited Core rule, then rerun this case with --case.  
-FAIL · 6.15-16 · Core line 1270 · AS-53/unmet-required-field-minimum-denies@6.15-16  
+  Missing input: A recorded exchange from the same run that decides 6.15-16; AS-53/minimum-validates-time-window-and-capability passed without recording one  
+  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
+NOT-VERIFIED · 6.15-16 · Core line 1270 · AS-53/unmet-required-field-minimum-denies@6.15-16  
   Core: The AS MUST distinguish validation of a minimum's syntax and declared capability from satisfaction of that minimum by the owner's approved selection.  
-  Detail: The observed behavior failed this assertion: "\[redacted\]" owner selection dropping only a required stream's client-minimum field ends in access\_denied.  
-  Evidence: An owner selection dropping only a required stream's client-minimum field ends in access\_denied. (source: AS-53/unmet-required-field-minimum-denies)  
-  Next step: Compare the observed detail with the cited Core rule, then rerun this case with --case.  
-FAIL · 6.15-16 · Core line 1270 · AS-53/unmet-required-time-minimum-denies@6.15-16  
+  Missing input: This owner choice was not exercised on the fixture's consent surface.  
+  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
+NOT-VERIFIED · 6.15-16 · Core line 1270 · AS-53/unmet-required-time-minimum-denies@6.15-16  
   Core: The AS MUST distinguish validation of a minimum's syntax and declared capability from satisfaction of that minimum by the owner's approved selection.  
-  Detail: The observed behavior failed this assertion: "\[redacted\]" owner selection excluding part of a required stream's minimum time window ends in access\_denied.  
-  Evidence: An owner selection excluding part of a required stream's minimum time window ends in access\_denied. (source: AS-53/unmet-required-time-minimum-denies)  
-  Next step: Compare the observed detail with the cited Core rule, then rerun this case with --case.  
+  Missing input: This owner choice was not exercised on the fixture's consent surface.  
+  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
 NOT-VERIFIED · 6.15-17 · Core line 1270 · AS-52/private-review-finishes-before-client-denial@6.15-17  
   Core: The AS MUST apply \[Authorization privacy boundary\](\#authorization-privacy) to each check.  
   Missing input: Requires paired chronological owner and client captures from ordinary synthetic interactive authorization.  
@@ -4813,49 +5329,42 @@ FAIL · 6.15-17 · Core line 1270 · AS-53/minimum-validates-field-members-and-c
   Detail: The observed behavior failed this assertion: "\[redacted\]" valid minimum reaches review. Empty, unknown, repeated, undeclared and outside-ceiling field minima are refused.  
   Evidence: A valid minimum reaches review. Empty, unknown, repeated, undeclared and outside-ceiling field minima are refused. (source: AS-53/minimum-validates-field-members-and-ceiling)  
   Next step: Compare the observed detail with the cited Core rule, then rerun this case with --case.  
-FAIL · 6.15-17 · Core line 1270 · AS-53/unmet-required-field-minimum-denies@6.15-17  
+NOT-VERIFIED · 6.15-17 · Core line 1270 · AS-53/unmet-required-field-minimum-denies@6.15-17  
   Core: The AS MUST apply \[Authorization privacy boundary\](\#authorization-privacy) to each check.  
-  Detail: The observed behavior failed this assertion: "\[redacted\]" owner selection dropping only a required stream's client-minimum field ends in access\_denied.  
-  Evidence: An owner selection dropping only a required stream's client-minimum field ends in access\_denied. (source: AS-53/unmet-required-field-minimum-denies)  
-  Next step: Compare the observed detail with the cited Core rule, then rerun this case with --case.  
-FAIL · 6.15-17 · Core line 1270 · AS-53/unmet-required-time-minimum-denies@6.15-17  
+  Missing input: This owner choice was not exercised on the fixture's consent surface.  
+  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
+NOT-VERIFIED · 6.15-17 · Core line 1270 · AS-53/unmet-required-time-minimum-denies@6.15-17  
   Core: The AS MUST apply \[Authorization privacy boundary\](\#authorization-privacy) to each check.  
-  Detail: The observed behavior failed this assertion: "\[redacted\]" owner selection excluding part of a required stream's minimum time window ends in access\_denied.  
-  Evidence: An owner selection excluding part of a required stream's minimum time window ends in access\_denied. (source: AS-53/unmet-required-time-minimum-denies)  
-  Next step: Compare the observed detail with the cited Core rule, then rerun this case with --case.  
+  Missing input: This owner choice was not exercised on the fixture's consent surface.  
+  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
 NOT-VERIFIED · 6.15-18 · Core line 1270 · AS-53/empty-stream-permission-minimum@6.15-18  
   Core: The AS MUST NOT test record presence, collection status, or data completeness to decide whether the minimum is satisfied.  
   Missing input: Requires an independent owner read observing zero records before authorization.  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-FAIL · 6.16-1 · Core line 1274 · AS-45/owner-narrowing-does-not-accept-new-recipient-terms@6.16-1  
+NOT-VERIFIED · 6.16-1 · Core line 1274 · AS-45/owner-narrowing-does-not-accept-new-recipient-terms@6.16-1  
   Core: The AS MUST NOT interpret narrower access as recipient acceptance of a new purpose or retention obligation.  
-  Detail: The observed behavior failed this assertion: "\[redacted\]" owner-authored retention proposal cannot change authorized terms without a recipient acceptance before revised final review.  
-  Evidence: An owner-authored retention proposal cannot change authorized terms without a recipient acceptance before revised final review. (source: AS-45/owner-narrowing-does-not-accept-new-recipient-terms)  
-  Next step: Compare the observed detail with the cited Core rule, then rerun this case with --case.  
-FAIL · 6.16-2 · Core line 1274 · AS-51/floor-and-recipient-terms-bind-review-and-retained-evidence@6.16-2  
+  Missing input: This owner choice was not exercised on the fixture's consent surface.  
+  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
+NOT-VERIFIED · 6.16-2 · Core line 1274 · AS-51/floor-and-recipient-terms-bind-review-and-retained-evidence@6.16-2  
   Core: It MUST resolve purpose and retention from the current request or applicable recipient-authorized standing terms before owner approval.  
-  Detail: The observed behavior failed this assertion: "\[redacted\]" exact narrowed scope, schema-required floor and recipient terms appear in final review, the artifact, revision input, retained consent, and the grant.  
-  Evidence: The exact narrowed scope, schema-required floor and recipient terms appear in final review, the artifact, revision input, retained consent, and the grant. (source: AS-51/floor-and-recipient-terms-bind-review-and-retained-evidence)  
-  Next step: Compare the observed detail with the cited Core rule, then rerun this case with --case.  
+  Missing input: This owner choice was not exercised on the fixture's consent surface.  
+  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
 NOT-VERIFIED · 6.16-3 · Core line 1274 · AS-45/retained-versioned-recipient-terms@6.16-3  
   Core: It MUST retain the evidence identifying those terms and their version with the consent evidence.  
   Missing input: Requires independently read versioned recipient terms.  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-FAIL · 6.16-4 · Core line 1276 · AS-45/owner-narrowing-does-not-accept-new-recipient-terms@6.16-4  
+NOT-VERIFIED · 6.16-4 · Core line 1276 · AS-45/owner-narrowing-does-not-accept-new-recipient-terms@6.16-4  
   Core: An AS MUST NOT treat a capability advertisement or owner-authored condition alone as recipient acceptance.  
-  Detail: The observed behavior failed this assertion: "\[redacted\]" owner-authored retention proposal cannot change authorized terms without a recipient acceptance before revised final review.  
-  Evidence: An owner-authored retention proposal cannot change authorized terms without a recipient acceptance before revised final review. (source: AS-45/owner-narrowing-does-not-accept-new-recipient-terms)  
-  Next step: Compare the observed detail with the cited Core rule, then rerun this case with --case.  
-FAIL · 6.16-5 · Core line 1276 · AS-45/owner-narrowing-does-not-accept-new-recipient-terms@6.16-5  
+  Missing input: This owner choice was not exercised on the fixture's consent surface.  
+  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
+NOT-VERIFIED · 6.16-5 · Core line 1276 · AS-45/owner-narrowing-does-not-accept-new-recipient-terms@6.16-5  
   Core: When an owner condition is not covered by recipient authority, the AS MUST refuse issuance or obtain recipient acceptance before presenting the revised final approval.  
-  Detail: The observed behavior failed this assertion: "\[redacted\]" owner-authored retention proposal cannot change authorized terms without a recipient acceptance before revised final review.  
-  Evidence: An owner-authored retention proposal cannot change authorized terms without a recipient acceptance before revised final review. (source: AS-45/owner-narrowing-does-not-accept-new-recipient-terms)  
-  Next step: Compare the observed detail with the cited Core rule, then rerun this case with --case.  
-FAIL · 6.16-6 · Core line 1278 · AS-45/unrepresented-owner-condition-is-not-a-core-term@6.16-6  
+  Missing input: This owner choice was not exercised on the fixture's consent surface.  
+  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
+NOT-VERIFIED · 6.16-6 · Core line 1278 · AS-45/unrepresented-owner-condition-is-not-a-core-term@6.16-6  
   Core: An AS MUST NOT claim that an unrepresented owner condition is a Core grant constraint.  
-  Detail: The observed behavior failed this assertion: "\[redacted\]" unaccepted owner condition is refused or left outside the final review's Core constraints.  
-  Evidence: An unaccepted owner condition is refused or left outside the final review's Core constraints. (source: AS-45/unrepresented-owner-condition-is-not-a-core-term)  
-  Next step: Compare the observed detail with the cited Core rule, then rerun this case with --case.  
+  Missing input: This owner choice was not exercised on the fixture's consent surface.  
+  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
 NOT-VERIFIED · 6.16-8 · Core line 1280 · AS-53/empty-stream-permission-minimum@6.16-8  
   Core: The AS MUST NOT change \`access\_mode\` merely as a consequence of narrowing data.  
   Missing input: Requires an independent owner read observing zero records before authorization.  
@@ -4880,26 +5389,22 @@ NOT-VERIFIED · 6.16-17 · Core line 1284 · AS-56/final-review-does-not-call-th
   Core: The AS MUST NOT describe this client duty as technical prevention of onward disclosure.  
   Missing input: Requires the disposable OAuth/RAR selectionFixture with this observation hook.  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-FAIL · 6.16-19 · Core line 1301 · AS-53/declining-required-stream-refuses-detail@6.16-19  
+NOT-VERIFIED · 6.16-19 · Core line 1301 · AS-53/declining-required-stream-refuses-detail@6.16-19  
   Core: The AS MUST complete required-stream and minimum checks before issuing a grant or a client token.  
-  Detail: The observed behavior failed this assertion: "\[redacted\]" owner who keeps only the optional stream receives access\_denied for the detail containing a declined required stream.  
-  Evidence: An owner who keeps only the optional stream receives access\_denied for the detail containing a declined required stream. (source: AS-53/declining-required-stream-refuses-detail)  
-  Next step: Compare the observed detail with the cited Core rule, then rerun this case with --case.  
-FAIL · 6.16-19 · Core line 1301 · AS-53/unmet-required-field-minimum-denies@6.16-19  
+  Missing input: This owner choice was not exercised on the fixture's consent surface.  
+  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
+NOT-VERIFIED · 6.16-19 · Core line 1301 · AS-53/unmet-required-field-minimum-denies@6.16-19  
   Core: The AS MUST complete required-stream and minimum checks before issuing a grant or a client token.  
-  Detail: The observed behavior failed this assertion: "\[redacted\]" owner selection dropping only a required stream's client-minimum field ends in access\_denied.  
-  Evidence: An owner selection dropping only a required stream's client-minimum field ends in access\_denied. (source: AS-53/unmet-required-field-minimum-denies)  
-  Next step: Compare the observed detail with the cited Core rule, then rerun this case with --case.  
-FAIL · 6.16-19 · Core line 1301 · AS-53/unmet-required-time-minimum-denies@6.16-19  
+  Missing input: This owner choice was not exercised on the fixture's consent surface.  
+  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
+NOT-VERIFIED · 6.16-19 · Core line 1301 · AS-53/unmet-required-time-minimum-denies@6.16-19  
   Core: The AS MUST complete required-stream and minimum checks before issuing a grant or a client token.  
-  Detail: The observed behavior failed this assertion: "\[redacted\]" owner selection excluding part of a required stream's minimum time window ends in access\_denied.  
-  Evidence: An owner selection excluding part of a required stream's minimum time window ends in access\_denied. (source: AS-53/unmet-required-time-minimum-denies)  
-  Next step: Compare the observed detail with the cited Core rule, then rerun this case with --case.  
-FAIL · 6.16-20 · Core line 1301 · AS-30/unresolved-choices-cannot-issue-a-wider-field-grant@6.16-20  
+  Missing input: This owner choice was not exercised on the fixture's consent surface.  
+  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
+NOT-VERIFIED · 6.16-20 · Core line 1301 · AS-30/unresolved-choices-cannot-issue-a-wider-field-grant@6.16-20  
   Core: It MUST NOT issue a temporary overbroad grant while choices are unresolved.  
-  Detail: The observed behavior failed this assertion: "\[redacted\]" issuance journal contains the narrowed final grant and no temporary grant for the removed field while choices were unresolved.  
-  Evidence: The issuance journal contains the narrowed final grant and no temporary grant for the removed field while choices were unresolved. (source: AS-30/unresolved-choices-cannot-issue-a-wider-field-grant)  
-  Next step: Compare the observed detail with the cited Core rule, then rerun this case with --case.  
+  Missing input: This owner choice was not exercised on the fixture's consent surface.  
+  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
 NOT-VERIFIED · 7.0-1 · Core line 1333 · AS-24/core-request-allows-only-one-data-access-detail@7.0-1  
   Core: Without such a credential, the AS MUST accept at most one \`https://pdpp.dev/data-access\` element in an authorization request.  
   Missing input: A recorded exchange from the same run that decides 7.0-1; AS-24/core-request-allows-only-one-data-access-detail passed without recording one  
@@ -4912,19 +5417,21 @@ NOT-VERIFIED · 7.2-3 · Core line 1405 · AS-51/staged-review-uses-retained-dec
   Core: The AS MUST freeze this set at issuance.  
   Missing input: Requires a disposable declaration revision change after final owner review.  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-FAIL · 7.2-3 · Core line 1405 · AS-51/floor-and-recipient-terms-bind-review-and-retained-evidence@7.2-3  
+NOT-VERIFIED · 7.2-3 · Core line 1405 · AS-51/floor-and-recipient-terms-bind-review-and-retained-evidence@7.2-3  
   Core: The AS MUST freeze this set at issuance.  
-  Detail: The observed behavior failed this assertion: "\[redacted\]" exact narrowed scope, schema-required floor and recipient terms appear in final review, the artifact, revision input, retained consent, and the grant.  
-  Evidence: The exact narrowed scope, schema-required floor and recipient terms appear in final review, the artifact, revision input, retained consent, and the grant. (source: AS-51/floor-and-recipient-terms-bind-review-and-retained-evidence)  
-  Next step: Compare the observed detail with the cited Core rule, then rerun this case with --case.  
+  Missing input: This owner choice was not exercised on the fixture's consent surface.  
+  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
 NOT-VERIFIED · 7.2-4 · Core line 1405 · AS-51/refresh-keeps-frozen-floor@7.2-4  
   Core: The AS MUST NOT change the set when it refreshes a token or returns a later authorization result.  
   Missing input: Requires a disposable declaration revision change before refreshing the same grant.  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · 7.2-5 · Core line 1407 · AS-32/token-response-required-fields-agree-with-authenticated-rs@7.2-5  
+PASS · 7.2-5 · Core line 1407 · AS-32/token-response-required-fields-agree-with-authenticated-rs@7.2-5  
   Core: The AS MUST return the same \`required\_fields\` set in the complete grant delivered to the client and to the authenticated RS.  
-  Missing input: A complete client grant to compare with the authenticated RS.  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
+  A pass means every tested example passed.  
+  Tested on  
+    • AS-32/token-response-required-fields-agree-with-authenticated-rs · The client and authenticated RS receive the same required-field sets for the issued grant. (\#1 POST /\*/\*/\* → 200, \#2 POST /\*/\*/\* → 200)  
+  Evidence: The client and authenticated RS receive the same required-field sets for the issued grant. (source: AS-32/token-response-required-fields-agree-with-authenticated-rs)  
+  Evidence: The case captured HTTP 200. (source: Captured exchange)  
 NOT-VERIFIED · 7.2-5 · Core line 1407 · AS-9/separated-core-client-context-carries-approved-bindings@7.2-5  
   Core: The AS MUST return the same \`required\_fields\` set in the complete grant delivered to the client and to the authenticated RS.  
   Missing input: Evidence for the planned Core condition of 7.2-5; AS-9/separated-core-client-context-carries-approved-bindings reported not applicable without it  
@@ -4939,11 +5446,10 @@ FAIL · 7.2-7 · Core line 1411 · AS-15/final-approval-artifact-carries-resolve
   Evidence: The final approval artifact carries the resolved instance ids, streams, fields, resources, temporal field, since/until, purpose, retention, client identity and grant expiry. (source: AS-15/final-approval-artifact-carries-resolved-terms)  
   Evidence: The case captured HTTP 200. (source: Captured exchange)  
   Next step: Compare the observed detail with the cited Core rule, then rerun this case with --case.  
-FAIL · 7.2-7 · Core line 1411 · AS-51/floor-and-recipient-terms-bind-review-and-retained-evidence@7.2-7  
+NOT-VERIFIED · 7.2-7 · Core line 1411 · AS-51/floor-and-recipient-terms-bind-review-and-retained-evidence@7.2-7  
   Core: The final approval artifact MUST include the exact resolved \`instance\_ids\`, stream names, fields, \`required\_fields\`, resources, temporal field, \`since\` stated as inclusive, \`until\` stated as exclusive, purpose, retention, processing permissions, client identity, and grant expiry.  
-  Detail: The observed behavior failed this assertion: "\[redacted\]" exact narrowed scope, schema-required floor and recipient terms appear in final review, the artifact, revision input, retained consent, and the grant.  
-  Evidence: The exact narrowed scope, schema-required floor and recipient terms appear in final review, the artifact, revision input, retained consent, and the grant. (source: AS-51/floor-and-recipient-terms-bind-review-and-retained-evidence)  
-  Next step: Compare the observed detail with the cited Core rule, then rerun this case with --case.  
+  Missing input: This owner choice was not exercised on the fixture's consent surface.  
+  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
 NOT-VERIFIED · 7.2-7 · Core line 1411 · AS-28/instant-review-and-artifact-preserve-exact-boundaries@7.2-7  
   Core: The final approval artifact MUST include the exact resolved \`instance\_ids\`, stream names, fields, \`required\_fields\`, resources, temporal field, \`since\` stated as inclusive, \`until\` stated as exclusive, purpose, retention, processing permissions, client identity, and grant expiry.  
   Missing input: Requires the fixture's independently read date-time field meaning.  
@@ -4956,11 +5462,10 @@ NOT-VERIFIED · 7.2-11 · Core line 1411 · AS-34/chosen-declaration-label-bound
   Core: For each declaration display value that final review renders, the final approval artifact and review revision MUST also bind which value it is and the exact string shown.  
   Missing input: Requires the renderLocalizedConsent hook to read the review and its approval bindings.  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-FAIL · 7.2-14 · Core line 1411 · AS-51/floor-and-recipient-terms-bind-review-and-retained-evidence@7.2-14  
+NOT-VERIFIED · 7.2-14 · Core line 1411 · AS-51/floor-and-recipient-terms-bind-review-and-retained-evidence@7.2-14  
   Core: Retained consent evidence MUST preserve these bindings.  
-  Detail: The observed behavior failed this assertion: "\[redacted\]" exact narrowed scope, schema-required floor and recipient terms appear in final review, the artifact, revision input, retained consent, and the grant.  
-  Evidence: The exact narrowed scope, schema-required floor and recipient terms appear in final review, the artifact, revision input, retained consent, and the grant. (source: AS-51/floor-and-recipient-terms-bind-review-and-retained-evidence)  
-  Next step: Compare the observed detail with the cited Core rule, then rerun this case with --case.  
+  Missing input: This owner choice was not exercised on the fixture's consent surface.  
+  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
 NOT-VERIFIED · 7.2-14 · Core line 1411 · AS-34/chosen-declaration-label-bound-and-retained@7.2-14  
   Core: Retained consent evidence MUST preserve these bindings.  
   Missing input: Requires the renderLocalizedConsent hook to read the review and its approval bindings.  
@@ -4988,12 +5493,13 @@ NOT-VERIFIED · 7.3-1 · Core line 1415 · AS-32/wildcard-token-response-carries
   Core: The AS MUST return one \`authorization\_details\` element per covered grant in every successful OAuth token response that issues a client access token, including refresh responses.  
   Missing input: No independently known permitted field set for an unnarrowed wildcard request.  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-FAIL · 7.3-2 · Core line 1415 · AS-32/token-response-carries-granted-authorization-details@7.3-2  
+PASS · 7.3-2 · Core line 1415 · AS-32/token-response-carries-granted-authorization-details@7.3-2  
   Core: Each element MUST contain \`type\` equal to \`https://pdpp.dev/data-access\` and \`grant\` containing the complete immutable grant defined by this section.  
-  Detail: The observed behavior failed this assertion: "\[redacted\]" Core token response carries one complete { type, grant } result for the bound grant.  
+  A pass means every tested example passed.  
+  Tested on  
+    • AS-32/token-response-carries-granted-authorization-details · A Core token response carries one complete { type, grant } result for the bound grant. (\#1 POST /\*/\*/\* → 200)  
   Evidence: A Core token response carries one complete { type, grant } result for the bound grant. (source: AS-32/token-response-carries-granted-authorization-details)  
   Evidence: The case captured HTTP 200. (source: Captured exchange)  
-  Next step: Compare the observed detail with the cited Core rule, then rerun this case with --case.  
 NOT-VERIFIED · 7.3-2 · Core line 1415 · AS-32/refresh-result-preserves-immutable-grant@7.3-2  
   Core: Each element MUST contain \`type\` equal to \`https://pdpp.dev/data-access\` and \`grant\` containing the complete immutable grant defined by this section.  
   Missing input: UNVERIFIED: No initial OAuth token response from the same refresh family.  
@@ -5010,12 +5516,13 @@ NOT-VERIFIED · 7.3-2 · Core line 1415 · AS-32/wildcard-token-grant-preserves-
   Core: Each element MUST contain \`type\` equal to \`https://pdpp.dev/data-access\` and \`grant\` containing the complete immutable grant defined by this section.  
   Missing input: No independently known permitted field set for an unnarrowed wildcard request.  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-FAIL · 7.3-3 · Core line 1415 · AS-32/token-response-carries-granted-authorization-details@7.3-3  
+PASS · 7.3-3 · Core line 1415 · AS-32/token-response-carries-granted-authorization-details@7.3-3  
   Core: The AS MUST NOT substitute the original selection request or a lossy summary.  
-  Detail: The observed behavior failed this assertion: "\[redacted\]" Core token response carries one complete { type, grant } result for the bound grant.  
+  A pass means every tested example passed.  
+  Tested on  
+    • AS-32/token-response-carries-granted-authorization-details · A Core token response carries one complete { type, grant } result for the bound grant. (\#1 POST /\*/\*/\* → 200)  
   Evidence: A Core token response carries one complete { type, grant } result for the bound grant. (source: AS-32/token-response-carries-granted-authorization-details)  
   Evidence: The case captured HTTP 200. (source: Captured exchange)  
-  Next step: Compare the observed detail with the cited Core rule, then rerun this case with --case.  
 NOT-VERIFIED · 7.3-3 · Core line 1415 · AS-32/refresh-result-preserves-immutable-grant@7.3-3  
   Core: The AS MUST NOT substitute the original selection request or a lossy summary.  
   Missing input: UNVERIFIED: No initial OAuth token response from the same refresh family.  
@@ -5052,10 +5559,13 @@ NOT-VERIFIED · 7.3-10 · Core line 1421 · AS-32/package-refresh-preserves-dist
   Core: It MUST NOT merge fields, instances, or resources across grants.  
   Missing input: UNVERIFIED: No declared isolated lifecycle deployment and failure domains.  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · 7.3-12 · Core line 1423 · AS-32/token-response-agrees-with-authenticated-rs@7.3-12  
+PASS · 7.3-12 · Core line 1423 · AS-32/token-response-agrees-with-authenticated-rs@7.3-12  
   Core: The AS MUST return the same resolved grant facts to the client and to an authenticated RS, apart from token-specific active-state and expiry fields.  
-  Missing input: A complete client grant to compare with the authenticated RS.  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
+  A pass means every tested example passed.  
+  Tested on  
+    • AS-32/token-response-agrees-with-authenticated-rs · The token response and authenticated RS receive the same complete grant. (\#1 POST /\*/\*/\* → 200, \#2 POST /\*/\*/\* → 200)  
+  Evidence: The token response and authenticated RS receive the same complete grant. (source: AS-32/token-response-agrees-with-authenticated-rs)  
+  Evidence: The case captured HTTP 200. (source: Captured exchange)  
 NOT-VERIFIED · 7.3-12 · Core line 1423 · AS-32/refresh-result-preserves-immutable-grant@7.3-12  
   Core: The AS MUST return the same resolved grant facts to the client and to an authenticated RS, apart from token-specific active-state and expiry fields.  
   Missing input: UNVERIFIED: No initial OAuth token response from the same refresh family.  
@@ -5953,30 +6463,47 @@ NOT-VERIFIED · 7.L1483-1 · Core line 1483 · AS-10/token-family-first-single-u
   Missing input: Controlled clock for the single-use read window  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
 authorization-server:  
-NOT-VERIFIED · AS-35 · Core line 2551 · AS-35/token-family-continuous-token-finite-expiration@AS-35  
+PASS · AS-35 · Core line 2551 · AS-35/token-family-continuous-token-finite-expiration@AS-35  
   Core: SHOULD give every client access token a finite expiration and SHOULD issue it from a refresh-token family for a \`continuous\` grant, which allows renewal without re-consent while the family remains valid.  
-  Missing input: Issuance time of the continuous grant  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
+  Evidence: The token and its refresh successor showed finite expiry. (source: Continuous token response and active introspection)  
+  Evidence: HTTP 200; Decoded object reply; access\_token="\[redacted\]"; refresh\_token="\[redacted\]"; id\_token="\[redacted\]"; authorization\_details="\[redacted\]"; expires\_in=present. (source: POST token endpoint (authorization code))  
+  Evidence: No HTTP status captured; Decoded object reply; authorization\_details="\[redacted\]"; exp=present; active=present. (source: Token introspection)  
+  Evidence: HTTP 200; Decoded object reply; access\_token="\[redacted\]"; refresh\_token="\[redacted\]"; id\_token="\[redacted\]"; authorization\_details="\[redacted\]"; expires\_in=present. (source: POST token endpoint (refresh))  
+  Evidence: No HTTP status captured; Decoded object reply; authorization\_details="\[redacted\]"; exp=present; active=present. (source: Token introspection)  
 authorization-server:  
-NOT-VERIFIED · AS-35b · Core line 2551 · AS-35/token-family-continuous-token-finite-expiration@AS-35b  
+PASS · AS-35b · Core line 2551 · AS-35/token-family-continuous-token-finite-expiration@AS-35b  
   Core: SHOULD give every client access token a finite expiration and SHOULD issue it from a refresh-token family for a \`continuous\` grant, which allows renewal without re-consent while the family remains valid.  
-  Missing input: Issuance time of the continuous grant  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
+  Evidence: The token and its refresh successor showed finite expiry. (source: Continuous token response and active introspection)  
+  Evidence: HTTP 200; Decoded object reply; access\_token="\[redacted\]"; refresh\_token="\[redacted\]"; id\_token="\[redacted\]"; authorization\_details="\[redacted\]"; expires\_in=present. (source: POST token endpoint (authorization code))  
+  Evidence: No HTTP status captured; Decoded object reply; authorization\_details="\[redacted\]"; exp=present; active=present. (source: Token introspection)  
+  Evidence: HTTP 200; Decoded object reply; access\_token="\[redacted\]"; refresh\_token="\[redacted\]"; id\_token="\[redacted\]"; authorization\_details="\[redacted\]"; expires\_in=present. (source: POST token endpoint (refresh))  
+  Evidence: No HTTP status captured; Decoded object reply; authorization\_details="\[redacted\]"; exp=present; active=present. (source: Token introspection)  
 authorization-server:  
-NOT-VERIFIED · 7-1484-4 · Core line 1484 · AS-35/token-family-continuous-token-finite-expiration@7-1484-4  
+PASS · 7-1484-4 · Core line 1484 · AS-35/token-family-continuous-token-finite-expiration@7-1484-4  
   Core: Each client access token issued against it SHOULD have a finite expiration; the AS SHOULD issue such a token from a refresh-token family, which allows renewal without re-consent while the family remains valid.  
-  Missing input: Issuance time of the continuous grant  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
+  Evidence: The token and its refresh successor showed finite expiry. (source: Continuous token response and active introspection)  
+  Evidence: HTTP 200; Decoded object reply; access\_token="\[redacted\]"; refresh\_token="\[redacted\]"; id\_token="\[redacted\]"; authorization\_details="\[redacted\]"; expires\_in=present. (source: POST token endpoint (authorization code))  
+  Evidence: No HTTP status captured; Decoded object reply; authorization\_details="\[redacted\]"; exp=present; active=present. (source: Token introspection)  
+  Evidence: HTTP 200; Decoded object reply; access\_token="\[redacted\]"; refresh\_token="\[redacted\]"; id\_token="\[redacted\]"; authorization\_details="\[redacted\]"; expires\_in=present. (source: POST token endpoint (refresh))  
+  Evidence: No HTTP status captured; Decoded object reply; authorization\_details="\[redacted\]"; exp=present; active=present. (source: Token introspection)  
 authorization-server:  
-NOT-VERIFIED · 7-1484-4b · Core line 1484 · AS-35/token-family-continuous-token-finite-expiration@7-1484-4b  
+PASS · 7-1484-4b · Core line 1484 · AS-35/token-family-continuous-token-finite-expiration@7-1484-4b  
   Core: Each client access token issued against it SHOULD have a finite expiration; the AS SHOULD issue such a token from a refresh-token family, which allows renewal without re-consent while the family remains valid.  
-  Missing input: Issuance time of the continuous grant  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
+  Evidence: The token and its refresh successor showed finite expiry. (source: Continuous token response and active introspection)  
+  Evidence: HTTP 200; Decoded object reply; access\_token="\[redacted\]"; refresh\_token="\[redacted\]"; id\_token="\[redacted\]"; authorization\_details="\[redacted\]"; expires\_in=present. (source: POST token endpoint (authorization code))  
+  Evidence: No HTTP status captured; Decoded object reply; authorization\_details="\[redacted\]"; exp=present; active=present. (source: Token introspection)  
+  Evidence: HTTP 200; Decoded object reply; access\_token="\[redacted\]"; refresh\_token="\[redacted\]"; id\_token="\[redacted\]"; authorization\_details="\[redacted\]"; expires\_in=present. (source: POST token endpoint (refresh))  
+  Evidence: No HTTP status captured; Decoded object reply; authorization\_details="\[redacted\]"; exp=present; active=present. (source: Token introspection)  
 authorization-server:  
-NOT-VERIFIED · S10-revocation-9 · Core line 2779 · S10-revocation-4/token-family-refresh-revocation-ends-family-tokens@S10-revocation-9  
+PASS · S10-revocation-9 · Core line 2779 · S10-revocation-4/token-family-refresh-revocation-ends-family-tokens@S10-revocation-9  
   Core: An AS that offers clients a way to disconnect SHOULD support it.  
-  Missing input: RFC 8414 pdpp\_grant\_lifecycle\_endpoint  
-  Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
+  Evidence: The offered disconnect ended the grant. (source: Disconnect offered as RFC 7009 revocation)  
+  Evidence: HTTP 200; Decoded object reply; access\_token="\[redacted\]"; refresh\_token="\[redacted\]"; id\_token="\[redacted\]"; authorization\_details="\[redacted\]"; expires\_in=present. (source: POST token endpoint (authorization code))  
+  Evidence: HTTP 200; Decoded object reply; access\_token="\[redacted\]"; refresh\_token="\[redacted\]"; id\_token="\[redacted\]"; authorization\_details="\[redacted\]"; expires\_in=present. (source: POST token endpoint (refresh))  
+  Evidence: HTTP 200; No decoded object reply. (source: POST revocation endpoint)  
+  Evidence: HTTP 200; Decoded object reply; grants=present. (source: POST lifecycle endpoint)  
+  Evidence: No HTTP status captured; Decoded object reply; active=present. (source: Token introspection)  
+  Evidence: No HTTP status captured; Decoded object reply; active=present. (source: Token introspection)  
 authorization-server:  
 NOT-VERIFIED · 7.L1808-1 · Core line 1808 · 7.L1808-1/recovery-writes-remain-valid-through-the-deletion-bound  
   Core: The AS SHOULD keep a recovery token valid for lifecycle writes until at least the deletion bound after the client's first authenticated receipt of each covered instruction.  
@@ -6018,17 +6545,17 @@ MAY
 authorization-server:  
 NOT-VERIFIED · 7-1419-3 · Core line 1419 · AS-3a/authorization-family-complete-grant-and-protected-delivery@7-1419-3  
   Core: An AS MAY omit only values that the grant definition itself makes optional.  
-  Missing input: An owner review control that sets the grant expiry  
+  Missing input: Owner interaction location  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
 resource-server:  
 NOT-VERIFIED · 8.10-1 · Core line 2175 · 8.10-1/freshness-lists-each-authorized-instance-once@8.10-1  
   Core: A resource server MAY attach a \`freshness\` array to stream listings, stream metadata, and record-list responses.  
-  Missing input: Core HTTP 0.1 confirmed on the read. See RS-11/http-contract-confirmation-on-read.  
+  Missing input: A client response that carries freshness  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
 resource-server:  
 NOT-VERIFIED · 8.10-10 · Core line 2193 · 8.10-1/freshness-lists-each-authorized-instance-once@8.10-10  
   Core: An owner-token response MAY carry \`last\_failure\_at\` in each entry.  
-  Missing input: Core HTTP 0.1 confirmed on the read. See RS-11/http-contract-confirmation-on-read.  
+  Missing input: A client response that carries freshness  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
 source-declaration:  
 PASS · 5.4-1 · Core line 811 · 5.4-1/display-is-an-object  

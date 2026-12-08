@@ -39,6 +39,7 @@ import { isNonDecision, request } from "../harness/http.ts";
 import type { CapturedRequest } from "../harness/http-evidence-shape.ts";
 import type { ReviewEvidence } from "../report/review-evidence.ts";
 import type { Role } from "../requirements/catalog.ts";
+import { mintOwnerToken, writeQuery } from "./vana-ps-owner.ts";
 
 /**
  * Request shapes the legacy case hooks of the first Vana adapter (PR #369) were
@@ -571,16 +572,8 @@ export class VanaPsAdapter implements TargetAdapter {
   }
 
   /** Mint an owner token. How the owner authenticates is out of Core's scope. */
-  async ownerToken(): Promise<string | null> {
-    const response = await fetch(`${this.config.baseUrl}/pdpp/v1/owner/token`, {
-      method: "POST",
-      headers: { authorization: `Bearer ${this.config.ownerBootstrapToken}` },
-    });
-    if (!response.ok) {
-      return null;
-    }
-    const body = (await response.json()) as { access_token?: string };
-    return body.access_token ?? null;
+  async ownerToken(sourceId: string = this.config.sourceId): Promise<string | null> {
+    return await mintOwnerToken(this.config.baseUrl, this.config.ownerBootstrapToken, sourceId);
   }
 
   /**
@@ -1344,13 +1337,17 @@ export class VanaPsAdapter implements TargetAdapter {
     // returns 400 "grant_id is required", the revoke never lands, and the
     // revocation oracle then reports a target that enforces revocation correctly
     // as failing to — which is exactly what this adapter got wrong first time.
+    //
+    // The route also requires the owner's disposition for the data the client
+    // holds and answers 400 without one. "keep" ends the grant and removes
+    // nothing, which is all the revocation oracles need.
     await fetch(`${this.config.baseUrl}/pdpp/v1/revoke`, {
       method: "POST",
       headers: {
         "content-type": "application/x-www-form-urlencoded",
         ...(owner ? { authorization: `Bearer ${owner}` } : {}),
       },
-      body: new URLSearchParams({ grant_id: grantId }).toString(),
+      body: new URLSearchParams({ grant_id: grantId, disposition: "keep" }).toString(),
     });
   }
 
@@ -1410,11 +1407,16 @@ export class VanaPsAdapter implements TargetAdapter {
     }
 
     const emittedAt = new Date().toISOString();
-    const response = await fetch(`${this.config.baseUrl}/v1/streams/${encodeURIComponent(stream)}/records/ingest`, {
-      method: "POST",
-      headers: { authorization: `Bearer ${owner}`, "content-type": "application/json" },
-      body: JSON.stringify([{ instance, key: recordId, emitted_at: emittedAt, data: { ...current, [field]: value } }]),
-    });
+    const response = await fetch(
+      `${this.config.baseUrl}/v1/streams/${encodeURIComponent(stream)}/records/ingest?${writeQuery(this.config.sourceId)}`,
+      {
+        method: "POST",
+        headers: { authorization: `Bearer ${owner}`, "content-type": "application/json" },
+        body: JSON.stringify([
+          { instance, key: recordId, emitted_at: emittedAt, data: { ...current, [field]: value } },
+        ]),
+      }
+    );
     if (!response.ok) {
       return false;
     }

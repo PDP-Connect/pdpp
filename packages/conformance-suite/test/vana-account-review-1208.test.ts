@@ -211,17 +211,23 @@ test("the second registered client is offered for cases comparing two clients", 
   });
 });
 
-test("an owner ending that keeps data uses the owner revocation route; a delete disposition has no route", async () => {
+test("an owner ending sends the owner's disposition to the revocation route", async () => {
   const { calls, http } = fakeDeployment((call) =>
     call.url === "http://ps.test/pdpp/v1/revoke" ? Response.json({ grant_id: "grt_1", status: "revoked" }) : undefined
   );
   const end = vanaFamilies(config, http).tokens?.controls?.endGrant;
   assert.ok(end);
   await end("grt_1", "keep");
-  const revoke = calls.find(({ url }) => url === "http://ps.test/pdpp/v1/revoke");
-  assert.equal(revoke?.headers.get("authorization"), "Bearer owner-bearer");
-  assert.equal(new URLSearchParams(revoke?.body).get("grant_id"), "grt_1");
-  await assert.rejects(end("grt_1", "delete"), MissingFamilyInput);
+  await end("grt_1", "delete");
+  const revokes = calls.filter(({ url }) => url === "http://ps.test/pdpp/v1/revoke");
+  assert.equal(revokes[0]?.headers.get("authorization"), "Bearer owner-bearer");
+  assert.deepEqual(
+    revokes.map(({ body }) => Object.fromEntries(new URLSearchParams(body))),
+    [
+      { grant_id: "grt_1", disposition: "keep" },
+      { grant_id: "grt_1", disposition: "delete" },
+    ]
+  );
   const { http: refusing } = fakeDeployment(() => Response.json({ error: "not_found" }, { status: 404 }));
   const refused = vanaFamilies(config, refusing).tokens?.controls?.endGrant;
   assert.ok(refused);
