@@ -62,10 +62,18 @@ const ORACLES: readonly DisconnectOracle[] = [
       ) {
         return evidenceFail("A captured choice was absent, preselected or refused when exercised.");
       }
+      if (flow.submittedChoices?.none === "defaulted") {
+        return evidenceFail("Proceeding without a selection silently applied a disposition.");
+      }
       if (!(flow.submittedChoices?.keep && flow.submittedChoices.delete)) {
         return missing("Independently completed submissions of both keep and delete in fresh disconnect flows.");
       }
-      return evidencePass("Keep and delete were both unselected initially and each completed in its own flow.");
+      if (flow.submittedChoices.none !== "blocked") {
+        return missing("A fresh disconnect attempt that shows whether the flow proceeds without an explicit choice.");
+      }
+      return evidencePass(
+        "Both choices were initially unselected and worked independently. The flow did not choose a disposition on its own."
+      );
     },
   },
 ];

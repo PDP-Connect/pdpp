@@ -15,7 +15,7 @@ const clean: ClientDisconnectCapture = {
     { choice: "delete", selected: false },
   ],
   heldDataConsequences: { keep: "retained", delete: "deleted" },
-  submittedChoices: { keep: true, delete: true },
+  submittedChoices: { keep: true, delete: true, none: "blocked" },
 };
 async function outcomes(capture?: ClientDisconnectCapture) {
   const base = createHeldDataStandIn();
@@ -100,5 +100,13 @@ test("missing capture or missing submission cannot pass", async () => {
   assert.deepEqual(
     (await outcomes({ ...clean, submittedChoices: { keep: true } })).map(({ outcome }) => outcome),
     ["pass", "not-verified"]
+  );
+});
+
+test("a disconnect flow that silently defaults when submitted without a choice fails", async () => {
+  const implicit = { ...clean, submittedChoices: { keep: true, delete: true, none: "defaulted" as const } };
+  assert.deepEqual(
+    (await outcomes(implicit)).map(({ outcome }) => outcome),
+    ["pass", "fail"]
   );
 });
