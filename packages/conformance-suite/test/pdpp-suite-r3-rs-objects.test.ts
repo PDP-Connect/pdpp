@@ -98,46 +98,48 @@ const cases: readonly {
     prefix: VERSIONS,
     fault: "8.L2482a",
     failing: ["8.L2482a", "RS-11a"],
-    passing: ["8.L2482c", "8.L2482e", "8.L2417a", "8.L2417b", "8.L2417c", "8.L2442e", "8.L2498c", "8.L2484c"],
+    passing: ["8.L2482c", "8.L2482e", "8.L2417a", "8.L2417b", "8.L2417c", "8.L2442e", "8.L2484c"],
   },
   {
     prefix: VERSIONS,
     fault: "8.L2482c",
     failing: ["8.L2482c", "RS-11a"],
-    passing: ["8.L2482a", "8.L2482e", "8.L2417a", "8.L2417b", "8.L2417c", "8.L2442e", "8.L2498c", "8.L2484c"],
+    passing: ["8.L2482a", "8.L2482e", "8.L2417a", "8.L2417b", "8.L2417c", "8.L2442e", "8.L2484c"],
   },
   {
     prefix: VERSIONS,
     fault: "8.L2482e",
-    failing: ["8.L2482e", "8.L2498c", "8.L2417c", "8.L2417a", "8.L2417b", "8.L2482c", "8.L2484c", "RS-11a"],
+    failing: ["8.L2482e", "8.L2417c", "8.L2417a", "8.L2417b", "8.L2482c", "8.L2484c", "RS-11a"],
     passing: ["8.L2482a", "8.L2442e"],
   },
   {
     prefix: VERSIONS,
     fault: "8.L2417a",
     failing: ["8.L2417a", "8.L2482c", "RS-11a"],
-    passing: ["8.L2482a", "8.L2482e", "8.L2417b", "8.L2417c", "8.L2442e", "8.L2498c", "8.L2484c"],
+    passing: ["8.L2482a", "8.L2482e", "8.L2417b", "8.L2417c", "8.L2442e", "8.L2484c"],
   },
   {
     prefix: VERSIONS,
     fault: "8.L2417b",
     failing: ["8.L2417b", "RS-11a"],
-    passing: ["8.L2482a", "8.L2482c", "8.L2482e", "8.L2417a", "8.L2417c", "8.L2442e", "8.L2498c", "8.L2484c"],
+    passing: ["8.L2482a", "8.L2482c", "8.L2482e", "8.L2417a", "8.L2417c", "8.L2442e", "8.L2484c"],
   },
   {
     prefix: VERSIONS,
     fault: "8.L2442e",
     failing: ["8.L2442e", "8.L2484c", "RS-11a"],
-    passing: ["8.L2482a", "8.L2482c", "8.L2482e", "8.L2417a", "8.L2417b", "8.L2417c", "8.L2498c"],
+    passing: ["8.L2482a", "8.L2482c", "8.L2482e", "8.L2417a", "8.L2417b", "8.L2417c"],
   },
   {
     prefix: VERSIONS,
     fault: "8.L2484c",
     failing: ["8.L2484c", "RS-11a"],
-    passing: ["8.L2482a", "8.L2482c", "8.L2482e", "8.L2417a", "8.L2417b", "8.L2417c", "8.L2442e", "8.L2498c"],
+    passing: ["8.L2482a", "8.L2482c", "8.L2482e", "8.L2417a", "8.L2417b", "8.L2417c", "8.L2442e"],
   },
   ...BLOB_HEADERS.map(blobCase),
 ];
+
+const UNJUDGED = new Set(["8.17-18", "8.L2498c"]);
 
 test("the clean stand-in passes the observed error, version and blob records", async () => {
   const runs = await Promise.all(
@@ -145,7 +147,8 @@ test("the clean stand-in passes the observed error, version and blob records", a
   );
   for (const [prefix, outcomes] of runs) {
     for (const [record, outcome] of Object.entries(outcomes)) {
-      assert.equal(outcome, record === "8.17-18" ? "not-verified" : "pass", `${prefix} ${record}`);
+      // 8.L2498c stays unjudged: the alias probes do not compare the contract served under 0.1 with Core 0.1.
+      assert.equal(outcome, UNJUDGED.has(record) ? "not-verified" : "pass", `${prefix} ${record}`);
     }
   }
 });

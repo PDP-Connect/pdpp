@@ -3,8 +3,9 @@
 //
 // Records a family case cites but leaves unjudged because the TARGET must expose an input the suite cannot make
 // itself: a fixture, a trace, a second subject, a statement. Each entry names that input, so the report attributes the
-// Not verified result to the target and says what it must supply. A record left unjudged that is not listed here is
-// one this suite could still observe: it stays the suite's.
+// Not verified result to the target and says what it must supply. An input that no adapter member can accept is the
+// suite's gap (SUITE_INPUT_GAPS): no target can supply it until the suite defines the member. A record left unjudged
+// that is not listed in TARGET_INPUTS stays the suite's.
 
 import type { FamilyAdapters } from "../harness/family.ts";
 import type { FamilyCase } from "../harness/runner.ts";
@@ -24,14 +25,10 @@ const COLLECTION_TIMELINE =
 /** Case id → record id → the input the target must expose. Each record is also named in the case's `unjudged`. */
 export const TARGET_INPUTS: Readonly<Record<string, Readonly<Record<string, string>>>> = {
   "AS-2a/authorization-family-public-capabilities": {
-    "AS-2b": `Adapter evidence of the retained SourceDeclaration snapshot that the resolution and the grant each used, to show they are the same snapshot (Core 2515). ${NO_MEMBER}.`,
     "AS-2c":
       "A private-capability fixture: an owner-accepted capability the public declaration lacks, with a valid request that only that capability makes feasible.",
     "AS-2d":
       "The private-capability fixture of AS-2c and an authenticated owner review of its request, with an optional unapproved stream omitted or a required-stream failure ending in access_denied.",
-  },
-  "AS-5a/authorization-family-one-selection-form": {
-    "AS-5a": `The binding-neutral Source validation verdict for a request with both selection forms and for one with neither (Core 2518); the OAuth mapping alone does not identify the Source verdict. ${NO_MEMBER}.`,
   },
   "AS-34a/authorization-family-localized-display-binding": {
     "AS-34d":
@@ -66,26 +63,14 @@ export const TARGET_INPUTS: Readonly<Record<string, Readonly<Record<string, stri
     "AS-46d":
       "An ended synthetic grant that still holds data, an owner erasure control for it, and the lifecycle report that follows.",
   },
-  "AS-21a/authorization-family-invalid-persisted-state-fails-closed": {
-    "7-1477-1": `A control that changes the deployment's configuration between the persisted-state load and the read. ${NO_MEMBER}.`,
-  },
   "AS-48a/authorization-family-retrieval-policy-audit": {
     "AS-48b":
       "The operator's per-hop policy decision (URL, decision, time) for each redirect and the final URL, correlated to the fixture's redirect events.",
     "AS-48c":
       "The operator's record of the socket destination of each connection, with the address validated immediately before it.",
   },
-  "RS-5b/client-request-predicates-rejected": { "8.L2234a": LOOKUP_TRACE },
-  "RS-9a/filter-rejected-before-declaration": { "RS-9a-lookup-order": LOOKUP_TRACE },
-  "RS-10/unknown-parameters-and-shapes-rejected": { "8.L2259a": LOOKUP_TRACE, "8.L2334c": LOOKUP_TRACE },
-  "RS-15a/client-stream-metadata-is-a-grant-projection": {
-    "8.L2110g": DECLARATION_CHANGE,
-    "RS-15b": DECLARATION_CHANGE,
-    "RS-15c": DECLARATION_CHANGE,
-  },
   "8.10-1/freshness-lists-each-authorized-instance-once": {
     "8.L2184a": `When the server's last collection really finished. ${COLLECTION_TIMELINE}`,
-    "8.10-8": `The server's own record of which collections it can establish as relevant to a stream. ${NO_MEMBER}.`,
   },
   "8.L2195a/client-freshness-is-coarsened-to-one-declared-granularity": {
     "8.L2195f": `Two collections run in a known order. ${COLLECTION_TIMELINE}`,
@@ -105,11 +90,46 @@ export const TARGET_INPUTS: Readonly<Record<string, Readonly<Record<string, stri
   },
 };
 
-/** The case with the inputs the target must expose declared on it, each also kept in `unjudged`. */
+/**
+ * Case id → record id → an input no target can supply yet, because the suite's target adapter has no member to accept
+ * it. These records stay unjudged as the suite's gap, not the target's: the suite must define the member first.
+ */
+export const SUITE_INPUT_GAPS: Readonly<Record<string, Readonly<Record<string, string>>>> = {
+  "AS-2a/authorization-family-public-capabilities": {
+    "AS-2b": `Adapter evidence of the retained SourceDeclaration snapshot that the resolution and the grant each used, to show they are the same snapshot (Core 2515). ${NO_MEMBER}.`,
+  },
+  "AS-5a/authorization-family-one-selection-form": {
+    "AS-5a": `The binding-neutral Source validation verdict for a request with both selection forms and for one with neither (Core 2518); the OAuth mapping alone does not identify the Source verdict. ${NO_MEMBER}.`,
+  },
+  "AS-21a/authorization-family-invalid-persisted-state-fails-closed": {
+    "7-1477-1": `A control that changes the deployment's configuration between the persisted-state load and the read. ${NO_MEMBER}.`,
+  },
+  "RS-5b/client-request-predicates-rejected": { "8.L2234a": LOOKUP_TRACE },
+  "RS-9a/filter-rejected-before-declaration": { "RS-9a-lookup-order": LOOKUP_TRACE },
+  "RS-10/unknown-parameters-and-shapes-rejected": { "8.L2259a": LOOKUP_TRACE, "8.L2334c": LOOKUP_TRACE },
+  "RS-15a/client-stream-metadata-is-a-grant-projection": {
+    "8.L2110g": DECLARATION_CHANGE,
+    "RS-15b": DECLARATION_CHANGE,
+    "RS-15c": DECLARATION_CHANGE,
+  },
+  "8.10-1/freshness-lists-each-authorized-instance-once": {
+    "8.10-8": `The server's own record of which collections it can establish as relevant to a stream. ${NO_MEMBER}.`,
+  },
+};
+
+/**
+ * The case with the inputs the target must expose declared on it, each also kept in `unjudged`. A suite input gap is
+ * kept in `unjudged` only, so its Not verified stays the suite's.
+ */
 export function withTargetInputs<Kind extends keyof FamilyAdapters>(testCase: FamilyCase<Kind>): FamilyCase<Kind> {
   const inputs = TARGET_INPUTS[testCase.caseId];
-  if (inputs === undefined) {
+  const gaps = SUITE_INPUT_GAPS[testCase.caseId];
+  if (inputs === undefined && gaps === undefined) {
     return testCase;
   }
-  return { ...testCase, targetInputs: inputs, unjudged: { ...testCase.unjudged, ...inputs } };
+  return {
+    ...testCase,
+    ...(inputs === undefined ? {} : { targetInputs: inputs }),
+    unjudged: { ...testCase.unjudged, ...gaps, ...inputs },
+  };
 }

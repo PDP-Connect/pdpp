@@ -15,9 +15,10 @@ import { runFamilyAssertions } from "../src/harness/runner.ts";
 import { requirementRecords } from "../src/requirements/records/index.ts";
 import { LEGACY_RECORD_CASES } from "../src/tests/case-judgements.ts";
 import { registeredFamilyCaseList } from "../src/tests/family-registry.ts";
-import { TARGET_INPUTS } from "../src/tests/target-inputs.ts";
+import { SUITE_INPUT_GAPS, TARGET_INPUTS } from "../src/tests/target-inputs.ts";
 
 const NAMES_MEMBER = /openCollectionTimeline|separatedIntrospectionFixture|defines no member for this yet/u;
+const NO_MEMBER = /defines no member for this yet/u;
 const CORE_2658 = /Core 2658/u;
 const UPGRADE_SEAM =
   /issueLegacyFamily and upgradeFamilies.+AS-21\/upgrade-requires-fresh-consent-for-unlinked-family/u;
@@ -79,10 +80,36 @@ describe("target inputs", () => {
       "8.L2006a",
       "AS-18a",
     ];
-    const inputs = new Map(Object.values(TARGET_INPUTS).flatMap((entries) => Object.entries(entries)));
+    const inputs = new Map(
+      [...Object.values(TARGET_INPUTS), ...Object.values(SUITE_INPUT_GAPS)].flatMap((entries) =>
+        Object.entries(entries)
+      )
+    );
     for (const id of observed) {
       assert.match(inputs.get(id) ?? "", NAMES_MEMBER, id);
       assert.doesNotMatch(inputs.get(id) ?? "", CORE_2658, id);
+    }
+  });
+
+  it("leaves an input no adapter member accepts to the suite, not the target", () => {
+    // No real target can supply an input the adapter has no way to accept, so the gap is the suite's.
+    for (const [caseId, inputs] of Object.entries(TARGET_INPUTS)) {
+      for (const [recordId, input] of Object.entries(inputs)) {
+        assert.doesNotMatch(input, NO_MEMBER, `${caseId} blames the target for ${recordId}`);
+      }
+    }
+    for (const [caseId, gaps] of Object.entries(SUITE_INPUT_GAPS)) {
+      const testCase = cases.get(caseId);
+      assert.ok(testCase, `${caseId} is not a registered case`);
+      for (const [recordId, gap] of Object.entries(gaps)) {
+        assert.ok(
+          testCase.requirements.some(({ id }) => id === recordId),
+          `${caseId} does not cite ${recordId}`
+        );
+        assert.match(gap, NO_MEMBER, recordId);
+        assert.equal(testCase.unjudged?.[recordId], gap, `${caseId} must keep ${recordId} unjudged`);
+        assert.equal(testCase.targetInputs?.[recordId], undefined, `${caseId} blames the target for ${recordId}`);
+      }
     }
   });
 

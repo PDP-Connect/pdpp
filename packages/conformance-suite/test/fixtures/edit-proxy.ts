@@ -69,7 +69,12 @@ export async function startEditProxy(upstream: string, edit: Edit): Promise<Edit
     const body = sent.method === "HEAD" ? "" : (await reply.text()).replaceAll(upstreamOrigin, origin);
     const answer: Answer = {
       status: reply.status,
-      headers: Object.fromEntries([...reply.headers.entries()].filter(([key]) => !HOP.has(key))),
+      // A HEAD reply's Content-Length describes the GET representation, not this empty body, so it is kept.
+      headers: Object.fromEntries(
+        [...reply.headers.entries()].filter(
+          ([key]) => !HOP.has(key) || (sent.method === "HEAD" && key === "content-length")
+        )
+      ),
       body,
     };
     const changed = edit.edit ? edit.edit(exchange, answer) : answer;

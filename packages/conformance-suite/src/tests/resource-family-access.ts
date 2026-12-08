@@ -86,19 +86,22 @@ function fieldOrder(record: "4.7-14a" | "4.7-14b" | "4.7-14c", slug: string): Fa
       { name: streams.primary, fields: ["id", "title"], instanceIds: [instances.first] },
     ]);
     const reader = new Observation("Explicit fields decision order");
-    const read = (stream: string, fields: string) =>
+    const read = (stream: string, fields: string, view?: string) =>
       reader.get(family, `/streams/${encodeURIComponent(stream)}/records`, {
         token,
-        query: { fields, limit: FIELD_ORDER_PROBE_LIMIT },
+        query: { fields, ...(view === undefined ? {} : { view }), limit: FIELD_ORDER_PROBE_LIMIT },
       });
     const baseline = await read(streams.primary, "body");
     if (introspection) {
       await introspection.answer(token, "inactive");
       await introspection.advance(61);
     }
+    // 4.7-14a needs a request Core itself makes malformed. Core 2223 makes `fields` and `view` mutually exclusive, and
+    // Core 2414 answers mutually exclusive parameters with 400 invalid_request. (Core gives a dotted field name no
+    // syntax rule: read as a top-level name it is outside the grant, so it cannot decide syntax before the stream.)
     const deciding =
       record === "4.7-14a"
-        ? await read(streams.related, "label.x")
+        ? await read(streams.related, "body", "summary")
         : await read(record === "4.7-14b" ? streams.primary : streams.related, "body");
     const error = errorOf(deciding);
     const evidence = [
@@ -110,13 +113,15 @@ function fieldOrder(record: "4.7-14a" | "4.7-14b" | "4.7-14c", slug: string): Fa
       },
     ] as const;
     const expectedCodes = {
-      "4.7-14a": [400, "invalid_request", "fields"],
+      "4.7-14a": [400, "invalid_request", ["fields", "view", undefined]],
       "4.7-14b": [401, "authentication_error", undefined],
       "4.7-14c": [403, "grant_stream_not_allowed", undefined],
     } as const;
-    const [status, expectedCode, param] = expectedCodes[record];
+    const [status, expectedCode, params] = expectedCodes[record];
     const expected =
-      deciding.status === status && error.code === expectedCode && (param === undefined || error.param === param);
+      deciding.status === status &&
+      error.code === expectedCode &&
+      (params === undefined || (params as readonly unknown[]).includes(error.param));
     if (!(expected || isNonDecision(deciding.status)) && (deciding.status === 200 || typeof error.code === "string")) {
       return {
         outcome: "fail",
@@ -246,80 +251,88 @@ const endpoints = defineCase("query-endpoints-and-owner-delete", ["RS-1"], async
 
 const ENFORCEMENT_RECORDS = ["RS-2a", "8.L1959b", "8.L1962a"] as const;
 
-const enforcement = defineCase("grant-constraints-bound-every-read", ENFORCEMENT_RECORDS, async (family) => {
-  const { instances, records, streams: names } = family.fixture.cast;
-  const seen = new Observation("Grant enforcement on client reads", true);
-  const narrow = await grantOf(family, [
-    {
-      name: names.primary,
-      fields: ["id", "title"],
-      instanceIds: [instances.first],
-      resources: [records.shared, records.blobbed],
-    },
-  ]);
-  const authorization = { token: narrow.token };
-  const outside = await seen.get(family, `/streams/${names.unrelated}/records`, authorization);
-  seen.expectResponse(
-    outside,
-    outside.status === 403 && errorOf(outside).code === "grant_stream_not_allowed",
-    "A stream outside the grant was refused as grant_stream_not_allowed.",
-    `A stream outside the grant returned ${outside.status}, not 403 grant_stream_not_allowed.`,
-    "A protocol decision for the outside resource-server reply"
-  );
-  const list = await seen.get(family, `/streams/${names.primary}/records`, {
-    ...authorization,
-    query: { limit: "100" },
-  });
-  seen.expectResponse(
-    list,
-    list.status === 200 &&
-      sameSet(idsOf(list), [
-        `${servedHandle(narrow, instances.first)}/${records.shared}`,
-        `${servedHandle(narrow, instances.first)}/${records.blobbed}`,
-      ]),
-    "Only the granted resources were returned.",
-    "The resources filter did not limit the list to its fixture records.",
-    "A protocol decision for the list resource-server reply"
-  );
-  const hidden = await seen.get(family, `/streams/${names.primary}/records/${records.deletable}`, {
-    ...authorization,
-    query: instanceQuery(family, servedHandle(narrow, instances.first)),
-  });
-  seen.expectResponse(
-    hidden,
-    matchesResourceError(hidden, "not_found"),
-    "A record outside the resources filter read as not found.",
-    `A record outside the resources filter returned HTTP ${hidden.status} without a structured not_found error.`,
-    "A deciding reply for the grant-excluded record"
-  );
-  // A later grant refusal must not hide a decoded violation above.
-  if (seen.failed) {
-    return seen.outcome();
-  }
-
-  const other = await grantOf(family, [
-    { name: names.primary, fields: ["id", "title", "body"], instanceIds: [instances.second] },
-  ]);
-  const instanceList = await seen.get(family, `/streams/${names.primary}/records`, {
-    token: other.token,
-    query: { limit: "100" },
-  });
-  seen.expectResponse(
-    instanceList,
-    instanceList.status === 200 &&
-      sameSet(idsOf(instanceList), [
-        `${servedHandle(other, instances.second)}/${records.shared}`,
-        `${servedHandle(other, instances.second)}/${records.secondOnly}`,
-      ]),
-    "Only records of the granted instance were returned.",
-    "The instance-restricted grant did not yield the expected fixture records.",
-    "A protocol decision for the instanceList resource-server reply"
-  );
-  return seen.sampledOutcome(
-    "RS-2a/grant-constraints-bound-every-read",
-    "Outside-stream record listing, the frozen resource subset in list and detail reads, and a grant for the other instance"
-  );
-});
+// One transcript, one predicate per record: the outside-stream refusal decides stream membership (8.L1959b), the
+// list, detail and other-instance reads decide the filtered result (8.L1962a), and RS-2a, which names every
+// constraint, joins both.
+const enforcement = {
+  ...defineCase("grant-constraints-bound-every-read", ENFORCEMENT_RECORDS, async (family) => {
+    const { instances, records, streams: names } = family.fixture.cast;
+    const membership = new Observation("Stream membership on a client read", true);
+    const filtering = new Observation("Grant filters on client reads", true);
+    const narrow = await grantOf(family, [
+      {
+        name: names.primary,
+        fields: ["id", "title"],
+        instanceIds: [instances.first],
+        resources: [records.shared, records.blobbed],
+      },
+    ]);
+    const authorization = { token: narrow.token };
+    const outside = await membership.get(family, `/streams/${names.unrelated}/records`, authorization);
+    membership.expectResponse(
+      outside,
+      outside.status === 403 && errorOf(outside).code === "grant_stream_not_allowed",
+      "A stream outside the grant was refused as grant_stream_not_allowed.",
+      `A stream outside the grant returned ${outside.status}, not 403 grant_stream_not_allowed.`,
+      "A protocol decision for the outside resource-server reply"
+    );
+    const list = await filtering.get(family, `/streams/${names.primary}/records`, {
+      ...authorization,
+      query: { limit: "100" },
+    });
+    filtering.expectResponse(
+      list,
+      list.status === 200 &&
+        sameSet(idsOf(list), [
+          `${servedHandle(narrow, instances.first)}/${records.shared}`,
+          `${servedHandle(narrow, instances.first)}/${records.blobbed}`,
+        ]),
+      "Only the granted resources were returned.",
+      "The resources filter did not limit the list to its fixture records.",
+      "A protocol decision for the list resource-server reply"
+    );
+    const hidden = await filtering.get(family, `/streams/${names.primary}/records/${records.deletable}`, {
+      ...authorization,
+      query: instanceQuery(family, servedHandle(narrow, instances.first)),
+    });
+    filtering.expectResponse(
+      hidden,
+      matchesResourceError(hidden, "not_found"),
+      "A record outside the resources filter read as not found.",
+      `A record outside the resources filter returned HTTP ${hidden.status} without a structured not_found error.`,
+      "A deciding reply for the grant-excluded record"
+    );
+    // A later grant refusal must not hide a decoded violation above.
+    if (!filtering.failed) {
+      const other = await grantOf(family, [
+        { name: names.primary, fields: ["id", "title", "body"], instanceIds: [instances.second] },
+      ]);
+      const instanceList = await filtering.get(family, `/streams/${names.primary}/records`, {
+        token: other.token,
+        query: { limit: "100" },
+      });
+      filtering.expectResponse(
+        instanceList,
+        instanceList.status === 200 &&
+          sameSet(idsOf(instanceList), [
+            `${servedHandle(other, instances.second)}/${records.shared}`,
+            `${servedHandle(other, instances.second)}/${records.secondOnly}`,
+          ]),
+        "Only records of the granted instance were returned.",
+        "The instance-restricted grant did not yield the expected fixture records.",
+        "A protocol decision for the instanceList resource-server reply"
+      );
+    }
+    const caseId = "RS-2a/grant-constraints-bound-every-read";
+    const stream = membership.sampledOutcome(caseId, "Outside-stream record listing");
+    const filtered = filtering.sampledOutcome(
+      caseId,
+      "The frozen resource subset in list and detail reads, and a grant for the other instance"
+    );
+    return { byRecord: { "RS-2a": joinOutcomes([stream, filtered]), "8.L1959b": stream, "8.L1962a": filtered } };
+  }),
+  verdict: "per-record" as const,
+};
 
 function issuedStream(grant: ResourceGrant, name: string) {
   const issued = object(grant.issuedGrant);
@@ -485,7 +498,11 @@ const errors = defineCase(
         `The ${probe.label} response had status ${response.status} but did not match the expected error envelope.`,
         `A resource response to the ${probe.label} probe`
       );
-      structured.set(probe.label, seen.outcome());
+      // Each row of the error table is tested on one of the conditions it lists, so each pass names its probe.
+      structured.set(
+        probe.label,
+        seen.sampledOutcome("RS-6/structured-errors", `The ${probe.label} probe, refused ${probe.status} ${probe.code}`)
+      );
       requestIds.adopt(seen, response);
       requestIds.expectResponse(
         response,
@@ -541,12 +558,26 @@ const ownerCurrentFieldError = defineCase("owner-current-field-error", ["8.L2416
   const { streams } = family.fixture.cast;
   const endpoint = `/streams/${encodeURIComponent(streams.primary)}/records`;
   const seen = new Observation("Owner-current field refusal", true);
+  // The capability control must show a projection: a server that ignores owner `fields` returns title too.
+  const whole = await seen.get(family, endpoint, { token: ownerBearer });
   const control = await seen.get(family, endpoint, {
     token: ownerBearer,
     query: { fields: "title" },
   });
-  if (!(decodedListReply(control) && dataOf(control).some((row) => Object.hasOwn(object(row.data), "title")))) {
-    return seen.unobservable("A successful owner-current read with the seeded title field.");
+  const wholeMembers = new Map(
+    decodedListReply(whole)
+      ? dataOf(whole).map((row) => [JSON.stringify([row.instance_id, row.id]), keys(row.data)])
+      : []
+  );
+  const projects = dataOf(control).some((row) => {
+    const members = keys(row.data);
+    const unprojected = wholeMembers.get(JSON.stringify([row.instance_id, row.id]));
+    return members.includes("title") && unprojected?.some((name) => !members.includes(name)) === true;
+  });
+  if (!(decodedListReply(control) && projects)) {
+    return seen.unobservable(
+      "A successful owner-current read with the seeded title field that omits a field the unprojected read carries."
+    );
   }
   const reply = await seen.get(family, endpoint, {
     token: ownerBearer,
@@ -990,7 +1021,6 @@ const versioning = defineCase(
         "8.L2417b": aliasParam.outcome(),
         "8.L2417c": aliasFallback.outcome(),
         "8.L2442e": malformedSeen.sampledOutcome(caseId, "A quoted, empty, and comma-separated HTTP version value"),
-        "8.L2498c": identity.outcome(),
         "8.L2484c": disclosure,
         "8.17-18": binding,
       },
@@ -1118,7 +1148,12 @@ const ownerMetadata = defineCase(
       `Owner stream metadata for the related stream returned ${related.status}.`,
       "A protocol decision for the related owner metadata resource-server reply"
     );
-    return seen.outcome();
+    // The stream fixture carries no declared capabilities to compare with, so the capability members are read for
+    // presence and type only, and the pass says so.
+    return seen.sampledOutcome(
+      "RS-14/owner-stream-metadata-is-whole",
+      "Owner metadata of two streams: schema fields and required list compared with the declaration; query, views and relationships checked for presence and type only, not compared with a declaration."
+    );
   }
 );
 

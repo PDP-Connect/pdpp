@@ -136,7 +136,7 @@ describe("a case that cites several records", () => {
         .filter(
           ({ requirements, verdict, unjudged }) =>
             requirements.some((record) => record.id === id) &&
-            (requirements.length === 1 || verdict === "every-record") &&
+            (requirements.length === 1 || verdict === "every-record" || verdict === "per-record") &&
             unjudged?.[id] === undefined
         )
         .map(({ caseId }) => caseId);

@@ -45,6 +45,9 @@ import { DATE_RANGE, INSTANT_RANGE, PURPOSE_DESCRIPTION } from "./selection-requ
 
 import { LEAP_SECOND_RANGE } from "./selection-resolution.ts";
 
+const RENDERED_PURPOSE_REVIEW =
+  "The rendered final owner review (the page the owner sees) for the request with a purpose outside Appendix A";
+
 const ordinary = [selection()];
 const preset = [selection({ streams: undefined, selection_preset: "basic" })];
 const timed = (time_range: unknown, stream: Detail = plain) => [selection({ streams: [{ ...stream, time_range }] })];
@@ -256,6 +259,18 @@ export const AUTHORIZATION_CASES: readonly FamilyCase<"authorization">[] = [
           missingInput,
           cause: "target",
         });
+        // Core 1090 and 1091 say the AS displays the description: the review terms show what the AS holds, and only
+        // the rendered page shows what the owner sees. Without the page the display leg is Not verified.
+        const renderedHtml = review?.renderedHtml;
+        const rendered = (): AssertionOutcome =>
+          renderedHtml === undefined
+            ? unobserved(RENDERED_PURPOSE_REVIEW)
+            : observed(
+                "Rendered final owner review of the purpose description",
+                renderedHtml.includes(PURPOSE_DESCRIPTION),
+                "The rendered owner review displayed the purpose description the complete request carried.",
+                "The rendered owner review did not display the purpose description the complete request carried."
+              );
         const display = (): AssertionOutcome => {
           if (shownDescription === undefined) {
             return unobserved(reviewMissing);
@@ -268,21 +283,26 @@ export const AUTHORIZATION_CASES: readonly FamilyCase<"authorization">[] = [
               "The owner review misrepresented the complete purpose's description or code."
             );
           }
-          return boundCode === undefined ? unobserved("Owner review purpose_code") : refusals;
+          if (boundCode === undefined) {
+            return unobserved("Owner review purpose_code");
+          }
+          const shown = rendered();
+          return shown.outcome === "pass" ? refusals : shown;
         };
         // The accepted complete purpose decides every record that a purpose outside Appendix A must not defeat:
         // support for absolute-URI codes (6.R1090-4), no rejection solely for an unrecognized code (6.R1090-6, SA-1, SA-1b).
         const acceptedPurpose = withExchangeEvidence(acceptance, await exchangeEvidence(completeResponse));
         // Core 6.R1091-2: the owner review displays the purpose description the complete request carried.
-        const displayedDescription: AssertionOutcome =
-          review?.shown === undefined
-            ? unobserved(reviewMissing)
+        const describedDescription = (): AssertionOutcome =>
+          shownDescription === PURPOSE_DESCRIPTION
+            ? rendered()
             : observed(
                 "Final owner review of the purpose description",
-                shownDescription === PURPOSE_DESCRIPTION,
-                "The owner review displayed the purpose description the complete request carried.",
+                false,
+                "",
                 "The owner review did not display the purpose description the complete request carried."
               );
+        const displayedDescription = review?.shown === undefined ? unobserved(reviewMissing) : describedDescription();
         // A refusal that was observed wrong stands whether or not the review could be read. The description
         // refusal and its display decide AS-6b and the two Core copies of the same rule (6.R1090-5a, 6.R1090-5b).
         // The owner observation belongs to this exact staged request. A push

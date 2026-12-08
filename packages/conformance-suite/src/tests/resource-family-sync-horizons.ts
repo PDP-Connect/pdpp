@@ -5,10 +5,12 @@ import type { ResourcesFamily } from "../harness/families/resources.ts";
 import type { PdppResponse } from "../harness/http.ts";
 import { compareCodePoints } from "../harness/record-order.ts";
 import type { FamilyCase } from "../harness/runner.ts";
+import { MissingFamilyInput } from "../harness/runner.ts";
 import {
   dataOf,
   decodedListReply,
   defineCase,
+  errorOf,
   grantOf,
   input,
   Observation,
@@ -17,7 +19,17 @@ import {
   servedHandle,
 } from "./resource-family-kit.ts";
 
-export const HORIZON_RECORDS = ["8.L2255a", "8.L2255d", "8.L2255e", "8.L2255f", "8.L2249a", "8.L2245e"] as const;
+// RS-21b's deletion clause (Core 2600, "does not serve a record deleted after the session's first page") is observed
+// here, where a record is deleted after page one; its order and expansion clauses are observed by the session-order case.
+export const HORIZON_RECORDS = [
+  "8.L2255a",
+  "8.L2255d",
+  "8.L2255e",
+  "8.L2255f",
+  "8.L2249a",
+  "8.L2245e",
+  "RS-21b",
+] as const;
 
 const PRE_PAGE = "Sync horizon before page one";
 const POST_PAGE = "Sync horizon after page one";
@@ -168,6 +180,26 @@ function judgeFollowingSession(
   }
 }
 
+/** The case's own per-record observation; a missing one is a suite defect, not a target gap. */
+function ownObservation(observations: Readonly<Record<string, Observation>>, id: string): Observation {
+  const observation = observations[id];
+  if (observation === undefined) {
+    throw new MissingFamilyInput(`The case's own sync-horizon observation for ${id}`, { owner: "suite" });
+  }
+  return observation;
+}
+
+/**
+ * What an undecodable continuation page leaves unobserved. Core 321 and 2599 let a server expire change history and
+ * fail the session with 410 cursor_expired, with no minimum retention period. That answer is allowed, but it serves
+ * no later page, so the horizon is unobserved, not failed.
+ */
+function continuationGap(continuation: PdppResponse): string {
+  return continuation.status === 410 && errorOf(continuation).code === "cursor_expired"
+    ? "a continuation page of the session; the server expired it with 410 cursor_expired, which Core allows (lines 321, 2599), so no later page was served"
+    : "a decoded continuation page";
+}
+
 async function judgeHorizon(family: ResourcesFamily) {
   const { records, instances, streams } = family.fixture.cast;
   const path = `/streams/${streams.primary}/records`;
@@ -186,7 +218,7 @@ async function judgeHorizon(family: ResourcesFamily) {
     return {
       byRecord: Object.fromEntries(
         HORIZON_RECORDS.map((id) => {
-          const observation = input(observations[id], "The record's sync-horizon observation");
+          const observation = ownObservation(observations, id);
           if (incomplete) {
             observation.unresolved(incomplete);
           } else if (id === "8.L2245e" && !secondStored) {
@@ -204,7 +236,7 @@ async function judgeHorizon(family: ResourcesFamily) {
     message: string,
     preceding: readonly PdppResponse[] = []
   ) {
-    const observation = input(observations[id], "The record's sync-horizon observation");
+    const observation = ownObservation(observations, id);
     for (const page of preceding) {
       observation.adopt(witness, page);
       observation.expect(true, "A preceding sync page was captured.", "", [page]);
@@ -278,7 +310,7 @@ async function judgeHorizon(family: ResourcesFamily) {
     // biome-ignore lint/performance/noAwaitInLoops: the cursor from each exchange selects the next page.
     const continuation = await get(h0, "1", cursor);
     if (!decodedListReply(continuation)) {
-      return result("a decoded continuation page");
+      return result(continuationGap(continuation));
     }
     expect(
       "8.L2255a",
@@ -309,6 +341,12 @@ async function judgeHorizon(family: ResourcesFamily) {
       "A deleted-and-reinserted record appeared in the old session."
     );
     expect("8.L2255e", continuation, !row(continuation, deleted), "A deleted record appeared in the old session.");
+    expect(
+      "RS-21b",
+      continuation,
+      !row(continuation, deleted),
+      "A record deleted after the session's first page was served on a later page."
+    );
     if (object(continuation.json).has_more === false) {
       terminal = continuation;
       break;

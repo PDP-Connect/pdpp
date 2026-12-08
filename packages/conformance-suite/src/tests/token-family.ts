@@ -888,6 +888,28 @@ const concurrentRedemption = defineCase(
   ["S10-token-security-11"]
 );
 
+const HTTP_STATUS = /HTTP (?<status>\d{3})/u;
+
+/**
+ * A pass decided by sequential token exchanges only, marked as a sample naming what was sent. The tested example lists
+ * the recorded refresh exchanges by their place in the evidence.
+ */
+function sequentialOnly(outcome: AssertionOutcome, caseId: string, assertion: string): AssertionOutcome {
+  if (outcome.outcome !== "pass") {
+    return outcome;
+  }
+  const exchanges = outcome.evidence.flatMap(({ source, observation }, index) => {
+    const status = Number(HTTP_STATUS.exec(observation)?.groups?.status);
+    return source === "POST token endpoint (refresh)" && Number.isInteger(status)
+      ? [{ evidenceIndex: index + 1, operation: source, status }]
+      : [];
+  });
+  const [first, ...rest] = exchanges;
+  return first
+    ? { ...outcome, testedOn: [{ caseId, assertion, exchanges: [first, ...rest] }], sampleNote: SAMPLED_PASS_NOTE }
+    : outcome;
+}
+
 /** S10-token-security-13: a successful refresh rotates the credential, and the family ends when the old one is reused. */
 function rotationOutcome(rotates: boolean | undefined, familyEnds: boolean | undefined): AssertionOutcome {
   if (rotates === undefined) {
@@ -999,7 +1021,11 @@ const refreshEligibility = defineCase(
         "S10-token-security-13": capture.attach(rotationOutcome(rotates, familyEnds), "case", [
           "POST token endpoint (refresh)",
         ]),
-        "S10-token-security-15": capture.attach(supersede, "case", ["POST token endpoint (refresh)"]),
+        "S10-token-security-15": sequentialOnly(
+          capture.attach(supersede, "case", ["POST token endpoint (refresh)"]),
+          "AS-20/token-family-no-single-use-refresh-token",
+          "One refresh, then a replay of the superseded token, sent one after the other. Core 2742's atomic supersession is not tested by concurrent refreshes of one token."
+        ),
         "S10-token-security-10": capture.attach(
           decided(
             "Successful token responses",

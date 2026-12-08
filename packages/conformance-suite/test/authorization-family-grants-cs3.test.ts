@@ -547,5 +547,7 @@ test("AS-28 does not credit a negated statement about records leaving the time w
       artifact: { ...review.artifact, timeExplanation: explanation },
     };
   });
-  assert.equal(await outcome("AS-28a", family), "fail");
+  // The negation contradicts only the records-leave disclosure (AS-28d); the bounds and meaning (AS-28a) are unchanged.
+  assert.equal(await outcome("AS-28a", family, "AS-28d"), "fail");
+  assert.equal(await outcome("AS-28a", family, "AS-28a"), "pass");
 });

@@ -422,6 +422,30 @@ function capturedEvidence(legacyCaseId: string, result: Pick<CaseResult, "assert
   return { statuses, evidence };
 }
 
+/**
+ * The verdict for a record a per-record legacy case returned no entry for. A case that could not run passes on its own
+ * Not verified and cause. A case that decided, but gave this record no verdict, has a suite defect: the target supplied
+ * what the case asked for.
+ */
+function missingRecordVerdict(
+  item: AssertionPlanItem,
+  legacy: NonNullable<AssertionPlanItem["legacy"]>,
+  aggregate: CaseResult
+): CaseVerdictForRecord {
+  if (aggregate.outcome === "not-verified") {
+    return {
+      outcome: "not-verified",
+      cause: aggregate.cause ?? "target",
+      detail: aggregate.detail ?? `A completed observation of ${item.requirement.id} from ${legacy.caseId}`,
+    };
+  }
+  return {
+    outcome: "not-verified",
+    cause: "suite",
+    detail: `A per-record verdict for ${item.requirement.id} from ${legacy.caseId}, which decided its run but returned none for this record`,
+  };
+}
+
 function legacyRecordVerdict(
   item: AssertionPlanItem,
   legacy: NonNullable<AssertionPlanItem["legacy"]>,
@@ -439,11 +463,7 @@ function legacyRecordVerdict(
   if (!legacy.perRecord) {
     return aggregate;
   }
-  const verdict = aggregate.byRecord?.[item.requirement.id] ?? {
-    outcome: "not-verified",
-    cause: aggregate.cause ?? "target",
-    detail: `A completed observation of ${item.requirement.id} from ${legacy.caseId}`,
-  };
+  const verdict = aggregate.byRecord?.[item.requirement.id] ?? missingRecordVerdict(item, legacy, aggregate);
   return {
     caseId: legacy.caseId,
     assertion: legacy.partial?.reason ?? item.requirement.text,
@@ -493,7 +513,7 @@ export function legacyAssertionResults(
             caseId: item.caseId,
             outcome: "fail",
             ...provenance,
-            detail: `The observed behavior failed this assertion: ${result.assertion}`,
+            detail: `The observed behavior failed this check. ${result.assertion}`,
             evidence,
           },
         ];

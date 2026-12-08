@@ -8,7 +8,13 @@ import type { PdppResponse } from "../harness/http.ts";
 import type { FamilyCase } from "../harness/runner.ts";
 import type { AssertionOutcome } from "../report/result.ts";
 import { isConsentTimeValue } from "../source/consent-time.ts";
-import { readableTokenPosition, timeMarkers, tokenDisclosure } from "./record-continuation.ts";
+import {
+  carriedValues,
+  POSITION_NAMES,
+  readableTokenPosition,
+  timeMarkers,
+  tokenDisclosure,
+} from "./record-continuation.ts";
 import { lateInsert } from "./resource-family-horizon.ts";
 import {
   dataOf,
@@ -149,12 +155,21 @@ const delta: FamilyCase<"resources"> = {
         "The deleted record did not appear.",
         [second]
       );
-      unchanged.expect(
-        !ids.includes(`${handle}/${records.blobbed}`),
-        "A record visible at both horizons with an unchanged projection was omitted.",
-        "A record visible at both horizons whose projection did not change was returned again.",
-        [second]
-      );
+      // An absence shows nothing from a session that also drops changes it must return, so the omission is read only
+      // against a page that returned the in-projection change. Returning the unchanged record fails either way.
+      const returnedAgain = ids.includes(`${handle}/${records.blobbed}`);
+      if (returnedAgain || liveWithTitle(records.shared, "Alpha again")) {
+        unchanged.expect(
+          !returnedAgain,
+          "A record visible at both horizons with an unchanged projection was omitted, beside the in-projection change the same page returned.",
+          "A record visible at both horizons whose projection did not change was returned again.",
+          [second]
+        );
+      } else {
+        unchanged.unresolved(
+          "a resumed session that returns the in-projection change, against which the unchanged record's absence is read"
+        );
+      }
       return {
         byRecord: {
           "RS-7b": worst(seen.outcome(), unchanged.outcome(), arrived.outcome(), vanished.outcome()),
@@ -273,42 +288,69 @@ const terminalOnly: FamilyCase<"resources"> = {
   verdict: "per-record",
 };
 
-const tombstones = defineCase("tombstones-for-removed-records-only", ["RS-20c", "RS-20a"], async (family) => {
-  const { instances, records, streams: names } = family.fixture.cast;
-  const seen = new Observation("Tombstones in a changes_since session", true);
-  const write = input(family.controls?.write, "A control that changes the store's records");
-  const grant = await grantOf(family, [primaryGrant(family)]);
-  const { token } = grant;
-  const first = await seen.get(family, `/streams/${names.primary}/records`, {
-    token,
-    query: { changes_since: "beginning", limit: "100" },
-  });
-  const resume = next(first);
-  if (first.status !== 200 || typeof resume !== "string" || resume.length === 0) {
-    seen.unresolved("A successful opening client sync page with a terminal checkpoint before deletion");
-    return seen.outcome();
-  }
-  await write({ kind: "remove", stream: names.primary, instanceId: instances.first, id: records.deletable });
-  const second = await seen.get(family, `/streams/${names.primary}/records`, {
-    token,
-    query: { changes_since: resume, limit: "100" },
-  });
-  const gone = dataOf(second).filter((row) => row.deleted === true);
-  seen.expectResponse(
-    second,
-    second.status === 200 &&
-      gone.length === 1 &&
-      gone[0]?.id === records.deletable &&
-      gone[0].instance_id === servedHandle(grant, instances.first) &&
-      gone[0].stream === names.primary &&
-      gone[0].object === "record" &&
-      clientTombstoneShape(gone[0]) === CLIENT_TOMBSTONE,
-    "Exactly the deleted record produced a client tombstone with the required members and record identity.",
-    "The resumed session did not carry exactly one correctly shaped client tombstone for the deleted fixture record.",
-    "A resource response to the resumed client sync"
-  );
-  return seen.outcome();
-});
+// One deletion between two sessions. RS-20a is the set of tombstones (exactly one, for the deleted record); RS-20c is
+// the shape of the client tombstone. A tombstone with extra members is a shape defect only.
+const tombstones = {
+  ...defineCase("tombstones-for-removed-records-only", ["RS-20c", "RS-20a"], async (family) => {
+    const { instances, records, streams: names } = family.fixture.cast;
+    const count = new Observation("Tombstones in a changes_since session", true);
+    const shape = new Observation("Client tombstone shape in a changes_since session", true);
+    const write = input(family.controls?.write, "A control that changes the store's records");
+    const grant = await grantOf(family, [primaryGrant(family)]);
+    const { token } = grant;
+    // The session carries the grant's handle for the instance (Core 2183), which a pairwise server names apart.
+    const handle = servedHandle(grant, instances.first);
+    const first = await count.get(family, `/streams/${names.primary}/records`, {
+      token,
+      query: { changes_since: "beginning", limit: "100" },
+    });
+    const resume = next(first);
+    if (first.status !== 200 || typeof resume !== "string" || resume.length === 0) {
+      count.unresolved("A successful opening client sync page with a terminal checkpoint before deletion");
+      const opening = count.outcome();
+      return { byRecord: { "RS-20a": opening, "RS-20c": opening } };
+    }
+    await write({ kind: "remove", stream: names.primary, instanceId: instances.first, id: records.deletable });
+    const second = await count.get(family, `/streams/${names.primary}/records`, {
+      token,
+      query: { changes_since: resume, limit: "100" },
+    });
+    shape.adopt(count, second);
+    const gone = dataOf(second).filter((row) => row.deleted === true);
+    const [tombstone] = gone;
+    // The grant names one instance, so a tombstone without an instance_id still identifies the deleted record;
+    // the missing member is RS-20c's to judge.
+    const identifies = (row: Record<string, unknown>) =>
+      row.id === records.deletable &&
+      (row.instance_id === undefined || row.instance_id === handle) &&
+      (row.stream === undefined || row.stream === names.primary);
+    count.expectResponse(
+      second,
+      second.status === 200 && gone.length === 1 && tombstone !== undefined && identifies(tombstone),
+      "Exactly the deleted record produced a tombstone.",
+      `The resumed session carried ${gone.length} tombstones where exactly one, for the deleted fixture record, was due.`,
+      "A resource response to the resumed client sync"
+    );
+    if (second.status !== 200 || gone.length === 0) {
+      shape.unresolved("A client tombstone in a successful resumed session");
+    } else {
+      shape.expect(
+        gone.every(
+          (row) =>
+            clientTombstoneShape(row) === CLIENT_TOMBSTONE &&
+            row.object === "record" &&
+            row.instance_id === handle &&
+            row.stream === names.primary
+        ),
+        "The client tombstone carried exactly the required members with the record's identity.",
+        "The client tombstone did not carry exactly deleted, id, instance_id, object and stream with the record's identity.",
+        [second]
+      );
+    }
+    return { byRecord: { "RS-20a": count.outcome(), "RS-20c": shape.outcome() } };
+  }),
+  verdict: "per-record" as const,
+};
 
 function ownerLeftQuery(family: ResourcesFamily, owner: string): Promise<AssertionOutcome> {
   const { instances, records, streams } = family.fixture.cast;
@@ -629,6 +671,10 @@ const binding: FamilyCase<"resources"> = {
   verdict: "per-record",
 };
 
+const SESSION_SHAPE_CASE = "RS-21b/session-order-expansion-and-opaque-tokens";
+const tokenSample = (token: string) =>
+  `The ${token} token, read raw and through percent, base64, base64url and hex decodings, checked for the fixture's record ids, a title and the instance handle (a short one only as a whole word in structured text), the stored created_at instants, and a numeric ${POSITION_NAMES.join(", ")} member.`;
+
 // One exchange, four observations: the session's order decides RS-21b; its refusal of expand[] decides
 // 8.12-27; the readable-position check on each token decides 4.4-1 and 4.4-3.
 const sessionShape: FamilyCase<"resources"> = {
@@ -685,9 +731,13 @@ const sessionShape: FamilyCase<"resources"> = {
         syncToken.adopt(sessionSeen, session);
         const decoded = tokenDisclosure(resume, stamps);
         const leaks = [
-          ...[records.shared, records.blobbed, records.deletable, titles.sharedFirst, instances.first].filter((word) =>
-            resume.includes(word)
-          ),
+          ...carriedValues(resume, [
+            records.shared,
+            records.blobbed,
+            records.deletable,
+            titles.sharedFirst,
+            instances.first,
+          ]),
           ...(decoded ? [decoded] : []),
         ];
         syncToken.expect(
@@ -702,9 +752,13 @@ const sessionShape: FamilyCase<"resources"> = {
       if (typeof cursor === "string") {
         const decoded = tokenDisclosure(cursor, stamps);
         const leaks = [
-          ...[records.shared, records.blobbed, records.deletable, titles.sharedFirst, instances.first].filter((word) =>
-            cursor.includes(word)
-          ),
+          ...carriedValues(cursor, [
+            records.shared,
+            records.blobbed,
+            records.deletable,
+            titles.sharedFirst,
+            instances.first,
+          ]),
           ...(decoded ? [decoded] : []),
         ];
         pageCursor.expect(
@@ -717,8 +771,9 @@ const sessionShape: FamilyCase<"resources"> = {
         pageCursor.unresolved(`A next_cursor issued to the client (the page answered ${answered(plain)})`);
       }
       const expansionOutcome = expansion.outcome();
-      const syncOutcome = syncToken.outcome();
-      const cursorOutcome = pageCursor.outcome();
+      // Core 294 forbids any readable position, time or value; the check reads only the markers it knows.
+      const syncOutcome = syncToken.sampledOutcome(SESSION_SHAPE_CASE, tokenSample("next_changes_since"));
+      const cursorOutcome = pageCursor.sampledOutcome(SESSION_SHAPE_CASE, tokenSample("next_cursor"));
       return {
         byRecord: {
           "RS-21b": worst(sessionSeen.outcome(), expansionOutcome),

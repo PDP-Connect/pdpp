@@ -91,7 +91,7 @@ export function outcomeOf(
     case "fail":
       return {
         outcome: "fail",
-        detail: `The observed behavior failed this assertion: ${assertion}`,
+        detail: `The observed behavior failed this check. ${assertion}`,
         evidence: first
           ? [first, ...rest]
           : [{ source: "Suite legacy oracle", observation: "The oracle recorded a failed assertion." }],
