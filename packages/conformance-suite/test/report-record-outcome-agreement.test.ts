@@ -18,6 +18,11 @@ import { FIXTURE_AUDITED_REVISION, hostedClientFixtureDeclarations } from "./fix
 const subject = { id: "hosted service", version: "0", limits: [] };
 const evidence = [{ source: "stand-in", observation: "observed" }] as const;
 const ROW = /^(?<label>.+?) · (?<id>\S+) · Core line \d+(?: · |$)/u;
+const CORE_LINE_ROW = / · Core line \d+/u;
+const SIGNED_ROW = /Needs the implementer's signed statement · 5\.R868-1 · Core line 868/u;
+const OPTIONAL_FIXTURE_ROW = /OPTIONAL · client · renderer-optional-fixture · Core line 445/u;
+const UNRECOGNIZED_LABEL = /Unrecognized record label for 5\.R868-1/u;
+const MISSING_ROW = /5\.R868-1 is missing from the Markdown/u;
 const OPTIONAL_ROW = /^OPTIONAL · (?<role>[a-z-]+) · (?<id>\S+) · Core line \d+$/u;
 const SHARED_ROW = /^(?<id>\S+) · Core line \d+ · (?<label>[^·]+)$/u;
 const OUTCOME = /^(?:PASS|FAIL|ADVISORY|OTHER PARTY|NOT APPLICABLE|NOT VERIFIED|NOT TESTED|OPTIONAL)$/u;
@@ -36,13 +41,18 @@ const TWO_CASES = [
 const words = (outcome: string) => outcome.replaceAll("-", " ").toUpperCase();
 
 /** Every row that declares a Core-line record is parsed, or fails with its line. */
-type PrintedRow = { id: string; label: string; stated: string; optionalRole?: string };
+interface PrintedRow {
+  id: string;
+  label: string;
+  optionalRole?: string;
+  stated: string;
+}
 
 function printedRows(markdown: string): PrintedRow[] {
   const rows: PrintedRow[] = [];
   for (const [index, raw] of markdown.split("\n").entries()) {
     const line = raw.trim();
-    if (!/ · Core line \d+/u.test(line)) {
+    if (!CORE_LINE_ROW.test(line)) {
       continue;
     }
     const optional = OPTIONAL_ROW.exec(line)?.groups;
@@ -179,8 +189,8 @@ test("guard recognizes optional role columns and signed statements, and rejects 
   });
   const report = assessPlan({ subject, plan, results: [] });
   const markdown = renderAssessmentMarkdown(report);
-  assert.match(markdown, /Needs the implementer's signed statement · 5\.R868-1 · Core line 868/u);
-  assert.match(markdown, /OPTIONAL · client · renderer-optional-fixture · Core line 445/u);
+  assert.match(markdown, SIGNED_ROW);
+  assert.match(markdown, OPTIONAL_FIXTURE_ROW);
   assertEveryPrintedOutcomeIsTheJsonOutcome(report, markdown);
   assert.throws(
     () =>
@@ -188,7 +198,7 @@ test("guard recognizes optional role columns and signed statements, and rejects 
         report,
         markdown.replace("Needs the implementer's signed statement ·", "Unsupported statement label ·")
       ),
-    /Unrecognized record label for 5\.R868-1/u
+    UNRECOGNIZED_LABEL
   );
   assert.throws(
     () =>
@@ -199,6 +209,6 @@ test("guard recognizes optional role columns and signed statements, and rejects 
           .filter((line) => !line.includes(" · 5.R868-1 · Core line "))
           .join("\n")
       ),
-    /5\.R868-1 is missing from the Markdown/u
+    MISSING_ROW
   );
 });
