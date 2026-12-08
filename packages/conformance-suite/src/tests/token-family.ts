@@ -2405,6 +2405,68 @@ const lifecycleAnswerAndFirstEnding = defineCase(
   "per-record"
 );
 
+// AS-47 already observes the complete recovery exchange; keep its original oracle.
+const exactRecoveryResponse: FamilyCase<"tokens"> = {
+  caseId: "7-1808-0/token-family-exact-recovery-response",
+  family: "tokens",
+  requirements: requirementRecords(["7-1808-0"]),
+  run: recovery.run,
+};
+
+const existingErasureClocks = defineCase(
+  "7-1746-3",
+  "token-family-repeated-delete-keeps-erasure-clocks",
+  async (family) => {
+    input(family.client.authentication === "confidential", "A confidential client for an ended grant's write");
+    const end = input(family.controls?.endGrant, "Owner control to issue an effective erasure instruction");
+    const advance = input(family.controls?.advanceTo, "Controlled clock to distinguish a newly recorded instruction");
+    const as = await oauth(family);
+    const granted = await issue(family, as);
+    await end(granted.id, "delete");
+    const first = lifecycleObservation(await as.lifecycle(granted.id), granted.id);
+    const before = object(first.answer?.erasure);
+    const id = text(before.instruction_id);
+    const accepted = epoch(before.accepted_at);
+    const effective = epoch(before.effective_at);
+    const stop = epoch(before.stop_use_by);
+    if (!(first.decoded && first.bound && id && [accepted, effective, stop].every(Number.isFinite))) {
+      return {
+        byRecord: {
+          "7-1746-3": unresolved("Prior erasure instruction", "A bound effective instruction with all three clocks"),
+        },
+      };
+    }
+    await advance(Math.max(accepted, effective) + 60_000);
+    const second = lifecycleObservation(
+      await as.lifecycle(granted.id, undefined, { pdpp_disposition: "delete" }),
+      granted.id
+    );
+    const decision = answerDecision(second, (answer) => {
+      const next = object(answer.erasure);
+      return (
+        text(next.instruction_id) === id &&
+        epoch(next.accepted_at) === accepted &&
+        epoch(next.effective_at) === effective &&
+        epoch(next.stop_use_by) === stop
+      );
+    });
+    return {
+      byRecord: {
+        "7-1746-3": family.capture.attach(
+          judgement(
+            "Repeated delete after an effective instruction",
+            decision,
+            "The repeated request returned the same instruction and all original clocks.",
+            "The repeated request lost or changed the instruction or one of its original clocks.",
+            "A decoded response to the repeated delete"
+          ),
+          "lifecycle"
+        ),
+      },
+    };
+  }
+);
+
 const SELF_CONTAINED_SHAPE = /^[\w-]+\.[\w-]+\.[\w-]+$/u;
 const SELF_CONTAINED_CONDITION = {
   coreLine: 2730,
@@ -2929,6 +2991,8 @@ export const TOKEN_LIFECYCLE_CASES: readonly FamilyCase<"tokens">[] = [
   recoveryOpenAfterDisable,
   recoveryTokenScope,
   lifecycleAnswerAndFirstEnding,
+  exactRecoveryResponse,
+  existingErasureClocks,
   introspectionMembers,
   refreshRevocation,
   accessRevocation,

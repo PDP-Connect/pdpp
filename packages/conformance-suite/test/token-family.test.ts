@@ -68,7 +68,7 @@ test("each token and lifecycle case passes clean and contributes to a complete s
     assert.ok(planned.has(fault), fault);
   }
   for (const testCase of TOKEN_LIFECYCLE_CASES) {
-    const seeded = testCase.requirements.some(({ id }) => (TOKEN_LIFECYCLE_FAULTS as readonly string[]).includes(id));
+    const seeded = TOKEN_LIFECYCLE_FAULTS.some((fault) => expectedFailingCaseIds(fault, [testCase]).length > 0);
     assert.ok(seeded || NOT_VERIFIED_CLEAN.some((prefix) => testCase.caseId.startsWith(prefix)), testCase.caseId);
   }
   const clean = (await Promise.all(TOKEN_LIFECYCLE_CASES.map((testCase) => run(testCase)))).flat();
@@ -77,7 +77,7 @@ test("each token and lifecycle case passes clean and contributes to a complete s
     assert.equal(result.outcome, expected, JSON.stringify(result));
   }
   assert.equal(clean.filter(({ outcome }) => outcome === "not-applicable").length, 3);
-  assert.equal(clean.filter(({ outcome }) => outcome === "pass").length, 71);
+  assert.equal(clean.filter(({ outcome }) => outcome === "pass").length, 73);
   assert.equal(clean.filter(({ outcome }) => outcome === "not-verified").length, 57);
   for (const result of clean) {
     // A pass cites a captured reply with its HTTP status. Object bodies are not required: RFC 7009 acknowledges with an empty 200.
