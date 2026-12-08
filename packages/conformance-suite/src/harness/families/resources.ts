@@ -1,7 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import type { EvidenceProfileFixture } from "../evidence-profile-fixture.ts";
+import type { EvidenceProfileFixture, TargetEvidenceProfileFixture } from "../evidence-profile-fixture.ts";
 import type { ConformanceFamily, FamilyControls, StandInFamily } from "../family.ts";
 import type { PdppResponse } from "../http.ts";
 import { requestUrlOnWire } from "../http.ts";
@@ -390,11 +390,11 @@ export interface ResourcesFamily extends ConformanceFamily<"resources", Resource
     readonly ownerAfter: boolean | null;
   } | null>;
   /**
-   * Provision the pinned synthetic profile through a deployed evidence producer,
-   * ordinary grants and independent key setup. Omit this operation when the
-   * target cannot expose those inputs and normal read/sync observations.
+   * Provision the target's evidence profile or the pinned conformance profile
+   * through a deployed producer, ordinary grants and independent key setup.
+   * A family without this hook is sampled for ordinary no-evidence delivery.
    */
-  readonly openEvidenceProfile?: () => Promise<EvidenceProfileFixture>;
+  readonly openEvidenceProfile?: () => Promise<EvidenceProfileFixture | TargetEvidenceProfileFixture>;
   /**
    * Open controls for an isolated, separated deployment. The ordinary resource URLs and bearers on
    * this family must exercise the configured issuer over HTTP and support owner self-export and client

@@ -739,7 +739,9 @@ export const SEC3TO4_RECORDS: readonly RequirementRecord[] = [
     role: "resource-server",
     text: "The mapping item's `refs` MUST name the attester's item, and its proof MUST authenticate the complete referenced item and the attester's record identifier.",
     trigger: {
-      kind: "unconditional",
+      kind: "core-condition",
+      coreLine: 443,
+      condition: "A binding MAY be composed",
     },
   },
   {
@@ -750,7 +752,9 @@ export const SEC3TO4_RECORDS: readonly RequirementRecord[] = [
     role: "resource-server",
     text: "The mapping item's `refs` MUST name the attester's item, and its proof MUST authenticate the complete referenced item and the attester's record identifier.",
     trigger: {
-      kind: "unconditional",
+      kind: "core-condition",
+      coreLine: 443,
+      condition: "A binding MAY be composed",
     },
   },
   {

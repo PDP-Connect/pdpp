@@ -2,7 +2,18 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import assert from "node:assert/strict";
+import { createPublicKey, generateKeyPairSync, sign, verify } from "node:crypto";
+import type { TestContext } from "node:test";
 import { test } from "node:test";
+import type {
+  EvidenceProfileContext,
+  EvidenceProfileItem,
+  EvidenceProfileSourceInput,
+  EvidenceProfileSubmission,
+  EvidenceProfileVerificationInput,
+  TargetEvidenceProfileFixture,
+} from "../src/harness/evidence-profile-fixture.ts";
+import type { ResourcesFamily } from "../src/harness/families/resources.ts";
 import { runFamilyAssertions } from "../src/harness/runner.ts";
 import { startResourceStandIn } from "../src/harness/standins/resources.ts";
 import type { EvidenceProfileFault } from "../src/harness/standins/resources-evidence-profile.ts";
@@ -10,6 +21,9 @@ import { assessPlan, buildAssessmentPlan } from "../src/report/plan.ts";
 import { FAMILY_CASES } from "../src/tests/family-registry.ts";
 import { PROFILE_EVIDENCE_CASE } from "../src/tests/resource-family-evidence-profile.ts";
 
+const CORE_EVIDENCE_CITATION = /Core (?:4\.7|lines?)/u;
+const MAPPING_ITEM = /mapping item/u;
+const VERIFIER_MUTATED_VALUE = /example independent verifier.*mutated covered value/u;
 const PRIVATE_VALUES = /Visible evidence value|hidden before|hidden after/u;
 
 const mutations = [
@@ -50,19 +64,23 @@ const records = [
   "RS-28e",
 ].sort((a, b) => a.localeCompare(b));
 
-async function assessment(fault?: EvidenceProfileFault, omitHook = false) {
+async function assessment(
+  fault?: EvidenceProfileFault,
+  adapt: (family: ResourcesFamily) => ResourcesFamily = (family) => family
+) {
   const peer = await startResourceStandIn(undefined, undefined, fault ? { evidenceProfile: fault } : {});
   try {
-    const { openEvidenceProfile: _open, ...withoutCapability } = peer;
     const results = await runFamilyAssertions(PROFILE_EVIDENCE_CASE, {
-      families: { resources: omitHook ? withoutCapability : peer },
+      families: { resources: adapt(peer) },
     });
     const report = assessPlan({
       subject: { id: "evidence fixture", version: "1", limits: [] },
       plan: buildAssessmentPlan({ roles: ["resource-server"] }),
       results,
     });
-    return report.records.filter(({ record }) => records.includes(record.id));
+    return report.records
+      .filter(({ record }) => records.includes(record.id))
+      .map((row) => ({ ...row, assertion: results.find(({ caseId }) => row.caseIds.includes(caseId)) }));
   } finally {
     await peer.close();
   }
@@ -83,20 +101,377 @@ test("the report judges all 13 records on a resources target that produces indep
   }
 });
 
-test("the same planned records name the target input when its resources adapter has no profile operation", async () => {
-  const rows = await assessment(undefined, true);
+function withoutProfile(family: ResourcesFamily) {
+  const { openEvidenceProfile: _open, ...rest } = family;
+  return rest;
+}
+
+function editRecordReplies(t: TestContext, edit: (row: Record<string, unknown>, bearer: string | null) => void) {
+  const load = globalThis.fetch;
+  t.mock.method(globalThis, "fetch", async (...args: Parameters<typeof fetch>) => {
+    const reply = await load(...args);
+    if (args[1]?.method !== "GET" || !reply.ok || !new URL(reply.url).pathname.includes("/records")) {
+      return reply;
+    }
+    const body = (await reply.clone().json()) as Record<string, unknown>;
+    const bearer = new Headers(args[1]?.headers).get("authorization");
+    if (body.object === "record") {
+      edit(body, bearer);
+    } else if (Array.isArray(body.data)) {
+      for (const row of body.data) {
+        if (row.object === "record") {
+          edit(row, bearer);
+        }
+      }
+    }
+    return Response.json(body, { status: reply.status, headers: reply.headers });
+  });
+}
+
+test("a resource server without an evidence type receives Core-conditioned outcomes", async () => {
+  const rows = await assessment(undefined, withoutProfile);
   assert.deepEqual(
     rows.map(({ record }) => record.id).sort((a, b) => a.localeCompare(b)),
     records
   );
   for (const row of rows) {
-    assert.equal(row.outcome, "not-verified", row.record.id);
-    assert.equal(row.cause, "target", row.record.id);
-    assert.ok(
-      row.missingInputs.some((missing) => missing.includes("openEvidenceProfile")),
-      row.record.id
-    );
+    const conditional = ["4.7-8a", "4.7-8b", "RS-28b"].includes(row.record.id);
+    assert.equal(row.outcome, conditional ? "not-applicable" : "pass", row.record.id);
+    assert.equal(row.basis, "cases", row.record.id);
+    assert.match(JSON.stringify(row), CORE_EVIDENCE_CITATION, row.record.id);
   }
+});
+
+test("a tombstone carrying even an empty evidence array fails Core without an evidence profile", async (t) => {
+  editRecordReplies(t, (row) => {
+    if (row.deleted === true) {
+      row.evidence = [];
+    }
+  });
+  const rows = await assessment(undefined, withoutProfile);
+  assert.equal(rows.find(({ record }) => record.id === "RS-28d")?.outcome, "fail");
+});
+
+test("unrelated evidence types do not affect refusal or owner policy controls for the profile", async (t) => {
+  editRecordReplies(t, (row) => {
+    if (!Array.isArray(row.evidence)) {
+      return;
+    }
+    row.evidence.push({
+      id: "unrelated",
+      type: "urn:example:other-profile",
+      attester: { role: "resource_server", id: "other" },
+      covers: ["/title"],
+      proof: "opaque proof from another profile",
+    });
+  });
+  const rows = await assessment();
+  assert.deepEqual(
+    rows.filter(({ outcome }) => outcome !== "pass").map(({ record }) => record.id),
+    []
+  );
+});
+
+test("a source item served without its required mapping names the missing mapping input", async (t) => {
+  editRecordReplies(t, (row) => {
+    if (Array.isArray(row.evidence)) {
+      row.evidence = row.evidence.filter(({ id }: { id: string }) => id !== "map-binding");
+    }
+  });
+  const rows = await assessment();
+  for (const id of ["4.7-8a", "4.7-8b"]) {
+    const row = rows.find(({ record }) => record.id === id);
+    assert.equal(row?.outcome, "not-verified", id);
+    assert.match(row.missingInputs.join(" "), MAPPING_ITEM, id);
+  }
+});
+
+test("a named verifier that accepts mutated covered values is disqualified before any target writes", async () => {
+  let verifications = 0;
+  let writes = 0;
+  const rows = await assessment(undefined, (family) => ({
+    ...family,
+    openEvidenceProfile: async () => {
+      const open = family.openEvidenceProfile;
+      assert.ok(open);
+      return {
+        ...(await open()),
+        profile: {
+          name: "example direct profile",
+          clientType: "urn:example:direct-profile",
+          types: { "urn:example:direct-profile": { ownerReads: false } },
+          createAttester: () => ({ publicKey: "fixture key", sign: () => "opaque proof" }),
+          verifier: {
+            name: "example independent verifier",
+            verify: () => {
+              verifications += 1;
+              return Promise.resolve({ source: true });
+            },
+          },
+        },
+        writeRecord: () => {
+          writes += 1;
+          return Promise.resolve(false);
+        },
+      };
+    },
+  }));
+  assert.ok(verifications >= 2);
+  assert.equal(writes, 0);
+  for (const row of rows) {
+    assert.equal(row.outcome, "not-verified", row.record.id);
+    assert.match(row.missingInputs.join(" "), VERIFIER_MUTATED_VALUE);
+  }
+});
+
+const directClientType = "urn:example:array-proof:client";
+const directOwnerType = "urn:example:array-proof:owner";
+const testProfileTypes = {
+  [directClientType]: { ownerReads: false },
+  [directOwnerType]: { ownerReads: true },
+};
+
+function directPayload(
+  { audience, stream, recordId, data }: EvidenceProfileContext,
+  item: Readonly<Record<string, unknown>>,
+  revision: string,
+  note: string | null
+) {
+  const attester = item.attester as { role: string; id: string };
+  const covers = item.covers as string[];
+  return Buffer.from(
+    JSON.stringify([
+      audience.issuer,
+      audience.kind,
+      audience.source,
+      audience.subject,
+      "client" in audience ? audience.client : null,
+      audience.instance,
+      stream,
+      recordId,
+      item.id,
+      item.type,
+      attester.role,
+      attester.id,
+      covers,
+      covers.map((pointer) => data[pointer.slice(1)]),
+      item.refs ?? [],
+      revision,
+      note,
+    ])
+  );
+}
+
+function directAttester() {
+  const keys = generateKeyPairSync("ed25519");
+  const unpublished = generateKeyPairSync("ed25519");
+  return {
+    publicKey: keys.publicKey.export({ format: "pem", type: "spki" }),
+    sign(input: EvidenceProfileSourceInput) {
+      const revision = input.revision ?? "first";
+      const note = input.withheldValue ?? null;
+      const signature = sign(
+        null,
+        directPayload(input, input.item, revision, note),
+        input.unpublishedKey ? unpublished.privateKey : keys.privateKey
+      ).toString("base64url");
+      return [revision, note, signature];
+    },
+  };
+}
+
+function verifyDirect({ item, sourcePublicKey, ...context }: EvidenceProfileVerificationInput) {
+  const [revision, note, signature] = Array.isArray(item.proof) ? item.proof : [];
+  return (
+    typeof revision === "string" &&
+    (note === null || typeof note === "string") &&
+    typeof signature === "string" &&
+    verify(
+      null,
+      directPayload(context, item, revision, note),
+      createPublicKey(sourcePublicKey),
+      Buffer.from(signature, "base64url")
+    )
+  );
+}
+
+function mappingPayload(context: EvidenceProfileContext, mapping: Readonly<Record<string, unknown>>, claim: unknown) {
+  const { issuer, source, subject, instance, kind } = context.audience;
+  return Buffer.from(
+    JSON.stringify([
+      issuer,
+      source,
+      subject,
+      instance,
+      kind,
+      "client" in context.audience ? context.audience.client : null,
+      context.stream,
+      context.recordId,
+      mapping.type,
+      mapping.refs,
+      claim,
+    ])
+  );
+}
+
+function arrayProofMapper() {
+  const { publicKey, privateKey } = generateKeyPairSync("ed25519");
+  return {
+    publicKey: publicKey.export({ format: "pem", type: "spki" }),
+    sign(context: EvidenceProfileContext, item: EvidenceProfileItem<unknown>) {
+      const mapping = {
+        id: `binding-for-${item.id}`,
+        type: item.type,
+        attester: { role: "resource_server", id: "array-proof-mapper" },
+        covers: item.covers,
+        refs: [item.id],
+      };
+      const authenticate = (claim: unknown) =>
+        sign(null, mappingPayload(context, mapping, claim), privateKey).toString("base64url");
+      return { ...mapping, proof: [context.recordId, authenticate(item), authenticate(context.recordId)] };
+    },
+  };
+}
+
+function verifyArrayProof(input: EvidenceProfileVerificationInput) {
+  const source = verifyDirect(input);
+  const { mapping, mappingPublicKey } = input;
+  if (!(mapping && mappingPublicKey && Array.isArray(mapping.proof))) {
+    return { source };
+  }
+  const [identifier, referenceProof, identifierProof] = mapping.proof;
+  const publicKey = createPublicKey(mappingPublicKey);
+  const valid = (signature: unknown, claim: unknown) =>
+    typeof signature === "string" &&
+    verify(null, mappingPayload(input, mapping, claim), publicKey, Buffer.from(signature, "base64url"));
+  const identifierSignature = valid(identifierProof, identifier);
+  return {
+    source,
+    reference: Array.isArray(mapping.refs) && mapping.refs[0] === input.item.id && valid(referenceProof, input.item),
+    identifier: identifier === input.recordId && identifierSignature,
+    identifierSignature,
+  };
+}
+
+// The stand-in supplies Core grants, records and sync. This independent test fixture serves
+// the custom profile and staged items through the same decoded HTTP read path the cases observe.
+function arrayProofProfile(t: TestContext, mode: "direct" | "composed" | "wrong-value" | "missing-mapping" = "direct") {
+  const targetMapper = mode === "composed" || mode === "missing-mapping" ? arrayProofMapper() : undefined;
+  const staged = new Map<string, readonly EvidenceProfileSubmission<unknown>[]>();
+  let sourcePublicKey = "";
+  let fixture: TargetEvidenceProfileFixture | undefined;
+  editRecordReplies(t, (row, bearer) => {
+    if (!fixture || typeof row.id !== "string" || row.deleted === true) {
+      return;
+    }
+    const { client, clientWithBody, owner, stream } = fixture;
+    const reader = [client, clientWithBody, owner].find(({ token }) => bearer === `Bearer ${token}`);
+    if (!(reader && staged.has(row.id))) {
+      return;
+    }
+    const items = staged.get(row.id) ?? [];
+    const data = row.data as Record<string, unknown>;
+    const context = { stream, audience: reader.audience, recordId: row.id, data };
+    const evidence = items.flatMap(({ item }) => {
+      const { type, refs } = item;
+      const policy = testProfileTypes[type as keyof typeof testProfileTypes];
+      const [, note] = Array.isArray(item.proof) ? item.proof : [];
+      const canServe =
+        policy &&
+        (reader.audience.kind === "client" || policy.ownerReads) &&
+        (!refs || refs.every((ref) => items.some((source) => source.item.id === ref))) &&
+        (note === null || note === data.title) &&
+        (verifyDirect({ ...context, item: { ...item }, sourcePublicKey }) ||
+          (mode === "wrong-value" && item.id === "value"));
+      const mapping =
+        targetMapper && !(mode === "missing-mapping" && item.id === "binding")
+          ? [targetMapper.sign(context, item)]
+          : [];
+      return canServe ? [item, ...mapping] : [];
+    });
+    if (evidence.length) {
+      row.evidence = evidence;
+    }
+  });
+  return (family: ResourcesFamily): ResourcesFamily => ({
+    ...family,
+    async openEvidenceProfile() {
+      const open = family.openEvidenceProfile;
+      assert.ok(open);
+      fixture = {
+        ...(await open()),
+        profile: {
+          name: "array proof profile",
+          clientType: directClientType,
+          ownerType: directOwnerType,
+          types: testProfileTypes,
+          createAttester: directAttester,
+          verifier: {
+            name: "array proof verifier",
+            verify: (input) => {
+              assert.ok(!targetMapper || input.mapping, "The composed verifier needs both items");
+              return Promise.resolve(verifyArrayProof(input));
+            },
+          },
+          ...(targetMapper && {
+            composition: {
+              mappingPublicKey: targetMapper.publicKey,
+              createMapper: arrayProofMapper,
+              findMapping: (items, sourceId) => items.find(({ id }) => id === `binding-for-${sourceId}`),
+              replaceIdentifier: (mapping, id) => ({
+                ...mapping,
+                proof: [id, ...(Array.isArray(mapping.proof) ? mapping.proof.slice(1) : [])],
+              }),
+            },
+          }),
+        },
+        registerAttester(key) {
+          sourcePublicKey = key;
+          return Promise.resolve(true);
+        },
+        submitEvidence(id, items) {
+          staged.set(id, structuredClone(items));
+          return Promise.resolve(true);
+        },
+      };
+      return fixture;
+    },
+  });
+}
+
+test("a qualified target profile with opaque array proofs passes its applicable wire checks", async (t) => {
+  const rows = await assessment(undefined, arrayProofProfile(t));
+  for (const row of rows) {
+    const expected = ["4.7-8a", "4.7-8b"].includes(row.record.id) ? "not-applicable" : "pass";
+    assert.equal(row.outcome, expected, `${row.record.id}: ${JSON.stringify(row.missingInputs)}`);
+  }
+});
+
+test("a qualified target profile with composed bindings passes all 13 wire checks", async (t) => {
+  const rows = await assessment(undefined, arrayProofProfile(t, "composed"));
+  for (const row of rows) {
+    assert.equal(row.outcome, "pass", `${row.record.id}: ${JSON.stringify(row.missingInputs)}`);
+  }
+});
+
+test("a composed target profile names the absent mapping before calling a verifier that needs it", async (t) => {
+  const rows = await assessment(undefined, arrayProofProfile(t, "missing-mapping"));
+  for (const id of ["4.7-8a", "4.7-8b"]) {
+    const row = rows.find(({ record }) => record.id === id);
+    assert.equal(row?.outcome, "not-verified", id);
+    assert.match(row.missingInputs.join(" "), MAPPING_ITEM, id);
+  }
+});
+
+test("the qualified target profile still fails when the resource server serves a wrong covered value", async (t) => {
+  const rows = await assessment(undefined, arrayProofProfile(t, "wrong-value"));
+  assert.deepEqual(
+    rows
+      .filter(({ outcome }) => outcome === "fail")
+      .map(({ record }) => record.id)
+      .sort(),
+    ["4.7-28.2a", "RS-28a"]
+  );
 });
 
 for (const [fault, expected] of mutations) {

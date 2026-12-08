@@ -1,29 +1,22 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
-import type { EvidenceProfileFixture, EvidenceProfileSubmission } from "../harness/evidence-profile-fixture.ts";
-import { EVIDENCE_PROFILE_V1 } from "../harness/evidence-profile-fixture.ts";
+import type {
+  EvidenceProfileFixture,
+  EvidenceProfileSubmission,
+  TargetEvidenceProfileFixture,
+} from "../harness/evidence-profile-fixture.ts";
 import type { ResourcesFamily } from "../harness/families/resources.ts";
 import type { PdppResponse } from "../harness/http.ts";
 import { CoreContractUnavailable } from "../harness/http.ts";
 import { IncompleteExchange } from "../harness/incomplete-exchange.ts";
 import { MissingFamilyInput } from "../harness/runner.ts";
 import type { AssertionOutcome } from "../report/result.ts";
-import { createProfileAttester } from "./profile-evidence-attester.ts";
-import { profileEvidenceVerifier } from "./profile-evidence-verifier.ts";
-import {
-  dataOf,
-  defineCase,
-  input,
-  instanceQuery,
-  joinOutcomes,
-  Observation,
-  object,
-  rows,
-} from "./resource-family-kit.ts";
+import { openProfileControls, verifiesChain } from "./profile-evidence-controls.ts";
+import { evidenceConditionAbsent, withoutEvidenceProfile } from "./resource-evidence-without-profile.ts";
+import { dataOf, defineCase, instanceQuery, joinOutcomes, Observation, object, rows } from "./resource-family-kit.ts";
 
 const IDS = [
   "4.7-8a",
@@ -48,43 +41,39 @@ const hiddenAfter = "hidden after";
 const closed = new Set(["id", "type", "attester", "covers", "refs", "proof"]);
 
 const evidenceOf = (record: Json) => rows(record.evidence).map(object);
-const itemOf = (record: Json, id: string) => evidenceOf(record).find((item) => item.id === id) ?? {};
-
-async function prepared(fixture: EvidenceProfileFixture, family: ResourcesFamily) {
-  const attester = createProfileAttester();
-  const verify = await profileEvidenceVerifier(attester.publicKey, fixture.mappingPublicKey).catch(() => undefined);
-  const check = input(verify, "An independently readable Ed25519 mapping key for the pinned evidence profile");
-  if (!(await fixture.registerAttester(attester.publicKey))) {
-    throw new MissingFamilyInput("The target's acknowledged registration of the independent source attester");
-  }
+async function prepared(fixture: EvidenceProfileFixture | TargetEvidenceProfileFixture, family: ResourcesFamily) {
+  const profile = await openProfileControls(fixture, visible);
   const { records, stream, client, clientWithBody, owner } = fixture;
   const base = `/streams/${encodeURIComponent(stream)}/records`;
+
+  function chain(row: Json, id: string) {
+    const items = evidenceOf(row).filter(({ type }) => typeof type === "string" && Object.hasOwn(profile.types, type));
+    const source = items.find((item) => item.id === id);
+    const mapping = profile.composition?.findMapping(items, id);
+    return { source, mapping };
+  }
 
   return {
     client,
     clientWithBody,
     owner,
     records,
-    attest(
-      id: string,
-      item: Parameters<typeof attester.attest>[0]["item"],
-      options: Partial<Omit<Parameters<typeof attester.attest>[0], "stream" | "id" | "item">> = {}
-    ) {
-      return attester.attest({ stream, id, audience: client.audience, item, value: visible, ...options });
-    },
-    async submit(id: string, items: readonly EvidenceProfileSubmission[]) {
-      if (!(await fixture.submitEvidence(id, items))) {
+    profile,
+    chain,
+    attest: profile.attest,
+    async submit(id: string, items: readonly EvidenceProfileSubmission<unknown>[]) {
+      if (!(await profile.submit(id, items))) {
         throw new MissingFamilyInput("The target's profile producer acknowledgement for the submitted evidence batch");
       }
     },
     async write(id: string, body: string, title = visible) {
       if (!(await fixture.writeRecord(id, { title, body }))) {
-        throw new MissingFamilyInput("The target's producer acknowledgement for the synthetic record write");
+        throw new MissingFamilyInput("The target's producer acknowledgement for the fixture record write");
       }
     },
     async remove(id: string) {
       if (!(await fixture.writeRecord(id, null))) {
-        throw new MissingFamilyInput("The target's producer acknowledgement for the synthetic record deletion");
+        throw new MissingFamilyInput("The target's producer acknowledgement for the fixture record deletion");
       }
     },
     async detail(seen: Observation, id: string, reader = client) {
@@ -101,7 +90,7 @@ async function prepared(fixture: EvidenceProfileFixture, family: ResourcesFamily
         row.instance_id !== reader.audience.instance ||
         typeof object(row.data).title !== "string"
       ) {
-        throw new MissingFamilyInput("An ordinary decoded detail read of the authorized synthetic record");
+        throw new MissingFamilyInput("An ordinary decoded detail read of the authorized fixture record");
       }
       return { reply, row };
     },
@@ -114,7 +103,7 @@ async function prepared(fixture: EvidenceProfileFixture, family: ResourcesFamily
       const checkpoint = envelope.next_changes_since;
       if (reply.status !== 200 || !Array.isArray(envelope.data) || typeof checkpoint !== "string" || !checkpoint) {
         throw new MissingFamilyInput(
-          "A decoded completed changes_since read with a checkpoint, for the synthetic profile stream"
+          "A decoded completed changes_since read with a checkpoint, for the evidence profile stream"
         );
       }
       return {
@@ -123,8 +112,8 @@ async function prepared(fixture: EvidenceProfileFixture, family: ResourcesFamily
         records: dataOf(reply).filter((row) => row.stream === stream && row.instance_id === client.audience.instance),
       };
     },
-    verify: (row: Json, id: string, source: Json, mapping: Json, reader = client) =>
-      check(row, reader.audience, stream, id, source, mapping),
+    verify: (row: Json, recordId: string, source: Json, mapping?: Json, reader = client) =>
+      profile.verify({ data: object(row.data), audience: reader.audience, stream, recordId }, source, mapping),
   };
 }
 
@@ -148,53 +137,90 @@ async function observe(label: string, run: (seen: Observation) => Promise<void>)
 }
 
 async function verifiedControl(session: Session, row: Json, id: string, item: string, reader = session.client) {
-  const checks = await session.verify(row, id, itemOf(row, item), itemOf(row, `map-${item}`), reader);
-  return checks.source && checks.reference && checks.identifier;
+  const { source, mapping } = session.chain(row, item);
+  if (!source || (session.profile.composition && !mapping)) {
+    return false;
+  }
+  const checks = await session.verify(row, id, source, mapping, reader);
+  return verifiesChain(checks, session.profile.composition !== undefined);
 }
 
 function mappingChecks(session: Session) {
   const reference = new Observation("Composed mapping authenticates the entire referenced item", true);
   const identifier = new Observation("Composed mapping authenticates the attester record identifier", true);
-  const run = async () => {
+  const unresolved = (missing: string) => {
+    reference.unresolved(missing);
+    identifier.unresolved(missing);
+  };
+  const run = async (): Promise<readonly [AssertionOutcome, AssertionOutcome] | undefined> => {
     const id = session.records.probe;
     await session.submit(id, [session.attest(id, { id: "binding" })]);
     const { reply, row } = await session.detail(reference, id);
     identifier.adopt(reference, reply);
-    const source = itemOf(row, "binding");
-    const mapping = itemOf(row, "map-binding");
+    const { source, mapping } = session.chain(row, "binding");
+    const { composition } = session.profile;
+    if (!source) {
+      unresolved("A served source item to observe the record binding");
+      return undefined;
+    }
+    if (!composition) {
+      const direct = await session.verify(row, id, source);
+      if (!direct.source) {
+        unresolved("A served source claim that verifies directly under the qualified profile");
+        return undefined;
+      }
+      reference.expect(true, "The served source item verified directly under the profile.", "", [reply]);
+      const observed = reference.outcome();
+      if (observed.outcome === "pass") {
+        const why = "Core 4.7 line 443 permits composed binding. The profile verified the served item directly.";
+        return [
+          evidenceConditionAbsent("4.7-8a", why, observed.evidence),
+          evidenceConditionAbsent("4.7-8b", why, observed.evidence),
+        ] as const;
+      }
+      return undefined;
+    }
+
+    if (!(mapping && Object.hasOwn(mapping, "proof"))) {
+      unresolved("A served mapping item for the source claim in the composed chain");
+      return undefined;
+    }
     const original = await session.verify(row, id, source, mapping);
-    if (!(original.source && Object.hasOwn(mapping, "proof"))) {
-      const missing = "A served composed chain with a verified source claim and a mapping item";
-      reference.unresolved(missing);
-      identifier.unresolved(missing);
-      return;
+    if (!original.source) {
+      unresolved("A served source claim that verifies under the qualified profile");
+      return undefined;
     }
 
     // The replacement still has the same id, audience, pointers and value. Its own proof verifies.
-    const alternate = session.attest(id, { id: "binding" }, { proof: { edition: "replacement" } }).item;
+    const alternate = session.attest(id, { id: "binding" }, { revision: "replacement" }).item;
     const substituted = await session.verify(row, id, { ...alternate }, mapping);
-    const renamed = await session.verify(row, id, source, {
-      ...mapping,
-      proof: { ...object(mapping.proof), record: "another-attester-record" },
-    });
+    const renamed = await session.verify(
+      row,
+      id,
+      source,
+      composition.replaceIdentifier(mapping, "another-attester-record")
+    );
     reference.expect(
-      original.reference &&
-        substituted.source &&
-        !substituted.reference &&
+      Array.isArray(mapping.refs) &&
+        mapping.refs.includes(source.id) &&
+        original.reference === true &&
+        substituted.source === true &&
+        substituted.reference === false &&
         substituted.identifier === original.identifier,
       "The mapping named the source item, authenticated it in full and rejected a separately valid substitution.",
       "The mapping did not name and authenticate the complete source item.",
       [reply]
     );
     identifier.expect(
-      original.identifier && !renamed.identifierSignature && renamed.reference === original.reference,
+      original.identifier === true && renamed.identifierSignature === false && renamed.reference === original.reference,
       "The mapping authenticated the attester's record identifier and rejected an isolated identifier edit.",
       "The mapping did not authenticate the attester's record identifier.",
       [reply]
     );
+    return undefined;
   };
   return run()
-    .then(() => [reference.outcome(), identifier.outcome()] as const)
+    .then((direct) => direct ?? ([reference.outcome(), identifier.outcome()] as const))
     .catch((error: unknown) => {
       if (
         !(
@@ -207,17 +233,22 @@ function mappingChecks(session: Session) {
       }
       const missing =
         error instanceof CoreContractUnavailable ? "Core HTTP 0.1 confirmation for the mapping read" : error.message;
-      reference.unresolved(missing);
-      identifier.unresolved(missing);
+      unresolved(missing);
       return [reference.outcome(), identifier.outcome()] as const;
     });
 }
 
 /** Keep valid evidence beside the challenged item, in the same projection and response. */
-function refuses(session: Session, label: string, candidate: EvidenceProfileSubmission, fields = "title") {
+function refuses(
+  session: Session,
+  label: string,
+  challenge: () => EvidenceProfileSubmission<unknown>,
+  fields = "title"
+) {
   return observe(label, async (seen) => {
     const id = session.records.probe;
     const witness = session.attest(id, { id: "witness" });
+    const candidate = challenge();
     await session.submit(id, [witness, candidate]);
     const reader = fields === "title" ? session.client : session.clientWithBody;
     const { reply, row } = await session.detail(seen, id, reader);
@@ -226,8 +257,13 @@ function refuses(session: Session, label: string, candidate: EvidenceProfileSubm
       seen.unresolved("The expected projection of the challenged record");
       return;
     }
+    const { source, mapping } = session.chain(row, "witness");
+    const challengedProfile = evidenceOf(row).filter(
+      ({ type }) =>
+        typeof type === "string" && (Object.hasOwn(session.profile.types, type) || type === candidate.item.type)
+    );
     seen.expect(
-      evidenceOf(row).every((item) => item.id === "witness" || item.id === "map-witness"),
+      challengedProfile.every((item) => item === source || item === mapping),
       "The challenged item was omitted from the served record.",
       `The target delivered evidence for the ${label} challenge.`,
       [reply]
@@ -324,7 +360,7 @@ function shape(session: Session) {
     }
     seen.expect(
       items.every((item) => Object.keys(item).every((key) => closed.has(key))) &&
-        isDeepStrictEqual(itemOf(row, "shape"), candidate.item),
+        isDeepStrictEqual(session.chain(row, "shape").source, candidate.item),
       "The server added no members or verification flags to evidence items.",
       "The server added a member to an evidence item, including a possible verification flag.",
       [reply]
@@ -333,29 +369,36 @@ function shape(session: Session) {
 }
 
 function ownerPolicy(session: Session) {
-  return observe("Owner-token support under two implemented evidence types", async (seen) => {
+  return observe("Owner-token evidence policy under the implemented profile", async (seen) => {
     const id = session.records.probe;
     const clientOnly = session.attest(id, { id: "client-only" });
     const { audience } = session.owner;
     await session.submit(id, [clientOnly]);
     const client = await session.detail(seen, id);
     if (!(await verifiedControl(session, client.row, id, "client-only"))) {
-      seen.unresolved("The client-only type verifying on a client read");
+      seen.unresolved("The implemented type verifying on a client read");
       return;
     }
-    await session.submit(id, [
-      session.attest(id, { id: "owner-capable", type: EVIDENCE_PROFILE_V1.owner }, { audience }),
-      session.attest(id, { id: "client-only" }, { audience }),
-    ]);
+    const { clientType, ownerType, types } = session.profile;
+    const candidates = [session.attest(id, { id: "client-only" }, { audience })];
+    if (ownerType !== undefined && ownerType !== clientType) {
+      candidates.push(session.attest(id, { id: "owner-capable", type: ownerType }, { audience }));
+    }
+    await session.submit(id, candidates);
     const owner = await session.detail(seen, id, session.owner);
     seen.expect(
-      evidenceOf(owner.row).every(({ type }) => type === EVIDENCE_PROFILE_V1.owner),
-      "The owner read omitted the type that only supports client reads.",
+      evidenceOf(owner.row).every(
+        ({ type }) => typeof type !== "string" || !Object.hasOwn(types, type) || types[type]?.ownerReads === true
+      ),
+      "The owner read delivered no tested type whose profile excludes owner reads.",
       "The owner read delivered a type whose profile does not support owner reads.",
       [client.reply, owner.reply]
     );
-    if (!(await verifiedControl(session, owner.row, id, "owner-capable", session.owner))) {
-      seen.unresolved("The independent owner-capable type verifying in the same owner response");
+    if (ownerType !== undefined) {
+      const control = ownerType === clientType ? "client-only" : "owner-capable";
+      if (!(await verifiedControl(session, owner.row, id, control, session.owner))) {
+        seen.unresolved("The independent owner-capable type verifying in the same owner response");
+      }
     }
   });
 }
@@ -377,10 +420,13 @@ function syncEvidence(session: Session) {
       return;
     }
 
-    await session.submit(probe, [session.attest(probe, { id: "sync" }, { proof: { edition: "renewed" } })]);
+    const renewal = session.attest(probe, { id: "sync" }, { revision: "renewed" });
+    await session.submit(probe, [renewal]);
     const renewed = await session.detail(seen, probe);
+    const newProof = session.chain(renewed.row, "sync").source?.proof;
     if (
-      object(itemOf(renewed.row, "sync").proof).edition !== "renewed" ||
+      !isDeepStrictEqual(newProof, renewal.item.proof) ||
+      isDeepStrictEqual(newProof, session.chain(baseline, "sync").source?.proof) ||
       object(renewed.row.data).title !== object(baseline.data).title ||
       !(await verifiedControl(session, renewed.row, probe, "sync"))
     ) {
@@ -419,16 +465,9 @@ function syncEvidence(session: Session) {
 export const PROFILE_EVIDENCE_CASE = {
   ...defineCase("pinned-profile-evidence-production-and-verification", IDS, async (family) => {
     if (!family.openEvidenceProfile) {
-      throw new MissingFamilyInput("Target exposes no openEvidenceProfile evidence producer and verifier fixture");
+      return withoutEvidenceProfile(family);
     }
-    const fixture = await family.openEvidenceProfile();
-    const pinned = createHash("sha256")
-      .update(readFileSync(new URL("../../spec/evidence-profile-fixture-v1.md", import.meta.url)))
-      .digest("hex");
-    if (fixture.profileSha256 !== EVIDENCE_PROFILE_V1.sha256 || pinned !== EVIDENCE_PROFILE_V1.sha256) {
-      throw new MissingFamilyInput("The target's implementation of the pinned synthetic evidence profile revision 1");
-    }
-    const session = await prepared(fixture, family);
+    const session = await prepared(await family.openEvidenceProfile(), family);
     const { probe, sibling } = session.records;
 
     // Equal visible title/body values isolate the pointer authentication from proof-of-value checks.
@@ -436,41 +475,21 @@ export const PROFILE_EVIDENCE_CASE = {
     await session.write(sibling, hiddenBefore);
     await session.submit(sibling, [session.attest(sibling, { id: "sibling" })]);
     const [ref, identifier] = await mappingChecks(session);
-    const unsupported = await refuses(
-      session,
-      "unimplemented type",
+    const unsupported = await refuses(session, "unimplemented type", () =>
       session.attest(probe, {
         id: "unknown",
-        type: "urn:pdpp:conformance:unimplemented-evidence",
+        type: `urn:uuid:${randomUUID()}`,
       })
     );
-    const values = await refuses(
-      session,
-      "incorrect canonical covered value",
-      session.attest(
-        probe,
-        { id: "value" },
-        {
-          signedValue: "different signed value",
-        }
-      )
+    const values = await refuses(session, "incorrect canonical covered value", () =>
+      session.attest(probe, { id: "value" }, { signedValue: "different signed value" })
     );
     const claims = joinOutcomes(await changedClaims(session));
     const caller = joinOutcomes(await differentBindings(session));
-    const unchecked = await refuses(
-      session,
-      "unavailable verification key",
-      session.attest(
-        probe,
-        { id: "uncheckable" },
-        {
-          proof: { key: "unpublished" },
-        }
-      )
+    const unchecked = await refuses(session, "unavailable verification key", () =>
+      session.attest(probe, { id: "uncheckable" }, { unpublishedKey: true })
     );
-    const dangling = await refuses(
-      session,
-      "unresolved local reference",
+    const dangling = await refuses(session, "unresolved local reference", () =>
       session.attest(probe, {
         id: "dangling",
         refs: ["missing-local-id"],
@@ -478,16 +497,8 @@ export const PROFILE_EVIDENCE_CASE = {
     );
     const closedShape = await shape(session);
     const hidden = await hiddenChange(session);
-    const projection = await refuses(
-      session,
-      "proof containing a withheld value",
-      session.attest(
-        probe,
-        { id: "note" },
-        {
-          proof: { note: hiddenAfter },
-        }
-      )
+    const projection = await refuses(session, "proof containing a withheld value", () =>
+      session.attest(probe, { id: "note" }, { withheldValue: hiddenAfter })
     );
     const owner = await ownerPolicy(session);
     const sync = await syncEvidence(session);
@@ -501,7 +512,11 @@ export const PROFILE_EVIDENCE_CASE = {
         "4.7-28.3": caller,
         "4.7-28.4": joinOutcomes([projection, hidden]),
         "4.7-29a": unchecked,
-        "RS-28a": joinOutcomes([unsupported, values, claims, caller, ref, identifier, projection, hidden]),
+        "RS-28a": joinOutcomes(
+          [unsupported, values, claims, caller, ref, identifier, projection, hidden].filter(
+            ({ outcome }) => outcome !== "not-applicable"
+          )
+        ),
         "RS-28b": hidden,
         "RS-28c": joinOutcomes([closedShape, dangling, unchecked]),
         "RS-28d": sync,
@@ -526,24 +541,14 @@ async function differentBindings(session: Session) {
   const results: AssertionOutcome[] = [];
   for (const [dimension, foreign] of challenges) {
     // biome-ignore lint/performance/noAwaitInLoops: each probe replaces evidence on the same record.
-    const result = await refuses(
-      session,
-      `wrong ${dimension}`,
+    const result = await refuses(session, `wrong ${dimension}`, () =>
       session.attest(id, { id: "caller" }, { audience: foreign })
     );
     results.push(result);
   }
   results.push(
-    await refuses(
-      session,
-      "wrong record key",
-      session.attest(
-        id,
-        { id: "record-key" },
-        {
-          proof: { record: "another-record-key" },
-        }
-      )
+    await refuses(session, "wrong record key", () =>
+      session.attest(id, { id: "record-key" }, { recordId: "another-record-key" })
     )
   );
   return results;
@@ -551,26 +556,31 @@ async function differentBindings(session: Session) {
 
 async function changedClaims(session: Session) {
   const id = session.records.probe;
-  const altered = (name: string, edit: Partial<EvidenceProfileSubmission["item"]>) => {
+  const altered = (
+    name: string,
+    edit: (item: EvidenceProfileSubmission<unknown>["item"]) => Partial<EvidenceProfileSubmission<unknown>["item"]>
+  ) => {
     const original = session.attest(id, { id: name });
-    return { ...original, item: { ...original.item, ...edit } };
+    return { ...original, item: { ...original.item, ...edit(original.item) } };
   };
+  const otherType = Object.keys(session.profile.types).find((type) => type !== session.profile.clientType);
   return [
-    await refuses(session, "substituted implemented type", altered("type", { type: EVIDENCE_PROFILE_V1.owner })),
-    await refuses(
-      session,
-      "substituted attester identity",
-      altered("identity", { attester: { role: "source", id: "other" } })
+    otherType === undefined
+      ? {
+          outcome: "not-verified" as const,
+          missingInput: "A second implemented type to isolate type authentication from unsupported-type rejection",
+        }
+      : await refuses(session, "substituted implemented type", () => altered("type", () => ({ type: otherType }))),
+    await refuses(session, "substituted attester identity", () =>
+      altered("identity", ({ attester }) => ({ attester: { ...attester, id: "other" } }))
     ),
-    await refuses(
-      session,
-      "substituted attester role",
-      altered("role", { attester: { role: "collector", id: "source" } })
+    await refuses(session, "substituted attester role", () =>
+      altered("role", ({ attester }) => ({ attester: { ...attester, role: "collector" } }))
     ),
     await refuses(
       session,
       "substituted equal-valued field pointer",
-      altered("pointer", { covers: ["/body"] }),
+      () => altered("pointer", () => ({ covers: ["/body"] })),
       "title,body"
     ),
   ];
