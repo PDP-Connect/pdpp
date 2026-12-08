@@ -8,15 +8,18 @@ import { SAMPLED_PASS_NOTE, TESTING_LIMIT, TESTING_STANDARD, TESTING_STANDARD_UR
 
 type View = ReturnType<typeof assessmentView>;
 type Finding = View["roles"][number]["assertions"][number];
+const outcomeWords = (outcome: string) => outcome.replaceAll("-", " ").toUpperCase();
+
 function findingLabel(item: Finding): string {
+  // A case result under a record that is settled otherwise is never printed as that record's verdict.
+  if (item.recordOutcome !== undefined && item.recordOutcome !== item.outcome && !item.accountModel) {
+    return `CASE ${outcomeWords(item.outcome)} (record: ${outcomeWords(item.recordOutcome)})`;
+  }
   if (item.outcome === "pass" && item.accountModel === "account-data-access-check") {
     return "PASS (conditional on Account change)";
   }
   if (item.accountModel && (item.outcome === "pass" || item.outcome === "fail")) {
     return `${item.outcome.toUpperCase()} (Account model)`;
-  }
-  if (item.outcome === "pass" && item.staleStatement) {
-    return "PASS (case only)";
   }
   if (item.outcome === "pass" && item.remainingDuty) {
     return "PASS (service part)";
@@ -119,7 +122,10 @@ function otherPartyLines(record: View["roles"][number]["otherParty"][number]): s
     `  Core lines that place the duty on the party that holds the data: ${record.coreLines.join(", ")}`,
     `  Why: ${record.basis}`,
     `  Deployment declaration: ${record.declaration}`,
-    "  Counted apart: no case observed this duty, and it is never counted as a pass.",
+    record.cases.length === 0
+      ? "  Counted apart: no case observed this duty, and it is never counted as a pass."
+      : "  Counted apart: the case results below are not the service's verdict on this duty, and it is never counted as a pass.",
+    ...record.cases.flatMap((item) => findingLines(item).map((line) => `  ${line}`)),
   ];
 }
 

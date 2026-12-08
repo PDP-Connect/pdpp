@@ -65,7 +65,7 @@ NOT-VERIFIED · RS-2b · Core line 2580 · RS-2b/each-disclosure-under-one-grant
   Core: Authorizes each disclosure under one grant and never combines the constraints of different grants.  
   Missing input: An approved client grant for the case's synthetic selection  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · RS-2a · Core line 2580 · RS-2b/each-disclosure-under-one-grant@RS-2a  
+CASE NOT VERIFIED (record: FAIL) · RS-2a · Core line 2580 · RS-2b/each-disclosure-under-one-grant@RS-2a  
   Core: Enforces grant constraints on every client request: stream membership, explicit instance handles, frozen \`time\_constraint\`, \`fields\` allowlist, \`required\_fields\`, frozen \`sort\_field\`, and \`resources\` filter.  
   Missing input: An approved client grant for the case's synthetic selection  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
@@ -1627,7 +1627,7 @@ NOT-VERIFIED · 4.2-4 · Core line 278 · 4.2-4/unrecognized-semantics-gets-neit
   Core: A resource server MUST NOT interpret an unrecognized stream semantic as \`append\_only\` or \`mutable\_state\`.  
   Missing input: Requires unrecognizedSemanticsFixture: a disposable stream whose stored semantics value the resource server cannot recognize.  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-PASS · 4.3-2 · Core line 284 · RS-2/field-projection-not-exceeded@4.3-2  
+CASE PASS (record: NOT VERIFIED) · 4.3-2 · Core line 284 · RS-2/field-projection-not-exceeded@4.3-2  
   Core: The RS MUST construct disclosed \`data\` from only the top-level members permitted by the grant and the request-time field selection.  
   A pass means every tested example passed.  
   Tested on  
@@ -1988,7 +1988,7 @@ NOT-VERIFIED · 8.3-21 · Core line 2018 · RS-3/signed-token-refused-after-revo
   Core: Self-contained JWTs (e.g., signed JWTs) are allowed as an optimization but MUST NOT be the sole revocation mechanism; the RS MUST still be able to check active status through introspection or local equivalent.  
   Missing input: UNVERIFIED: The operator supplied no signedTokenStatus records.  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-PASS · 8.5-1 · Core line 2034 · RS-16/protected-resource-metadata-published@8.5-1  
+CASE PASS (record: NOT VERIFIED) · 8.5-1 · Core line 2034 · RS-16/protected-resource-metadata-published@8.5-1  
   Core: A resource server MUST publish OAuth 2.0 Protected Resource Metadata as defined in RFC 9728.  
   A pass means every tested example passed.  
   Tested on  
@@ -2073,7 +2073,7 @@ NOT-VERIFIED · 8.L2247b · Core line 2247 · RS-11/continuation-is-bound-to-the
   Core: The selected \`PDPP-Version\` contract is also part of that context.  
   Missing input: A completed observation of 8.L2247b from RS-11/continuation-is-bound-to-the-selected-contract  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-PASS · 8.12-14 · Core line 2251 · RS-7/sync-eligibility-computed-on-the-authorized-projection@8.12-14  
+CASE PASS (record: NOT VERIFIED) · 8.12-14 · Core line 2251 · RS-7/sync-eligibility-computed-on-the-authorized-projection@8.12-14  
   Core: For a record visible at both horizons, eligibility MUST be computed on the grant-authorized projection, not on the unprojected record.  
   A pass means every tested example passed.  
   Tested on  
@@ -2157,14 +2157,14 @@ NOT-VERIFIED · 8.15-9 · Core line 2376 · RS-18/loopback-signed-url-expires-by
   Core: It MUST also expire no later than the access token or grant expiration when present.  
   Missing input: Requires signedBlobExpiryFixture with a controlled clock and an independently configured loopback storage authority.  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-PASS · 8.16-8 · Core line 2413 · RS-6/malformed-cursor-rejected@8.16-8  
+CASE PASS (record: NOT VERIFIED) · 8.16-8 · Core line 2413 · RS-6/malformed-cursor-rejected@8.16-8  
   Core: Page cursor or \`changes\_since\` token is malformed or unrecognized, or is used with a different grant, owner scope, or query context.  
   A pass means every tested example passed.  
   Tested on  
     • RS-6/malformed-cursor-rejected · A malformed pagination cursor is rejected with 400 invalid\_cursor. (\#1 GET /v1/streams/\*/records (query: cursor) → 400)  
   Evidence: A malformed pagination cursor is rejected with 400 invalid\_cursor. (source: RS-6/malformed-cursor-rejected)  
   Evidence: The case captured HTTP 400. (source: Captured exchange)  
-PASS · 8.16-8 · Core line 2413 · RS-6/cursor-not-accepted-as-changes-since@8.16-8  
+CASE PASS (record: NOT VERIFIED) · 8.16-8 · Core line 2413 · RS-6/cursor-not-accepted-as-changes-since@8.16-8  
   Core: Page cursor or \`changes\_since\` token is malformed or unrecognized, or is used with a different grant, owner scope, or query context.  
   A pass means every tested example passed.  
   Tested on  
@@ -2172,7 +2172,7 @@ PASS · 8.16-8 · Core line 2413 · RS-6/cursor-not-accepted-as-changes-since@8.
   Evidence: A page cursor presented as changes\_since is rejected rather than silently accepted (distinct token spaces). (source: RS-6/cursor-not-accepted-as-changes-since)  
   Evidence: The case captured HTTP 200. (source: Captured exchange)  
   Evidence: The case captured HTTP 400. (source: Captured exchange)  
-PASS · 8.16-8 · Core line 2413 · RS-6/order-mismatched-cursor-rejected@8.16-8  
+CASE PASS (record: NOT VERIFIED) · 8.16-8 · Core line 2413 · RS-6/order-mismatched-cursor-rejected@8.16-8  
   Core: Page cursor or \`changes\_since\` token is malformed or unrecognized, or is used with a different grant, owner scope, or query context.  
   A pass means every tested example passed.  
   Tested on  
@@ -2295,7 +2295,7 @@ PASS · 8.17-11 · Core line 2484 · RS-11/exact-version-and-response-confirmati
   Evidence: Whitespace around 0.1 is allowed, invalid field syntax selects no version, and selected errors and HEAD responses confirm 0.1. (source: RS-11/exact-version-and-response-confirmation-variants)  
   Evidence: The case captured HTTP 200. (source: Captured exchange)  
   Evidence: The case captured HTTP 400. (source: Captured exchange)  
-PASS · 8.17-12 · Core line 2486 · RS-11/selected-errors-and-head-confirm-contract@8.17-12  
+CASE PASS (record: NOT VERIFIED) · 8.17-12 · Core line 2486 · RS-11/selected-errors-and-head-confirm-contract@8.17-12  
   Core: After selecting a contract, the RS MUST include exactly one \`PDPP-Version\` response field containing the selected identifier on every response it generates for that operation, including errors, \`HEAD\` responses, and blob redirects.  
   A pass means every tested example passed.  
   Tested on  
@@ -3333,7 +3333,7 @@ NOT-VERIFIED · AS-15c · Core line 2530 · AS-15a/authorization-family-exact-re
   Core: Rejects stale approval if eligibility or the reviewed revision changes before approval.  
   Missing input: An owner review control that sets the grant expiry  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · 6.16-11 · Core line 1282 · AS-15a/authorization-family-exact-review-and-stale-approval@6.16-11  
+CASE NOT VERIFIED (record: FAIL) · 6.16-11 · Core line 1282 · AS-15a/authorization-family-exact-review-and-stale-approval@6.16-11  
   Core: If retention is specified, the AS MUST include it in final owner review.  
   Missing input: An owner review control that sets the grant expiry  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
@@ -4184,7 +4184,7 @@ NOT-VERIFIED · 7.18-29 · Core line 1652 · 7.18-29/token-family-owner-erasure-
   Core: The AS MUST describe these as duties of conforming clients, not proof of remote deletion.  
   Missing input: Owner-facing erasure confirmation capture  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-PASS · AS-44c · Core line 2560 · AS-44c/token-family-owner-ending-yields-no-token  
+CASE PASS (record: NOT VERIFIED) · AS-44c · Core line 2560 · AS-44c/token-family-owner-ending-yields-no-token  
   Core: Never returns a positive assessment, an active introspection result, or a token that contradicts an acknowledged terminal event, on any issuance or assessment path, including code, device-code, and refresh exchanges, token re-delivery, lifecycle write authentication, and package fan-out.  
   Evidence: The refresh exchange issued no token for the ended grant, and its assessment reported it revoked. (source: Refresh exchange and lifecycle assessment after the owner ended the grant)  
   Evidence: HTTP 200; Decoded object reply; access\_token="\[redacted\]"; refresh\_token="\[redacted\]"; id\_token="\[redacted\]"; authorization\_details="\[redacted\]"; expires\_in=present. (source: POST token endpoint (authorization code))  
@@ -5194,7 +5194,7 @@ FAIL · 6.14-1 · Core line 1248 · AS-53/minimum-validates-field-members-and-ce
   Detail: The observed behavior failed this assertion: "\[redacted\]" valid minimum reaches review. Empty, unknown, repeated, undeclared and outside-ceiling field minima are refused.  
   Evidence: A valid minimum reaches review. Empty, unknown, repeated, undeclared and outside-ceiling field minima are refused. (source: AS-53/minimum-validates-field-members-and-ceiling)  
   Next step: Compare the observed detail with the cited Core rule, then rerun this case with --case.  
-NOT-VERIFIED · 6.14-1 · Core line 1248 · AS-51/floor-and-recipient-terms-bind-review-and-retained-evidence@6.14-1  
+CASE NOT VERIFIED (record: FAIL) · 6.14-1 · Core line 1248 · AS-51/floor-and-recipient-terms-bind-review-and-retained-evidence@6.14-1  
   Core: The AS MUST compute the ceiling before owner narrowing and minimum checks.  
   Missing input: This owner choice was not exercised on the fixture's consent surface.  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
@@ -5273,7 +5273,7 @@ NOT-VERIFIED · 6.15-6 · Core line 1262 · AS-53/minimum-validates-time-window-
   Core: A supplied \`minimum.time\_range\` MUST contain both \`since\` and \`until\`.  
   Missing input: A recorded exchange from the same run that decides 6.15-6; AS-53/minimum-validates-time-window-and-capability passed without recording one  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · 6.15-7 · Core line 1262 · AS-53/minimum-validates-time-window-and-capability@6.15-7  
+CASE NOT VERIFIED (record: FAIL) · 6.15-7 · Core line 1262 · AS-53/minimum-validates-time-window-and-capability@6.15-7  
   Core: Each bound MUST have the type of the stream's retained \`consent\_time\_field\` and MUST be valid under \[Time constraint semantics\](\#time-constraint-semantics).  
   Missing input: A recorded exchange from the same run that decides 6.15-7; AS-53/minimum-validates-time-window-and-capability passed without recording one  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
@@ -5286,7 +5286,7 @@ NOT-VERIFIED · 6.15-8 · Core line 1262 · AS-53/minimum-validates-time-window-
   Core: \`since\` MUST be before \`until\`.  
   Missing input: A recorded exchange from the same run that decides 6.15-8; AS-53/minimum-validates-time-window-and-capability passed without recording one  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · 6.15-9 · Core line 1262 · AS-53/minimum-validates-time-window-and-capability@6.15-9  
+CASE NOT VERIFIED (record: FAIL) · 6.15-9 · Core line 1262 · AS-53/minimum-validates-time-window-and-capability@6.15-9  
   Core: The AS MUST reject a minimum window outside the requested time window or on a stream without \`consent\_time\_field\`.  
   Missing input: A recorded exchange from the same run that decides 6.15-9; AS-53/minimum-validates-time-window-and-capability passed without recording one  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
@@ -5308,19 +5308,19 @@ FAIL · 6.15-16 · Core line 1270 · AS-53/minimum-validates-field-members-and-c
   Detail: The observed behavior failed this assertion: "\[redacted\]" valid minimum reaches review. Empty, unknown, repeated, undeclared and outside-ceiling field minima are refused.  
   Evidence: A valid minimum reaches review. Empty, unknown, repeated, undeclared and outside-ceiling field minima are refused. (source: AS-53/minimum-validates-field-members-and-ceiling)  
   Next step: Compare the observed detail with the cited Core rule, then rerun this case with --case.  
-NOT-VERIFIED · 6.15-16 · Core line 1270 · AS-53/minimum-validates-time-window-and-capability@6.15-16  
+CASE NOT VERIFIED (record: FAIL) · 6.15-16 · Core line 1270 · AS-53/minimum-validates-time-window-and-capability@6.15-16  
   Core: The AS MUST distinguish validation of a minimum's syntax and declared capability from satisfaction of that minimum by the owner's approved selection.  
   Missing input: A recorded exchange from the same run that decides 6.15-16; AS-53/minimum-validates-time-window-and-capability passed without recording one  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · 6.15-16 · Core line 1270 · AS-53/unmet-required-field-minimum-denies@6.15-16  
+CASE NOT VERIFIED (record: FAIL) · 6.15-16 · Core line 1270 · AS-53/unmet-required-field-minimum-denies@6.15-16  
   Core: The AS MUST distinguish validation of a minimum's syntax and declared capability from satisfaction of that minimum by the owner's approved selection.  
   Missing input: This owner choice was not exercised on the fixture's consent surface.  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · 6.15-16 · Core line 1270 · AS-53/unmet-required-time-minimum-denies@6.15-16  
+CASE NOT VERIFIED (record: FAIL) · 6.15-16 · Core line 1270 · AS-53/unmet-required-time-minimum-denies@6.15-16  
   Core: The AS MUST distinguish validation of a minimum's syntax and declared capability from satisfaction of that minimum by the owner's approved selection.  
   Missing input: This owner choice was not exercised on the fixture's consent surface.  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · 6.15-17 · Core line 1270 · AS-52/private-review-finishes-before-client-denial@6.15-17  
+CASE NOT VERIFIED (record: FAIL) · 6.15-17 · Core line 1270 · AS-52/private-review-finishes-before-client-denial@6.15-17  
   Core: The AS MUST apply \[Authorization privacy boundary\](\#authorization-privacy) to each check.  
   Missing input: Requires paired chronological owner and client captures from ordinary synthetic interactive authorization.  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
@@ -5329,11 +5329,11 @@ FAIL · 6.15-17 · Core line 1270 · AS-53/minimum-validates-field-members-and-c
   Detail: The observed behavior failed this assertion: "\[redacted\]" valid minimum reaches review. Empty, unknown, repeated, undeclared and outside-ceiling field minima are refused.  
   Evidence: A valid minimum reaches review. Empty, unknown, repeated, undeclared and outside-ceiling field minima are refused. (source: AS-53/minimum-validates-field-members-and-ceiling)  
   Next step: Compare the observed detail with the cited Core rule, then rerun this case with --case.  
-NOT-VERIFIED · 6.15-17 · Core line 1270 · AS-53/unmet-required-field-minimum-denies@6.15-17  
+CASE NOT VERIFIED (record: FAIL) · 6.15-17 · Core line 1270 · AS-53/unmet-required-field-minimum-denies@6.15-17  
   Core: The AS MUST apply \[Authorization privacy boundary\](\#authorization-privacy) to each check.  
   Missing input: This owner choice was not exercised on the fixture's consent surface.  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · 6.15-17 · Core line 1270 · AS-53/unmet-required-time-minimum-denies@6.15-17  
+CASE NOT VERIFIED (record: FAIL) · 6.15-17 · Core line 1270 · AS-53/unmet-required-time-minimum-denies@6.15-17  
   Core: The AS MUST apply \[Authorization privacy boundary\](\#authorization-privacy) to each check.  
   Missing input: This owner choice was not exercised on the fixture's consent surface.  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
@@ -5425,7 +5425,7 @@ NOT-VERIFIED · 7.2-4 · Core line 1405 · AS-51/refresh-keeps-frozen-floor@7.2-
   Core: The AS MUST NOT change the set when it refreshes a token or returns a later authorization result.  
   Missing input: Requires a disposable declaration revision change before refreshing the same grant.  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-PASS · 7.2-5 · Core line 1407 · AS-32/token-response-required-fields-agree-with-authenticated-rs@7.2-5  
+CASE PASS (record: NOT VERIFIED) · 7.2-5 · Core line 1407 · AS-32/token-response-required-fields-agree-with-authenticated-rs@7.2-5  
   Core: The AS MUST return the same \`required\_fields\` set in the complete grant delivered to the client and to the authenticated RS.  
   A pass means every tested example passed.  
   Tested on  
@@ -5446,15 +5446,15 @@ FAIL · 7.2-7 · Core line 1411 · AS-15/final-approval-artifact-carries-resolve
   Evidence: The final approval artifact carries the resolved instance ids, streams, fields, resources, temporal field, since/until, purpose, retention, client identity and grant expiry. (source: AS-15/final-approval-artifact-carries-resolved-terms)  
   Evidence: The case captured HTTP 200. (source: Captured exchange)  
   Next step: Compare the observed detail with the cited Core rule, then rerun this case with --case.  
-NOT-VERIFIED · 7.2-7 · Core line 1411 · AS-51/floor-and-recipient-terms-bind-review-and-retained-evidence@7.2-7  
+CASE NOT VERIFIED (record: FAIL) · 7.2-7 · Core line 1411 · AS-51/floor-and-recipient-terms-bind-review-and-retained-evidence@7.2-7  
   Core: The final approval artifact MUST include the exact resolved \`instance\_ids\`, stream names, fields, \`required\_fields\`, resources, temporal field, \`since\` stated as inclusive, \`until\` stated as exclusive, purpose, retention, processing permissions, client identity, and grant expiry.  
   Missing input: This owner choice was not exercised on the fixture's consent surface.  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · 7.2-7 · Core line 1411 · AS-28/instant-review-and-artifact-preserve-exact-boundaries@7.2-7  
+CASE NOT VERIFIED (record: FAIL) · 7.2-7 · Core line 1411 · AS-28/instant-review-and-artifact-preserve-exact-boundaries@7.2-7  
   Core: The final approval artifact MUST include the exact resolved \`instance\_ids\`, stream names, fields, \`required\_fields\`, resources, temporal field, \`since\` stated as inclusive, \`until\` stated as exclusive, purpose, retention, processing permissions, client identity, and grant expiry.  
   Missing input: Requires the fixture's independently read date-time field meaning.  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-NOT-VERIFIED · 7.2-7 · Core line 1411 · AS-45/grant-carries-reviewed-expiry@7.2-7  
+CASE NOT VERIFIED (record: FAIL) · 7.2-7 · Core line 1411 · AS-45/grant-carries-reviewed-expiry@7.2-7  
   Core: The final approval artifact MUST include the exact resolved \`instance\_ids\`, stream names, fields, \`required\_fields\`, resources, temporal field, \`since\` stated as inclusive, \`until\` stated as exclusive, purpose, retention, processing permissions, client identity, and grant expiry.  
   Missing input: Requires an independently configured expiry.  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
@@ -5470,7 +5470,7 @@ NOT-VERIFIED · 7.2-14 · Core line 1411 · AS-34/chosen-declaration-label-bound
   Core: Retained consent evidence MUST preserve these bindings.  
   Missing input: Requires the renderLocalizedConsent hook to read the review and its approval bindings.  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-PASS · 7.3-1 · Core line 1415 · AS-32/token-response-element-count@7.3-1  
+CASE PASS (record: NOT VERIFIED) · 7.3-1 · Core line 1415 · AS-32/token-response-element-count@7.3-1  
   Core: The AS MUST return one \`authorization\_details\` element per covered grant in every successful OAuth token response that issues a client access token, including refresh responses.  
   A pass means every tested example passed.  
   Tested on  
@@ -5493,7 +5493,7 @@ NOT-VERIFIED · 7.3-1 · Core line 1415 · AS-32/wildcard-token-response-carries
   Core: The AS MUST return one \`authorization\_details\` element per covered grant in every successful OAuth token response that issues a client access token, including refresh responses.  
   Missing input: No independently known permitted field set for an unnarrowed wildcard request.  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-PASS · 7.3-2 · Core line 1415 · AS-32/token-response-carries-granted-authorization-details@7.3-2  
+CASE PASS (record: NOT VERIFIED) · 7.3-2 · Core line 1415 · AS-32/token-response-carries-granted-authorization-details@7.3-2  
   Core: Each element MUST contain \`type\` equal to \`https://pdpp.dev/data-access\` and \`grant\` containing the complete immutable grant defined by this section.  
   A pass means every tested example passed.  
   Tested on  
@@ -5516,7 +5516,7 @@ NOT-VERIFIED · 7.3-2 · Core line 1415 · AS-32/wildcard-token-grant-preserves-
   Core: Each element MUST contain \`type\` equal to \`https://pdpp.dev/data-access\` and \`grant\` containing the complete immutable grant defined by this section.  
   Missing input: No independently known permitted field set for an unnarrowed wildcard request.  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-PASS · 7.3-3 · Core line 1415 · AS-32/token-response-carries-granted-authorization-details@7.3-3  
+CASE PASS (record: NOT VERIFIED) · 7.3-3 · Core line 1415 · AS-32/token-response-carries-granted-authorization-details@7.3-3  
   Core: The AS MUST NOT substitute the original selection request or a lossy summary.  
   A pass means every tested example passed.  
   Tested on  
@@ -5559,7 +5559,7 @@ NOT-VERIFIED · 7.3-10 · Core line 1421 · AS-32/package-refresh-preserves-dist
   Core: It MUST NOT merge fields, instances, or resources across grants.  
   Missing input: UNVERIFIED: No declared isolated lifecycle deployment and failure domains.  
   Next step: Supply the named evidence and rerun this case with --case; see README.md → Run a target.  
-PASS · 7.3-12 · Core line 1423 · AS-32/token-response-agrees-with-authenticated-rs@7.3-12  
+CASE PASS (record: NOT VERIFIED) · 7.3-12 · Core line 1423 · AS-32/token-response-agrees-with-authenticated-rs@7.3-12  
   Core: The AS MUST return the same resolved grant facts to the client and to an authenticated RS, apart from token-specific active-state and expiry fields.  
   A pass means every tested example passed.  
   Tested on  
