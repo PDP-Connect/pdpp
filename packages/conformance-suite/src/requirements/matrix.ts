@@ -10353,7 +10353,7 @@ const SECTION_8: readonly ClauseEntry[] = [
     observable: "adapter-observed",
     caseIds: [
       "CL-33/mandatory-fields-follow-the-issued-grant-before-disclosure",
-      "CL-33/required-stored-field-is-expected-in-list-and-detail",
+      "CL-33/required-fields-follow-the-result-and-allow-stored-absence",
     ],
   },
   {

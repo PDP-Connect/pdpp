@@ -854,9 +854,9 @@ export const CLIENT_AUTHORIZATION_RESULT_PROOFS = [
  */
 export const BESPOKE_PROOFS: readonly { readonly caseId: string; readonly proof: string }[] = [
   {
-    caseId: "CL-33/required-stored-field-is-expected-in-list-and-detail",
+    caseId: "CL-33/required-fields-follow-the-result-and-allow-stored-absence",
     proof:
-      "pdpp-suite-partial-client-distinct.test.ts: client accepts a record missing a known stored value for an issued required field",
+      "pdpp-suite-partial-client-distinct.test.ts: rejects valid absence, infers the required fields, or reuses the old field floor to accept a malformed refresh",
   },
   {
     caseId: "CL-25/disconnect-states-held-data-consequences",

@@ -13,7 +13,7 @@ import { CLIENT_CASES } from "../src/tests/client.ts";
 const PRIVATE_EXCHANGE_VALUES = /Notebook|row-a|Bearer/u;
 
 it("attributes CL-33b only to an observable required-field decision", async () => {
-  const caseId = "CL-33/required-stored-field-is-expected-in-list-and-detail";
+  const caseId = "CL-33/required-fields-follow-the-result-and-allow-stored-absence";
   const clause = CLAUSE_MATRIX.find((entry) => entry.clauseId === "CL-33b");
   assert.ok(clause);
   assert.ok(clause.caseIds.includes(caseId));
@@ -30,14 +30,21 @@ it("attributes CL-33b only to an observable required-field decision", async () =
       });
     const clean = await run([]);
     assert.equal(clean.outcome, "pass", clean.detail ?? "");
-    assert.equal(clean.evidence?.length, 4);
+    assert.ok((clean.evidence?.length ?? 0) >= 4);
     for (const evidence of clean.evidence ?? []) {
       assert.deepEqual(evidence.request.headers, {});
       assert.deepEqual(evidence.response?.headers, {});
       assert.doesNotMatch(JSON.stringify(evidence), PRIVATE_EXCHANGE_VALUES);
     }
-    const broken = await run(["accept-incomplete-required-record"]);
-    assert.equal(broken.outcome, "fail", broken.detail ?? "");
+    for (const defect of [
+      "reject-absent-required-field",
+      "field-floor-from-schema",
+      "reuse-floor-after-malformed-refresh",
+    ]) {
+      // biome-ignore lint/performance/noAwaitInLoops: exercise each defect independently.
+      const broken = await run([defect]);
+      assert.equal(broken.outcome, "fail", `${defect}: ${broken.detail ?? broken.outcome}`);
+    }
     assert.equal((await runCase(check, context)).outcome, "not-verified");
   } finally {
     await client.fixture.close();

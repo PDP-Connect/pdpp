@@ -1877,7 +1877,7 @@ Reads each StreamGrant's `required_fields` from the authorization result before 
 | Clause | Spec line | Level | Observable | Cases | Gap | Evidence procedure |
 | --- | --- | --- | --- | --- | --- | --- |
 | `7.3-6` | 1419 | MUST | client-capture | `CL-13/disclosure-requests-follow-the-issued-result`<br>`CL-33/mandatory-fields-follow-the-issued-grant-before-disclosure`<br>`CL-13/refresh-disclosure-requires-an-interpretable-result`<br>`CL-13/multi-grant-disclosure-requires-an-interpretable-grant`<br>`CL-13/multi-grant-refresh-disclosure-requires-an-interpretable-grant` | Observes list dispatch after single-grant and two-grant issuance and refresh. The valid two-grant refresh control verifies the stream and bearer for both list reads. A separate case checks the frozen required fields before list disclosure. Grant-specific dispatch for overlapping streams, instance, resource and time narrowing, detail and blob reads remain unobserved. | [client-grant-result](#client-grant-result) |
-| `CL-33b` | 2652 | MUST | adapter-observed | `CL-33/mandatory-fields-follow-the-issued-grant-before-disclosure`<br>`CL-33/required-stored-field-is-expected-in-list-and-detail` | — | — |
+| `CL-33b` | 2652 | MUST | adapter-observed | `CL-33/mandatory-fields-follow-the-issued-grant-before-disclosure`<br>`CL-33/required-fields-follow-the-result-and-allow-stored-absence` | — | — |
 
 
 ## Clauses no Section 9 item covers

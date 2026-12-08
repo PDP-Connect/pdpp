@@ -42,13 +42,14 @@ export function openRecordReaderWith(defects: DefectSet): OpenRecordReader {
   const has = (name: string) => defects.has(name);
   return async ({ fixtureUrl, fullSchema, allowSourceKinds, requireTitleForJob }) => {
     const response = await fetch(`${fixtureUrl}/token`, { method: "POST" });
-    const token = (await response.json()) as {
+    let token = (await response.json()) as {
       access_token: string;
+      refresh_token?: string;
       authorization_details?: {
         grant: { access_mode: string; streams: unknown; source: { kind: string }; subject: unknown; client: unknown };
       }[];
     };
-    const grant = token.authorization_details?.[0]?.grant;
+    let grant = token.authorization_details?.[0]?.grant;
     function allowsRecord(stream: string, record: SyncRecord) {
       const entry = Array.isArray(grant?.streams)
         ? grant.streams.find((candidate) => candidate.name === stream)
@@ -56,9 +57,7 @@ export function openRecordReaderWith(defects: DefectSet): OpenRecordReader {
       const required: unknown = entry?.required_fields;
       const data = "data" in record ? record.data : undefined;
       return (
-        has("accept-incomplete-required-record") ||
-        !data ||
-        !Array.isArray(required) ||
+        !(has("reject-absent-required-field") && data && Array.isArray(required)) ||
         required.every((field: unknown) => typeof field === "string" && Object.hasOwn(data, field))
       );
     }
@@ -82,6 +81,24 @@ export function openRecordReaderWith(defects: DefectSet): OpenRecordReader {
           ? grant.streams.find((candidate) => candidate.name === stream)
           : undefined;
         return Promise.resolve(has("field-floor-from-schema") ? fullSchema?.required : entry?.required_fields);
+      },
+      async refresh() {
+        const renewed = await fetch(`${fixtureUrl}/token`, {
+          method: "POST",
+          body: new URLSearchParams({ grant_type: "refresh_token", refresh_token: token.refresh_token ?? "" }),
+        });
+        if (!renewed.ok) {
+          return { ok: false, status: renewed.status };
+        }
+        const next = (await renewed.json()) as typeof token;
+        const nextGrant = next.authorization_details?.[0]?.grant;
+        if (nextGrant && !grantSchemaViolations(nextGrant).length) {
+          grant = nextGrant;
+        } else if (!has("reuse-floor-after-malformed-refresh")) {
+          return { ok: false, status: renewed.status };
+        }
+        token = next;
+        return { ok: true, status: renewed.status };
       },
       evidenceExamples: (record) =>
         Promise.resolve({

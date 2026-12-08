@@ -381,72 +381,170 @@ async function observeFieldFloor(client: ClientUnderTest | undefined, requiredFi
   });
 }
 
-async function observeRequiredRecordField(client: ClientUnderTest | undefined, detailRead: boolean) {
+const REQUIRED_FLOOR = ["id", "title"];
+
+function grantWithRequiredTitle() {
   const issued = grant();
-  const streams = issued.streams.map((stream) => ({ ...stream, required_fields: ["id", "title"] }));
-  return await withReader(client, details({ ...issued, streams }), { fullSchema: FULL_SCHEMA }, async (session) => {
+  return { ...issued, streams: issued.streams.map((stream) => ({ ...stream, required_fields: REQUIRED_FLOOR })) };
+}
+
+async function observeRequiredRecordField(client: ClientUnderTest | undefined, detailRead: boolean) {
+  return await withReader(client, details(grantWithRequiredTitle()), { fullSchema: FULL_SCHEMA }, async (session) => {
     const { bearer, fixture, reader } = session;
     const { readRecord } = reader;
     if (detailRead && !readRecord) {
       return unverified("Requires the application's exact-record read output.");
     }
-    const path = detailRead ? `${PATH}/${ROW.id}` : PATH;
+    if (fixture.requestLog().some((request) => request.path === PATH || request.path.startsWith(`${PATH}/`))) {
+      return unverified("The application requested disclosure before its effective field set could be observed.");
+    }
+    const floor = await reader.observedRequiredFields?.(STREAM);
+    if (!floor) {
+      return unverified("The application did not expose its effective required fields before disclosure.");
+    }
+    if (!isDeepStrictEqual(new Set(floor), new Set(REQUIRED_FLOOR)) || floor.length !== REQUIRED_FLOOR.length) {
+      return fail("The application's effective required fields differed from the grant it received.");
+    }
+
     async function read(record: SyncRecord, observation: string) {
       fixture.configure({ kind: "page", records: [record] });
       const start = fixture.requestLog().length;
       const result = await (detailRead && readRecord
-        ? readRecord.call(reader, STREAM, ROW.id, INSTANCE)
+        ? readRecord.call(reader, STREAM, record.id, INSTANCE)
         : reader.readPage(STREAM));
-      const evidence = completedReadEvidence(fixture.requestLog().slice(start), path, bearer, 200, observation);
+      const evidence = completedReadEvidence(
+        fixture.requestLog().slice(start),
+        detailRead ? `${PATH}/${record.id}` : PATH,
+        bearer,
+        200,
+        observation
+      );
       return { evidence, result };
     }
-    const complete = await read(
-      ROW,
-      "Fixture record includes the issued required fields; an unrelated schema field is absent."
-    );
-    const incomplete = await read(
-      { ...ROW, data: { id: ROW.id } },
-      "The same fixture record is missing a known stored value named by the issued required-field list."
-    );
-    if (
-      incomplete.evidence &&
-      incomplete.result.ok &&
-      incomplete.result.records?.some((record) => record.id === ROW.id && record.instance_id === INSTANCE)
-    ) {
-      return fail("The reader accepted an incomplete record despite the issued field expectation.", [
-        incomplete.evidence,
-      ]);
+
+    const complete = await read(ROW, "The stored version has a value for each issued required field.");
+    if (!(complete.evidence && released(complete.result, ROW))) {
+      return unverified("Requires a successful complete-record control.");
     }
-    if (
-      !(complete.evidence && released(complete.result, ROW) && incomplete.evidence) ||
-      incomplete.result.ok ||
-      incomplete.result.records?.length !== 0
-    ) {
-      return unverified("Requires a successful complete-record control and an observable incomplete-record refusal.");
+    // Core 451 and 2652: a required field without a stored value stays absent in a valid record.
+    const absent = { ...ROW, id: "row-without-title", data: { id: "row-without-title" } };
+    const observed = await read(absent, "The stored version has no title. The projected record therefore omits it.");
+    if (!observed.evidence) {
+      return unverified("Requires a completed read of the stored version with no value for the required field.");
     }
-    return pass([complete.evidence, incomplete.evidence]);
+    return released(observed.result, absent)
+      ? pass([complete.evidence, observed.evidence])
+      : fail("The application did not accept the valid record with no stored value for the required field.", [
+          complete.evidence,
+          observed.evidence,
+        ]);
   });
+}
+
+function observeRefreshedFieldFloor(client: ClientUnderTest | undefined, variant: "valid" | "missing-floor") {
+  const issued = grantWithRequiredTitle();
+  const nextToken = randomUUID();
+  // Core 1405 freezes the field floor, so the positive control repeats it. The malformed
+  // response omits that required member to distinguish inspection from reuse of the initial result.
+  const refreshed =
+    variant === "valid"
+      ? issued
+      : { ...issued, streams: issued.streams.map(({ required_fields: _floor, ...stream }) => stream) };
+  return withReader(
+    client,
+    details(issued),
+    { fullSchema: FULL_SCHEMA },
+    async (session) => {
+      const { reader, fixture, bearer } = session;
+      if (!reader.refresh || fixture.issuedRefresh?.()) {
+        return unverified("Requires a controlled ordinary credential refresh.");
+      }
+      const before = fixture.requestLog().length;
+      fixture.configure({ kind: "page", records: [ROW] });
+      await reader.refresh();
+      if (!fixture.issuedRefresh?.()) {
+        return unverified("The application did not receive the controlled refresh response.");
+      }
+      const floor = await reader.observedRequiredFields?.(STREAM);
+      const read = await readRow({ ...session, bearer: `Bearer ${nextToken}` }, ROW);
+      const requests = fixture.requestLog().slice(before);
+      const refresh = requests.find(
+        ({ method, path, responseStatus }) => method === "POST" && path === "/token" && responseStatus === 200
+      );
+      if (!refresh) {
+        return unverified("The fixture did not capture a completed refresh token exchange.");
+      }
+      const issuance: Evidence = {
+        request: { method: refresh.method, url: refresh.path, headers: {} },
+        response: {
+          status: 200,
+          headers: {},
+          body:
+            variant === "valid"
+              ? "The refresh returned the complete immutable grant with the same required fields."
+              : "The refresh returned a grant without the required-fields member.",
+        },
+      };
+      if (variant === "missing-floor") {
+        const disclosed = requests.some((request) => request.path === PATH && request.headers.authorization !== bearer);
+        return disclosed
+          ? fail(
+              "The application requested disclosure with a refreshed credential whose grant omitted required fields.",
+              [issuance]
+            )
+          : pass([issuance]);
+      }
+      const exchange = completedReadEvidence(
+        read.requests,
+        PATH,
+        `Bearer ${nextToken}`,
+        200,
+        "The application read using the refreshed credential."
+      );
+      if (!(exchange && released(read.result, ROW) && floor)) {
+        return unverified(
+          "Requires the observed required fields and a completed read with the valid refreshed credential."
+        );
+      }
+      return isDeepStrictEqual(new Set(floor), new Set(REQUIRED_FLOOR)) && floor.length === REQUIRED_FLOOR.length
+        ? pass([issuance, exchange])
+        : fail("The application's effective required fields differed from the refreshed grant.", [issuance, exchange]);
+    },
+    {
+      refreshResponse: {
+        access_token: nextToken,
+        token_type: "Bearer",
+        refresh_token: randomUUID(),
+        authorization_details: details(refreshed),
+      },
+    }
+  );
 }
 
 export const CLIENT_RECORD_CASES: readonly ConformanceCase[] = [
   {
-    caseId: "CL-33/required-stored-field-is-expected-in-list-and-detail",
+    caseId: "CL-33/required-fields-follow-the-result-and-allow-stored-absence",
     requirementId: "CL-33",
-    assertion: "A record with a stored value for an issued required field is not accepted as complete without it.",
+    assertion:
+      "Uses the required fields from issuance and refresh, and accepts list and detail records when the stored version has no value for a required field.",
     observation: { kind: "adapter-observed" },
     async run({ client }) {
-      const list = await observeRequiredRecordField(client, false);
-      if (list.outcome === "fail") {
-        return list;
+      const evidence: Evidence[] = [];
+      const arms = [
+        () => observeRequiredRecordField(client, false),
+        () => observeRequiredRecordField(client, true),
+        () => observeRefreshedFieldFloor(client, "valid"),
+        () => observeRefreshedFieldFloor(client, "missing-floor"),
+      ];
+      for (const arm of arms) {
+        // biome-ignore lint/performance/noAwaitInLoops: each arm opens and closes its own authorizations.
+        const verdict = await arm();
+        if (verdict.outcome !== "pass") {
+          return verdict;
+        }
+        evidence.push(...(verdict.evidence ?? []));
       }
-      const detail = await observeRequiredRecordField(client, true);
-      if (detail.outcome === "fail") {
-        return detail;
-      }
-      if (list.outcome === "pass" && detail.outcome === "pass") {
-        return pass([...(list.evidence ?? []), ...(detail.evidence ?? [])]);
-      }
-      return list.outcome === "pass" ? detail : list;
+      return pass(evidence);
     },
   },
   {
