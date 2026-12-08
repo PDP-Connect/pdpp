@@ -11,10 +11,14 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { runFamilyAssertions } from "../src/harness/runner.ts";
+import { createPassThroughStandIn } from "../src/harness/standins/pass-through-client.ts";
+import { assessPlan, buildAssessmentPlan } from "../src/report/plan.ts";
 import type { AssertionResult } from "../src/report/result.ts";
+import { HELD_DATA_FAMILY_CASES } from "../src/tests/held-data-family.ts";
+import { HOSTED_CLIENT_PROTOCOL_CASES } from "../src/tests/hosted-client-protocol.ts";
 import { RESOURCE_CASES } from "../src/tests/resource-family.ts";
 import type { Answer, Exchange } from "./fixtures/edit-proxy.ts";
-import { behind, json, parsed } from "./fixtures/resource-front.ts";
+import { behind, json, parsed, rowsOf } from "./fixtures/resource-front.ts";
 
 const byRecord = (results: readonly AssertionResult[]) =>
   Object.fromEntries(results.map((result) => [result.caseId.split("@").at(-1) ?? result.caseId, result]));
@@ -129,4 +133,138 @@ test("a 410 cursor_expired continuation leaves 8.12-17 Not verified with the oth
   for (const id of ["8.12-17", "8.L2255e", "RS-21b"]) {
     assert.equal(outcome(results[id]), "not-verified", `${id}: ${detail(results[id])}`);
   }
+});
+
+// RS-22c's reads decide three records apart: what they exclude (RS-22c, RS-22b) and that a valid record is still
+// served under the frozen type (RS-22a). A disclosed invalid record never fails RS-22a; a withheld valid one never
+// fails the exclusion records.
+const TIME_CASE = "RS-22c/absent-or-invalid-time-excluded-everywhere";
+
+test("RS-22c: the honest stand-in passes RS-22c, RS-22b and RS-22a", async () => {
+  const results = await resourceResults(TIME_CASE, { edit: (_exchange, answer) => answer });
+  for (const id of ["RS-22c", "RS-22b", "RS-22a"]) {
+    assert.equal(outcome(results[id]), "pass", `${id}: ${detail(results[id])}`);
+  }
+});
+
+test("RS-22c: a list that discloses an invalid-time record fails RS-22c and RS-22b, not RS-22a", async () => {
+  const results = await resourceResults(TIME_CASE, (peer) => {
+    const [entry] = peer.fixture.cast.time.constrained;
+    const [excluded] = entry?.invalid ?? [];
+    assert.ok(excluded);
+    return {
+      edit: (exchange, answer) => {
+        if (!isList(exchange) || exchange.url.searchParams.has("changes_since") || answer.status !== 200) {
+          return answer;
+        }
+        const body = parsed(answer);
+        return json(answer, { ...body, data: [...rowsOf(body), { id: excluded.id }] });
+      },
+    };
+  });
+  assert.equal(outcome(results["RS-22c"]), "fail", detail(results["RS-22c"]));
+  assert.equal(outcome(results["RS-22b"]), "fail", detail(results["RS-22b"]));
+  assert.equal(outcome(results["RS-22a"]), "pass", detail(results["RS-22a"]));
+});
+
+test("RS-22c: a valid record the server withholds fails RS-22a, and leaves the exclusion records Not verified", async () => {
+  const results = await resourceResults(TIME_CASE, (peer) => {
+    const valid = peer.fixture.cast.time.constrained.map((entry) => entry.valid);
+    return {
+      edit: (exchange, answer) =>
+        valid.some((id) => exchange.url.pathname.endsWith(`/records/${id}`)) && answer.status === 200
+          ? {
+              ...json(answer, { error: { type: "not_found_error", code: "not_found", message: "n", request_id: "p" } }),
+              status: 404,
+            }
+          : answer,
+    };
+  });
+  assert.equal(outcome(results["RS-22a"]), "fail", detail(results["RS-22a"]));
+  assert.equal(outcome(results["RS-22c"]), "not-verified", detail(results["RS-22c"]));
+  assert.equal(outcome(results["RS-22b"]), "not-verified", detail(results["RS-22b"]));
+});
+
+// ------------------------------------------------------------ S12-extensions-3 on the suite's model of Account ---
+
+const AS_UNKNOWN_CAPABILITY = "12.4-3/authorization-server-metadata-unknown-capability-is-ignored";
+const MODEL = "account-data-access-check" as const;
+
+/** The held-data stand-in whose client reaches the source AS through a broker that is the suite's model of Account. */
+function brokeredBy(model: typeof MODEL | undefined) {
+  const standIn = createPassThroughStandIn();
+  return {
+    ...standIn,
+    openClient: async (options = {}) => {
+      const client = await standIn.openClient(options);
+      return {
+        ...client,
+        authorizationBroker: { name: "Modelled Account", ...(model && { model }), exchanges: () => [] },
+      };
+    },
+  };
+}
+
+test("S12-extensions-3: a pass on the suite's model of Account is tagged with the model, as CL-12 is", async () => {
+  const testCase = HELD_DATA_FAMILY_CASES.find(({ caseId }) => caseId === AS_UNKNOWN_CAPABILITY);
+  assert.ok(testCase, AS_UNKNOWN_CAPABILITY);
+  const [direct] = await runFamilyAssertions(testCase, { families: { heldData: brokeredBy(undefined) } });
+  assert.equal(direct?.outcome, "pass", JSON.stringify(direct));
+  assert.equal(direct.accountModel, undefined);
+  const [modelled] = await runFamilyAssertions(testCase, { families: { heldData: brokeredBy(MODEL) } });
+  assert.equal(modelled?.outcome, "pass", JSON.stringify(modelled));
+  assert.equal(modelled.accountModel, MODEL);
+});
+
+test("S12-extensions-3: in that mode the record is conditional on the deployed Account, never a plain Pass", async () => {
+  const plan = buildAssessmentPlan({ roles: ["client"] });
+  const cited = new Set(
+    plan.cases.filter(({ requirement }) => requirement.id === "S12-extensions-3").map(({ caseId }) => caseId)
+  );
+  assert.ok(cited.size > 0);
+  const ran = HELD_DATA_FAMILY_CASES.filter(({ requirements }) =>
+    requirements.some(({ id }) => id === "S12-extensions-3")
+  );
+  const recordUnder = async (model: typeof MODEL | undefined) => {
+    const results = (
+      await Promise.all(
+        ran.map((testCase) => runFamilyAssertions(testCase, { families: { heldData: brokeredBy(model) } }))
+      )
+    ).flat();
+    assert.ok(results.length >= cited.size);
+    return assessPlan({ plan, results, subject: { id: "t", version: "1", limits: [] } }).records.find(
+      ({ record }) => record.id === "S12-extensions-3"
+    );
+  };
+  // The stand-in's resource-metadata half needs an isolated application, so the record is never a pass here; what the
+  // model changes is its basis: the suite's model of Account stands in for the deployed one.
+  const direct = await recordUnder(undefined);
+  assert.notEqual(direct?.outcome, "pass", JSON.stringify(direct));
+  assert.equal(direct?.basis, "cases", JSON.stringify(direct));
+  const modelled = await recordUnder(MODEL);
+  assert.notEqual(modelled?.outcome, "pass", JSON.stringify(modelled));
+  assert.equal(modelled?.basis, "account-model", JSON.stringify(modelled));
+});
+
+// -------------------------------------------------------------------------------------------------- 7.18-13b ---
+
+const LATE = "hosted-client/keeps-the-missed-deadline-of-a-late-completion";
+
+test("7.18-13b: the service's record must give the completion time the application reported", async () => {
+  const testCase = HOSTED_CLIENT_PROTOCOL_CASES.find(({ caseId }) => caseId === LATE);
+  assert.ok(testCase, LATE);
+  const run = async (defects: string[]) =>
+    (
+      await runFamilyAssertions(testCase, {
+        families: { heldData: createPassThroughStandIn(defects, { keepsErasureRecord: true }) },
+      })
+    )[0];
+  const honest = await run([]);
+  assert.equal(honest?.outcome, "pass", JSON.stringify(honest));
+  // A late time that is still late, but not the one reported: the record cannot be called the report's.
+  const other = await run(["record-other-late-completion-time"]);
+  assert.equal(other?.outcome, "fail", JSON.stringify(other));
+  // The existing fault, which records the completion on time, still fails.
+  const early = await run(["report-late-completion-on-time"]);
+  assert.equal(early?.outcome, "fail", JSON.stringify(early));
 });

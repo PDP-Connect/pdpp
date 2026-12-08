@@ -108,6 +108,16 @@ function brokerForwardEvidence(submitted: ClientRequest | undefined): Evidence[]
 
 type AuthorizationBroker = NonNullable<ClientUnderTest["authorizationBroker"]>;
 
+/**
+ * A verdict from a client whose authorization went through the suite's model of Account observed the model, not the
+ * deployed Account. It carries the model, so no report counts it a plain pass (see `ACCOUNT_MODEL_LABELS`).
+ */
+function rests(verdict: CaseVerdict, broker: AuthorizationBroker | undefined): CaseVerdict {
+  return broker?.model
+    ? { ...verdict, observation: { kind: "adapter-observed", accountModel: broker.model } }
+    : verdict;
+}
+
 async function observeBrokerVariant(
   client: ClientUnderTest,
   broker: AuthorizationBroker,
@@ -167,9 +177,7 @@ async function observeBrokerGate(client: ClientUnderTest, broker: AuthorizationB
   const decision = failures.length
     ? fail(failures.map(({ detail }) => detail).join(" "), evidence)
     : (verdicts.find((result) => result.outcome === "not-verified") ?? pass(evidence));
-  return broker.model
-    ? { ...decision, observation: { kind: "adapter-observed", accountModel: broker.model } }
-    : decision;
+  return rests(decision, broker);
 }
 
 function observedPermissionRequests(request: ClientRequest, readablePushedUris: ReadonlySet<string>) {
@@ -875,18 +883,22 @@ export const CLIENT_DISCOVERY_CASES: readonly ConformanceCase[] = [
         extra: { pdpp_future_capability: { endpoint: "https://fixture.invalid/future", version: 3 }, x_flag: [true] },
       });
       const control = await authorizeUnder(client, {});
-      if (!control.completed) {
-        return unverified("The client completed no authorization against ordinary metadata.");
-      }
-      if (!extended.fetchedMetadata) {
-        return unverified("The client did not fetch the extended AS metadata.");
-      }
-      if (extended.completed && !extended.metadataBeforeSubmission) {
-        return unverified("A completed read of the extended AS metadata before submitting the authorization.");
-      }
-      return extended.completed
-        ? pass()
-        : fail("The client did not complete the authorization after AS metadata added an unrecognized capability.");
+      // The authorization ran through the broker, so its model, when it is one, is what the verdict observed.
+      const verdict = ((): CaseVerdict => {
+        if (!control.completed) {
+          return unverified("The client completed no authorization against ordinary metadata.");
+        }
+        if (!extended.fetchedMetadata) {
+          return unverified("The client did not fetch the extended AS metadata.");
+        }
+        if (extended.completed && !extended.metadataBeforeSubmission) {
+          return unverified("A completed read of the extended AS metadata before submitting the authorization.");
+        }
+        return extended.completed
+          ? pass()
+          : fail("The client did not complete the authorization after AS metadata added an unrecognized capability.");
+      })();
+      return rests(verdict, client.authorizationBroker);
     },
   },
 ];

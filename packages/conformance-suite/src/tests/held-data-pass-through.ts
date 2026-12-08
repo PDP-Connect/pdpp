@@ -1268,7 +1268,10 @@ export function lateCompletionScenario(setPeerTime: (time: number | undefined) =
     if (kept.completedAt === undefined || kept.completedAt <= deleteBy) {
       return fail("The client's record does not show the deletion completed after its recorded deadline.");
     }
-    readback("The client's record kept its deletion deadline and gave a completion after it.");
+    if (kept.completedAt !== completedAt) {
+      return fail("The client's record gives a completion time other than the one the application reported.");
+    }
+    readback("The client's record kept its deletion deadline and gave the reported completion, which is after it.");
     return pass();
   };
 }
