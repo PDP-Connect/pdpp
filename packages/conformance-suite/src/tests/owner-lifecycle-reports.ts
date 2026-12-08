@@ -97,6 +97,29 @@ const reports = ownerCase(
     const conveyed = await query(earlierReceipt, { pdpp_disposition: "delete", reported_at: iso(chosenAt) });
     const conveyedView = await fixture.ownerHistory.view("erasure");
 
+    const exception = await arrangeReports(fixture, query);
+    await fixture.advanceTo(exception.sentAt + MINUTE);
+    const retained = await query(
+      exception.grant,
+      {
+        ...reportFields(exception.id, "retained", exception.sentAt),
+        retained_until: "event: audit closes",
+        retention_basis: "tax obligation",
+        retention_scope: "invoices",
+      },
+      exception.token
+    );
+    const withException = await fixture.ownerHistory.instruction(exception.grant.grantId);
+    const exceptions = list(body(withException).reports);
+    const exceptionRecorded =
+      time(object(body(withException).instruction).accepted_at) === exception.acceptedAt &&
+      time(body(withException).firstReturnedAt) === exception.sentAt &&
+      exceptions.length === 1 &&
+      exceptions[0]?.report === "retained" &&
+      time(exceptions[0]?.reported_at) === exception.sentAt &&
+      time(exceptions[0]?.recorded_at) === exception.sentAt + MINUTE &&
+      exceptions[0]?.retained_until === "event: audit closes";
+
     const before = ownerRow(ownerRecorded, grantId);
     const delivered = ownerRow(ownerSent, grantId);
     const finished = ownerRow(ownerDone, grantId);
@@ -150,10 +173,16 @@ const reports = ownerCase(
       "AS-42d": observed(
         correctTimes &&
           firstReports &&
+          accepted(retained, exception.grant.grantId) &&
+          exceptionRecorded &&
           list(body(initial).reports).every(({ recorded_at }) => time(recorded_at) === completionAt),
-        "Acceptance, first return, reported receipt, and reported completion retain their own times",
-        [recorded, firstReturned, ...historyResponses],
-        decodedHistory && available(firstReturned) && available(recorded)
+        "Acceptance, first return, reported receipt, completion and legal exceptions retain their own times",
+        [recorded, firstReturned, ...historyResponses, exception.sent, retained, withException],
+        decodedHistory &&
+          available(firstReturned) &&
+          available(recorded) &&
+          decodedAnswer(retained) &&
+          withException.status === 200
       ),
       "AS-43b": observed(
         before.deletionDate === undefined &&

@@ -21,6 +21,7 @@ export type OwnerLifecycleFault =
   | "first-return-at-acceptance"
   | "overwrite-first-report"
   | "drop-first-completion"
+  | "drop-exception-report"
   | "overwrite-retained"
   | "display-retained-as-completed"
   | "accept-invalid-retained-end"

@@ -58,6 +58,7 @@ const mutations: readonly (readonly [OwnerLifecycleFault, string, string?])[] = 
   ["new-wrong-clock", "7-1746-4", "7-1746-2"],
   ["first-return-at-acceptance", "7-1652-0", "7-1748-1"],
   ["first-return-at-acceptance", "AS-42d", "D5-4"],
+  ["drop-exception-report", "AS-42d", "7-1748-1"],
   ["drop-first-completion", "7-1748-1", "7-1652-0"],
   ["overwrite-first-report", "7-1748-2", "7-1748-1"],
   ["overwrite-retained", "7-1748-3", "C9-4"],

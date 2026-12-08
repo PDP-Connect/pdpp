@@ -364,7 +364,10 @@ export function createFixtureGrants(
   }
 
   function recordReport(report: ClientFixtureReport) {
-    if (ownerFault("drop-first-completion") && report.report === "completed") {
+    if (
+      (ownerFault("drop-first-completion") && report.report === "completed") ||
+      (ownerFault("drop-exception-report") && report.report === "retained")
+    ) {
       return;
     }
     if (

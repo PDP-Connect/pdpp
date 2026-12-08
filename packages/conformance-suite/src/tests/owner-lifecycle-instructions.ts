@@ -130,6 +130,8 @@ const durability = ownerCase(
     await reopen();
     const after = await query(committed);
     const read = await fixture.ownerHistory.read(committed);
+    const stored = await fixture.ownerHistory.instruction(committed.grantId);
+    const delivered = instruction(initial, committed.grantId);
     const failureObserved = rejected.status >= 400 && body(rejected).complete !== true;
     return {
       "AS-42a": observed(
@@ -138,16 +140,20 @@ const durability = ownerCase(
           acknowledged.status === 200 &&
           status(initial, committed.grantId, "revoked", "erase") &&
           status(after, committed.grantId, "revoked", "erase") &&
-          isDeepStrictEqual(instruction(after, committed.grantId), instruction(initial, committed.grantId)) &&
+          typeof delivered.instruction_id === "string" &&
+          Number.isFinite(time(delivered.accepted_at)) &&
+          isDeepStrictEqual(delivered, object(body(stored).instruction)) &&
+          isDeepStrictEqual(instruction(after, committed.grantId), delivered) &&
           refusedRead(read),
         "A failed persistence write is unacknowledged and a separately acknowledged instruction survives a reload with its terminal effect",
-        [rejected, failedHistory, acknowledged, initial, after, read],
+        [rejected, failedHistory, acknowledged, initial, after, stored, read],
         (available(rejected) ||
           (rejected.status === 503 &&
             (body(rejected).complete === false || body(rejected).error === "temporarily_unavailable"))) &&
           available(acknowledged) &&
           decodedAnswer(initial) &&
           decodedAnswer(after) &&
+          stored.status === 200 &&
           available(read)
       ),
     };
