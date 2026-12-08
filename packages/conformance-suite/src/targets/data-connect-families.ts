@@ -739,6 +739,7 @@ export class DataConnectFamilies {
         streams: [{ name: "repositories", fields: ["id", "name"] }],
       },
       introspect: this.introspectTokenFamily,
+      legacyGrantIdForSetup: (body) => text(body.grant_id),
       read: (token) =>
         this.send(`${this.config.rsUrl}/v1/streams/repositories/records?limit=1`, {
           headers: { Authorization: `Bearer ${token}`, "PDPP-Version": "0.1" },

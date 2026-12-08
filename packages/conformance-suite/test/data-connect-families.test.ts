@@ -166,7 +166,7 @@ test("ordinary authorization probes can use direct RAR while explicit PAR probes
   }
 });
 
-test("token cases take the direct authorization route and finish the owner's review before redeeming the code", async () => {
+test("token cases redeem the code after owner review even when the grant ID is only a separate wire member", async () => {
   const product = fakeProduct();
   const callback = "http://127.0.0.1/conformance-callback";
   let state: string | null = null;
@@ -213,7 +213,7 @@ test("token cases take the direct authorization route and finish the owner's rev
         assert.ok(form.get("code_verifier"));
         redemptions += 1;
         return redemptions === 1
-          ? reply({ access_token: "fixture-access", authorization_details: [{ grant: { grant_id: "fixture-grant" } }] })
+          ? reply({ access_token: "fixture-access", grant_id: "fixture-grant" })
           : reply({ error: "invalid_grant" }, 400);
       }
       default:

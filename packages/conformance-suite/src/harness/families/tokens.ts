@@ -225,6 +225,8 @@ export interface TokenLifecycleFamily extends ConformanceFamily<"tokens", TokenL
   };
   /** RFC 7662 result or the actual co-located equivalent used by the RS. */
   introspect: (token: string) => Promise<unknown>;
+  /** Identify the issued grant from a deployment's extra token response fields for setup only. */
+  readonly legacyGrantIdForSetup?: (body: Readonly<Record<string, unknown>>) => string | undefined;
   readonly metadataUrl: string;
   /** Capture the owner's displayed confirmation for the selected synthetic grant after an owner delete. */
   readonly observeOwnerErasureConfirmation?: (grantId: string) => Promise<OwnerErasureConfirmation | null>;
