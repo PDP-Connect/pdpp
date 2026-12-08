@@ -25,7 +25,7 @@ import {
   HANDOFF_TYP,
   startAccountPeer,
 } from "../src/targets/uu-account-peer.ts";
-import { createUuApiAdapter } from "../src/targets/uu-api-adapter.ts";
+import { createUuApiAdapter, issueGrantAtPeer } from "../src/targets/uu-api-adapter.ts";
 import { judgeHandoffProbe, probeHandoffTrust } from "../src/targets/uu-api-handoff-probe.ts";
 import { SUITE_TEST_CATALOG_SOURCE, SUITE_TEST_CATALOG_SOURCES } from "../src/targets/uu-api-test-catalog.ts";
 import { CLIENT_CASES } from "../src/tests/client.ts";
@@ -558,7 +558,14 @@ test("the peer records a recovery request by shape, keeps it apart from data-acc
         body: JSON.stringify({
           client_id: "c",
           redirect_uri: "https://app.example/cb",
-          requests: [{ authorization_details: details, code_challenge: "x".repeat(43), source_id: "s" }],
+          requests: [
+            {
+              authorization_details: details,
+              code_challenge: "x".repeat(43),
+              code_challenge_method: "S256",
+              source_id: "s",
+            },
+          ],
           state: "st",
         }),
         headers: { "Content-Type": "application/json" },
@@ -566,7 +573,7 @@ test("the peer records a recovery request by shape, keeps it apart from data-acc
       });
     const lifecycle = { grant_ids: ["g1"], type: "https://pdpp.dev/grant-lifecycle" };
     assert.equal((await push([lifecycle])).status, 201);
-    assert.equal((await push([lifecycle, { streams: [], type: "https://pdpp.dev/data-access" }])).status, 201);
+    assert.equal((await push([lifecycle, { streams: [], type: "https://pdpp.dev/data-access" }])).status, 400);
     assert.equal((await push([{ ...lifecycle, streams: [{ name: "a" }] }])).status, 201);
     const rows = peer.recoveries();
     assert.deepEqual(
@@ -582,6 +589,65 @@ test("the peer records a recovery request by shape, keeps it apart from data-acc
     );
     assert.deepEqual(peer.pushes(), []);
   } finally {
+    await peer.close();
+  }
+});
+
+test("an approved recovery push returns a redeemable code for its existing grant", async () => {
+  const peer = await startAccountPeer();
+  const redirectUri = "http://127.0.0.1:1/app/connect/callback";
+  const issuer = await startClientFixture(undefined, { clientId: CLIENT_ID, redirectUri });
+  peer.attach({ fixtureUrl: issuer.url });
+  try {
+    const issued = await issueGrantAtPeer(issuer.url, redirectUri);
+    const verifier = randomBytes(32).toString("base64url");
+    const push = await fetch(`${peer.origin}${ACCOUNT_PAR_PATH}`, {
+      body: JSON.stringify({
+        client_id: CLIENT_ID,
+        redirect_uri: redirectUri,
+        requests: [
+          {
+            authorization_details: [{ grant_ids: [issued.grantId], type: "https://pdpp.dev/grant-lifecycle" }],
+            code_challenge: createHash("sha256").update(verifier).digest("base64url"),
+            code_challenge_method: "S256",
+            source_id: FIXTURE_SELECTION.source.id,
+          },
+        ],
+        state: "recovery-state",
+      }),
+      headers: { "Content-Type": "application/json" },
+      method: "POST",
+    });
+    assert.equal(push.status, 201);
+    const { request_uri } = (await push.json()) as { request_uri: string };
+    const owner = await fetch(
+      `${peer.origin}${ACCOUNT_AUTHORIZE_PATH}?${new URLSearchParams({
+        client_id: CLIENT_ID,
+        request_uri,
+      })}`,
+      { redirect: "manual" }
+    );
+    assert.equal(owner.status, 302);
+    const redirect = new URL(owner.headers.get("location") as string);
+    const code = redirect.searchParams.get("code");
+    assert.ok(code && redirect.searchParams.has("handoff"));
+    const redeemed = await fetch(`${issuer.url}/token`, {
+      body: new URLSearchParams({
+        client_id: CLIENT_ID,
+        code,
+        code_verifier: verifier,
+        grant_type: "authorization_code",
+        redirect_uri: redirectUri,
+      }),
+      method: "POST",
+    });
+    assert.equal(redeemed.status, 200);
+    const body = (await redeemed.json()) as { authorization_details: unknown };
+    assert.deepEqual(body.authorization_details, [
+      { type: "https://pdpp.dev/grant-lifecycle", grant_ids: [issued.grantId] },
+    ]);
+  } finally {
+    await issuer.close();
     await peer.close();
   }
 });

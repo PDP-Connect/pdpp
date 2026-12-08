@@ -179,8 +179,20 @@ function writeJson(response: ServerResponse, status: number, body: unknown, head
     .end(JSON.stringify(body));
 }
 
+function validPushedDetail(detail: Json, sourceId: string, recovery: boolean): boolean {
+  if (recovery) {
+    return (
+      detail.type === GRANT_LIFECYCLE &&
+      Array.isArray(detail.grant_ids) &&
+      detail.grant_ids.length > 0 &&
+      detail.grant_ids.every((id) => typeof id === "string" && id.length > 0)
+    );
+  }
+  return detail.type === DATA_ACCESS && isObject(detail.source) && detail.source.id === sourceId;
+}
+
 /** Check the pushed request as UU API's wire client builds it; anything else is a malformed request. */
-function parsePush(body: unknown): Omit<StoredPush, "expiresAt" | "requestUri"> | undefined {
+function parsePush(body: unknown, recovery: boolean): Omit<StoredPush, "expiresAt" | "requestUri"> | undefined {
   if (!isObject(body)) {
     return;
   }
@@ -203,10 +215,12 @@ function parsePush(body: unknown): Omit<StoredPush, "expiresAt" | "requestUri"> 
     const details = entry.authorization_details;
     const [detail] = Array.isArray(details) ? details : [];
     if (
-      !(Array.isArray(details) && details.length === 1 && isObject(detail)) ||
-      detail.type !== DATA_ACCESS ||
-      !isObject(detail.source) ||
-      detail.source.id !== entry.source_id ||
+      !(
+        Array.isArray(details) &&
+        details.length === 1 &&
+        isObject(detail) &&
+        validPushedDetail(detail, entry.source_id, recovery)
+      ) ||
       entry.code_challenge_method !== "S256" ||
       typeof entry.code_challenge !== "string" ||
       !PKCE_CHALLENGE.test(entry.code_challenge) ||
@@ -240,8 +254,7 @@ function shapeOf(details: unknown): string {
 
 /**
  * The shape of each source request in a push that carries a lifecycle recovery detail, or undefined when the push is
- * not a recovery push. A recovery request is accepted whatever else it carries, so a client that asks for more is
- * recorded rather than refused: the judgement belongs to the case, not to the peer.
+ * not a recovery push. The peer records each receive before deciding whether it can forward the request.
  */
 export function recoveryShapes(body: unknown): Omit<PushedRecovery, "receivedAtMs" | "requestUri">[] | undefined {
   if (!(isObject(body) && Array.isArray(body.requests)) || body.requests.length === 0) {
@@ -334,15 +347,13 @@ export async function startAccountPeer(
   let fault: HandoffFault | undefined;
   let origin = "";
 
-  /** Keep each recovery source request's shape and answer as the AS would a pushed request. */
-  function recordRecovery(shapes: readonly Omit<PushedRecovery, "receivedAtMs" | "requestUri">[]) {
-    const requestUri = `urn:ietf:params:oauth:request_uri:${randomUUID()}`;
+  /** Record the observed request shape before deciding whether it can be relayed to the owner. */
+  function recordRecovery(shapes: readonly Omit<PushedRecovery, "receivedAtMs" | "requestUri">[], requestUri: string) {
     const receivedAtMs = Date.now();
     for (const shape of shapes) {
       recovered.push({ ...shape, receivedAtMs, requestUri });
     }
     diagnose({ event: "recovery-pushed", sources: shapes.length });
-    return { expires_in: REQUEST_URI_SECONDS, request_uri: requestUri };
   }
 
   function handoff(push: StoredPush, issuer: string, resource: string): string | undefined {
@@ -416,17 +427,16 @@ export async function startAccountPeer(
   /** Accept a pushed request, a recovery request, or refuse a malformed one. Returns the status it answered. */
   async function acceptPush(request: IncomingMessage, response: ServerResponse): Promise<number> {
     const body = await readJson(request).catch(() => undefined);
+    const requestUri = `urn:ietf:params:oauth:request_uri:${randomUUID()}`;
     const recovery = recoveryShapes(body);
     if (recovery) {
-      writeJson(response, 201, recordRecovery(recovery));
-      return 201;
+      recordRecovery(recovery, requestUri);
     }
-    const parsed = parsePush(body);
+    const parsed = parsePush(body, recovery !== undefined);
     if (!parsed) {
       writeJson(response, 400, { error: "invalid_request" });
       return 400;
     }
-    const requestUri = `urn:ietf:params:oauth:request_uri:${randomUUID()}`;
     const stored: StoredPush = {
       ...parsed,
       ...(binding ? { binding } : {}),
@@ -434,13 +444,15 @@ export async function startAccountPeer(
       requestUri,
     };
     pushes.set(requestUri, stored);
-    accepted.push({
-      clientId: stored.clientId,
-      redirectUri: stored.redirectUri,
-      requestUri,
-      sourceIds: stored.sourceIds,
-      state: stored.state,
-    });
+    if (!recovery) {
+      accepted.push({
+        clientId: stored.clientId,
+        redirectUri: stored.redirectUri,
+        requestUri,
+        sourceIds: stored.sourceIds,
+        state: stored.state,
+      });
+    }
     diagnose({
       clientIdIsFixture: stored.clientId === "fixture-client",
       event: "pushed",

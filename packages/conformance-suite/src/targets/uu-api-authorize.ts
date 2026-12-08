@@ -165,6 +165,7 @@ export interface AccountAuthorizer {
     readonly registration: PushedRegistration;
     readonly selection: ClientSelection;
   }>;
+  readonly completeRecovery: (requestUri: string) => Promise<AuthorizedResult>;
   /** Deliver the last callback to UU API again, as a browser reload or an attacker's replay would. */
   readonly replayLastCallback: () => Promise<ClientActionResult>;
 }
@@ -387,9 +388,13 @@ export function createAccountAuthorizer({
     if (!push) {
       return { errorCode: "no_pushed_request", ok: false, status: created.status };
     }
+    return await approveAtAccount(push.clientId, push.requestUri);
+  }
+
+  async function approveAtAccount(clientId: string, requestUri: string): Promise<AuthorizedResult> {
     // The owner's browser: Account's authorize endpoint for the pushed request, then the callback it redirects to.
     const owner = await fetch(
-      `${peer.origin}${ACCOUNT_AUTHORIZE_PATH}?${new URLSearchParams({ client_id: push.clientId, request_uri: push.requestUri })}`,
+      `${peer.origin}${ACCOUNT_AUTHORIZE_PATH}?${new URLSearchParams({ client_id: clientId, request_uri: requestUri })}`,
       { redirect: "manual" }
     );
     const location = owner.headers.get("location");
@@ -402,6 +407,7 @@ export function createAccountAuthorizer({
   return {
     authorize: (selection) => authorizeMany([selection]),
     authorizeMany,
+    completeRecovery: async (requestUri) => approveAtAccount((await catalogChoice()).registration.clientId, requestUri),
     async catalog() {
       const { declaration, registration, selection } = await catalogChoice();
       return { declaration, registration, selection };

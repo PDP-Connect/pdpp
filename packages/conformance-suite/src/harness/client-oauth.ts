@@ -38,12 +38,19 @@ const PKCE_CHALLENGE = /^[A-Za-z0-9_-]{43}$/u;
 const PKCE_VERIFIER = /^[A-Za-z0-9._~-]{43,128}$/u;
 const FORM = "application/x-www-form-urlencoded";
 
+export interface FixtureTokenIssuance {
+  readonly approvedRecoveryGrantIds?: readonly string[];
+  readonly issuedAt: number;
+  readonly response: Readonly<Record<string, unknown>>;
+}
+
 export interface ClientFixtureAuthorizationOptions {
   readonly accessTokenSeconds?: number;
   /** Defaults to Date.now. Tests can advance it without waiting. */
   readonly clock?: () => number;
   /** Optional fixture control for deliberately colliding issuer-local grant identifiers. */
   readonly grantId?: () => string;
+  readonly onTokenIssued?: (issuance: FixtureTokenIssuance) => void;
   /** Offer RFC 9126 pushed requests (default true). Core makes PAR a SHOULD, so `false` models a server without it. */
   readonly pushedRequests?: boolean;
   readonly sources?: readonly ClientFixtureSource[];
@@ -292,6 +299,7 @@ export function createFixtureAuthorization(
       const refresh = form.get("refresh_token");
       const result = refresh && grants.refresh(refresh);
       if (result) {
+        options.onTokenIssued?.({ issuedAt: clock(), response: result });
         tokenReply(response, result);
       } else {
         oauthJson(response, 400, { error: refresh ? "invalid_grant" : "invalid_request" });
@@ -325,7 +333,11 @@ export function createFixtureAuthorization(
     }
     const { approval } = pending;
     if (approval.kind === "recovery") {
+      const issuedAt = clock();
       const result = grants.issueRecovery(approval.grantIds);
+      if (result) {
+        options.onTokenIssued?.({ approvedRecoveryGrantIds: approval.grantIds, issuedAt, response: result });
+      }
       oauthJson(response, result ? 200 : 400, result ?? { error: "invalid_grant" });
       return;
     }
@@ -341,6 +353,7 @@ export function createFixtureAuthorization(
       return;
     }
     issued.push({ selection: approval.selection, grant, accessToken: result.access_token });
+    options.onTokenIssued?.({ issuedAt: now, response: result });
     tokenReply(response, result);
   }
 

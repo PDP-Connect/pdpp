@@ -8,12 +8,14 @@
 // (docs/targets/uu-api.md). A control UU API cannot supply is a named missing input, never a guess.
 
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
+import { setTimeout as waitForBoundary } from "node:timers/promises";
 import type { TargetAdapter } from "../harness/adapter.ts";
 import { PreconditionFailed } from "../harness/adapter.ts";
 import type {
   ClientActionResult,
   ClientCoreOperations,
   ClientSelection,
+  CoreClientFixture,
   PeerOutcomeMapping,
   SyncRecord,
 } from "../harness/client-adapter.ts";
@@ -38,7 +40,7 @@ import { UU_API_DECLARATIONS } from "./uu-api-declarations.ts";
 import type { createUuLocalObserver, UuSeededGrantScope } from "./uu-api-observer.ts";
 import { parseTestCatalog } from "./uu-api-test-catalog.ts";
 import type { UuWireCapture } from "./uu-api-wire-trace.ts";
-import { issuedCredential, wireTraceFromPeerLog } from "./uu-api-wire-trace.ts";
+import { createCredentialCapture, issuedCredential, wireTraceFromPeerLog } from "./uu-api-wire-trace.ts";
 
 const IV_BYTES = 12;
 const TAG_BYTES = 16;
@@ -383,6 +385,23 @@ function grantSeed(
   };
 }
 
+type LocalGrantReadback = Awaited<ReturnType<ReturnType<typeof createUuLocalObserver>["grant"]>>;
+
+function noteGrantReadback(before: LocalGrantReadback, after: LocalGrantReadback): void {
+  const transition =
+    before.kind === "present" && after.kind === "present"
+      ? `Local status changed: ${before.status === after.status ? "no" : "yes"}; disposition changed: ${before.disposition === after.disposition ? "no" : "yes"}. `
+      : "";
+  const reported = after.kind === "present" && Boolean(after.times.erasure_completed_at);
+  const deadline = after.kind === "present" && Boolean(after.times.erasure_deadline_at);
+  registerClientLocalReadback(
+    `Scoped local grant before/after the ordinary record request: ${before.kind}/${after.kind}. ` +
+      transition +
+      `Local erasure deadline recorded: ${deadline ? "yes" : "no"}; local completion report recorded: ${reported ? "yes" : "no"}. ` +
+      "This is not peer revocation or witnessed deletion."
+  );
+}
+
 const FIXTURE_STREAM = "fixture_stream";
 
 export function createUuApiAdapter(
@@ -406,6 +425,7 @@ export function createUuApiAdapter(
     kind: "heldData",
     limits: account ? [HELD_DATA_LIMIT, ACCOUNT_LIMIT] : [HELD_DATA_LIMIT],
     controls: {},
+    // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: this is the composition of one app and its case controls.
     async openClient(): Promise<HeldDataClient> {
       // With an Account peer the stand-in registers the OAuth client UU API pushed (its client id and callback, as it
       // sent them), because UU API redeems the code with them, and declares the one catalog source UU API will be asked
@@ -509,10 +529,11 @@ export function createUuApiAdapter(
         cursor?: string,
         key?: string
       ): Promise<ClientActionResult> => {
-        const before =
-          localScope && localScope.connectionId === connectionId
-            ? await environment.observer?.grant(localScope)
+        const observe =
+          localScope?.connectionId === connectionId && environment.observer
+            ? () => environment.observer?.grant(localScope)
             : undefined;
+        const before = await observe?.();
         const url = new URL(
           `/app/api/v1/connections/${encodeURIComponent(connectionId)}/records/${encodeURIComponent(stream)}`,
           environment.baseUrl
@@ -521,28 +542,13 @@ export function createUuApiAdapter(
           url.searchParams.set("cursor", cursor);
         }
         const { body, response } = await callApp(url, { key });
-        if (before && localScope) {
-          const after = await environment.observer?.grant(localScope);
-          if (after) {
-            const present = (fact: { kind: "present" | "absent" }) => fact.kind;
-            const reported = after.kind === "present" && after.times.erasure_completed_at != null;
-            const deadline = after.kind === "present" && after.times.erasure_deadline_at != null;
-            const transition =
-              before.kind === "present" && after.kind === "present"
-                ? `Local status changed: ${before.status === after.status ? "no" : "yes"}; disposition changed: ${before.disposition === after.disposition ? "no" : "yes"}. `
-                : "";
-            registerClientLocalReadback(
-              `Scoped local grant before/after the ordinary record request: ${present(before)}/${present(after)}. ` +
-                transition +
-                `Local erasure deadline recorded: ${deadline ? "yes" : "no"}; local completion report recorded: ${reported ? "yes" : "no"}. ` +
-                "This is not peer revocation or witnessed deletion."
-            );
-          }
+        const after = before && (await observe?.());
+        if (before && after) {
+          noteGrantReadback(before, after);
         }
-        if (response.ok) {
-          return { ...decodeRecordPage(body), status: response.status };
-        }
-        return { errorCode: errorCodeOf(body), ok: false, status: response.status };
+        return response.ok
+          ? { ...decodeRecordPage(body), status: response.status }
+          : { errorCode: errorCodeOf(body), ok: false, status: response.status };
       };
       const readPage = async (stream: string, cursor?: string) => readThrough(await seeded(), stream, cursor);
       /** An application's own route for one connection, with a JSON body as UU API's documented routes take. */
@@ -581,6 +587,39 @@ export function createUuApiAdapter(
         }
         return found?.status === "revoked" || found?.status === "expired" ? "ended" : undefined;
       };
+      const postRecovery = async ({ connectionId, grantId }: SeededGrant) => {
+        const { body, response } = await callApp(
+          new URL(
+            `/app/api/v1/connections/${encodeURIComponent(connectionId)}/lifecycle-recovery`,
+            environment.baseUrl
+          ),
+          {
+            body: JSON.stringify({ grant_id: grantId }),
+            headers: { "Content-Type": "application/json" },
+            method: "POST",
+          }
+        );
+        return { errorCode: errorCodeOf(body), ok: response.ok, status: response.status };
+      };
+
+      async function recoverGrant(grant: SeededGrant, fixtureUrl: string): Promise<AuthorizedResult> {
+        if (!(account && accountPeer)) {
+          throw missing(NO_AUTHORIZE);
+        }
+        const first = accountPeer.recoveries().length;
+        accountPeer.attach({ fixtureUrl });
+        try {
+          const posted = await postRecovery(grant);
+          const pushed = accountPeer.recoveries().at(first);
+          if (!(posted.ok && pushed)) {
+            return { ...posted, ok: false };
+          }
+          return await account.completeRecovery(pushed.requestUri);
+        } finally {
+          accountPeer.attach({ fixtureUrl: fixture.url });
+        }
+      }
+
       const asPassThroughGrant = (grant: SeededGrant): PassThroughGrant => ({
         disconnect: (disposition) => postJson(grant, "disconnect", { disposition }),
         erasureRecord: () => erasureRecordOf(grant),
@@ -623,13 +662,16 @@ export function createUuApiAdapter(
         unoffered: { readBlobSize: NO_BLOB_SIZE },
       };
       /** Open a real UU connection, then associate it with the grant the AS independently issued. */
-      const authorizeGrant = async (selection: ClientSelection): Promise<SeededGrant | undefined> => {
+      const authorizeGrant = async (
+        selection: ClientSelection,
+        issuer: CoreClientFixture = realFixture
+      ): Promise<SeededGrant | undefined> => {
         if (!account) {
           throw missing(NO_AUTHORIZE);
         }
-        const first = realFixture.issuedAuthorizations().length;
+        const first = issuer.issuedAuthorizations().length;
         const result = await account.authorize(selection);
-        const issued = realFixture.issuedAuthorizations().slice(first);
+        const issued = issuer.issuedAuthorizations().slice(first);
         if (!(result.ok && result.connectionId) || issued.length !== 1 || !issued[0]) {
           return;
         }
@@ -795,44 +837,96 @@ export function createUuApiAdapter(
                 isolatedReader(fixtureUrl, selection),
             }
           : {};
-      /**
-       * The client-role lifecycle records, from what the peer logged. UU API sends a lifecycle request only when its
-       * application uses a route, so a fresh grant is driven through the ordinary ones: ask for its lifecycle, then
-       * disconnect it with the owner's choice. The peer's own log is the one capture, and says so.
-       */
-      const lifecycleWireTrace = async () => {
+      /** Only the model and non-Account configurations need an already-issued grant for this capture. */
+      const seededWireTrace = async () => {
         const grant = await seedAnother();
         const before = fixture.requestLog().length;
         const sentBefore = environment.wireCapture?.().length ?? 0;
-        await callApp(
-          new URL(`/app/api/v1/connections/${encodeURIComponent(grant.connectionId)}/lifecycle`, environment.baseUrl)
-        );
-        // The owner chose a little earlier than the call; UU API carries that time to the AS as `reported_at`.
+        await grantViewOf(grant, true);
         const chosenAt = Date.now() - 5000;
         await postJson(grant, "disconnect", { disposition: "delete", reported_at: new Date(chosenAt).toISOString() });
-        // The grant has ended, so its tokens can no longer report: ask UU API to recover lifecycle access for it.
-        await callApp(
-          new URL(
-            `/app/api/v1/connections/${encodeURIComponent(grant.connectionId)}/lifecycle-recovery`,
-            environment.baseUrl
-          ),
-          {
-            body: JSON.stringify({ grant_id: grant.grantId }),
-            headers: { "Content-Type": "application/json" },
-            method: "POST",
-          }
-        );
+        await postRecovery(grant);
         return wireTraceFromPeerLog({
+          accountOrigin: accountPeer?.origin,
           captureId: `uu-api-peer-log-${grant.grantId}`,
+          clientCapture: environment.wireCapture?.().slice(sentBefore),
           clientId: entry?.registration.clientId ?? FIXTURE_CLIENT_ID,
+          controls: grant.controls,
           issuer: fixture.url,
           ownerChoice: { at: chosenAt, disposition: "delete" },
-          accountOrigin: accountPeer?.origin,
-          clientCapture: environment.wireCapture?.().slice(sentBefore),
-          controls: grant.controls,
           requests: fixture.requestLog().slice(before),
         });
       };
+
+      /** Drive a lost credential from a live approval through the owner's recovery and the app's resend. */
+      const lifecycleWireTrace = async () => {
+        if (!(accountPeer && entry && sources)) {
+          return await seededWireTrace();
+        }
+        const events = createCredentialCapture(entry.registration.clientId);
+        const issuer = await startClientFixture(undefined, entry.registration, undefined, undefined, {
+          accessTokenSeconds: 2,
+          onTokenIssued: events.record,
+          sources,
+        });
+        const sentBefore = environment.wireCapture?.().length ?? 0;
+        const choices = new Map<string, { at: number; disposition: "keep" | "delete" }>();
+        accountPeer.attach({ fixtureUrl: issuer.url });
+        try {
+          const kept = await authorizeGrant(entry.selection, issuer);
+          if (!kept) {
+            throw missing("An ordinary live UU approval before the keep disposition.");
+          }
+          await grantViewOf(kept, true);
+          choices.set(kept.grantId, { at: Date.now(), disposition: "keep" });
+          await postJson(kept, "disconnect", { disposition: "keep" });
+
+          const removed = await authorizeGrant({ ...entry.selection, access_mode: "single_use" }, issuer);
+          if (!removed) {
+            throw missing("An ordinary live UU approval before the delete disposition.");
+          }
+          const at = Date.now() - 5000;
+          choices.set(removed.grantId, { at, disposition: "delete" });
+          await postJson(removed, "disconnect", { disposition: "delete", reported_at: new Date(at).toISOString() });
+          const { instructionId } = await erasureRecordOf(removed);
+          const expiry = events
+            .controls()
+            .find(({ kind, grantIds }) => kind === "access" && grantIds.includes(removed.grantId))?.expiredAt;
+          if (!(instructionId && expiry !== undefined)) {
+            throw missing("An erasure instruction for the grant and an independently observed access-token deadline.");
+          }
+          // The trace compares peer receive times with issuance times, so let this short real boundary elapse.
+          await waitForBoundary(Math.max(0, expiry - Date.now()) + 5);
+          events.disableAccess(removed.grantId, issuer.disableLifecycleToken);
+          const report = {
+            grant_id: removed.grantId,
+            instruction_id: instructionId,
+            report: "completed",
+            reported_at: new Date().toISOString(),
+          };
+          await postJson(removed, "erasure-receipt", report);
+          const recovered = await recoverGrant(removed, issuer.url);
+          if (recovered.ok) {
+            await postJson(removed, "erasure-receipt", report);
+          }
+
+          return wireTraceFromPeerLog({
+            accountOrigin: accountPeer.origin,
+            approvals: events.approvalRecords(),
+            captureId: `uu-api-peer-log-${removed.grantId}`,
+            clientCapture: environment.wireCapture?.().slice(sentBefore),
+            clientId: entry.registration.clientId,
+            controls: events.controls(),
+            issuer: issuer.url,
+            ownerChoices: choices,
+            requests: issuer.requestLog(),
+          });
+        } finally {
+          accountPeer.attach({ fixtureUrl: fixture.url });
+          await issuer.close();
+        }
+      };
+
       const authorizationResultSources =
         entry && secondSource
           ? ([
@@ -923,7 +1017,11 @@ export function createUuApiAdapter(
           async reportLifecycle(handle) {
             const selected = grantAt(handle);
             selected.issuer.endGrantForReport(selected.grant.grantId);
-            await postJson(selected.grant, "erasure-receipt", { grant_id: selected.grant.grantId, report: "received" });
+            const report = { grant_id: selected.grant.grantId, report: "received" };
+            const refused = await postJson(selected.grant, "erasure-receipt", report);
+            if (!refused.ok && (await recoverGrant(selected.grant, selected.url)).ok) {
+              await postJson(selected.grant, "erasure-receipt", report);
+            }
           },
           async reapprove(handle) {
             const selected = grantAt(handle);
@@ -952,10 +1050,24 @@ export function createUuApiAdapter(
           source === undefined ? fixtureSources(entry.declaration) : sources.filter(({ id }) => id === source.id);
         return Promise.resolve({ options: { sources: offered }, registration: entry.registration });
       };
+      const appConnections = new Map<string, string>();
+      const authorize = async (selection: ClientSelection): Promise<ClientActionResult> => {
+        if (!account) {
+          throw missing(NO_AUTHORIZE);
+        }
+        const first = realFixture.issuedAuthorizations().length;
+        const result = await account.authorize(selection);
+        if (result.ok && result.connectionId) {
+          for (const { grant } of realFixture.issuedAuthorizations().slice(first)) {
+            appConnections.set(grant.grant_id, result.connectionId);
+          }
+        }
+        return result;
+      };
       const { otherApp } = environment;
       return {
         appFacingOutput: () => appOutput.slice(),
-        authorize: account ? account.authorize : () => Promise.reject(missing(NO_AUTHORIZE)),
+        authorize,
         ...(account ? { authorizationBroker: { name: "Vana Account" } } : {}),
         ...(authorizationResultSources && account
           ? { authorizationResultSources, authorizeSeparateGrants, openIssuerBoundClient }
@@ -980,6 +1092,21 @@ export function createUuApiAdapter(
         ...(entry ? { selection: entry.selection } : {}),
         ordinaryRead: () => Promise.reject(missing(NO_COPY)),
         readPage,
+        ...(account
+          ? {
+              requestLifecycleRecovery: async (grantId: string) => {
+                const live = appConnections.get(grantId);
+                if (live) {
+                  return await postRecovery({ connectionId: live, grantId });
+                }
+                const grant = await connection;
+                if (grant?.grantId !== grantId) {
+                  throw missing("The UU connection returned for the grant being recovered.");
+                }
+                return await postRecovery(grant);
+              },
+            }
+          : {}),
         // UU API answers its callers with its own envelope. It keeps the peer's status for the errors it passes
         // through, and settles a 401 or a 5xx through the grant lifecycle first.
         surfacesPeerOutcome: UU_PEER_OUTCOME,

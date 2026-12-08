@@ -4,11 +4,13 @@
 import { createHash } from "node:crypto";
 import { appendFileSync, readFileSync } from "node:fs";
 import type { ClientRequest } from "../harness/client-adapter.ts";
+import type { FixtureTokenIssuance } from "../harness/client-oauth.ts";
 import { FIXTURE_AS_PATHS } from "../harness/evidence-routes.ts";
 import type {
   CredentialControl,
   LifecycleForm,
   LifecycleWireTrace,
+  RecoveryApproval,
   WireClaims,
 } from "../harness/lifecycle-wire-trace.ts";
 import { claimsDigest } from "../harness/lifecycle-wire-trace.ts";
@@ -27,6 +29,83 @@ export function issuedCredential(
   token: string
 ): CredentialControl {
   return { ...fields, id: credentialId(token), tokenSha256: sha256(token) };
+}
+
+interface Issued {
+  readonly control: CredentialControl;
+  readonly token: string;
+}
+const RECOVERY_DETAIL = "https://pdpp.dev/grant-lifecycle";
+
+function issuedScope(details: readonly Record<string, unknown>[]) {
+  const dataGrantIds = details.flatMap((detail) => {
+    const id = (detail.grant as { grant_id?: unknown } | undefined)?.grant_id;
+    return typeof id === "string" ? [id] : [];
+  });
+  const recovery = details.find((detail) => detail.type === RECOVERY_DETAIL);
+  const recoveredIds = Array.isArray(recovery?.grant_ids)
+    ? recovery.grant_ids.filter((id): id is string => typeof id === "string")
+    : [];
+  return { dataGrantIds, recovery, grantIds: recovery ? recoveredIds : dataGrantIds };
+}
+
+export function createCredentialCapture(clientId: string) {
+  const credentials = new Map<string, Issued>();
+  const approvals: RecoveryApproval[] = [];
+
+  function record({ approvedRecoveryGrantIds, issuedAt, response }: FixtureTokenIssuance): void {
+    const details: unknown = response.authorization_details;
+    if (!(Array.isArray(details) && typeof response.access_token === "string")) {
+      return;
+    }
+    const { dataGrantIds, recovery, grantIds } = issuedScope(details);
+    if (grantIds.length === 0) {
+      return;
+    }
+    const base = { clientId, clientType: "public", grantIds, issuedAt } as const;
+    const expiredAt = typeof response.expires_in === "number" ? issuedAt + response.expires_in * 1000 : undefined;
+    const control = issuedCredential(
+      {
+        ...base,
+        ...(expiredAt === undefined ? {} : { expiredAt }),
+        kind: recovery ? "recovery" : "access",
+      },
+      response.access_token
+    );
+    credentials.set(control.id, { control, token: response.access_token });
+    if (typeof response.refresh_token === "string") {
+      const refresh = issuedCredential({ ...base, kind: "refresh" }, response.refresh_token);
+      if (!credentials.has(refresh.id)) {
+        credentials.set(refresh.id, { control: refresh, token: response.refresh_token });
+      }
+    }
+    if (recovery) {
+      approvals.push({
+        approvalId: `approval-${approvals.length}`,
+        approvedGrantIds: approvedRecoveryGrantIds ?? [],
+        clientId,
+        dataGrantIdsCreated: dataGrantIds,
+        issuedAt,
+        readAuthority: dataGrantIds.length > 0,
+        recoveryCredentialId: control.id,
+        refreshTokenIssued: typeof response.refresh_token === "string",
+      });
+    }
+  }
+
+  return {
+    approvalRecords: () => approvals.slice(),
+    controls: () => [...credentials.values()].map(({ control }) => control),
+    disableAccess(grantId: string, disable: (token: string) => void) {
+      for (const [id, issued] of credentials) {
+        if (issued.control.kind === "access" && issued.control.grantIds.includes(grantId)) {
+          disable(issued.token);
+          credentials.set(id, { ...issued, control: { ...issued.control, disabledAt: epochNow() } });
+        }
+      }
+    },
+    record,
+  };
 }
 
 function lifecycleClaims(url: string, contentType: string, params: URLSearchParams): WireClaims {
@@ -157,7 +236,7 @@ export function captureUuFetch(path: string): () => void {
         const error = typeof code === "string" && OAUTH_ERROR.test(code) ? code : undefined;
         append({
           credentialId: row.credentialId,
-          decoded: typeof body === "object" && body !== null,
+          decoded: typeof body === "object" && body !== null && ("grants" in body || error !== undefined),
           ...(error === undefined ? {} : { error }),
           kind: "response",
           sentAt: row.sentAt,
@@ -195,6 +274,7 @@ export function readUuWireCapture(path: string): readonly UuWireCapture[] {
 
 export interface PeerWireInput {
   readonly accountOrigin?: string | undefined;
+  readonly approvals?: readonly RecoveryApproval[];
   readonly captureId: string;
   readonly clientCapture?: readonly UuWireCapture[] | undefined;
   readonly clientId: string;
@@ -202,6 +282,7 @@ export interface PeerWireInput {
   /** The stand-in AS's origin, its issuer. */
   readonly issuer: string;
   readonly ownerChoice?: { readonly at?: number; readonly disposition: "keep" | "delete" };
+  readonly ownerChoices?: ReadonlyMap<string, NonNullable<PeerWireInput["ownerChoice"]>>;
   readonly requests: readonly ClientRequest[];
 }
 
@@ -211,13 +292,16 @@ export function wireTraceFromPeerLog({
   issuer,
   accountOrigin,
   ownerChoice,
+  ownerChoices,
+  approvals = [],
   controls = [],
   clientCapture = [],
   requests,
 }: PeerWireInput): LifecycleWireTrace {
   const endpoint = `${issuer}${FIXTURE_AS_PATHS.lifecycle}`;
   const sends = clientCapture.filter(
-    (row): row is LifecycleSend => row.kind === "lifecycle" && row.claims.url === endpoint
+    (row): row is LifecycleSend =>
+      row.kind === "lifecycle" && (row.claims.url === endpoint || controls.some(({ id }) => row.credentialId === id))
   );
   const decisions = requests.flatMap((request, index) => {
     if (
@@ -275,22 +359,29 @@ export function wireTraceFromPeerLog({
     ];
   });
   return {
-    approvals: [],
-    clientRevocations: clientCapture.flatMap((row, index) =>
-      row.kind === "revocation" && row.url === `${issuer}${FIXTURE_AS_PATHS.revocation}`
+    approvals,
+    clientRevocations: clientCapture.flatMap((row, index) => {
+      const choice =
+        row.kind === "revocation"
+          ? (controls
+              .find(({ id }) => id === row.credentialId)
+              ?.grantIds.flatMap((grantId) => ownerChoices?.get(grantId) ?? [])
+              .at(0) ?? ownerChoice)
+          : undefined;
+      return row.kind === "revocation" && row.url === `${issuer}${FIXTURE_AS_PATHS.revocation}`
         ? [
             {
               clientId,
-              ...(ownerChoice ? { ownerChoice: ownerChoice.disposition } : {}),
-              ...(ownerChoice?.at === undefined ? {} : { ownerChoiceAt: ownerChoice.at }),
+              ...(choice ? { ownerChoice: choice.disposition } : {}),
+              ...(choice?.at === undefined ? {} : { ownerChoiceAt: choice.at }),
               ...(row.pdppDisposition === null ? {} : { pdppDisposition: row.pdppDisposition }),
               ...(row.reportedAt === null ? {} : { reportedAt: row.reportedAt }),
               requestId: `revocation-${index}`,
               sentAt: row.sentAt,
             },
           ]
-        : []
-    ),
+        : [];
+    }),
     configuration: { endpoint, issuer },
     controls,
     decisions: decisions.map(({ decision }) => decision),
