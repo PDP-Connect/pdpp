@@ -71,7 +71,7 @@ const keys = (value: unknown) => Object.keys(object(value));
 const sameSet = (a: readonly string[], b: readonly string[]) =>
   a.length === b.length && a.every((value) => b.includes(value));
 
-const endpoints = defineCase("query-endpoints-and-owner-delete", ["RS-1", "8.L2071a"], async (family) => {
+const endpoints = defineCase("query-endpoints-and-owner-delete", ["RS-1"], async (family) => {
   const { instances, records, streams: names } = family.fixture.cast;
   const seen = new Observation("Core query endpoints and owner delete", true);
   const { token } = await grantOf(family, [
@@ -1036,9 +1036,85 @@ const metadataTruth = defineCase(
     return { byRecord: { "8.L2045a": kinds.outcome(), "8.L2046a": selfExport.outcome() } };
   }
 );
+async function compareStreamCounts(
+  family: ResourcesFamily,
+  seen: Observation,
+  bearer: string,
+  expected: readonly string[],
+  label: string
+) {
+  const listing = await seen.get(family, "/streams", { token: bearer });
+  const streamItems = dataOf(listing);
+  const names = streamItems.map((row) => row.name).filter((name) => typeof name === "string");
+  const listDecoded = decodedListReply(listing);
+  seen.expectDecision(
+    resourceDecision(
+      listing,
+      () =>
+        listDecoded &&
+        names.length === streamItems.length &&
+        new Set(names).size === names.length &&
+        sameSet(names, expected) &&
+        object(listing.json).object === "list",
+      `decoded ${label} stream listing`,
+      listDecoded
+    ),
+    `The ${label} listing names exactly the expected streams.`,
+    `The ${label} listing disagrees with the authorized stream set.`
+  );
+  for (const name of expected) {
+    const item = streamItems.find((row) => row.name === name);
+    if (!item) {
+      continue;
+    }
+    const count = item.record_count;
+    if (typeof count !== "number" || !Number.isSafeInteger(count) || count < 0) {
+      seen.expect(false, "", `The ${label} listing returned an invalid record count.`, [listing]);
+      continue;
+    }
+    // biome-ignore lint/performance/noAwaitInLoops: retain the fixture order in the count evidence.
+    const page = await seen.get(family, `/streams/${encodeURIComponent(name)}/records`, {
+      token: bearer,
+      query: { limit: "100" },
+    });
+    const pageBody = object(page.json);
+    if (decodedListReply(page) && pageBody.has_more === true) {
+      seen.unresolved(`the complete ${label} record list, not just its first page`);
+      continue;
+    }
+    const complete = decodedListReply(page) && pageBody.has_more === false;
+    seen.expectDecision(
+      resourceDecision(
+        page,
+        () => complete && dataOf(page).length === count,
+        `complete ${label} record list`,
+        complete
+      ),
+      `The ${label} stream count matches the accessible records.`,
+      `The ${label} stream count does not match the accessible records.`
+    );
+  }
+}
+
+const streamCountScopes = defineCase("stream-list-counts-match-token-scope", ["8.L2071a"], async (family) => {
+  const seen = new Observation("Stream listing count and token scopes", true);
+  const { instances, streams } = family.fixture.cast;
+  const granted = await grantOf(family, [{ name: streams.primary, fields: ["id"], instanceIds: [instances.first] }]);
+  await compareStreamCounts(family, seen, granted.token, [streams.primary], "client");
+  const {
+    ownerToken,
+    fixture: { ownerStreams },
+  } = family;
+  if (!(ownerToken && ownerStreams)) {
+    return seen.unobservable("An owner credential and independently arranged stream inventory for its store");
+  }
+  await compareStreamCounts(family, seen, ownerToken, ownerStreams, "owner");
+  return seen.outcome();
+});
 
 export const ACCESS_CASES: readonly FamilyCase<"resources">[] = [
   endpoints,
+  streamCountScopes,
   enforcement,
   oneGrant,
   predicate,

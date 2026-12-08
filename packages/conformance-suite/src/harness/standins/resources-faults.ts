@@ -162,6 +162,25 @@ export const FAULTS: Readonly<Record<ResourceFault, Fault>> = {
   // The delete route answers 404 inside the stand-in itself.
   "RS-1": () => undefined,
 
+  // Overcount one owner stream and disclose the wrong stream to a single-stream client.
+  "8.L2071a": ({ exchange, names, owner, reply }) => {
+    const body = parsed(reply);
+    if (exchange.path !== "/v1/streams" || reply.status !== 200 || !Array.isArray(body.data)) {
+      return;
+    }
+    if (owner) {
+      return withJson(reply, {
+        ...body,
+        data: body.data.map((row, index) =>
+          index === 0 ? { ...row, record_count: Number(row.record_count) + 1 } : row
+        ),
+      });
+    }
+    return body.data.length === 1 && body.data[0]?.name === names.streams.primary
+      ? withJson(reply, { ...body, data: [{ ...body.data[0], name: names.streams.unrelated }] })
+      : undefined;
+  },
+
   // Enforcement uses a grant over every stream, instance and resource (the grant's own fields
   // and time range are kept: those are different requirements).
   "RS-2a": async ({ exchange, forward, token, widen }) => {

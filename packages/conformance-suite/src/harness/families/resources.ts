@@ -317,6 +317,8 @@ export interface ResourcesFamily extends ConformanceFamily<"resources", Resource
     readonly evidenceProfile?: { readonly type: string };
     readonly sourceId: string;
     readonly ownerQuery?: OwnerQueryFixture;
+    /** Complete set of stream names in the owner bearer’s fixture store, when arranged independently. */
+    readonly ownerStreams?: readonly string[];
     /**
      * The instances this store really holds, when it holds fewer than the cast names (a server with one
      * instance per source holds only `cast.instances.first`). Absent means every instance in the cast.
@@ -408,6 +410,7 @@ export type ResourceFault =
   | "RS-15a"
   | "RS-16a"
   | "RS-22a"
+  | "8.L2071a"
   | "8.L2107a"
   | "RS-23a"
   | "RS-23e"
@@ -524,6 +527,7 @@ export const RESOURCE_FAULTS = [
   "RS-14",
   "RS-15a",
   "RS-16a",
+  "8.L2071a",
   "8.L2107a",
   "RS-22a",
   "RS-23a",

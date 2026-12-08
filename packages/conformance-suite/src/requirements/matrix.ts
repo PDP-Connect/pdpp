@@ -10957,12 +10957,12 @@ const SECTION_8: readonly ClauseEntry[] = [
     observable: "black-box-http",
     partial: {
       "resource-server": {
-        scope: "distinct",
-        reason: "A stream list read with an owner token and with a client token, to compare record counts.",
+        scope: "sample",
+        reason: "An owner-scoped store and a single-stream client are sampled with complete record pages.",
       },
     },
-    caseIds: ["RS-1/list-streams-envelope"],
-    gapNote: "Checks the list representation. Record counts and both token scopes are unobserved.",
+    caseIds: ["RS-1/list-streams-envelope", "8.L2071a/stream-list-counts-match-token-scope"],
+    gapNote: "Checks stream membership and record counts on the sampled owner and client scopes.",
   },
   {
     clauseId: "8.9-1",

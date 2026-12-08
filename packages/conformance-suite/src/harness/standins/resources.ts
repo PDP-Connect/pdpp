@@ -425,6 +425,7 @@ export async function startResourceStandIn(
     fixture: {
       sourceId: SOURCE_ID,
       ownerQuery: owned.fixture,
+      ownerStreams: owned.declarations.map(({ name }) => name),
       ...(attester ? { evidenceProfile: { type: SHAPE_PROFILE } } : {}),
       cast: seeded.cast,
       streams: seeded.streamFixtures,
