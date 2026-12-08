@@ -273,6 +273,15 @@ export interface ResourcesFamily extends ConformanceFamily<"resources", Resource
   grant: (streams: readonly ResourceStreamSelection[]) => Promise<ResourceGrant>;
   /** The RS-to-AS introspection capture, when the deployment can record it. */
   readonly introspection?: ResourceIntrospectionFacet;
+  /** Use the profile's normal producer path and independently read the disposable fixture's owner surface.
+   * Return null unless that path accepted the initial insert and received a valid same-key write with different data.
+   * Bind both owner reads to that fixture identity; never return text, keys, or credentials.
+   */
+  readonly observeAppendOnlyConflict?: () => Promise<{
+    readonly producerReportedConflict: boolean;
+    readonly ownerBefore: boolean | null;
+    readonly ownerAfter: boolean | null;
+  } | null>;
   /** Owner bearer for this store, when the adapter issues one. */
   readonly ownerToken?: string;
   /** An ordinary protected endpoint for testing the authentication challenge. */
