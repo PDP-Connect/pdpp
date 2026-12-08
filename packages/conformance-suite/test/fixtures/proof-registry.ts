@@ -39,6 +39,16 @@ import { TOKEN_LIFECYCLE_CASES } from "../../src/tests/token-lifecycle.ts";
 import { HELD_DATA_PROOFS } from "./held-data-deployment-proofs.ts";
 import { LIFECYCLE_PROOFS } from "./lifecycle-deployment-proofs.ts";
 
+// This proof exercises the source-artifact family registry, not the legacy ALL_CASES list.
+export const SOURCE_ARTIFACT_PLATFORM_PROOFS = [
+  {
+    caseId: "4.8-1/uses-reserved-source-timestamp-names",
+    proof: "source-reserved-names.test.ts",
+    fault: "4.8-1",
+    unaffected: "4.6-3/primary-key-string-types",
+  },
+] as const;
+
 // The focused family tests run these seeds and check the neighboring verdicts.
 export const FAMILY_AUDIT_PROOFS = {
   cursorPosition: { record: "RS-21c", defect: "readable-position", permitted: "deterministic-opaque" },

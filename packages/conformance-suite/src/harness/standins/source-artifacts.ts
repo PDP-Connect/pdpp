@@ -1,7 +1,11 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import type { SourceArtifactFault, SourceArtifactStandIn } from "../families/source-artifacts.ts";
+import type {
+  SourceArtifactFault,
+  SourceArtifactPlatformFault,
+  SourceArtifactStandIn,
+} from "../families/source-artifacts.ts";
 
 // biome-ignore lint/suspicious/noExplicitAny: faults edit arbitrary nested members of a declaration under test.
 type Json = Record<string, any>;
@@ -41,6 +45,7 @@ export function cleanSourceDeclaration(): Json {
           type: "object",
           properties: {
             id: { type: "string" },
+            source_created_at: { type: "string", format: "date-time" },
             updated_at: { type: ["string", "null"], format: "date-time" },
             tags: { type: "array", items: { $ref: "#/$defs/tag" } },
           },
@@ -64,7 +69,13 @@ export function cleanSourceDeclaration(): Json {
   };
 }
 
-const edits: Readonly<Record<SourceArtifactFault, (declaration: Json) => void>> = {
+type Fault = SourceArtifactFault | SourceArtifactPlatformFault;
+const edits: Readonly<Record<Fault, (declaration: Json) => void>> = {
+  "4.8-1": (d) => {
+    const properties = d.streams[0].schema.properties;
+    properties.created_at = properties.source_created_at;
+    Reflect.deleteProperty(properties, "source_created_at");
+  },
   "4.6-3": (d) => {
     d.streams[0].schema.properties.id.type = "integer";
   },
@@ -121,8 +132,8 @@ const edits: Readonly<Record<SourceArtifactFault, (declaration: Json) => void>> 
   },
 };
 
-export function createSourceArtifactStandIn(): SourceArtifactStandIn {
-  let active: SourceArtifactFault | undefined;
+export function createSourceArtifactStandIn(platformFieldNames?: readonly string[]): SourceArtifactStandIn {
+  let active: Fault | undefined;
   const read = () => {
     const declaration = cleanSourceDeclaration();
     if (active !== undefined) {
@@ -132,6 +143,7 @@ export function createSourceArtifactStandIn(): SourceArtifactStandIn {
   };
   return {
     kind: "sourceArtifacts",
+    ...(platformFieldNames === undefined ? {} : { platformFieldNames }),
     limits: ["Synthetic declaration only; publisher process and record contents are not observed."],
     fault(id) {
       active = id;
