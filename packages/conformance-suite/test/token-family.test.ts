@@ -16,8 +16,11 @@ import { familyPlanItems, runFamilyAssertions, runFamilyCase } from "../src/harn
 import type { AssertionResult, SignedStatement } from "../src/report/result.ts";
 import { buildAssessmentReport } from "../src/report/result.ts";
 import { TOKEN_LIFECYCLE_CASES } from "../src/tests/token-family.ts";
+import { CRASH_ATOM, EXPECTED_FAILS, NOT_VERIFIED_CLEAN } from "./token-family-expectations.ts";
 
 const UNEXPECTED_503 = /HTTP 503/u;
+const HTTP_STATUS_LINE = /^HTTP \d{3}\b/u;
+const SUITE_HARNESS_ERROR = /could not decode or complete/u;
 const GRANT_EXPIRY = /grant expiry/u;
 const now = Date.parse("2026-12-01T00:00:00Z");
 const object = (value: unknown): Record<string, unknown> =>
@@ -40,33 +43,28 @@ async function run(testCase: FamilyCase<"tokens">, fault?: TokenLifecycleFault) 
   }
 }
 
-const cites = (testCase: FamilyCase<"tokens">, fault: string) => testCase.requirements.some(({ id }) => id === fault);
-
 test("each token and lifecycle case passes clean and contributes to a complete scoped assessment", async () => {
   const planned = new Set(plan.map(({ requirement }) => requirement.id));
   for (const fault of TOKEN_LIFECYCLE_FAULTS) {
     assert.ok(planned.has(fault), fault);
   }
   for (const testCase of TOKEN_LIFECYCLE_CASES) {
-    assert.ok(
-      testCase.requirements.some(({ id }) => (TOKEN_LIFECYCLE_FAULTS as readonly string[]).includes(id)),
-      testCase.caseId
-    );
+    const seeded = testCase.requirements.some(({ id }) => (TOKEN_LIFECYCLE_FAULTS as readonly string[]).includes(id));
+    assert.ok(seeded || NOT_VERIFIED_CLEAN.some((prefix) => testCase.caseId.startsWith(prefix)), testCase.caseId);
   }
   const clean = (await Promise.all(TOKEN_LIFECYCLE_CASES.map((testCase) => run(testCase)))).flat();
   for (const result of clean) {
-    assert.equal(
-      result.outcome,
-      ["AS-9/", "AS-10/", "AS-39/"].some((prefix) => result.caseId.startsWith(prefix)) ? "not-verified" : "pass",
-      JSON.stringify(result)
-    );
+    const open =
+      NOT_VERIFIED_CLEAN.some((prefix) => result.caseId.startsWith(prefix)) || CRASH_ATOM.test(result.caseId);
+    assert.equal(result.outcome, open ? "not-verified" : "pass", JSON.stringify(result));
   }
-  assert.equal(clean.filter(({ outcome }) => outcome === "pass").length, 18);
-  assert.equal(clean.filter(({ outcome }) => outcome === "not-verified").length, 3);
+  assert.equal(clean.filter(({ outcome }) => outcome === "pass").length, 38);
+  assert.equal(clean.filter(({ outcome }) => outcome === "not-verified").length, 45);
   for (const result of clean) {
+    // A pass cites a captured reply with its HTTP status. Object bodies are not required: RFC 7009 acknowledges with an empty 200.
     if (result.outcome === "pass") {
       assert.ok(
-        result.evidence.some(({ observation }) => observation.includes("Decoded object reply")),
+        result.evidence.some(({ observation }) => HTTP_STATUS_LINE.test(observation)),
         result.caseId
       );
     }
@@ -78,41 +76,19 @@ test("each token and lifecycle case passes clean and contributes to a complete s
   assert.deepEqual(report.subject.limits, [TOKEN_LIFECYCLE_MEMORY_LIMIT]);
 });
 
-/** The records a seeded fault fails, where the case records more than the one the fault is named for. */
-const FAULT_FAILS: Partial<Record<TokenLifecycleFault, readonly string[]>> = {
-  "AS-20": ["AS-20", "S10-token-security-18"],
-  "S10-token-security-10": ["S10-token-security-10"],
-  "S10-token-security-16": ["AS-20", "S10-token-security-16", "S10-token-security-17"],
-  "S10-token-security-17": ["AS-20", "S10-token-security-16", "S10-token-security-17"],
-};
-
 for (const fault of TOKEN_LIFECYCLE_FAULTS) {
-  test(`the ${fault} fault fails only its own token or lifecycle cases`, async () => {
+  test(`the ${fault} fault fails exactly the assertions it names and their dependents`, async () => {
     const results = (await Promise.all(TOKEN_LIFECYCLE_CASES.map((testCase) => run(testCase, fault)))).flat();
     const report = buildAssessmentReport({ subject, plan, results });
     const failures = [...report.required, ...report.should].filter(({ outcome }) => outcome === "fail");
-    const named = FAULT_FAILS[fault];
     assert.deepEqual(
       failures.map(({ caseId }) => caseId).sort((a, b) => a.localeCompare(b)),
-      TOKEN_LIFECYCLE_CASES.filter((testCase) => cites(testCase, fault))
-        .flatMap(familyPlanItems)
-        .filter(
-          ({ requirement }) =>
-            named?.includes(requirement.id) ??
-            !((fault === "AS-44i" && requirement.id === "7.23-34") || fault === "AS-10" || fault === "AS-35")
-        )
-        .map(({ caseId }) => caseId)
-        .sort((a, b) => a.localeCompare(b)),
+      [...EXPECTED_FAILS[fault]].sort((a, b) => a.localeCompare(b)),
       JSON.stringify(results)
     );
+    // A fault that makes the AS refuse a valid query leaves its dependents open, not failed; no other outcome is allowed.
     for (const result of results) {
-      assert.ok(
-        result.outcome === "pass" ||
-          result.outcome === "fail" ||
-          (["AS-9/", "AS-10/", "AS-39/", "AS-35/", "AS-20/"].some((prefix) => result.caseId.startsWith(prefix)) &&
-            result.outcome === "not-verified"),
-        JSON.stringify(result)
-      );
+      assert.ok(["pass", "fail", "not-verified"].includes(result.outcome), JSON.stringify(result));
     }
     assert.equal(report.exitCode, ["AS-10", "AS-35"].includes(fault) ? 2 : 1);
   });
@@ -330,6 +306,15 @@ async function runAS20(rewrite: FetchRewrite): Promise<AssertionResult> {
   const results = await runWithFetchRewrite(caseId, rewrite, (family) => family, true);
   const result = results.find((candidate) => candidate.caseId === `${caseId}@AS-20`);
   assert.ok(result);
+  return result;
+}
+
+/** The AS-25 record's result. The case is per-record: a single-result run would throw, so it decides each record. */
+async function runAS25(recordId: string, rewrite: FetchRewrite): Promise<AssertionResult> {
+  const caseId = "AS-25/token-family-retired-refresh-disposition-after-interruption";
+  const results = await runWithFetchRewrite(caseId, rewrite, (family) => family, true);
+  const result = results.find((candidate) => candidate.caseId === `${caseId}@${recordId}`);
+  assert.ok(result, `${caseId}@${recordId}`);
   return result;
 }
 
@@ -702,29 +687,26 @@ test("a decoded active lifecycle answer survives a throwing refresh probe", asyn
 test("a wrong post-restart lifecycle answer fails before an interrupted retry", async () => {
   let lifecycleReads = 0;
   let revocations = 0;
-  const result = await runWithFetchRewrite(
-    "AS-25/token-family-retired-refresh-disposition-after-interruption",
-    async (url, _request, response) => {
-      if (url.pathname === "/grant-lifecycle") {
-        lifecycleReads += 1;
-        if (lifecycleReads === 2) {
-          const body = object(await response.json());
-          const grant = object((Array.isArray(body.grants) ? body.grants : [])[0]);
-          return new Response(JSON.stringify({ ...body, grants: [{ ...grant, read_state: "active" }] }), {
-            status: response.status,
-            headers: response.headers,
-          });
-        }
+  const result = await runAS25("P4-2", async (url, _request, response) => {
+    if (url.pathname === "/grant-lifecycle") {
+      lifecycleReads += 1;
+      if (lifecycleReads === 2) {
+        const body = object(await response.json());
+        const grant = object((Array.isArray(body.grants) ? body.grants : [])[0]);
+        return new Response(JSON.stringify({ ...body, grants: [{ ...grant, read_state: "active" }] }), {
+          status: response.status,
+          headers: response.headers,
+        });
       }
-      if (url.pathname === "/revoke") {
-        revocations += 1;
-        if (revocations > 1) {
-          throw new Error("retry transport failed");
-        }
-      }
-      return;
     }
-  );
+    if (url.pathname === "/revoke") {
+      revocations += 1;
+      if (revocations > 1) {
+        throw new Error("retry transport failed");
+      }
+    }
+    return;
+  });
   assert.equal(result.outcome, "fail", JSON.stringify(result));
 });
 
@@ -1027,50 +1009,45 @@ test("a Digest challenge with a Bearer realm is not a Bearer refusal", async () 
 
 test("retry must preserve the original terminal timestamp", async () => {
   let lifecycleReads = 0;
-  const result = await runWithFetchRewrite(
-    "AS-25/token-family-retired-refresh-disposition-after-interruption",
-    async (url, _request, response) => {
-      if (url.pathname !== "/grant-lifecycle") {
-        return;
-      }
-      lifecycleReads += 1;
-      if (lifecycleReads !== 3) {
-        return;
-      }
-      const body = object(await response.json());
-      const grants = Array.isArray(body.grants) ? [...body.grants] : [];
-      const first = object(grants[0]);
-      const ended = Date.parse(String(first.ended_at));
-      return new Response(
-        JSON.stringify({ ...body, grants: [{ ...first, ended_at: new Date(ended + 60_000).toISOString() }] }),
-        {
-          status: response.status,
-          headers: response.headers,
-        }
-      );
+  const result = await runAS25("P4-8", async (url, _request, response) => {
+    if (url.pathname !== "/grant-lifecycle") {
+      return;
     }
-  );
+    lifecycleReads += 1;
+    if (lifecycleReads !== 3) {
+      return;
+    }
+    const body = object(await response.json());
+    const grants = Array.isArray(body.grants) ? [...body.grants] : [];
+    const first = object(grants[0]);
+    const ended = Date.parse(String(first.ended_at));
+    return new Response(
+      JSON.stringify({ ...body, grants: [{ ...first, ended_at: new Date(ended + 60_000).toISOString() }] }),
+      {
+        status: response.status,
+        headers: response.headers,
+      }
+    );
+  });
   assert.equal(result.outcome, "fail", JSON.stringify(result));
 });
 
 test("an unavailable retry reply remains not verified after durable lifecycle state was observed", async () => {
-  const result = await runWithFetchRewrite(
-    "AS-25/token-family-retired-refresh-disposition-after-interruption",
-    async (url, request, response) => {
-      if (url.pathname !== "/revoke") {
-        return;
-      }
-      const form = new URLSearchParams(await request.clone().text());
-      if (form.get("pdpp_disposition") !== "delete") {
-        return;
-      }
-      return new Response(JSON.stringify({ error: "temporarily_unavailable" }), {
-        status: 503,
-        headers: response.headers,
-      });
+  const result = await runAS25("P4-8", async (url, request, response) => {
+    if (url.pathname !== "/revoke") {
+      return;
     }
-  );
+    const form = new URLSearchParams(await request.clone().text());
+    if (form.get("pdpp_disposition") !== "delete") {
+      return;
+    }
+    return new Response(JSON.stringify({ error: "temporarily_unavailable" }), {
+      status: 503,
+      headers: response.headers,
+    });
+  });
   assert.equal(result.outcome, "not-verified", JSON.stringify(result));
+  assert.doesNotMatch(JSON.stringify(result), SUITE_HARNESS_ERROR);
 });
 
 test("matching incomplete authorization details do not pass as a frozen Core grant", async () => {

@@ -26,9 +26,10 @@ const OBSERVED = [
   "7.24-4",
   "7.24-5",
   "7.24-6",
+  "7.23-36b",
 ];
 /** Records the stand-ins cannot express: each is listed Not verified with its named input. */
-const UNOBSERVED = ["AS-37b", "AS-42f", "7.23-36", "7.23-36b", "7.23-37"];
+const UNOBSERVED = ["AS-37b", "AS-42f", "7.23-36", "7.23-37"];
 
 const cited = new Map<string, string[]>();
 for (const testCase of registeredFamilyCaseList()) {
