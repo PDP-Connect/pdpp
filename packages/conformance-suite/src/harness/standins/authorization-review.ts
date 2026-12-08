@@ -5,7 +5,7 @@ import { parse } from "bcp-47";
 import type { Detail, FixtureStreamGrant } from "../client-selection.ts";
 import { object } from "../client-selection.ts";
 import type { AuthorizationFault, AuthorizationReviewTerms } from "../families/authorization.ts";
-import type { DeclarationLabel, DisclosureStatement, IdentityNames } from "../selection-fixture.ts";
+import type { DeclarationLabel, DisclosureFacet, DisclosureStatement, IdentityNames } from "../selection-fixture.ts";
 import { SELECTION_FIXTURE as FIXTURE, DECLARATION_SELECTION_FIXTURE as SEEDS } from "../selection-fixture.ts";
 
 const labels = { en: "Fixture library", es: "Biblioteca de prueba", FR: "Bibliothèque de test" } as const;
@@ -61,6 +61,28 @@ function displayLinks(display: Detail | undefined): Record<string, string> {
   return links;
 }
 
+/**
+ * The post-ending statement each seeded disclosure fault omits. Each entry is the one facet that the Core
+ * record named by the fault (6.R1288-1 through 6.R1297-1) requires the final review to show.
+ */
+const OMITTED_DISCLOSURE: Partial<Record<AuthorizationFault, DisclosureFacet>> = {
+  "AS-45": "attempt-not-answer",
+  "6.R1288-1": "keep-use-for-purpose",
+  "6.R1291-1": "deletion-any-time",
+  "6.R1292-1": "learns-on-answer",
+  "6.R1293-1": "attempt-not-answer",
+  "6.R1294-1": "not-running-does-not-check",
+  "6.R1295-1": "outage-keeps-indefinitely",
+  "6.R1297-1": "erasure-scope",
+};
+
+/** Core 6.R1298-1: the owner can decline a grant that states no retention limit; the fault leaves that out. */
+function unlimitedRetentionText(fault?: AuthorizationFault): string {
+  return fault === "6.R1298-1"
+    ? "There is no stated retention limit. The app may keep the data until it receives a deletion request."
+    : "There is no stated retention limit. You can decline this request, or the app may keep the data until it receives a deletion request.";
+}
+
 function disclosure(retention: unknown, fault?: AuthorizationFault): readonly DisclosureStatement[] {
   const limit = object(retention);
   const terms: DisclosureStatement[] = [
@@ -74,7 +96,7 @@ function disclosure(retention: unknown, fault?: AuthorizationFault): readonly Di
       language: "en",
       text: limit
         ? `The app committed to a ${limit.max_duration} retention limit and will ${limit.on_expiry} the data at the limit.`
-        : "There is no stated retention limit. You can decline this request, or the app may keep the data until it receives a deletion request.",
+        : unlimitedRetentionText(fault),
     },
     {
       facet: "deletion-any-time",
@@ -111,8 +133,14 @@ function disclosure(retention: unknown, fault?: AuthorizationFault): readonly Di
           } as const,
         ]),
   ];
+  // Core 6.R1286-1: the fault leaves the whole held-data section out of the final review.
+  // Core 6.R1290-1: the fault leaves out whichever retention statement applies to the grant.
+  const omitted = (facet: DisclosureFacet | undefined): boolean =>
+    fault === "6.R1286-1" ||
+    (fault === "6.R1290-1" && (facet === "retention-limit-bounds" || facet === "no-retention-limit")) ||
+    (fault !== undefined && OMITTED_DISCLOSURE[fault] === facet);
   return [
-    ...terms.filter(({ facet }) => !(fault === "AS-45" && facet === "attempt-not-answer")),
+    ...terms.filter(({ facet }) => !omitted(facet)),
     ...(fault === "AS-56a"
       ? []
       : [
