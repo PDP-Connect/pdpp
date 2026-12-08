@@ -768,70 +768,74 @@ export const AUTHORIZATION_GRANT_CASES = [
     );
   }),
 
-  defineAuthorizationCase(["AS-11a", "AS-11b", "AS-11c", "4.6-7a", "7-1403-4", "7-1403-5"], "canonical-resource-keys", async (family) => {
-    const client = await oauth(family);
-    const { stream: name, key: fields, components } = SEEDS.compound;
-    const withResource = (key: string) => selection({ streams: [{ name, fields, resources: [key] }] });
-    const canonical = JSON.stringify(components);
-    const ordinary = await issue(family, withResource(canonical));
-    const literal = await issue(family, withResource(PERCENT_LITERAL_RESOURCE));
-    const bad = await Promise.all(
-      [JSON.stringify(components, null, 1), JSON.stringify([components[0], 2]), JSON.stringify([components[0]])].map(
-        async (key) => publicRefusal(await client.submit([withResource(key)]))
-      )
-    );
-    // 7-1403-4: the issued resources stay the canonical key strings. 7-1403-5: resources appear only on a stream with
-    // exactly one instance handle. Core 4.6-7a: resources[] entries come back as the canonical key string and are never
-    // percent-decoded. All three are read from the two issued grants that carry resources.
-    const kept =
-      isDeepStrictEqual(stream(ordinary.grant).resources, [canonical]) &&
-      isDeepStrictEqual(stream(literal.grant).resources, [PERCENT_LITERAL_RESOURCE]);
-    const oneHandle = [ordinary.grant, literal.grant].every((grant) => {
-      const row = stream(grant);
-      return row.resources === undefined || (Array.isArray(row.instance_ids) && row.instance_ids.length === 1);
-    });
-    const evidence = await exchangeEvidence(ordinary.response, literal.response);
-    const whole = observed(
-      "PAR and OAuth results against the two-component key declaration",
-      kept && bad.every(Boolean),
-      "Canonical resource keys remain literal, and wrong arity, type and serialization are refused.",
-      "A compound key changed during issuance or a noncanonical spelling reached review."
-    );
-    return {
-      byRecord: {
-        "AS-11a": withExchangeEvidence(whole, evidence),
-        "AS-11b": withExchangeEvidence(whole, evidence),
-        "AS-11c": withExchangeEvidence(whole, evidence),
-        "4.6-7a": withExchangeEvidence(
-          observed(
-            "Issued resources for the canonical key and the percent-literal key",
-            kept,
-            "The issued resources hold the canonical key and the percent-literal key exactly as sent.",
-            "An issued resource was percent-encoded or percent-decoded, so it differs from the key the client sent."
+  defineAuthorizationCase(
+    ["AS-11a", "AS-11b", "AS-11c", "4.6-7a", "7-1403-4", "7-1403-5"],
+    "canonical-resource-keys",
+    async (family) => {
+      const client = await oauth(family);
+      const { stream: name, key: fields, components } = SEEDS.compound;
+      const withResource = (key: string) => selection({ streams: [{ name, fields, resources: [key] }] });
+      const canonical = JSON.stringify(components);
+      const ordinary = await issue(family, withResource(canonical));
+      const literal = await issue(family, withResource(PERCENT_LITERAL_RESOURCE));
+      const bad = await Promise.all(
+        [JSON.stringify(components, null, 1), JSON.stringify([components[0], 2]), JSON.stringify([components[0]])].map(
+          async (key) => publicRefusal(await client.submit([withResource(key)]))
+        )
+      );
+      // 7-1403-4: the issued resources stay the canonical key strings. 7-1403-5: resources appear only on a stream with
+      // exactly one instance handle. Core 4.6-7a: resources[] entries come back as the canonical key string and are never
+      // percent-decoded. All three are read from the two issued grants that carry resources.
+      const kept =
+        isDeepStrictEqual(stream(ordinary.grant).resources, [canonical]) &&
+        isDeepStrictEqual(stream(literal.grant).resources, [PERCENT_LITERAL_RESOURCE]);
+      const oneHandle = [ordinary.grant, literal.grant].every((grant) => {
+        const row = stream(grant);
+        return row.resources === undefined || (Array.isArray(row.instance_ids) && row.instance_ids.length === 1);
+      });
+      const evidence = await exchangeEvidence(ordinary.response, literal.response);
+      const whole = observed(
+        "PAR and OAuth results against the two-component key declaration",
+        kept && bad.every(Boolean),
+        "Canonical resource keys remain literal, and wrong arity, type and serialization are refused.",
+        "A compound key changed during issuance or a noncanonical spelling reached review."
+      );
+      return {
+        byRecord: {
+          "AS-11a": withExchangeEvidence(whole, evidence),
+          "AS-11b": withExchangeEvidence(whole, evidence),
+          "AS-11c": withExchangeEvidence(whole, evidence),
+          "4.6-7a": withExchangeEvidence(
+            observed(
+              "Issued resources for the canonical key and the percent-literal key",
+              kept,
+              "The issued resources hold the canonical key and the percent-literal key exactly as sent.",
+              "An issued resource was percent-encoded or percent-decoded, so it differs from the key the client sent."
+            ),
+            evidence
           ),
-          evidence
-        ),
-        "7-1403-4": withExchangeEvidence(
-          observed(
-            "Issued resources of the two-component key declaration",
-            kept,
-            "The issued resources stay the canonical key strings, and the literal spelling is kept as written.",
-            "An issued resource changed from its canonical key string during issuance."
+          "7-1403-4": withExchangeEvidence(
+            observed(
+              "Issued resources of the two-component key declaration",
+              kept,
+              "The issued resources stay the canonical key strings, and the literal spelling is kept as written.",
+              "An issued resource changed from its canonical key string during issuance."
+            ),
+            evidence
           ),
-          evidence
-        ),
-        "7-1403-5": withExchangeEvidence(
-          observed(
-            "Issued resources and instance handles",
-            oneHandle,
-            "Each issued stream that carries resources lists exactly one instance handle.",
-            "An issued stream carries resources while listing other than one instance handle."
+          "7-1403-5": withExchangeEvidence(
+            observed(
+              "Issued resources and instance handles",
+              oneHandle,
+              "Each issued stream that carries resources lists exactly one instance handle.",
+              "An issued stream carries resources while listing other than one instance handle."
+            ),
+            evidence
           ),
-          evidence
-        ),
-      },
-    };
-  }),
+        },
+      };
+    }
+  ),
 
   // One issuance per seed with a view and one with an explicit field list that omits the cursor. The view
   // grant decides the resolved fields, the frozen floor and sort field; the field-list grant decides that the
