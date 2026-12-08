@@ -182,10 +182,10 @@ const planFor = (roles: readonly ClauseRole[]) => buildAssessmentPlan({ roles, a
 /** Every real plan now has a case or a slot for each duty, so a duty with no case is made by hand: the first cased source-declaration duty loses its cases. */
 const withSuiteGap = (plan: AssessmentPlan): AssessmentPlan => {
   const index = plan.entries.findIndex(
-    (entry) =>
-      entry.kind === "cases" &&
-      entry.record.role === "source-declaration" &&
-      entry.record.evidenceMethod !== "signed-statement"
+    (candidate) =>
+      candidate.kind === "cases" &&
+      candidate.record.role === "source-declaration" &&
+      candidate.record.evidenceMethod !== "signed-statement"
   );
   assert.ok(index >= 0, "the source-declaration plan has a cased duty");
   const entry = plan.entries[index];

@@ -39,9 +39,7 @@ class SendingAdapter extends SelfTestAdapter {
     return { ...(await super.submitDeclaration(declaration)), request: sent("/par") };
   }
 
-  override async offerUrlHostedClientIdentity(
-    offer: Parameters<SelfTestAdapter["offerUrlHostedClientIdentity"]>[0]
-  ) {
+  override async offerUrlHostedClientIdentity(offer: Parameters<SelfTestAdapter["offerUrlHostedClientIdentity"]>[0]) {
     const outcome: UrlHostedClientOutcome = await super.offerUrlHostedClientIdentity(offer);
     return { ...outcome, request: sent("/par") };
   }

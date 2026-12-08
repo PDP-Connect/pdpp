@@ -600,9 +600,11 @@ function writeRunOutputs(
     }
   }
 
-  // A failure in either report is a failure; complete means both are complete.
-  const legacy = exitCodeFor(report);
-  const assessed = assessment?.exitCode ?? 0;
+  return combinedExitCode(exitCodeFor(report), assessment?.exitCode ?? 0);
+}
+
+/** A failure in either report is a failure; complete means both are complete. */
+function combinedExitCode(legacy: number, assessed: number): number {
   if (legacy === 1 || assessed === 1) {
     return 1;
   }

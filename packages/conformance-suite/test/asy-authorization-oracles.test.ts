@@ -8,14 +8,14 @@ import type { ClientUnderTest } from "../src/harness/client-adapter.ts";
 import type { LifecycleFixture } from "../src/harness/lifecycle-deployment.ts";
 import type { RepresentativeApprovalTrace } from "../src/harness/representative-approval.ts";
 import { makeContext, runCase } from "../src/harness/runner.ts";
+import type { LifecycleDefect } from "../src/harness/standins/lifecycle-deployment.ts";
+import { createLifecycleDeployment } from "../src/harness/standins/lifecycle-deployment.ts";
 import { ALL_CASES } from "../src/suite.ts";
 import { SelfTestAdapter } from "../src/targets/self-test-adapter.ts";
 import { AUTHORIZATION_REVIEW_PRIVACY_CASES } from "../src/tests/authorization-review-privacy.ts";
 import { LIFECYCLE_RECOVERY_EVIDENCE_CASES } from "../src/tests/lifecycle-recovery.ts";
 import { PROCESSING_REFUSAL } from "../src/tests/processing-refusal.ts";
 import { evaluateApprovalSurface } from "../src/tests/representative-approval.ts";
-import type { LifecycleDefect } from "../src/harness/standins/lifecycle-deployment.ts";
-import { createLifecycleDeployment } from "../src/harness/standins/lifecycle-deployment.ts";
 
 const lifecycleTarget = (
   defect: LifecycleDefect | undefined,

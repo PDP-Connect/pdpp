@@ -50,14 +50,14 @@ Dockerfile.
 PDPP has no reference implementation. The suite tests itself on its own stand-ins, and every product keeps its
 target in its own repository.
 
-| Target | Lives in | Notes |
-| --- | --- | --- |
-| Self-test (`--target self-test`, formerly `reference`) | here | The suite's own loopback AS and RS and fault-free family stand-ins. CI pins its results in `targets/self-test.expected.json`. It makes no claim about any product. |
-| HTTP targets described by a JSON config (`http-target.example.json`) | here | These are generic, with no product code. |
-| Hosted client service fixture (`test/fixtures/hosted-client-target.ts`) | here | It has made-up sources. The suite's own tests of the hosted-client path use it. |
-| Wire OAuth fixture (`test/fixtures/wire-oauth-target.ts`) | here | A neutral adapter the suite's own tests use to judge what a loopback AS answers on the wire. |
-| Vana Personal Server (`vana-personal-server.ts`, `vana-ps-*.ts`) | here, for now | Planned move: see below. |
-| Any other product target | the product's own repository | Its owner runs it against a pinned suite commit. |
+| Target                                                                  | Lives in                     | Notes                                                                                                                                                              |
+| ----------------------------------------------------------------------- | ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Self-test (`--target self-test`, formerly `reference`)                  | here                         | The suite's own loopback AS and RS and fault-free family stand-ins. CI pins its results in `targets/self-test.expected.json`. It makes no claim about any product. |
+| HTTP targets described by a JSON config (`http-target.example.json`)    | here                         | These are generic, with no product code.                                                                                                                           |
+| Hosted client service fixture (`test/fixtures/hosted-client-target.ts`) | here                         | It has made-up sources. The suite's own tests of the hosted-client path use it.                                                                                    |
+| Wire OAuth fixture (`test/fixtures/wire-oauth-target.ts`)               | here                         | A neutral adapter the suite's own tests use to judge what a loopback AS answers on the wire.                                                                       |
+| Vana Personal Server (`vana-personal-server.ts`, `vana-ps-*.ts`)        | here, for now                | Planned move: see below.                                                                                                                                           |
+| Any other product target                                                | the product's own repository | Its owner runs it against a pinned suite commit.                                                                                                                   |
 
 UU API's target is in `vana-com/uu-api` (`conformance/`). Data Connect's is in `PDP-Connect/data-connect`
 (`conformance/`).

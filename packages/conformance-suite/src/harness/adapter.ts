@@ -1209,12 +1209,6 @@ export interface TargetAdapter {
   beginFamilyCase?: (family: keyof FamilyAdapters) => Promise<void>;
 
   /**
-   * Scope limits that hold for the whole subject, whichever cases run, in plain public words. The
-   * assessment states them with the limits each family states.
-   */
-  readonly limits?: readonly string[];
-
-  /**
    * A known, already-seeded blob plus the grant needed to reach it, for RS-1's
    * byte-fetch case. Returns null when this deployment has no seeded blob to
    * offer, which reports the case Not verified rather than treating
@@ -1452,6 +1446,12 @@ export interface TargetAdapter {
    * `ClientUnderTest` instead.
    */
   readonly lifecycleWireTrace?: () => Promise<LifecycleWireTrace | null>;
+
+  /**
+   * Scope limits that hold for the whole subject, whichever cases run, in plain public words. The
+   * assessment states them with the limits each family states.
+   */
+  readonly limits?: readonly string[];
 
   /**
    * The adapter's own statement, independent of anything the target reports,
