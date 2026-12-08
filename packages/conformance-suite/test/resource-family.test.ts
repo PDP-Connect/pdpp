@@ -2,63 +2,28 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
-import { createServer } from "node:http";
-import type { AddressInfo } from "node:net";
+import { readdirSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 import type { ResourceFault, ResourcesFamily } from "../src/harness/families/resources.ts";
-import { OWNER_QUERY_FAULTS, RESOURCE_FAULTS } from "../src/harness/families/resources.ts";
-import { closeLoopback, listenLoopback } from "../src/harness/loopback.ts";
-import type { FamilyCase } from "../src/harness/runner.ts";
 import { runFamilyAssertions, runFamilyCase } from "../src/harness/runner.ts";
 import { startResourceStandIn } from "../src/harness/standins/resources.ts";
-import type { ResourceNames } from "../src/harness/standins/resources-data.ts";
 import { DEFAULT_NAMES } from "../src/harness/standins/resources-data.ts";
 import { requirementRecordProblems } from "../src/requirements/record-check.ts";
 import { requirementRecord } from "../src/requirements/records/index.ts";
 import { RESOURCE_CASES } from "../src/tests/resource-family.ts";
 import { resolveFetchUrl } from "../src/tests/resource-family-kit.ts";
 import { collapsedFamilyCase } from "./family-collapse.ts";
-import { FAMILY_AUDIT_PROOFS } from "./fixtures/proof-registry.ts";
+import {
+  ALSO_FAILS,
+  LEGACY_RESOURCE_FAULTS,
+  RENAMED,
+  RESOURCE_FAULT_SHARDS,
+  runOnStandIn,
+  through,
+} from "./fixtures/resource-fault-matrix.ts";
 import { behind, json, parsed as parseAnswer, rowsOf } from "./fixtures/resource-front.ts";
 
-// Owner-query faults are tested per record across the full registered family in pdpp-suite-owner-query.test.ts.
-// Two conformant variants serve an unrecognized source kind instead of refusing it, so they turn no case red;
-// review-p1-1208q.test.ts proves the labelled one passes RS-17 and the unlabelled one leaves it Not verified.
-const UNDECIDED_FAULTS: readonly ResourceFault[] = [
-  "serves-unknown-kind-labelled-unknown",
-  "serves-unknown-kind-without-decision-record",
-];
-const LEGACY_RESOURCE_FAULTS = RESOURCE_FAULTS.filter(
-  (fault) => !((OWNER_QUERY_FAULTS as readonly ResourceFault[]).includes(fault) || UNDECIDED_FAULTS.includes(fault))
-);
-
-/** The same store under other names: nothing a case may look up by its default spelling. */
-const RENAMED: ResourceNames = {
-  instances: { first: "x1", second: "x2", absent: "x9" },
-  records: {
-    shared: "r1",
-    blobbed: "r2",
-    deletable: "r3",
-    nullTime: "r4",
-    invalidTime: "r5",
-    secondOnly: "r6",
-    added: "r7",
-    absent: "gone",
-  },
-  streams: { primary: "journal", related: "binders", unrelated: "labels", moments: "instants", days: "dates" },
-  titles: { sharedFirst: "First", sharedSecond: "First in x2" },
-};
-
-async function run(testCase: FamilyCase<"resources">, fault?: ResourceFault, names?: ResourceNames) {
-  const peer = await startResourceStandIn(names);
-  try {
-    peer.fault(fault);
-    return await collapsedFamilyCase(testCase, { families: { resources: peer } });
-  } finally {
-    await peer.close();
-  }
-}
+const FAULT_SHARD_FILE = /^resource-family-faults-.*\.test\.ts$/u;
 
 test("resource case records match Core and cite the inventory", () => {
   const spec = readFileSync(new URL("../spec/spec-core.md", import.meta.url), "utf8");
@@ -86,15 +51,25 @@ test("every fault keys a case and every case cites a fault", () => {
   }
 });
 
+test("every shard of the fault matrix has its test file", () => {
+  // A missing shard file would drop its faults from the run without a failure.
+  const shards = readdirSync(new URL(".", import.meta.url)).filter((name) => FAULT_SHARD_FILE.test(name));
+  const expected = Array.from(
+    { length: RESOURCE_FAULT_SHARDS },
+    (_, index) => `resource-family-faults-${index + 1}.test.ts`
+  );
+  assert.deepEqual(new Set(shards), new Set(expected));
+});
+
 test("each resource case passes on the clean stand-in", async () => {
-  const results = await Promise.all(RESOURCE_CASES.map((testCase) => run(testCase)));
+  const results = await Promise.all(RESOURCE_CASES.map((testCase) => runOnStandIn(testCase)));
   for (const result of results) {
     assert.equal(result.outcome, "pass", JSON.stringify(result));
   }
 });
 
 test("the cases take every identity from the family's fixture", async () => {
-  const results = await Promise.all(RESOURCE_CASES.map((testCase) => run(testCase, undefined, RENAMED)));
+  const results = await Promise.all(RESOURCE_CASES.map((testCase) => runOnStandIn(testCase, undefined, RENAMED)));
   for (const result of results) {
     assert.equal(result.outcome, "pass", JSON.stringify(result));
   }
@@ -157,171 +132,6 @@ test("new metadata, version, provenance, freshness and action probes name absent
     await standIn.close();
   }
 });
-
-const RS6_MISSING = [
-  ["8.L2334a/single-read-returns-the-chosen-key", "decoded deciding resource exchange"],
-  // A bare 404 cannot establish that a successful delete removed the selected record.
-  ["8.L2345c/owner-delete-obeys-instance-selector", "decoded deciding resource exchange"],
-  ["8.L2356b/blob-authorization-is-rechecked-after-removal", "decoded deciding resource exchange"],
-  ["8.L2359a/blob-reference-respects-frozen-record-filter", "decoded deciding resource exchange"],
-] as const;
-
-const SYNC_INSERT_MISSING = [
-  [
-    "8.L2255b/mid-session-insert-waits-for-terminal-checkpoint",
-    "A terminal checkpoint reached within the disposable fixture page bound",
-  ],
-] as const;
-
-/**
- * A fault that discloses the internal subject in a single-record read and its refusal is also a disclosure of
- * the subject to a client, which RS-12b judges on those surfaces too. A store that serves a mixed `fields`
- * request instead of refusing it refuses neither name, so RS-32a (two refusals alike) has no refusal to compare.
- */
-const ALSO_FAILS: Readonly<Partial<Record<ResourceFault, readonly string[]>>> = {
-  [FAMILY_AUDIT_PROOFS.tokenKindMetadata.defect]: [FAMILY_AUDIT_PROOFS.tokenKindMetadata.record],
-  [FAMILY_AUDIT_PROOFS.freshness.defect]: [FAMILY_AUDIT_PROOFS.freshness.record, "RS-15a"],
-  [FAMILY_AUDIT_PROOFS.ownerDelete.defect]: [FAMILY_AUDIT_PROOFS.ownerDelete.record],
-  [FAMILY_AUDIT_PROOFS.ownerDelete.singleInstanceDefect]: [FAMILY_AUDIT_PROOFS.ownerDelete.record],
-  [FAMILY_AUDIT_PROOFS.syncOrder.defect]: [FAMILY_AUDIT_PROOFS.syncOrder.record],
-  [FAMILY_AUDIT_PROOFS.pinnedHorizon.defect]: [FAMILY_AUDIT_PROOFS.pinnedHorizon.record],
-  [FAMILY_AUDIT_PROOFS.pinnedHorizon.nextSessionDefect]: [FAMILY_AUDIT_PROOFS.pinnedHorizon.record],
-  "8.3-2b": ["RS-12b"],
-  // These probes require a particular Core refusal, so stripping its type breaks that probe too.
-  "RS-6": [
-    "RS-1",
-    "RS-2a/grant-constraints-bound-every-read",
-    "RS-5b",
-    "8.L2416a",
-    "RS-22c",
-    "RS-10",
-    "RS-18a",
-    "RS-21a",
-    // The expansion refusal is typed; the horizon case that also cites RS-21b judges no error type.
-    "RS-21b/session-order-expansion-and-opaque-tokens",
-    "RS-23a",
-    "RS-23e",
-    "RS-31a",
-    "RS-32a",
-    "8.L2416b",
-  ],
-  // Ignoring `view` skips the syntax check that Core 2223 and 2414 put before the stream decision.
-  "RS-10": ["4.7-14a"],
-  "RS-31a": ["RS-32a", "8.L2416b"],
-  "RS-32a": ["8.L2416b"],
-  // The composite stand-in fault also permits expansion under Core 2600.
-  "RS-21a": ["RS-21b", "8.L2255a"],
-  // Replaying a full snapshot can expose the write on a continuation page.
-  "RS-7b": ["8.L2255b", "8.L2255a"],
-  // Suppressing the newly visible row hides the late insertion from the next session.
-  "8.L2251a": ["8.L2255b", "8.L2255a"],
-  // The metadata route serves a stream outside the grant, so the refusals RS-6 and RS-11a read from that route fail too.
-  "8.L2107a": ["RS-6", "RS-11a"],
-  // A combined metadata document keeps its own resource member, so only the one-document-per-source record fails.
-  "metadata-lists-every-source": ["8.L2038b"],
-  // The composite discovery record also checks identifier and default contract values.
-  "8.L2038a": ["RS-16a"],
-  "8.L2047a": ["RS-16a"],
-  // The field-order probe also requires the RS to stop honoring a previously cached grant.
-  "8.L1957b": ["4.7-14b"],
-  "8.1-4": ["4.7-14b"],
-  "8.L2006c": ["8.L2006b"],
-  "RS-13": ["8.L2071a"],
-  "RS-1": ["8.L2345c"],
-  "8.L2336a": ["8.L2345c"],
-  // Widening the grant changes both stream and instance scope, and can invalidate a count.
-  "RS-2a": ["RS-30c", "4.7-14c", "8.L2071a", "8.L2212a", "7-1398-6", "7-1398-7"],
-  "RS-26a": ["RS-30c", "8.L2212a", "8.L2255a", "RS-2b"],
-  "RS-30c": ["8.L2212a"],
-  "RS-20c": ["8.L2255a"],
-  // A tombstone for an unchanged record also falsifies the exact resumed delta.
-  "RS-20a": ["8.L2255a", "RS-7b"],
-  // The blob authorization fault widens time as well as resource scope.
-  "RS-18a": ["8.L2359a", "RS-22c"],
-  "7-1402-8": ["RS-22c"],
-  // Stream metadata is also a client freshness surface.
-  "8.10-1": ["RS-15a"],
-  "8.L2179a": ["RS-15a"],
-  "8.L2179c": ["RS-15a"],
-  "8.L2185a": ["RS-15a"],
-  // The protected resource metadata probes check declared granularity.
-  "8.10-5": ["RS-16a"],
-  "8.L2048a": ["RS-16a"],
-  "RS-16b": ["RS-16a/metadata-names-issuer-and-query-base"],
-};
-
-function casesDecidingFault(fault: ResourceFault): readonly string[] {
-  const also = ALSO_FAILS[fault] ?? [];
-  return RESOURCE_CASES.filter(
-    ({ caseId, requirements }) =>
-      also.includes(caseId) ||
-      requirements.some(({ id }) => (id === fault && fault !== "8.L2197a") || also.includes(id))
-  ).map(({ caseId }) => caseId);
-}
-
-for (const fault of LEGACY_RESOURCE_FAULTS) {
-  test(`the ${fault} fault fails only its own cases when the store uses other names`, async () => {
-    const results = await Promise.all(RESOURCE_CASES.map((testCase) => run(testCase, fault, RENAMED)));
-    assert.deepEqual(
-      results.filter(({ outcome }) => outcome === "fail").map(({ caseId }) => caseId),
-      casesDecidingFault(fault),
-      JSON.stringify(results.filter(({ outcome }) => outcome !== "pass"))
-    );
-  });
-}
-
-// A fault can also remove a prerequisite for a different oracle. Each disappearance has to name that input.
-const MISSING_BY_FAULT: Readonly<Partial<Record<ResourceFault, readonly (readonly [string, string])[]>>> = {
-  "RS-6": RS6_MISSING,
-  "8.L2197a": [["8.L2197a/sync-session-repeats-its-freshness-snapshot", "carrying the optional freshness array"]],
-  "RS-21a": SYNC_INSERT_MISSING,
-  "4.4-14": [
-    ...SYNC_INSERT_MISSING,
-    ["8.L2255a/resumed-sync-freezes-writes-and-tracks-deletions", "a token at the terminal resumed page"],
-  ],
-  "8.L2038a": [
-    ["8.L2052a/metadata-publishes-consent-resource-name", "Decoded RFC 9728 metadata identifying the tested resource"],
-  ],
-  "8.L2380a": [["8.L2368a/direct-blob-replies-name-known-byte-length", "decoded deciding resource exchange"]],
-  "RS-14": [["RS-20d/owner-tombstones-say-why", "A current owner query declaring a range over created_at"]],
-  "RS-13": [
-    ["8.L2045a/metadata-token-kinds-and-self-export-match-reads", "An owner bearer independently authorized"],
-    ["8.L2416a/owner-current-field-error", "A successful owner-current read"],
-    ["8.L2345c/owner-delete-obeys-instance-selector", "A record in the single-instance owner stream"],
-    ["RS-23a/instance-handles-on-records-and-reads", "An independent owner read with the shared key"],
-    ["RS-20d/owner-tombstones-say-why", "The owner instance handle of a stored record for the range probe"],
-  ],
-  // Null-filled withheld members make the owner `fields=title` control look unprojected.
-  "RS-26a": [["8.L2416a/owner-current-field-error", "omits a field the unprojected read carries"]],
-  "RS-31a": [
-    ["4.7-14a/explicit-fields-syntax-before-stream", "a live granted-stream control"],
-    ["4.7-14b/active-grant-before-field-comparison", "a live granted-stream control"],
-    ["4.7-14c/stream-before-field-comparison", "a live granted-stream control"],
-  ],
-};
-
-for (const fault of LEGACY_RESOURCE_FAULTS) {
-  test(`the ${fault} fault fails only its own resource cases`, async () => {
-    const results = await Promise.all(RESOURCE_CASES.map((testCase) => run(testCase, fault)));
-    const failing = results.filter(({ outcome }) => outcome === "fail").map(({ caseId }) => caseId);
-    assert.deepEqual(
-      failing,
-      casesDecidingFault(fault),
-      JSON.stringify(results.filter(({ outcome }) => outcome !== "pass"))
-    );
-    const unverified = results.flatMap((result) =>
-      result.outcome === "not-verified" ? [[result.caseId, result.missingInput] as const] : []
-    );
-    // These faults prevent the new case from obtaining a usable terminal checkpoint.
-    const expected = MISSING_BY_FAULT[fault] ?? [];
-    const ids = unverified.map(([caseId]) => caseId).sort();
-    assert.deepEqual(ids, expected.map(([caseId]) => caseId).sort(), JSON.stringify(unverified));
-    for (const [caseId, missing] of unverified) {
-      const reason = expected.find(([id]) => id === caseId)?.[1];
-      assert.ok(reason && missing.includes(reason), `${caseId}: ${missing}`);
-    }
-  });
-}
 
 test("an omitted family adapter yields a named unverified assertion", async () => {
   const [testCase] = RESOURCE_CASES;
@@ -531,53 +341,6 @@ test("RS-2b rejects a record member granted only to the other client token", asy
     }
   );
 });
-
-/** Forwards to the stand-in, letting a test change a request or a reply on the way. */
-async function through(
-  peer: Awaited<ReturnType<typeof startResourceStandIn>>,
-  edit: {
-    readonly request?: (url: URL, method: string) => Response | undefined;
-    /** Changes the URL the stand-in is asked for, as a defective target would read it. */
-    readonly url?: (url: URL) => URL;
-    readonly reply?: (body: string) => string;
-  }
-) {
-  const { origin } = new URL(peer.queryBase);
-  const server = createServer(async (incoming, outgoing) => {
-    const url = new URL(incoming.url ?? "/", origin);
-    const refused = edit.request?.(url, incoming.method ?? "GET");
-    if (refused) {
-      outgoing.writeHead(refused.status, { "content-type": "application/json" });
-      outgoing.end(await refused.text());
-      return;
-    }
-    const forwarded = await fetch(edit.url ? edit.url(url) : url, {
-      method: incoming.method ?? "GET",
-      headers: { authorization: incoming.headers.authorization ?? "" },
-    });
-    const upstream = await forwarded.text();
-    // Links the stand-in wrote (a blob's fetch_url) point back through this front.
-    const edited = edit.reply ? edit.reply(upstream) : upstream;
-    const body = edited.replaceAll(origin, `http://127.0.0.1:${(server.address() as AddressInfo).port}`);
-    // The reply keeps the stand-in's headers (Request-Id, PDPP-Version) but not the length of the body edited here.
-    // A HEAD reply's Content-Length describes the GET representation, so it is kept.
-    const kept = [...forwarded.headers].filter(
-      ([name]) =>
-        !["content-length", "transfer-encoding", "connection"].includes(name) ||
-        (incoming.method === "HEAD" && name === "content-length")
-    );
-    outgoing.writeHead(forwarded.status, Object.fromEntries(kept));
-    outgoing.end(body);
-  });
-  const { port } = await listenLoopback(server).catch(async (error: unknown) => {
-    await peer.close();
-    throw error;
-  });
-  return {
-    family: { ...peer, queryBase: `http://127.0.0.1:${port}/v1`, resource: `http://127.0.0.1:${port}` },
-    close: () => closeLoopback(server),
-  };
-}
 
 const PREDICATE_REPLIES = [
   ["wrong typed refusal", { error: { code: "invalid_request", type: "api_error" } }, 400, "fail"],

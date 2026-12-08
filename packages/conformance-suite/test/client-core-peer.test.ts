@@ -1088,6 +1088,19 @@ test("an interrupted in-memory revocation preserves its instruction through rest
   );
 });
 
+test("the first request after a crash and restart does not reuse a connection the crash ended", async (t) => {
+  // On a busy machine the runner can send its next request before it has read the close of a pooled connection
+  // the crash ended. Crash and restart here leave the runner no turn to read it.
+  const { peer, as } = await fixture(t);
+  const first = await issue(as);
+  const { controls } = peer.tokenLifecycle;
+
+  await controls.crash();
+  await controls.restart();
+
+  assert.equal((await lifecycle(as, first.access_token, granted(first).grant_id)).read_state, "active");
+});
+
 test("a restart succeeds when another process has tried to take the fixture port while it was crashed", async (t) => {
   const { peer } = await fixture(t);
   const { controls, metadataUrl } = peer.tokenLifecycle;

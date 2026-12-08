@@ -34,7 +34,7 @@ import { grantSchemaViolations } from "./grant-schema.ts";
 import type { HeldDataDeployment } from "./held-data-deployment.ts";
 import type { HeldDataPassThrough } from "./held-data-pass-through.ts";
 import type { LifecycleWireTrace } from "./lifecycle-wire-trace.ts";
-import { closeLoopback, listenLoopback } from "./loopback.ts";
+import { closeLoopback, listenLoopback, resetLoopbackConnections } from "./loopback.ts";
 import type { ObserveLegacyTraining } from "./processing-profile.ts";
 import type { DirectReadHistory } from "./standins/owner-direct-history.ts";
 import { openStandInOwnerLifecycle } from "./standins/owner-lifecycle-adapter.ts";
@@ -1399,7 +1399,7 @@ async function startFixture(
 
   function crash() {
     crashed = true;
-    server.closeAllConnections();
+    resetLoopbackConnections(server);
     return Promise.resolve();
   }
 

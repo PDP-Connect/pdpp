@@ -45,6 +45,11 @@ subscribe("undici:client:connected", (message) => {
 });
 
 export async function listenLoopback(server: Server, port = 0): Promise<AddressInfo> {
+  // The client that sends the requests ends an idle connection, never the fixture: they share one event loop, and
+  // after a stall the fixture's idle timer could end a connection the client has just sent a request on.
+  if ("keepAliveTimeout" in server) {
+    server.keepAliveTimeout = 0;
+  }
   const listening = once(server.listen(port, LOOPBACK_ADDRESS), "listening");
   const accepted = new Set<Socket>();
   const clients = new Map<number, Socket>();
@@ -89,6 +94,31 @@ export async function listenLoopback(server: Server, port = 0): Promise<AddressI
   throw new Error("Loopback server did not bind a TCP address.");
 }
 
+/**
+ * Ends every connection the server accepted, as a crash of its process would, and keeps the server listening.
+ * The runner's end of each connection ends at once too: undici can reuse a pooled socket before it reads the reset.
+ */
+export function resetLoopbackConnections(server: Server): void {
+  const connections = runs.get(server)?.connections;
+  if (!connections) {
+    throw new Error("Start a TCP fixture with listenLoopback before resetting its connections.");
+  }
+  reset(connections);
+}
+
+function reset(connections: LoopbackConnections): void {
+  for (const socket of connections.accepted) {
+    if (socket.destroyed) {
+      continue;
+    }
+    const clientPort = socket.remotePort;
+    socket.resetAndDestroy();
+    if (clientPort !== undefined) {
+      connections.clients.get(clientPort)?.destroy();
+    }
+  }
+}
+
 export function closeLoopback(server: Server & { closeAllConnections?: () => void }): Promise<void> {
   let run = runs.get(server);
   if (!run) {
@@ -104,17 +134,7 @@ export function closeLoopback(server: Server & { closeAllConnections?: () => voi
     // HTTP close() destroys idle sockets with FIN. Reset tracked sockets first
     // so completed tests release their connections without leaving them in TIME_WAIT.
     if (state.connections) {
-      for (const socket of state.connections.accepted) {
-        if (socket.destroyed) {
-          continue;
-        }
-        const clientPort = socket.remotePort;
-        socket.resetAndDestroy();
-        // Undici can reuse a pooled socket before it processes the reset.
-        if (clientPort !== undefined) {
-          state.connections.clients.get(clientPort)?.destroy();
-        }
-      }
+      reset(state.connections);
     }
     server.close((error?: NodeJS.ErrnoException) => {
       const failure = error?.code === "ERR_SERVER_NOT_RUNNING" ? state.error : (state.error ?? error);
