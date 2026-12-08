@@ -23,6 +23,7 @@ import {
   pendingPassThrough,
   recordedReceiptScenario,
   retainedEventReportScenario,
+  suitePendingPassThrough,
   withPassThrough,
 } from "./held-data-pass-through.ts";
 import { heldDataReadbackStore } from "./held-data-readbacks.ts";
@@ -847,6 +848,14 @@ const legalRetention = (end: string) =>
     }
   );
 
+/**
+ * A client that holds no record payload has no held-data deployment to probe. Its part of C9 is to convey the
+ * application's `completed` report when the obligation ends; the suite has no scenario that observes it yet, so the
+ * gap is the suite's.
+ */
+const LEGAL_OBLIGATION_ENDS_PASS_THROUGH =
+  "A pass-through scenario for this case. The client declares it holds no record payload, so no held-data deployment exists to probe, and the suite has no scenario yet that observes it convey the application's `completed` report when the legal obligation ends.";
+
 const LEGAL_RETENTION_BASIS = "synthetic tax fixture";
 const LEGAL_RETENTION_EVENT = "event: synthetic audit closes";
 
@@ -1149,8 +1158,9 @@ export const HELD_DATA_CASES = [
   retention(true),
   processor,
   backup,
-  legalRetention("event: synthetic audit closes"),
-  legalRetention("unknown"),
+  ...["event: synthetic audit closes", "unknown"].map((end) =>
+    suitePendingPassThrough(legalRetention(end), LEGAL_OBLIGATION_ENDS_PASS_THROUGH)
+  ),
   legalRetentionReport,
 ] satisfies readonly ConformanceCase[];
 

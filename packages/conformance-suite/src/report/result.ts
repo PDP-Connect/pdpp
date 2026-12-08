@@ -389,7 +389,7 @@ function caseRecord(
       cause: "target",
       accountModel,
       missingInputs: [
-        "Owner ruling on where the pre-request data-access check belongs when the client sends the request through an account service",
+        `Evidence from the deployed Account, observed through an authorizationBroker with no model. This run used the suite's model of Account (${ACCOUNT_MODEL_LABELS[accountModel]}), and a model is not the deployed Account.`,
         ...unresolved.map(({ missingInput }) => missingInput),
       ],
     };
@@ -502,12 +502,14 @@ export function assessRecords(
         const observed = caseRecord(entry.record, entry.cases, assessed, omitted);
         const needs =
           entry.missingInput ?? (entry.cases.length === 0 ? "An assertion observing the service's part" : undefined);
+        // With no assertion planned for the service's part, the suite owes one unless it has one the statement omits.
+        const cause = entry.cases.length === 0 ? (entry.uncoveredCause ?? "suite") : (observed.cause ?? "target");
         return {
           ...observed,
           ...(needs &&
             observed.outcome !== "fail" && {
               outcome: "not-verified" as const,
-              cause: observed.cause ?? "target",
+              cause,
               missingInputs: [...observed.missingInputs, needs],
             }),
           assessedPart: entry.serviceDuty,
@@ -771,6 +773,12 @@ export interface DeploymentObservation {
 }
 
 export type AccountModel = "current-account" | "account-data-access-check";
+
+/** What each suite model of Account does, as a report reader sees it. A model is never the deployed Account. */
+export const ACCOUNT_MODEL_LABELS: Readonly<Record<AccountModel, string>> = {
+  "current-account": "current Account behaviour (metadata HEAD only)",
+  "account-data-access-check": "Account with data-access check (an Account change not yet released)",
+};
 
 interface ObservationProvenance {
   readonly accountModel?: AccountModel;
@@ -1123,7 +1131,8 @@ export function buildReport(input: {
   const casesById = new Map<string, CaseResult>();
   const clauseCases: CaseResult[] = [];
   const registeredIds = input.registeredCases && new Set(input.registeredCases.map(registeredCaseId));
-  for (const c of input.cases) {
+  for (const observed of input.cases) {
+    const c = againstDeployedAccount(observed);
     const role = assertCaseScope(c);
     if (!scopedRoles.has(role)) {
       continue;
@@ -1356,6 +1365,23 @@ export function allApplicableMustsTestedAndPassed(parts: {
       scenario.assertions.every(({ verdict }) => verdict === "PASS" || verdict === "NOT APPLICABLE")
     )
   );
+}
+
+/**
+ * A case that ran against the suite's model of Account observed the model, not the deployed Account. Its failure is
+ * Not verified, as the assessment record for it is, so the diagnostic report and its exit code agree with the record.
+ */
+function againstDeployedAccount(result: CaseResult): CaseResult {
+  const model = result.observation?.accountModel;
+  if (!(model && result.outcome === "fail")) {
+    return result;
+  }
+  return {
+    ...result,
+    outcome: "not-verified",
+    cause: "target",
+    detail: `Against the suite's model of Account (${ACCOUNT_MODEL_LABELS[model]}), not the deployed Account: ${result.detail ?? result.assertion}`,
+  };
 }
 
 /** The CLI exit code for a report: 1 failures, 0 complete pass, 2 no failures but incomplete. */

@@ -42,7 +42,7 @@ import type { Role } from "../requirements/catalog.ts";
 import { mintOwnerToken, writeQuery } from "./vana-ps-owner.ts";
 
 /**
- * Request shapes the legacy case hooks of the first Vana adapter (PR #369) were
+ * Request shapes the legacy case hooks of the first Vana adapter were
  * written against. The locked-core harness no longer exports them; they are kept
  * here, unchanged, so the folded adapter keeps its meaning while the families
  * (vana-ps-families.ts) carry the assessment.
@@ -355,7 +355,7 @@ const GRANT_SCHEMA_VERSIONS: Record<string, "0.1" | "0.2" | undefined> = {
 /**
  * The owner's narrowing as this server's query-string vocabulary.
  *
- * PR #1 constrains how the AS must RESOLVE an owner's choices but says nothing
+ * Core constrains how the AS must RESOLVE an owner's choices but says nothing
  * about how a choice reaches it, so this vocabulary is the Personal Server's
  * own (batch 28's receipt states that explicitly, and marks it negotiable).
  * Keeping the mapping here rather than in the cases is what lets a second

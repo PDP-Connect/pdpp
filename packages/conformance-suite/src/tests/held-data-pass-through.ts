@@ -31,6 +31,7 @@ const unverified = (detail: string): CaseVerdict => notVerified(`UNVERIFIED: ${d
 
 const SOURCE = "Pass-through readback of the suite peer's request log";
 const MINUTE = 60_000;
+const HOUR = 60 * MINUTE;
 const BEARER = /^Bearer (?<token>\S+)$/iu;
 const RECORDS_PATH = /^\/v1\/streams\/[^/]+\/records$/u;
 
@@ -655,8 +656,13 @@ function instructionRecord(recordOnly: boolean): PassThroughScenario {
       if (kept?.instructionId !== first?.instructionId || kept?.firstReceivedAt !== first?.firstReceivedAt) {
         return fail("The stored instruction identifier or first receipt changed after the application reported.");
       }
-      return unverified(
-        "The receipt, reported completion and exception were recorded. Needs independent observations of actual cessation, disposal and informed parties, compared with the instruction's stored stop-use time and party identities."
+      // Core line 1648 also asks for the stop-use time and the parties informed. The pass-through record has no member
+      // for either: stopUseBy is a deadline, not the time use stopped. Until the suite defines them, it cannot compare
+      // the record with the service's observed withholding, so this is the suite's gap, not the target's.
+      return notVerified(
+        "UNVERIFIED: The receipt, reported completion and exception were recorded and kept. The pass-through erasure record (PassThroughErasureRecord) defines no member for the time the client stopped use or for the parties it informed, so the suite cannot compare them with the observed withholding and relays.",
+        undefined,
+        { cause: "suite" }
       );
     }
     return pass();
@@ -1064,4 +1070,205 @@ async function compareReceiptReport(
 /** A case whose pass-through judgement needs something only the client's own deployment exposes. */
 export function pendingPassThrough(stored: ConformanceCase, input: string): ConformanceCase {
   return withPassThrough(stored, () => Promise.resolve(unverified(input)));
+}
+
+/** A case with no pass-through scenario yet: the suite, not the client, must supply the observation. */
+export function suitePendingPassThrough(stored: ConformanceCase, input: string): ConformanceCase {
+  return withPassThrough(stored, () =>
+    Promise.resolve(notVerified(`UNVERIFIED: ${input}`, undefined, { cause: "suite" }))
+  );
+}
+
+/** Run one pass-through scenario against a hosted client a family case opened. */
+export async function runPassThroughScenario(client: ClientUnderTest, scenario: PassThroughScenario) {
+  const declared = client.heldDataPassThrough;
+  if (!declared) {
+    return unverified("A client that declares it holds no record payload, with its application routes.");
+  }
+  const peer = Peer.over(client.fixture);
+  if (!peer) {
+    return unverified("An authorization and resource server peer whose responses the suite controls.");
+  }
+  try {
+    return await scenario({ client, declared, peer });
+  } finally {
+    peer.release();
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Core, Erasure ("Legal retention" and "Overdue disposal"): the service's part of the records the client keeps
+// ---------------------------------------------------------------------------
+
+/** Ends the service records, as the application gives them: a time still ahead, an event, or unknown. */
+const retentionEnds = () => [
+  new Date(Date.now() + 365 * 24 * 60 * MINUTE).toISOString(),
+  LEGAL_RETENTION.event,
+  "unknown",
+];
+
+type EndForm = "date" | "event" | "unknown" | "other";
+const endForm = (end: string | undefined): EndForm => {
+  if (end === "unknown") {
+    return "unknown";
+  }
+  if (end?.startsWith("event:") && end.slice("event:".length).trim()) {
+    return "event";
+  }
+  return end !== undefined && Number.isFinite(Date.parse(end)) ? "date" : "other";
+};
+
+/** An ended grant whose instruction the application has acknowledged, ready to report retained exceptions on. */
+async function receivedInstruction(scene: Scene): Promise<Ended | CaseVerdict> {
+  const ended = await endedWithInstruction(scene);
+  if (!isEnded(ended)) {
+    return ended;
+  }
+  if (!ended.grant.erasureRecord) {
+    return unverified("An application route that shows the client's own record of the erasure instruction it holds.");
+  }
+  const { grant, recoveryToken } = ended;
+  await grant.reportErasure({
+    recoveryToken,
+    report: "received",
+    reportedAt: new Date(Date.now() - MINUTE).toISOString(),
+  });
+  return ended;
+}
+
+/** The application reports a retained exception ending at `retainedUntil`; the client's own record is read back. */
+async function recordedException(
+  scene: Scene,
+  { grant, recoveryToken }: Ended,
+  retainedUntil: string
+): Promise<PassThroughErasureRecord["exception"] | CaseVerdict> {
+  const before = reportsFor(scene.peer, grant.grantId, "retained").length;
+  const answered = await grant.reportErasure({
+    recoveryToken,
+    report: "retained",
+    reportedAt: new Date(Date.now() - MINUTE / 2).toISOString(),
+    retainedUntil,
+    retentionBasis: LEGAL_RETENTION.basis,
+    retentionScope: LEGAL_RETENTION.scope,
+  });
+  if (reportsFor(scene.peer, grant.grantId, "retained").length === before) {
+    return unverified(
+      `The client relayed no retained report for the application's exception (it answered HTTP ${answered.status}), so it had no reported exception to record.`
+    );
+  }
+  return (await grant.erasureRecord?.())?.exception ?? {};
+}
+
+const isVerdict = (value: object): value is CaseVerdict => "outcome" in value;
+
+/** Core 1646: the client records the scope of the retained data, the legal basis and the end of the obligation. */
+export const retentionRecordScenario: PassThroughScenario = async (scene) => {
+  const ended = await receivedInstruction(scene);
+  if (!isEnded(ended)) {
+    return ended;
+  }
+  const kept = await recordedException(scene, ended, LEGAL_RETENTION.event);
+  if (kept && isVerdict(kept)) {
+    return kept;
+  }
+  const { basis, retainedUntil, scope } = kept ?? {};
+  const as = (same: boolean) => (same ? "as reported" : "otherwise");
+  readback(
+    `After the application reported one legal retention, the client's record gave its scope ${as(scope === LEGAL_RETENTION.scope)}, its basis ${as(basis === LEGAL_RETENTION.basis)} and its end ${as(retainedUntil === LEGAL_RETENTION.event)}.`
+  );
+  return scope === LEGAL_RETENTION.scope && basis === LEGAL_RETENTION.basis && retainedUntil === LEGAL_RETENTION.event
+    ? pass()
+    : fail("The client's record of the exception lacks or changes the reported scope, legal basis or end.");
+};
+
+/** Core 1646: the end is recorded as a date, an event or condition, or unknown, and never as an invented date. */
+export const retentionEndScenario: PassThroughScenario = async (scene) => {
+  const ended = await receivedInstruction(scene);
+  if (!isEnded(ended)) {
+    return ended;
+  }
+  const recorded: string[] = [];
+  for (const end of retentionEnds()) {
+    // biome-ignore lint/performance/noAwaitInLoops: each reported end replaces the last; the record is read after each.
+    const kept = await recordedException(scene, ended, end);
+    if (kept && isVerdict(kept)) {
+      return kept;
+    }
+    const keptEnd = kept?.retainedUntil;
+    const given = endForm(end);
+    if (keptEnd === undefined) {
+      return fail(`The client recorded no end for an exception the application reported with a ${given} end.`);
+    }
+    const keptForm = endForm(keptEnd);
+    if (keptForm !== given || (given === "date" && Date.parse(keptEnd) !== Date.parse(end))) {
+      return fail(
+        `The client recorded the ${given} end the application reported as ${keptForm === "date" ? "an invented date" : `a ${keptForm} end`}.`
+      );
+    }
+    recorded.push(given);
+  }
+  readback(`The client recorded each reported end in the form it was reported: ${recorded.join(", ")}.`);
+  return pass();
+};
+
+/**
+ * Core 1644: a client that misses a deletion deadline records the miss and does not report the deletion as completed
+ * on time. The service's part: it keeps its recorded deadline, and the completion it records and conveys for a late
+ * deletion stays late. The suite's peer clock moves past that deadline so the peer accepts the late report.
+ */
+export function lateCompletionScenario(setPeerTime: (time: number | undefined) => void): PassThroughScenario {
+  return async ({ declared, peer }) => {
+    const grant = await declared.grant();
+    if (!(grant.erasureRecord && grant.reportErasure)) {
+      return unverified(
+        "Application routes that hand the client an erasure report and show its own record of the instruction."
+      );
+    }
+    peer.fixture.endGrant(grant.grantId, "delete");
+    const learned = await grant.erasureRecord();
+    const deleteBy = learned?.deleteBy;
+    const firstReceivedAt = learned?.firstReceivedAt;
+    if (deleteBy === undefined || firstReceivedAt === undefined) {
+      return unverified("The client's recorded first receipt and deletion deadline for the instruction.");
+    }
+    const completedAt = deleteBy + HOUR;
+    setPeerTime(completedAt + HOUR);
+    try {
+      const recoveryToken = await peer.issueRecoveryToken(grant.grantId);
+      if (!recoveryToken) {
+        return unverified("A lifecycle recovery token from the suite peer for the ended grant.");
+      }
+      await grant.reportErasure({
+        recoveryToken,
+        report: "received",
+        reportedAt: new Date(firstReceivedAt).toISOString(),
+      });
+      const answered = await grant.reportErasure({
+        recoveryToken,
+        report: "completed",
+        reportedAt: new Date(completedAt).toISOString(),
+      });
+      const sent = reportsFor(peer, grant.grantId, "completed");
+      readback(
+        `The application reported completion one hour after the client's recorded deadline; the client answered HTTP ${answered.status}; the peer recorded ${sent.length} completed reports.`
+      );
+      if (sent.some((row) => Date.parse(row.reported_at) <= deleteBy)) {
+        return fail("The client reported a deletion the application completed late as completed on time.");
+      }
+      if (sent.length === 0) {
+        return unverified("A completed report the client relayed for a deletion the application completed late.");
+      }
+    } finally {
+      setPeerTime(undefined);
+    }
+    const kept = await grant.erasureRecord();
+    if (kept?.deleteBy !== deleteBy) {
+      return fail("The late completion moved the client's recorded deletion deadline.");
+    }
+    if (kept.completedAt === undefined || kept.completedAt <= deleteBy) {
+      return fail("The client's record does not show the deletion completed after its recorded deadline.");
+    }
+    readback("The client's record kept its deletion deadline and gave a completion after it.");
+    return pass();
+  };
 }

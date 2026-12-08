@@ -1,7 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 import type { AssessedAssertion, AssessmentReport, RecordAssessment } from "./result.ts";
-import { isScopedPass, statementMismatchText } from "./result.ts";
+import { ACCOUNT_MODEL_LABELS, isScopedPass, statementMismatchText } from "./result.ts";
 import { describeTestedExample, SAMPLED_PASS_NOTE } from "./tested-example.ts";
 
 // View values are safe as HTML text, and cannot inject terminal control sequences.
@@ -135,16 +135,11 @@ function signedStatementLabel(screened: boolean, kind: string): string {
   return kind === "reviewed" ? "Attested — reviewed" : "Attested, not reviewed";
 }
 
-const accountModelLabels = {
-  "current-account": "current Account behaviour (metadata HEAD only)",
-  "account-data-access-check": "Account with data-access check (as in unity-surfaces PR #3102, unmerged)",
-};
-
 function assertionView(assertion: AssessedAssertion, row: RecordAssessment | undefined) {
   const { accountModel, wireTraceSource } = assertion;
   const duty = row?.assessedPart && row.otherParty;
   const remainingDuty = duty && `Duty of ${assessmentText(duty.dataHolder)}: ${assessmentText(duty.basis)}`;
-  const modelMode = accountModel === undefined ? undefined : accountModelLabels[accountModel];
+  const modelMode = accountModel === undefined ? undefined : ACCOUNT_MODEL_LABELS[accountModel];
   const staleStatement = row?.basis === "stale-declaration" ? row.missingInputs[0] : undefined;
   const common = {
     caseId: assessmentText(assertion.caseId),
