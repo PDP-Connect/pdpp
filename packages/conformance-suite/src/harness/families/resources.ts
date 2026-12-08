@@ -210,11 +210,13 @@ export type IntrospectionAnswerChange =
   /** `exp` five seconds after the answer, on the resource server's clock. */
   | "exp-soon";
 
-/** One call the resource server made to the authorization server's introspection endpoint, shape only. */
+/** One call the resource server made to the authorization server's introspection endpoint. Report only its shape. */
 export interface ResourceIntrospectionCall {
   readonly active: boolean;
   /** Resource-server clock, in seconds, when the call was made. */
   readonly at: number;
+  /** Fixture handle IDs from the decoded answer for local comparisons. Never include values in report evidence. */
+  readonly bindingHandles?: readonly string[];
   /** Shape of the decoded answer (captureBodyShape): no body text but closed enums. */
   readonly body: string;
   /** Whole seconds from the call to the answer's `exp`, when it has one. */
@@ -245,10 +247,12 @@ export interface ResourceProtectedRequest {
 export interface ResourceIntrospectionFacet {
   /** Move the resource server's clock forward, so cached introspection results age. */
   advance: (seconds: number) => void;
-  /** Change every later introspection answer for this bearer. `stream` names the stream "stream-dropped" drops. */
-  answer: (token: string, change: IntrospectionAnswerChange, stream?: string) => void;
+  /** Change later answers for this bearer. The optional selector names the stream or instance binding to omit. */
+  answer: (token: string, change: IntrospectionAnswerChange, selector?: string) => void;
   calls: () => readonly ResourceIntrospectionCall[];
   requests: () => readonly ResourceProtectedRequest[];
+  /** Restore the original answer after a case changes a reusable fixture bearer. */
+  restore?: (token: string) => void;
 }
 
 /** Witnesses in a disposable owner-query store. Each scoped bearer is supplied by the adapter. */

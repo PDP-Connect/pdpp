@@ -178,7 +178,7 @@ function applyChange(answer: Json, { change, stream }: Change, now: number): Jso
     case "binding-missing":
       return {
         ...answer,
-        pdpp_instance_bindings: bindings.filter(({ instance_id }) => instance_id !== first?.instance_id),
+        pdpp_instance_bindings: bindings.filter(({ instance_id }) => instance_id !== (stream ?? first?.instance_id)),
       };
     case "binding-unstored":
       return {
@@ -355,6 +355,8 @@ export async function startIntrospection(options: IntrospectionOptions): Promise
     }
     const answer = object(json);
     const kind = answer.pdpp_token_kind;
+    const bindings = answer.pdpp_instance_bindings;
+    const bindingHandles = Array.isArray(bindings) ? bindings.map((entry) => object(entry).instance_id) : undefined;
     const shapedHeaders: Partial<Record<string, string>> = captureHeaders(headers);
     const media = shapedHeaders["content-type"];
     const classified = kind === undefined ? "absent" : "other";
@@ -366,6 +368,7 @@ export async function startIntrospection(options: IntrospectionOptions): Promise
       ...(media === undefined ? {} : { requestMedia: media }),
       status: response.status,
       body: captureBodyShape(json, text.length > 0),
+      ...(bindingHandles?.every((handle) => typeof handle === "string") ? { bindingHandles } : {}),
       active: response.status === 200 && answer.active === true,
       kind: kind === "client" || kind === "owner" ? kind : classified,
       ...(typeof answer.exp === "number" ? { expiresIn: Math.round(answer.exp - at) } : {}),
@@ -555,6 +558,9 @@ export async function startIntrospection(options: IntrospectionOptions): Promise
       requests: () => [...requests],
       answer(token, change, stream) {
         changes.set(token, stream === undefined ? { change } : { change, stream });
+      },
+      restore(token) {
+        changes.delete(token);
       },
       advance(seconds) {
         if (!(Number.isFinite(seconds) && seconds > 0)) {

@@ -12,6 +12,7 @@ import { HOSTED_CLIENT_PROTOCOL_CASES } from "./hosted-client-protocol.ts";
 import { RESOURCE_CASES } from "./resource-family.ts";
 import { APPEND_ONLY_CONFLICT_CASE } from "./resource-family-append-only-conflict.ts";
 import { EVIDENCE_PROFILE_SHAPE_CASE } from "./resource-family-evidence.ts";
+import { SEPARATED_HANDLE_CASE } from "./resource-family-introspection.ts";
 import { OWNER_QUERY_CASES } from "./resource-family-owner-query.ts";
 import { TOKEN_LIFECYCLE_CASES } from "./token-family.ts";
 
@@ -23,7 +24,13 @@ import { TOKEN_LIFECYCLE_CASES } from "./token-family.ts";
 export const FAMILY_CASES: { readonly [Kind in keyof FamilyAdapters]?: readonly FamilyCase<Kind>[] } = {
   authorization: AUTHORIZATION_CASES,
   heldData: [...HELD_DATA_FAMILY_CASES, ...HOSTED_CLIENT_PROTOCOL_CASES],
-  resources: [...RESOURCE_CASES, ...OWNER_QUERY_CASES, EVIDENCE_PROFILE_SHAPE_CASE, APPEND_ONLY_CONFLICT_CASE],
+  resources: [
+    ...RESOURCE_CASES,
+    ...OWNER_QUERY_CASES,
+    EVIDENCE_PROFILE_SHAPE_CASE,
+    APPEND_ONLY_CONFLICT_CASE,
+    SEPARATED_HANDLE_CASE,
+  ],
   sourceArtifacts: SOURCE_ARTIFACT_CASES,
   tokens: TOKEN_LIFECYCLE_CASES,
 };

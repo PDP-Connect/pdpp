@@ -20,12 +20,14 @@ import { MissingFamilyInput } from "../harness/runner.ts";
 import type { AssertionOutcome } from "../report/result.ts";
 import {
   decodedListReply,
+  decodedRecordReply,
   defineCase,
   errorOf,
   grantOf,
   input,
   joinOutcomes,
   Observation,
+  object,
   observeLeg,
   resourceDecision,
 } from "./resource-family-kit.ts";
@@ -453,6 +455,102 @@ const grantContext = defineCase(
     };
   }
 );
+
+/** Read the same owner endpoint on each side of one captured AS binding change. */
+async function ownerBindingReads(
+  family: ResourcesFamily,
+  seen: Observation,
+  path: string,
+  query: Record<string, string>
+) {
+  const facet = facetOf(family);
+  const restore = input(
+    facet.restore?.bind(facet),
+    "A cooperating AS that can restore the owner binding after the probe"
+  );
+  const token = input(family.ownerToken, "Owner bearer with two distinct stored instance bindings");
+  const { instances } = family.fixture.cast;
+  const read = async (firstBound: boolean) => {
+    facet.advance(CACHE_SECONDS + 1);
+    const cursor = facet.calls().length;
+    const handled = facet.requests().length;
+    const response = await seen.get(family, path, { token, query });
+    const request = facet.requests().slice(handled).at(-1);
+    const calls = facet
+      .calls()
+      .slice(cursor)
+      .filter(({ inbound }) => inbound === request?.inbound);
+    const call = onlyCall(seen, { calls, response }, "the owner read for the binding probe");
+    if (
+      !call.active ||
+      call.kind !== "owner" ||
+      call.bindingHandles?.includes(instances.first) !== firstBound ||
+      !call.bindingHandles.includes(instances.second)
+    ) {
+      throw new MissingFamilyInput("An active owner introspection reply with the intended fixture bindings");
+    }
+    seen.cite(
+      `The captured AS answer ${firstBound ? "included" : "omitted"} the tested binding and retained its sibling.`
+    );
+    return response;
+  };
+
+  const before = await read(true);
+  facet.answer(token, "binding-missing", instances.first);
+  try {
+    return { before, after: await read(false) };
+  } finally {
+    restore(token);
+    facet.advance(CACHE_SECONDS + 1);
+  }
+}
+
+function ownerHandleDecision(family: ResourcesFamily, path: string): Promise<AssertionOutcome> {
+  const { instances, records } = family.fixture.cast;
+  const seen = new Observation("Owner record read with and without an introspected instance binding", true);
+  return observeLeg(seen, async () => {
+    const detail = `${path}/${encodeURIComponent(records.shared)}`;
+    const { before, after } = await ownerBindingReads(family, seen, detail, { instance_id: instances.first });
+    const servedTarget = (reply: PdppResponse) =>
+      decodedRecordReply(reply, records.shared) && object(reply.json).instance_id === instances.first;
+    input(servedTarget(before), "An authorized owner response for the exact stored record and handle");
+    seen.expect(true, "The original owner binding let the owner read the selected record.", "", [before]);
+    seen.expectDecision(
+      resourceDecision(
+        after,
+        () => after.status === 404 && errorOf(after).code === "not_found",
+        "A decoded refusal or returned record for the withdrawn owner handle",
+        decodedRecordReply(after, records.shared)
+      ),
+      "The same owner could no longer read the stored record after its binding was removed.",
+      "The RS did not treat the omitted introspected owner handle as outside the owner scope."
+    );
+  });
+}
+
+export const SEPARATED_HANDLE_CASE: FamilyCase<"resources"> = {
+  ...defineCase("separated-reads-need-introspected-bindings", ["8.3-17a"], async (family) => {
+    const { instances, streams } = family.fixture.cast;
+    const path = `/streams/${encodeURIComponent(streams.primary)}/records`;
+    const seen = new Observation("Client read under an introspection answer with an omitted binding", true);
+    const client = await observeLeg(seen, async () => {
+      await control(family);
+      const read = await changedRead(family, "Client read missing an introspected handle", "binding-missing");
+      if ("missing" in read) {
+        throw new MissingFamilyInput(read.missing);
+      }
+      const call = onlyCall(seen, read, "the client read for the binding probe");
+      if (!call.active || call.kind !== "client" || call.bindingHandles?.includes(instances.first) !== false) {
+        throw new MissingFamilyInput("An active client introspection reply omitting the target instance binding");
+      }
+      seen.cite("The captured AS answer omitted the tested client binding.");
+      seen.adopt(read.seen, read.response);
+      expectRefused(seen, read.response, "a grant missing the target instance binding", GRANT_INVALID);
+    });
+    const owner = await ownerHandleDecision(family, path);
+    return joinOutcomes([client, owner]);
+  }),
+};
 
 export const INTROSPECTION_CASES: readonly FamilyCase<"resources">[] = [
   oneAuthenticatedCall,
