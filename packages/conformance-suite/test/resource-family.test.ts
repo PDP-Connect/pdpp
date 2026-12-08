@@ -91,6 +91,7 @@ const RS6_MISSING = [
   ["RS-22c/absent-or-invalid-time-excluded-everywhere", "decoded refusal or served record for invalid time"],
   ["RS-23a/instance-handles-on-records-and-reads", "decoded refusal or served record for the uncovered instance"],
   ["RS-23e/blob-fetch-requires-instance-id", "decoded missing-instance refusal or the known blob bytes"],
+  ["8.L2223c/fields-are-top-level-names-only", "decoded invalid_request or a decoded list response"],
   ["RS-21a/tokens-bind-to-their-query-context", "decoded token reused under another order reply"],
   ["RS-21b/session-order-expansion-and-opaque-tokens", "decoded expansion refusal or returned session"],
   // Core 2597: without a decoded referencing record the RS-6 fault does not decide blob authorization.
