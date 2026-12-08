@@ -9,6 +9,7 @@ import type { ResourceFault, ResourceStreamFixture } from "../families/resources
 import { UNHELD_RECORD_PROBE_ID, UNISSUED_TOKEN_PROBE } from "../families/resources.ts";
 import { compareRecordSortValues } from "../record-order.ts";
 import type { ResourceNames } from "./resources-data.ts";
+import { FRESHNESS_FAULTS } from "./resources-freshness.ts";
 
 export interface Exchange {
   readonly body?: Buffer | undefined;
@@ -135,6 +136,8 @@ const servesAliasAs01: Fault = ({ exchange, forward, reply }) =>
     : undefined;
 
 export const FAULTS: Readonly<Record<ResourceFault, Fault>> = {
+  // Applied by the freshness step (resources-freshness.ts), which runs on the reply after this table.
+  ...FRESHNESS_FAULTS,
   // The delete route answers 404 inside the stand-in itself.
   "RS-1": () => undefined,
 

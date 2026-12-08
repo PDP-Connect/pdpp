@@ -25,6 +25,7 @@ import type { ResourceNames } from "./resources-data.ts";
 import { DEFAULT_NAMES, resourceData, SOURCE_ID } from "./resources-data.ts";
 import type { Exchange, FaultContext, Reply } from "./resources-faults.ts";
 import { FAULTS, jsonReply } from "./resources-faults.ts";
+import { freshnessFront } from "./resources-freshness.ts";
 
 const QUERY_BASE = "/v1";
 const BEARER = /^Bearer (?<token>[^\s]+)$/iu;
@@ -73,6 +74,7 @@ export async function startResourceStandIn(
   const issuedTokens = new Set<string>();
   let active: ResourceFault | undefined;
   let frontUrl = "";
+  const freshness = freshnessFront();
 
   // Ordinary OAuth against the peer's authorization server: PAR, approval, code exchange.
   async function oauthGrant(streams: readonly ResourceStreamSelection[]): Promise<ResourceGrant> {
@@ -334,6 +336,18 @@ export async function startResourceStandIn(
           reply = jsonReply(reply.status, { ...body, evidence: [item] }, reply.headers);
         }
       }
+      // Freshness is attached after any fault has run, so a fault for another record never takes it away.
+      reply = freshness.attach(
+        {
+          active,
+          absentInstance: seeded.cast.instances.absent,
+          exchange,
+          owner,
+          selection: presented === undefined ? undefined : issued.get(presented),
+          streams: seeded.streamFixtures,
+        },
+        reply
+      );
     }
     response.setHeader("Connection", "close");
     response.writeHead(reply.status, reply.headers);
@@ -371,6 +385,7 @@ export async function startResourceStandIn(
             },
           ];
     peer.replaceRecords(records);
+    freshness.wrote(active);
   }
 
   return {

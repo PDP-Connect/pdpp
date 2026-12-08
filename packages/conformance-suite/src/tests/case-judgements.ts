@@ -267,6 +267,16 @@ export const CASE_JUDGEMENTS: Readonly<Record<string, Readonly<Record<string, st
     "P4-7":
       "the stand-in cannot crash after it durably retains a request and before it completes the request's effects: it completes the effects and then drops the reply (its memory limit, TOKEN_LIFECYCLE_MEMORY_LIMIT)",
   },
+  "8.10-1/freshness-lists-each-authorized-instance-once": {
+    "8.L2184a":
+      "when the server's last collection really finished is neither controllable nor observable from the wire, so a last_success_at cannot be checked against it",
+    "8.10-8":
+      "whether the server can safely establish which collections are relevant is internal to it, so from the wire a null and a timestamp both conform",
+  },
+  "8.L2195a/client-freshness-is-coarsened-to-one-declared-granularity": {
+    "8.L2195f":
+      "no control runs two collections in a known order, so a later collection never moving a client's value backwards is not observed",
+  },
 };
 
 /**
@@ -306,6 +316,12 @@ const PER_RECORD_CASES: ReadonlySet<string> = new Set([
   "AS-10/token-family-first-single-use-window",
   // One expiry exchange decides the continuous token's finite expiration and the agreement of expires_in with exp as separate observations.
   "AS-35/token-family-continuous-token-finite-expiration",
+  // Freshness: one listing, metadata and records exchange decides each instance and member rule as its own observation.
+  "8.10-1/freshness-lists-each-authorized-instance-once",
+  // Freshness values: the declared granularity, alignment, interval and a change outside the grant are separate observations.
+  "8.L2195a/client-freshness-is-coarsened-to-one-declared-granularity",
+  // A sync session's first page and its repeated snapshot are separate observations.
+  "8.L2197a/sync-session-repeats-its-freshness-snapshot",
 ]);
 
 /** The case with its judgement declared. A single-record case needs none. */
