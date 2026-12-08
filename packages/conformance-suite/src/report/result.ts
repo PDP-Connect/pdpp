@@ -34,6 +34,7 @@ import {
   hasClauseCheck,
 } from "../requirements/matrix.ts";
 import type { OtherPartyDuty } from "../requirements/other-party.ts";
+import { sourceDeclarationSlotReason } from "../source/family-statements.ts";
 import { SUITE_SHA256 } from "../suite-identity.ts";
 import type { RefusedStatement, SlotAttestation } from "./attestation.ts";
 import type { GovernanceReview } from "./governance-review.ts";
@@ -214,7 +215,7 @@ export interface RecordAssessment extends Partial<SampledPass> {
   /** For Other party: whose duty it is, the Core lines that place it there, and the declaration it rests on. */
   readonly otherParty?: OtherPartyDuty;
   readonly outcome: RecordOutcome;
-  /** For Not tested: why the record has no test of its own. */
+  /** Why a record is not tested directly or can be settled only by a statement. */
   readonly reason?: string;
   readonly record: RequirementRecord;
   /** For a signed-statement slot: the statement text the maker must sign. */
@@ -345,16 +346,22 @@ function otherPartyRecord(
 
 function statementSlot(record: RequirementRecord, signedStatements: readonly SignedStatement[]): RecordAssessment {
   const covering = signedStatements.filter(({ requirementIds }) => requirementIds.includes(record.id));
+  // A statement-only source-declaration duty says why no exchange can settle it; a signed statement still counts as usual.
+  const reason = record.role === "source-declaration" ? sourceDeclarationSlotReason(record.id) : undefined;
+  const withReason = (assessment: RecordAssessment): RecordAssessment =>
+    reason === undefined ? assessment : { ...assessment, reason };
   if (covering.some(({ kind }) => kind === "reviewed")) {
-    return unverifiedRecord(
-      record,
-      "signed-statement",
-      "suite",
-      "Verification of the reviewed statement's signature, scope and subject"
+    return withReason(
+      unverifiedRecord(
+        record,
+        "signed-statement",
+        "suite",
+        "Verification of the reviewed statement's signature, scope and subject"
+      )
     );
   }
   const input = covering.length > 0 ? "Review of the signed statement" : "Signed statement";
-  return unverifiedRecord(record, "signed-statement", "target", `${input} for ${record.id}`);
+  return withReason(unverifiedRecord(record, "signed-statement", "target", `${input} for ${record.id}`));
 }
 
 function caseRecord(

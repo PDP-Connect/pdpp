@@ -88,6 +88,14 @@ const gapActions = new Map([
 ]);
 
 function gapLines(gap: View["roles"][number]["gaps"][number]): string[] {
+  if (gap.statementSlot) {
+    return [
+      `${gap.statementSlot.label} · ${gap.requirementId} · Core line ${gap.coreLine}`,
+      `  Core: ${gap.coreText}`,
+      `  Why a statement is needed: ${gap.statementSlot.reason}`,
+      ...(gap.requiredStatement === undefined ? [] : [`  Statement to sign: ${gap.requiredStatement}`]),
+    ];
+  }
   const who = gap.cause === "suite" ? "the suite" : "the target";
   const defaultAction =
     gap.cause === "suite"

@@ -307,7 +307,7 @@ export const SEC5TO6_RECORDS: readonly RequirementRecord[] = [
   },
   {
     coreLine: 868,
-    evidenceMethod: "passive",
+    evidenceMethod: "signed-statement",
     id: "5.R868-1",
     level: "must",
     role: "source-declaration",
