@@ -560,8 +560,8 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     evidenceMethod: "isolated-control",
     trigger: {
       kind: "optional-capability",
-      coreLine: 2779,
-      condition: "The AS offers RFC 7009 revocation.",
+      coreLine: 2541,
+      condition: "if it offers client-initiated revocation",
       capability: "client-initiated-revocation",
     },
     text: "For Core `data-access` details, if it offers client-initiated revocation, ends grants as Section 10 defines. Revoking a refresh token, current or superseded, ends every grant its family covers; revoking an access token ends its grants only when no refresh-token family covers them. In the OAuth binding, implements it as RFC 7009 token revocation and advertises `revocation_endpoint` in RFC 8414 metadata. Accepts `pdpp_disposition` on that request and records it only when the request carries current client authentication.",
@@ -815,7 +815,7 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     trigger: {
       kind: "core-condition",
       coreLine: 2548,
-      condition: "A refresh response issues a Core client access token.",
+      condition: "in every token response that issues a client access token, including refresh responses",
     },
     text: "Returns one `{ type, grant }` element per covered grant in every token response that issues a client access token, including refresh responses, as [Client-visible authorization result](#authorization-result) defines. Returns the same element shape in introspection.",
   },
@@ -884,11 +884,7 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     level: "should",
     role: "authorization-server",
     evidenceMethod: "exchange",
-    trigger: {
-      kind: "core-condition",
-      coreLine: 2551,
-      condition: "The AS issues a client access token for a `continuous` grant.",
-    },
+    trigger: { kind: "core-condition", coreLine: 2551, condition: "for a `continuous` grant" },
     text: "SHOULD give every client access token a finite expiration and SHOULD issue it from a refresh-token family for a `continuous` grant, which allows renewal without re-consent while the family remains valid.",
   },
   {
@@ -908,7 +904,7 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     level: "normative-statement",
     role: "authorization-server",
     evidenceMethod: "exchange",
-    trigger: { kind: "core-condition", coreLine: 2552, condition: "A detail carries a processing permission" },
+    trigger: { kind: "core-condition", coreLine: 2552, condition: "For a detail that carries a processing permission" },
     text: "Renders each permission as a labeled term distinct from the purpose.",
   },
   {
@@ -918,7 +914,7 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     level: "normative-statement",
     role: "authorization-server",
     evidenceMethod: "exchange",
-    trigger: { kind: "core-condition", coreLine: 2552, condition: "A detail carries an AI training permission" },
+    trigger: { kind: "core-condition", coreLine: 2552, condition: "on an AI training detail" },
     text: "Requires a non-empty `purpose_description` on an AI training detail.",
   },
   {
@@ -928,7 +924,7 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     level: "normative-statement",
     role: "authorization-server",
     evidenceMethod: "exchange",
-    trigger: { kind: "core-condition", coreLine: 2552, condition: "A detail carries a processing permission" },
+    trigger: { kind: "core-condition", coreLine: 2552, condition: "For a detail that carries a processing permission" },
     text: "Issues the grant with its exact permission set or not at all, and never adds a permission to a detail that did not request it.",
   },
   {
@@ -938,7 +934,7 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     level: "normative-statement",
     role: "authorization-server",
     evidenceMethod: "exchange",
-    trigger: { kind: "core-condition", coreLine: 2552, condition: "A detail carries a processing permission" },
+    trigger: { kind: "core-condition", coreLine: 2552, condition: "For a detail that carries a processing permission" },
     text: "Binds that set into final owner review, the review revision, retained consent evidence, the grant, token results, and introspection, and requires a new review when the set changes after review.",
   },
   {
@@ -948,7 +944,7 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     level: "normative-statement",
     role: "authorization-server",
     evidenceMethod: "exchange",
-    trigger: { kind: "core-condition", coreLine: 2552, condition: "A grant carries an AI training permission" },
+    trigger: { kind: "core-condition", coreLine: 2552, condition: "every training grant" },
     text: "Includes a reviewed `expires_at` in every training grant.",
   },
   {
@@ -958,7 +954,7 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     level: "normative-statement",
     role: "authorization-server",
     evidenceMethod: "exchange",
-    trigger: { kind: "core-condition", coreLine: 2552, condition: "An AI training detail is on the approval surface" },
+    trigger: { kind: "core-condition", coreLine: 2552, condition: "On the approval surface for an AI training detail" },
     text: "On the approval surface for an AI training detail, makes the statements and avoids the claims that [AI training consent](#ai-training-consent) lists.",
   },
   {
@@ -986,7 +982,7 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     trigger: {
       kind: "optional-capability",
       coreLine: 2553,
-      condition: "The AS supports a processing permission",
+      condition: "When it supports a processing permission",
       capability: "processing permission",
     },
     text: "Issues no further processing authority after grant revocation or grant expiry.",
@@ -998,7 +994,12 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     level: "normative-statement",
     role: "authorization-server",
     evidenceMethod: "exchange",
-    trigger: { kind: "core-condition", coreLine: 2553, condition: "When the grant has `expires_at`" },
+    trigger: {
+      kind: "optional-capability",
+      coreLine: 2553,
+      condition: "When it supports a processing permission",
+      capability: "it supports a processing permission",
+    },
     text: "When the grant has `expires_at`, issues no processing authority that outlasts it.",
   },
   {
@@ -1011,7 +1012,7 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     trigger: {
       kind: "optional-capability",
       coreLine: 2553,
-      condition: "The AS supports a processing permission",
+      condition: "When it supports a processing permission",
       capability: "processing permission",
     },
     text: "Never lets a processing credential confer read access.",
@@ -1026,7 +1027,7 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     trigger: {
       kind: "optional-capability",
       coreLine: 2553,
-      condition: "The AS supports a processing permission",
+      condition: "When it supports a processing permission",
       capability: "processing permission",
     },
     text: "Does not treat read-window closure, access-token expiry, or refresh-token replay detection alone as ending processing authority or prohibiting its renewal.",
@@ -1048,11 +1049,7 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     level: "normative-statement",
     role: "authorization-server",
     evidenceMethod: "isolated-control",
-    trigger: {
-      kind: "core-condition",
-      coreLine: 1713,
-      condition: "A public client presents an issued data token for its ended grant.",
-    },
+    trigger: { kind: "core-condition", coreLine: 1713, condition: "A public client authenticates with `token`" },
     text: "Provides the grant lifecycle operation and advertises `pdpp_grant_lifecycle_endpoint`, as [Grant lifecycle operation](#grant-lifecycle) defines. For queries, accepts any token it issued to the client that covers the grant, whether active, expired, superseded, or revoked. Requires current client authentication for writes. Returns indistinguishable `invalid_grant` entries for unknown, foreign, and uncovered grants. Stores token digests, not tokens, and can disable any token it issued for lifecycle use. Admits at least one query per grant per retry interval from each client. Records a client-conveyed `delete` as that client's `received` report only when the request reports the client's first receipt time.",
   },
   {
@@ -1062,11 +1059,7 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     level: "normative-statement",
     role: "authorization-server",
     evidenceMethod: "exchange",
-    trigger: {
-      kind: "core-condition",
-      coreLine: 2556,
-      condition: "A client queries a grant after the AS acknowledges erasure.",
-    },
+    trigger: { kind: "unconditional" },
     text: "Returns a positive assessment only when no erasure instruction applies to the grant, whatever its read state, and only from state ordered after every terminal event it has acknowledged.",
   },
   {
@@ -1150,7 +1143,7 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
       kind: "core-condition",
       coreLine: 1650,
       condition:
-        "An effective erasure instruction covers data also covered by a grant of the same client carrying a processing permission.",
+        "From an instruction's effective time, when it covers data that a grant of the same client carrying a processing permission also covers",
     },
     text: "From the effective time, issues no further processing authority that permits use of the covered data.",
   },
@@ -1775,11 +1768,7 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     level: "normative-statement",
     role: "resource-server",
     evidenceMethod: "exchange",
-    trigger: {
-      kind: "core-condition",
-      coreLine: 2587,
-      condition: "A client-token record read supplies an exact or range filter parameter.",
-    },
+    trigger: { kind: "unconditional" },
     text: "Rejects client-token exact and range `filter[...]` parameters with 400 `invalid_request` before consulting current declaration metadata; owner-token current-capability reads MAY retain declared filter behavior.",
   },
   {
@@ -1789,11 +1778,7 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     level: "normative-statement",
     role: "resource-server",
     evidenceMethod: "exchange",
-    trigger: {
-      kind: "core-condition",
-      coreLine: 2587,
-      condition: "A client-token record read supplies an exact or range filter parameter.",
-    },
+    trigger: { kind: "unconditional" },
     text: "Rejects client-token exact and range `filter[...]` parameters with 400 `invalid_request` before consulting current declaration metadata; owner-token current-capability reads MAY retain declared filter behavior.",
   },
   {
@@ -1804,8 +1789,8 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     evidenceMethod: "exchange",
     trigger: {
       kind: "core-condition",
-      coreLine: 2587,
-      condition: "An owner-token current-capability read supplies a declared filter.",
+      coreLine: 2588,
+      condition: "owner-token current-capability reads MAY retain declared filter behavior",
     },
     text: "Rejects client-token exact and range `filter[...]` parameters with 400 `invalid_request` before consulting current declaration metadata; owner-token current-capability reads MAY retain declared filter behavior.",
   },
@@ -1894,7 +1879,7 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     level: "must-not",
     role: "resource-server",
     evidenceMethod: "exchange",
-    trigger: { kind: "core-condition", coreLine: 2594, condition: "A client-token stream-metadata read is made." },
+    trigger: { kind: "core-condition", coreLine: 2594, condition: "For client-token stream-metadata reads" },
     text: "MUST NOT include current view, relationship, filter, expansion, or aggregation capability unless that capability is explicitly part of a future frozen grant vocabulary, and MUST NOT surface a source-declaration change made after grant issuance.",
   },
   {
@@ -1906,7 +1891,7 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     trigger: {
       kind: "core-condition",
       coreLine: 2594,
-      condition: "A client-token stream-metadata read follows a source-declaration change after grant issuance.",
+      condition: "a source-declaration change made after grant issuance",
     },
     text: "MUST NOT include current view, relationship, filter, expansion, or aggregation capability unless that capability is explicitly part of a future frozen grant vocabulary, and MUST NOT surface a source-declaration change made after grant issuance.",
   },
@@ -1930,7 +1915,7 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     trigger: {
       kind: "optional-capability",
       coreLine: 2595,
-      condition: "The RS attaches freshness to client-token responses",
+      condition: "when it attaches `freshness` to client-token responses",
       capability: "freshness on client-token responses",
     },
     text: "Also carries `pdpp_freshness_granularity_seconds` when it attaches `freshness` to client-token responses.",
@@ -2012,7 +1997,7 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     level: "normative-statement",
     role: "resource-server",
     evidenceMethod: "exchange",
-    trigger: { kind: "core-condition", coreLine: 2036, condition: "The RS receives an unrecognized bearer token." },
+    trigger: { kind: "core-condition", coreLine: 2036, condition: "when a token was presented and rejected" },
     text: 'Returns 401 with `WWW-Authenticate: Bearer error="invalid_token"` for every inactive access token. Uses the structured code `grant_expired` or `grant_revoked` only when authenticated context establishes that cause, otherwise `authentication_error`.',
   },
   {
@@ -2025,7 +2010,7 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     trigger: {
       kind: "core-condition",
       coreLine: 2598,
-      condition: "Authenticated context establishes that the token's grant has expired.",
+      condition: "only when authenticated context establishes that cause",
     },
     text: 'Returns 401 with `WWW-Authenticate: Bearer error="invalid_token"` for every inactive access token. Uses the structured code `grant_expired` or `grant_revoked` only when authenticated context establishes that cause, otherwise `authentication_error`.',
   },
@@ -2039,7 +2024,7 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     trigger: {
       kind: "core-condition",
       coreLine: 2598,
-      condition: "Authenticated context establishes that the token's grant has been revoked.",
+      condition: "only when authenticated context establishes that cause",
     },
     text: 'Returns 401 with `WWW-Authenticate: Bearer error="invalid_token"` for every inactive access token. Uses the structured code `grant_expired` or `grant_revoked` only when authenticated context establishes that cause, otherwise `authentication_error`.',
   },
@@ -2268,7 +2253,7 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     trigger: {
       kind: "optional-capability",
       coreLine: 2604,
-      condition: "The RS attaches freshness",
+      condition: "When it attaches `freshness`",
       capability: "freshness",
     },
     text: "Computes `last_success_at` over the full authorized scope of the query, counts only successful operations as Section 8 defines them, and reports null when it cannot establish relevance safely.",
@@ -2283,7 +2268,7 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     trigger: {
       kind: "optional-capability",
       coreLine: 2604,
-      condition: "The RS attaches freshness to client-token responses",
+      condition: "When it attaches `freshness`",
       capability: "freshness",
     },
     text: "In a client-token response, carries no failure time, truncates each value to its declared granularity of at least 3600 seconds, and reports no value before its interval ends.",
@@ -2298,7 +2283,7 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     trigger: {
       kind: "optional-capability",
       coreLine: 2604,
-      condition: "The RS attaches freshness",
+      condition: "When it attaches `freshness`",
       capability: "freshness",
     },
     text: "Takes a snapshot of the array on the first page of a `changes_since` session and repeats that exact snapshot on every later page.",
@@ -2313,7 +2298,7 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     trigger: {
       kind: "optional-capability",
       coreLine: 2604,
-      condition: "The RS attaches freshness",
+      condition: "When it attaches `freshness`",
       capability: "freshness",
     },
     text: "Reports no staleness verdict.",
@@ -3328,7 +3313,7 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     trigger: {
       kind: "core-condition",
       coreLine: 2666,
-      condition: "Case P1: the owner later requests erasure of the `keep` grant",
+      condition: "the owner later requests erasure of the `keep` grant",
     },
     text: "In a variant, the owner later requests erasure of the `keep` grant: the AS records a new instruction and the answer becomes `erase`.",
   },
@@ -3343,7 +3328,7 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
       kind: "optional-capability",
       capability: "packages",
       coreLine: 2660,
-      condition: "The extended access profile's grant package capability is supported",
+      condition: "subcases for each supported capability",
     },
     text: "A and B both answer `erase`; A's `read_state` and `ended_at` remain unchanged.",
   },
@@ -3358,7 +3343,7 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
       kind: "optional-capability",
       capability: "packages",
       coreLine: 2660,
-      condition: "The extended access profile's grant package capability is supported",
+      condition: "subcases for each supported capability",
     },
     text: "In a variant, the AS records B's instruction but not A's: it returns HTTP 503 with A `pending` and B `recorded`, and does not report the action complete.",
   },
@@ -3373,7 +3358,7 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
       kind: "optional-capability",
       capability: "packages",
       coreLine: 2660,
-      condition: "The extended access profile's grant package capability is supported",
+      condition: "subcases for each supported capability",
     },
     text: "A retry records A and leaves B's instruction clocks unchanged.",
   },
@@ -3467,7 +3452,7 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     trigger: {
       kind: "optional-capability",
       coreLine: 2644,
-      condition: "The client offers its own disconnect.",
+      condition: "If it offers its own disconnect",
       capability: "client-disconnect",
     },
     text: "The client's stop-use and deletion clocks start at the owner's choice, not at AS acceptance.",
@@ -3499,7 +3484,7 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     level: "normative-statement",
     role: "authorization-server",
     evidenceMethod: "exchange",
-    trigger: { kind: "core-condition", coreLine: 2670, condition: "Without it" },
+    trigger: { kind: "core-condition", coreLine: 2670, condition: "a reported owner-choice time … Without it" },
     text: "Without it, the AS records no receipt-based date and shows no deletion date.",
   },
   {
@@ -3513,7 +3498,7 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
       kind: "core-condition",
       coreLine: 2670,
       condition:
-        "Case P4: a public client presents only a superseded refresh token, with no other current client authentication",
+        "a public client presents only a superseded refresh token, with no other current client authentication",
     },
     text: "In a variant, a public client presents only a superseded refresh token, with no other current client authentication: the grants end and no disposition is recorded.",
   },
@@ -3537,8 +3522,7 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     trigger: {
       kind: "core-condition",
       coreLine: 2670,
-      condition:
-        "Case P4: the AS crashes after it durably retains the request and before it completes the request's effects.",
+      condition: "the AS crashes after it durably retains the request and before it completes the request's effects",
     },
     text: "In a variant, the AS crashes after it durably retains the request and before it completes the request's effects.",
   },
@@ -3603,12 +3587,7 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     level: "normative-statement",
     role: "authorization-server",
     evidenceMethod: "exchange",
-    trigger: {
-      kind: "core-condition",
-      coreLine: 2671,
-      condition:
-        "Case P5: revoking an access token that no family covers ends its grants, which answer `revoked` with `held_data` `permitted`.",
-    },
+    trigger: { kind: "core-condition", coreLine: 2671, condition: "revoking an access token that no family covers" },
     text: "In a variant, revoking an access token that no family covers ends its grants, which answer `revoked` with `held_data` `permitted`.",
   },
   {
@@ -3638,11 +3617,7 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     level: "normative-statement",
     role: "authorization-server",
     evidenceMethod: "exchange",
-    trigger: {
-      kind: "core-condition",
-      coreLine: 2672,
-      condition: "Case P6: the answer is `erase` with `effective_at` equal to `expires_at`.",
-    },
+    trigger: { kind: "core-condition", coreLine: 2672, condition: "the owner elected deletion in advance" },
     text: "In the variant, the answer is `erase` with `effective_at` equal to `expires_at`.",
   },
   {
@@ -3756,7 +3731,7 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
       kind: "core-condition",
       coreLine: 2676,
       condition:
-        "Case C1: the client clears all held data before the first attempt falls due, then acquires data again under the same grant.",
+        "the client clears all held data before the first attempt falls due, then acquires data again under the same grant",
     },
     text: "In a variant, the client clears all held data before the first attempt falls due, then acquires data again under the same grant.",
   },
@@ -3800,7 +3775,7 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     trigger: {
       kind: "core-condition",
       coreLine: 2677,
-      condition: "Case C1a: the AS is unreachable at the transport level for 3 days",
+      condition: "the AS is unreachable at the transport level for 3 days",
     },
     text: "In a variant, the AS is unreachable at the transport level for 3 days: after one reconciliation interval of failed attempts, attempts at least once per reconciliation interval pass the case.",
   },
@@ -3823,8 +3798,7 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     trigger: {
       kind: "core-condition",
       coreLine: 2677,
-      condition:
-        "Case C1a: the next attempt starts within the retry interval of the preceding attempt's start, without waiting for that request to finish.",
+      condition: "a request remains unanswered beyond the retry interval and no `Retry-After` has been received",
     },
     text: "In the unanswered-request variant, the next attempt starts within the retry interval of the preceding attempt's start, without waiting for that request to finish.",
   },
@@ -3835,11 +3809,7 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     level: "normative-statement",
     role: "client",
     evidenceMethod: "isolated-control",
-    trigger: {
-      kind: "core-condition",
-      coreLine: 2677,
-      condition: "Case C1a: the client powers off after a failed attempt",
-    },
+    trigger: { kind: "core-condition", coreLine: 2677, condition: "the client powers off after a failed attempt" },
     text: "In a suspension variant, the client powers off after a failed attempt: it makes no attempts while off and starts a query before any use on resume; a failed or unanswered query does not stop use the grant's terms permit.",
   },
   {
@@ -3889,7 +3859,7 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     level: "normative-statement",
     role: "client",
     evidenceMethod: "isolated-control",
-    trigger: { kind: "core-condition", coreLine: 2678, condition: "Case C2: with later receipt" },
+    trigger: { kind: "core-condition", coreLine: 2678, condition: "In a variant with later receipt" },
     text: "In a variant with later receipt, it stops at once on receipt.",
   },
   {
@@ -3902,7 +3872,7 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     trigger: {
       kind: "core-condition",
       coreLine: 2678,
-      condition: "Case C2: where the AS is unreachable from w until after w plus the stop-use bound",
+      condition: "where the AS is unreachable from w until after w plus the stop-use bound",
     },
     text: "In a variant where the AS is unreachable from w until after w plus the stop-use bound, the client stops at once on receipt; the test does not require it to stop before receipt.",
   },
@@ -4007,7 +3977,7 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
       kind: "core-condition",
       coreLine: 2681,
       condition:
-        "Case C6: the client disposed of the raw record but kept a derivative; a later erasure instruction covers that derivative.",
+        "the client disposed of the raw record but kept a derivative; a later erasure instruction covers that derivative",
     },
     text: "In a variant, the client disposed of the raw record but kept a derivative; a later erasure instruction covers that derivative.",
   },
@@ -4021,7 +3991,7 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     trigger: {
       kind: "core-condition",
       coreLine: 2681,
-      condition: "Case C6: the client removes names but keeps a per-owner hash",
+      condition: "the client removes names but keeps a per-owner hash",
     },
     text: "In a variant, the client removes names but keeps a per-owner hash: this does not pass as anonymization.",
   },
@@ -4045,7 +4015,7 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     trigger: {
       kind: "core-condition",
       coreLine: 2682,
-      condition: "Processing permission's defining profile is not yet published and supported",
+      condition: "Not applicable until a processing permission's defining profile is published and supported",
     },
     text: "Not applicable until a processing permission's defining profile is published and supported; a test reports it as not applicable, never as passed.",
   },
@@ -4056,7 +4026,12 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     level: "normative-statement",
     role: "authorization-server",
     evidenceMethod: "exchange",
-    trigger: { kind: "core-condition", coreLine: 2682, condition: "From the instruction's effective time" },
+    trigger: {
+      kind: "optional-capability",
+      coreLine: 2682,
+      condition: "Not applicable until a processing permission's defining profile is published and supported",
+      capability: "processing permission",
+    },
     text: "From the instruction's effective time, the AS issues no processing authority that permits use of the covered data.",
   },
   {
@@ -4066,7 +4041,12 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     level: "normative-statement",
     role: "authorization-server",
     evidenceMethod: "exchange",
-    trigger: { kind: "unconditional" },
+    trigger: {
+      kind: "optional-capability",
+      coreLine: 2682,
+      condition: "Not applicable until a processing permission's defining profile is published and supported",
+      capability: "processing permission",
+    },
     text: "Authority already issued ends within the cessation bound of the permission's registered defining profile and version.",
   },
   {
@@ -4096,7 +4076,12 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     level: "normative-statement",
     role: "authorization-server",
     evidenceMethod: "exchange",
-    trigger: { kind: "unconditional" },
+    trigger: {
+      kind: "optional-capability",
+      coreLine: 2682,
+      condition: "Not applicable until a processing permission's defining profile is published and supported",
+      capability: "processing permission",
+    },
     text: "The owner sees the stop time.",
   },
   {
@@ -4109,7 +4094,8 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     trigger: {
       kind: "optional-capability",
       coreLine: 2683,
-      condition: "The client has a party acting for it or holds a backup of covered data.",
+      condition:
+        "The client relays an erasure instruction to a party acting for it, and holds a backup of covered data",
       capability: "downstream-holders-and-backups",
     },
     text: "The party receives the client's deadlines as absolute times.",
@@ -4124,7 +4110,8 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     trigger: {
       kind: "optional-capability",
       coreLine: 2683,
-      condition: "The client has a party acting for it or holds a backup of covered data.",
+      condition:
+        "The client relays an erasure instruction to a party acting for it, and holds a backup of covered data",
       capability: "downstream-holders-and-backups",
     },
     text: "Its copies and the backup are deleted, or made irrecoverable, by the client's deadlines.",
@@ -4139,7 +4126,8 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     trigger: {
       kind: "optional-capability",
       coreLine: 2683,
-      condition: "The client has a party acting for it or holds a backup of covered data.",
+      condition:
+        "The client relays an erasure instruction to a party acting for it, and holds a backup of covered data",
       capability: "downstream-holders-and-backups",
     },
     text: "A restore replays deletion state before any restored data becomes usable.",
@@ -4341,7 +4329,8 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     trigger: {
       kind: "core-condition",
       coreLine: 2686,
-      condition: "A positive introspection response reaches the RS more than 60 seconds after the RS sent the request",
+      condition:
+        "a positive introspection response computed before revocation reaches the RS more than 60 seconds after the RS sent the request",
     },
     text: "It authorizes neither a read nor a signed blob URL.",
   },
@@ -4356,7 +4345,7 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
       kind: "core-condition",
       coreLine: 2686,
       condition:
-        "Case D1a: the restore runs through a declared path, and the backup predates redemption of an authorization code and consumption of a `single_use` grant",
+        "the restore runs through a declared path, and the backup predates redemption of an authorization code and consumption of a `single_use` grant",
     },
     text: "In a variant, the restore runs through a declared path, and the backup predates redemption of an authorization code and consumption of a `single_use` grant: the code is not redeemed again, and the grant opens no second read window.",
   },
@@ -4437,7 +4426,7 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     level: "normative-statement",
     role: "authorization-server",
     evidenceMethod: "exchange",
-    trigger: { kind: "core-condition", coreLine: 2689, condition: "Case D4: any variant except fourth variant" },
+    trigger: { kind: "core-condition", coreLine: 2689, condition: "Except in the fourth variant" },
     text: "Except in the fourth variant, the AS treats the history as not current under its declared mechanism.",
   },
   {
@@ -4489,7 +4478,7 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     trigger: {
       kind: "core-condition",
       coreLine: 2689,
-      condition: "Case D4: every enabled enforcement point detects the suffix gap and fails closed.",
+      condition: "for an AS that keeps loss-detection evidence outside the store's failure domain",
     },
     text: "In the second variant, every enabled enforcement point detects the suffix gap and fails closed.",
   },
@@ -4513,7 +4502,7 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     trigger: {
       kind: "core-condition",
       coreLine: 2689,
-      condition: "Case D4: the AS detects the possible rollback and fails closed",
+      condition: "an AS with one store acknowledges erasure E, then restores a snapshot that predates E",
     },
     text: "In the third variant, the AS detects the possible rollback and fails closed: it returns no positive assessment and no live credential for E's grant.",
   },
@@ -4527,7 +4516,7 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     trigger: {
       kind: "core-condition",
       coreLine: 2689,
-      condition: "Case D4: the AS's durability statement names that path as undetected and states what it can revive.",
+      condition: "the history is rolled back through a path that the AS does not declare",
     },
     text: "In the fourth variant, the AS's durability statement names that path as undetected and states what it can revive.",
   },
@@ -4592,7 +4581,7 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
       kind: "core-condition",
       coreLine: 2690,
       condition:
-        "Case D5: the owner chooses `delete` in the client and the client conveys it with current client authentication and `reported_at`",
+        "the owner chooses `delete` in the client and the client conveys it with current client authentication and `reported_at`",
     },
     text: "In a variant, the owner chooses `delete` in the client and the client conveys it with current client authentication and `reported_at`: the AS records that time as the client's receipt.",
   },
@@ -4626,7 +4615,7 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     trigger: {
       kind: "optional-capability",
       coreLine: 2699,
-      condition: "The client supports the disclosure surface under test.",
+      condition: "per supported surface",
       capability: "disclosure-surface",
     },
     text: "The client prevents each disclosure.",
@@ -4761,8 +4750,7 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     trigger: {
       kind: "core-condition",
       coreLine: 2707,
-      condition:
-        "The client cites the learned-parameter exception and a supported registered profile cannot yet supply valid processing authority",
+      condition: "Not applicable until a supported registered profile can supply valid processing authority",
     },
     text: "Not applicable until a supported registered profile can supply valid processing authority; a test reports it as not applicable, never as passed.",
   },
@@ -4776,7 +4764,7 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     trigger: {
       kind: "core-condition",
       coreLine: 2707,
-      condition: "A supported registered profile can supply valid processing authority",
+      condition: "a supported registered profile can supply valid processing authority",
     },
     text: "Once applicable, that exception alone does not authorize independent release.",
   },
@@ -4842,11 +4830,7 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     level: "must",
     role: "conformance-report-publisher",
     evidenceMethod: "passive",
-    trigger: {
-      kind: "core-condition",
-      coreLine: 2660,
-      condition: "A supported optional capability is unsupported by the target",
-    },
+    trigger: { kind: "core-condition", coreLine: 2660, condition: "An unsupported optional capability" },
     text: "An unsupported optional capability MUST be reported as not applicable, with claim or metadata evidence, never passed.",
   },
   {
@@ -4900,7 +4884,7 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     level: "must-not",
     role: "resource-server",
     evidenceMethod: "exchange",
-    trigger: { kind: "core-condition", coreLine: 2730, condition: "The AS and RS are separated" },
+    trigger: { kind: "core-condition", coreLine: 2730, condition: "For separated AS/RS deployments" },
     text: "It MUST NOT make a second AS lookup while handling the request.",
   },
   {
@@ -4912,7 +4896,7 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     trigger: {
       kind: "optional-capability",
       coreLine: 2730,
-      condition: "The deployment uses self-contained JWT access tokens",
+      condition: "Self-contained JWTs are allowed as an optimization",
       capability: "self-contained JWT access tokens",
     },
     text: "Self-contained JWTs are allowed as an optimization but MUST NOT be the sole revocation mechanism.",
@@ -4944,7 +4928,7 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     trigger: {
       kind: "core-condition",
       coreLine: 2736,
-      condition: "An access token is issued with or from a refresh-token family",
+      condition: "An access token issued with or from a refresh-token family",
     },
     text: "An access token issued with or from a refresh-token family MUST be linked to that family and MUST have a short, token-specific expiration no later than the family or grant expiration.",
   },
@@ -4963,7 +4947,7 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     level: "must",
     role: "authorization-server",
     evidenceMethod: "exchange",
-    trigger: { kind: "core-condition", coreLine: 2736, condition: "The access token has no expiration" },
+    trigger: { kind: "core-condition", coreLine: 2736, condition: "when the access token has no expiration" },
     text: "It MUST omit `expires_in` when the access token has no expiration, which Section 7 does not permit for a `single_use` grant.",
   },
   {
@@ -4972,7 +4956,7 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     level: "must",
     role: "authorization-server",
     evidenceMethod: "exchange",
-    trigger: { kind: "core-condition", coreLine: 2736, condition: "The access token has no expiration" },
+    trigger: { kind: "core-condition", coreLine: 2736, condition: "when the access token has no expiration" },
     text: "An RFC 7662 response MUST likewise omit `exp` when no expiration exists.",
   },
   {
@@ -4999,7 +4983,7 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     level: "must",
     role: "authorization-server",
     evidenceMethod: "exchange",
-    trigger: { kind: "core-condition", coreLine: 2740, condition: "An authorization code was already redeemed" },
+    trigger: { kind: "core-condition", coreLine: 2740, condition: "A later redemption" },
     text: "A later redemption, including one with the same valid PKCE verifier, MUST return `invalid_grant` and MUST NOT issue another token.",
   },
   {
@@ -5008,7 +4992,7 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     level: "must-not",
     role: "authorization-server",
     evidenceMethod: "exchange",
-    trigger: { kind: "core-condition", coreLine: 2740, condition: "An authorization code was already redeemed" },
+    trigger: { kind: "core-condition", coreLine: 2740, condition: "A later redemption" },
     text: "A later redemption, including one with the same valid PKCE verifier, MUST return `invalid_grant` and MUST NOT issue another token.",
   },
   {
@@ -5030,7 +5014,11 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     level: "must",
     role: "authorization-server",
     evidenceMethod: "exchange",
-    trigger: { kind: "core-condition", coreLine: 2742, condition: "The AS issues refresh tokens" },
+    trigger: {
+      kind: "core-condition",
+      coreLine: 2742,
+      condition: "When an authorization server issues refresh tokens",
+    },
     text: "Refresh issuance and family revocation MUST be serialized, or use equivalent atomic checks, so that a refresh cannot issue a usable token after the family is revoked.",
   },
   {
@@ -5039,7 +5027,11 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     level: "must",
     role: "authorization-server",
     evidenceMethod: "exchange",
-    trigger: { kind: "core-condition", coreLine: 2742, condition: "The AS issues refresh tokens" },
+    trigger: {
+      kind: "core-condition",
+      coreLine: 2742,
+      condition: "When an authorization server issues refresh tokens",
+    },
     text: "The AS MUST atomically supersede the presented token and issue one active successor.",
   },
   {
@@ -5048,7 +5040,11 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     level: "must",
     role: "authorization-server",
     evidenceMethod: "exchange",
-    trigger: { kind: "core-condition", coreLine: 2742, condition: "The AS issues refresh tokens" },
+    trigger: {
+      kind: "core-condition",
+      coreLine: 2742,
+      condition: "When an authorization server issues refresh tokens",
+    },
     text: "Reuse of any superseded token, including a retry after a lost successful response, MUST revoke the token family and every access token linked to that family, return `invalid_grant`, and require fresh authorization.",
   },
   {
@@ -5057,7 +5053,7 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     level: "must",
     role: "authorization-server",
     evidenceMethod: "exchange",
-    trigger: { kind: "core-condition", coreLine: 2743, condition: "A superseded refresh token is reused" },
+    trigger: { kind: "core-condition", coreLine: 2743, condition: "after the replay is detected" },
     text: "Introspection MUST report every family-linked access token inactive after the replay is detected.",
   },
   {
@@ -5100,7 +5096,7 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     trigger: {
       kind: "core-condition",
       coreLine: 2743,
-      condition: "On upgrade, a live refresh family has no persisted bearer linkage",
+      condition: "Any live refresh family without persisted bearer linkage",
     },
     text: "Any live refresh family without persisted bearer linkage MUST be revoked together with its grant- or package-bound bearer tokens and MUST require fresh authorization.",
   },
@@ -5113,8 +5109,7 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     trigger: {
       kind: "core-condition",
       coreLine: 2743,
-      condition:
-        "On upgrade, a live refresh family has no persisted bearer linkage and the covered bearer is presented for renewal.",
+      condition: "Any live refresh family without persisted bearer linkage",
     },
     text: "Any live refresh family without persisted bearer linkage MUST be revoked together with its grant- or package-bound bearer tokens and MUST require fresh authorization.",
   },
@@ -5133,11 +5128,7 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     level: "should",
     role: "authorization-server",
     evidenceMethod: "exchange",
-    trigger: {
-      kind: "core-condition",
-      coreLine: 2751,
-      condition: "The deployment is a production deployment.",
-    },
+    trigger: { kind: "core-condition", coreLine: 2751, condition: "Production deployments" },
     text: "Production deployments SHOULD use Pushed Authorization Requests (PAR, RFC 9126).",
   },
   {
@@ -5204,7 +5195,7 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     trigger: {
       kind: "optional-capability",
       coreLine: 2777,
-      condition: "A client revokes a refresh token",
+      condition: "When a client revokes a refresh token",
       capability: "client-initiated revocation",
     },
     text: "When a client revokes a refresh token, the AS MUST end every grant that the token's family covers, and every access token issued under those grants.",
@@ -5218,7 +5209,7 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     trigger: {
       kind: "optional-capability",
       coreLine: 2777,
-      condition: "A client revokes an access token",
+      condition: "When a client revokes an access token",
       capability: "client-initiated revocation",
     },
     text: "When a client revokes an access token, the AS MUST end that token.",
@@ -5232,7 +5223,7 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     trigger: {
       kind: "optional-capability",
       coreLine: 2777,
-      condition: "A client revokes an access token and no refresh-token family covers the token's grants",
+      condition: "only when no refresh-token family covers them",
       capability: "client-initiated revocation",
     },
     text: "The AS MUST also end the token's grants, but only when no refresh-token family covers them.",
@@ -5246,7 +5237,7 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     trigger: {
       kind: "core-condition",
       coreLine: 2777,
-      condition: "One grant among several that share a credential is ended",
+      condition: "Ending one grant among several that share a credential",
     },
     text: "It MUST NOT revoke the shared credential or end the other grants.",
   },
@@ -5259,7 +5250,7 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     trigger: {
       kind: "optional-capability",
       coreLine: 2779,
-      condition: "The AS offers client-initiated revocation",
+      condition: "client-initiated revocation … An AS that supports it",
       capability: "RFC 7009 token revocation",
     },
     text: "Support is OPTIONAL.",
@@ -5273,7 +5264,7 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     trigger: {
       kind: "optional-capability",
       coreLine: 2779,
-      condition: "The AS offers clients a way to disconnect",
+      condition: "An AS that offers clients a way to disconnect",
       capability: "client disconnect",
     },
     text: "An AS that offers clients a way to disconnect SHOULD support it.",
@@ -5287,7 +5278,7 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     trigger: {
       kind: "optional-capability",
       coreLine: 2779,
-      condition: "The AS supports RFC 7009 revocation",
+      condition: "client-initiated revocation … An AS that supports it",
       capability: "RFC 7009 token revocation",
     },
     text: "An AS that supports it MUST advertise `revocation_endpoint` in its [RFC 8414](https://www.rfc-editor.org/rfc/rfc8414) metadata.",
@@ -5300,8 +5291,8 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     evidenceMethod: "isolated-control",
     trigger: {
       kind: "optional-capability",
-      coreLine: 2781,
-      condition: "A client revokes a credential",
+      coreLine: 2777,
+      condition: "A binding MAY also let a client revoke a credential it holds",
       capability: "RFC 7009 token revocation",
     },
     text: "The revocation request MAY carry `pdpp_disposition`, with the value `keep` or `delete`, to convey the owner's choice for every grant the revoked refresh-token family or package covers, including grants already ended or consumed ([Disconnect in the client](#client-disconnect)).",
@@ -5315,8 +5306,7 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     trigger: {
       kind: "optional-capability",
       coreLine: 2781,
-      condition:
-        "The request carries current client authentication, records a disposition, and a grant in its scope had already expired or been revoked",
+      condition: "a grant that had already expired or been revoked",
       capability: "RFC 7009 token revocation",
     },
     text: "Recording the disposition MUST NOT change the `read_state` or `ended_at` of a grant that had already expired or been revoked, and MUST NOT change the clocks of any existing instruction.",
@@ -5330,8 +5320,7 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     trigger: {
       kind: "optional-capability",
       coreLine: 2781,
-      condition:
-        "The request carries current client authentication and records a disposition while an instruction already exists for a grant in its scope",
+      condition: "any existing instruction",
       capability: "RFC 7009 token revocation",
     },
     text: "Recording the disposition MUST NOT change the `read_state` or `ended_at` of a grant that had already expired or been revoked, and MUST NOT change the clocks of any existing instruction.",
@@ -5345,7 +5334,7 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     trigger: {
       kind: "optional-capability",
       coreLine: 2781,
-      condition: "The AS supports RFC 7009 revocation",
+      condition: "An AS that supports RFC 7009 revocation",
       capability: "RFC 7009 token revocation",
     },
     text: "An AS that supports RFC 7009 revocation MUST accept the parameter and MUST reject any other value with `invalid_request`.",
@@ -5359,7 +5348,7 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     trigger: {
       kind: "optional-capability",
       coreLine: 2781,
-      condition: "A client revokes a credential with delete",
+      condition: "With `delete`",
       capability: "RFC 7009 token revocation",
     },
     text: "With `delete`, the request MAY carry `reported_at`, reporting the owner's choice time in the client.",
@@ -5373,7 +5362,7 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     trigger: {
       kind: "optional-capability",
       coreLine: 2781,
-      condition: "A client revokes with delete and no reported_at",
+      condition: "`reported_at` … Absence of that time",
       capability: "RFC 7009 token revocation",
     },
     text: "Absence of that time MUST NOT make the AS record request arrival as first receipt.",
@@ -5397,7 +5386,7 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     level: "must",
     role: "authorization-server",
     evidenceMethod: "exchange",
-    trigger: { kind: "core-condition", coreLine: 2783, condition: "A revocation request conveys a disposition" },
+    trigger: { kind: "core-condition", coreLine: 2783, condition: "a conveyed disposition" },
     text: "The AS MUST record a conveyed disposition before, or atomically with, the refresh-family revocation that carries it.",
   },
   {
@@ -5406,7 +5395,7 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     level: "may",
     role: "authorization-server",
     evidenceMethod: "exchange",
-    trigger: { kind: "core-condition", coreLine: 2783, condition: "A matching retry of a recorded revocation request" },
+    trigger: { kind: "core-condition", coreLine: 2783, condition: "A matching retry" },
     text: "A matching retry MAY finish that recorded operation after its own effects have revoked the credential.",
   },
   {
@@ -5415,7 +5404,7 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     level: "must-not",
     role: "authorization-server",
     evidenceMethod: "exchange",
-    trigger: { kind: "core-condition", coreLine: 2783, condition: "A matching retry of a recorded revocation request" },
+    trigger: { kind: "core-condition", coreLine: 2783, condition: "A matching retry" },
     text: "It MUST NOT authorize a new scope, disposition, or report with that credential.",
   },
   {
@@ -5513,7 +5502,7 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     trigger: {
       kind: "core-condition",
       coreLine: 2811,
-      condition: "Interoperable audit or transparency events are standardized.",
+      condition: "If interoperable audit or transparency events are standardized in the future",
     },
     text: "If interoperable audit or transparency events are standardized in the future, they SHOULD be defined in a separate companion profile rather than by extending the core grant or query semantics.",
   },

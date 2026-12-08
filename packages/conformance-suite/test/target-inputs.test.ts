@@ -13,8 +13,15 @@ import { describe, it } from "node:test";
 import type { FamilyCase } from "../src/harness/runner.ts";
 import { runFamilyAssertions } from "../src/harness/runner.ts";
 import { requirementRecords } from "../src/requirements/records/index.ts";
+import { LEGACY_RECORD_CASES } from "../src/tests/case-judgements.ts";
 import { registeredFamilyCaseList } from "../src/tests/family-registry.ts";
 import { TARGET_INPUTS } from "../src/tests/target-inputs.ts";
+
+const NAMES_MEMBER = /openCollectionTimeline|separatedIntrospectionFixture|defines no member for this yet/u;
+const CORE_2658 = /Core 2658/u;
+const UPGRADE_SEAM =
+  /issueLegacyFamily and upgradeFamilies.+AS-21\/upgrade-requires-fresh-consent-for-unlinked-family/u;
+const REGISTERED_PROFILE = /registered processing profile/u;
 
 const cases = new Map(registeredFamilyCaseList().map((testCase) => [testCase.caseId, testCase]));
 
@@ -52,5 +59,56 @@ describe("target inputs", () => {
     };
     assert.equal(cause(target), "target");
     assert.equal(cause(suite), "suite");
+  });
+
+  it("names the adapter member that supplies each adapter-observed input, or says the suite defines none", () => {
+    // Core 2658 covers held-data assertions only, so it is not cited for lookup order, collection timing or introspection.
+    const observed = [
+      "8.L2234a",
+      "RS-9a-lookup-order",
+      "8.L2259a",
+      "8.L2334c",
+      "8.L2184a",
+      "8.10-8",
+      "8.L2195f",
+      "7-1477-1",
+      "AS-2b",
+      "AS-5a",
+      "8.L2002a",
+      "8.L2002b",
+      "8.L2006a",
+      "AS-18a",
+    ];
+    const inputs = new Map(Object.values(TARGET_INPUTS).flatMap((entries) => Object.entries(entries)));
+    for (const id of observed) {
+      assert.match(inputs.get(id) ?? "", NAMES_MEMBER, id);
+      assert.doesNotMatch(inputs.get(id) ?? "", CORE_2658, id);
+    }
+  });
+
+  it("names the lifecycle upgrade seam and the case that reads it for the pre-upgrade records", () => {
+    const inputs = new Map(Object.values(TARGET_INPUTS).flatMap((entries) => Object.entries(entries)));
+    for (const id of ["S10-token-security-20", "S10-token-security-21a", "S10-token-security-21b"]) {
+      assert.match(inputs.get(id) ?? "", UPGRADE_SEAM, id);
+    }
+  });
+
+  it("leaves no processing-profile input on a record the target cannot supply it for", () => {
+    const named = Object.values(TARGET_INPUTS).flatMap((entries) => Object.entries(entries));
+    for (const [id, text] of named) {
+      assert.doesNotMatch(text, REGISTERED_PROFILE, `${id} asks the target for a profile none can register`);
+    }
+  });
+
+  it("routes the crash records to the one case that reads the lifecycle crash seams", () => {
+    // Only AS-44/P4-revocation-completes-after-durable-request-crash reads crashAfterRetainingRevocation and
+    // restartAfterRevocationCrash, so no family case cites these records and none leaves them unjudged.
+    for (const id of ["S10-revocation-16", "S10-revocation-17", "P4-7"]) {
+      assert.deepEqual(LEGACY_RECORD_CASES[id]?.caseIds, ["AS-44/P4-revocation-completes-after-durable-request-crash"]);
+      assert.ok(
+        ![...cases.values()].some((testCase) => testCase.requirements.some((entry) => entry.id === id)),
+        `${id} is still cited by a family case`
+      );
+    }
   });
 });

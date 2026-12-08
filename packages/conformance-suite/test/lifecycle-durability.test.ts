@@ -6,6 +6,8 @@ import { it } from "node:test";
 import type { TargetAdapter } from "../src/harness/adapter.ts";
 import type { LifecycleFixture } from "../src/harness/lifecycle-deployment.ts";
 import { makeContext, runCase } from "../src/harness/runner.ts";
+import type { LifecycleDefect } from "../src/harness/standins/lifecycle-deployment.ts";
+import { createLifecycleDeployment } from "../src/harness/standins/lifecycle-deployment.ts";
 import { buildAssessmentPlan, legacyAssertionResults } from "../src/report/plan.ts";
 import { LIFECYCLE_CACHE_CASES } from "../src/tests/lifecycle-cache.ts";
 import { LIFECYCLE_DURABILITY_CASES } from "../src/tests/lifecycle-durability.ts";
@@ -18,11 +20,12 @@ import { LIFECYCLE_RECOVERY_EVIDENCE_CASES } from "../src/tests/lifecycle-recove
 import { LIFECYCLE_RETENTION_REPORT_CASES } from "../src/tests/lifecycle-retention-reports.ts";
 import { LIFECYCLE_REVOCATION_CASES } from "../src/tests/lifecycle-revocation.ts";
 import { TOKEN_LIFECYCLE_CASES } from "../src/tests/token-lifecycle.ts";
-import type { LifecycleDefect } from "../src/harness/standins/lifecycle-deployment.ts";
-import { createLifecycleDeployment } from "../src/harness/standins/lifecycle-deployment.ts";
 import { LIFECYCLE_PROOFS } from "./fixtures/lifecycle-deployment-proofs.ts";
 
 const CASE_THREW = /Case threw/u;
+const CRASH_SEAMS = /crashAfterRetainingRevocation and restartAfterRevocationCrash/u;
+const RETENTION_STATEMENT = /statement of the complete grant scope/u;
+const ORDERING_STATEMENT = /statement of the transaction ordering/u;
 const POSITIVE_LIFETIME = /cache lifetime of 600000 ms/u;
 const CLOCK_ROLLBACK = "D1a-clock-rollback-keeps-original-cache-lifetime";
 
@@ -108,6 +111,58 @@ it("held-data lifecycle records cite their own observed answer and isolate each 
       );
     })
   );
+});
+
+it("the crash-and-retry case states P4-7, and leaves S10-revocation-16 and -17 to the implementer's statement", async () => {
+  const caseId = "AS-44/P4-revocation-completes-after-durable-request-crash";
+  const scenario = LIFECYCLE_REVOCATION_CASES.find((item) => item.caseId === caseId);
+  assert.ok(scenario);
+  const plan = buildAssessmentPlan({ roles: ["authorization-server"] });
+  const outcomes = async (adapter: TargetAdapter) => {
+    const result = await runCase(scenario, makeContext(adapter, []));
+    const assertions = legacyAssertionResults(plan, [result]);
+    return Object.fromEntries(
+      ["P4-7", "S10-revocation-16", "S10-revocation-17"].map((id) => [
+        id,
+        assertions.find((item) => item.caseId === `${caseId}@${id}`),
+      ])
+    );
+  };
+  const clean = await outcomes(createTarget());
+  assert.equal(clean["P4-7"]?.outcome, "pass", JSON.stringify(clean["P4-7"]));
+  for (const [id, statement] of [
+    ["S10-revocation-16", RETENTION_STATEMENT],
+    ["S10-revocation-17", ORDERING_STATEMENT],
+  ] as const) {
+    const result = clean[id];
+    assert.ok(result?.outcome === "not-verified" && result.cause === "target", JSON.stringify(result));
+    assert.match(result.missingInput, statement, id);
+  }
+  const discarded = await outcomes(createTarget("discard-retained-request-on-restart"));
+  assert.equal(discarded["P4-7"]?.outcome, "fail", JSON.stringify(discarded["P4-7"]));
+  // Without the crash seams the case names them for every record, as the target's to supply.
+  const target = createTarget();
+  const deployment = target.lifecycleDeployment;
+  assert.ok(deployment);
+  const seamless = await outcomes({
+    ...target,
+    lifecycleDeployment: {
+      ...deployment,
+      async open(time) {
+        const fixture = await deployment.open(time);
+        if (!fixture) {
+          return fixture;
+        }
+        const { crashAfterRetainingRevocation: _crash, ...rest } = fixture;
+        return rest;
+      },
+    },
+  });
+  for (const id of ["P4-7", "S10-revocation-16", "S10-revocation-17"]) {
+    const result = seamless[id];
+    assert.ok(result?.outcome === "not-verified" && result.cause === "target", JSON.stringify(result));
+    assert.match(result.missingInput, CRASH_SEAMS, id);
+  }
 });
 
 for (const scenario of LIFECYCLE_RECORDED_EVENT_CASES) {

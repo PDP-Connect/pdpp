@@ -34,7 +34,11 @@ import {
   text,
   withExchangeEvidence,
 } from "./authorization-family-support.ts";
-import { PROCESSING_ABSENCE_RECORDS, processingAbsenceOutcomes } from "./authorization-profile-absence.ts";
+import {
+  PROCESSING_ABSENCE_RECORDS,
+  processingAbsenceOutcomes,
+  UNREGISTERED_PROCESSING_PERMISSION,
+} from "./authorization-profile-absence.ts";
 import { judged } from "./case-judgements.ts";
 import { isRegisteredProcessingPermission } from "./processing-profiles.ts";
 import { DATE_RANGE, INSTANT_RANGE, PURPOSE_DESCRIPTION } from "./selection-request-shape.ts";
@@ -325,7 +329,7 @@ export const AUTHORIZATION_CASES: readonly FamilyCase<"authorization">[] = [
           [
             [processing],
             [processing, processing],
-            ["https://conformance.invalid/processing/unregistered"],
+            [UNREGISTERED_PROCESSING_PERMISSION],
             ["relative"],
             [55],
             processing,
@@ -739,13 +743,14 @@ export const AUTHORIZATION_EVIDENCE_GAPS: readonly AssessedAssertion[] = [
   {
     suffix: "registered-permission-approval",
     ids: ["AS-36a", "AS-36b", "AS-36c", "AS-36e", "AS-36f", "AS-36g"],
-    missingInput: "A published, registered defining profile and an AS that implements its complete contract.",
+    missingInput:
+      "For an AS that advertises a registered processing permission: its published defining profile and an AS that implements the complete contract. An AS that advertises none is Not applicable (Core 1144, 2660).",
   },
   {
     suffix: "processing-authority-separate-from-read",
     ids: ["AS-37a", "AS-37c", "AS-37d", "AS-37e"],
     missingInput:
-      "A registered profile with a processing authority exchange and independent read-window, expiry and revocation observations.",
+      "For an AS that advertises a registered processing permission: its profile's processing authority exchange and independent read-window, expiry and revocation observations. An AS that advertises none is Not applicable (Core 1144, 2660).",
   },
   {
     suffix: "operator-training-use",

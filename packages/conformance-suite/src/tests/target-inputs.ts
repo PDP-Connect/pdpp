@@ -9,41 +9,33 @@
 import type { FamilyAdapters } from "../harness/family.ts";
 import type { FamilyCase } from "../harness/runner.ts";
 
-const LOOKUP_TRACE =
-  "A trace of the resource server's lookups of the current declaration or serving metadata, to show the refusal came before them; the status and body are the same either way.";
-const PROCESSING_PROFILE = "A registered processing profile and the issuance trials it defines.";
-const PRE_UPGRADE_STATE = "A deployment holding a credential issued before an upgrade, to present after it.";
+// Each input names the adapter member that supplies it, and the case that reads that member. Where the suite defines no
+// member yet, the input says so: the target cannot supply it until the suite does.
+const NO_MEMBER = "The suite's target adapter defines no member for this yet";
+const LOOKUP_TRACE = `A trace of the resource server's lookups of the current declaration or serving metadata, ordered against the refusal: the status and body are the same whether the refusal came before them or after. ${NO_MEMBER} (the field-refusal fixture's readTrace records source-schema reads for RS-32 only).`;
+const PRE_UPGRADE_STATE =
+  "The lifecycle deployment adapter's issueLegacyFamily and upgradeFamilies members (Core 2743, On upgrade), which AS-21/upgrade-requires-fresh-consent-for-unlinked-family reads; this token case does not read them yet. It needs a bearer issued before the upgrade, to present after it.";
 const SEPARATED_INTROSPECTION =
-  "Authenticated resource-server introspection captures (separatedIntrospectionFixture): the suite introspects as a client, which must not receive instance bindings.";
-const DECLARATION_CHANGE = "A control that changes the source declaration between grant issuance and the read.";
-const CRASH_FIXTURE =
-  "A durable-store fixture that stops the AS after it retains a request and before it completes the request's effects.";
+  "Authenticated resource-server introspection captures from the target adapter's separatedIntrospectionFixture member: the suite introspects as a client, which must not receive instance bindings.";
+const DECLARATION_CHANGE = `A control that changes the source declaration between grant issuance and the read, and reports the declaration version before and after. ${NO_MEMBER}.`;
+const COLLECTION_TIMELINE =
+  "The resources adapter's openCollectionTimeline member, which the RS-25 collection-freshness cases read; this case does not read it yet.";
 
 /** Case id → record id → the input the target must expose. Each record is also named in the case's `unjudged`. */
 export const TARGET_INPUTS: Readonly<Record<string, Readonly<Record<string, string>>>> = {
   "AS-2a/authorization-family-public-capabilities": {
-    "AS-2b":
-      "Adapter evidence correlating the resolution and the grant to the same retained SourceDeclaration snapshot (Core 2515).",
+    "AS-2b": `Adapter evidence of the retained SourceDeclaration snapshot that the resolution and the grant each used, to show they are the same snapshot (Core 2515). ${NO_MEMBER}.`,
     "AS-2c":
       "A private-capability fixture: an owner-accepted capability the public declaration lacks, with a valid request that only that capability makes feasible.",
     "AS-2d":
       "The private-capability fixture of AS-2c and an authenticated owner review of its request, with an optional unapproved stream omitted or a required-stream failure ending in access_denied.",
   },
   "AS-5a/authorization-family-one-selection-form": {
-    "AS-5a":
-      "A binding-neutral Source validation capture for a request with both selection forms and one with neither (Core 2518); the OAuth mapping alone does not identify the Source verdict.",
+    "AS-5a": `The binding-neutral Source validation verdict for a request with both selection forms and for one with neither (Core 2518); the OAuth mapping alone does not identify the Source verdict. ${NO_MEMBER}.`,
   },
   "AS-34a/authorization-family-localized-display-binding": {
     "AS-34d":
       "Adapter evidence of the display text and language an earlier consent step showed, to compare with the final re-display and the retained consent evidence.",
-  },
-  "AS-45/authorization-family-post-ending-disclosure": {
-    "6.R1299-1":
-      "An app-offered deletion in the final review, so the statement that choosing deletion binds the app has a surface.",
-  },
-  "AS-56a/authorization-family-independent-recipient-disclosure": {
-    "AS-56d":
-      "A requested processing permission the target supports as a known control, and an unsupported or unknown permission, to show neither yields an ordinary grant or a silent substitution.",
   },
   "6.R1032-1/authorization-family-trust-signal-and-logo-rendering": {
     "6.R1033-1-m":
@@ -75,14 +67,7 @@ export const TARGET_INPUTS: Readonly<Record<string, Readonly<Record<string, stri
       "An ended synthetic grant that still holds data, an owner erasure control for it, and the lifecycle report that follows.",
   },
   "AS-21a/authorization-family-invalid-persisted-state-fails-closed": {
-    "7-1477-1": "A deployment whose configuration can change between the persisted-state load and the read.",
-  },
-  "AS-36d/authorization-family-no-implicit-processing-authority": {
-    "AS-37c": `${PROCESSING_PROFILE} Processing authority bounded by the grant's expires_at needs one the target issues.`,
-    "AS-37d": `${PROCESSING_PROFILE} A processing credential that must not confer read access needs one the target issues.`,
-    "C7-3": `${PROCESSING_PROFILE} An owner instruction with an effective time for processing authority to stop at.`,
-    "C7-4": `${PROCESSING_PROFILE} A registered cessation bound.`,
-    "C7-7": `${PROCESSING_PROFILE} A processing grant with the stop time an owner sees in review.`,
+    "7-1477-1": `A control that changes the deployment's configuration between the persisted-state load and the read. ${NO_MEMBER}.`,
   },
   "AS-48a/authorization-family-retrieval-policy-audit": {
     "AS-48b":
@@ -99,24 +84,18 @@ export const TARGET_INPUTS: Readonly<Record<string, Readonly<Record<string, stri
     "RS-15c": DECLARATION_CHANGE,
   },
   "8.10-1/freshness-lists-each-authorized-instance-once": {
-    "8.L2184a": "A control over, or a record of, when the server's last collection really finished.",
-    "8.10-8": "The server's own record of which collections it can establish as relevant to a stream.",
+    "8.L2184a": `When the server's last collection really finished. ${COLLECTION_TIMELINE}`,
+    "8.10-8": `The server's own record of which collections it can establish as relevant to a stream. ${NO_MEMBER}.`,
   },
   "8.L2195a/client-freshness-is-coarsened-to-one-declared-granularity": {
-    "8.L2195f": "A control that runs two collections in a known order.",
+    "8.L2195f": `Two collections run in a known order. ${COLLECTION_TIMELINE}`,
   },
   "AS-20/token-family-no-single-use-refresh-token": {
     "S10-token-security-14":
       "The implementer's account of how refresh issuance and family revocation are serialized; one exchange at a time cannot interleave them.",
     "S10-token-security-20": PRE_UPGRADE_STATE,
-    "S10-token-security-21a": "A deployment holding a live refresh family issued before an upgrade.",
-    "S10-token-security-21b":
-      "A deployment holding a live refresh family issued before an upgrade, and its covered bearer presented for renewal.",
-  },
-  "AS-25/token-family-retired-refresh-disposition-after-interruption": {
-    "S10-revocation-16": CRASH_FIXTURE,
-    "S10-revocation-17": CRASH_FIXTURE,
-    "P4-7": CRASH_FIXTURE,
+    "S10-token-security-21a": PRE_UPGRADE_STATE,
+    "S10-token-security-21b": PRE_UPGRADE_STATE,
   },
   "8.L1995a/token-family-introspection-response-members": {
     "8.L2002a": SEPARATED_INTROSPECTION,

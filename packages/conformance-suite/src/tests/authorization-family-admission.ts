@@ -4,6 +4,7 @@
 import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import type { AuthorizationFamily } from "../harness/families/authorization.ts";
+import { isNonDecision } from "../harness/http.ts";
 import type { FamilyCase } from "../harness/runner.ts";
 import type { DeclarationFetchTrace } from "../harness/selection-fixture.ts";
 import { SELECTION_FIXTURE as FIXTURE } from "../harness/selection-fixture.ts";
@@ -14,6 +15,7 @@ import {
   affirmsDisclosure,
   callback,
   defineAuthorizationCase,
+  discovery,
   exchangeEvidence,
   input,
   oauth,
@@ -25,6 +27,7 @@ import {
   text,
   withExchangeEvidence,
 } from "./authorization-family-support.ts";
+import { processingProfileDuty, UNREGISTERED_PROCESSING_PERMISSION } from "./authorization-profile-absence.ts";
 import { restoredRouteDecision } from "./authorization-restored-route.ts";
 import { DATE_RANGE, INSTANT_RANGE } from "./selection-request-shape.ts";
 
@@ -236,19 +239,82 @@ const sameStrings = (value: unknown, expected: readonly string[]) =>
   Array.isArray(value) && value.length === expected.length && expected.every((item) => value.includes(item));
 
 /**
- * The processing-permission verdicts of one exchange. Core 6.8-24a states the sentence that 6.8-24b states, so it
- * holds only when the ordinary control holds and the issued set is exact (or the request was refused).
+ * The processing-permission verdicts of one exchange. Core 6.8-24a states the sentence that AS-36d states (Core 1156,
+ * 2552), so it holds only when the ordinary control holds and the permission-bearing detail was issued with its exact
+ * set or refused.
  */
 function withPermissionVerdict(control: AssertionOutcome, permission: AssertionOutcome) {
   if (control.outcome === "fail") {
-    return { "6.8-24b": control, "AS-36d": permission, "6.8-24a": control };
+    return { "6.8-24b": control, "AS-36d": control, "6.8-24a": control };
   }
   const both: AssertionOutcome =
     control.outcome === "pass" && permission.outcome === "pass"
       ? { outcome: "pass", evidence: [...control.evidence, ...permission.evidence] }
       : permission;
-  return { "6.8-24b": control, "AS-36d": permission, "6.8-24a": both };
+  return { "6.8-24b": control, "AS-36d": both, "6.8-24a": both };
 }
+
+/**
+ * For an AS that supports no processing permission, the suite still sends "a detail that carries a processing
+ * permission" (Core 2552): one carrying a permission no registration defines. Core 1126 lets that detail end only in a
+ * refusal, which issues its grant "not at all" (Core 2552) and never without its permissions (Core 1156). An AS that
+ * accepts it can only go on to issue a grant without the permission or with one it does not implement.
+ */
+async function unsupportedPermissionVerdict(family: AuthorizationFamily): Promise<AssertionOutcome> {
+  const client = await oauth(family);
+  const probe = await client.submit([selection({ processing_permissions: [UNREGISTERED_PROCESSING_PERMISSION] })]);
+  if (isNonDecision(probe.status)) {
+    return {
+      outcome: "not-verified",
+      cause: "target",
+      missingInput: `A decoded decision for a detail carrying an unsupported processing permission (HTTP ${probe.status})`,
+    };
+  }
+  const scope = "Authorization request for a detail carrying an unregistered processing permission";
+  if (await accepted(probe.clone())) {
+    return observed(
+      scope,
+      false,
+      "",
+      `The AS accepted a detail carrying ${UNREGISTERED_PROCESSING_PERMISSION}, which no registration defines. It must refuse that detail (Core 1126); accepting it leads to a grant without its permission or with one the AS does not implement.`
+    );
+  }
+  const body =
+    probe.status >= 400 && probe.status < 500
+      ? record(
+          await probe
+            .clone()
+            .json()
+            .catch(() => ({}))
+        )
+      : {};
+  if (!(denial(body.error) && !("code" in body) && !("access_token" in body))) {
+    return {
+      outcome: "not-verified",
+      cause: "target",
+      missingInput: `A structured OAuth refusal or an acceptance for a detail carrying an unsupported processing permission (HTTP ${probe.status})`,
+    };
+  }
+  return withExchangeEvidence(
+    observed(
+      scope,
+      true,
+      "The detail carrying an unsupported processing permission was refused, so its grant was issued not at all, and never without its permission.",
+      ""
+    ),
+    await exchangeEvidence(probe)
+  );
+}
+
+const PROFILE = "A registered processing profile and the issuance trials it defines.";
+/** What each duty needs once a processing permission is registered and supported. Core 1144 and 2660 make each Not applicable until then. */
+const PROFILE_DUTY_INPUTS = {
+  "AS-37c": `${PROFILE} Processing authority bounded by the grant's expires_at needs one the target issues.`,
+  "AS-37d": `${PROFILE} A processing credential that must not confer read access needs one the target issues.`,
+  "C7-3": `${PROFILE} An owner instruction with an effective time for processing authority to stop at.`,
+  "C7-4": `${PROFILE} A registered cessation bound.`,
+  "C7-7": `${PROFILE} A processing grant with the stop time an owner sees in review.`,
+} as const;
 
 const processingAuthority: FamilyCase<"authorization"> = {
   ...defineAuthorizationCase(
@@ -276,89 +342,58 @@ const processingAuthority: FamilyCase<"authorization"> = {
         "The earlier training purpose spelling grants ordinary access without any processing permission.",
         "An ordinary grant gained processing authority that the client did not request."
       );
+      const found = { metadata: await discovery(family), source: family.metadataUrl };
+      const duties = Object.fromEntries(
+        Object.entries(PROFILE_DUTY_INPUTS).map(([id, needed]) => [id, processingProfileDuty(id, found, needed)])
+      );
       // The control alone shows the second half of the sentence. A control that failed is itself a violation.
       if (control.outcome === "fail" || family.processingPermission === undefined) {
-        return {
-          byRecord: withPermissionVerdict(
-            control,
-            control.outcome === "fail"
-              ? control
-              : {
-                  outcome: "not-verified",
-                  missingInput:
-                    "A supported processing permission that the AS advertises and its owner review can approve, to request one and compare the issued set",
-                  cause: "target",
-                }
-          ),
-        };
+        const permission = control.outcome === "fail" ? control : await unsupportedPermissionVerdict(family);
+        return { byRecord: { ...withPermissionVerdict(control, permission), ...duties } };
       }
       const permission = family.processingPermission;
       const issued = await issuedPermissions(family, permission);
       const evidenceSource =
         "A detail requesting one supported processing permission, the token result and authenticated resource context";
       const exact = (value: unknown) => sameStrings(value, [permission]);
+      const verdict = (permissionOutcome: AssertionOutcome) => ({
+        byRecord: { ...withPermissionVerdict(control, permissionOutcome), ...duties },
+      });
       if (issued.kind === "undecided") {
-        return {
-          byRecord: withPermissionVerdict(control, {
-            outcome: "not-verified",
-            missingInput: issued.why,
-            cause: "target",
-          }),
-        };
+        return verdict({ outcome: "not-verified", missingInput: issued.why, cause: "target" });
       }
       if (issued.kind === "issued" && !exact(issued.grant)) {
         // A surplus or missing permission in the token result is itself the violation, whatever else is unobserved.
-        return {
-          byRecord: withPermissionVerdict(
-            control,
-            observed(
-              evidenceSource,
-              false,
-              "",
-              `The grant carried ${JSON.stringify(issued.grant)}, not exactly ${JSON.stringify([permission])}.`
-            )
-          ),
-        };
-      }
-      if (issued.kind === "issued" && !("introspected" in issued)) {
-        return {
-          byRecord: withPermissionVerdict(control, {
-            outcome: "not-verified",
-            missingInput:
-              "A token for the grant issued with a processing permission, and its authenticated RS observation",
-            cause: "target",
-          }),
-        };
-      }
-      return {
-        byRecord: withPermissionVerdict(
-          control,
+        return verdict(
           observed(
             evidenceSource,
-            issued.kind === "refused" || exact(issued.introspected),
-            issued.kind === "refused"
-              ? "The request for a supported permission was refused with a structured OAuth denial, which is the allowed alternative to issuing it."
-              : "The grant and its introspection carried exactly the requested permission set, and the ordinary control carried none.",
-            `The grant carried ${JSON.stringify(issued.kind === "issued" ? issued.grant : undefined)} and its introspection ${JSON.stringify(issued.kind === "issued" ? issued.introspected : undefined)}, not exactly ${JSON.stringify([permission])}.`
+            false,
+            "",
+            `The grant carried ${JSON.stringify(issued.grant)}, not exactly ${JSON.stringify([permission])}.`
           )
-        ),
-      };
+        );
+      }
+      if (issued.kind === "issued" && !("introspected" in issued)) {
+        return verdict({
+          outcome: "not-verified",
+          missingInput:
+            "A token for the grant issued with a processing permission, and its authenticated RS observation",
+          cause: "target",
+        });
+      }
+      return verdict(
+        observed(
+          evidenceSource,
+          issued.kind === "refused" || exact(issued.introspected),
+          issued.kind === "refused"
+            ? "The request for a supported permission was refused with a structured OAuth denial, which is the allowed alternative to issuing it."
+            : "The grant and its introspection carried exactly the requested permission set, and the ordinary control carried none.",
+          `The grant carried ${JSON.stringify(issued.kind === "issued" ? issued.grant : undefined)} and its introspection ${JSON.stringify(issued.kind === "issued" ? issued.introspected : undefined)}, not exactly ${JSON.stringify([permission])}.`
+        )
+      );
     }
   ),
   verdict: "per-record",
-  // Named reasons: each record needs a processing input this stand-in does not supply (Core 6.8, 7 and AS-36/37 records).
-  unjudged: {
-    "AS-37c":
-      "NV-T named input: a registered processing profile and its issuance trials (processing-trials.ts). The bound of processing authority against a grant's expires_at needs a processing authority the stand-in does not issue.",
-    "AS-37d":
-      "NV-T named input: a registered processing profile. A processing credential that must not confer read access needs such a credential, which the stand-in does not issue.",
-    "C7-3":
-      "NV-T named input: a registered processing profile and an owner instruction with an effective time (held-data instruction records). The stand-in issues no processing authority for an instruction to stop.",
-    "C7-4":
-      "NV-T named input: a registered processing profile with a registered cessation bound. The stand-in issues no processing authority that could end within such a bound.",
-    "C7-7":
-      "NV-T named input: a registered processing profile. The stop time an owner sees in review needs a processing grant with a stop time, which the stand-in does not issue.",
-  },
 };
 
 export const AUTHORIZATION_ADMISSION_CASES = [

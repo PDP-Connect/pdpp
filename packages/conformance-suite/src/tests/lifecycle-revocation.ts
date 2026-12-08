@@ -3,6 +3,7 @@
 
 import { isNonDecision } from "../harness/http.ts";
 import type { LifecycleFixture, LifecycleGrantFixture } from "../harness/lifecycle-deployment.ts";
+import type { CaseVerdict } from "../harness/runner.ts";
 import { fail, pass } from "../harness/runner.ts";
 import { DAY, DELETE_BOUND, HOUR, T0, unverified } from "./held-data.ts";
 import { entry, lifecycleCase, matches, object, observedTakeover, recorded } from "./lifecycle-case.ts";
@@ -115,6 +116,37 @@ const revokeSuperseded = (clientAuthentication: "public" | "confidential") =>
     }
   );
 
+/**
+ * The seams that put the AS between durable retention and the first effect of a revocation (Core 2670, P4 variant).
+ * S10-revocation-16 and S10-revocation-17 are also decided here, because only this case reads those seams.
+ */
+const CRASH_SEAMS =
+  "The lifecycle deployment adapter's crashAfterRetainingRevocation and restartAfterRevocationCrash members, with revokeToken and ownerReview";
+/**
+ * Core 2783 states what the AS retains before any effect and the order of its writes. The retry re-sends the same
+ * scope, disposition and reported_at, so a completed retry cannot show they were retained; the implementer states it.
+ */
+const RETENTION_STATEMENT =
+  "The implementer's statement of the complete grant scope (including grants already ended or consumed), disposition, reported_at and credential binding it durably retains before applying any effect of a revocation request: a retry re-sends the same values, so the crash-and-retry exchange alone cannot show they were retained";
+const ORDERING_STATEMENT =
+  "The implementer's statement of the transaction ordering that records a conveyed disposition before, or atomically with, the refresh-family revocation that carries it: no exchange shows internal write order";
+
+const crashRecords = (p47: CaseVerdict, retention: string, ordering: string): Record<string, CaseVerdict> => ({
+  "P4-7": p47,
+  "S10-revocation-16": { outcome: "not-verified", cause: "target", detail: retention },
+  "S10-revocation-17": { outcome: "not-verified", cause: "target", detail: ordering },
+});
+
+/** One reason for every record when the case stopped before the variant ran. */
+function crashUnverified(detail: string, input: string): CaseVerdict {
+  const verdict = unverified(detail);
+  const blocked: CaseVerdict = { outcome: "not-verified", cause: "target", detail: input };
+  return {
+    ...verdict,
+    byRecord: crashRecords(blocked, `${input}; then ${RETENTION_STATEMENT}`, `${input}; then ${ORDERING_STATEMENT}`),
+  };
+}
+
 const crashAndRetry = lifecycleCase(
   "AS-44",
   "P4-revocation-completes-after-durable-request-crash",
@@ -129,33 +161,36 @@ const crashAndRetry = lifecycleCase(
         fixture.ownerReview
       )
     ) {
-      return unverified("No controlled process interruption after durable retention and restart.");
+      return crashUnverified("No controlled process interruption after durable retention and restart.", CRASH_SEAMS);
     }
     const grant = await fixture.issue({ refresh: true });
     if (!(grant?.refreshToken && matches(entry(await query(grant), grant), "active", "permitted"))) {
-      return unverified("No live family for the retry fixture.");
+      return crashUnverified("No live family for the retry fixture.", "A live refresh family for the retry fixture");
     }
     const choseAt = T0 + HOUR;
     await fixture.advanceTo(T0 + 2 * HOUR);
     const request = { disposition: "delete" as const, reportedAt: choseAt };
     await fixture.crashAfterRetainingRevocation();
     if ((await fixture.revokeToken(grant.refreshToken, "refresh_token", request)) !== null) {
-      return unverified("The configured interruption did not terminate the request before its response.");
+      return crashUnverified(
+        "The configured interruption did not terminate the request before its response.",
+        "An interruption from crashAfterRetainingRevocation that ends the revocation request before its response"
+      );
     }
     await fixture.advanceTo(T0 + 4 * HOUR);
     await fixture.restartAfterRevocationCrash();
     const retry = await fixture.revokeToken(grant.refreshToken, "refresh_token", request);
-    const entryAfter = entry(await query(grant), grant);
-    if (
+    const after = await query(grant);
+    const entryAfter = entry(after, grant);
+    const verdict =
       retry !== 200 ||
       entryAfter.read_state !== "revoked" ||
       entryAfter.held_data !== "erase" ||
       !objectInstruction(entryAfter) ||
       !(await receiptMatches(fixture, grant, choseAt))
-    ) {
-      return fail("Restart lost the authenticated request or retry reset its original receipt clock.");
-    }
-    return pass();
+        ? fail("Restart lost the authenticated request or retry reset its original receipt clock.", [after.evidence])
+        : pass([after.evidence]);
+    return { ...verdict, byRecord: crashRecords(verdict, RETENTION_STATEMENT, ORDERING_STATEMENT) };
   }
 );
 

@@ -38,8 +38,8 @@ export type TopologyCondition = "separated-deployment" | "co-located-deployment"
 
 /** Core's own words for each topology condition, used when a case has no record of its own to cite. */
 export const TOPOLOGY_CONDITIONS: Readonly<Record<TopologyCondition, CoreCondition>> = {
-  "separated-deployment": { coreLine: 2534, condition: "The AS and RS are separated" },
-  "co-located-deployment": { coreLine: 2006, condition: "The AS and RS are co-located" },
+  "separated-deployment": { coreLine: 2534, condition: "For a separated AS and RS" },
+  "co-located-deployment": { coreLine: 2006, condition: "A co-located AS and RS" },
 };
 
 export type ApplicabilityDecision =

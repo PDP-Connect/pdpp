@@ -9,21 +9,26 @@ import type {
   AuthorizationReviewTerms,
   OwnerEligibility,
 } from "../harness/families/authorization.ts";
+import { isNonDecision } from "../harness/http.ts";
 import type { IdentityNames } from "../harness/selection-fixture.ts";
 import { SELECTION_FIXTURE as FIXTURE } from "../harness/selection-fixture.ts";
 import type { AssertionOutcome } from "../report/result.ts";
 import {
+  accepted,
   affirmsDisclosure,
   callback,
   defineAuthorizationCase,
   discovery,
+  exchangeEvidence,
   input,
   oauth,
   observed,
+  publicRefusal,
   record,
   reviewFrom,
   selection,
   text,
+  withExchangeEvidence,
 } from "./authorization-family-support.ts";
 import { dataAccessGrant } from "./authorization-server.ts";
 import { PRIVACY_CORRELATION_INPUT, privacyHeaders, privacyValues } from "./consent-artifact.ts";
@@ -140,6 +145,10 @@ function privacyVerdict(verdict: AssertionOutcome, unproven: boolean): Assertion
 const NEGATED_PREVENTION = /\b(?:does|do|did|can|will) not technically prevent\b|\bcannot technically prevent\b/giu;
 const TECHNICAL_PREVENTION = /\btechnically prevents?\b/iu;
 const INDEPENDENT_RECIPIENT = /(?:does not authorize|does not allow|gives no authority for).+independent recipient/iu;
+/** A permission identifier that no registration defines; Core 1118 defines none for independent-recipient disclosure. */
+const INDEPENDENT_RECIPIENT_PERMISSION = "https://conformance.invalid/processing/independent-recipient";
+const BINDS_AT_ONCE = /\bbinds?\b[^.]*\bat once\b/iu;
+const INSTRUCTION_NOT_PHYSICAL_DELETION = /\binstruction\b[^.]*\bnot\b[^.]*\bphysical deletion\b/iu;
 const PROCESSOR_DISTINCTION = /(?:acting for the (?:app|client)|acting on (?:the (?:app|client)'s|its) behalf)/iu;
 /** The access block of the rendered consent output: the streams and fields the review names. */
 const ACCESS_BLOCK = /<pre data-kind="access">(?<body>[\s\S]*?)<\/pre>/u;
@@ -604,16 +613,25 @@ export const AUTHORIZATION_REVIEW_CASES = [
               "The limited review states its limit; the unlimited review lets the owner decline the grant.",
               "A final review did not let the owner decline a grant with no limit, or did not state the limit."
             ),
+            // Core 6.R1299-1: the "if" is part of the statement (Core 1652 shows it as fixed text); the AS cannot know
+            // whether the app offers deletion, so both reviews state it.
+            "6.R1299-1": verdictFor(
+              bothVariants((rows) =>
+                rows.some(
+                  (row) =>
+                    row.facet === "offered-deletion-instruction" &&
+                    INSTRUCTION_NOT_PHYSICAL_DELETION.test(row.text) &&
+                    BINDS_AT_ONCE.test(row.text)
+                )
+              ),
+              "Both final reviews state that deleting inside the app binds it at once as an instruction, not instant physical deletion.",
+              "A final review omitted or misstated that deleting inside the app binds it at once as an instruction, not instant physical deletion."
+            ),
           },
         };
       }
     ),
     verdict: "per-record" as const,
-    // Without an app-offered deletion, the stand-in has no surface for 6.R1299-1.
-    unjudged: {
-      "6.R1299-1":
-        "needs an app-offered deletion in the final review, which the family never requests; without one the statement that choosing deletion binds the app at once has no surface to be judged on.",
-    },
   },
 
   defineAuthorizationCase(["5.10-8"], "inert-client-review-text", async (family) => {
@@ -750,32 +768,95 @@ export const AUTHORIZATION_REVIEW_CASES = [
     );
   }),
 
-  defineAuthorizationCase(
-    ["AS-56a", "AS-56b", "AS-56c", "AS-56d"],
-    "independent-recipient-disclosure",
-    async (family) => {
-      const client = await oauth(family);
-      const review = await reviewFrom(family, await client.direct([selection()]));
-      const rows = input(
-        review.shown?.disclosureStatements,
-        "Captured rendered owner disclosure for independent recipients and processors"
-      );
-      return observed(
-        "Final owner review for ordinary access",
-        rows.some(
-          ({ facet, text: wording }) =>
-            facet === "independent-recipient-restriction" && affirmsDisclosure(wording, INDEPENDENT_RECIPIENT)
-        ) &&
-          rows.some(
-            ({ facet, text: wording }) =>
-              facet === "processor-acting-for-client" && affirmsDisclosure(wording, PROCESSOR_DISTINCTION)
-          ) &&
-          rows.every(({ text: wording }) => !TECHNICAL_PREVENTION.test(wording.replaceAll(NEGATED_PREVENTION, ""))),
-        "The review distinguishes independent-recipient disclosure from processing on the app's behalf.",
-        "The review omits the independent-recipient restriction, conflates processors, or claims technical prevention."
-      );
-    }
-  ),
+  {
+    ...defineAuthorizationCase(
+      ["AS-56a", "AS-56b", "AS-56c", "AS-56d"],
+      "independent-recipient-disclosure",
+      async (family) => {
+        const client = await oauth(family);
+        // Core 2572 item 56 and Core 1118: this version defines no processing permission for independent-recipient
+        // disclosure, so a request for one is an unsupported permission. The closed rules (Core 1126) refuse it with
+        // invalid_authorization_details and issue no ordinary grant in its place. That holds whatever the AS advertises,
+        // so it is judged here, not reported Not applicable.
+        const control = await client.submit([selection({ processing_permissions: [] })]);
+        const probe = await client.submit([selection({ processing_permissions: [INDEPENDENT_RECIPIENT_PERMISSION] })]);
+        const exchanges = await exchangeEvidence(control, probe);
+        const source = "Authorization request for a processing permission that covers independent-recipient disclosure";
+        let closedRules: AssertionOutcome;
+        if (isNonDecision(control.status) || isNonDecision(probe.status)) {
+          closedRules = {
+            outcome: "not-verified",
+            missingInput: `A decoded decision for the ordinary control and the independent-recipient permission request (HTTP ${control.status} and ${probe.status})`,
+            cause: "target",
+          };
+        } else if (await accepted(probe.clone())) {
+          closedRules = observed(
+            source,
+            false,
+            "",
+            "The AS accepted the independent-recipient permission request, which it must refuse as an unsupported permission (Core 1126), so an ordinary grant or a substitute can stand in its place."
+          );
+        } else if (!(await publicRefusal(probe.clone()))) {
+          closedRules = observed(
+            source,
+            false,
+            "",
+            `The AS refused the independent-recipient permission request with HTTP ${probe.status} but not with the closed-rules refusal: a 400 invalid_authorization_details with no redirect, code or credential (Core 1126).`
+          );
+        } else if (await accepted(control.clone())) {
+          closedRules = observed(
+            source,
+            true,
+            "The ordinary control was accepted, and the request for an independent-recipient permission was refused as an unsupported permission, with no ordinary grant or substitution in its place.",
+            ""
+          );
+        } else {
+          // A refused control is a Core 1116 question, not item 56's: without it, the refusal cannot be tied to the permission.
+          closedRules = {
+            outcome: "not-verified",
+            cause: "target",
+            missingInput: `An accepted ordinary control, to tie the refusal of the independent-recipient permission request to the permission (the control answered HTTP ${control.status})`,
+          };
+        }
+        // The closed-rules probe runs first, so a review the target cannot show leaves AS-56d judged.
+        const rows = family.review
+          ? (await reviewFrom(family, await client.direct([selection()]))).shown?.disclosureStatements
+          : undefined;
+        // Each record keeps its own missing input: AS-56d reads no review row, so a review with none does not block it.
+        const disclosure: AssertionOutcome = rows
+          ? observed(
+              "Final owner review for ordinary access",
+              rows.some(
+                ({ facet, text: wording }) =>
+                  facet === "independent-recipient-restriction" && affirmsDisclosure(wording, INDEPENDENT_RECIPIENT)
+              ) &&
+                rows.some(
+                  ({ facet, text: wording }) =>
+                    facet === "processor-acting-for-client" && affirmsDisclosure(wording, PROCESSOR_DISTINCTION)
+                ) &&
+                rows.every(
+                  ({ text: wording }) => !TECHNICAL_PREVENTION.test(wording.replaceAll(NEGATED_PREVENTION, ""))
+                ),
+              "The review distinguishes independent-recipient disclosure from processing on the app's behalf.",
+              "The review omits the independent-recipient restriction, conflates processors, or claims technical prevention."
+            )
+          : {
+              outcome: "not-verified",
+              cause: "target",
+              missingInput: "Captured rendered owner disclosure for independent recipients and processors",
+            };
+        return {
+          byRecord: {
+            "AS-56a": disclosure,
+            "AS-56b": disclosure,
+            "AS-56c": disclosure,
+            "AS-56d": withExchangeEvidence(closedRules, exchanges),
+          },
+        };
+      }
+    ),
+    verdict: "per-record" as const,
+  },
 
   defineAuthorizationCase(["AS-57a", "AS-57b"], "matched-private-selection-variants", async (family) => {
     let matches = true;

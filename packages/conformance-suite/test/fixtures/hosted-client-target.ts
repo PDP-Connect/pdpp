@@ -312,32 +312,24 @@ const row = (recordId: string, coreLine: number, condition: string, evidence: Ev
   evidence,
 });
 const INAPPLICABLE: readonly DeclaredInapplicability[] = [
-  row("7.21-7", 1713, "A confidential client sends a lifecycle query.", [...PUBLIC_CLIENT]),
-  row("7.21-8", 1713, "A lifecycle request presents a DPoP-bound token.", [...NO_DPOP]),
-  row("7.21-12", 1715, "A lifecycle request carries a DPoP proof.", [...NO_DPOP]),
-  row("7.21-13", 1715, "A lifecycle request carries a DPoP proof and `token` is an access token.", [...NO_DPOP]),
-  row("7-1715-0", 1715, "A client authenticates with a JWT assertion.", [...PUBLIC_CLIENT, ...NO_ASSERTION]),
-  row("7-1715-0b", 1715, "A client authenticates with a JWT assertion.", [...PUBLIC_CLIENT, ...NO_ASSERTION]),
+  row("7.21-7", 1713, "A confidential client", [...PUBLIC_CLIENT]),
+  row("7.21-8", 1713, "A token bound to a key under [RFC 9449](https://www.rfc-editor.org/rfc/rfc9449) (DPoP)", [
+    ...NO_DPOP,
+  ]),
+  row("7.21-12", 1715, "A DPoP proof", [...NO_DPOP]),
+  // The service sends no DPoP proof, so the first part of 7.21-13's condition is absent; its `token` is an access token.
+  row("7.21-13", 1715, "A DPoP proof … When `token` is an access token", [...NO_DPOP]),
+  row("7-1715-0", 1715, "A client that authenticates with a JWT assertion", [...PUBLIC_CLIENT, ...NO_ASSERTION]),
+  row("7-1715-0b", 1715, "A client that authenticates with a JWT assertion", [...PUBLIC_CLIENT, ...NO_ASSERTION]),
   row("6.6-4", 1091, "A detail that carries the AI training permission", [...NO_PROCESSING]),
-  row("6.8-12b", 1148, "A processor receives input acquired under a grant not named by the credential.", [
-    ...NO_PROCESSING,
-  ]),
-  row("6.8-19", 1154, "A client requests a processing permission in its own detail", [...NO_PROCESSING]),
+  row("6.8-12b", 1148, "an input acquired under any grant the credential does not name", [...NO_PROCESSING]),
+  row("6.8-19", 1154, "request a processing permission", [...NO_PROCESSING]),
   row("6.10-1", 1172, "A detail that carries the AI training permission", [...NO_PROCESSING]),
-  row("7.13-2", 1543, "The grant carries a processing permission.", [...NO_PROCESSING]),
-  row(
-    "7.18-21",
-    1650,
-    "exercise processing authority issued before its effective time",
-    [...NO_PROCESSING]
-  ),
-  row("CL-19b", 2638, "data held only under a grant that carries a processing permission", [
-    ...NO_PROCESSING,
-  ]),
-  row("CL-26b", 2645, "Exercises already-issued processing authority after effective erasure", [
-    ...NO_PROCESSING,
-  ]),
-  row("O9a-2", 2707, "A supported registered profile can supply valid processing authority", [...NO_PROCESSING]),
+  row("7.13-2", 1543, "For a grant that carries a processing permission", [...NO_PROCESSING]),
+  row("7.18-21", 1650, "exercise processing authority issued before its effective time", [...NO_PROCESSING]),
+  row("CL-19b", 2638, "data held only under a grant that carries a processing permission", [...NO_PROCESSING]),
+  row("CL-26b", 2645, "Exercises already-issued processing authority after effective erasure", [...NO_PROCESSING]),
+  row("O9a-2", 2707, "a supported registered profile can supply valid processing authority", [...NO_PROCESSING]),
 ];
 
 /** The fixture statement, reviewed for `FIXTURE_AUDITED_REVISION`; pass another revision to model a stale statement. */
