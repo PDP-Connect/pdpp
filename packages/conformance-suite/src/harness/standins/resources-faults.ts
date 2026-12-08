@@ -7,6 +7,8 @@
 import type { ClientFixtureRecord } from "../client-resources.ts";
 import type { ResourceFault, ResourceStreamFixture } from "../families/resources.ts";
 import {
+  ENCODED_KEY_PROBE,
+  RECORD_BLOB_PROBE_HEADER,
   RESOURCE_SCOPE_PROBE_LIMITS as SCOPE_LIMIT,
   SPARSE_LIST_PROBE_LIMIT,
   SYNC_LATE_INSERT_TITLE,
@@ -296,6 +298,40 @@ export const FAULTS: Readonly<Record<ResourceFault, Fault>> = {
 
   // Applied by the freshness step (resources-freshness.ts), which runs on the reply after this table.
   ...FRESHNESS_FAULTS,
+  "8.L2334a": ({ exchange, names, reply }) =>
+    exchange.headers[RECORD_BLOB_PROBE_HEADER] === "record-blob" &&
+    SINGLE_RECORD.test(exchange.path) &&
+    reply.status === 200 &&
+    parsed(reply).id === names.records.shared
+      ? withJson(reply, { ...parsed(reply), id: names.records.absent })
+      : undefined,
+  "8.L2334b": ({ exchange, forward }) => {
+    const encoded = encodeURIComponent(ENCODED_KEY_PROBE);
+    return exchange.path.endsWith(`/${encoded}`)
+      ? forward({ path: exchange.path.slice(0, -encoded.length) + encodeURIComponent(encoded) })
+      : undefined;
+  },
+  // These two faults are injected in the owner-delete and stale-authorization paths.
+  "8.L2345c": () => undefined,
+  "8.L2356b": () => undefined,
+  "8.L2359a": async ({ exchange, forward, reply, token, widen }) =>
+    exchange.headers[RECORD_BLOB_PROBE_HEADER] === "record-blob" &&
+    token &&
+    BLOB_PATH.test(exchange.path) &&
+    reply.status === 404
+      ? forward({ token: await widen(token, "scope") })
+      : undefined,
+  "8.L2368a": ({ exchange, reply }) => {
+    if (
+      exchange.headers[RECORD_BLOB_PROBE_HEADER] !== "record-blob" ||
+      !BLOB_PATH.test(exchange.path) ||
+      reply.status !== 200
+    ) {
+      return;
+    }
+    const withoutLength = withHeader(reply, "content-length", undefined);
+    return exchange.method === "GET" ? withHeader(withoutLength, "transfer-encoding", "chunked") : withoutLength;
+  },
   // Applied by the introspection gate (resources-introspection.ts), which runs before this table.
   ...INTROSPECTION_FAULTS,
   // The delete route answers 404 inside the stand-in itself.

@@ -20,7 +20,7 @@ import type {
   ResourceStreamSelection,
   ResourceWrite,
 } from "../families/resources.ts";
-import { RESOURCE_FAULTS } from "../families/resources.ts";
+import { RECORD_BLOB_PROBE_HEADER, RESOURCE_FAULTS } from "../families/resources.ts";
 import type { ResourceNames } from "./resources-data.ts";
 import { DEFAULT_NAMES, resourceData, SOURCE_ID } from "./resources-data.ts";
 import type { Exchange, FaultContext, Reply } from "./resources-faults.ts";
@@ -87,6 +87,8 @@ export async function startResourceStandIn(
   const issued = new Map<string, readonly ResourceStreamSelection[]>();
   const widened = new Map<string, Promise<string>>();
   const issuedTokens = new Set<string>();
+  // Deliberately stale one-response cache used only by the per-request authorization fault.
+  let staleBlob: { key: string; reply: Reply } | undefined;
   let active: ResourceFault | undefined;
   let frontUrl = "";
   const freshness = freshnessFront();
@@ -218,8 +220,16 @@ export async function startResourceStandIn(
     }
     const raw = Buffer.from(await upstream.arrayBuffer());
     const type = upstream.headers.get("content-type") ?? "";
+    const directBlob = exchange.path.startsWith(`${QUERY_BASE}/blobs/`) && upstream.status === 200;
+    if (directBlob) {
+      // The proxy owns GET framing but HEAD has no body; keep its upstream representation size.
+      const length = exchange.method === "HEAD" ? upstream.headers.get("content-length") : String(raw.length);
+      if (length !== null) {
+        outHeaders["content-length"] = length;
+      }
+    }
     const body =
-      type.includes("json") || type.startsWith("text/")
+      !directBlob && (type.includes("json") || type.startsWith("text/"))
         ? Buffer.from(raw.toString("utf8").replaceAll(peer.url, frontUrl))
         : raw;
     const reply = { status: upstream.status, headers: outHeaders, body };
@@ -255,6 +265,9 @@ export async function startResourceStandIn(
       return failure(404, "not_found_error", "not_found");
     }
     if (instance === undefined) {
+      if (active === "8.L2345c" && exchange.headers[RECORD_BLOB_PROBE_HEADER] === "record-blob") {
+        return { status: 204, headers: common, body: undefined };
+      }
       return failure(400, "invalid_request_error", "invalid_request", "instance_id");
     }
     const target = records.find((row) => row.stream === stream && row.id === id && row.instance_id === instance);
@@ -335,6 +348,21 @@ export async function startResourceStandIn(
         grantedRange: (candidate, stream) => issued.get(candidate)?.find(({ name }) => name === stream)?.timeRange,
       };
       reply = (active ? await FAULTS[active](context) : undefined) ?? upstream;
+      if (
+        active === "8.L2356b" &&
+        exchange.headers[RECORD_BLOB_PROBE_HEADER] === "record-blob" &&
+        presented &&
+        exchange.method === "GET" &&
+        exchange.path.startsWith(`${QUERY_BASE}/blobs/`)
+      ) {
+        const key = JSON.stringify([presented, exchange.path, exchange.query.toString()]);
+        if (upstream.status === 200) {
+          staleBlob = { key, reply: upstream };
+        }
+        if (upstream.status === 404 && staleBlob?.key === key) {
+          ({ reply } = staleBlob);
+        }
+      }
       if (attester && !owner && exchange.method === "GET" && RECORD_PATH.test(exchange.path) && reply.status === 200) {
         const body = object(parseJson(reply.body));
         const { title } = object(body.data);

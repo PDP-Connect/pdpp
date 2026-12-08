@@ -6,6 +6,9 @@ import type { PdppResponse } from "../http.ts";
 import { requestUrlOnWire } from "../http.ts";
 import type { CapturedRequest } from "../http-evidence-shape.ts";
 
+/** Fixture key whose encoded spelling is itself a different canonical key. */
+export const RECORD_BLOB_PROBE_HEADER = "x-pdpp-conformance-control";
+export const ENCODED_KEY_PROBE = "change-probe/%?# é";
 const METHODS = new Set(["DELETE", "GET", "HEAD", "OPTIONS", "PATCH", "POST", "PUT"]);
 
 const METADATA_ROUTE = /\/\.well-known\/oauth-protected-resource(?:\/|$)/u;
@@ -492,6 +495,12 @@ export type ResourceFault =
   | "8.L2197a"
   | "8.L2197b"
   | "8.L2232c"
+  | "8.L2334a"
+  | "8.L2334b"
+  | "8.L2345c"
+  | "8.L2356b"
+  | "8.L2359a"
+  | "8.L2368a"
   | "7-1402-8";
 export type ResourceStandIn = StandInFamily<ResourcesFamily, ResourceControls, ResourceFault> & {
   close: () => Promise<void>;
@@ -627,5 +636,11 @@ export const RESOURCE_FAULTS = [
   "8.L2197a",
   "8.L2197b",
   "8.L2232c",
+  "8.L2334a",
+  "8.L2334b",
+  "8.L2345c",
+  "8.L2356b",
+  "8.L2359a",
+  "8.L2368a",
   "7-1402-8",
 ] as const satisfies readonly ResourceFault[];

@@ -1,0 +1,251 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+import type { ResourcesFamily } from "../harness/families/resources.ts";
+import { ENCODED_KEY_PROBE, RECORD_BLOB_PROBE_HEADER } from "../harness/families/resources.ts";
+import type { PdppResponse } from "../harness/http.ts";
+import {
+  dataOf,
+  decodedListReply,
+  defineCase,
+  errorOf,
+  grantOf,
+  input,
+  Observation,
+  object,
+  resourceDecision,
+} from "./resource-family-kit.ts";
+
+const PROBE_HEADERS = { [RECORD_BLOB_PROBE_HEADER]: "record-blob" };
+
+const isRecord = (reply: PdppResponse) =>
+  reply.status === 200 && object(reply.json).object === "record" && typeof object(reply.json).id === "string";
+const notFound = (reply: PdppResponse) => reply.status === 404 && errorOf(reply).code === "not_found";
+const blobMissing = (reply: PdppResponse) => reply.status === 404 && errorOf(reply).code === "blob_not_found";
+
+function decided(seen: Observation, reply: PdppResponse, okay: boolean, accepted: boolean, failure: string) {
+  seen.expectDecision(
+    resourceDecision(reply, () => okay, "decoded deciding resource exchange", accepted),
+    "The captured resource exchange matched the fixture.",
+    failure
+  );
+}
+
+const byKey = defineCase("single-read-returns-the-chosen-key", ["8.L2334a"], async (family) => {
+  const { records, streams, instances, titles } = family.fixture.cast;
+  const { token } = await grantOf(family, [
+    { name: streams.primary, fields: ["id", "title"], instanceIds: [instances.first] },
+  ]);
+  const seen = new Observation("Primary-key lookup", true);
+  const get = (id: string) =>
+    seen.get(family, `/streams/${encodeURIComponent(streams.primary)}/records/${encodeURIComponent(id)}`, {
+      token,
+      headers: PROBE_HEADERS,
+      query: { instance_id: instances.first },
+    });
+  const found = await get(records.shared);
+  const body = object(found.json);
+  decided(
+    seen,
+    found,
+    isRecord(found) &&
+      body.id === records.shared &&
+      body.stream === streams.primary &&
+      body.instance_id === instances.first &&
+      object(body.data).title === titles.sharedFirst,
+    isRecord(found),
+    "The record requested by primary key was not returned."
+  );
+  const missing = await get(records.absent);
+  decided(seen, missing, notFound(missing), isRecord(missing), "A known absent key did not return not_found.");
+  return seen.outcome();
+});
+
+const encodedKey = defineCase("single-read-decodes-canonical-key-once", ["8.L2334b"], async (family) => {
+  const { streams, instances } = family.fixture.cast;
+  const write = input(
+    family.controls?.write,
+    "The fixture can store a canonical key containing reserved and non-ASCII characters"
+  );
+  const { token } = await grantOf(family, [
+    { name: streams.primary, fields: ["id", "title"], instanceIds: [instances.first] },
+  ]);
+  const alreadyEncoded = encodeURIComponent(ENCODED_KEY_PROBE);
+  for (const id of [ENCODED_KEY_PROBE, alreadyEncoded]) {
+    // biome-ignore lint/performance/noAwaitInLoops: arrange both distinct spellings in one store.
+    await write({
+      kind: "upsert",
+      id,
+      stream: streams.primary,
+      instanceId: instances.first,
+      data: { id, title: "Synthetic key probe" },
+    });
+  }
+  const seen = new Observation("Canonical keys with encoded path characters", true);
+  for (const id of [ENCODED_KEY_PROBE, alreadyEncoded]) {
+    // biome-ignore lint/performance/noAwaitInLoops: cite the two path spellings in fixture order.
+    const reply = await seen.get(
+      family,
+      `/streams/${encodeURIComponent(streams.primary)}/records/${encodeURIComponent(id)}`,
+      { token, headers: PROBE_HEADERS, query: { instance_id: instances.first } }
+    );
+    decided(
+      seen,
+      reply,
+      isRecord(reply) && object(reply.json).id === id,
+      isRecord(reply),
+      "The path did not select the canonical key after exactly one decode."
+    );
+  }
+  return seen.outcome();
+});
+
+const deleteSelector = defineCase("owner-delete-obeys-instance-selector", ["8.L2345c"], async (family) => {
+  const token = input(family.ownerToken, "Owner token authorized to delete fixture records");
+  const { streams, records, instances } = family.fixture.cast;
+  const stored = family.fixture.storedInstances ?? [instances.first, instances.second];
+  const single = family.fixture.streams.find((stream) => stream.name === streams.unrelated);
+  const seen = new Observation("Owner deletions under single- and multi-instance scopes", true);
+  const path = (stream: string, id: string) =>
+    `/streams/${encodeURIComponent(stream)}/records/${encodeURIComponent(id)}`;
+  const remove = (stream: string, id: string, instance_id?: string) =>
+    seen.get(family, path(stream, id), { method: "DELETE", token, headers: PROBE_HEADERS, query: { instance_id } });
+  function assess(reply: PdppResponse, status: number, code?: string) {
+    decided(
+      seen,
+      reply,
+      reply.status === status && (code === undefined || errorOf(reply).code === code),
+      reply.status === 204,
+      "The owner deletion did not obey the selector required by its scope."
+    );
+  }
+  if (stored.includes(instances.second)) {
+    const missing = await remove(streams.primary, records.shared);
+    assess(missing, 400, "invalid_request");
+    const outside = await remove(streams.primary, records.shared, instances.absent);
+    assess(outside, 404, "not_found");
+    const selected = await remove(streams.primary, records.shared, instances.first);
+    assess(selected, 204);
+    const peer = await seen.get(family, path(streams.primary, records.shared), {
+      token,
+      headers: PROBE_HEADERS,
+      query: { instance_id: instances.second },
+    });
+    decided(
+      seen,
+      peer,
+      isRecord(peer) && object(peer.json).instance_id === instances.second,
+      isRecord(peer),
+      "Deleting in one instance removed or hid the other instance's record."
+    );
+  } else {
+    seen.unresolved("A multi-instance owner scope with a stored record");
+  }
+  if (single?.instanceIds.length === 1) {
+    const listing = await seen.get(family, `/streams/${single.name}/records`, { token });
+    const key = dataOf(listing)[0]?.id;
+    if (!decodedListReply(listing) || typeof key !== "string") {
+      seen.unresolved("A record in the single-instance owner stream");
+    } else {
+      assess(await remove(single.name, key), 204);
+    }
+  } else {
+    seen.unresolved("An owner-authorized stream scoped to one instance");
+  }
+  return seen.outcome();
+});
+
+function blobWitness(family: ResourcesFamily) {
+  const { records, instances, streams } = family.fixture.cast;
+  const blob = input(
+    family.fixture.blobs.find(
+      (candidate) => candidate.recordId === records.blobbed && candidate.instanceId === instances.first
+    ),
+    "The blob linked only from the chosen fixture record"
+  );
+  return {
+    blob,
+    instances,
+    records,
+    streams,
+    path: `/blobs/${encodeURIComponent(blob.id)}`,
+    selection: { name: streams.primary, fields: ["id", "blob_ref"], instanceIds: [instances.first] },
+  };
+}
+const direct = (response: PdppResponse) => response.status === 200 && response.body.length > 0;
+
+const recheckBlob = defineCase("blob-authorization-is-rechecked-after-removal", ["8.L2356b"], async (family) => {
+  const { instances, records, selection, streams, path } = blobWitness(family);
+  const write = input(family.controls?.write, "A control to remove the only referencing fixture record");
+  const { token } = await grantOf(family, [selection]);
+  const seen = new Observation("The same bearer and blob before and after reference removal", true);
+  const get = () => seen.get(family, path, { token, headers: PROBE_HEADERS, query: { instance_id: instances.first } });
+  const before = await get();
+  if (!direct(before)) {
+    seen.unresolved("A positive direct blob control before removing its sole reference");
+    return seen.outcome();
+  }
+  // Arrange the second observation before recording a judgement; an adapter write can throw.
+  await write({ kind: "remove", stream: streams.primary, instanceId: instances.first, id: records.blobbed });
+  const after = await get();
+  decided(seen, before, true, true, "The blob control did not return bytes.");
+  decided(
+    seen,
+    after,
+    blobMissing(after),
+    direct(after),
+    "The old authorization still served a blob with no readable reference."
+  );
+  return seen.outcome();
+});
+
+const blobFilter = defineCase("blob-reference-respects-frozen-record-filter", ["8.L2359a"], async (family) => {
+  const { instances, records, selection, path } = blobWitness(family);
+  const control = await grantOf(family, [{ ...selection, resources: [records.blobbed] }]);
+  const narrowed = await grantOf(family, [{ ...selection, resources: [records.shared] }]);
+  const seen = new Observation("Exact grants to one referring and one non-referring record", true);
+  const get = (token: string) =>
+    seen.get(family, path, { token, headers: PROBE_HEADERS, query: { instance_id: instances.first } });
+  const before = await get(control.token);
+  const after = await get(narrowed.token);
+  if (direct(before)) {
+    decided(seen, before, true, true, "The selected referencing record did not authorize its fixture blob.");
+  } else {
+    seen.unresolved("A positive direct blob reply under the referencing-record selection");
+  }
+  decided(
+    seen,
+    after,
+    blobMissing(after),
+    direct(after),
+    "The blob was served even though the frozen resource selection excluded its referencing record."
+  );
+  return seen.outcome();
+});
+
+const blobLength = defineCase("direct-blob-replies-name-known-byte-length", ["8.L2368a"], async (family) => {
+  const { blob, selection, path, instances } = blobWitness(family);
+  const bytes = input(blob.bytes, "An independently known fixture blob length");
+  const { token } = await grantOf(family, [selection]);
+  const seen = new Observation("Direct blob size headers", true);
+  for (const method of ["GET", "HEAD"] as const) {
+    // biome-ignore lint/performance/noAwaitInLoops: cite GET and HEAD in request order.
+    const reply = await seen.get(family, path, {
+      token,
+      method,
+      headers: PROBE_HEADERS,
+      query: { instance_id: instances.first },
+    });
+    const directResponse = reply.status === 200 && (method === "HEAD" || reply.body.length > 0);
+    decided(
+      seen,
+      reply,
+      directResponse && reply.headers.get("content-length") === String(bytes.byteLength),
+      directResponse,
+      "A direct response omitted or misstated the known blob size."
+    );
+  }
+  return seen.outcome();
+});
+
+export const CHANGE_TRACKING_CASES = [byKey, encodedKey, deleteSelector, recheckBlob, blobFilter, blobLength] as const;
