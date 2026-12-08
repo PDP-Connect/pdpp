@@ -29,7 +29,7 @@ async function run(testCase: FamilyCase<"authorization">, fault?: AuthorizationF
     supportsProcessingPermission: testCase.requirements[0]?.id === "AS-36d",
   });
   authorization.fault(fault);
-  if (testCase.verdict !== "per-record") {
+  if (testCase.verdict !== "per-record" && !testCase.unjudged) {
     return await runFamilyCase(testCase, { families: { authorization } });
   }
   // A case that states its records apart fails when any record fails and passes only when every one passes.
@@ -41,8 +41,13 @@ async function run(testCase: FamilyCase<"authorization">, fault?: AuthorizationF
     results.find(({ outcome }) => outcome === "fail") ??
     results.find(({ outcome }) => outcome !== "pass") ??
     results[0];
-  assert.ok(chosen);
-  return { ...chosen, caseId: testCase.caseId };
+  return chosen
+    ? { ...chosen, caseId: testCase.caseId }
+    : {
+        caseId: testCase.caseId,
+        outcome: "not-verified" as const,
+        missingInput: "Every cited duty has a named fixture evidence gap.",
+      };
 }
 
 test("a server with no pushed endpoint publishes none, and the stand-in refuses the route", async () => {
@@ -57,8 +62,11 @@ test("a server with no pushed endpoint publishes none, and the stand-in refuses 
 
 test("every authorization MUST case passes on the clean stand-in without PAR", async () => {
   const results = await Promise.all(mustCases.map((testCase) => run(testCase)));
-  for (const result of results) {
-    assert.equal(result.outcome, "pass", JSON.stringify(result));
+  for (const [index, result] of results.entries()) {
+    const selected = mustCases[index];
+    assert.ok(selected);
+    const judgesNone = selected.requirements.every(({ id }) => selected.unjudged?.[id] !== undefined);
+    assert.equal(result.outcome, judgesNone ? "not-verified" : "pass", JSON.stringify(result));
   }
 });
 
@@ -72,9 +80,33 @@ test("the PAR recommendation fails without PAR and passes with it", async () => 
 
 // Dropping the minimum leaves a below-minimum selection accepted, which the AS-30d case also observes.
 const ALSO_OBSERVED_BY: Readonly<Record<string, readonly string[]>> = {
+  // The binding-neutral AS-5a record stays unjudged; AS-5b and AS-5c observe its OAuth refusal (Core 2518).
+  "AS-5a": ["AS-5a/authorization-family-one-selection-form"],
   "AS-30a": ["AS-30d/authorization-family-unmet-minimum-is-access-denied"],
+  // The AS-27b fault accepts a publicly invalid time bound, which is the probe AS-27c refuses, so AS-27c also sees it.
+  "AS-27b": ["AS-27c/authorization-family-public-validation-error-only-for-public-invalidity"],
+  // The AS-29a record is unjudged for its pass, but a shared identifier between clients still fails it (fail wins).
+  "AS-29a": ["AS-29a/authorization-family-pairwise-identifiers"],
   // Answering the owner-dependent request with the public error also tells the client the owner's private state.
   "AS-27c": ["AS-27d/authorization-family-owner-declaration-failure-is-eligibility"],
+  // The fixture's historical AS-46a switch removes the narrowing disposition disclosure
+  // in Core 2562; it is witnessed under AS-46c, not the security-revocation duty AS-46a.
+  "AS-46a": ["AS-46a/authorization-family-narrowing-by-revoke-and-reissue"],
+  // The AS-14a fault accepts an unsupported permission, which the AS-33 metadata case refuses (Core 6.9).
+  "AS-14a": ["AS-33/authorization-family-detail-metadata"],
+  // The 6.9-7 fault advertises and accepts the reserved identifier, which the AS-14a processing case also observes.
+  "6.9-7": ["AS-14a/authorization-family-closed-processing-permissions"],
+  // Review-side and grant-side faults that change terms the grant also carries: the cases that compare the
+  // review with the issued grant, or the artifact with the review, observe the same disagreement.
+  "7.2-6": [
+    "AS-4/authorization-family-expanded-wildcard-and-preset",
+    "AS-16a/authorization-family-retained-declaration-through-issuance",
+  ],
+  "6.16-11": ["AS-31a/authorization-family-request-commitments-and-retention-shape"],
+  "6.16-21": ["AS-3a/authorization-family-complete-grant-and-protected-delivery"],
+  "7.2-8": ["AS-31a/authorization-family-request-commitments-and-retention-shape"],
+  "7.2-9": ["AS-3a/authorization-family-complete-grant-and-protected-delivery"],
+  "7.2-12": ["AS-15a/authorization-family-exact-review-and-stale-approval"],
 };
 
 for (const fault of AUTHORIZATION_FAULTS.filter((id) => id !== PAR_RECOMMENDATION)) {
@@ -83,11 +115,13 @@ for (const fault of AUTHORIZATION_FAULTS.filter((id) => id !== PAR_RECOMMENDATIO
     for (const [index, result] of results.entries()) {
       const testCase = mustCases[index];
       assert.ok(testCase);
-      assert.equal(
-        result.outcome,
-        cites(testCase, fault) || ALSO_OBSERVED_BY[fault]?.includes(testCase.caseId) === true ? "fail" : "pass",
-        `${testCase.caseId}: ${JSON.stringify(result)}`
-      );
+      // No-PAR does not add the omitted, named controls (for example Core 2515 and 2550).
+      const observes =
+        (cites(testCase, fault) && testCase.unjudged?.[fault] === undefined) ||
+        ALSO_OBSERVED_BY[fault]?.includes(testCase.caseId) === true;
+      const judgesNone = testCase.requirements.every(({ id }) => testCase.unjudged?.[id] !== undefined);
+      const baseline = judgesNone ? "not-verified" : "pass";
+      assert.equal(result.outcome, observes ? "fail" : baseline, `${testCase.caseId}: ${JSON.stringify(result)}`);
     }
   });
 }

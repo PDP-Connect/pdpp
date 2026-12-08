@@ -37,6 +37,8 @@ import type {
   StagedApproval,
   TargetAdapter,
 } from "../harness/adapter.ts";
+import { capturedExchanges } from "../harness/http.ts";
+import type { CapturedRequest } from "../harness/http-evidence-shape.ts";
 import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
 import { arrange, fail, pass, unverified } from "../harness/runner.ts";
 import type { Evidence } from "../report/result.ts";
@@ -129,11 +131,16 @@ function matchesDisplayLabel(values: readonly ConsentDisplayValue[], language: s
   );
 }
 
-function artifactEvidence(label: string, artifact: unknown): Evidence {
-  return {
-    request: { method: "POST", url: label, headers: {} },
-    response: { status: 200, headers: {}, body: JSON.stringify(artifact) },
-  };
+/**
+ * The exchange that returned an artifact: the request the adapter sent and the status that answered it,
+ * with the artifact's body kept as shape only. Without a recorded request there is nothing to cite, so
+ * the verdict stays bare rather than showing a label as a request.
+ */
+function artifactEvidence(
+  exchange: { readonly request: CapturedRequest; readonly status: number } | undefined,
+  artifact: unknown
+): Evidence[] {
+  return capturedExchanges(exchange && { ...exchange, body: artifact });
 }
 
 /**
@@ -495,19 +502,18 @@ export const CONSENT_ARTIFACT_CASES: readonly ConformanceCase[] = [
         },
         { label: "unsupported language fallback", language: "FR", preferences: { uiLocales: "eo" } },
       ];
-      const evidence: Evidence[] = [];
       for (const scenario of scenarios) {
         // biome-ignore lint/performance/noAwaitInLoops: owner language is target state which the adapter changes between renders.
         const review = await adapter.renderLocalizedConsent({ ...LOCALIZED_LABEL, ...scenario.preferences });
-        evidence.push(artifactEvidence(scenario.label, review?.rendered ?? null));
+        // The rendered label is read from the adapter's own consent surface, which no request returns,
+        // so these verdicts cite no request.
         if (!(review && matchesDisplayLabel(review.rendered, scenario.language))) {
           return fail(
-            `With ${scenario.label}, expected exactly the ${scenario.language} declaration label on final review.`,
-            evidence
+            `With ${scenario.label}, expected exactly the ${scenario.language} declaration label on final review.`
           );
         }
       }
-      return pass(evidence);
+      return pass();
     },
   },
   {
@@ -534,11 +540,11 @@ export const CONSENT_ARTIFACT_CASES: readonly ConformanceCase[] = [
         { label: "review revision input", values: review.revisionDisplay },
         { label: "retained consent evidence", values: retained },
       ];
-      const evidence = observations.map(({ label, values }) => artifactEvidence(label, values));
       const different = observations.find(({ values }) => !(values && matchesDisplayLabel(values, "es")));
+      // Three surfaces read through one adapter hook, none returned by a request, so this cites no request.
       return different
-        ? fail(`The ${different.label} did not bind exactly the displayed member, string, and language.`, evidence)
-        : pass(evidence);
+        ? fail(`The ${different.label} did not bind exactly the displayed member, string, and language.`)
+        : pass();
     },
   },
   // ----------------------------------------------------------------- 7.2-2 ---
@@ -570,7 +576,7 @@ export const CONSENT_ARTIFACT_CASES: readonly ConformanceCase[] = [
       if ("reason" in staged) {
         return unverified(staged.reason);
       }
-      const evidence = [artifactEvidence("final approval artifact", staged.artifact)];
+      const evidence = artifactEvidence(adapter.reviewExchange?.(staged.staged.handle), staged.artifact);
 
       // The AS-resolved facts (instance ids, client, purpose, expiry) are read
       // from the grant this SAME staged authorization issues when approved. A
@@ -626,7 +632,7 @@ export const CONSENT_ARTIFACT_CASES: readonly ConformanceCase[] = [
       if ("reason" in staged) {
         return unverified(staged.reason);
       }
-      const evidence = [artifactEvidence("staged approval artifact with client_claims", staged.artifact)];
+      const evidence = artifactEvidence(adapter.reviewExchange?.(staged.staged.handle), staged.artifact);
       const { approvalArtifactFormat, handle, requestClientId, reviewRevision } = staged.staged;
       if (!requestClientId) {
         return unverified("The initiating client ID is unavailable independently of the review response.", evidence);
@@ -686,7 +692,7 @@ export const CONSENT_ARTIFACT_CASES: readonly ConformanceCase[] = [
           "The target's approval surface returned no grant artifact, so whether client claims reached the resolved grant is unobserved. The suite will not treat an unreadable grant as evidence of their absence."
         );
       }
-      const evidence = [artifactEvidence("resolved grant for a claims-bearing request", issued.rawGrant)];
+      const evidence = artifactEvidence(issued.rawGrantExchange, issued.rawGrant);
 
       // Searched at any depth and by CONTENT rather than by key name: a server
       // that carried the claims under a different key, or nested inside a

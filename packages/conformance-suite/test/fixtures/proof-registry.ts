@@ -708,6 +708,10 @@ export const CLIENT_DISCRIMINATION_MATRIX: readonly { caseId: string; defect: Cl
   { caseId: "CL-10/tombstone-matches-instance-and-record", defect: "ignore-tombstone-instance" },
   { caseId: "CL-32/pins-http-version-through-sync-pagination", defect: "omit-version-on-continuation" },
   { caseId: "CL-32/pins-http-version-on-record-read", defect: "omit-http-version" },
+  { caseId: "CL-32/sends-one-version-field-line-and-none-in-a-trailer", defect: "repeat-version-header" },
+  { caseId: "CL-32/sends-one-version-field-line-and-none-in-a-trailer", defect: "version-in-trailer" },
+  { caseId: "CL-3/continuation-keeps-the-context-of-its-cursor", defect: "omit-sync-context-on-continuation" },
+  { caseId: "CL-3/new-context-restarts-without-a-cursor", defect: "carry-cursor-into-new-context" },
   { caseId: "CL-32/rejects-unconfirmed-http-version-on-record-read", defect: "accept-unconfirmed-version" },
   { caseId: "CL-32/refuses-data-from-unconfirmed-http-version", defect: "accept-unconfirmed-version" },
   { caseId: "CL-27/custom-purpose-request-includes-owner-description", defect: "omit-purpose-description" },
@@ -723,6 +727,26 @@ export const CLIENT_DISCRIMINATION_MATRIX: readonly { caseId: string; defect: Cl
   { caseId: "CL-7/unknown-error-code-keeps-http-status-authoritative", defect: "throw-on-unknown-error" },
   { caseId: "CL-7/status-incompatible-code-does-not-override-status", defect: "override-status-with-error-code" },
   { caseId: "CL-7/unknown-error-identifiers-do-not-break-parser", defect: "parse-unknown-identifier" },
+  { caseId: "CL-7/redirect-status-and-location-stay-authoritative", defect: "ignore-redirect-location" },
+  { caseId: "CL-7/redirect-status-and-location-stay-authoritative", defect: "code-overrides-redirect" },
+  { caseId: "CL-7/redirect-status-and-location-stay-authoritative", defect: "success-from-redirect-status" },
+  { caseId: "CL-7/retry-after-stays-authoritative", defect: "ignore-retry-after" },
+  { caseId: "CL-7/retry-after-stays-authoritative", defect: "retry-early-on-opaque-code" },
+  { caseId: "CL-7/retry-after-stays-authoritative", defect: "override-status-with-error-code" },
+  { caseId: "CL-7/opaque-identifiers-do-not-override-a-final-status", defect: "override-status-with-error-code" },
+  { caseId: "CL-7/opaque-identifiers-do-not-override-a-final-status", defect: "retry-on-rate-limit-code" },
+  { caseId: "CL-7/opaque-identifiers-do-not-override-a-final-status", defect: "fail-parse-without-code" },
+  { caseId: "CL-7/opaque-identifiers-do-not-override-a-final-status", defect: "parse-unknown-identifier" },
+  { caseId: "CL-7/opaque-identifiers-do-not-override-a-final-status", defect: "throw-on-unknown-error" },
+  { caseId: "CL-32/pins-http-version-on-every-core-read-operation", defect: "omit-version-on-stream-list" },
+  { caseId: "CL-32/pins-http-version-on-every-core-read-operation", defect: "omit-version-on-stream-metadata" },
+  { caseId: "CL-32/pins-http-version-on-every-core-read-operation", defect: "omit-version-on-record-detail" },
+  { caseId: "CL-32/pins-http-version-on-every-core-read-operation", defect: "omit-version-on-blob" },
+  { caseId: "CL-32/pins-http-version-on-every-core-read-operation", defect: "omit-version-on-blob-size" },
+  { caseId: "CL-32/pins-http-version-on-every-core-read-operation", defect: "repeat-version-header" },
+  { caseId: "CL-32/pins-http-version-on-every-core-read-operation", defect: "version-in-trailer" },
+  { caseId: "CL-32/pins-http-version-on-a-retry-after-a-failure", defect: "omit-version-on-retry" },
+  { caseId: "CL-32/pins-http-version-on-a-retry-after-a-failure", defect: "omit-version-after-error" },
   { caseId: "CL-8/reads-source-kind-from-grant", defect: "assume-source-kind" },
   { caseId: "CL-12/requests-detail-type-only-after-metadata-establishes-support", defect: "skip-detail-type-check" },
   {
@@ -751,6 +775,10 @@ export const CLIENT_RECORD_PROOFS = [
   },
   { caseId: "CL-9/later-read-stops-using-invalid-token", defects: ["reuse-invalid-token"] },
   { caseId: "CL-7/unknown-error-code-preserves-bearer-challenge", defects: ["body-overrides-challenge"] },
+  {
+    caseId: "CL-7/opaque-identifiers-keep-the-bearer-challenge",
+    defects: ["body-overrides-challenge", "ignore-challenge-without-code"],
+  },
   { caseId: "CL-13/disclosure-requests-follow-the-issued-result", defects: ["read-ungranted-stream"] },
   { caseId: "CL-13/authorization-is-not-inferred-from-token-syntax", defects: ["trust-token-claims"] },
   { caseId: "4.7-9/unverifiable-binding-supplies-no-provenance", defects: ["infer-provenance-from-unverified"] },
@@ -821,6 +849,14 @@ export const CLIENT_AUTHORIZATION_RESULT_PROOFS = [
  * server. `proof` names where the failing run lives.
  */
 export const BESPOKE_PROOFS: readonly { readonly caseId: string; readonly proof: string }[] = [
+  {
+    caseId: "CL-25/disconnect-states-held-data-consequences",
+    proof: "client-disconnect-hook.test.ts: missing consequence in an observed flow",
+  },
+  {
+    caseId: "CL-25/disconnect-offers-unselected-choices",
+    proof: "client-disconnect-hook.test.ts: preselection and refused owner choice",
+  },
   {
     caseId: "RS-23/client-detail-refuses-instance-outside-grant",
     proof:
@@ -1270,6 +1306,10 @@ export const BESPOKE_PROOFS: readonly { readonly caseId: string; readonly proof:
   {
     caseId: "AS-8/revoked-token-introspects-inactive",
     proof: "as8-colocated-introspect.test.ts: stays-active-after-revoke stub",
+  },
+  {
+    caseId: "AS-8/inactive-introspection-withholds-token-details",
+    proof: "as8-colocated-introspect.test.ts: discloses-extra-fields-when-inactive stub",
   },
   {
     caseId: "AS-3/issued-grant-artifact-matches-section-7-schema",

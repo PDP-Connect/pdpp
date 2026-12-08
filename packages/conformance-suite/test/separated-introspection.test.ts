@@ -333,11 +333,42 @@ function exposeTimeBoundary(source: SeparatedIntrospectionFixture, type: TimeTyp
   };
 }
 
+// The synthetic deployment records, for each capture, the request its real counterpart sends: the AS
+// introspection call, the client's record list, and the token exchange. Header names only.
+const REQUESTS: Readonly<Record<string, { method: string; path: string; headerNames: readonly string[] }>> = {
+  introspection: { method: "POST", path: "/introspect", headerNames: ["authorization", "content-type"] },
+  result: { method: "GET", path: "/v1/streams/items/records", headerNames: ["authorization", "pdpp-version"] },
+  tokenResult: { method: "POST", path: "/token", headerNames: ["content-type"] },
+};
+
+function recordRequests<T>(value: T, key = ""): T {
+  if (Array.isArray(value)) {
+    return value.map((member) => recordRequests(member, key)) as T;
+  }
+  if (typeof value !== "object" || value === null) {
+    return value;
+  }
+  const entries = Object.entries(value).map(([name, member]) => [name, recordRequests(member, name)]);
+  const wired = REQUESTS[key];
+  const isExchange = wired !== undefined && "status" in value && "body" in value;
+  return Object.fromEntries([
+    ...entries,
+    ...(isExchange
+      ? [
+          [
+            "request",
+            { method: wired.method, url: `https://fixture.invalid${wired.path}`, headerNames: wired.headerNames },
+          ],
+        ]
+      : []),
+  ]) as T;
+}
+
 function adapterWith(captures: SeparatedIntrospectionFixture): TargetAdapter {
   const target = new ReferenceTargetAdapter();
   return Object.assign(target, {
     capabilities: { ...target.capabilities, separatedDeployment: true },
-    separatedIntrospectionFixture: () => Promise.resolve(captures),
+    separatedIntrospectionFixture: () => Promise.resolve(recordRequests(captures)),
   });
 }
 
@@ -348,6 +379,7 @@ for (const testCase of SEPARATED_INTROSPECTION_CASES) {
     const baseline = fixture();
     const good = await runCase(testCase, makeContext(adapterWith(baseline), []));
     assert.equal(good.outcome, "pass", good.detail ?? "");
+    assert.ok(good.evidence?.length, `${testCase.caseId} passed without citing the exchange that decided it`);
     const faulty = await runCase(testCase, makeContext(adapterWith(broken(baseline)), []));
     assert.equal(faulty.outcome, "fail", faulty.detail ?? "");
   });

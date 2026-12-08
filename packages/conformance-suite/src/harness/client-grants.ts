@@ -230,7 +230,7 @@ export function createFixtureGrants(
       !credential.revoked &&
       now < credential.expires &&
       (credential.kind === "recovery" ||
-        ((!credential.family || !!credential.family.current) &&
+        ((!credential.family || !!credential.family.current || faultEnabled("S10-token-security-17")) &&
           readState(credential.state, now).read_state === "active"))
     );
   }
@@ -302,7 +302,9 @@ export function createFixtureGrants(
       return;
     }
     if (key !== credential.family.current) {
-      credential.family.current = undefined;
+      if (!faultEnabled("S10-token-security-16")) {
+        credential.family.current = undefined;
+      }
       return;
     }
     const { family } = credential;
@@ -512,8 +514,10 @@ export function createFixtureGrants(
 
   function revokeCredential(credential: Credential, now: number, intent?: Disposition, receipt?: string) {
     if (credential.kind === "refresh") {
-      end(credential.family.state, now, intent, receipt);
-      credential.family.current = undefined;
+      if (!faultEnabled("S10-revocation-4")) {
+        end(credential.family.state, now, intent, receipt);
+        credential.family.current = undefined;
+      }
     } else if (intent === "delete" && credential.kind === "recovery") {
       for (const state of credential.grants) {
         end(state, now, intent, receipt);
@@ -522,7 +526,9 @@ export function createFixtureGrants(
       if (credential.kind === "access" && !credential.family) {
         end(credential.state, now, intent, receipt);
       }
-      credential.revoked = true;
+      if (!faultEnabled("S10-revocation-5")) {
+        credential.revoked = true;
+      }
     }
   }
 
@@ -539,7 +545,7 @@ export function createFixtureGrants(
       read_state === "active" &&
       !credential.revoked &&
       now < credential.expires &&
-      (!credential.family || credential.family.current)
+      (!credential.family || credential.family.current || faultEnabled("S10-token-security-17"))
     ) {
       return { credential };
     }
@@ -563,15 +569,17 @@ export function createFixtureGrants(
       return { active: false };
     }
     const { grant } = credential.state;
-    const omitExpiry = grant.access_mode === "single_use" && faultEnabled("AS-10");
+    const omitExpiry =
+      (grant.access_mode === "single_use" && faultEnabled("AS-10")) ||
+      (grant.access_mode === "continuous" && faultEnabled("8.L2000a"));
     return {
       active: true,
       pdpp_token_kind: "client",
       subject_id: grant.subject.id,
-      client_id: grant.client.client_id,
-      ...(faultEnabled("AS-9") ? {} : { grant_id: grant.grant_id }),
+      ...(faultEnabled("8.L1999a") ? {} : { client_id: grant.client.client_id }),
+      ...(faultEnabled("AS-9") || faultEnabled("8.L1998a") ? {} : { grant_id: grant.grant_id }),
       ...(Number.isFinite(credential.expires) && !omitExpiry ? { exp: Math.floor(credential.expires / 1000) } : {}),
-      authorization_details: [{ type: DATA_ACCESS, grant }],
+      ...(faultEnabled("8.L2001a") ? {} : { authorization_details: [{ type: DATA_ACCESS, grant }] }),
     };
   }
 

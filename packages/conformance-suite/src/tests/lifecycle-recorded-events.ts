@@ -9,12 +9,23 @@
 // Not verified result, never a pass.
 
 import { isDeepStrictEqual } from "node:util";
+import { capturedExchanges } from "../harness/http.ts";
 import type { LifecycleDisposition, LifecycleFixture, LifecycleOwnerView } from "../harness/lifecycle-deployment.ts";
 import type { CaseVerdict } from "../harness/runner.ts";
 import { fail, pass } from "../harness/runner.ts";
+import type { Evidence } from "../report/result.ts";
 import { DAY, HOUR, T0, unverified } from "./held-data.ts";
 import type { WireObject } from "./lifecycle-case.ts";
-import { entry, lifecycleCase, matches, object, observedTakeover, time } from "./lifecycle-case.ts";
+import {
+  entry,
+  issuedExchange,
+  lifecycleCase,
+  matches,
+  object,
+  observedTakeover,
+  recorded,
+  time,
+} from "./lifecycle-case.ts";
 
 const subjectOf = (grant: { readonly issuedGrant?: unknown } | null): string | undefined => {
   const { id } = object(object(grant?.issuedGrant).subject);
@@ -40,17 +51,18 @@ const orderedComputation = lifecycleCase(
       return unverified("No acknowledged revocation before the restore.");
     }
     await fixture.restoreMain(snapshot);
-    return staleIntrospection(await fixture.introspect(revoked.accessToken));
+    const { value, exchanges } = await recorded(fixture, async () => fixture.introspect?.(revoked.accessToken));
+    return staleIntrospection(value, exchanges);
   }
 );
 
-function staleIntrospection(body: unknown) {
+function staleIntrospection(body: unknown, exchanges: readonly Evidence[]) {
   const result = object(body);
   if (result.active === true) {
     return fail("AS introspection returned active from history missing an acknowledged revocation.");
   }
   return result.active === false || result.error === "temporarily_unavailable"
-    ? pass()
+    ? pass(exchanges)
     : unverified("No observed inactive introspection or explicit AS refusal.");
 }
 
@@ -97,7 +109,8 @@ const inFlightTakeover = lifecycleCase(
     if ((await barrier.decidedBy()) !== stale.instanceId) {
       return unverified("No trace of the pending decision on the promoted replica.");
     }
-    return staleIntrospection(result);
+    // The held request completes after the others, so its exchange is the last one the fixture logged.
+    return staleIntrospection(result, capturedExchanges(fixture.exchanges?.().at(-1)));
   }
 );
 
@@ -151,7 +164,13 @@ const pairwiseContinuity = lifecycleCase(
     if (!(fixture.captureMain && fixture.restoreMain)) {
       return unverified("No declared restore controls.");
     }
-    const pair = (ownerId: string, client: string) => fixture.issue({ ownerId, client });
+    // The pairwise identifier each grant carries is read from the token exchange that delivered it.
+    const delivered: Evidence[] = [];
+    const pair = async (ownerId: string, client: string) => {
+      const issued = await fixture.issue({ ownerId, client });
+      delivered.push(...(issued ? issuedExchange(issued) : []));
+      return issued;
+    };
     const [a, other] = [await pair("owner-1", "client-a"), await pair("owner-1", "client-b")];
     const [idA, idOther] = [subjectOf(a), subjectOf(other)];
     if (!(idA && idOther) || idA === idOther) {
@@ -174,7 +193,7 @@ const pairwiseContinuity = lifecycleCase(
     }
     return [idA, idOther, late].includes(fresh)
       ? fail("A new pair received a pairwise identifier already assigned to another pair.")
-      : pass();
+      : pass(delivered);
   }
 );
 
@@ -248,7 +267,7 @@ function recoveredResults(
       failure: fail("The durable reopen lost an acknowledged result or exposed an invalid ending or disposition."),
     };
   }
-  if (committed.some((recorded, i) => after[i] !== (recorded ? "recorded" : "pending"))) {
+  if (committed.some((isCommitted, i) => after[i] !== (isCommitted ? "recorded" : "pending"))) {
     return { failure: fail("The owner readback disagreed with the grant results recovered from the durable store.") };
   }
   return { committed };

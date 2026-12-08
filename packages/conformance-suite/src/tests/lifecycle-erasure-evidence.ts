@@ -7,7 +7,7 @@ import type { LifecycleFixture, LifecycleGrantFixture } from "../harness/lifecyc
 import { fail, pass } from "../harness/runner.ts";
 import { DAY, HOUR, T0, unverified } from "./held-data.ts";
 import type { LifecycleClient } from "./lifecycle-case.ts";
-import { entry, iso, lifecycleCase, matches, object } from "./lifecycle-case.ts";
+import { entry, iso, lifecycleCase, matches, object, readExchange } from "./lifecycle-case.ts";
 
 function hasLifecycleAnswer(response: Awaited<ReturnType<LifecycleClient>>, grant: LifecycleGrantFixture): boolean {
   const answer = entry(response, grant);
@@ -299,7 +299,7 @@ const compactionRestore = lifecycleCase(
     // A refusal of every token also fits a dead read path, so a fresh grant must still read after the reopen.
     const live = await fixture.issue({});
     return live && served(await read(live.accessToken))
-      ? pass()
+      ? pass([...readExchange(afterRestore), ...readExchange(afterReopen)])
       : unverified("No live read control succeeded after the durable reopen, so the refusals prove nothing.");
   }
 );

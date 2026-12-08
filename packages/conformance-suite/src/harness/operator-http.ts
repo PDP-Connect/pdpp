@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { ApprovedGrantTerms } from "./approved-grant-terms.ts";
+import type { CapturedRequest } from "./http-evidence-shape.ts";
 import type { IntrospectedRead } from "./separated-introspection.ts";
 
 interface ClientRecordScope {
@@ -14,6 +15,8 @@ export interface OperatorRead {
   /** From the request's record endpoint and the grant bound to its client credential. */
   readonly clientRecordScope?: ClientRecordScope;
   readonly query?: Readonly<Record<string, string>>;
+  /** The request the adapter actually made for this read: method, URL and header names, never values. */
+  readonly request?: CapturedRequest;
   readonly requestedVersion?: string;
   readonly response: {
     readonly body: unknown;
@@ -138,7 +141,7 @@ export interface OperatorHttpFixture {
     /** Frozen instance handles for the client grant and stream used by these captures. */
     readonly instances: readonly string[];
     readonly observedAt: string;
-    readonly protectedMetadata: OperatorRead["response"];
+    readonly protectedMetadata: OperatorRead["response"] & Pick<OperatorRead, "request">;
     readonly updatedInstance: string;
   };
   /** Client record lists opened in the same freshness interval, with no intervening collection. */

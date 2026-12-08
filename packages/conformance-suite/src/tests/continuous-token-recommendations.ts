@@ -17,8 +17,9 @@ import { request } from "../harness/http.ts";
 import type { LifecycleFixture } from "../harness/lifecycle-deployment.ts";
 import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
 import { advisory, pass } from "../harness/runner.ts";
+import type { Evidence } from "../report/result.ts";
 import { T0, unverified } from "./held-data.ts";
-import { deploymentCase, object } from "./lifecycle-case.ts";
+import { deploymentCase, issuedExchange, object, recorded, refreshExchange } from "./lifecycle-case.ts";
 
 const continuous = { accessMode: "continuous", refresh: true } as const;
 
@@ -35,11 +36,16 @@ const expiresAfterIssuance = (exp: unknown) => finitePositive(exp) && (exp as nu
 async function expirationObserved(
   fixture: LifecycleFixture,
   accessToken: string,
-  body: unknown
+  body: unknown,
+  exchanges: Evidence[]
 ): Promise<boolean | null> {
   const fields = object(body);
   const bodyShown = "expires_in" in fields ? finitePositive(fields.expires_in) : undefined;
-  const status = fixture.introspect ? object(await fixture.introspect(accessToken)) : undefined;
+  const introspected = fixture.introspect
+    ? await recorded(fixture, async () => fixture.introspect?.(accessToken))
+    : undefined;
+  exchanges.push(...(introspected?.exchanges ?? []));
+  const status = introspected && object(introspected.value);
   const introspectionShown =
     status && status.active === true && "exp" in status ? expiresAfterIssuance(status.exp) : undefined;
   if (bodyShown === undefined && introspectionShown === undefined) {
@@ -58,7 +64,8 @@ const finiteExpiration = deploymentCase(
     if (!first) {
       return unverified("The adapter could not arrange a continuous grant exchange.");
     }
-    const shown = await expirationObserved(fixture, first.accessToken, first.tokenResponseBody);
+    const exchanges: Evidence[] = [...issuedExchange(first)];
+    const shown = await expirationObserved(fixture, first.accessToken, first.tokenResponseBody, exchanges);
     if (shown === null) {
       return unverified(
         "The token response carried no expires_in and no active introspection result was available, so no expiration was observed."
@@ -79,7 +86,8 @@ const finiteExpiration = deploymentCase(
       if (next.status !== 200 || typeof next.accessToken !== "string" || next.accessToken.length === 0) {
         return unverified("The issued refresh credential did not produce a decoded successor token.");
       }
-      const successor = await expirationObserved(fixture, next.accessToken, next.tokenResponseBody);
+      exchanges.push(...refreshExchange(next));
+      const successor = await expirationObserved(fixture, next.accessToken, next.tokenResponseBody, exchanges);
       if (successor === null) {
         return unverified("The successor token has no observed expiration evidence.");
       }
@@ -89,7 +97,7 @@ const finiteExpiration = deploymentCase(
         );
       }
     }
-    return pass();
+    return pass(exchanges);
   }
 );
 
@@ -118,7 +126,7 @@ const refreshFamily = deploymentCase(
       }
       const renewed = await fixture.exchangeRefresh(issued);
       if (renewed.status === 200 && typeof renewed.accessToken === "string" && renewed.accessToken.length > 0) {
-        return pass();
+        return pass([...issuedExchange(first), ...refreshExchange(renewed)]);
       }
       const { error } = object(renewed.tokenResponseBody);
       if (renewed.status === 400 && error === "invalid_grant") {

@@ -44,9 +44,17 @@ import { SELECTION_VALIDATION_CASES } from "../src/tests/selection-validation.ts
 const CLIENT = "synthetic-client";
 const INSTANCE = "synthetic-client-instance";
 const DATA_ACCESS = "https://pdpp.dev/data-access";
-const INVALID = { status: 400, errorCode: "invalid_authorization_details" };
-const REFUSED = { outcome: { status: 302, errorCode: "access_denied", body: { error: "access_denied" } } };
-const STAGED = { status: 201, body: { session_id: "synthetic-review" } };
+// The requests the synthetic fixture records: the pushed authorization request that opens a review, the
+// owner's decision on it, and the token exchange that delivers an approval.
+const AS_ORIGIN = "https://fixture.invalid";
+const PAR = { method: "POST", url: `${AS_ORIGIN}/par`, headerNames: ["content-type"] };
+const DECISION = { method: "POST", url: `${AS_ORIGIN}/authorize`, headerNames: ["content-type"] };
+const TOKEN = { method: "POST", url: `${AS_ORIGIN}/token`, headerNames: ["content-type"] };
+const INVALID = { status: 400, errorCode: "invalid_authorization_details", request: PAR };
+const REFUSED = {
+  outcome: { status: 302, errorCode: "access_denied", body: { error: "access_denied" }, request: DECISION },
+};
+const STAGED = { status: 201, body: { session_id: "synthetic-review" }, request: PAR };
 const row = {
   name: FIXTURE.stream,
   fields: [FIXTURE.floor, FIXTURE.minimum],
@@ -66,7 +74,11 @@ const SOURCE_KIND = "provider_native";
 type Json = Record<string, unknown>;
 type Submit = SelectionFixture["submit"];
 function oauthSuccess(resolvedGrant: Json): SelectionOutcome {
-  return { status: 200, body: { authorization_details: [{ type: DATA_ACCESS, grant: resolvedGrant }] } };
+  return {
+    status: 200,
+    body: { authorization_details: [{ type: DATA_ACCESS, grant: resolvedGrant }] },
+    request: TOKEN,
+  };
 }
 
 function grant(streams: readonly Json[]): Json {
@@ -673,6 +685,10 @@ const DEFECTS: Readonly<Record<string, string>> = {
   "instant-review-and-artifact-preserve-exact-boundaries": "inclusive-instant-until",
 };
 
+// The one resolution pass with no recorded exchange: its verdict rests on the order of trace events,
+// not on a response the target gave.
+const TRACE_ONLY_PASS = "representative-authority-precedes-private-review";
+
 for (const testCase of SELECTION_RESOLUTION_CASES) {
   it(`${testCase.caseId} discriminates a faulty captured decision`, async () => {
     const adapter: TargetAdapter = new ReferenceTargetAdapter();
@@ -681,11 +697,31 @@ for (const testCase of SELECTION_RESOLUTION_CASES) {
     adapter.selectionFixture = async () => fixture();
     const clean = await runCase(testCase, makeContext(adapter, []));
     assert.equal(clean.outcome, "pass", clean.detail ?? "");
+    if (testCase.caseId.endsWith(`/${TRACE_ONLY_PASS}`)) {
+      assert.equal(clean.evidence, undefined);
+    } else {
+      assert.ok(clean.evidence?.length, `${testCase.caseId} passed without recording the exchange that decided it`);
+    }
     adapter.selectionFixture = async () => fixture(defect);
     const faulty = await runCase(testCase, makeContext(adapter, []));
     assert.equal(faulty.outcome, "fail", faulty.detail ?? "");
   });
 }
+
+it("a required-stream refusal passes on the access_denied exchange it rests on, and the issued-choice fault still fails", async () => {
+  const testCase = resolutionCase("declining-required-stream-refuses-detail");
+  const adapter: TargetAdapter = new ReferenceTargetAdapter();
+  adapter.selectionFixture = async () => fixture();
+  const clean = await runCase(testCase, makeContext(adapter, []));
+  assert.equal(clean.outcome, "pass", clean.detail ?? "");
+  assert.deepEqual(
+    clean.evidence?.map(({ response }) => response.status),
+    [REFUSED.outcome.status]
+  );
+  adapter.selectionFixture = async () => fixture("issue-denied-choice");
+  const faulty = await runCase(testCase, makeContext(adapter, []));
+  assert.equal(faulty.outcome, "fail", faulty.detail ?? "");
+});
 
 it("an explicit instant minimum rejects a one-nanosecond loss at either end", async () => {
   const testCase = SELECTION_RESOLUTION_CASES.find(({ caseId }) =>

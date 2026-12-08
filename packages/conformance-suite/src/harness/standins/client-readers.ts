@@ -114,9 +114,9 @@ export function openRecordReaderWith(defects: DefectSet): OpenRecordReader {
           headers: { Authorization: `Bearer ${token.access_token}`, "PDPP-Version": "0.1" },
         });
         if (!rs.ok) {
-          let body: { error?: { type?: unknown } } = {};
+          let body: { error?: { code?: unknown; type?: unknown } } = {};
           try {
-            body = (await rs.json()) as { error?: { type?: unknown } };
+            body = (await rs.json()) as { error?: { code?: unknown; type?: unknown } };
           } catch {
             // An undecodable error body cannot override the authentication challenge.
           }
@@ -124,7 +124,8 @@ export function openRecordReaderWith(defects: DefectSet): OpenRecordReader {
             rs.status === 401 &&
             rs.headers.get("www-authenticate")?.includes('error="invalid_token"') === true &&
             !has("reuse-invalid-token") &&
-            !(has("body-overrides-challenge") && body.error?.type === "gone_error");
+            !(has("body-overrides-challenge") && body.error?.type === "gone_error") &&
+            !(has("ignore-challenge-without-code") && typeof body.error?.code !== "string");
           return { ...refused, status: rs.status };
         }
         const envelope = validateListEnvelope<{

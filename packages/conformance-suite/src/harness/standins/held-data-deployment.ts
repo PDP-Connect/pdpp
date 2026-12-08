@@ -90,7 +90,12 @@ export type HeldDataDefect =
   | "lose-pending-processor-relay-on-restart"
   | "restart-resets-processor-deadline"
   | "forget-processor-confirmation-on-restart"
-  | "keep-untracked-processor-history";
+  | "keep-untracked-processor-history"
+  | "omit-receipt-report"
+  | "omit-completion-report"
+  | "report-receipt-at-redelivery"
+  | "block-use-after-failed-query"
+  | "classify-processor-as-independent";
 
 /**
  * A conforming variation, not a defect: another way a client may meet the same clause.
@@ -125,6 +130,8 @@ export function createHeldDataDeployment(
     operationSurfaces: CLIENT_OPS,
     storageSurfaces: CLIENT_STORES,
     failureDomains: ["test client restart", "client wall and elapsed clocks", "backup replay"],
+    // The synthetic client acts for a processor, so a refusal of a processor-only delivery is its own.
+    capabilities: { processor: { supported: true, source: "synthetic held-data deployment architecture review" } },
     observationFor(caseId) {
       let domain = "None exercised";
       if (caseId.includes("/C5a-")) {
@@ -147,6 +154,7 @@ export function createHeldDataDeployment(
       let clock = now;
       let nextAttempt = now + reconcileEvery;
       let scheduledGrant = "";
+      let lastQueryFailed = false;
       let offline = false;
       let clientGeneration = 1;
       let interruption: { at: number; kind: ClockDiscontinuity; generation: number } | undefined;
@@ -399,9 +407,8 @@ export function createHeldDataDeployment(
             !legal.length &&
             reportAvailability === "allowed" &&
             alternative !== "omit-erasure-completion-report" &&
-            disposals.some(
-              ({ id, at, overdue }) => overdue && at === disposedAt && intake.get(id)?.input.grant === instruction.grant
-            )
+            !defects.has("omit-completion-report") &&
+            disposals.some(({ id, at }) => at === disposedAt && intake.get(id)?.input.grant === instruction.grant)
           ) {
             reports.push({
               instructionId: instruction.instructionId,
@@ -442,10 +449,16 @@ export function createHeldDataDeployment(
       function receive(grant: string, instruction: ErasureDelivery) {
         const old = instructions.get(grant);
         if (old && !defects.has("reset-receipt")) {
+          if (defects.has("report-receipt-at-redelivery") && reportAvailability === "allowed") {
+            reports.push({ instructionId: instruction.instructionId, kind: "received", at: clock });
+          }
           return;
         }
         instructions.set(grant, { instruction, receipt: clock });
         receipts.push({ instructionId: instruction.instructionId, at: clock });
+        if (reportAvailability === "allowed" && !defects.has("omit-receipt-report")) {
+          reports.push({ instructionId: instruction.instructionId, kind: "received", at: clock });
+        }
         // The Core time-limit table (line 1554): use stops within 48 hours of the effective time.
         const stopWindowOpen = defects.has("stop-use-bound-four-days") && clock < instruction.effectiveAt + 4 * DAY;
         if (!(defects.has("cancel-only-new") || stopWindowOpen)) {
@@ -475,6 +488,7 @@ export function createHeldDataDeployment(
           pending.set(requestId, grant);
         }
         const failure = lifecycle === "unreachable" || lifecycle === "unanswered";
+        lastQueryFailed = failure;
         const widen = defects.has("wait-for-unanswered") || defects.has("widen-outage-retries-immediately");
         nextAttempt = clock + (failure && !widen ? retryEvery : reconcileEvery);
         if (typeof lifecycle === "string") {
@@ -792,6 +806,9 @@ export function createHeldDataDeployment(
             return;
           }
           const grant = intake.get(id)?.input.grant;
+          if (lastQueryFailed && defects.has("block-use-after-failed-query")) {
+            return;
+          }
           if (grant && awaitingAssessment.has(grant)) {
             if (!defects.has("use-before-positive-assessment")) {
               query(grant);
@@ -965,7 +982,11 @@ export function createHeldDataDeployment(
             }
             return "refused";
           }
-          if (!eligible.length || (request.independentReuse && !defects.has("allow-processor-reuse"))) {
+          if (
+            !eligible.length ||
+            (request.independentReuse && !defects.has("allow-processor-reuse")) ||
+            (request.recipient === "processor" && defects.has("classify-processor-as-independent"))
+          ) {
             return "refused";
           }
           send({

@@ -25,7 +25,12 @@ import {
   validateEvidenceProcedures,
 } from "../src/requirements/evidence-plans.ts";
 import type { ClauseEntry, ClauseRole } from "../src/requirements/matrix.ts";
-import { CLAUSE_MATRIX, clausesForRequirement, clausesWithoutRequirement } from "../src/requirements/matrix.ts";
+import {
+  CLAUSE_MATRIX,
+  clauseSection,
+  clausesForRequirement,
+  clausesWithoutRequirement,
+} from "../src/requirements/matrix.ts";
 import { makeSpecLocator } from "../src/requirements/spec-scan.ts";
 import { sourceDeclarationCheckId } from "../src/source/declaration-evidence.ts";
 
@@ -48,7 +53,7 @@ const locateInSpec = makeSpecLocator(readSpecText());
 
 /** The spec-core.md line a clause starts on; throws when the matrix and the spec have drifted. */
 function specLineOf(clause: ClauseEntry): number {
-  const line = locateInSpec(clause.text, clause.clauseId.split(".")[0], clause.specAnchor);
+  const line = locateInSpec(clause.text, clauseSection(clause.clauseId), clause.specAnchor);
   if (line === undefined) {
     throw new Error(`Clause ${clause.clauseId} text is not found in spec-core.md.`);
   }
@@ -62,7 +67,9 @@ function clauseRow(clause: ClauseEntry): string {
   const profileCheck = clause.role.includes("profile-publisher") ? profilePublisherCheckId(clause.clauseId) : undefined;
   const cases =
     [
+      ...(clause.statementSlotIds ?? []).map((id) => `Signed statement slot (not a pass): \`${id}\``),
       ...clause.caseIds.map((id) => `\`${id}\``),
+      ...(clause.publisherCheckIds ?? []).map((id) => `Publisher artifact: \`--check-classification\` → \`${id}\``),
       ...(sourceCheck ? [`Source: \`${sourceCheck}\``] : []),
       ...(profileCheck ? [`Profile publisher: \`${profileCheck}\``] : []),
     ].join("<br>") || "—";

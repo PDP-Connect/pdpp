@@ -36,14 +36,15 @@ for (const { name, httpStatus, isPublic, expectedProbe } of [
     });
 
     const report = await runSourceSuite(parseSourceTarget(fixture.manifest), OWNER_TOKEN);
-    assert.equal(report.status, "not-tested");
+    // The declared public route is proved missing; the record probes still did not run.
+    assert.equal(report.status, isPublic ? "fail" : "not-tested");
     assert.deepEqual(report.declaration, {
       status: "not-tested",
       code: "declaration-unavailable",
       http_status: httpStatus,
     });
     assert.deepEqual(report.endpoint_inventory, {
-      status: "pass",
+      ...(isPublic ? { status: "fail", code: "declared-public-endpoint-missing" } : { status: "pass" }),
       probes: [
         { index: 0, status: "pass", diagnostic: true, http_status: 204 },
         { index: 1, ...expectedProbe, http_status: httpStatus },

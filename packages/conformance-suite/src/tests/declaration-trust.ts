@@ -28,6 +28,7 @@
 // authorization request.
 
 import type { DeclarationOutcome, SourceDeclarationSubmission, TargetAdapter } from "../harness/adapter.ts";
+import { capturedExchanges, outcomeExchange } from "../harness/http.ts";
 import type { ConformanceCase } from "../harness/runner.ts";
 import { fail, pass, unverified } from "../harness/runner.ts";
 import type { Evidence } from "../report/result.ts";
@@ -39,19 +40,10 @@ const NOT_A_DECISION =
 const NO_HOOK =
   "The adapter has no submitDeclaration hook, so what this AS accepts as a source declaration cannot be observed. Closing this needs a target that can be offered a declaration without approving anything.";
 
-function outcomeEvidence(label: string, outcome: DeclarationOutcome): Evidence {
-  return {
-    request: { method: "POST", url: label, headers: {} },
-    response: {
-      status: outcome.status ?? (outcome.accepted ? 200 : 400),
-      headers: {},
-      body:
-        typeof outcome.body === "string"
-          ? outcome.body
-          : JSON.stringify(outcome.body ?? { accepted: outcome.accepted, retained: outcome.retainedContent }),
-    },
-  };
-}
+// A request line is cited only where the adapter sent one to the AS's admission surface. A decision made
+// in the adapter's own process has none, and the suite shows none rather than a label.
+const outcomeEvidence = (...outcomes: readonly DeclarationOutcome[]): Evidence[] =>
+  capturedExchanges(...outcomes.map(outcomeExchange));
 
 /** A declaration the target should accept, used as every case's control. */
 function baselineDeclaration(
@@ -143,10 +135,7 @@ export const DECLARATION_TRUST_CASES: readonly ConformanceCase[] = [
       if (!outcome) {
         return unverified(NO_HOOK);
       }
-      const evidence = [
-        outcomeEvidence("declaration: accepted provider-native source (control)", control.outcome),
-        outcomeEvidence("declaration: provider_native source.id mismatch", outcome),
-      ];
+      const evidence = outcomeEvidence(control.outcome, outcome);
       if (!hasDecision(outcome)) {
         return unverified(NOT_A_DECISION);
       }
@@ -198,10 +187,7 @@ export const DECLARATION_TRUST_CASES: readonly ConformanceCase[] = [
       if (!second) {
         return unverified(NO_HOOK);
       }
-      const evidence = [
-        outcomeEvidence("declaration: first document accepted under the key", control.outcome),
-        outcomeEvidence("declaration: different content under the same key", second),
-      ];
+      const evidence = outcomeEvidence(control.outcome, second);
 
       if (!hasDecision(second)) {
         return unverified(NOT_A_DECISION);
@@ -282,10 +268,7 @@ export const DECLARATION_TRUST_CASES: readonly ConformanceCase[] = [
       if (!duplicate) {
         return unverified(NO_HOOK);
       }
-      const evidence = [
-        outcomeEvidence("declaration: well-formed preset (control)", control.outcome),
-        outcomeEvidence("declaration: preset naming one stream twice", duplicate),
-      ];
+      const evidence = outcomeEvidence(control.outcome, duplicate);
       if (!hasDecision(duplicate)) {
         return unverified(NOT_A_DECISION);
       }

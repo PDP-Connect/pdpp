@@ -132,12 +132,28 @@ test("an assessment against a fake adapter with only the token family has no unl
   ).then((groups) => groups.flat().filter(({ caseId }) => planned.has(caseId)));
   const report = assessPlan({ subject, plan, results });
   assert.ok(
-    report.records.every(({ outcome }) => ["pass", "fail", "not-applicable", "not-verified"].includes(outcome))
+    report.records.every(({ outcome }) =>
+      ["pass", "fail", "not-applicable", "not-tested", "optional", "not-verified"].includes(outcome)
+    )
   );
-  assert.ok(!FORBIDDEN_OUTCOME.test(JSON.stringify(report)));
+  // A Core record that states no duty of its own is reported Not tested with its reason (never as a result a
+  // case produced); every other record must carry none of the forbidden outcomes.
+  const notTested = report.records.filter(({ outcome }) => outcome === "not-tested");
+  assert.ok(notTested.every(({ basis, reason }) => basis === "not-tested" && (reason ?? "").trim().length > 0));
+  assert.ok(
+    !FORBIDDEN_OUTCOME.test(
+      JSON.stringify({ ...report, records: report.records.filter((r) => !notTested.includes(r)) })
+    )
+  );
   const { counts } = report;
   assert.equal(
-    counts.pass + counts.fail + counts.notApplicable + counts.notVerified.suite + counts.notVerified.target,
+    counts.pass +
+      counts.fail +
+      counts.notApplicable +
+      counts.notTested +
+      counts.optional +
+      counts.notVerified.suite +
+      counts.notVerified.target,
     counts.inScope
   );
 });

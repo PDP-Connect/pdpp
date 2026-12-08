@@ -3,6 +3,7 @@
 
 import type { DeploymentObservation } from "../report/result.ts";
 
+import type { CapturedExchange, CapturedRequest } from "./http-evidence-shape.ts";
 import type { LifecycleWireTrace } from "./lifecycle-wire-trace.ts";
 import type { ProcessingProfilePin, ProcessingProfileProbe } from "./processing-profile.ts";
 
@@ -25,6 +26,8 @@ export interface LifecycleGrantFixture {
   }>;
   readonly refreshToken?: string;
   readonly tokenExpiresAt: number;
+  /** The request the adapter made for the first token response: method, URL and header names, never values. */
+  readonly tokenRequest?: CapturedRequest;
   /** Unmodified first token response, used locally by the suite. */
   readonly tokenResponseBody?: unknown;
 }
@@ -92,7 +95,28 @@ export interface LifecycleErasureEvidence {
 
 export type LifecycleDisposition = "keep" | "delete";
 export type IssuancePath = "authorization-code" | "device-code" | "token-redelivery";
-export type IssuanceAttempt = () => Promise<{ readonly status: number; readonly body: unknown }>;
+/**
+ * Every result below that carries `request` names the request the adapter actually made for that answer:
+ * method, URL and header names, never header values or bodies. Where an adapter reaches the exchange
+ * through a library call that hides the final URL, it records the URL it configured for that call. A
+ * verdict that rests on such a result cites it only when `request` is present.
+ */
+export type IssuanceAttempt = () => Promise<{
+  readonly status: number;
+  readonly body: unknown;
+  readonly request?: CapturedRequest;
+}>;
+
+/**
+ * One exchange a fixture method made through the deployment's ordinary surfaces, named by the method.
+ * Methods that return a bare status or parsed body (`read`, `introspect`, `readPackageChild`,
+ * `revokeToken`) record theirs here instead of in their result. Methods whose result carries `request`
+ * record the same exchange here too, so the log gives the order in which a case's observations were made.
+ */
+export interface LifecycleExchange extends CapturedExchange {
+  readonly operation: string;
+}
+
 export interface RevocationOptions {
   readonly clientAuthentication?: "public" | "confidential";
   readonly disposition?: LifecycleDisposition;
@@ -103,6 +127,8 @@ export interface LifecyclePackageFixture {
   readonly accessToken: string;
   readonly children: readonly [LifecycleGrantFixture, LifecycleGrantFixture];
   readonly refreshToken?: string;
+  /** The request the adapter made for the successful package exchange: method, URL and header names. */
+  readonly tokenRequest?: CapturedRequest;
   /** Raw token response from the successful package exchange. */
   readonly tokenResponseBody?: unknown;
 }
@@ -130,10 +156,12 @@ export interface LifecycleRecoveryProbe {
   ) => Promise<{
     readonly status: number;
     readonly body: unknown;
+    readonly request?: CapturedRequest;
     readonly review?: RecoveryReview;
     readonly approve?: () => Promise<{
       readonly status: number;
       readonly body: unknown;
+      readonly request?: CapturedRequest;
       readonly approved?: { readonly clientId: string; readonly grantIds: readonly string[] };
       readonly retained?: { readonly clientId: string; readonly grantIds: readonly string[] };
     }>;
@@ -161,6 +189,7 @@ export interface LifecycleIntrospectionProbe {
     surface: "records" | "signed-blob"
   ) => Promise<{
     readonly status: number;
+    readonly request?: CapturedRequest;
     readonly authorized: boolean;
     /** Observe when the RS sent the request for the positive result used on this read, in rsClock elapsed time. */
     readonly introspectionRequestedAtElapsedMs?: number;
@@ -199,6 +228,7 @@ export interface PersistedReaderObservation {
 export interface LifecycleReadObservation {
   /** True only when the response body established an authorization decision for this read. */
   readonly decodedDecision: boolean;
+  readonly request?: CapturedRequest;
   readonly status: number;
 }
 
@@ -214,7 +244,7 @@ export interface LifecycleFixture {
   /** Exercise the normal OAuth/RAR authorization request with the exact supplied details. */
   authorizeDetails?: (
     details: readonly Readonly<Record<string, unknown>>[]
-  ) => Promise<{ readonly status: number; readonly body: unknown }>;
+  ) => Promise<{ readonly status: number; readonly body: unknown; readonly request?: CapturedRequest }>;
   /**
    * Capture the main store while the grant is live, then restore it through a
    * declared operational path. The adapter must leave independent durability
@@ -229,11 +259,18 @@ export interface LifecycleFixture {
   disableToken?: (token: string) => Promise<void>;
   readonly erasureEvidence?: LifecycleErasureEvidence;
   exchangeRefresh?: (token: string) => Promise<{
+    readonly request?: CapturedRequest;
     readonly status: number;
     readonly accessToken?: string;
     readonly refreshToken?: string;
     readonly tokenResponseBody?: unknown;
   }>;
+  /**
+   * Every exchange the fixture's exchange-bearing methods made, oldest first. Append only: a case reads
+   * the entries added during one call to cite the exchange that call made, and the last entry is the
+   * observation a scenario ended on.
+   */
+  exchanges?: () => readonly LifecycleExchange[];
   /**
    * Fail this child's next write before durable recording by default. In
    * "interrupt" mode, interrupt its real write before acknowledgement. The
@@ -325,6 +362,7 @@ export interface LifecycleFixture {
     accessToken: string,
     clientId: string
   ) => Promise<{
+    readonly request?: CapturedRequest;
     readonly status: number;
     readonly grantId?: string;
     readonly clientId?: string;
@@ -339,7 +377,7 @@ export interface LifecycleFixture {
     clientId: string,
     grants: readonly string[],
     options?: { readonly mixed: boolean }
-  ) => Promise<{ readonly status: number; readonly body: unknown }>;
+  ) => Promise<{ readonly status: number; readonly body: unknown; readonly request?: CapturedRequest }>;
   readonly recoveryProbe?: LifecycleRecoveryProbe;
   /** Exact redirect URI registered for the ordinary authorization control, including its query. */
   readonly registeredRedirectUri?: string;

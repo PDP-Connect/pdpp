@@ -20,6 +20,8 @@ import {
   validDataAccessDetail,
 } from "./client-selection.ts";
 
+import { FIXTURE_AS_PATHS } from "./evidence-routes.ts";
+
 export const FIXTURE_SELECTION = {
   type: DATA_ACCESS,
   purpose_code: "https://pdpp.dev/purpose/export",
@@ -28,14 +30,8 @@ export const FIXTURE_SELECTION = {
   streams: [{ name: "fixture_stream", fields: ["id", "title"] }],
 };
 
-export const FIXTURE_AS_PATHS = {
-  metadata: "/.well-known/oauth-authorization-server",
-  par: "/par",
-  authorization: "/authorize",
-  token: "/token",
-  revocation: "/revoke",
-  lifecycle: "/grant-lifecycle",
-};
+export { FIXTURE_AS_PATHS } from "./evidence-routes.ts";
+
 const PAR_SECONDS = 60;
 const CODE_MS = 60_000;
 const PKCE_CHALLENGE = /^[A-Za-z0-9_-]{43}$/u;
@@ -112,7 +108,7 @@ function validateCallback(uri: string | undefined) {
   const callback = new URL(uri);
   if (
     callback.protocol !== "http:" ||
-    !["127.0.0.1", "[::1]"].includes(callback.hostname) ||
+    !["127.0.0.1", "[::1]", "localhost"].includes(callback.hostname) ||
     uri.includes("#") ||
     callback.username ||
     callback.password
@@ -270,6 +266,15 @@ export function createFixtureAuthorization(
     redirect(response, params, { code });
   }
 
+  /** A successful token reply. The S10-token-security-10 fault omits the no-store and no-cache headers. */
+  function tokenReply(response: ServerResponse, body: unknown) {
+    if (grants.faultEnabled("S10-token-security-10")) {
+      response.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify(body));
+      return;
+    }
+    oauthJson(response, 200, body);
+  }
+
   function redeem(form: URLSearchParams, response: ServerResponse, header?: string) {
     if (repeats(form)) {
       oauthJson(response, 400, { error: "invalid_request" });
@@ -284,7 +289,7 @@ export function createFixtureAuthorization(
       const refresh = form.get("refresh_token");
       const result = refresh && grants.refresh(refresh);
       if (result) {
-        oauthJson(response, 200, result);
+        tokenReply(response, result);
       } else {
         oauthJson(response, 400, { error: refresh ? "invalid_grant" : "invalid_request" });
       }
@@ -330,7 +335,7 @@ export function createFixtureAuthorization(
       return;
     }
     issued.push({ selection: approval.selection, grant, accessToken: result.access_token });
-    oauthJson(response, 200, result);
+    tokenReply(response, result);
   }
 
   function metadata(origin: string, response: ServerResponse) {

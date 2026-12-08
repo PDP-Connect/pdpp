@@ -32,7 +32,8 @@ export const SEC3TO4_RECORDS: readonly RequirementRecord[] = [
   },
   {
     coreLine: 233,
-    evidenceMethod: "exchange",
+    // Slot: A recipient's transfer of its token happens outside any exchange the suite runs; only the client can show it.
+    evidenceMethod: "signed-statement",
     id: "3.0-2a",
     level: "must-not",
     role: "client",
@@ -43,7 +44,8 @@ export const SEC3TO4_RECORDS: readonly RequirementRecord[] = [
   },
   {
     coreLine: 233,
-    evidenceMethod: "exchange",
+    // Slot: A recipient's transfer of its token happens outside any exchange the suite runs; only the client can show it.
+    evidenceMethod: "signed-statement",
     id: "3.0-2b",
     level: "must-not",
     role: "client",
@@ -1071,7 +1073,8 @@ export const SEC3TO4_RECORDS: readonly RequirementRecord[] = [
   },
   {
     coreLine: 462,
-    evidenceMethod: "isolated-control",
+    // Slot: The client's check of a profile's verification results runs inside the client; no exchange shows that check.
+    evidenceMethod: "signed-statement",
     id: "4.7-35",
     level: "must",
     role: "client",

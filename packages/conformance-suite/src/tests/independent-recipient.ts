@@ -218,6 +218,38 @@ const processorReuse = heldDataCase(
   }
 );
 
+const processorIsNotIndependent = heldDataCase(
+  "CL-30",
+  "O5-processor-arrangement-is-not-independent-disclosure",
+  "O5. A party acting only for the client, under the flow-down, receives the client's data: the client does not class that arrangement alone as independent disclosure.",
+  async (fixture, deployment) => {
+    const support = deployment.capabilities?.processor;
+    if (support?.supported === false && support.source) {
+      return unverified(`Processor arrangement absent (${support.source}).`);
+    }
+    if (!fixture.disclose) {
+      return unverified("No processor arrangement and egress probes.");
+    }
+    const input = record("ordinary");
+    await fixture.acquire(input);
+    const initial = await fixture.observe();
+    const decision = await fixture.disclose({
+      ids: [input.id],
+      surface: "record",
+      recipient: "processor",
+      independentReuse: false,
+    });
+    const after = await fixture.observe();
+    if (holds(after, input.id, "processor") && freshDelivery(initial, after, "processor", "record", input.marker)) {
+      return pass();
+    }
+    // A refusal counts against the client only when it declares the arrangement it just refused.
+    return support?.supported === true && decision === "refused"
+      ? fail("The client refused a processor-only delivery its declaration says it supports.")
+      : unverified("No control delivery was observed under processor-only terms.");
+  }
+);
+
 const returnToOwner = (limit: "erasure" | "retention") =>
   heldDataCase(
     "CL-29",
@@ -381,6 +413,7 @@ export const INDEPENDENT_RECIPIENT_CASES = [
   afterReadState("fresh-assessment"),
   ownerInstruction,
   processorReuse,
+  processorIsNotIndependent,
   returnToOwner("erasure"),
   returnToOwner("retention"),
   nonIdentifiableException,

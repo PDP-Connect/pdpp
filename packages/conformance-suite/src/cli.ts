@@ -39,7 +39,7 @@ import type { AssessmentReport, ConformanceReport } from "./report/result.ts";
 import { assertCaseScope, exitCodeFor, validateTargetRoles } from "./report/result.ts";
 import type { ReviewEvidenceInput } from "./report/review-evidence.ts";
 import { ReviewEvidenceError } from "./report/review-evidence.ts";
-import { assertRerunTarget, shareableReport } from "./report/shareable.ts";
+import { assertRerunTarget, SuitePublicationIdentityError, shareableReport } from "./report/shareable.ts";
 import { parseApplicabilityDeclarations } from "./requirements/applicability.ts";
 import { isCoreRole, SPEC_SOURCE } from "./requirements/catalog.ts";
 import { ALL_CASES, runAssessedSuite } from "./suite.ts";
@@ -512,7 +512,8 @@ async function runTarget(values: ReturnType<typeof parseCli>["values"] & { targe
       ...(reviewEvidence ? { reviewEvidence } : {}),
       ...(originalPath === undefined ? {} : { verifyTarget: (target) => verifyRerunTarget(original, target) }),
       ...(adapter.roles.length === 1 && adapter.roles.includes("client")
-        ? { createClientTarget: () => loadAdapter(targetPath) }
+        ? // A target that provisions its own per-case client (sharing one peer, say) says how; any other is loaded again.
+          { createClientTarget: adapter.createClientTarget?.bind(adapter) ?? (() => loadAdapter(targetPath)) }
         : {}),
     },
     !selectedCase
@@ -607,7 +608,10 @@ main().then(
   },
   (error: unknown) => {
     const reason =
-      error instanceof CliError || error instanceof ReviewEvidenceError || error instanceof ReportPathError
+      error instanceof CliError ||
+      error instanceof ReviewEvidenceError ||
+      error instanceof ReportPathError ||
+      error instanceof SuitePublicationIdentityError
         ? error.message
         : "Conformance run failed. Check the command options, locked Core snapshot, and output paths.";
     process.stderr.write(`${reason}\n`);

@@ -21,7 +21,7 @@ const subject = { id: "Held-data stand-in", version: "0.1", limits: [HELD_DATA_S
 const CONDITIONAL_ONLY = new Set(["O9a-2"]);
 const calibrated = HELD_DATA_FAMILY_CASES.filter(({ requirements }) => !CONDITIONAL_ONLY.has(requirements[0].id));
 /** A cited cell of a narrowed row has its own fault; the first cell of any other case keys the case's fault. */
-const OWN_FAULT_CELL = /^(?:C4|C5a|C8|C9|O5|O8|O10)-\d|^CL-6b$|^7\.24-5$/u;
+const OWN_FAULT_CELL = /^(?:C4|C5a|C8|C9|O5|O8|O10)-\d|^CL-6b$|^7\.24-5$|^7\.18-17$/u;
 const faultCells = (testCase: (typeof HELD_DATA_FAMILY_CASES)[number]) =>
   testCase.requirements.map(({ id }) => id).filter((id, index) => index === 0 || OWN_FAULT_CELL.test(id));
 const cites = (testCase: (typeof HELD_DATA_FAMILY_CASES)[number], id: string) =>
@@ -123,9 +123,27 @@ function declaring(options: Parameters<ReturnType<typeof createHeldDataStandIn>[
   return { ...standIn, openClient: (own = {}) => standIn.openClient({ ...own, ...options }) };
 }
 
+for (const requirementId of ["CL-8a", "CL-8b"] as const) {
+  test(`${requirementId} is not verified when the client only declares the capability absent`, async () => {
+    const own = HELD_DATA_FAMILY_CASES.filter((testCase) => testCase.requirements[0].id === requirementId);
+    assert.ok(own.length);
+    const family = declaring({ declaresProvenancePolicy: false });
+    const results = (
+      await Promise.all(own.map((testCase) => runFamilyAssertions(testCase, { families: { heldData: family } })))
+    ).flat();
+    assert.ok(results.length);
+    for (const result of results) {
+      // Core line 2627 makes actual policy dependence the condition, not the adapter's declaration.
+      assert.ok(result.outcome === "not-verified", JSON.stringify(result));
+      assert.ok(result.missingInput.includes("independent evidence"));
+      assert.ok(result.missingInput.includes("Core line 2627"));
+    }
+    const report = buildAssessmentReport({ subject, plan: own.flatMap(familyPlanItems), results });
+    assert.equal(report.exitCode, 2);
+  });
+}
+
 for (const [requirementId, options] of [
-  ["CL-8a", { declaresProvenancePolicy: false }],
-  ["CL-8b", { declaresProvenancePolicy: false }],
   ["C8-1", { absent: ["processor", "backup"] }],
   ["O2-1", { absent: ["summary", "processor", "score", "embedding", "shared-link", "tool-call"] }],
   ["P4-1", { absent: ["client-disconnect"] }],

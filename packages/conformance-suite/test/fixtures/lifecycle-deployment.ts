@@ -11,6 +11,7 @@ import type {
   LifecycleOwnerView,
   RevocationOptions,
 } from "../../src/harness/lifecycle-deployment.ts";
+import { withRecordedExchanges } from "./lifecycle-exchanges.ts";
 import { persistedReaderFixture } from "./persisted-authorization.ts";
 
 export type LifecycleDefect =
@@ -1530,7 +1531,7 @@ export function createLifecycleDeployment(
           await new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve())));
         },
       };
-      return operations;
+      return withRecordedExchanges(operations);
     },
   };
 }
