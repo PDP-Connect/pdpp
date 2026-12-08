@@ -15,14 +15,17 @@ import {
   decodedRecordReply,
   defineCase,
   errorOf,
+  expectBlobRefusal,
   fetchUrlOf,
   grantOf,
   idsOf,
   input,
   instanceQuery,
   joinOutcomes,
+  matchesResourceError,
   Observation,
   object,
+  observeBlobDelivery,
   observeLeg,
   resourceDecision,
   worst,
@@ -282,9 +285,9 @@ const blobInstance = defineCase("blob-fetch-requires-instance-id", ["RS-23e", "8
   });
   const fetchUrl = fetchUrlOf(read);
   if (fetchUrl === undefined) {
-    const body = object(object(read.json).data);
-    if (read.status === 200 && typeof body.id === "string" && typeof body.instance_id === "string") {
-      located.expect(false, "", "The decoded record's blob_ref carried no fetch_url.");
+    const envelope = object(read.json);
+    if (decodedRecordReply(read, records.blobbed) && envelope.instance_id === instances.first) {
+      located.expect(false, "", "The decoded record's blob_ref carried no fetch_url.", [read]);
     } else {
       located.unresolved("A decoded seed record with its fixture blob reference.");
     }
@@ -313,32 +316,15 @@ const blobInstance = defineCase("blob-fetch-requires-instance-id", ["RS-23e", "8
       throw new MissingFamilyInput("The independently named blob fixture and its bytes.");
     }
     const control = await selected.raw(family, fetchUrl, { token });
-    const controlMatches =
-      blobId === expectedBlob.id && control.status === 200 && Buffer.from(control.body).equals(Buffer.from(known));
-    if (!controlMatches) {
-      const refusal = errorOf(control);
-      if (
-        control.status >= 400 &&
-        control.status < 500 &&
-        ![408, 429].includes(control.status) &&
-        typeof refusal.code === "string" &&
-        typeof refusal.type === "string"
-      ) {
-        selected.expect(false, "", "The server refused the intact blob URL for the authorized fixture.");
-        return;
-      }
-      if (control.status === 200 && control.body.length > 0) {
-        selected.expect(
-          false,
-          "",
-          "The decoded intact blob response did not match the known fixture bytes or identity."
-        );
-        return;
-      }
+    if (blobId !== expectedBlob.id) {
+      selected.expect(false, "", "The fixture record did not reference its expected blob.", [read]);
+      return;
+    }
+    if (control.status === 200 && control.body.length === 0 && known.length > 0) {
       throw new MissingFamilyInput("A working blob URL control with the known bytes and instance handle.");
     }
-    controlPassed = true;
-    selected.expect(true, "The intact blob URL with instance_id served the known fixture bytes.", "", [control]);
+    observeBlobDelivery(selected, control, known);
+    controlPassed = selected.outcome().outcome === "pass";
   });
   const bareOutcome = await observeLeg(bare, async () => {
     if (!controlPassed || known === undefined) {
@@ -347,20 +333,12 @@ const blobInstance = defineCase("blob-fetch-requires-instance-id", ["RS-23e", "8
     const bareUrl = new URL(fetchUrl);
     bareUrl.searchParams.delete("instance_id");
     const response = await bare.raw(family, bareUrl.href, { token });
-    const error = errorOf(response);
-    const decision =
-      response.status >= 400 &&
-      response.status < 500 &&
-      ![408, 429].includes(response.status) &&
-      typeof error.code === "string" &&
-      typeof error.type === "string";
-    const served = response.status === 200 && Buffer.from(response.body).equals(Buffer.from(known));
-    bare.expectDecision(
-      decision || served
-        ? { decision: "decoded", reply: response, matches: response.status === 400 && error.code === "invalid_request" }
-        : { decision: "missing", missingInput: "a decoded missing-instance refusal or the known blob bytes" },
+    expectBlobRefusal(
+      bare,
+      response,
+      matchesResourceError(response, "invalid_request"),
       "A blob request without instance_id was rejected.",
-      "A decoded blob response without instance_id did not satisfy the required refusal."
+      "The blob response without instance_id did not satisfy the required refusal."
     );
   });
   return {

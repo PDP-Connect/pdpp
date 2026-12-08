@@ -150,12 +150,12 @@ for (const [surface, path] of [["stream metadata", STREAM_PATH]] as const) {
   });
 }
 
-for (const [label, status, body] of [
-  ["status-only refusal", 401, null],
-  ["transient control", 503, { error: { code: "unavailable" } }],
-  ["unattributed response", 200, { fallback: "not a blob" }],
+for (const [label, status, body, expected] of [
+  ["status-only refusal", 401, null, "fail"],
+  ["transient control", 503, { error: { code: "unavailable" } }, "not-verified"],
+  ["wrong-shaped success", 200, { fallback: "not a blob" }, "fail"],
 ] as const) {
-  test(`RS-18a does not judge a ${label}`, async () => {
+  test(`RS-18a reports ${expected} for a ${label}`, async () => {
     const result = await judge("RS-18a", {
       request: (url, _method, authorization) => {
         if (!BLOB_PATH.test(url.pathname) || authorization !== "") {
@@ -164,6 +164,6 @@ for (const [label, status, body] of [
         return body === null ? new Response(null, { status }) : Response.json(body, { status });
       },
     });
-    assert.equal(result.outcome, "not-verified");
+    assert.equal(result.outcome, expected);
   });
 }

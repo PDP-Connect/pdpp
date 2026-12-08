@@ -94,22 +94,12 @@ test("the cases take every identity from the family's fixture", async () => {
 });
 
 const RS6_MISSING = [
-  ["RS-1/query-endpoints-and-owner-delete", "decoded deleted-record refusal or served record"],
-  ["RS-5b/client-request-predicates-rejected", "decoded invalid_request or a decoded list response"],
-  ["RS-10/unknown-parameters-and-shapes-rejected", "decoded invalid_request or a decoded list response"],
   ["RS-22c/absent-or-invalid-time-excluded-everywhere", "decoded refusal or served record for invalid time"],
   ["RS-23a/instance-handles-on-records-and-reads", "decoded refusal or served record for the uncovered instance"],
-  ["RS-23e/blob-fetch-requires-instance-id", "decoded missing-instance refusal or the known blob bytes"],
   ["8.L2223c/fields-are-top-level-names-only", "decoded invalid_request or a decoded list response"],
   ["RS-21a/tokens-bind-to-their-query-context", "decoded token reused under another order reply"],
   ["RS-21b/session-order-expansion-and-opaque-tokens", "decoded expansion refusal or returned session"],
-  // Core 2597: without a decoded referencing record the RS-6 fault does not decide blob authorization.
-  [
-    "RS-18a/blob-served-only-through-a-readable-reference",
-    "decoded blob refusal or bytes matching the authorized control",
-  ],
   ["8.L2416a/owner-current-field-error", "A decoded owner-current refusal"],
-  ["8.L2416b/client-field-errors", "a decoded client field refusal or list response"],
   ["8.L2334a/single-read-returns-the-chosen-key", "decoded deciding resource exchange"],
   // A bare 404 cannot establish that a successful delete removed the selected record.
   ["8.L2345c/owner-delete-obeys-instance-selector", "decoded deciding resource exchange"],
@@ -138,6 +128,8 @@ const ALSO_FAILS: Readonly<Partial<Record<ResourceFault, readonly string[]>>> = 
   [FAMILY_AUDIT_PROOFS.pinnedHorizon.defect]: [FAMILY_AUDIT_PROOFS.pinnedHorizon.record],
   [FAMILY_AUDIT_PROOFS.pinnedHorizon.nextSessionDefect]: [FAMILY_AUDIT_PROOFS.pinnedHorizon.record],
   "8.3-2b": ["RS-12b"],
+  // These probes require a particular Core refusal, so stripping its type breaks that probe too.
+  "RS-6": ["RS-1", "RS-5b", "RS-10", "RS-18a", "RS-23e", "8.L2416b"],
   "RS-31a": ["RS-32a", "8.L2416b"],
   "RS-32a": ["8.L2416b"],
   // The composite stand-in fault also permits expansion under Core 2600.
@@ -295,11 +287,12 @@ async function through(
 const PREDICATE_REPLIES = [
   ["wrong typed refusal", { error: { code: "invalid_request", type: "api_error" } }, 400, "fail"],
   ["decoded acceptance", { data: [{ id: "fixture-row" }], has_more: false }, 201, "fail"],
-  ["bare refusal", {}, 400, "not-verified"],
+  ["acceptance without a list envelope", {}, 200, "fail"],
+  ["bare refusal", {}, 400, "fail"],
 ] as const;
 
 for (const [label, body, status, expected] of PREDICATE_REPLIES) {
-  test(`RS-5b records a ${label} without treating bare framing as proof`, async () => {
+  test(`RS-5b fails a ${label} on a request that must return a Core error`, async () => {
     const peer = await startResourceStandIn();
     const front = await through(peer, {
       request: (url) =>
@@ -317,6 +310,27 @@ for (const [label, body, status, expected] of PREDICATE_REPLIES) {
     }
   });
 }
+
+test("RS-10 accepts an HTTP 400 for an unknown parameter or unsupported view without requiring a particular code", async () => {
+  const peer = await startResourceStandIn();
+  const front = await through(peer, {
+    request: (url) =>
+      url.pathname.endsWith("/records") && (url.searchParams.has("bogus") || url.searchParams.has("view"))
+        ? Response.json(
+            { error: { type: "invalid_request_error", code: "other", message: "Unsupported", request_id: "fixture" } },
+            { status: 400 }
+          )
+        : undefined,
+  });
+  try {
+    const results = await runFamilyAssertions(byId("RS-10"), { families: { resources: front.family } });
+    assert.equal(results.find(({ caseId }) => caseId.includes("@8.L2230b"))?.outcome, "pass");
+    assert.equal(results.find(({ caseId }) => caseId.includes("@8.L2222a"))?.outcome, "not-verified");
+  } finally {
+    await front.close();
+    await peer.close();
+  }
+});
 
 test("a store that holds one instance does not Fail RS-13 for want of a second", async () => {
   const peer = await startResourceStandIn();

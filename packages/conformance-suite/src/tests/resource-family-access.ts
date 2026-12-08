@@ -20,7 +20,6 @@ import type { AssertionOutcome } from "../report/result.ts";
 import {
   dataOf,
   decodedListReply,
-  decodedRecordReply,
   defineCase,
   errorOf,
   grantOf,
@@ -28,8 +27,10 @@ import {
   input,
   instanceQuery,
   joinOutcomes,
+  matchesResourceError,
   Observation,
   object,
+  observeBlobDelivery,
   resourceDecision,
   rows,
 } from "./resource-family-kit.ts";
@@ -39,42 +40,27 @@ const BEARER_WORD = /\bBearer\b/iu;
 async function observeBlobFetch(
   family: ResourcesFamily,
   seen: Observation,
-  list: Awaited<ReturnType<Observation["get"]>>,
+  list: PdppResponse,
   instanceId: string,
-  blobId: string,
+  recordId: string,
   token: string
-): Promise<Awaited<ReturnType<Observation["outcome"]>> | null> {
-  const withBlob = dataOf(list).find(
-    (row) => row.instance_id === instanceId && row.id === blobId && object(object(row.data).blob_ref).blob_id
-  );
-  const blobRef = object(object(withBlob?.data).blob_ref);
-  const fetchUrl = blobRef.fetch_url;
-  const blobUrl = typeof fetchUrl === "string" ? resolveResponseLink(list, fetchUrl) : undefined;
-  const listDecoded = list.status === 200 && Array.isArray(object(list.json).data);
-  const blob = listDecoded && blobUrl ? await seen.raw(family, blobUrl, { token }) : undefined;
-  const known = family.fixture.blobs.find(({ id }) => id === blobRef.blob_id)?.bytes;
-  if (!(listDecoded && blobUrl)) {
-    seen.unresolved("A decoded list record with a fetch_url for the fixture blob");
-  } else if (blob?.status === 200 && !known) {
-    if (seen.failed) {
-      return seen.outcome();
-    }
-    return {
-      outcome: "not-verified" as const,
-      missingInput: "The known bytes of the fixture blob, to compare the blob fetch with",
-    };
-  } else if (blob) {
-    seen.expectResponse(
-      blob,
-      blob.status === 200 && known !== undefined && Buffer.from(blob.body).equals(Buffer.from(known)),
-      "Get a blob returned the stored bytes.",
-      blob.status === 200
-        ? `Get a blob returned ${blob.body.length} bytes that differ from the ${known?.length ?? 0} bytes the store holds.`
-        : `Get a blob returned ${blob.status}.`,
-      "A protocol decision for the blob resource-server reply"
-    );
+): Promise<void> {
+  const record = dataOf(list).find((row) => row.instance_id === instanceId && row.id === recordId);
+  if (list.status !== 200 || !record) {
+    seen.unresolved("The fixture blob record in a successful list");
+    return;
   }
-  return null;
+  const { fetch_url: fetchUrl } = object(object(record.data).blob_ref);
+  const url = typeof fetchUrl === "string" ? resolveResponseLink(list, fetchUrl) : undefined;
+  const selector = url ? URL.parse(url)?.searchParams.get("instance_id") : undefined;
+  if (!url || selector !== instanceId) {
+    seen.expect(false, "", "The fixture blob record did not include a fetch_url with its instance_id.", [list]);
+    return;
+  }
+  const known = family.fixture.blobs.find(
+    (blob) => blob.recordId === recordId && blob.instanceId === instanceId
+  )?.bytes;
+  observeBlobDelivery(seen, await seen.raw(family, url, { token }), known);
 }
 
 const keys = (value: unknown) => Object.keys(object(value));
@@ -194,9 +180,9 @@ const endpoints = defineCase("query-endpoints-and-owner-delete", ["RS-1"], async
     `Get a single record returned ${single.status}.`,
     "A protocol decision for the single resource-server reply"
   );
-  const blobResult = await observeBlobFetch(family, seen, list, instances.first, records.blobbed, token);
-  if (blobResult !== null) {
-    return blobResult;
+  await observeBlobFetch(family, seen, list, instances.first, records.blobbed, token);
+  if (seen.failed) {
+    return seen.outcome();
   }
   const clientDelete = await seen.get(family, `/streams/${names.primary}/records/${records.deletable}`, {
     ...authorization,
@@ -221,24 +207,23 @@ const endpoints = defineCase("query-endpoints-and-owner-delete", ["RS-1"], async
     query: instanceQuery(family, instances.first),
   });
   // Core defines DELETE success as a 204 with no response body; the following read checks the effect.
-  seen.expectDecision(
-    resourceDecision(deleted, () => deleted.status === 204, "completed owner DELETE", deleted.status === 204),
+  seen.expectResponse(
+    deleted,
+    deleted.status === 204 && deleted.body.length === 0,
     "The owner's DELETE returned 204.",
-    `The owner's DELETE returned ${deleted.status}, not 204.`
+    `The owner's DELETE returned ${deleted.status}, not 204.`,
+    "A completed owner DELETE"
   );
   const after = await seen.get(family, `/streams/${names.primary}/records/${records.deletable}`, {
     token: ownerToken,
     query: instanceQuery(family, instances.first),
   });
-  seen.expectDecision(
-    resourceDecision(
-      after,
-      () => after.status === 404 && errorOf(after).code === "not_found" && errorOf(after).type === "not_found_error",
-      "decoded deleted-record refusal or served record",
-      decodedRecordReply(after, records.deletable)
-    ),
+  seen.expectResponse(
+    after,
+    matchesResourceError(after, "not_found"),
     "The deleted record is gone for the owner.",
-    `The deleted record still read as ${after.status}.`
+    `The read after owner deletion returned HTTP ${after.status} without the required 404 not_found error.`,
+    "A resource response to the read after owner deletion"
   );
   return seen.outcome();
 });
@@ -368,18 +353,12 @@ const predicate = defineCase(
     for (const query of [{ "filter[title]": "Alpha" }, { "filter[created_at][gte]": "2026-02-01T00:00:00Z" }]) {
       // biome-ignore lint/performance/noAwaitInLoops: each iteration records its exchange on the shared Observation, so the evidence order must follow the probe order.
       const response = await seen.get(family, `/streams/${names.primary}/records`, { token, query });
-      seen.expectDecision(
-        resourceDecision(
-          response,
-          () =>
-            response.status === 400 &&
-            errorOf(response).code === "invalid_request" &&
-            errorOf(response).type === "invalid_request_error",
-          "decoded invalid_request or a decoded list response",
-          decodedListReply(response)
-        ),
-        `${Object.keys(query)[0]} was rejected.`,
-        `${Object.keys(query)[0]} returned ${response.status}; a client request-time predicate must be rejected.`
+      seen.expectResponse(
+        response,
+        matchesResourceError(response, "invalid_request"),
+        `${Object.keys(query)[0]} was rejected with 400 invalid_request.`,
+        `${Object.keys(query)[0]} returned HTTP ${response.status} without the required 400 invalid_request error.`,
+        "A resource response to the client predicate"
       );
     }
     return seen.outcome();
@@ -547,7 +526,7 @@ const clientFieldErrors = {
         query: { fields: `title,${denied}` },
       });
       coreError.adopt(classification, reply);
-      const { code, type } = errorOf(reply);
+      const { code } = errorOf(reply);
       const fieldDenial = reply.status === 403 && code === "field_not_granted";
       if (fieldDenial || (reply.status === 400 && code === "unknown_field")) {
         classification.expect(
@@ -559,15 +538,12 @@ const clientFieldErrors = {
       } else {
         classification.unresolved("a decoded grant or schema denial for the ungranted client field");
       }
-      coreError.expectDecision(
-        resourceDecision(
-          reply,
-          () => fieldDenial && type === "permission_error",
-          "a decoded client field refusal or list response",
-          decodedListReply(reply)
-        ),
+      coreError.expectResponse(
+        reply,
+        matchesResourceError(reply, "field_not_granted"),
         "The well-formed ungranted field returned 403 field_not_granted.",
-        "The well-formed ungranted field did not return 403 field_not_granted."
+        "The well-formed ungranted field did not return 403 field_not_granted.",
+        "A resource response to the ungranted field"
       );
     }
     return { byRecord: { "8.L2416b": classification.outcome(), "8.L2420a": coreError.outcome() } };
@@ -629,18 +605,16 @@ const unknownParameters = defineCase(
       const seen = probeFor(name);
       // biome-ignore lint/performance/noAwaitInLoops: each iteration records its exchange on the shared Observation, so the evidence order must follow the probe order.
       const response = await seen.get(family, `/streams/${names.primary}/records`, { token, query });
-      seen.expectDecision(
-        resourceDecision(
-          response,
-          () =>
-            response.status === 400 &&
-            errorOf(response).code === "invalid_request" &&
-            errorOf(response).type === "invalid_request_error",
-          "decoded invalid_request or a decoded list response",
-          decodedListReply(response)
-        ),
+      const matches =
+        name === "bogus" || name === "view"
+          ? response.status === 400
+          : matchesResourceError(response, "invalid_request");
+      seen.expectResponse(
+        response,
+        matches,
         `${name} was rejected with 400.`,
-        `${name} returned ${response.status}; unknown or unsupported parameters must be rejected, not ignored.`
+        `${name} returned ${response.status} without the required refusal.`,
+        "A resource response to the unsupported parameter"
       );
     }
     const viewOutcome = viewProbe.outcome();

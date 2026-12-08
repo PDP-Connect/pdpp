@@ -58,7 +58,7 @@ export class Observation {
   /** An exchange against any URL, for metadata and challenges. */
   async raw(family: ResourcesFamily, url: string, options: RequestOptions = {}): Promise<PdppResponse> {
     const response = await request(family.queryBase, url, options);
-    if (!isNonDecision(response.status)) {
+    if (!isNonDecision(response.status) || response.status === 302) {
       this.captured.set(response, describeResourceExchange(response));
     }
     return response;
@@ -167,6 +167,9 @@ export class Observation {
     if (this.unresolvedLegs.length > 0) {
       return { outcome: "not-verified", missingInput: `A protocol decision for ${this.unresolvedLegs.join("; ")}` };
     }
+    if (this.observed.length === 0) {
+      return { outcome: "not-verified", missingInput: `An observed protocol decision for ${this.source}` };
+    }
     if (this.requireCapture && this.deciding.size === 0) {
       return { outcome: "not-verified", missingInput: `A captured deciding response for ${this.source}` };
     }
@@ -210,9 +213,7 @@ export function decodedRecordReply(reply: Pick<PdppResponse, "status" | "json">,
   );
 }
 
-// The core HTTP status establishes the class; only a recognized code for that
-// status and a recognized envelope type can supply protocol evidence. The
-// operation comparison can still flag a known but incorrect type.
+// Core's resource error table fixes both the status and the type for each code.
 const CORE_RESOURCE_REFUSALS = new Map<string, number>([
   ["invalid_cursor", 400],
   ["invalid_request", 400],
@@ -232,16 +233,34 @@ const CORE_RESOURCE_REFUSALS = new Map<string, number>([
   ["blob_not_found", 404],
   ["not_found", 404],
   ["cursor_expired", 410],
+  ["rate_limit_exceeded", 429],
+  ["api_error", 500],
 ]);
-const CORE_ERROR_TYPES = new Set([
-  "invalid_request_error",
-  "authentication_error",
-  "permission_error",
-  "not_found_error",
-  "gone_error",
-  "rate_limit_error",
-  "api_error",
+
+const CORE_RESOURCE_ERROR_TYPES = new Map<number, string>([
+  [400, "invalid_request_error"],
+  [401, "authentication_error"],
+  [403, "permission_error"],
+  [404, "not_found_error"],
+  [410, "gone_error"],
+  [429, "rate_limit_error"],
+  [500, "api_error"],
 ]);
+
+function coreResourceErrorCode(response: Pick<PdppResponse, "status" | "json">): string | undefined {
+  const { code, type } = object(object(response.json).error);
+  return typeof code === "string" &&
+    CORE_RESOURCE_REFUSALS.get(code) === response.status &&
+    CORE_RESOURCE_ERROR_TYPES.get(response.status) === type
+    ? code
+    : undefined;
+}
+
+/** Judge a named Core error on a probe whose arrangement is already established. */
+export function matchesResourceError(response: PdppResponse, expected: string): boolean {
+  const { message, request_id: requestId } = errorOf(response);
+  return coreResourceErrorCode(response) === expected && typeof message === "string" && typeof requestId === "string";
+}
 
 /** Admit only a decoded protocol refusal or an operation-specific decoded success. */
 export function resourceDecision(
@@ -254,15 +273,7 @@ export function resourceDecision(
     { status: reply.status, body: reply.json },
     {
       accepted: () => (decodedSuccess ? true : undefined),
-      refused: ({ body, status }) => {
-        const { code, type } = object(object(body).error);
-        return typeof code === "string" &&
-          typeof type === "string" &&
-          CORE_RESOURCE_REFUSALS.get(code) === status &&
-          CORE_ERROR_TYPES.has(type)
-          ? code
-          : undefined;
-      },
+      refused: ({ body, status }) => coreResourceErrorCode({ status, json: body }),
     },
     missingInput
   );
@@ -277,6 +288,58 @@ export const dataOf = (response: PdppResponse): readonly Record<string, unknown>
   rows(object(response.json).data).map(object);
 export const idsOf = (response: PdppResponse): readonly string[] =>
   dataOf(response).map((row) => `${row.instance_id}/${row.id}`);
+
+/** A 302 is a blob delivery response under Core. This checks the handoff, without dereferencing Location. */
+export function observeBlobDelivery(seen: Observation, reply: PdppResponse, known: Uint8Array | undefined): void {
+  if (reply.status === 302) {
+    const location = reply.headers.get("location")?.trim();
+    const resolved = location ? URL.parse(resolveResponseLink(reply, location) ?? "") : null;
+    const directives = reply.headers
+      .get("cache-control")
+      ?.toLowerCase()
+      .split(",")
+      .map((part) => part.trim());
+    seen.expectDecision(
+      {
+        decision: "decoded",
+        reply,
+        matches:
+          resolved !== null &&
+          ["http:", "https:"].includes(resolved.protocol) &&
+          directives?.includes("no-store") === true,
+      },
+      "The blob response handed off delivery with Location and Cache-Control: no-store.",
+      "The blob's 302 lacked an HTTP Location or Cache-Control: no-store."
+    );
+    return;
+  }
+  if (reply.status === 200 && known === undefined) {
+    seen.unresolved("The fixture blob bytes to compare with the direct response");
+    return;
+  }
+  seen.expectResponse(
+    reply,
+    reply.status === 200 && known !== undefined && Buffer.from(reply.body).equals(Buffer.from(known)),
+    "The direct response returned the stored blob bytes.",
+    `The blob fetch returned HTTP ${reply.status} and did not deliver the expected blob.`,
+    "A resource response delivering the blob"
+  );
+}
+
+/** On a blob fetch, Core assigns success semantics to 302 even before the Location is followed. */
+export function expectBlobRefusal(
+  seen: Observation,
+  reply: PdppResponse,
+  matches: boolean,
+  success: string,
+  failure: string
+): void {
+  if (reply.status === 302) {
+    seen.expectDecision({ decision: "decoded", reply, matches: false }, success, failure);
+    return;
+  }
+  seen.expectResponse(reply, matches, success, failure, "A resource response to the blob fetch");
+}
 
 /**
  * The `instance_id` query for a single-record read or delete (Core 2336, 2345). Core requires it when the query

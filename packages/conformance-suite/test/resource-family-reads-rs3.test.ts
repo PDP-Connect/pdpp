@@ -5,6 +5,7 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { runFamilyAssertions } from "../src/harness/runner.ts";
 import { collapsedFamilyCase } from "./family-collapse.ts";
 import type { Answer, Exchange } from "./fixtures/edit-proxy.ts";
 import { behind, byId, json, parsed, rowsOf, sinceOf } from "./fixtures/resource-front.ts";
@@ -21,6 +22,28 @@ const verdict = async (id: string, edit: Parameters<typeof behind>[0]) => {
   });
   return outcome;
 };
+
+test("a blob endpoint may deliver a 302 with Location and no-store", async () => {
+  await behind(
+    {
+      edit: ({ method, url }, answer) =>
+        method === "GET" && BLOB.test(url.pathname) && answer.status === 200
+          ? {
+              status: 302,
+              headers: { location: "/fixture-signed-blob", "cache-control": "no-store" },
+              body: "",
+            }
+          : answer,
+    },
+    async (family) => {
+      for (const id of ["RS-1", "RS-23e", "RS-18a"]) {
+        // biome-ignore lint/performance/noAwaitInLoops: the blob authorization case deletes its fixture record.
+        const results = await runFamilyAssertions(byId(id), { families: { resources: family } });
+        assert.equal(results.find(({ caseId }) => caseId.startsWith(`${id}/`))?.outcome, "pass", id);
+      }
+    }
+  );
+});
 
 // ---- sameSet counts duplicates
 

@@ -47,6 +47,7 @@ test("resource refusal needs a known compatible Core code and type before compar
     { code: "not_found", type: " " },
     { code: "future_unrecognized_error", type: "not_found_error" },
     { code: "not_found", type: "foreign_type" },
+    { code: "not_found", type: "permission_error" },
     { code: "grant_revoked", type: "authentication_error" },
   ]) {
     assert.deepEqual(resourceDecision({ status: 404, json: { error } }, compare, missingInput), {
