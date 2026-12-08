@@ -39,6 +39,10 @@ const EXPECTED_UNJUDGED: Readonly<Record<string, readonly string[]>> = {
   "AS-56a/authorization-family-independent-recipient-disclosure": ["AS-56d"],
 };
 const expectedUnjudged = (testCase: FamilyCase<"authorization">) => EXPECTED_UNJUDGED[testCase.caseId] ?? [];
+// Conditional records the stand-in's issued grant shows absent their Core condition: not applicable on that grant.
+const NOT_APPLICABLE_ON_STAND_IN = ["7-1389-5", "7-1391-6"] as const;
+const isNotApplicableOnStandIn = (caseId: string) =>
+  NOT_APPLICABLE_ON_STAND_IN.some((record) => caseId.endsWith(`@${record}`));
 
 test("authorization fixture leaves only the independently enumerated duties unjudged", () => {
   const observed = Object.fromEntries(
@@ -69,9 +73,11 @@ async function run(testCase: FamilyCase<"authorization">, fault?: AuthorizationF
   const results = (await runFamilyAssertions(testCase, { families: { authorization } })).filter(
     ({ caseId }) => !unjudged.has(caseId)
   );
+  // A not-applicable record neither passes nor fails the case: a case that passes its other records passes.
   const chosen =
     results.find(({ outcome }) => outcome === "fail") ??
-    results.find(({ outcome }) => outcome !== "pass") ??
+    results.find(({ outcome }) => outcome !== "pass" && outcome !== "not-applicable") ??
+    results.find(({ outcome }) => outcome === "pass") ??
     results[0];
   return chosen
     ? { ...chosen, caseId: testCase.caseId }
@@ -120,7 +126,7 @@ test("every authorization case passes clean and contributes to the scoped report
   for (const result of results) {
     if (unobserved.has(result.caseId)) {
       assert.ok(result.outcome === "not-verified" && result.cause === "suite", JSON.stringify(result));
-    } else {
+    } else if (!(result.outcome === "not-applicable" && isNotApplicableOnStandIn(result.caseId))) {
       assert.equal(result.outcome, "pass", JSON.stringify(result));
     }
   }
@@ -186,6 +192,12 @@ const READS_ANOTHER_SURFACE: Readonly<Record<string, readonly string[]>> = {
   "7-1379-7": ["AS-3a/authorization-family-complete-grant-and-protected-delivery"],
 };
 
+// AS-3a judges the issued grant for a purpose code outside Appendix A (7-1383-5). Under AS-6a the server issues no such
+// grant to inspect, so that record is not verified (its target did not issue it) rather than passed; AS-6a itself fails.
+const UNOBSERVABLE_UNDER: Readonly<Record<string, readonly string[]>> = {
+  "AS-6a": ["AS-3a/authorization-family-complete-grant-and-protected-delivery"],
+};
+
 for (const pushedRequests of [true, false]) {
   test(`the selection-form fault is observed only at its judged OAuth duties (PAR: ${pushedRequests})`, async () => {
     const testCase = AUTHORIZATION_CASES.find(
@@ -216,7 +228,10 @@ for (const fault of AUTHORIZATION_FAULTS) {
         ALSO_OBSERVED_BY[fault]?.includes(testCase.caseId) === true;
       const judgesNone = testCase.requirements.every(({ id }) => expectedUnjudged(testCase).includes(id));
       const baseline = judgesNone ? "not-verified" : "pass";
-      assert.equal(result.outcome, observes ? "fail" : baseline, JSON.stringify(result));
+      const unobservableOutcome =
+        UNOBSERVABLE_UNDER[fault]?.includes(testCase.caseId) === true ? "not-verified" : baseline;
+      const expected = observes ? "fail" : unobservableOutcome;
+      assert.equal(result.outcome, expected, JSON.stringify(result));
     }
   });
 }

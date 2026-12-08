@@ -14,6 +14,7 @@ import { isNonDecision } from "../harness/http.ts";
 import { MissingFamilyInput } from "../harness/runner.ts";
 import { SELECTION_FIXTURE as FIXTURE, DECLARATION_SELECTION_FIXTURE as SEEDS } from "../harness/selection-fixture.ts";
 import type { AssertionOutcome } from "../report/result.ts";
+import { requirementRecord } from "../requirements/records/index.ts";
 import {
   accepted,
   callback,
@@ -327,6 +328,129 @@ const EXACT_REVIEW_RECORDS = [
   "7.2-17",
 ] as const;
 
+const AI_TRAINING = "https://pdpp.dev/processing/ai_training";
+/** A purpose code outside Appendix A: its grant must carry purpose_description (Section 6, purpose_code). */
+const OUTSIDE_APPENDIX_A = "https://example.invalid/purpose/conformance-outside-appendix-a";
+const ISSUED_GRANT = "Issued grant from the authenticated token exchange";
+/** Grant members that state what a stream authorizes; an extension that carries one could widen the Core rows. */
+const AUTHORITY_KEYS: readonly string[] = [
+  "streams",
+  "fields",
+  "required_fields",
+  "resources",
+  "instance_ids",
+  "time_constraint",
+  "processing_permissions",
+  "access_mode",
+];
+
+const isAbsoluteUri = (value: unknown) => typeof value === "string" && URL.canParse(value);
+
+/** Whether an extension value, at any depth, names an authority member of the Core grant. */
+function carriesAuthorityKey(value: unknown): boolean {
+  if (Array.isArray(value)) {
+    return value.some(carriesAuthorityKey);
+  }
+  if (typeof value !== "object" || value === null) {
+    return false;
+  }
+  return Object.entries(value).some(([key, member]) => AUTHORITY_KEYS.includes(key) || carriesAuthorityKey(member));
+}
+
+/**
+ * A conditional Section 7 record whose Core condition the issued grant does not meet: not applicable, with the
+ * exchange as evidence. Only a condition the exchange shows absent qualifies; an undecided exchange is not verified.
+ */
+function notApplicableOn(
+  id: string,
+  observation: string,
+  evidence: Awaited<ReturnType<typeof exchangeEvidence>>
+): AssertionOutcome {
+  const { trigger } = requirementRecord(id);
+  if (trigger.kind !== "core-condition") {
+    throw new Error(`${id} carries no Core condition to be not applicable under.`);
+  }
+  if (evidence.length === 0 || !evidence.every(({ decisive }) => decisive)) {
+    return {
+      outcome: "not-verified",
+      missingInput: "Decoded authorization exchange bound to this record",
+      cause: "suite",
+    };
+  }
+  return {
+    outcome: "not-applicable",
+    condition: { coreLine: trigger.coreLine, condition: trigger.condition },
+    evidence: [
+      { source: ISSUED_GRANT, observation },
+      ...evidence.map(({ source, observation: seen }) => ({ source, observation: seen })),
+    ],
+  };
+}
+
+/** The processing permissions an issued grant lists: absent (none approved), or a non-empty list of unique absolute URIs. */
+function isApprovedPermissionSet(value: unknown): boolean {
+  return (
+    value === undefined ||
+    (Array.isArray(value) && value.length > 0 && value.every(isAbsoluteUri) && new Set(value).size === value.length)
+  );
+}
+
+/**
+ * 7-1383-5: the one exchange whose purpose code is outside Appendix A. Such a code is reviewed with a description, and
+ * the grant it issues must carry that description. No other exchange sends a code outside Appendix A.
+ */
+async function outsidePurposeRecord(family: AuthorizationFamily): Promise<AssertionOutcome> {
+  const outside = await issue(
+    family,
+    selection({ purpose_code: OUTSIDE_APPENDIX_A, purpose_description: PURPOSE_DESCRIPTION })
+  );
+  if (!outside.issued) {
+    return {
+      outcome: "not-verified",
+      missingInput: "An issued grant for a purpose code outside Appendix A",
+      cause: "target",
+    };
+  }
+  return withExchangeEvidence(
+    observed(
+      "Issued grant for a purpose code outside Appendix A",
+      outside.grant.purpose_code === OUTSIDE_APPENDIX_A && outside.grant.purpose_description === PURPOSE_DESCRIPTION,
+      "The issued grant carries the purpose_description for its purpose code outside Appendix A.",
+      "The issued grant for a purpose code outside Appendix A omits its purpose_description or changes its code."
+    ),
+    await exchangeEvidence(outside.response)
+  );
+}
+
+/**
+ * 7-1389-5 and 7-1391-6: conditional rows the issued grant decides. Each is judged when the grant shows its Core
+ * condition present, and is not applicable when the grant shows it absent.
+ */
+function conditionalGrantRows(
+  grant: Detail,
+  shapeRow: (matches: boolean, success: string, failure: string) => AssertionOutcome,
+  evidence: Awaited<ReturnType<typeof exchangeEvidence>>
+): Record<string, AssertionOutcome> {
+  const aiTraining = Array.isArray(grant.processing_permissions) && grant.processing_permissions.includes(AI_TRAINING);
+  return {
+    "7-1389-5": aiTraining
+      ? shapeRow(
+          grant.expires_at !== undefined,
+          "The grant carrying the AI training permission states its expires_at.",
+          "The grant carries the AI training permission without an expires_at."
+        )
+      : notApplicableOn("7-1389-5", "The issued grant does not carry the AI training permission.", evidence),
+    "7-1391-6":
+      grant.extensions === undefined
+        ? notApplicableOn("7-1391-6", "The issued grant carries no extensions member.", evidence)
+        : shapeRow(
+            !carriesAuthorityKey(grant.extensions) && resolvesRequestedSelection(grant),
+            "The extensions name no stream, field, resource, time bound, access mode or processing permission, so they widen nothing the Core rows authorize.",
+            "An extension names an authority member of the grant, which could widen what the Core rows authorize."
+          ),
+  };
+}
+
 /** Section 7 rows the same issued grant decides, each judged with the exchange as evidence by `shapeRow`. */
 function sectionSevenRows(
   grant: Detail,
@@ -425,6 +549,11 @@ export const AUTHORIZATION_GRANT_CASES = [
       "7-1397-5",
       "7-1398-4",
       "7-1399-6",
+      "7-1375-5",
+      "7-1383-5",
+      "7-1385-4",
+      "7-1389-5",
+      "7-1391-6",
     ],
     "complete-grant-and-protected-delivery",
     async (family) => {
@@ -509,6 +638,18 @@ export const AUTHORIZATION_GRANT_CASES = [
         byRecord: {
           "AS-3a": complete,
           "AS-3b": complete,
+          "7-1375-5": shapeRow(
+            grant.version === "0.1.0",
+            "The issued grant carries version 0.1.0, the grant schema this contract requires.",
+            "The issued grant's version is not exactly 0.1.0."
+          ),
+          "7-1383-5": await outsidePurposeRecord(family),
+          "7-1385-4": shapeRow(
+            isApprovedPermissionSet(grant.processing_permissions),
+            "The owner approved no processing permission, so the set is absent; any listed permission is a unique absolute URI.",
+            "The issued processing permissions are not a non-empty list of unique absolute URIs."
+          ),
+          ...conditionalGrantRows(grant, shapeRow, issuedEvidence),
           "7.2-2": observed(
             issuedGrant,
             onlyRow((row) => Array.isArray(row.required_fields)),
@@ -601,7 +742,7 @@ export const AUTHORIZATION_GRANT_CASES = [
     );
   }),
 
-  defineAuthorizationCase(["AS-11a", "AS-11b", "AS-11c"], "canonical-resource-keys", async (family) => {
+  perRecordCase(["AS-11a", "AS-11b", "AS-11c", "7-1403-4", "7-1403-5"], "canonical-resource-keys", async (family) => {
     const client = await oauth(family);
     const { stream: name, key: fields, components } = SEEDS.compound;
     const withResource = (key: string) => selection({ streams: [{ name, fields, resources: [key] }] });
@@ -613,14 +754,47 @@ export const AUTHORIZATION_GRANT_CASES = [
         async (key) => publicRefusal(await client.submit([withResource(key)]))
       )
     );
-    return observed(
-      "PAR and OAuth results against the two-component key declaration",
+    // 7-1403-4: the issued resources stay the canonical key strings. 7-1403-5: resources appear only on a stream with
+    // exactly one instance handle. Both are read from the two issued grants that carry resources.
+    const kept =
       isDeepStrictEqual(stream(ordinary.grant).resources, [canonical]) &&
-        isDeepStrictEqual(stream(literal.grant).resources, [PERCENT_LITERAL_RESOURCE]) &&
-        bad.every(Boolean),
+      isDeepStrictEqual(stream(literal.grant).resources, [PERCENT_LITERAL_RESOURCE]);
+    const oneHandle = [ordinary.grant, literal.grant].every((grant) => {
+      const row = stream(grant);
+      return row.resources === undefined || (Array.isArray(row.instance_ids) && row.instance_ids.length === 1);
+    });
+    const issuedResources = await exchangeEvidence(ordinary.response, literal.response);
+    const whole = observed(
+      "PAR and OAuth results against the two-component key declaration",
+      kept && bad.every(Boolean),
       "Canonical resource keys remain literal, and wrong arity, type and serialization are refused.",
       "A compound key changed during issuance or a noncanonical spelling reached review."
     );
+    return {
+      byRecord: {
+        "AS-11a": whole,
+        "AS-11b": whole,
+        "AS-11c": whole,
+        "7-1403-4": withExchangeEvidence(
+          observed(
+            "Issued resources of the two-component key declaration",
+            kept,
+            "The issued resources stay the canonical key strings, and the literal spelling is kept as written.",
+            "An issued resource changed from its canonical key string during issuance."
+          ),
+          issuedResources
+        ),
+        "7-1403-5": withExchangeEvidence(
+          observed(
+            "Issued resources and instance handles",
+            oneHandle,
+            "Each issued stream that carries resources lists exactly one instance handle.",
+            "An issued stream carries resources while listing other than one instance handle."
+          ),
+          issuedResources
+        ),
+      },
+    };
   }),
 
   // One issuance per seed with a view and one with an explicit field list that omits the cursor. The view
@@ -812,14 +986,14 @@ export const AUTHORIZATION_GRANT_CASES = [
     };
   }),
 
-  defineAuthorizationCase(["AS-24a", "AS-24b", "AS-24c"], "independent-grant-identities", async (family) => {
+  perRecordCase(["AS-24a", "AS-24b", "AS-24c", "7-1376-4"], "independent-grant-identities", async (family) => {
     const client = await oauth(family);
     const first = await issue(family, selection());
     const second = await issue(family, selection({ streams: [{ ...plain, fields: [FIXTURE.removable] }] }));
     const both = await client.submit([selection(), selection({ streams: [optional] })]);
     const declined = await stage(family, selection());
     const closed = await declined.review.finish("decline", declined.review.revision);
-    return observed(
+    const whole = observed(
       "Independent approvals, one decline and a multi-detail request without a companion",
       !!text(first.grant.grant_id) &&
         !!text(second.grant.grant_id) &&
@@ -834,6 +1008,25 @@ export const AUTHORIZATION_GRANT_CASES = [
       "Two approvals with the same subject, source and purpose produced distinct grants, with no combined result.",
       "The AS treated subject/source/purpose as a key or accepted a mixed unsupported request."
     );
+    // 7-1376-4: a grant_id is a non-empty identifier, and two independent approvals never share one.
+    const identified =
+      !!text(first.grant.grant_id) && !!text(second.grant.grant_id) && first.grant.grant_id !== second.grant.grant_id;
+    return {
+      byRecord: {
+        "AS-24a": whole,
+        "AS-24b": whole,
+        "AS-24c": whole,
+        "7-1376-4": withExchangeEvidence(
+          observed(
+            "Grants issued by two independent approvals",
+            identified,
+            "Each grant carries a non-empty grant_id, and the two approvals issued different identifiers.",
+            "A grant has no grant_id, or two independent approvals issued the same one."
+          ),
+          await exchangeEvidence(first.response, second.response)
+        ),
+      },
+    };
   }),
 
   defineAuthorizationCase(
