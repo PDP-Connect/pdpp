@@ -201,22 +201,46 @@ function keyFieldIssues(member: Stream, properties: Record<string, unknown>, pat
   }
 }
 
-function streamIssues(member: Stream, index: number, language: string | undefined, issues: Issue[]): void {
+/**
+ * Which localizable display positions get the language-key rules (5.5-2, 5.5-6). `display.name` and field labels
+ * always do. `all` also covers every other position Core Section 5 lists; the reference fixture can be told to skip
+ * those so a conformance case has a defect that leaves them unchecked.
+ */
+export type LocalizedPositions = "all" | "name-and-field-labels";
+
+export interface DeclarationCheckOptions {
+  readonly localizedPositions?: LocalizedPositions;
+}
+
+function streamIssues(
+  member: Stream,
+  index: number,
+  language: string | undefined,
+  issues: Issue[],
+  positions: LocalizedPositions
+): void {
   const path = `/streams/${index}`;
   const properties = isObject(member.schema.properties) ? member.schema.properties : {};
+  const checkEverywhere = positions === "all";
   keyFieldIssues(member, properties, path, issues);
-  checkDisplay(member.description, language, `${path}/description`, issues);
-  checkDisplay(member.display?.label, language, `${path}/display/label`, issues);
-  checkDisplay(member.display?.detail, language, `${path}/display/detail`, issues);
+  if (checkEverywhere) {
+    checkDisplay(member.description, language, `${path}/description`, issues);
+    checkDisplay(member.display?.label, language, `${path}/display/label`, issues);
+    checkDisplay(member.display?.detail, language, `${path}/display/detail`, issues);
+  }
   for (const [field, fieldDisplay] of Object.entries(member.display?.fields ?? {})) {
     if (!Object.hasOwn(properties, field)) {
       issues.push({ path: `${path}/display/fields`, code: "display-field-not-declared" });
     }
     checkDisplay(fieldDisplay.label, language, `${path}/display/fields/label`, issues);
-    checkDisplay(fieldDisplay.meaning, language, `${path}/display/fields/meaning`, issues);
+    if (checkEverywhere) {
+      checkDisplay(fieldDisplay.meaning, language, `${path}/display/fields/meaning`, issues);
+    }
   }
-  for (const [viewIndex, view] of (member.views ?? []).entries()) {
-    checkDisplay(view.label, language, `${path}/views/${viewIndex}/label`, issues);
+  if (checkEverywhere) {
+    for (const [viewIndex, view] of (member.views ?? []).entries()) {
+      checkDisplay(view.label, language, `${path}/views/${viewIndex}/label`, issues);
+    }
   }
 }
 
@@ -504,7 +528,7 @@ function checkRecordSchema(schema: Record<string, unknown>, path: string) {
   }
 }
 
-function declarationIssues(value: Declaration): Issue[] {
+function declarationIssues(value: Declaration, positions: LocalizedPositions): Issue[] {
   const language = value.display.default_language?.toLowerCase();
   const issues: Issue[] = [];
   checkDisplay(value.display.name, language, "/display/name", issues);
@@ -527,7 +551,9 @@ function declarationIssues(value: Declaration): Issue[] {
     }
   }
   for (const [index, presetSelection] of (value.selection_presets ?? []).entries()) {
-    checkDisplay(presetSelection.label, language, `/selection_presets/${index}/label`, issues);
+    if (positions === "all") {
+      checkDisplay(presetSelection.label, language, `/selection_presets/${index}/label`, issues);
+    }
     for (const [streamIndex, selection] of presetSelection.streams.entries()) {
       if (selection.fields?.includes("*") && selection.fields.length !== 1) {
         issues.push({
@@ -538,12 +564,12 @@ function declarationIssues(value: Declaration): Issue[] {
     }
   }
   for (const [index, member] of value.streams.entries()) {
-    streamIssues(member, index, language, issues);
+    streamIssues(member, index, language, issues, positions);
   }
   return issues;
 }
 
-export function checkDeclaration(value: unknown): DeclarationCheck {
+export function checkDeclaration(value: unknown, options: DeclarationCheckOptions = {}): DeclarationCheck {
   if (!validateShape(value)) {
     return {
       status: "fail",
@@ -560,7 +586,7 @@ export function checkDeclaration(value: unknown): DeclarationCheck {
       })),
     };
   }
-  const issues = declarationIssues(value);
+  const issues = declarationIssues(value, options.localizedPositions ?? "all");
   const streams: CheckedStream[] = [];
   const untested: Issue[] = [];
   if (!base.source.properties.kind.enum.includes(value.source.kind)) {

@@ -49,7 +49,7 @@ Clauses enumerated: **785**.
 | Without a case · deployment-review | **31** |
 | Without a case · mixed-evidence | **1** |
 
-These counts partition the MUST inventory. Of the clauses with deployment cases, **487** have explicit limits on what those cases establish. Source and publisher checks produce separate receipts. Each implementation result also depends on its role, scope, observed behavior and applicable review.
+These counts partition the MUST inventory. Of the clauses with deployment cases, **486** have explicit limits on what those cases establish. Source and publisher checks produce separate receipts. Each implementation result also depends on its role, scope, observed behavior and applicable review.
 
 ### What each role can demonstrate
 
@@ -57,7 +57,7 @@ These are plan counts before a target runs. Each row includes conditional clause
 
 | Core role | MUST clauses | Fully mapped to cases | Partly mapped to cases | No case for this role |
 | --- | ---: | ---: | ---: | ---: |
-| authorization-server | 371 | 93 | 256 | 22 |
+| authorization-server | 371 | 94 | 255 | 22 |
 | resource-server | 201 | 22 | 174 | 5 |
 | client | 128 | 39 | 86 | 3 |
 
@@ -380,7 +380,7 @@ Rejects a source declaration containing an unrecognized `source.kind` or `stream
 | `5.5-4` | 856 | MUST | review-only | Signed statement slot (not a pass): `5.5-4` | The obligation binds a profile, a registry or an evidence mechanism that Core leaves to a companion document, so no Core wire behavior exists to observe. | [language-meaning](#language-meaning) |
 | `5.5-5` | 858 | MUST | adapter-observed | `AS-22/untagged-declaration-label` | Observes the language attributed to one plain declaration label on final review. Other members and surfaces remain unobserved. | [consent-language](#consent-language) |
 | `5.5-6` | 858 | MUST | declaration-static | Source: `each-map-includes-default-language` | Pending evidence procedure: language-declaration. | [language-declaration](#language-declaration) |
-| `5.5-7` | 858 | MUST | declaration-static | `AS-22/invalid-declaration-locale-refused` | Covers invalid tags and defaults, duplicate keys, empty maps and invalid values in source names and stream-field labels. Other localized display positions are unobserved at AS admission. | [language-declaration](#language-declaration) |
+| `5.5-7` | 858 | MUST | declaration-static | `AS-22/invalid-declaration-locale-refused` | — | — |
 | `6.7-1` | 1110 | MUST | client-capture | `CL-8/reads-source-kind-from-grant`<br>`AS-22/issued-grant-records-the-declared-source-kind` | Observes the client selection, redeemed grant and subsequent record read for connector provenance. The AS case sends a selection with no source.kind and compares the issued grant's source.kind with the retained declaration's kind, read apart from any grant. The kind in retained consent evidence, introspection and a client-asserted kind in a request remain unobserved. | [source-kind-enforcement](#source-kind-enforcement) |
 | `6.7-2` | 1112 | MUST | declaration-static | `AS-22/unknown-source-kind-refused` | — | — |
 
@@ -2606,7 +2606,6 @@ own evidence record and leaves the automated result unchanged.
 - [`5.5-2` (line 856)](../../packages/conformance-suite/spec/spec-core.md#display-text-languages) — source-declaration
 - [`5.5-3` (line 856)](../../packages/conformance-suite/spec/spec-core.md#display-text-languages) — source-declaration
 - [`5.5-6` (line 858)](../../packages/conformance-suite/spec/spec-core.md#display-text-languages) — source-declaration (the condition the clause states holds)
-- [`5.5-7` (line 858)](../../packages/conformance-suite/spec/spec-core.md#display-text-languages) — authorization-server
 
 ### language-meaning
 

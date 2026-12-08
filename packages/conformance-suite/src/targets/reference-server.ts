@@ -523,6 +523,16 @@ export type Defect =
    */
   | "accept-invalid-embedded-schema"
   /**
+   * Checks language-key rules (no duplicate language keys, and a default-language key present) only at the display
+   * name and field labels, and admits a declaration that breaks them at every other localizable position.
+   *
+   * Core Section 5 "Display text languages" applies both rules to every localizable display value:
+   * `display.name`, `selection_presets[].label`, `streams[].description`, `streams[].display.label` and `.detail`,
+   * a field's `label` and `meaning`, and `streams[].views[].label`. A server that checks only some of them lets a
+   * consent screen show one stream's text in a language the declaration never named.
+   */
+  | "accept-unchecked-localized-positions"
+  /**
    * Omits `authorization_details` from a token response for a request that
    * carried them (RFC 9396 Section 7, adopted by Core's Section 2 normative
    * reference and not restated in Core).

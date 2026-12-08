@@ -1700,10 +1700,7 @@ const SECTION_5: readonly ClauseEntry[] = [
     specAnchor: "#display-text-languages",
     applicability: "always",
     observable: "declaration-static",
-    partial: true,
     caseIds: ["AS-22/invalid-declaration-locale-refused"],
-    gapNote:
-      "Covers invalid tags and defaults, duplicate keys, empty maps and invalid values in source names and stream-field labels. Other localized display positions are unobserved at AS admission.",
   },
   {
     clauseId: "5.6-1",

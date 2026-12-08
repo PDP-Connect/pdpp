@@ -71,6 +71,61 @@ const editFieldLabel = (label: unknown): Change => editBooks({ display: { fields
 
 const DECISION_CODE = /^[a-z][a-z0-9_:-]*$/u;
 
+/**
+ * Every localizable display position Core Section 5 "Display text languages" names, each with the edit that puts a
+ * value at it on the baseline declaration.
+ */
+const LOCALIZED_POSITIONS: readonly (readonly [string, (text: unknown) => Change])[] = [
+  ["display.name", (text) => (revision) => declaration(revision, { display: { ...display, name: text } })],
+  [
+    "selection_presets[].label",
+    (text) => (revision) =>
+      declaration(revision, {
+        selection_presets: [{ id: "summary", label: text, streams: [{ name: books.name, fields: ["id"] }] }],
+      }),
+  ],
+  ["streams[].description", (text) => editBooks({ description: text })],
+  ["streams[].display.label", (text) => editBooks({ display: { ...books.display, label: text } })],
+  ["streams[].display.detail", (text) => editBooks({ display: { ...books.display, detail: text } })],
+  ["streams[].display.fields[].label", (text) => editBooks({ display: { fields: { title: { label: text } } } })],
+  [
+    "streams[].display.fields[].meaning",
+    (text) => editBooks({ display: { fields: { title: { label: { EN: "Title", es: "Título" }, meaning: text } } } }),
+  ],
+  [
+    "streams[].views[].label",
+    (text) => editBooks({ views: [{ id: "summary", fields: ["id", "title"], label: text }] }),
+  ],
+];
+
+/** Language maps each breaking one language rule of Core Section 5 (5.5-1, 5.5-2, 5.5-3, 5.5-6). */
+const BROKEN_LANGUAGE_MAPS: readonly (readonly [string, unknown])[] = [
+  ["an ill-formed language tag", { en: "Text", es_MX: "Texto" }],
+  ["case-insensitively duplicate language keys", { en: "Text", EN: "Text" }],
+  ["a non-string translation", { en: "Text", es: 3 }],
+  ["an empty translation", { en: "Text", es: "" }],
+  ["an empty translation map", {}],
+  ["the default language absent", { es: "Texto" }],
+];
+
+/** Each breaking language map at each localizable position: every rule is judged at every position it binds. */
+function brokenLocalizedText(): Record<string, Change> {
+  return Object.fromEntries(
+    LOCALIZED_POSITIONS.flatMap(([position, at]) =>
+      BROKEN_LANGUAGE_MAPS.map(([rule, map]) => [`${position}: ${rule}`, at(map)] as const)
+    )
+  );
+}
+
+/** A valid language map with its default-language key at each position, so a refusal of every value cannot pass. */
+function validLocalizedText(): Record<string, Change> {
+  return Object.fromEntries(
+    LOCALIZED_POSITIONS.map(
+      ([position, at]) => [`${position} with its default-language key`, at({ en: "Text", es: "Texto" })] as const
+    )
+  );
+}
+
 /** Require attributable admission evidence rather than an adapter's status-derived boolean. */
 export function hasDecision(outcome: DeclarationOutcome | null): outcome is DeclarationOutcome {
   if (outcome === null || typeof outcome.accepted !== "boolean") {
@@ -172,8 +227,9 @@ export const DECLARATION_ADMISSION_CASES: readonly ConformanceCase[] = [
   rejectsDeclaration(
     { requirementId: "AS-22" },
     "invalid-declaration-locale-refused",
-    "Accepts localized source and field text with case-insensitive defaults and refuses invalid locale structure.",
+    "Accepts localized source and field text with case-insensitive defaults and refuses invalid locale structure at every localizable position.",
     {
+      ...brokenLocalizedText(),
       "an ill-formed language tag": editName({ en: "Library", es_MX: "Biblioteca" }),
       "case-insensitively duplicate language keys": editName({ en: "Library", EN: "Library" }),
       "a non-string translation": editName({ en: "Library", es: 3 }),
@@ -183,7 +239,8 @@ export const DECLARATION_ADMISSION_CASES: readonly ConformanceCase[] = [
       "an ill-formed default language": (revision) =>
         declaration(revision, { display: { ...display, default_language: "en_US" } }),
       "the default language absent from one field map": editFieldLabel({ es: "Título" }),
-    }
+    },
+    validLocalizedText()
   ),
   rejectsDeclaration(
     { requirementId: "AS-27" },

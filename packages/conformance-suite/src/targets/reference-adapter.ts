@@ -695,7 +695,9 @@ export class ReferenceTargetAdapter implements TargetAdapter {
 
   async submitDeclarationDocument(document: Readonly<Record<string, unknown>>): Promise<DeclarationOutcome | null> {
     // Decided in this process (`in-process-fixture`): there is no request to cite, so the verdict stays bare.
-    const checked = checkDeclaration(document);
+    const checked = checkDeclaration(document, {
+      localizedPositions: this.defects.has("accept-unchecked-localized-positions") ? "name-and-field-labels" : "all",
+    });
     if (checked.status !== "pass") {
       // This fixture implements only the two Core provenance classes.
       return checked.status === "fail" || checked.issues.every(({ code }) => code === "unsupported-source-kind")
