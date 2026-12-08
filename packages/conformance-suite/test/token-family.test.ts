@@ -46,6 +46,13 @@ const cites = (testCase: FamilyCase<"tokens">, fault: string) =>
     ({ id }) => id === fault || (FAULT_FAILS[fault as TokenLifecycleFault]?.includes(id) ?? false)
   );
 
+function expectedCleanOutcome(caseId: string): string {
+  if (NOT_APPLICABLE_IN_CLEAN_RUN.includes(caseId)) {
+    return "not-applicable";
+  }
+  return unverifiedInCleanRun(caseId) ? "not-verified" : "pass";
+}
+
 test("each token and lifecycle case passes clean and contributes to a complete scoped assessment", async () => {
   const planned = new Set(plan.map(({ requirement }) => requirement.id));
   for (const fault of TOKEN_LIFECYCLE_FAULTS) {
@@ -59,10 +66,12 @@ test("each token and lifecycle case passes clean and contributes to a complete s
   }
   const clean = (await Promise.all(TOKEN_LIFECYCLE_CASES.map((testCase) => run(testCase)))).flat();
   for (const result of clean) {
-    assert.equal(result.outcome, unverifiedInCleanRun(result.caseId) ? "not-verified" : "pass", JSON.stringify(result));
+    const expected = expectedCleanOutcome(result.caseId);
+    assert.equal(result.outcome, expected, JSON.stringify(result));
   }
-  assert.equal(clean.filter(({ outcome }) => outcome === "pass").length, 24);
-  assert.equal(clean.filter(({ outcome }) => outcome === "not-verified").length, 9);
+  assert.equal(clean.filter(({ outcome }) => outcome === "not-applicable").length, 2);
+  assert.equal(clean.filter(({ outcome }) => outcome === "pass").length, 28);
+  assert.equal(clean.filter(({ outcome }) => outcome === "not-verified").length, 10);
   for (const result of clean) {
     if (result.outcome === "pass") {
       assert.ok(
@@ -88,6 +97,12 @@ const UNJUDGED_BY_DESIGN = [
   "AS-20/token-family-no-single-use-refresh-token@S10-token-security-20",
   "AS-20/token-family-no-single-use-refresh-token@S10-token-security-21a",
   "AS-20/token-family-no-single-use-refresh-token@S10-token-security-21b",
+  "AS-35/token-family-continuous-token-finite-expiration@8.L2000b",
+];
+/** Assertions whose Core condition is absent on a clean run: the token has an expiration, so the no-expiration duty is not triggered. */
+const NOT_APPLICABLE_IN_CLEAN_RUN = [
+  "AS-35/token-family-continuous-token-finite-expiration@S10-token-security-8",
+  "AS-35/token-family-continuous-token-finite-expiration@S10-token-security-9",
 ];
 const unverifiedInCleanRun = (caseId: string) =>
   [...UNVERIFIED_PREFIXES].some((prefix) => caseId.startsWith(prefix)) || UNJUDGED_BY_DESIGN.includes(caseId);
@@ -97,9 +112,20 @@ const FAULT_FAILS: Partial<Record<TokenLifecycleFault, readonly string[]>> = {
   "AS-20": ["AS-20", "S10-token-security-18"],
   "S10-token-security-12": ["AS-19b", "S10-token-security-12", "S10-token-security-12-mn"],
   "S10-token-security-10": ["S10-token-security-10"],
-  "S10-token-security-6": ["S10-token-security-6"],
-  // The AS-35 fault gives a refresh-issued access token no expiry, so the refresh-token record S10-token-security-6 fails too.
-  "AS-35": ["S10-token-security-6"],
+  "S10-token-security-6": ["AS-35", "AS-35b", "7-1484-4", "7-1484-4b", "S10-token-security-6"],
+  // Without an expiration a continuous token is a SHOULD fail (Core 1484). The refresh-issued token is the S10-token-security-6 record.
+  "AS-35": ["AS-35", "AS-35b", "7-1484-4", "7-1484-4b", "S10-token-security-6"],
+  "S10-token-security-7": ["S10-token-security-7"],
+  "S10-token-security-8": ["S10-token-security-8"],
+  "S10-token-security-9": [
+    "AS-35",
+    "AS-35b",
+    "7-1484-4",
+    "7-1484-4b",
+    "S10-token-security-6",
+    "S10-token-security-7",
+    "S10-token-security-9",
+  ],
   "S10-token-security-13": ["AS-20", "S10-token-security-13"],
   "S10-token-security-15": ["S10-token-security-15"],
   "S10-token-security-16": [
@@ -143,7 +169,8 @@ for (const fault of TOKEN_LIFECYCLE_FAULTS) {
           result.outcome === "fail" ||
           ([...UNVERIFIED_PREFIXES, "AS-35/", "AS-20/"].some((prefix) => result.caseId.startsWith(prefix)) &&
             result.outcome === "not-verified") ||
-          (UNJUDGED_BY_DESIGN.includes(result.caseId) && result.outcome === "not-verified"),
+          (UNJUDGED_BY_DESIGN.includes(result.caseId) && result.outcome === "not-verified") ||
+          (NOT_APPLICABLE_IN_CLEAN_RUN.includes(result.caseId) && result.outcome === "not-applicable"),
         JSON.stringify(result)
       );
     }
@@ -1631,9 +1658,9 @@ test("a single-use token whose grant shows no expiry is Not verified, not a pass
 });
 
 test("an introspection expiry that is not later than issuance does not show a finite expiry", async () => {
-  const caseId = "AS-35/token-family-continuous-token-finite-expiration";
-  const testCase = TOKEN_LIFECYCLE_CASES.find((candidate) => candidate.caseId === caseId);
-  assert.ok(testCase, caseId);
+  const expiryCaseId = "AS-35/token-family-continuous-token-finite-expiration";
+  const testCase = TOKEN_LIFECYCLE_CASES.find((candidate) => candidate.caseId === expiryCaseId);
+  assert.ok(testCase, expiryCaseId);
   const peer = await startClientFixture(undefined, undefined, undefined, undefined, { clock: () => now });
   const realFetch = globalThis.fetch;
   globalThis.fetch = async (input, init) => {
@@ -1654,8 +1681,9 @@ test("an introspection expiry that is not later than issuance does not show a fi
       ...peer.tokenLifecycle,
       introspect: async (token: string) => ({ ...((await introspect(token)) as object), exp: 1 }),
     };
-    const result = await runFamilyCase(testCase, { families: { tokens: past } });
-    assert.equal(result.outcome, "fail", JSON.stringify(result));
+    const results = await runFamilyAssertions(testCase, { families: { tokens: past } });
+    const result = results.find(({ caseId: resultCaseId }) => resultCaseId === `${expiryCaseId}@AS-35`);
+    assert.equal(result?.outcome, "fail", JSON.stringify(results));
   } finally {
     globalThis.fetch = realFetch;
     await peer.close();

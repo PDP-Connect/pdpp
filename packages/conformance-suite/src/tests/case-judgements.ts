@@ -212,6 +212,10 @@ export const CASE_JUDGEMENTS: Readonly<Record<string, Readonly<Record<string, st
   "AS-8/token-family-immediate-introspection-revocation": ALL,
   // AS-20/token-family-no-single-use-refresh-token is per-record (listed in PER_RECORD_CASES): its case decides each
   // record separately and lists here only the records no exchange in the stand-in can show.
+  "AS-35/token-family-continuous-token-finite-expiration": {
+    "8.L2000b":
+      "the record duty applies only to a token with no expiration; the clean stand-in issues none, and the no-expiration omission is judged in S10-token-security-9 under its stated condition",
+  },
   "AS-20/token-family-no-single-use-refresh-token": {
     "S10-token-security-14":
       "serialized refresh and family revocation needs a revocation that races a refresh; the suite sends one exchange at a time, so no interleaving is observed",
@@ -246,6 +250,8 @@ const PER_RECORD_CASES: ReadonlySet<string> = new Set([
   "RS-18a/blob-served-only-through-a-readable-reference",
   // One refresh exchange decides rotation, family linkage, successor activity and the refresh-issued lifetime as separate observations.
   "AS-20/token-family-no-single-use-refresh-token",
+  // One expiry exchange decides the continuous token's finite expiration and the agreement of expires_in with exp as separate observations.
+  "AS-35/token-family-continuous-token-finite-expiration",
 ]);
 
 /** The case with its judgement declared. A single-record case needs none. */

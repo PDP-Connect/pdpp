@@ -257,7 +257,13 @@ export function createFixtureGrants(
     return {
       access_token: accessToken,
       token_type: "Bearer",
-      ...(Number.isFinite(expires) ? { expires_in: Math.floor((expires - now) / 1000) } : {}),
+      // S10-token-security-9 leaves expires_in out of a family token whose expiration the introspection still reports.
+      ...(Number.isFinite(expires) && !(family && faultEnabled("S10-token-security-9"))
+        ? {
+            // S10-token-security-7 reports an expires_in an hour away from the token's real expiration.
+            expires_in: Math.floor((expires - now) / 1000) + (faultEnabled("S10-token-security-7") ? 3600 : 0),
+          }
+        : {}),
       ...(family ? { refresh_token: presented ?? putRefresh(family) } : {}),
       ...(state.grant.access_mode === "single_use" && faultEnabled("AS-20")
         ? { refresh_token: mintToken("refresh") }
@@ -575,7 +581,10 @@ export function createFixtureGrants(
       return { active: false };
     }
     const { grant } = credential.state;
-    const omitExpiry = grant.access_mode === "single_use" && faultEnabled("AS-10");
+    // S10-token-security-8 omits exp from a continuous token whose response still carries expires_in.
+    const omitExpiry =
+      (grant.access_mode === "single_use" && faultEnabled("AS-10")) ||
+      (grant.access_mode === "continuous" && faultEnabled("S10-token-security-8"));
     return {
       active: true,
       pdpp_token_kind: "client",

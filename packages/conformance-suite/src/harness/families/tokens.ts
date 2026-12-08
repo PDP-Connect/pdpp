@@ -226,6 +226,9 @@ export type TokenLifecycleFault =
   | "AS-44i"
   | "RS-19"
   | "S10-token-security-6"
+  | "S10-token-security-7"
+  | "S10-token-security-8"
+  | "S10-token-security-9"
   | "S10-token-security-10"
   | "S10-token-security-12"
   | "S10-token-security-13"
@@ -249,6 +252,9 @@ export const TOKEN_LIFECYCLE_FAULTS = [
   "AS-44i",
   "RS-19",
   "S10-token-security-6",
+  "S10-token-security-7",
+  "S10-token-security-8",
+  "S10-token-security-9",
   "S10-token-security-10",
   "S10-token-security-12",
   "S10-token-security-13",

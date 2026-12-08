@@ -1154,63 +1154,214 @@ const refreshResult = defineCase("AS-32", "token-family-refresh-returns-frozen-g
   );
 });
 
-const finiteExpiration = defineCase("AS-35", "token-family-continuous-token-finite-expiration", async (family) => {
-  const as = await oauth(family);
-  const first = await issue(family, as);
-  const status = tokenObservation(await family.introspect(first.token).catch(() => undefined));
-  const issuedAt = epoch(first.grant.issued_at);
-  input(Number.isFinite(issuedAt), "Issuance time of the continuous grant");
-  const hasExpiryEvidence = (
-    response: Readonly<Record<string, unknown>>,
-    introspection: ReturnType<typeof tokenObservation>
-  ) => "expires_in" in response || (introspection.active === true && "exp" in introspection.body);
-  const finiteDeadline = (
-    response: Readonly<Record<string, unknown>>,
-    introspection: ReturnType<typeof tokenObservation>,
-    at: number
-  ) =>
-    (typeof response.expires_in === "number" && finitePositive(response.expires_in)) ||
-    (introspection.active === true &&
-      typeof introspection.body.exp === "number" &&
-      finitePositive(introspection.body.exp) &&
-      introspection.body.exp * 1000 > at);
-  if (!hasExpiryEvidence(first.body, status)) {
-    return unresolved("Continuous token expiry", "Token-response expires_in or introspection exp evidence");
+/** Two seconds covers the whole-second rounding of expires_in and exp plus the time between the two replies. */
+const EXPIRY_TOLERANCE_MS = 2000;
+const EXPIRY_CONDITION = { coreLine: 2736, condition: "The access token has no expiration" } as const;
+
+/**
+ * S10-token-security-7: expires_in is the lifetime that the introspection exp states, both measured from the grant's
+ * issuance on the server's clock, so a server whose clock differs from the suite's is judged on its own terms.
+ */
+function expiresInAgreesWithExp(
+  response: Readonly<Record<string, unknown>>,
+  introspection: ReturnType<typeof tokenObservation>,
+  issuedAt: number
+): AssertionOutcome {
+  const source = "Token response expires_in against introspection exp";
+  if (introspection.active !== true || !("exp" in introspection.body)) {
+    return unresolved(source, "A decoded active introspection response with exp for the same token");
   }
-  let hasRefreshFamily = !!first.refresh;
-  let successorHasExpiry = true;
-  if (first.refresh) {
-    const next = await as.refresh(first.refresh).catch(() => undefined);
-    if (next?.status !== 200 || !text(object(next.json).access_token)) {
-      return unresolved("Continuous token renewal", "A decoded refresh response that issues a successor access token");
-    }
-    const nextBody = object(next.json);
-    const successor = await family.introspect(text(nextBody.access_token) as string).catch(() => undefined);
-    const successorStatus = tokenObservation(successor);
-    const successorExpiryEvidence = hasExpiryEvidence(nextBody, successorStatus);
-    if (!successorExpiryEvidence) {
-      return unresolved("Renewed continuous token expiry", "Expiry evidence for the refresh successor");
-    }
-    successorHasExpiry = finiteDeadline(nextBody, successorStatus, Date.now());
-  } else {
-    hasRefreshFamily = false;
-  }
-  const initialHasExpiry = finiteDeadline(first.body, status, issuedAt);
-  if (!(initialHasExpiry && successorHasExpiry && hasRefreshFamily)) {
+  if (!("expires_in" in response)) {
     return observed(
-      "Continuous token and refresh observations",
+      source,
       false,
-      "The continuous token and its renewal showed finite expiry.",
-      "The observed continuous-token result missed the Core SHOULD for finite expiry or refresh-family renewal."
+      "",
+      "The token response omitted expires_in although the introspection gives the token an expiration."
     );
   }
+  const { expires_in: lifetime } = response;
+  const { exp } = introspection.body;
+  const agrees =
+    typeof lifetime === "number" &&
+    typeof exp === "number" &&
+    Math.abs(lifetime * 1000 - (exp * 1000 - issuedAt)) <= EXPIRY_TOLERANCE_MS;
   return observed(
-    "Continuous token response and active introspection",
-    true,
-    "The token and its refresh successor showed finite expiry.",
-    "The continuous access token showed no finite expiry."
+    source,
+    agrees,
+    "The token response's expires_in matched the introspection exp within two seconds.",
+    "The token response's expires_in did not match the introspection exp within two seconds."
   );
-});
+}
+
+/** S10-token-security-8: an access token with no expiration gets no expires_in. The condition is the introspection's missing exp. */
+function noExpiryOmitsExpiresIn(
+  response: Readonly<Record<string, unknown>>,
+  introspection: ReturnType<typeof tokenObservation>
+): AssertionOutcome {
+  const source = "Token response expires_in for a token whose introspection has no exp";
+  if (introspection.active !== true) {
+    return unresolved(source, "A decoded active introspection response for the token");
+  }
+  if ("exp" in introspection.body) {
+    return {
+      outcome: "not-applicable",
+      condition: EXPIRY_CONDITION,
+      evidence: [
+        {
+          source: "Token introspection",
+          observation: "The introspection response carried exp, so the access token has an expiration.",
+        },
+      ],
+    };
+  }
+  return observed(
+    source,
+    !("expires_in" in response),
+    "The token response omitted expires_in for the token with no expiration.",
+    "The token response carried expires_in for a token whose introspection has no exp."
+  );
+}
+
+/** S10-token-security-9: a token response with no expires_in is a token with no expiration, so its introspection omits exp. */
+function noExpiresInOmitsExp(
+  response: Readonly<Record<string, unknown>>,
+  introspection: ReturnType<typeof tokenObservation>
+): AssertionOutcome {
+  const source = "Introspection exp for a token response with no expires_in";
+  if ("expires_in" in response) {
+    return {
+      outcome: "not-applicable",
+      condition: EXPIRY_CONDITION,
+      evidence: [
+        {
+          source: "POST token endpoint (authorization code)",
+          observation: "The token response carried expires_in, so the access token has an expiration.",
+        },
+      ],
+    };
+  }
+  if (introspection.active !== true) {
+    return unresolved(source, "A decoded active introspection response for the token");
+  }
+  return observed(
+    source,
+    !("exp" in introspection.body),
+    "The introspection response omitted exp for the token with no expiration.",
+    "The introspection response carried exp for a token whose response has no expires_in."
+  );
+}
+
+const finiteExpiration = defineCase(
+  "AS-35",
+  "token-family-continuous-token-finite-expiration",
+  async (family) => {
+    const { capture } = family;
+    const as = await oauth(family);
+    const first = await issue(family, as);
+    const status = tokenObservation(await family.introspect(first.token).catch(() => undefined));
+    const issuedAt = epoch(first.grant.issued_at);
+    input(Number.isFinite(issuedAt), "Issuance time of the continuous grant");
+    const hasExpiryEvidence = (
+      response: Readonly<Record<string, unknown>>,
+      introspection: ReturnType<typeof tokenObservation>
+    ) => "expires_in" in response || (introspection.active === true && "exp" in introspection.body);
+    const finiteDeadline = (
+      response: Readonly<Record<string, unknown>>,
+      introspection: ReturnType<typeof tokenObservation>,
+      at: number
+    ) =>
+      (typeof response.expires_in === "number" && finitePositive(response.expires_in)) ||
+      (introspection.active === true &&
+        typeof introspection.body.exp === "number" &&
+        finitePositive(introspection.body.exp) &&
+        introspection.body.exp * 1000 > at);
+    // Core 1484 SHOULD: a continuous token with no expiration is a SHOULD fail. Undecoded evidence stays unresolved.
+    const noExpiration = (source: string) =>
+      status.active === true
+        ? observed(
+            source,
+            false,
+            "",
+            "The continuous access token has no expiration: its token response omits expires_in and its introspection omits exp."
+          )
+        : unresolved(source, "Token-response expires_in or introspection exp evidence");
+    const expiry = (outcome: AssertionOutcome) => {
+      const expiryRoutes = ["POST token endpoint (authorization code)", "Token introspection"] as const;
+      return {
+        byRecord: {
+          "AS-35": capture.attach(outcome, "case", PASS_ROUTES["AS-35"]),
+          "AS-35b": capture.attach(outcome, "case", PASS_ROUTES["AS-35"]),
+          "7-1484-4": capture.attach(outcome, "case", PASS_ROUTES["AS-35"]),
+          "7-1484-4b": capture.attach(outcome, "case", PASS_ROUTES["AS-35"]),
+          "S10-token-security-7": capture.attach(
+            expiresInAgreesWithExp(first.body, status, issuedAt),
+            "case",
+            expiryRoutes
+          ),
+          "S10-token-security-8": capture.attach(noExpiryOmitsExpiresIn(first.body, status), "case", expiryRoutes),
+          "S10-token-security-9": capture.attach(noExpiresInOmitsExp(first.body, status), "case", expiryRoutes),
+        },
+      };
+    };
+    if (!hasExpiryEvidence(first.body, status)) {
+      return expiry(noExpiration("Continuous token expiry"));
+    }
+    let hasRefreshFamily = !!first.refresh;
+    let successorHasExpiry = true;
+    if (first.refresh) {
+      const next = await as.refresh(first.refresh).catch(() => undefined);
+      if (next?.status !== 200 || !text(object(next.json).access_token)) {
+        return expiry(
+          unresolved("Continuous token renewal", "A decoded refresh response that issues a successor access token")
+        );
+      }
+      const nextBody = object(next.json);
+      const successor = await family.introspect(text(nextBody.access_token) as string).catch(() => undefined);
+      const successorStatus = tokenObservation(successor);
+      if (!hasExpiryEvidence(nextBody, successorStatus)) {
+        return expiry(
+          successorStatus.active === true
+            ? observed(
+                "Renewed continuous token expiry",
+                false,
+                "",
+                "The refresh successor has no expiration: its token response omits expires_in and its introspection omits exp."
+              )
+            : unresolved("Renewed continuous token expiry", "Expiry evidence for the refresh successor")
+        );
+      }
+      successorHasExpiry = finiteDeadline(nextBody, successorStatus, Date.now());
+    } else {
+      hasRefreshFamily = false;
+    }
+    const initialHasExpiry = finiteDeadline(first.body, status, issuedAt);
+    return expiry(
+      initialHasExpiry && successorHasExpiry && hasRefreshFamily
+        ? observed(
+            "Continuous token response and active introspection",
+            true,
+            "The token and its refresh successor showed finite expiry.",
+            "The continuous access token showed no finite expiry."
+          )
+        : observed(
+            "Continuous token and refresh observations",
+            false,
+            "The continuous token and its renewal showed finite expiry.",
+            "The observed continuous-token result missed the Core SHOULD for finite expiry or refresh-family renewal."
+          )
+    );
+  },
+  [
+    "AS-35b",
+    "7-1484-4",
+    "7-1484-4b",
+    "8.L2000b",
+    "S10-token-security-7",
+    "S10-token-security-8",
+    "S10-token-security-9",
+  ],
+  "per-record"
+);
 
 const historicalQuery = defineCase("AS-39", "token-family-retired-public-query-only", async (family) => {
   input(family.client.authentication === "public", "Public client for historical lifecycle query");
