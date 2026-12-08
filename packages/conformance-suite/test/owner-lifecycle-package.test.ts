@@ -6,8 +6,8 @@ import { test } from "node:test";
 import { startClientFixture } from "../src/harness/client-adapter.ts";
 import { runFamilyAssertions } from "../src/harness/runner.ts";
 import { OWNER_PACKAGE_CASES } from "../src/tests/owner-lifecycle-package.ts";
-import type { LifecycleDefect } from "./fixtures/lifecycle-deployment.ts";
-import { createLifecycleDeployment } from "./fixtures/lifecycle-deployment.ts";
+import type { LifecycleDefect } from "../src/harness/standins/lifecycle-deployment.ts";
+import { createLifecycleDeployment } from "../src/harness/standins/lifecycle-deployment.ts";
 
 const packageMutations: readonly (readonly [LifecycleDefect, readonly string[]])[] = [
   ["package-delete-skips-ended-child", ["P1a-1", "P1a-3"]],

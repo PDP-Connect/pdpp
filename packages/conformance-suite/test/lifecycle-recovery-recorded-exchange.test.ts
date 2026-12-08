@@ -6,8 +6,8 @@ import { it } from "node:test";
 import type { TargetAdapter } from "../src/harness/adapter.ts";
 import { makeContext, runCase } from "../src/harness/runner.ts";
 import { LIFECYCLE_RECOVERY_EVIDENCE_CASES } from "../src/tests/lifecycle-recovery.ts";
-import type { LifecycleDefect } from "./fixtures/lifecycle-deployment.ts";
-import { createLifecycleDeployment } from "./fixtures/lifecycle-deployment.ts";
+import type { LifecycleDefect } from "../src/harness/standins/lifecycle-deployment.ts";
+import { createLifecycleDeployment } from "../src/harness/standins/lifecycle-deployment.ts";
 
 const target = (defect?: LifecycleDefect): TargetAdapter => ({
   baseUrl: "https://fixture.invalid",

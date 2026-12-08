@@ -14,8 +14,8 @@ import { AUTHORIZATION_REVIEW_PRIVACY_CASES } from "../src/tests/authorization-r
 import { LIFECYCLE_RECOVERY_EVIDENCE_CASES } from "../src/tests/lifecycle-recovery.ts";
 import { PROCESSING_REFUSAL } from "../src/tests/processing-refusal.ts";
 import { evaluateApprovalSurface } from "../src/tests/representative-approval.ts";
-import type { LifecycleDefect } from "./fixtures/lifecycle-deployment.ts";
-import { createLifecycleDeployment } from "./fixtures/lifecycle-deployment.ts";
+import type { LifecycleDefect } from "../src/harness/standins/lifecycle-deployment.ts";
+import { createLifecycleDeployment } from "../src/harness/standins/lifecycle-deployment.ts";
 
 const lifecycleTarget = (
   defect: LifecycleDefect | undefined,
