@@ -1,26 +1,60 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { subscribe } from "node:diagnostics_channel";
 import { once } from "node:events";
-import type { AddressInfo, Server, Socket } from "node:net";
+import type { AddressInfo, Server } from "node:net";
+import { Socket } from "node:net";
+
+const LOOPBACK_ADDRESS = "127.0.0.1";
+
+interface LoopbackConnections {
+  readonly accepted: Set<Socket>;
+  readonly clients: Map<number, Socket>;
+}
 
 interface LoopbackRun {
   close?: Promise<void>;
+  readonly connections?: LoopbackConnections;
   error?: Error | undefined;
-  readonly sockets?: Set<Socket>;
 }
 
 const runs = new WeakMap<Server, LoopbackRun>();
+const listeningClients = new Map<number, Map<number, Socket>>();
+
+subscribe("undici:client:connected", (message) => {
+  const { socket } = message as { socket: unknown };
+  if (
+    !(socket instanceof Socket) ||
+    socket.localAddress !== LOOPBACK_ADDRESS ||
+    socket.remoteAddress !== LOOPBACK_ADDRESS
+  ) {
+    return;
+  }
+  const { localPort, remotePort } = socket;
+  const clients = remotePort === undefined ? undefined : listeningClients.get(remotePort);
+  if (!clients || localPort === undefined) {
+    return;
+  }
+  clients.set(localPort, socket);
+  socket.once("close", () => {
+    if (clients.get(localPort) === socket) {
+      clients.delete(localPort);
+    }
+  });
+});
 
 export async function listenLoopback(server: Server, port = 0): Promise<AddressInfo> {
-  const listening = once(server.listen(port, "127.0.0.1"), "listening");
-  const sockets = new Set<Socket>();
-  const run: LoopbackRun = { sockets };
+  const listening = once(server.listen(port, LOOPBACK_ADDRESS), "listening");
+  const accepted = new Set<Socket>();
+  const clients = new Map<number, Socket>();
+  const run: LoopbackRun = { connections: { accepted, clients } };
   runs.set(server, run);
+  let boundPort: number | undefined;
 
   const track = (socket: Socket) => {
-    sockets.add(socket);
-    socket.once("close", () => sockets.delete(socket));
+    accepted.add(socket);
+    socket.once("close", () => accepted.delete(socket));
   };
   const recordError = (error: Error) => {
     run.error ??= error;
@@ -28,6 +62,9 @@ export async function listenLoopback(server: Server, port = 0): Promise<AddressI
   const cleanup = () => {
     server.off("connection", track);
     server.off("error", recordError);
+    if (boundPort !== undefined && listeningClients.get(boundPort) === clients) {
+      listeningClients.delete(boundPort);
+    }
   };
   server.on("connection", track);
   server.on("error", recordError);
@@ -44,6 +81,8 @@ export async function listenLoopback(server: Server, port = 0): Promise<AddressI
 
   const address = server.address();
   if (address && typeof address !== "string") {
+    boundPort = address.port;
+    listeningClients.set(boundPort, clients);
     return address;
   }
   await closeLoopback(server);
@@ -62,6 +101,21 @@ export function closeLoopback(server: Server & { closeAllConnections?: () => voi
   }
   const state = run;
   state.close ??= new Promise((resolve, reject) => {
+    // HTTP close() destroys idle sockets with FIN. Reset tracked sockets first
+    // so completed tests release their connections without leaving them in TIME_WAIT.
+    if (state.connections) {
+      for (const socket of state.connections.accepted) {
+        if (socket.destroyed) {
+          continue;
+        }
+        const clientPort = socket.remotePort;
+        socket.resetAndDestroy();
+        // Undici can reuse a pooled socket before it processes the reset.
+        if (clientPort !== undefined) {
+          state.connections.clients.get(clientPort)?.destroy();
+        }
+      }
+    }
     server.close((error?: NodeJS.ErrnoException) => {
       const failure = error?.code === "ERR_SERVER_NOT_RUNNING" ? state.error : (state.error ?? error);
       if (failure) {
@@ -70,12 +124,7 @@ export function closeLoopback(server: Server & { closeAllConnections?: () => voi
         resolve();
       }
     });
-    // Stop accepting connections first, then interrupt active and idle sockets.
-    if (state.sockets) {
-      for (const socket of state.sockets) {
-        socket.destroy();
-      }
-    } else {
+    if (!state.connections) {
       server.closeAllConnections?.();
     }
   });

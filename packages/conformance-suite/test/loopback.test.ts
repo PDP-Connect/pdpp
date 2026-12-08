@@ -2,8 +2,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import assert from "node:assert/strict";
+import { channel } from "node:diagnostics_channel";
 import { once } from "node:events";
 import { createServer } from "node:http";
+import type { Socket } from "node:net";
 import { connect, createServer as createTcpServer } from "node:net";
 import { test } from "node:test";
 import { closeLoopback, listenLoopback } from "../src/harness/loopback.ts";
@@ -32,6 +34,57 @@ test("closing a loopback server interrupts an active response", { timeout: 2000 
   await interrupted;
 });
 
+test("closing a loopback server resets an idle HTTP connection", { timeout: 2000 }, async (t) => {
+  const server = createServer((_request, outgoing) => outgoing.end());
+  const { port } = await listenLoopback(server);
+  const socket = connect(port, "127.0.0.1");
+  t.after(async () => {
+    socket.destroy();
+    await closeLoopback(server);
+  });
+
+  // Read the empty response on the TCP socket so the HTTP agent cannot mask a reset.
+  const response = Promise.withResolvers<void>();
+  let headers = "";
+  socket.setEncoding("ascii");
+  socket.on("data", (chunk: string) => {
+    headers += chunk;
+    if (headers.includes("\r\n\r\n")) {
+      response.resolve();
+    }
+  });
+  await once(socket, "connect");
+  socket.write("GET / HTTP/1.1\r\nHost: localhost\r\n\r\n");
+  await response.promise;
+
+  const disconnected = assert.rejects(once(socket, "close"), { code: "ECONNRESET" });
+  await Promise.all([closeLoopback(server), disconnected]);
+});
+
+test("closing a loopback server discards its pooled fetch socket before returning", { timeout: 2000 }, async (t) => {
+  const server = createServer((_request, outgoing) => outgoing.end("complete"));
+  const { port } = await listenLoopback(server);
+  const client = Promise.withResolvers<Socket>();
+  const connected = channel("undici:client:connected");
+  const capture = (message: unknown) => {
+    const { socket } = message as { socket: Socket };
+    if (socket.remotePort === port) {
+      client.resolve(socket);
+    }
+  };
+  connected.subscribe(capture);
+  t.after(async () => {
+    connected.unsubscribe(capture);
+    await closeLoopback(server);
+  });
+
+  const response = await fetch(`http://127.0.0.1:${port}`);
+  assert.equal(await response.text(), "complete");
+  const socket = await client.promise;
+  await closeLoopback(server);
+  assert.equal(socket.destroyed, true);
+});
+
 test("a TCP loopback closes idle sockets and can listen again", { timeout: 2000 }, async (t) => {
   const accepted = Promise.withResolvers<void>();
   const server = createTcpServer(() => accepted.resolve());
@@ -42,7 +95,7 @@ test("a TCP loopback closes idle sockets and can listen again", { timeout: 2000 
     socket.destroy();
     await closeLoopback(server);
   });
-  const disconnected = once(socket, "close");
+  const disconnected = assert.rejects(once(socket, "close"), { code: "ECONNRESET" });
   await accepted.promise;
 
   const first = closeLoopback(server);
