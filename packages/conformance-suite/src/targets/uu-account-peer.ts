@@ -77,6 +77,7 @@ export interface PushedAuthorization {
 /** The suite AS stand-in the peer relays the owner's decision from, and how to name UU's source in it. */
 export interface AccountPeerBinding {
   readonly fixtureUrl: string;
+  readonly resourceUrl?: string;
 }
 
 /**
@@ -119,6 +120,7 @@ export interface AccountPeer {
 }
 
 interface StoredPush extends PushedAuthorization {
+  readonly binding?: AccountPeerBinding;
   readonly expiresAt: number;
   readonly requests: readonly {
     readonly challenge: string;
@@ -362,11 +364,12 @@ export async function startAccountPeer(
     return jws(header, payload, fault === "forge" ? unpublished.privateKey : published.privateKey);
   }
 
-  function callback(push: StoredPush, decisions: readonly Decision[]): URL {
+  function callback(push: StoredPush, bound: AccountPeerBinding, decisions: readonly Decision[]): URL {
     const target = new URL(push.redirectUri);
     target.searchParams.set("state", push.state);
-    const real = binding?.fixtureUrl ?? "";
-    target.searchParams.set("iss", fault === "tamper-iss" ? `${origin}${MIXUP_PREFIX}` : real);
+    const issuer = bound.fixtureUrl;
+    const resource = bound.resourceUrl ?? issuer;
+    target.searchParams.set("iss", fault === "tamper-iss" ? `${origin}${MIXUP_PREFIX}` : issuer);
     const approved = decisions.filter(({ code }) => code !== undefined);
     if (approved.length === 0) {
       target.searchParams.set("error", decisions[0]?.error ?? "access_denied");
@@ -380,8 +383,8 @@ export async function startAccountPeer(
       );
       target.searchParams.set("results", Buffer.from(JSON.stringify(results)).toString("base64url"));
     }
-    target.searchParams.set("resource", fault === "tamper-resource" ? `${origin}${MIXUP_PREFIX}` : real);
-    const signed = handoff(push, real, real);
+    target.searchParams.set("resource", fault === "tamper-resource" ? `${origin}${MIXUP_PREFIX}` : resource);
+    const signed = handoff(push, issuer, resource);
     if (signed) {
       target.searchParams.set("handoff", signed);
     }
@@ -396,16 +399,17 @@ export async function startAccountPeer(
       writeJson(response, 400, { error: "invalid_request_uri" });
       return 400;
     }
-    if (!binding) {
+    const bound = push.binding;
+    if (!bound) {
       writeJson(response, 503, { error: "temporarily_unavailable" });
       return 503;
     }
     const decisions: Decision[] = [];
     for (const request of push.requests) {
       // biome-ignore lint/performance/noAwaitInLoops: the owner answers one source at a time, in order.
-      decisions.push(await relay(binding, push, request, diagnose));
+      decisions.push(await relay(bound, push, request, diagnose));
     }
-    response.writeHead(302, { "Cache-Control": "no-store", Location: callback(push, decisions).href }).end();
+    response.writeHead(302, { "Cache-Control": "no-store", Location: callback(push, bound, decisions).href }).end();
     return 302;
   }
 
@@ -423,7 +427,12 @@ export async function startAccountPeer(
       return 400;
     }
     const requestUri = `urn:ietf:params:oauth:request_uri:${randomUUID()}`;
-    const stored: StoredPush = { ...parsed, expiresAt: Date.now() + REQUEST_URI_SECONDS * 1000, requestUri };
+    const stored: StoredPush = {
+      ...parsed,
+      ...(binding ? { binding } : {}),
+      expiresAt: Date.now() + REQUEST_URI_SECONDS * 1000,
+      requestUri,
+    };
     pushes.set(requestUri, stored);
     accepted.push({
       clientId: stored.clientId,

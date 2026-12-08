@@ -42,6 +42,8 @@ export interface ClientFixtureAuthorizationOptions {
   readonly accessTokenSeconds?: number;
   /** Defaults to Date.now. Tests can advance it without waiting. */
   readonly clock?: () => number;
+  /** Optional fixture control for deliberately colliding issuer-local grant identifiers. */
+  readonly grantId?: () => string;
   /** Offer RFC 9126 pushed requests (default true). Core makes PAR a SHOULD, so `false` models a server without it. */
   readonly pushedRequests?: boolean;
   readonly sources?: readonly ClientFixtureSource[];
@@ -177,7 +179,7 @@ export function createFixtureAuthorization(
       grant: {
         ...terms,
         version: "0.1.0",
-        grant_id: randomUUID(),
+        grant_id: (options.grantId ?? randomUUID)(),
         subject: { id: "fixture-subject" },
         client: { client_id: clientId },
         ...(owner.expiresAt ? { expires_at: owner.expiresAt } : {}),

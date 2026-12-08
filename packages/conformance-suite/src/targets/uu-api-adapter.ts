@@ -18,6 +18,8 @@ import type {
   SyncRecord,
 } from "../harness/client-adapter.ts";
 import { registerClientLocalReadback, startClientFixture } from "../harness/client-adapter.ts";
+import type { IssuerBoundClient, LiveIssuerFixture } from "../harness/client-issuer.ts";
+import { useLiveIssuer } from "../harness/client-issuer.ts";
 import { FIXTURE_AS_PATHS, FIXTURE_SELECTION } from "../harness/client-oauth.ts";
 import type { ClientRecordOutput, IsolatedRecordReader } from "../harness/client-record-reader.ts";
 import type { ClientFixtureSource } from "../harness/client-selection.ts";
@@ -579,7 +581,11 @@ export function createUuApiAdapter(
         }
         return found?.status === "revoked" || found?.status === "expired" ? "ended" : undefined;
       };
-      const asPassThroughGrant = (grant: SeededGrant): PassThroughGrant => ({
+      const asPassThroughGrant = (
+        grant: SeededGrant
+      ): PassThroughGrant & {
+        readonly localErasureRecord: () => Promise<PassThroughErasureRecord | undefined>;
+      } => ({
         disconnect: (disposition) => postJson(grant, "disconnect", { disposition }),
         erasureRecord: () => erasureRecordOf(grant),
         grantId: grant.grantId,
@@ -860,6 +866,85 @@ export function createUuApiAdapter(
           { ...second.selection, streams: [{ fields: ["id"], name: "second_stream" }] },
         ]);
       };
+      const openIssuerBoundClient = (): Promise<IssuerBoundClient> => {
+        const second = authorizationResultSources?.[1];
+        const source = sources?.find(({ id }) => id === second?.sourceId);
+        if (!(account && accountPeer && entry && second && source)) {
+          throw missing("A shared fixture source in UU's test catalog for both issuers.");
+        }
+        const held = new Map<string, { grant: SeededGrant; issuer: LiveIssuerFixture; url: string }>();
+        const grantAt = (handle: string) => {
+          const selected = held.get(handle);
+          if (!selected) {
+            throw new Error("The app did not acquire that connection handle.");
+          }
+          return selected;
+        };
+        async function approve(url: string, selection: ClientSelection) {
+          accountPeer?.attach({ fixtureUrl: url });
+          try {
+            return await account?.authorize(selection);
+          } finally {
+            accountPeer?.attach({ fixtureUrl: fixture.url });
+          }
+        }
+        return Promise.resolve({
+          async acquire(url) {
+            const issuer = useLiveIssuer(url, { registration: entry.registration, source });
+            if (!issuer) {
+              throw missing("An unused live issuer fixture for this authorization.");
+            }
+            const result = await approve(url, second.selection);
+            if (!(result?.ok && result.connectionId)) {
+              throw missing(`UU authorization did not return a connection for the issuer (HTTP ${result?.status}).`);
+            }
+            const grantId = issuer.issuedGrantIds().at(-1);
+            if (!grantId) {
+              throw missing("A grant issued to the UU connection by the selected issuer.");
+            }
+            const grant = { connectionId: result.connectionId, grantId };
+            held.set(grant.connectionId, { grant, issuer, url });
+            return { handle: grant.connectionId };
+          },
+          close: () => Promise.resolve(),
+          async queryLifecycle(handle) {
+            const selected = grantAt(handle);
+            const { response } = await callApp(
+              new URL(
+                `/app/api/v1/connections/${encodeURIComponent(selected.grant.connectionId)}/lifecycle`,
+                environment.baseUrl
+              )
+            );
+            return { ok: response.ok, status: response.status };
+          },
+          refresh(handle) {
+            const selected = grantAt(handle);
+            selected.issuer.expireAccess();
+            return readThrough(selected.grant, second.stream);
+          },
+          async reportLifecycle(handle) {
+            const selected = grantAt(handle);
+            selected.issuer.endGrantForReport(selected.grant.grantId);
+            await postJson(selected.grant, "erasure-receipt", { grant_id: selected.grant.grantId, report: "received" });
+          },
+          async reapprove(handle) {
+            const selected = grantAt(handle);
+            const result = await approve(selected.url, {
+              ...second.selection,
+              streams: [{ fields: ["id"], name: second.stream }],
+            });
+            if (!(result?.ok && result.connectionId)) {
+              throw missing(`UU reapproval did not return a connection (HTTP ${result?.status}).`);
+            }
+            const grantId = selected.issuer.issuedGrantIds().at(-1);
+            if (!(grantId && grantId !== selected.grant.grantId)) {
+              throw missing("A new grant from the issuer after UU reapproval.");
+            }
+            held.set(result.connectionId, { ...selected, grant: { connectionId: result.connectionId, grantId } });
+            return { handle: result.connectionId };
+          },
+        });
+      };
       const readerFixture = (selection?: ClientSelection) => {
         if (!(entry && sources)) {
           throw missing(NO_READER);
@@ -874,7 +959,9 @@ export function createUuApiAdapter(
         appFacingOutput: () => appOutput.slice(),
         authorize: account ? account.authorize : () => Promise.reject(missing(NO_AUTHORIZE)),
         ...(account ? { authorizationBroker: { name: "Vana Account" } } : {}),
-        ...(authorizationResultSources && account ? { authorizationResultSources, authorizeSeparateGrants } : {}),
+        ...(authorizationResultSources && account
+          ? { authorizationResultSources, authorizeSeparateGrants, openIssuerBoundClient }
+          : {}),
         coreOperations,
         fixture,
         heldDataPassThrough,

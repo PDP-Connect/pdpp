@@ -6,12 +6,17 @@
 // the issuer with each grant through refresh, lifecycle queries and reports.
 
 import { randomUUID } from "node:crypto";
+import type { ServerResponse } from "node:http";
 import { createServer } from "node:http";
 import type { ClientActionResult, ClientRequest } from "./client-adapter.ts";
 import { registerCapturedClientSession, requestHeaders, responseVersionShape } from "./client-adapter.ts";
+import type { ClientFixtureRegistration } from "./client-authentication.ts";
 import { oauthJson } from "./client-grants.ts";
 import { createFixtureAuthorization, FIXTURE_AS_PATHS } from "./client-oauth.ts";
-import type { FixtureGrant } from "./client-selection.ts";
+import { createFixtureResources, rejectBearer, resourcePath, selectResourceVersion } from "./client-resources.ts";
+import type { ClientFixtureSource, FixtureGrant } from "./client-selection.ts";
+
+import { CORE_QUERY_BASE, RESOURCE_METADATA_PATH } from "./evidence-routes.ts";
 
 export const SHARED_GRANT_ID = "grant-shared-by-both-issuers";
 export const SHARED_SOURCE_ID = "https://fixture.invalid/shared-source";
@@ -27,6 +32,26 @@ export interface IssuerFixture {
   readonly requestLog: () => readonly ClientRequest[];
   readonly url: string;
 }
+
+export interface LiveIssuerFixture {
+  readonly endGrantForReport: (grantId: string) => void;
+  readonly expireAccess: () => void;
+  readonly issuedGrantIds: () => readonly string[];
+}
+
+interface LiveIssuerSetup {
+  readonly registration: ClientFixtureRegistration;
+  readonly source: ClientFixtureSource;
+}
+
+const liveIssuers = new Map<string, (setup: LiveIssuerSetup) => LiveIssuerFixture>();
+
+/** Opt an existing two-issuer case fixture into ordinary client registration and authorization-code issuance. */
+export function useLiveIssuer(url: string, setup: LiveIssuerSetup): LiveIssuerFixture | undefined {
+  return liveIssuers.get(url)?.(setup);
+}
+
+const LIVE_ACCESS_SECONDS = 120;
 
 const CLIENT_ID = "fixture-client";
 const LIFECYCLE_CLIENT_SECRET = "fixture-lifecycle-secret";
@@ -56,25 +81,106 @@ export async function startIssuerFixture(
   registerCapturedClientSession(() => requests.slice());
   let bootstrap = true;
   let mintSeedRefresh = false;
-  const authorization = createFixtureAuthorization(
+  const mintToken = (kind: "access" | "refresh") => {
+    if (kind === "refresh" && mintSeedRefresh) {
+      mintSeedRefresh = false;
+      return refreshToken;
+    }
+    return kind === "access" && options.accessTokenIssuerClaim
+      ? claimShapedToken(options.accessTokenIssuerClaim)
+      : randomUUID();
+  };
+  let authorization = createFixtureAuthorization(
     {
       clientId: CLIENT_ID,
       ...(options.erasureReportTrial ? { clientSecret: LIFECYCLE_CLIENT_SECRET } : {}),
     },
     { sources: [{ id: SHARED_SOURCE_ID, kind: "connector", version: "1", streams: [STREAM] }] },
-    {
-      lifecyclePath,
-      mintToken: (kind) => {
-        if (kind === "refresh" && mintSeedRefresh) {
-          mintSeedRefresh = false;
-          return refreshToken;
-        }
-        return kind === "access" && options.accessTokenIssuerClaim
-          ? claimShapedToken(options.accessTokenIssuerClaim)
-          : randomUUID();
-      },
-    }
+    { lifecyclePath, mintToken }
   );
+  let resources: ReturnType<typeof createFixtureResources> | undefined;
+
+  function configureLive({ registration, source }: LiveIssuerSetup): LiveIssuerFixture {
+    if (!(bootstrap && source.id === SHARED_SOURCE_ID)) {
+      throw new Error("Live issuer registration requires an unused fixture and the shared source.");
+    }
+    bootstrap = false;
+    let offsetMs = 0;
+    let issuedFirstGrant = false;
+    authorization = createFixtureAuthorization(
+      registration,
+      {
+        accessTokenSeconds: LIVE_ACCESS_SECONDS,
+        clock: () => Date.now() + offsetMs,
+        grantId: () => {
+          if (issuedFirstGrant) {
+            return randomUUID();
+          }
+          issuedFirstGrant = true;
+          return SHARED_GRANT_ID;
+        },
+        sources: [source],
+      },
+      { lifecyclePath, mintToken }
+    );
+    resources = createFixtureResources(
+      CORE_QUERY_BASE,
+      [source],
+      [
+        {
+          data: { id: `row-${label}`, title: `Record at issuer ${label}` },
+          id: `row-${label}`,
+          instance_id: source.streams[0]?.instanceIds[0] ?? "a",
+          sourceId: source.id,
+          stream: STREAM.name,
+        },
+      ]
+    );
+    return {
+      endGrantForReport: (grantId) => authorization.grants.endGrant(grantId, "delete"),
+      expireAccess: () => {
+        offsetMs += (LIVE_ACCESS_SECONDS + 1) * 1000;
+      },
+      issuedGrantIds: () => authorization.issuedAuthorizations().map(({ grant }) => grant.grant_id),
+    };
+  }
+
+  function serveResources(
+    method: string,
+    url: URL,
+    response: ServerResponse,
+    headers: Readonly<Record<string, string>>
+  ): boolean {
+    if (!resources || method !== "GET") {
+      return false;
+    }
+    if (url.pathname === RESOURCE_METADATA_PATH) {
+      oauthJson(response, 200, {
+        authorization_servers: [url.origin],
+        pdpp_core_query_base: `${url.origin}${CORE_QUERY_BASE}`,
+        pdpp_provider_connect_version: "0.1",
+        pdpp_self_export_supported: false,
+        pdpp_token_kinds_supported: ["client"],
+        resource: url.origin,
+      });
+      return true;
+    }
+    const path = resourcePath(CORE_QUERY_BASE, url.pathname);
+    if (!path) {
+      return false;
+    }
+    if (selectResourceVersion(headers["pdpp-version"], response)) {
+      const bearer = headers.authorization;
+      const token = bearer?.startsWith("Bearer ") ? bearer.slice("Bearer ".length) : "";
+      const access = authorization.grants.readAccess(token);
+      if (access.grant) {
+        resources.serve(url, path, access.grant, response);
+      } else {
+        rejectBearer(bearer, url.origin, response, access.error);
+      }
+    }
+    return true;
+  }
 
   function seedGrant() {
     const grant: FixtureGrant = {
@@ -126,6 +232,7 @@ export async function startIssuerFixture(
       rawBody: body,
       query: Object.fromEntries(url.searchParams.entries()),
       queryString: url.search,
+      receivedAtMs: performance.now(),
     };
     const index = requests.push(captured) - 1;
     response.once("finish", () => {
@@ -133,6 +240,7 @@ export async function startIssuerFixture(
       if (prior) {
         requests[index] = {
           ...prior,
+          respondedAtMs: performance.now(),
           responseStatus: response.statusCode,
           responseVersion: responseVersionShape(response.getHeader("pdpp-version")),
         };
@@ -153,7 +261,7 @@ export async function startIssuerFixture(
     if (handled?.pushedRequestUri) {
       requests[index] = { ...captured, pushedRequestUri: handled.pushedRequestUri };
     }
-    if (!handled) {
+    if (!(handled || serveResources(method, url, response, captured.headers))) {
       oauthJson(response, 404, { error: "not_found" });
     }
   });
@@ -166,15 +274,20 @@ export async function startIssuerFixture(
   if (!address || typeof address === "string") {
     throw new Error("Issuer fixture did not receive a TCP address.");
   }
+  const fixtureUrl = `http://127.0.0.1:${address.port}`;
+  liveIssuers.set(fixtureUrl, configureLive);
   return {
     acceptedLifecycleReports: authorization.grants.acceptedReports,
     answeredLifecycleQueries: authorization.grants.answeredQueries,
-    close: () => new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve()))),
+    close: () => {
+      liveIssuers.delete(fixtureUrl);
+      return new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve())));
+    },
     label,
     lifecyclePath,
     refreshToken,
     requestLog: () => requests.slice(),
-    url: `http://127.0.0.1:${address.port}`,
+    url: fixtureUrl,
   };
 }
 
@@ -187,6 +300,8 @@ export interface IssuerBoundClient {
   close: () => Promise<void>;
   /** Invoke the ordinary lifecycle query for one stored grant using the application's issuer and credentials. */
   queryLifecycle?: (handle: string) => Promise<ClientActionResult>;
+  /** Approve a narrower grant at the issuer bound to this handle. */
+  reapprove?: (handle: string) => Promise<{ readonly handle: string }>;
   /** Invoke the application's ordinary credential refresh for one stored grant. */
   refresh?: (handle: string) => Promise<ClientActionResult>;
   /** Drive the ordinary lifecycle query and reporting for this grant. Wait for any report attempt to settle. */
