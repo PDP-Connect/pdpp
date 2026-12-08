@@ -177,6 +177,8 @@ const SAFE_FIELDS = [
 export interface TokenLifecycleControls extends FamilyControls {
   /** Interrupt the next accepted RFC 7009 request after applying it and before responding. */
   crashAfterNextRevocation: () => Promise<void>;
+  /** Disable one issued token for lifecycle use, as the AS does after a client-side disablement. */
+  disableLifecycleToken: (token: string) => Promise<void>;
   /** Arrange an owner ending for a synthetic grant. */
   endGrant: (grantId: string, disposition: "keep" | "delete") => Promise<void>;
 }
@@ -227,7 +229,18 @@ export type TokenLifecycleFault =
   | "RS-19"
   | "S10-token-security-10"
   | "S10-token-security-16"
-  | "S10-token-security-17";
+  | "S10-token-security-17"
+  | "7-1714-3"
+  | "7-1720-0"
+  | "7-1720-1"
+  | "7-1731-0"
+  | "7-1739-0"
+  | "7-1739-1"
+  | "D3-1"
+  | "7-1717-0"
+  | "D3-2"
+  | "D3-3"
+  | "7-1748-6";
 export type TokenLifecycleStandIn = StandInFamily<TokenLifecycleFamily, TokenLifecycleControls, TokenLifecycleFault>;
 
 export const TOKEN_LIFECYCLE_FAULTS = [
@@ -247,6 +260,17 @@ export const TOKEN_LIFECYCLE_FAULTS = [
   "S10-token-security-10",
   "S10-token-security-16",
   "S10-token-security-17",
+  "7-1714-3",
+  "7-1720-0",
+  "7-1720-1",
+  "7-1731-0",
+  "7-1739-0",
+  "7-1739-1",
+  "D3-1",
+  "7-1717-0",
+  "D3-2",
+  "D3-3",
+  "7-1748-6",
 ] as const satisfies readonly TokenLifecycleFault[];
 
 export const TOKEN_LIFECYCLE_MEMORY_LIMIT =

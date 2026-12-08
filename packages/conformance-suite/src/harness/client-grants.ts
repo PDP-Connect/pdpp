@@ -70,9 +70,9 @@ interface Refresh {
 
 type Credential = Access | Refresh | Recovery;
 
-export function oauthJson(response: ServerResponse, status: number, body: unknown) {
+export function oauthJson(response: ServerResponse, status: number, body: unknown, contentType = "application/json") {
   response.writeHead(status, {
-    "Content-Type": "application/json",
+    "Content-Type": contentType,
     "Cache-Control": "no-store",
     Pragma: "no-cache",
   });
@@ -285,12 +285,19 @@ export function createFixtureGrants(
     if (!states.every((state) => state !== undefined)) {
       return;
     }
+    // Recovery must stay open for a client whose tokens were disabled; the seeded fault refuses it instead.
+    if (faultEnabled("7-1717-0") && disabled.size > 0) {
+      return;
+    }
     const accessToken = randomUUID();
     credentials.set(digest(accessToken), { kind: "recovery", grants: states, expires: Number.POSITIVE_INFINITY });
+    const recovery = { type: LIFECYCLE_RECOVERY, grant_ids: ids };
     return {
       access_token: accessToken,
       token_type: "Bearer",
-      authorization_details: [{ type: LIFECYCLE_RECOVERY, grant_ids: ids }],
+      authorization_details: faultEnabled("D3-3")
+        ? [recovery, ...states.map((state) => ({ type: DATA_ACCESS, grant: state?.grant }))]
+        : [recovery],
       ...(faultEnabled("AS-47") ? { refresh_token: mintToken("refresh") } : {}),
     };
   }
@@ -327,7 +334,12 @@ export function createFixtureGrants(
   function end(state: GrantState, now: number, disposition?: Disposition, receipt?: string) {
     const at = iso(now);
     const status = readState(state, now);
-    state.ending ??= "ended_at" in status ? status : { read_state: "revoked", ended_at: at };
+    if (state.ending === undefined) {
+      state.ending = "ended_at" in status ? status : { read_state: "revoked", ended_at: at };
+    } else if (faultEnabled("7-1731-0")) {
+      // The first ending is kept; the seeded fault lets a later revocation or disposition move it.
+      state.ending = { read_state: "revoked", ended_at: at };
+    }
     if (disposition && !state.erasure) {
       state.disposition = disposition;
     }
@@ -399,7 +411,8 @@ export function createFixtureGrants(
       return state?.grant.client.client_id === client.id ? state : undefined;
     }
     if (credential.kind === "recovery") {
-      return credential.grants.find(({ grant }) => grant.grant_id === id);
+      // The seeded fault lets a recovery token answer for any grant, not only the approved ones.
+      return faultEnabled("D3-2") ? grants.get(id) : credential.grants.find(({ grant }) => grant.grant_id === id);
     }
     const state = credential.kind === "refresh" ? credential.family.state : credential.state;
     return state.grant.grant_id === id ? state : undefined;
@@ -427,6 +440,24 @@ export function createFixtureGrants(
     return (compareConsentTimes(at, earliest, "date-time") ?? -1) < 0;
   }
 
+  /** Whether a lifecycle request may write, and whether its held-data reply is stale; the seeded faults change both. */
+  function lifecycleAuthority(
+    form: URLSearchParams,
+    query: boolean,
+    credential: Credential | undefined,
+    isCurrent: boolean
+  ) {
+    // The seeded fault echoes a write's entry from before the write was applied.
+    const writeEcho = form.has("pdpp_disposition") && faultEnabled("7-1748-6");
+    const staleAssessment = (query && credential?.kind === "refresh" && faultEnabled("AS-40")) || writeEcho;
+    // The seeded fault refuses a recovery token's writes; its queries are unaffected.
+    const refusedRecovery = faultEnabled("D3-2") && credential?.kind === "recovery";
+    // The seeded fault lets an ended or revoked access token authenticate a write.
+    const endedWriteAccepted = faultEnabled("7-1714-3") && credential !== undefined;
+    const mayWrite = (client.confidential || isCurrent || endedWriteAccepted) && !refusedRecovery;
+    return { staleAssessment, mayWrite };
+  }
+
   function lifecycleAnswers(form: URLSearchParams, now: number) {
     const token = form.get("token");
     const key = token === null ? undefined : digest(token);
@@ -439,8 +470,7 @@ export function createFixtureGrants(
     if (query && faultEnabled("AS-39") && credential?.kind === "access" && !isCurrent) {
       return;
     }
-    const staleAssessment = query && credential?.kind === "refresh" && faultEnabled("AS-40");
-    const mayWrite = client.confidential || isCurrent;
+    const { staleAssessment, mayWrite } = lifecycleAuthority(form, query, credential, isCurrent);
     const grantsAsked = form.getAll("grant_id").map((id) => ({ id, state: lifecycleGrant(id, credential) }));
     if (mayWrite && grantsAsked.some(({ state }) => invalidReportOrder(form, state))) {
       return "invalid_request" as const;
@@ -448,14 +478,34 @@ export function createFixtureGrants(
     return grantsAsked.map(({ id, state }) => lifecycleAnswer(id, form, state, mayWrite, now, staleAssessment));
   }
 
-  function lifecycle(form: URLSearchParams, response: ServerResponse, header?: string) {
-    const now = clock();
-    if (invalidLifecycleForm(form, now, client.confidential)) {
+  /** The seeded fault answers a failed client authentication as 403 rather than the RFC 6749 401. */
+  function refuseLifecycleClient(response: ServerResponse, header?: string) {
+    if (faultEnabled("7-1739-1")) {
+      oauthJson(response, 403, { error: "invalid_client" });
+      return;
+    }
+    invalidClient(response, header);
+  }
+
+  /** A disabled token is refused as invalid_token; the seeded fault answers it as a malformed request. */
+  function refuseUnanswered(form: URLSearchParams, response: ServerResponse) {
+    const disabledToken = disabled.has(digest(form.get("token") ?? ""));
+    if (disabledToken && faultEnabled("D3-1")) {
       oauthJson(response, 400, { error: "invalid_request" });
       return;
     }
+    oauthJson(response, 401, { error: "invalid_token" });
+  }
+
+  function lifecycle(form: URLSearchParams, response: ServerResponse, header?: string) {
+    const now = clock();
+    if (invalidLifecycleForm(form, now, client.confidential)) {
+      // The seeded fault labels the JSON error reply as text, which RFC 6749 Section 5.2 forbids.
+      oauthJson(response, 400, { error: "invalid_request" }, faultEnabled("7-1739-0") ? "text/plain" : undefined);
+      return;
+    }
     if (!client.authenticate(form, header, true)) {
-      invalidClient(response, header);
+      refuseLifecycleClient(response, header);
       return;
     }
     const answers = lifecycleAnswers(form, now);
@@ -464,7 +514,7 @@ export function createFixtureGrants(
       return;
     }
     if (!answers) {
-      oauthJson(response, 401, { error: "invalid_token" });
+      refuseUnanswered(form, response);
       return;
     }
     const answered = answers.filter((answer) => !("error" in answer)).length;
@@ -473,7 +523,14 @@ export function createFixtureGrants(
     } else if (!form.has("pdpp_disposition")) {
       answeredQueries += answered;
     }
-    oauthJson(response, 200, { grants: answers });
+    // The seeded fault returns the entries in reverse order and drops the no-cache Pragma header.
+    const ordered = faultEnabled("7-1720-1") ? [...answers].reverse() : answers;
+    if (faultEnabled("7-1720-0")) {
+      response.writeHead(200, { "Content-Type": "application/json", "Cache-Control": "no-store" });
+      response.end(JSON.stringify({ grants: ordered }));
+      return;
+    }
+    oauthJson(response, 200, { grants: ordered });
   }
 
   function acknowledgeRevocation(response: ServerResponse, recognized: boolean) {

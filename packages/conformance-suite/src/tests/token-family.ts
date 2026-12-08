@@ -245,14 +245,20 @@ async function oauth(family: CapturingTokenFamily) {
   const document = object(metadata.json);
   const { client } = family;
   const endpoint = (name: string) => input(text(document[name]), `RFC 8414 ${name}`);
-  const post = async (name: keyof typeof routes, fields: Record<string, string>, replay = false) => {
+  const post = async (
+    name: keyof typeof routes,
+    fields: FormFields,
+    replay = false,
+    headers: Readonly<Record<string, string>> = client.headers ?? {}
+  ) => {
     const response = await request(family.metadataUrl, endpoint(name), {
       body: new URLSearchParams(fields).toString(),
-      headers: { ...client.headers, "Content-Type": "application/x-www-form-urlencoded" },
+      headers: { ...headers, "Content-Type": "application/x-www-form-urlencoded" },
       method: "POST",
       redirect: "manual",
     });
-    const route = name === "token_endpoint" ? tokenRoute(fields.grant_type, replay) : routes[name];
+    const grantType = Array.isArray(fields) ? undefined : fields.grant_type;
+    const route = name === "token_endpoint" ? tokenRoute(grantType, replay) : routes[name];
     return capture.response(route, response);
   };
   let lastRedemption: Record<string, string> | undefined;
@@ -319,8 +325,14 @@ async function oauth(family: CapturingTokenFamily) {
       post("revocation_endpoint", { client_id: client.id, token, token_type_hint: "refresh_token", ...fields }),
     lifecycle: (id: string, token?: string, fields: Record<string, string> = {}) =>
       post("pdpp_grant_lifecycle_endpoint", { grant_id: id, ...(token && { token }), ...fields }),
+    /** A lifecycle form exactly as given, with optional request headers in place of the client's own. */
+    lifecycleForm: (fields: FormFields, headers?: Readonly<Record<string, string>>) =>
+      post("pdpp_grant_lifecycle_endpoint", fields, false, headers),
   };
 }
+
+/** A form body: a map for single-valued fields, or ordered pairs when a field repeats (grant_id). */
+type FormFields = Readonly<Record<string, string>> | [string, string][];
 
 type OAuth = Awaited<ReturnType<typeof oauth>>;
 
@@ -400,6 +412,7 @@ const PASS_ROUTES: Partial<Record<TokenLifecycleFault, readonly TokenRoute[]>> =
     "RS ordinary read",
   ],
   "RS-19": ["RS ordinary read"],
+  "7-1717-0": ["POST token endpoint (authorization code)", "RS ordinary read"],
 };
 
 /** The first record keys the case and its fault; `alsoObserves` are further records the case observes. */
@@ -1467,6 +1480,479 @@ const inactiveBearer = defineCase("RS-19", "token-family-rejects-unknown-bearer"
   );
 });
 
+/** Two decisions agree only when both do: an observed failure wins, then an undecided part leaves the record open. */
+function decide(...parts: readonly Decision[]): Decision {
+  if (parts.includes("fail")) {
+    return "fail";
+  }
+  return parts.includes("not-verified") ? "not-verified" : "pass";
+}
+
+/** A reply the target could not answer is not verified; otherwise the held condition decides pass or fail. */
+function replyDecision(reply: { readonly status: number }, holds: boolean): Decision {
+  if (reply.status >= 500 || reply.status === 429) {
+    return "not-verified";
+  }
+  return holds ? "pass" : "fail";
+}
+
+const NO_STORE = /\bno-store\b/iu;
+
+/** An introspection that reports the token inactive passes; an undecoded answer is not verified. */
+function activeDecision(active: boolean | undefined): Decision {
+  if (active === undefined) {
+    return "not-verified";
+  }
+  return active ? "fail" : "pass";
+}
+
+/** The RS refuses a recovery token with a bearer invalid_token challenge; rows still returned fail. */
+function recoveryReadDecision(read: Response, readBody: unknown): Decision {
+  if (rows(object(readBody).data).length > 0) {
+    return "fail";
+  }
+  const challenge = read.headers.get("WWW-Authenticate") ?? "";
+  const refused =
+    read.status === 401 &&
+    BEARER_CHALLENGE.test(challenge) &&
+    bearerInvalidToken(challenge) &&
+    object(object(readBody).error).code === "authentication_error";
+  return refused ? "pass" : "not-verified";
+}
+
+/** Judges one decoded lifecycle answer for the requested grant; a refusal or a contrary answer fails. */
+function answerDecision(
+  observation: ReturnType<typeof lifecycleObservation>,
+  holds: (answer: Readonly<Record<string, unknown>>) => boolean
+): Decision {
+  if (!observation.decoded) {
+    return observation.decodedRefusal ? "fail" : "not-verified";
+  }
+  if (!observation.bound) {
+    return "fail";
+  }
+  return holds(observation.answer ?? {}) ? "pass" : "fail";
+}
+
+/** Shape-only outcome for one record's decision; a reply body never enters the outcome. */
+function judgement(
+  source: string,
+  decision: Decision,
+  success: string,
+  failure: string,
+  missingInput: string
+): AssertionOutcome {
+  return decision === "not-verified"
+    ? unresolved(source, missingInput)
+    : observed(source, decision === "pass", success, failure);
+}
+
+const instructionIdOf = (observation: ReturnType<typeof lifecycleObservation>) =>
+  text(object(observation.answer?.erasure).instruction_id);
+
+const JSON_CONTENT = /^\s*application\/json\b/iu;
+const DATA_ACCESS_DETAIL_TYPE = "https://pdpp.dev/data-access";
+
+/**
+ * A write or report made with a token whose grant has ended. The erasure instruction comes from a disposition write made
+ * while the token still authenticates, so no query in this case depends on the query-path faults of AS-39 and AS-40.
+ */
+const endedTokenCannotWrite = defineCase(
+  "7-1714-3",
+  "token-family-ended-token-cannot-write-or-report",
+  async (family) => {
+    const as = await oauth(family);
+    const granted = await issue(family, as);
+    const { capture } = family;
+    const written = lifecycleObservation(
+      await as.lifecycle(granted.id, granted.token, { pdpp_disposition: "delete" }),
+      granted.id
+    );
+    // The write's reply is the usual source; when it omits the erasure, the same token's query reads it.
+    const current =
+      instructionIdOf(written) === undefined
+        ? lifecycleObservation(await as.lifecycle(granted.id, granted.token), granted.id)
+        : written;
+    const instructionId = input(
+      instructionIdOf(current),
+      "Erasure instruction from a disposition write with a current token"
+    );
+    const acceptedAt = input(text(object(current.answer?.erasure).accepted_at), "Erasure acceptance time");
+    const write = lifecycleObservation(
+      await as.lifecycle(granted.id, granted.token, { pdpp_disposition: "delete" }),
+      granted.id
+    );
+    const reportWith = async (kind: "received" | "completed") =>
+      lifecycleObservation(
+        await as.lifecycle(granted.id, granted.token, {
+          report: kind,
+          instruction_id: instructionId,
+          reported_at: acceptedAt,
+        }),
+        granted.id
+      );
+    const received = await reportWith("received");
+    const completed = await reportWith("completed");
+    const reportDecision = decide(lifecycleWriteOutcome(received), lifecycleWriteOutcome(completed));
+    return {
+      byRecord: {
+        "7-1714-3": capture.attach(
+          judgement(
+            "Disposition write with the ended access token",
+            lifecycleWriteOutcome(write),
+            "The ended access token was refused for a disposition write.",
+            "The ended access token authenticated a disposition write.",
+            "A decoded refusal of the disposition write"
+          ),
+          "lifecycle"
+        ),
+        "D5-2": capture.attach(
+          judgement(
+            "Received and completed reports with the ended access token",
+            reportDecision,
+            "Both reports with the ended access token were refused.",
+            "A report with the ended access token was accepted.",
+            "Decoded refusals of the received and completed reports"
+          ),
+          "lifecycle"
+        ),
+        "7-1808-11": capture.attach(
+          judgement(
+            "Data-access reports with the ended access token",
+            reportDecision,
+            "The ended data-access token did not authenticate a report.",
+            "The ended data-access token authenticated a report.",
+            "Decoded refusals of the reports"
+          ),
+          "lifecycle"
+        ),
+      },
+    };
+  },
+  ["D5-2", "7-1808-11"],
+  "per-record"
+);
+
+/** Request-level failures use the RFC 6749 Section 5.2 error response; a disabled token is refused as invalid_token. */
+const requestErrors = defineCase(
+  "7-1739-0",
+  "token-family-request-level-error-responses",
+  async (family) => {
+    input(family.client.authentication === "confidential", "Registered confidential client for a wrong-secret probe");
+    const disable = input(family.controls?.disableLifecycleToken, "Synthetic disable control for a lifecycle token");
+    const as = await oauth(family);
+    const { capture } = family;
+    const granted = await issue(family, as);
+    const malformed = await as.lifecycleForm([]);
+    const wrongSecret = await as.lifecycleForm([["grant_id", granted.id]], {
+      Authorization: `Basic ${Buffer.from(`${encodeURIComponent(family.client.id)}:${encodeURIComponent("synthetic wrong secret")}`).toString("base64")}`,
+    });
+    await disable(granted.token);
+    const disabled = await as.lifecycleForm([
+      ["grant_id", granted.id],
+      ["token", granted.token],
+    ]);
+    const errorCode = (reply: { readonly status: number; readonly json: unknown }, status: number, code: string) =>
+      replyDecision(reply, reply.status === status && object(reply.json).error === code);
+    const errorShape = replyDecision(
+      malformed,
+      malformed.status === 400 &&
+        JSON_CONTENT.test(malformed.headers.get("Content-Type") ?? "") &&
+        text(object(malformed.json).error) !== undefined
+    );
+    return {
+      byRecord: {
+        "7-1739-0": capture.attach(
+          judgement(
+            "Malformed lifecycle request error response",
+            errorShape,
+            "The malformed request got a JSON error response with an error member.",
+            "The malformed request's error response was not a JSON error response with an error member.",
+            "A decoded error response to a malformed request"
+          ),
+          "lifecycle"
+        ),
+        "7-1739-1": capture.attach(
+          judgement(
+            "Malformed request and failed client authentication",
+            decide(errorCode(malformed, 400, "invalid_request"), errorCode(wrongSecret, 401, "invalid_client")),
+            "A malformed request got 400 invalid_request, and failed client authentication got 401 invalid_client.",
+            "A malformed request or failed client authentication got a different status or error code.",
+            "Decoded error responses to a malformed request and a wrong client secret"
+          ),
+          "lifecycle"
+        ),
+        "D3-1": capture.attach(
+          judgement(
+            "Lifecycle query with a token disabled for lifecycle use",
+            errorCode(disabled, 401, "invalid_token"),
+            "The disabled token got 401 invalid_token.",
+            "The disabled token did not get 401 invalid_token.",
+            "A decoded error response to the disabled token"
+          ),
+          "lifecycle"
+        ),
+      },
+    };
+  },
+  ["7-1739-1", "D3-1"],
+  "per-record"
+);
+
+/** Recovery stays open to a client whose lifecycle token was disabled: the exchange succeeds and the recovery token reads nothing. */
+const recoveryOpenAfterDisable = defineCase(
+  "7-1717-0",
+  "token-family-recovery-open-after-token-disable",
+  async (family) => {
+    const end = input(family.controls?.endGrant, "Synthetic owner revocation control");
+    const disable = input(family.controls?.disableLifecycleToken, "Synthetic disable control for a lifecycle token");
+    const as = await oauth(family);
+    const granted = await issue(family, as);
+    await end(granted.id, "keep");
+    await disable(granted.token);
+    const recoveryReply = await as.exchange([{ type: RECOVERY, grant_ids: [granted.id] }]);
+    const recovered = text(object(recoveryReply.json).access_token);
+    if (recoveryReply.status >= 500 || recoveryReply.status === 429) {
+      return unresolved(
+        "Recovery token exchange after the client's token was disabled",
+        `A decoded recovery token response; observed HTTP ${recoveryReply.status}.`
+      );
+    }
+    if (recoveryReply.status !== 200 || recovered === undefined) {
+      return observed(
+        "Recovery token exchange after the client's token was disabled",
+        false,
+        "",
+        "The AS refused lifecycle recovery for a client whose lifecycle token was disabled."
+      );
+    }
+    const read = await family.read(recovered);
+    const body = await family.capture.readBody(read);
+    const challenge = read.headers.get("WWW-Authenticate") ?? "";
+    if (rows(object(body).data).length > 0) {
+      return observed(
+        "Recovery token exchange and ordinary read after the client's token was disabled",
+        false,
+        "",
+        "The recovery token read records."
+      );
+    }
+    return observed(
+      "Recovery token exchange and ordinary read after the client's token was disabled",
+      read.status === 401 &&
+        BEARER_CHALLENGE.test(challenge) &&
+        bearerInvalidToken(challenge) &&
+        object(object(body).error).code === "authentication_error",
+      "The recovery exchange succeeded for the disabled client, and the recovery token got no read access.",
+      "The recovery token was not refused by the resource server for an ordinary read."
+    );
+  }
+);
+
+/** A recovery token answers for approved grants only, is refused for other grants, and its response is not a positive assessment. */
+const recoveryTokenScope = defineCase(
+  "D3-2",
+  "token-family-recovery-token-approved-grants-only",
+  async (family) => {
+    const end = input(family.controls?.endGrant, "Synthetic owner revocation control");
+    const as = await oauth(family);
+    const approved = await issue(family, as);
+    const foreign = await issue(family, as);
+    await end(approved.id, "keep");
+    const { capture } = family;
+    const recoveryReply = await as.exchange([{ type: RECOVERY, grant_ids: [approved.id] }]);
+    const recovered = text(object(recoveryReply.json).access_token);
+    if (
+      recoveryReply.status >= 500 ||
+      recoveryReply.status === 429 ||
+      recoveryReply.status !== 200 ||
+      recovered === undefined
+    ) {
+      const missing = `A decoded recovery token response; observed HTTP ${recoveryReply.status}.`;
+      const open = (source: string) => unresolved(source, missing);
+      return {
+        byRecord: {
+          "D3-2": open("Recovery token queries, write, introspection and read"),
+          "D3-3": open("Recovery token response's authorization details"),
+        },
+      };
+    }
+    const queried = await as.lifecycleForm([
+      ["grant_id", approved.id],
+      ["grant_id", foreign.id],
+      ["token", recovered],
+    ]);
+    const entries = rows(object(queried.json).grants).map(object);
+    // Entries are matched by grant id: the response order is a separate record (7-1720-0).
+    const ownEntry = entries.find((entry) => entry.grant_id === approved.id);
+    const otherEntry = entries.find((entry) => entry.grant_id === foreign.id);
+    const queryDecision = replyDecision(
+      queried,
+      queried.status === 200 &&
+        ownEntry?.grant_id === approved.id &&
+        text(ownEntry.read_state) !== undefined &&
+        otherEntry?.grant_id === foreign.id &&
+        otherEntry?.error === "invalid_grant"
+    );
+    const write = lifecycleObservation(
+      await as.lifecycle(approved.id, recovered, { pdpp_disposition: "delete" }),
+      approved.id
+    );
+    const writeDecision = replyDecision(write, write.decoded && write.bound && write.answer?.error === undefined);
+    const status = tokenObservation(await family.introspect(recovered));
+    const introspectionDecision = activeDecision(status.active);
+    const read = await family.read(recovered);
+    const readBody = await capture.readBody(read);
+    const readDecision = recoveryReadDecision(read, readBody);
+    const positive = rows(object(recoveryReply.json).authorization_details).some(
+      (detail) => object(detail).type === DATA_ACCESS_DETAIL_TYPE
+    );
+    const scopeDecision = decide(queryDecision, writeDecision, introspectionDecision, readDecision);
+    return {
+      byRecord: {
+        "D3-2": capture.attach(
+          judgement(
+            "Recovery token queries, write, introspection and ordinary read",
+            scopeDecision,
+            "The recovery token answered for the approved grant, was refused for the other grant, was inactive for introspection, and was refused by the RS.",
+            "The recovery token answered for a grant outside the approval, refused the approved grant's write, or was not refused by the RS.",
+            "Decoded lifecycle answers, a write reply, an introspection result and an RS refusal"
+          ),
+          "case",
+          ["POST lifecycle endpoint", "Token introspection", "RS ordinary read"]
+        ),
+        "D3-3": capture.attach(
+          judgement(
+            "Recovery token response's authorization details",
+            positive ? "fail" : "pass",
+            "The recovery token response carried no data-access detail, so it is not a positive assessment.",
+            "The recovery token response carried a data-access detail, which is a positive assessment.",
+            "The recovery token response's authorization details"
+          ),
+          "case",
+          ["POST token endpoint (authorization code)"]
+        ),
+      },
+    };
+  },
+  ["D3-3"],
+  "per-record"
+);
+
+/** Lifecycle answers keep the request's order, carry the no-cache headers, and keep the first ending. */
+const lifecycleAnswerAndFirstEnding = defineCase(
+  "7-1720-0",
+  "token-family-lifecycle-answer-shape-and-first-ending",
+  async (family) => {
+    const end = input(family.controls?.endGrant, "Synthetic owner revocation control");
+    const advance = input(family.controls?.advanceTo, "Controlled clock for the later ending attempts");
+    const as = await oauth(family);
+    const first = await issue(family, as);
+    const second = await issue(family, as);
+    await end(first.id, "keep");
+    const { capture } = family;
+    const before = lifecycleObservation(await as.lifecycle(first.id), first.id);
+    input(
+      before.decoded && before.bound && before.answer?.read_state === "revoked",
+      "Ended grant's first lifecycle answer"
+    );
+    const endedAt = epoch(before.answer?.ended_at);
+    const ordered = await as.lifecycleForm([
+      ["grant_id", second.id],
+      ["grant_id", first.id],
+    ]);
+    const entries = rows(object(ordered.json).grants).map(object);
+    const shapeDecision = replyDecision(
+      ordered,
+      ordered.status === 200 &&
+        JSON_CONTENT.test(ordered.headers.get("Content-Type") ?? "") &&
+        NO_STORE.test(ordered.headers.get("Cache-Control") ?? "") &&
+        ordered.headers.get("Pragma")?.trim() === "no-cache"
+    );
+    const orderDecision = replyDecision(
+      ordered,
+      ordered.status === 200 &&
+        Object.keys(object(ordered.json)).join(",") === "grants" &&
+        entries.length === 2 &&
+        entries[0]?.grant_id === second.id &&
+        entries[1]?.grant_id === first.id
+    );
+    await advance(endedAt + 60_000);
+    await as.revoke(first.token, { token_type_hint: "access_token" });
+    const writeReply = await as.lifecycle(first.id, undefined, { pdpp_disposition: "delete" });
+    const write = lifecycleObservation(writeReply, first.id);
+    const after = lifecycleObservation(await as.lifecycle(first.id), first.id);
+    const laterAttempts = (observation: ReturnType<typeof lifecycleObservation>) =>
+      answerDecision(
+        observation,
+        (answer) => answer.read_state === before.answer?.read_state && epoch(answer.ended_at) === endedAt
+      );
+    const instructionAfter = instructionIdOf(after);
+    return {
+      byRecord: {
+        "7-1720-0": capture.attach(
+          judgement(
+            "Lifecycle answer response headers",
+            shapeDecision,
+            "The answer carried application/json, Cache-Control no-store and Pragma no-cache.",
+            "The answer's content type or no-cache headers were missing.",
+            "A decoded lifecycle answer and its headers"
+          ),
+          "lifecycle"
+        ),
+        "7-1720-1": capture.attach(
+          judgement(
+            "Lifecycle answer body for two requested grants",
+            orderDecision,
+            "The body had one grants member with one entry per requested grant, in request order.",
+            "The body's grants entries did not follow the request order or its member set.",
+            "A decoded lifecycle answer for two grants"
+          ),
+          "lifecycle"
+        ),
+        "7-1731-0": capture.attach(
+          judgement(
+            "Ended grant's first ending after later attempts",
+            answerDecision(after, (answer) => epoch(answer.ended_at) === endedAt),
+            "The grant kept the ending time recorded first.",
+            "A later attempt changed the grant's first ending time.",
+            "A decoded lifecycle answer after the later attempts"
+          ),
+          "lifecycle"
+        ),
+        "7-1731-3": capture.attach(
+          judgement(
+            "Later revocation, disposition and lifecycle attempts",
+            decide(laterAttempts(write), laterAttempts(after)),
+            "The later revocation, disposition write and query left read_state and ended_at unchanged.",
+            "A later revocation or disposition write changed read_state or ended_at.",
+            "Decoded lifecycle answers after the later attempts"
+          ),
+          "lifecycle"
+        ),
+        "7-1748-6": capture.attach(
+          judgement(
+            "Entry returned for the disposition write",
+            answerDecision(
+              write,
+              (answer) =>
+                answer.held_data === "erase" &&
+                instructionAfter !== undefined &&
+                instructionIdOf(write) === instructionAfter
+            ),
+            "The write's entry was the lifecycle answer after the write: it held the erasure instruction.",
+            "The write's entry did not reflect the erasure the write recorded.",
+            "A decoded entry for the disposition write"
+          ),
+          "lifecycle"
+        ),
+      },
+    };
+  },
+  ["7-1720-1", "7-1731-0", "7-1731-3", "7-1748-6"],
+  "per-record"
+);
+
 export const TOKEN_LIFECYCLE_CASES: readonly FamilyCase<"tokens">[] = [
   revocationStatus,
   binding,
@@ -1482,6 +1968,11 @@ export const TOKEN_LIFECYCLE_CASES: readonly FamilyCase<"tokens">[] = [
   endedByExpiry,
   bindingsKept,
   inactiveBearer,
+  endedTokenCannotWrite,
+  requestErrors,
+  recoveryOpenAfterDisable,
+  recoveryTokenScope,
+  lifecycleAnswerAndFirstEnding,
 ].map((testCase) => {
   const assessed = judged(testCase);
   return assessed.caseId === "AS-44i/token-family-ended-grant-bindings-kept-while-erasure-is-owed"

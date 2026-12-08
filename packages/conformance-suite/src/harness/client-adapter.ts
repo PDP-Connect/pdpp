@@ -1375,6 +1375,10 @@ async function startFixture(
         authorize.grants.endGrant(grantId, disposition);
         return Promise.resolve();
       },
+      disableLifecycleToken(token) {
+        authorize.grants.disableLifecycleToken(token);
+        return Promise.resolve();
+      },
     },
     fault: authorize.grants.fault,
   };
