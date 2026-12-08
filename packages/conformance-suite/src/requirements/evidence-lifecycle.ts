@@ -511,7 +511,7 @@ export const LIFECYCLE_PROCEDURES: readonly EvidenceProcedure[] = [
   },
   {
     id: "retention-disposal",
-    clauseIds: ["7.24-5", "7.24-6"],
+    clauseIds: ["7.24-5", "7.24-6", "CL-6a"],
     method: "executable-coverage",
     setup:
       "Seed records acquired at different times and one derivative. Advance to each retention ceiling while testing successful qualifying anonymization, incomplete anonymization and deletion.",

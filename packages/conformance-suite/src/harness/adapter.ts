@@ -281,7 +281,7 @@ export interface TargetCapabilities {
   readonly selfExport: boolean;
   /** AS and RS are separate services communicating over RFC 7662. */
   readonly separatedDeployment: boolean;
-  /** `single_use` grants are supported (AS-10). */
+  /** The AS issues `single_use` grants (AS-10), or a client can request one. */
   readonly singleUseGrants: boolean;
   /** Named views are supported at issuance (AS-12, AS-13). */
   readonly views: boolean;

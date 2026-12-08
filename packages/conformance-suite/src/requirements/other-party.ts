@@ -38,6 +38,7 @@ export interface HolderDutyGroup {
 export interface HostedClientDuty {
   readonly basis: string;
   readonly coreLines: readonly string[];
+  readonly declarationSource?: string;
   readonly service?: {
     readonly basis: string;
     readonly caseIds: readonly string[];
@@ -299,7 +300,7 @@ export function otherPartyDuty(
     basis: duty.basis,
     coreLines: duty.coreLines,
     dataHolder: declaration.dataHolder,
-    declarationSource: declaration.source,
+    declarationSource: allocation?.declarationSource ?? declaration.source,
     groupId: group?.id ?? "app",
     groupTitle: group?.title ?? "Duties of the app",
   };
@@ -350,6 +351,56 @@ const stopUse = (line: string) =>
     "UU stops disclosure after learning of authenticated erasure, including the treatment of in-flight reads.",
     [],
     ERASURE_RULING
+  );
+
+const retentionGate = (line: string, id: string) =>
+  sharedDuty(
+    line,
+    "The app applies retention to each acquired record and its derivatives, including the required action at the ceiling.",
+    "UU refuses delivery under the tested malformed retention durations.",
+    [`CL-23/invalid-retention-duration-is-already-due@${id}`]
+  );
+
+const firstUse = (line: string, id: string) =>
+  sharedDuty(
+    line,
+    "The app waits for a positive assessment before first using a copy it holds.",
+    "UU gates delivery on a positive assessment for the grant.",
+    [`CL-20/first-use-requires-a-positive-assessment@${id}`]
+  );
+
+const beforeFurtherUse = (line: string, id: string) =>
+  sharedDuty(
+    line,
+    "The app starts the lifecycle query before using its held copy again and starts a due attempt on resume from suspension or power-off.",
+    "UU starts a lifecycle query on the request path after a read or refresh failure indicating the grant may have ended.",
+    [
+      `CL-9/before-use-after-token-expiry@${id}`,
+      `CL-9/before-use-after-family-loss@${id}`,
+      `CL-9/before-use-after-grant-revoked@${id}`,
+    ]
+  );
+
+const deletionDeadline = (line: string) =>
+  appDuty(
+    line,
+    "The app completes deletion of the data it holds by the first authenticated receipt plus the deletion bound."
+  );
+
+const erasureReceipt = (line: string, ...caseIds: readonly string[]) =>
+  sharedDuty(
+    line,
+    "The app preserves its first receipt and deletion deadline for the data it holds.",
+    "UU records the first authenticated receipt and preserves the deadline on its grant state.",
+    caseIds
+  );
+
+const erasureRecord = (line: string, caseId: string) =>
+  sharedDuty(
+    line,
+    "The app keeps the required records of its own cessation, disposal, exceptions and downstream notifications.",
+    "UU keeps the erasure record for its grant, including recorded receipt and disposition.",
+    [caseId]
   );
 
 export const UU_APP_DUTIES: Readonly<Record<string, HostedClientDuty>> = {
@@ -436,16 +487,26 @@ export const UU_APP_DUTIES: Readonly<Record<string, HostedClientDuty>> = {
   ),
   "6.11-21": projection("1210", "6.11-21"),
   "S11-data-minimization-1": projection("2799", "S11-data-minimization-1"),
-  "CL-21c": sharedDuty(
-    "1599-1604",
-    "The data-holding app runs the schedule and starts a due attempt on resume. UU checks lifecycle inline while serving requests and has no scheduled attempt that can fall due while suspended.",
-    "UU starts a lifecycle query after a read or refresh failure indicating the grant may have ended.",
-    [
-      "CL-9/before-use-after-token-expiry@CL-21c",
-      "CL-9/before-use-after-family-loss@CL-21c",
-      "CL-9/before-use-after-grant-revoked@CL-21c",
-    ]
+  "7.24-4": retentionGate("1847", "7.24-4"),
+  "CL-6a": retentionGate("2625", "CL-6a"),
+  "7-1597-0": firstUse("1597", "7-1597-0"),
+  "CL-20a": firstUse("2639", "CL-20a"),
+  "7-reconciliation-1603": beforeFurtherUse("1603", "7-reconciliation-1603"),
+  "S10-revocation-24": beforeFurtherUse("2787", "S10-revocation-24"),
+  "CL-9c": beforeFurtherUse("2628", "CL-9c"),
+  "CL-21c": beforeFurtherUse("2640", "CL-21c"),
+  "7.18-9": erasureReceipt(
+    "1640",
+    "CL-22/records-first-authenticated-lifecycle-receipt",
+    "CL-22/records-owner-delete-as-first-receipt"
   ),
+  "7.18-10": erasureReceipt("1640", "CL-22/receipt-events-do-not-restart-deletion-deadline"),
+  "CL-22c": erasureReceipt("2641", "CL-22/C4-first-receipt-survives-redelivery@CL-22c"),
+  "C4-2": erasureReceipt("2679", "CL-22/C4-first-receipt-survives-redelivery@C4-2"),
+  "7-erasure-1637": deletionDeadline("1637"),
+  "C4-1": deletionDeadline("2679"),
+  "7.18-18": erasureRecord("1648", "CL-26/instruction-record-matches-observed-events-and-parties"),
+  "CL-26a": erasureRecord("2645", "CL-26/C4-instruction-record-holds-times-parties-and-no-data"),
   "7-1633-0": stopUse("1633"),
   "7.18-6": stopUse("1633"),
   "7.18-7": stopUse("1633"),

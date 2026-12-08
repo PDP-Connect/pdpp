@@ -6,6 +6,7 @@ import type { ClientRequest, ClientSelection, ClientUnderTest } from "../harness
 import { captureClientSessions, registerCapturedClientSession } from "../harness/client-adapter.ts";
 import type { CaseRecords, CaseVerdict, FamilyCase } from "../harness/runner.ts";
 import { fail, pass, unverified } from "../harness/runner.ts";
+import { recordedExample, sampledPass } from "../report/tested-example.ts";
 import { requirementRecord } from "../requirements/records/index.ts";
 import {
   capturedExchangeEvidence,
@@ -227,7 +228,8 @@ async function selection(
 function protocolCase(
   caseId: string,
   ids: readonly [string, ...string[]],
-  run: (client: ClientUnderTest) => Promise<CaseVerdict>
+  run: (client: ClientUnderTest) => Promise<CaseVerdict>,
+  sampledAssertion?: string
 ): FamilyCase<"heldData"> {
   const [first, ...rest] = ids;
   const requirements: CaseRecords = [requirementRecord(first), ...rest.map(requirementRecord)];
@@ -246,11 +248,23 @@ function protocolCase(
             registerCapturedClientSession(() => client.fixture.requestLog().slice(offset));
             return run(client);
           });
-          const observed = capturedExchangeEvidence(sessions).map(({ response }) => ({
+          const exchanges = capturedExchangeEvidence(sessions);
+          const observed = exchanges.map(({ response }) => ({
             source: "Captured peer exchange",
             observation: `The peer fixture recorded HTTP ${response.status}.`,
           }));
-          return outcomeOf(requirements, caseId, result, observed);
+          const verdict = outcomeOf(requirements, caseId, result, observed);
+          if (!(sampledAssertion && verdict.outcome === "pass")) {
+            return verdict;
+          }
+          const example = recordedExample({
+            caseId,
+            assertion: sampledAssertion,
+            evidence: result.evidence ?? exchanges,
+          });
+          return example
+            ? { ...verdict, ...sampledPass([example]) }
+            : { outcome: "not-verified", missingInput: "A recorded exchange from the tested projection example." };
         }
       );
     },
@@ -271,8 +285,11 @@ export const HOSTED_CLIENT_PROTOCOL_CASES: readonly FamilyCase<"heldData">[] = [
   protocolCase("UU/selection-preserves-purpose-description", ["6.L1091-1"], (client) =>
     selection(client, "description")
   ),
-  protocolCase("UU/selection-preserves-explicit-projection", ["6.11-21", "S11-data-minimization-1"], (client) =>
-    selection(client, "projection")
+  protocolCase(
+    "UU/selection-preserves-explicit-projection",
+    ["6.11-21", "S11-data-minimization-1"],
+    (client) => selection(client, "projection"),
+    "The peer received the explicit narrow field projection supplied by the app."
   ),
   protocolCase("UU/selection-relays-retention-terms", ["7-1542-0"], (client) => selection(client, "retention")),
   {

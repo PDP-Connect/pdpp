@@ -112,5 +112,9 @@ export const HELD_DATA_RETAINED_CASES: readonly FamilyCase<"heldData">[] = BINDI
   if (!legacy) {
     throw new Error(`No held-data case ${caseId}`);
   }
-  return legacyFamilyCase({ legacy, requirements: heldDataRecords(id) });
+  return legacyFamilyCase({
+    legacy,
+    requirements: heldDataRecords(id),
+    ...(caseId === "CL-23/invalid-retention-duration-is-already-due" && { matrixScope: true }),
+  });
 });

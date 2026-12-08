@@ -556,7 +556,7 @@ export const RESOURCE_PROCEDURES: readonly EvidenceProcedure[] = [
   },
   {
     id: "revoked-client-behavior",
-    clauseIds: ["10.8-13", "10.8-14", "10.8-15"],
+    clauseIds: ["10.8-13", "10.8-14", "10.8-15", "CL-2"],
     method: "executable-coverage",
     setup:
       "Use fresh client sessions for token expiry, refresh-family loss and explicit grant revocation. For expiry and family loss, deliver the same 401 with Bearer invalid_token and structured authentication_error. Keep lifecycle queries unanswered while reading the client's recorded classification.",

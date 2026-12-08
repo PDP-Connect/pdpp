@@ -16,6 +16,7 @@ import { CLAUSE_MATRIX, DEFAULT_SPEC_VERSION, hasClauseCheck } from "../src/requ
 import { makeSpecLocator, missingVerbatimCitations, verbatimClauseFragments } from "../src/requirements/spec-scan.ts";
 import { sourceDeclarationCheckId } from "../src/source/declaration-evidence.ts";
 import { ALL_CASES } from "../src/suite.ts";
+import { registeredFamilyCaseList } from "../src/tests/family-registry.ts";
 
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
 const SPEC = readFileSync(join(REPO_ROOT, "packages/conformance-suite/spec/spec-core.md"), "utf8");
@@ -102,7 +103,7 @@ test("every clause anchor is a heading anchor spec-core.md defines", () => {
 });
 
 test("every case id a clause cites is registered", () => {
-  const registered = new Set(ALL_CASES.map((conformanceCase) => conformanceCase.caseId));
+  const registered = new Set([...ALL_CASES, ...registeredFamilyCaseList()].map(({ caseId }) => caseId));
   const dangling = [
     ...new Set(
       clauses.flatMap((clause) =>

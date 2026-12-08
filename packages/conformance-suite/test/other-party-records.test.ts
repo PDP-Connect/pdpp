@@ -15,7 +15,7 @@ import { assessPlan, buildAssessmentPlan } from "../src/report/plan.ts";
 import type { AssertionEvidence, AssertionResult } from "../src/report/result.ts";
 import type { RequirementRecord } from "../src/requirements/catalog.ts";
 import type { TargetDeclarations } from "../src/requirements/declared-outcomes.ts";
-import { inapplicabilityProblem } from "../src/requirements/declared-outcomes.ts";
+import { declarationFor, inapplicabilityProblem } from "../src/requirements/declared-outcomes.ts";
 import { HOLDER_DUTY_GROUPS, hostedClientServiceProblem } from "../src/requirements/other-party.ts";
 import { CORE_RECORDS } from "../src/requirements/records/index.ts";
 import { UU_AUDITED_REVISION, uuApiDeclarations } from "../src/targets/uu-api-declarations.ts";
@@ -241,10 +241,122 @@ test("a required statement is a slot with its text; an observed failure under it
   assert.equal(assess("CL-8a", declarations, [fail("case-CL-8a")]).records[0]?.outcome, "fail");
 });
 
-test("UU's plan marks 131 records other party and 16 declared not applicable, leaving no duty of its own unnamed", () => {
+test("UU allocates the same duty consistently across Core body and checklist records", () => {
+  // A Core line can carry several different duties. Match the subclause governed by each
+  // lead-in and the matching checklist sentence, then include the scenario restatements.
+  const twins = [
+    [
+      [323, "4.4-13"],
+      [2622, "CL-3b"],
+    ],
+    [
+      [408, "4.6-11"],
+      [2629, "CL-10a"],
+    ],
+    [
+      [317, "4.4-8"],
+      [2629, "CL-10b"],
+    ],
+    [
+      [319, "4.4-9"],
+      [2624, "CL-5b"],
+    ],
+    [
+      [321, "4.4-12"],
+      [2249, "8.12-13"],
+      [2624, "CL-5a"],
+    ],
+    [
+      [1582, "7.16-1"],
+      [1582, "7.16-2"],
+      [2644, "CL-25a"],
+    ],
+    [
+      [1597, "7-1597-0"],
+      [2639, "CL-20a"],
+    ],
+    [
+      [1603, "7-reconciliation-1603"],
+      [2787, "S10-revocation-24"],
+      [2628, "CL-9c"],
+      [2640, "CL-21c"],
+    ],
+    [
+      [1633, "7-1633-0"],
+      [1633, "7.18-6"],
+      [1633, "7.18-7"],
+      [2641, "CL-22a"],
+    ],
+    [
+      [1637, "7-erasure-1637"],
+      [2679, "C4-1"],
+    ],
+    [
+      [1640, "7.18-9"],
+      [1640, "7.18-10"],
+      [2641, "CL-22c"],
+      [2679, "C4-2"],
+    ],
+    [
+      [1648, "7.18-18"],
+      [2645, "CL-26a"],
+    ],
+    [
+      [1847, "7.24-4"],
+      [2625, "CL-6a"],
+    ],
+    [
+      [1849, "7.24-5"],
+      [2625, "CL-6b"],
+      [2681, "C6-1"],
+    ],
+    [
+      [2644, "CL-25b"],
+      [2670, "P4-1"],
+    ],
+    [
+      [1210, "6.11-21"],
+      [2799, "S11-data-minimization-1"],
+    ],
+  ] as const;
+  for (const pair of twins) {
+    const allocations = pair.map(([line, id]): "app" | "shared" => {
+      const found = record(id);
+      assert.equal(found.coreLine, line, id);
+      const declaration = declarationFor(found, UU_API_DECLARATIONS);
+      assert.equal(declaration?.kind, "other-party", id);
+      return UU_API_DECLARATIONS.hostedClientDuties?.[id]?.service ? "shared" : "app";
+    });
+    assert.equal(new Set(allocations).size, 1, pair.map(([, id]) => id).join(", "));
+  }
+});
+
+test("UU's shared allocations cite the source of the assessed behavior", () => {
+  const facts = UU_API_DECLARATIONS.implementationStatement?.facts;
+  for (const [id, duty] of Object.entries(UU_API_DECLARATIONS.hostedClientDuties ?? {})) {
+    if (duty.service) {
+      assert.ok(duty.declarationSource, id);
+    }
+  }
+  for (const [id, factId] of Object.entries({
+    "6.11-21": "selectionAndApproval",
+    "CL-20a": "deliveryAndSync",
+    "CL-9c": "reconciliation",
+    "CL-22c": "erasureAndDisconnect",
+    "CL-26a": "erasureAndDisconnect",
+    "CL-25a": "erasureAndDisconnect",
+  })) {
+    const declaration = declarationFor(record(id), UU_API_DECLARATIONS);
+    assert.equal(declaration?.kind, "other-party", id);
+    assert.ok(facts?.[factId]?.[0].source, factId);
+    assert.equal(declaration.duty.declarationSource, facts[factId][0].source, id);
+  }
+});
+
+test("UU's plan marks 129 records other party and 16 declared not applicable, leaving no duty of its own unnamed", () => {
   const plan = buildAssessmentPlan({ roles: ["client"], declarations: UU_API_DECLARATIONS });
   const report = assessPlan({ subject, plan, results: [] });
-  assert.equal(report.counts.otherParty, 131);
+  assert.equal(report.counts.otherParty, 129);
   assert.equal(report.counts.notApplicable, 16);
   assert.equal(report.counts.pass, 0);
   assert.equal(report.counts.inScope, 278);

@@ -6,10 +6,13 @@ import { test } from "node:test";
 import type { TokenLifecycleFamily } from "../src/harness/families/tokens.ts";
 import type { FamilyAdapters } from "../src/harness/family.ts";
 import { assertionId, familyPlanItems, runFamilyAssertions } from "../src/harness/runner.ts";
+import { createHeldDataStandIn } from "../src/harness/standins/held-data-stand-in.ts";
+import { createPassThroughStandIn } from "../src/harness/standins/pass-through-client.ts";
 import { assessPlan, buildAssessmentPlan, legacyAssertionResults } from "../src/report/plan.ts";
 import type { AssertionResult, CaseResult, SignedStatement } from "../src/report/result.ts";
 import { CORE_ROLES } from "../src/requirements/catalog.ts";
 import { CORE_RECORDS } from "../src/requirements/records/index.ts";
+import { UU_AUDITED_REVISION, uuApiDeclarations } from "../src/targets/uu-api-declarations.ts";
 import { registeredFamilyCaseList } from "../src/tests/family-registry.ts";
 import { TOKEN_LIFECYCLE_CASES } from "../src/tests/token-family.ts";
 
@@ -419,4 +422,62 @@ test("the assessment plan leaves 72 authorization-server, 141 resource-server an
   // The owner-query family closes seventeen records, including both owner sync arms.
   assert.equal(gaps("resource-server"), 141);
   assert.equal(gaps("client"), 0);
+});
+
+test("family assessments give sampled credit only for the duty actually observed", async () => {
+  const cases = registeredFamilyCaseList();
+  const exampleChecks = [
+    ["CL-2/grant-revocation-stops-further-requests", "CL-2", "pass"],
+    ["CL-3/forwards-cursors-as-opaque-values", "8.12-1", "pass"],
+    ["CL-3/forwards-cursors-as-opaque-values", "CL-3a", "not-verified"],
+    ["4.7-12/evidence-uri-is-not-retrieved-without-a-profile-definition", "CL-16c", "not-verified"],
+    ["4.7-12/evidence-uri-is-not-retrieved-without-a-profile-definition", "4.7-12", "pass"],
+    ["CL-23/invalid-retention-duration-is-already-due", "CL-6a", "not-verified"],
+  ] as const;
+  const families = {
+    client: { families: { heldData: createHeldDataStandIn() } },
+    passThrough: { families: { heldData: createPassThroughStandIn() } },
+  };
+  for (const [caseId, id, expected] of exampleChecks) {
+    const testCase = cases.find((candidate) => candidate.caseId === caseId);
+    assert.ok(testCase, caseId);
+    const fixture = id === "CL-6a" ? families.passThrough : families.client;
+    // biome-ignore lint/performance/noAwaitInLoops: each observation opens its own controlled client session.
+    const results = await runFamilyAssertions(testCase, fixture);
+    const requirement = testCase.requirements.find((candidate) => candidate.id === id);
+    assert.ok(requirement, id);
+    const result = results.find((candidate) => candidate.caseId === assertionId(testCase, requirement));
+    assert.equal(result?.outcome, expected, JSON.stringify(result));
+    if (result.outcome === "pass") {
+      assert.ok(result.testedOn?.[0].exchanges.length, id);
+    } else if (result.outcome === "not-verified") {
+      assert.ok(result.missingInput.includes(`Tested on: ${caseId}`), id);
+    }
+  }
+});
+
+test("the hosted retention verdict names the sampled delivery gate and the app's storage duty", async () => {
+  const caseId = "CL-23/invalid-retention-duration-is-already-due";
+  const testCase = registeredFamilyCaseList().find((candidate) => candidate.caseId === caseId);
+  assert.ok(testCase);
+  const declarations = uuApiDeclarations(UU_AUDITED_REVISION);
+  assert.ok(declarations);
+  const fixture = { families: { heldData: createPassThroughStandIn() }, declarations };
+  const plan = buildAssessmentPlan({ roles: ["client"], declarations });
+  const results = await runFamilyAssertions(testCase, fixture);
+  const report = assessPlan({ plan, results, subject });
+  for (const id of ["CL-6a", "7.24-4"]) {
+    const row = report.records.find(({ record }) => record.id === id);
+    assert.equal(row?.outcome, "pass", id);
+    assert.ok(row.testedOn?.[0].exchanges.length, id);
+    assert.ok(row.assessedPart?.includes("refuses delivery"), id);
+    assert.ok(row.otherParty?.basis.includes("derivatives"), id);
+  }
+
+  fixture.families.heldData.fault("CL-6a");
+  const broken = await runFamilyAssertions(testCase, fixture);
+  assert.deepEqual(
+    broken.map(({ outcome }) => outcome),
+    ["fail", "fail"]
+  );
 });

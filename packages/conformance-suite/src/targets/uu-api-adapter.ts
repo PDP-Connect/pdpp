@@ -47,13 +47,11 @@ const TAG_BYTES = 16;
 const SOURCE_SLUG = "fixture";
 const SOURCE_ID = "https://example.invalid/conformance-source";
 
-/** Encrypt as UU API's `encrypt` does: base64 of iv, auth tag, body (AES-256-GCM). */
 const stampOf = (value: unknown): number | undefined => {
   const time = typeof value === "string" ? Date.parse(value) : Number.NaN;
   return Number.isNaN(time) ? undefined : time;
 };
 
-/** What one grant's lifecycle row says UU API itself recorded about the erasure instruction it holds. */
 /**
  * The sources the stand-in owner can approve: the suite's own sources, with the catalog's declaration of the same source
  * folded in. The suite's fixture source and UU API's test catalog name one source id, and the owner finds a source by id,
@@ -70,6 +68,7 @@ export function fixtureSources(declaration: ClientFixtureSource): readonly Clien
   return [...DEFAULT_SOURCES.filter(({ id }) => id !== declaration.id), merged];
 }
 
+/** What one grant's lifecycle row says UU API itself recorded about the erasure instruction it holds. */
 function erasureRecordFrom(row: Record<string, unknown> | undefined): PassThroughErasureRecord {
   const times = {
     completedAt: stampOf(row?.erasure_completed_at),
@@ -103,6 +102,7 @@ function exceptionOf(value: unknown): PassThroughErasureRecord["exception"] {
   };
 }
 
+/** Match UU API's AES-256-GCM encoding with the IV, authentication tag and ciphertext in base64. */
 export function encryptUuApiToken(plaintext: string, base64Key: string): string {
   const iv = randomBytes(IV_BYTES);
   const cipher = createCipheriv("aes-256-gcm", Buffer.from(base64Key, "base64"), iv);
@@ -1205,7 +1205,8 @@ export function createUuApiAdapter(
       ownerTokens: false,
       selfExport: false,
       separatedDeployment: false,
-      singleUseGrants: false,
+      // The live client path can request a single-use grant from its issuer.
+      singleUseGrants: account !== undefined,
       views: false,
     },
     ...(declarations && { declarations }),

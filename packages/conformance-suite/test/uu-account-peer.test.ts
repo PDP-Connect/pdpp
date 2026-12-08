@@ -32,6 +32,7 @@ import { SUITE_TEST_CATALOG_SOURCE, SUITE_TEST_CATALOG_SOURCES } from "../src/ta
 import { CLIENT_CASES } from "../src/tests/client.ts";
 import { HELD_DATA_CASES } from "../src/tests/held-data.ts";
 import { HELD_DATA_FAMILY_CASES } from "../src/tests/held-data-family.ts";
+import { HOSTED_CLIENT_PROTOCOL_CASES } from "../src/tests/hosted-client-protocol.ts";
 
 const CATALOG_SOURCE = /catalog source this run chose/u;
 const RECORDS_ROUTE = /^\/app\/api\/v1\/connections\/conn_1\/records\/(?<stream>[^/]+)$/u;
@@ -868,6 +869,22 @@ const FIXTURE_CATALOG = {
   source: { slug: "fixture", stream: "fixture_stream", uri: "https://fixture.invalid/source" },
   value: JSON.stringify(SUITE_TEST_CATALOG_SOURCE),
 };
+
+test("an approval through the Account peer records the narrow projection as a tested example", async () => {
+  const { adapter, close } = await arrange(undefined, undefined, FIXTURE_CATALOG);
+  try {
+    assert.equal(adapter.capabilities.singleUseGrants, true);
+    const caseId = "UU/selection-preserves-explicit-projection";
+    const testCase = HOSTED_CLIENT_PROTOCOL_CASES.find((candidate) => candidate.caseId === caseId);
+    assert.ok(testCase);
+    const result = await runFamilyCase(testCase, adapter);
+    assert.equal(result.outcome, "pass", JSON.stringify(result));
+    assert.equal(result.testedOn?.[0].caseId, caseId);
+    assert.ok(result.testedOn?.[0].exchanges.length);
+  } finally {
+    await close();
+  }
+});
 
 test("isolated readers need UU API's test catalog source and name it when it is missing", async () => {
   const { family, close } = await arrange();

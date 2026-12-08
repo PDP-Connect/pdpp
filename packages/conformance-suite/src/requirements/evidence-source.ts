@@ -204,7 +204,7 @@ export const SOURCE_PROCEDURES: readonly EvidenceProcedure[] = [
   },
   {
     id: "client-sync-state",
-    clauseIds: ["4.4-8", "4.4-9", "4.4-12", "4.4-13", "4.4-16", "8.12-1", "8.12-13"],
+    clauseIds: ["4.4-8", "4.4-9", "4.4-12", "4.4-13", "4.4-16", "8.12-1", "8.12-13", "CL-3a"],
     method: "executable-coverage",
     setup:
       "Seed the client with two cached query contexts. Serve paginated sync, an unknown tombstone and then 410 for one context. Serve a paginated replacement from beginning.",
@@ -280,7 +280,7 @@ export const SOURCE_PROCEDURES: readonly EvidenceProcedure[] = [
   },
   {
     id: "client-evidence",
-    clauseIds: ["4.7-9", "4.7-10", "4.7-12", "4.7-31"],
+    clauseIds: ["4.7-9", "4.7-10", "4.7-12", "4.7-31", "CL-16c"],
     method: "executable-coverage",
     profileScope: "Each supported record-evidence type and its defining profile",
     setup:

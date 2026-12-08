@@ -20,6 +20,10 @@ const subject = { id: "Held-data stand-in", version: "0.1", limits: [HELD_DATA_S
 /** Cases that stay Not applicable or Not verified until a registered profile exists: no clean pass, no seeded defect. */
 const CONDITIONAL_ONLY = new Set(["O9a-2"]);
 const PARTIAL_CASE_GAPS: Readonly<Record<string, string>> = {
+  "CL-3/forwards-cursors-as-opaque-values@CL-3a": "An independent checkpoint",
+  "4.7-12/evidence-uri-is-not-retrieved-without-a-profile-definition@CL-16c": "an absent local reference",
+  "CL-23/invalid-retention-duration-is-already-due@CL-6a": "A valid retention ceiling",
+  "CL-23/invalid-retention-duration-is-already-due@7.24-4": "A recorded exchange from the tested example",
   "CL-22/receipt-events-do-not-restart-deletion-deadline": "acknowledgement, forwarding and AS record changes",
   "CL-11/absence-and-completeness-stay-query-local": "incremental tombstone and under contrasting freshness",
 };
@@ -60,7 +64,7 @@ test("every case has a fault and a seeded defect, and every fault has a case", (
   }
 });
 
-test("every case that has a fault passes clean", async () => {
+test("every case with a fault passes clean within its stated coverage", async () => {
   const results = (
     await Promise.all(
       calibrated.map((testCase) => runFamilyAssertions(testCase, { families: { heldData: createHeldDataStandIn() } }))

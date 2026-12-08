@@ -102,6 +102,52 @@ const STATEMENT: ImplementationStatement = {
   },
 };
 
+const DUTIES_BY_FACT = {
+  selectionAndApproval: ["6.L1090-2", "6.L1091-1", "6.11-21", "S11-data-minimization-1", "7-1542-0"],
+  deliveryAndSync: [
+    "4.4-13",
+    "CL-3b",
+    "4.6-11",
+    "CL-10a",
+    "8.L2247c",
+    "8.L2247d",
+    "7-1597-0",
+    "CL-20a",
+    "7.24-4",
+    "CL-6a",
+  ],
+  reconciliation: ["7-reconciliation-1603", "S10-revocation-24", "CL-9c", "CL-21c"],
+  erasureAndDisconnect: [
+    "7.16-1",
+    "7.16-2",
+    "CL-25a",
+    "7-1633-0",
+    "7.18-6",
+    "7.18-7",
+    "CL-22a",
+    "C2-1",
+    "C2-4",
+    "C2-5",
+    "C2-6",
+    "7.18-9",
+    "7.18-10",
+    "CL-22c",
+    "C4-2",
+    "7.18-18",
+    "CL-26a",
+  ],
+};
+const FACT_BY_DUTY = new Map(
+  Object.entries(DUTIES_BY_FACT).flatMap(([factId, ids]) => ids.map((id) => [id, factId] as const))
+);
+const HOSTED_DUTIES = Object.fromEntries(
+  Object.entries(UU_APP_DUTIES).map(([recordId, duty]) => {
+    const factId = FACT_BY_DUTY.get(recordId);
+    const source = factId && STATEMENT.facts[factId]?.[0].source;
+    return [recordId, source ? { ...duty, declarationSource: source } : duty];
+  })
+);
+
 const row = (recordId: string, coreLine: number, condition: string, evidence: Evidence): DeclaredInapplicability => ({
   recordId,
   condition: { coreLine, condition },
@@ -149,7 +195,7 @@ export function uuApiDeclarations(revision: string): TargetDeclarations | undefi
       holdsRecordPayload: false,
       source: CUSTODY[0].source,
     },
-    hostedClientDuties: UU_APP_DUTIES,
+    hostedClientDuties: HOSTED_DUTIES,
     inapplicable: INAPPLICABLE,
   };
 }

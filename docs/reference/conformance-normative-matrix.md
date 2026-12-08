@@ -36,12 +36,12 @@ locked PDPP text. A separate profile or standard requires its own named plan.
 
 ## Totals
 
-Clauses enumerated: **785**.
+Clauses enumerated: **789**.
 
 | MUST clauses | Count |
 | --- | --- |
-| Total | **715** |
-| With an AS, RS or client case | **642** |
+| Total | **719** |
+| With an AS, RS or client case | **646** |
 | With a separate Source declaration check | **12** |
 | With a separate report publisher check | **2** |
 | With a separate profile publisher check | **3** |
@@ -49,7 +49,7 @@ Clauses enumerated: **785**.
 | Without a case · deployment-review | **30** |
 | Without a case · mixed-evidence | **1** |
 
-These counts partition the MUST inventory. Of the clauses with deployment cases, **482** have explicit limits on what those cases establish. Source and publisher checks produce separate receipts. Each implementation result also depends on its role, scope, observed behavior and applicable review.
+These counts partition the MUST inventory. Of the clauses with deployment cases, **487** have explicit limits on what those cases establish. Source and publisher checks produce separate receipts. Each implementation result also depends on its role, scope, observed behavior and applicable review.
 
 ### What each role can demonstrate
 
@@ -59,11 +59,11 @@ These are plan counts before a target runs. Each row includes conditional clause
 | --- | ---: | ---: | ---: | ---: |
 | authorization-server | 371 | 94 | 255 | 22 |
 | resource-server | 201 | 23 | 173 | 5 |
-| client | 128 | 45 | 81 | 2 |
+| client | 132 | 44 | 86 | 2 |
 
 | Level | Clauses |
 | --- | --- |
-| MUST | 715 |
+| MUST | 719 |
 | MAY | 28 |
 | SHOULD | 42 |
 
@@ -71,7 +71,7 @@ These are plan counts before a target runs. Each row includes conditional clause
 | --- | --- |
 | resource-server | 223 |
 | authorization-server | 395 |
-| client | 149 |
+| client | 153 |
 | source-declaration | 25 |
 | profile-publisher | 26 |
 | registry-maintainer | 2 |
@@ -87,7 +87,7 @@ above the clause total.
 | black-box-http | 386 |
 | adapter-observed | 160 |
 | review-only | 80 |
-| client-capture | 134 |
+| client-capture | 138 |
 | declaration-static | 23 |
 | artifact-static | 2 |
 
@@ -1404,7 +1404,7 @@ Submits selection requests using the RFC 9396 `authorization_details` envelope.
 | Clause | Spec line | Level | Observable | Cases | Gap | Evidence procedure |
 | --- | --- | --- | --- | --- | --- | --- |
 | `5.10-1` | 934 | MUST | client-capture | `CL-1/authorization-request-names-only-the-accepted-source` | client · sample. Other client entry points repeat the same no-new-source duty.<br>Checks the authorization requests one fixture client sends for the source it was given: source members, detail members and request parameters. Other client entry points and client-chosen source identifiers are unobserved. | [declaration-authority-selection](#declaration-authority-selection) |
-| `6.11-21` | 1210 | SHOULD | client-capture | — | — | — |
+| `6.11-21` | 1210 | SHOULD | client-capture | `UU/selection-preserves-explicit-projection` | client · distinct. Preserving a requested projection does not establish that the selected data is necessary for the purpose.<br>Observes one service forwarding an explicit narrow projection. The app must establish its data needs separately. | — |
 
 ### CL-2 (client, MUST)
 
@@ -1412,6 +1412,7 @@ Uses access tokens (not raw grants) to authenticate with the resource server.
 
 | Clause | Spec line | Level | Observable | Cases | Gap | Evidence procedure |
 | --- | --- | --- | --- | --- | --- | --- |
+| `CL-2` | 2621 | MUST | client-capture | `CL-2/grant-revocation-stops-further-requests` | client · sample. Other resource operations and access tokens repeat the same authentication duty.<br>Observes one record read bearing the access token that the peer issued before its revocation response. | [revoked-client-behavior](#revoked-client-behavior) |
 | `10.8-14` | 2787 | MUST | client-capture | `CL-2/grant-revocation-stops-further-requests`<br>`CL-9/classification-after-grant-revoked` | client · sample. Other eligible read paths repeat the same stop-requests duty.<br>One immediate retry path and a subsequent ordinary resource read are observed. Other eligible application read paths require their own traces. | [revoked-client-behavior](#revoked-client-behavior) |
 
 ### CL-3 (client, MUST)
@@ -1421,10 +1422,11 @@ Treats `cursor` and `changes_since` tokens as opaque and from distinct token spa
 | Clause | Spec line | Level | Observable | Cases | Gap | Evidence procedure |
 | --- | --- | --- | --- | --- | --- | --- |
 | `4.4-13` | 323 | MUST | client-capture | `CL-3/changes-since-does-not-reuse-next-cursor` | — | — |
-| `8.12-1` | 2219 | MUST | client-capture | `CL-3/forwards-cursors-as-opaque-values` | — | — |
+| `8.12-1` | 2219 | MUST | client-capture | `CL-3/forwards-cursors-as-opaque-values` | client · sample. Other cursor values and list paths repeat the same opaque-cursor duty.<br>One issued page cursor is forwarded unchanged. The wire does not expose internal parsing. | [client-sync-state](#client-sync-state) |
 | `8.12-12` | 2247 | MUST | black-box-http | `RS-6/order-mismatched-cursor-rejected`<br>`RS-21/client-page-cursor-binds-grant-stream-fields-and-order`<br>`RS-21/owner-page-cursor-binds-subject-stream-fields-view-and-order`<br>`RS-21/owner-page-cursor-binds-exact-filter`<br>`CL-32/pins-http-version-through-sync-pagination` | resource-server · distinct. A client that changes its query and restarts pagination without a cursor; the server should see a cursor-free request.<br>client · distinct. A client query change mid-pagination, then a request that carries no cursor.<br>Resource-server cases vary grant or owner subject, stream, fields, owner view, order, a supported owner exact filter, and adding a sync opening input. Same-subject owner scope, changing or removing filters, range or combined filters, filtered pages within sync, expansion, replacing an issued opening checkpoint, and changing the HTTP contract are unobserved. Client-role evidence checks the HTTP contract on continuation. The client hooks do not observe a deliberate query change followed by a cursor-free restart. | [page-and-sync-context](#page-and-sync-context) |
 | `8.L2247c` | 2247 | MUST | client-capture | `CL-3/continuation-keeps-the-context-of-its-cursor` | — | — |
 | `8.L2247d` | 2247 | MUST | client-capture | `CL-3/new-context-restarts-without-a-cursor` | client · statement. The client must state how it changes stream, filter, sort or limit mid-pagination, since its contract has no such control.<br>The peer's request log shows the first read of a new changes_since context carrying no cursor from the session before it. A change of stream, filter, sort or limit is not exercised, because the client contract has no control that changes one of them in the middle of a pagination. | [client-pagination-context](#client-pagination-context) |
+| `CL-3a` | 2622 | MUST | client-capture | `CL-3/forwards-cursors-as-opaque-values` | client · distinct. An independent checkpoint and the separation of the two token spaces also need observation.<br>Observes byte-for-byte forwarding of a single issued page cursor. | [client-sync-state](#client-sync-state) |
 
 ### CL-4 (client, MUST)
 
@@ -1452,6 +1454,7 @@ Honors retention commitments declared in the grant. Counts each record's retenti
 | --- | --- | --- | --- | --- | --- | --- |
 | `7.24-1` | 1833 | MUST | review-only | — | The quoted text carries no RFC 2119 keyword; its MUST level is the Section 9 conformance list's. The spec states outright that PDPP does not technically enforce retention, so no protocol test can exist; Section 9 CL item 6 states it as a client MUST, and the only available evidence is contractual rather than executable. | [retention-contract-review](#retention-contract-review) |
 | `7.24-5` | 1849 | MUST | client-capture | `CL-6/C6-retention-from-first-acquisition`<br>`CL-23/C6-owner-hash-is-identifiable`<br>`CL-29/O8-owner-return-respects-retention` | client · sample. Other storage, version and profile boundaries repeat the same on_expiry duty.<br>Controlled retention applies to raw and derived data. Other storage, version and profile boundaries remain unverified. | [retention-disposal](#retention-disposal) |
+| `CL-6a` | 2625 | MUST | client-capture | `CL-23/invalid-retention-duration-is-already-due` | client · distinct. A valid retention ceiling and the required expiry action on stored records and derivatives also need observation.<br>Observes refusal to use data under malformed durations, with a valid-duration control. | [retention-disposal](#retention-disposal) |
 
 ### CL-7 (client, MUST)
 
@@ -1546,6 +1549,7 @@ Treats an evidence item as absent unless it verifies the item under the profile 
 | Clause | Spec line | Level | Observable | Cases | Gap | Evidence procedure |
 | --- | --- | --- | --- | --- | --- | --- |
 | `4.7-31` | 481 | MUST | client-capture | `CL-16/ignores-unknown-evidence-type-and-role` | client · sample. Other profiles and readers are further instances of the same ignore-unknown duty.<br>Requires a supported evidence profile with independently prepared type and role controls. Other profiles, readers without positive verification controls and other application sinks remain unobserved. | [client-evidence](#client-evidence) |
+| `CL-16c` | 2635 | MUST | client-capture | `4.7-12/evidence-uri-is-not-retrieved-without-a-profile-definition` | client · distinct. Treating an absent local reference as absent is a separate observable duty.<br>Observes no retrieval of a URI in an evidence item whose type has no supported profile. | [client-evidence](#client-evidence) |
 
 ### CL-17 (client, MUST)
 
@@ -1926,7 +1930,7 @@ reports.
 | `4.7-9` | 443 | MUST | client-capture | `4.7-9/unverifiable-binding-supplies-no-provenance` | client · sample. Composed-chain and other failed-binding inputs are further instances of the same no-inference duty.<br>Observes a failed direct binding and an unrecognized type on one record read. Composed resource_server mapping chains (missing or unverifiable mapping item, untrusted mapping attester) and conclusions beyond the application's reported provenance evidence ids remain unobserved. | [client-evidence](#client-evidence) |
 | `4.7-10` | 445 | MUST | client-capture | `4.7-10/delivered-evidence-is-not-verification` | client · sample. Other self-assertion forms are further instances of the same not-verified duty.<br>Observes a self-asserted verification member on items that do not verify, against a verified control. Other self-assertions (a different member name, an absent proof) and client-side quarantine policy remain unobserved. | [client-evidence](#client-evidence) |
 | `4.7-11` | 447 | MUST | black-box-http | `RS-28/served-evidence-stays-inside-record-envelope` | resource-server · sample. Same local-refs rule on owner reads.<br>Inspects evidence on client-token list and detail reads. Seed profile-supported evidence on owner reads to assess that context. | [evidence-binding](#evidence-binding) |
-| `4.7-12` | 447 | MUST | client-capture | `4.7-12/evidence-uri-is-not-retrieved-without-a-profile-definition` | client · sample. Other URI members and the profile-defined branch are instances of the same no-retrieval duty.<br>Observes that no request reaches an absolute URI named in refs of an item whose type the application has no profile for. The branch where a supported profile defines authenticated, integrity-bound retrieval, and URIs under other members, remain unobserved. | [client-evidence](#client-evidence) |
+| `4.7-12` | 447 | MUST | client-capture | `4.7-12/evidence-uri-is-not-retrieved-without-a-profile-definition` | client · sample. Other URI references without a profile definition repeat the same no-retrieval duty.<br>Observes that no request reaches an absolute URI named in refs of an item whose type the application has no profile for. The branch where a supported profile defines authenticated, integrity-bound retrieval, and URIs under other members, remain unobserved. | [client-evidence](#client-evidence) |
 | `4.7-14` | 449 | MUST | black-box-http | `RS-32/field-denial-precedes-source-schema-and-record-reads` | resource-server · distinct. Client exchange: send a malformed fields value, a read on an inactive grant, and an unauthorized stream, and see which refusal returns before the field check.<br>The trace checks the successful prerequisite decisions for an ordinary consented list denial. Syntax refusal, inactive grants, and unauthorized stream branches require separate receipts. | [record-fields](#record-fields) |
 | `4.7-16` | 449 | MUST | black-box-http | `RS-31/mixed-fieldset-refuses-the-whole-read` | resource-server · sample. Same whole-read refusal for mixed fieldsets on other read surfaces.<br>Checks refusal of a mixed fieldset on a list read. | [record-fields](#record-fields) |
 | `4.7-17` | 449 | MUST | black-box-http | `RS-31/mixed-fieldset-refuses-the-whole-read` | resource-server · sample. Same exact-field message rule for other denied sets.<br>Requires exactly the denied generated field identifiers in the message. Free-form prose does not expose a general list of all referenced field names. | [record-fields](#record-fields) |
@@ -2331,6 +2335,8 @@ own evidence record and leaves the automated result unchanged.
 **Applicability evidence.** Record which stream and query contexts the client synchronizes and its stored checkpoint before each run.
 
 - [`4.4-9` (line 319)](../../packages/conformance-suite/spec/spec-core.md#incremental-sync) — client (the condition the clause states holds)
+- [`8.12-1` (line 2219)](../../packages/conformance-suite/spec/spec-core.md#list-records) — client
+- [`CL-3a` (line 2622)](../../packages/conformance-suite/spec/spec-core.md#conformance) — client
 
 ### record-key-wire
 
@@ -2420,6 +2426,7 @@ own evidence record and leaves the automated result unchanged.
 - [`4.7-10` (line 445)](../../packages/conformance-suite/spec/spec-core.md#record-evidence) — client
 - [`4.7-12` (line 447)](../../packages/conformance-suite/spec/spec-core.md#record-evidence) — client
 - [`4.7-31` (line 481)](../../packages/conformance-suite/spec/spec-core.md#record-evidence) — client
+- [`CL-16c` (line 2635)](../../packages/conformance-suite/spec/spec-core.md#conformance) — client
 
 ### evidence-disclosure
 
@@ -4159,6 +4166,7 @@ own evidence record and leaves the automated result unchanged.
 **Applicability evidence.** Record applicable policy, qualifying anonymization criteria and proof of any learned-parameter exception scope.
 
 - [`7.24-5` (line 1849)](../../packages/conformance-suite/spec/spec-core.md#grant-retention) — client
+- [`CL-6a` (line 2625)](../../packages/conformance-suite/spec/spec-core.md#conformance) — client
 
 ### owner-disposition-explanation
 
@@ -4874,6 +4882,7 @@ own evidence record and leaves the automated result unchanged.
 
 **Applicability evidence.** Record fixture reason for inactive status and actual grant liveness separately.
 
+- [`CL-2` (line 2621)](../../packages/conformance-suite/spec/spec-core.md#conformance) — client
 - [`10.8-13` (line 2787)](../../packages/conformance-suite/spec/spec-core.md#revocation) — client
 - [`10.8-14` (line 2787)](../../packages/conformance-suite/spec/spec-core.md#revocation) — client
 - [`10.8-15` (line 2787)](../../packages/conformance-suite/spec/spec-core.md#revocation) — client

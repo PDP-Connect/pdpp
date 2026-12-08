@@ -31,6 +31,7 @@ import { assertCaseScope } from "../report/result.ts";
 import type { ApplicabilityDecision, TopologyCondition } from "../requirements/applicability.ts";
 import { topologyDecision } from "../requirements/applicability.ts";
 import type { RequirementRecord } from "../requirements/catalog.ts";
+import { declarationFor } from "../requirements/declared-outcomes.ts";
 import type { SeededStream, TargetAdapter } from "./adapter.ts";
 import { PreconditionFailed, redactCredentials } from "./adapter.ts";
 import type { ClientUnderTest } from "./client-adapter.ts";
@@ -53,6 +54,12 @@ export interface FamilyCase<Kind extends keyof FamilyAdapters> {
   readonly family: Kind;
   readonly requirements: CaseRecords;
   run: (family: FamilyAdapters[Kind]) => Promise<AssertionOutcome | PerRecordOutcomes>;
+  /** Bound the credit a successful oracle earns for an individual record. */
+  readonly scopePass?: (
+    record: RequirementRecord,
+    outcome: Extract<AssertionOutcome, { outcome: "pass" }>,
+    sharedPart: boolean
+  ) => AssertionOutcome;
   /** Cited records the case's verdict does not judge, each with what the case leaves unobserved. */
   readonly unjudged?: Readonly<Record<string, string>>;
   /**
@@ -188,7 +195,7 @@ export async function runFamilyCase<Kind extends keyof FamilyAdapters>(
  */
 export async function runFamilyAssertions<Kind extends keyof FamilyAdapters>(
   testCase: FamilyCase<Kind>,
-  adapter: Pick<TargetAdapter, "families">
+  adapter: Pick<TargetAdapter, "families" | "declarations">
 ): Promise<readonly AssertionResult[]> {
   const family = adapter.families?.[testCase.family];
   if (!family) {
@@ -263,6 +270,13 @@ export async function runFamilyAssertions<Kind extends keyof FamilyAdapters>(
         missingInput: `Per-record outcome of ${record.id}: ${testCase.caseId} cites ${testCase.requirements.length} records and returned one verdict that does not say which it judges.`,
         cause: "suite",
       };
+    }
+    if (outcome.outcome === "pass" && testCase.scopePass) {
+      const { declarations } = adapter;
+      const allocation = declarations?.hostedClientDuties?.[record.id]?.service;
+      const sharedPart =
+        allocation?.caseIds.includes(caseId) === true && declarationFor(record, declarations)?.kind === "other-party";
+      return recordOutcome(record, caseId, testCase.scopePass(record, outcome, sharedPart));
     }
     return recordOutcome(record, caseId, outcome);
   });

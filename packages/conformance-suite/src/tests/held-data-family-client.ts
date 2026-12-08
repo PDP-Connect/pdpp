@@ -19,6 +19,11 @@ import { heldDataRecords } from "./held-data-family-records.ts";
 import { LIFECYCLE_WIRE_OBSERVATION_CASES } from "./lifecycle-wire-observation.ts";
 
 const STREAM = "fixture_stream";
+const MATRIX_SCOPED_CASES = new Set([
+  "CL-2/grant-revocation-stops-further-requests",
+  "CL-3/forwards-cursors-as-opaque-values",
+  "4.7-12/evidence-uri-is-not-retrieved-without-a-profile-definition",
+]);
 const legacy = (caseId: string): ConformanceCase => {
   const found = CLIENT_CASES.find((candidate) => candidate.caseId === caseId);
   if (!found) {
@@ -232,7 +237,12 @@ if (!recoveryConstruction) {
 
 export const HELD_DATA_CLIENT_CASES: readonly FamilyCase<"heldData">[] = [
   ...BINDINGS.map(([id, caseId, client]) =>
-    legacyFamilyCase({ client, legacy: legacy(caseId), requirements: heldDataRecords(id) })
+    legacyFamilyCase({
+      client,
+      legacy: legacy(caseId),
+      requirements: heldDataRecords(id),
+      ...(MATRIX_SCOPED_CASES.has(caseId) && { matrixScope: true }),
+    })
   ),
   sourceAbsenceCase,
   legacyFamilyCase({ legacy: recoveryConstruction, requirements: heldDataRecords("7.22-2+7.22-2b") }),

@@ -15,6 +15,8 @@ import type { HeldDataClientOptions, HeldDataFamily } from "../harness/families/
 import type { CaseRecords, ConformanceCase, FamilyCase } from "../harness/runner.ts";
 import { makeContext, runCase } from "../harness/runner.ts";
 import type { AssertionEvidence, AssertionOutcome, CaseApplicability, Evidence } from "../report/result.ts";
+import { describeTestedExample, recordedExample, sampledPass } from "../report/tested-example.ts";
+import { clauseById } from "../requirements/matrix.ts";
 import { ReferenceTargetAdapter } from "../targets/reference-adapter.ts";
 import { capturedExchangeEvidence } from "./client-observation.ts";
 import { captureHeldDataReadbacks, finishHeldDataScenario } from "./held-data.ts";
@@ -25,6 +27,8 @@ export interface LegacyBinding {
   /** Options for the family's client. */
   readonly client?: HeldDataClientOptions | undefined;
   readonly legacy: ConformanceCase;
+  /** Apply the limits on the linked matrix rows to the assessment verdict. */
+  readonly matrixScope?: true;
   readonly requirements: CaseRecords;
 }
 
@@ -84,7 +88,12 @@ export function outcomeOf(
   }
 }
 
-export function legacyFamilyCase({ client: options, legacy, requirements }: LegacyBinding): FamilyCase<"heldData"> {
+export function legacyFamilyCase({
+  client: options,
+  legacy,
+  matrixScope,
+  requirements,
+}: LegacyBinding): FamilyCase<"heldData"> {
   return {
     caseId: legacy.caseId,
     family: "heldData",
@@ -92,6 +101,28 @@ export function legacyFamilyCase({ client: options, legacy, requirements }: Lega
     // One scripted scenario states its whole oracle together, so the one verdict it returns
     // judges every record the binding cites. `CASE_JUDGEMENTS` records the same claim per case.
     verdict: "every-record" as const,
+    ...(matrixScope && {
+      scopePass(record, verdict, sharedPart) {
+        const clause = clauseById(record.id);
+        const scope = clause?.caseIds.includes(legacy.caseId) ? clause.partial?.[record.role] : undefined;
+        if (!scope) {
+          return { outcome: "pass", evidence: verdict.evidence };
+        }
+        const sample = scope.scope === "sample" || (scope.scope === "distinct" && sharedPart);
+        if (sample && verdict.testedOn?.length) {
+          return verdict;
+        }
+        const tested =
+          verdict.testedOn?.map(describeTestedExample).join("; ") ??
+          (scope.scope === "distinct" ? `${legacy.caseId} · ${legacy.assertion}` : undefined);
+        const missing = sample ? "A recorded exchange from the tested example." : scope.reason;
+        return {
+          outcome: "not-verified",
+          cause: "suite",
+          missingInput: tested ? `${missing} Tested on: ${tested}` : missing,
+        };
+      },
+    }),
     async run(family: HeldDataFamily) {
       const client = await family.openClient({
         ...options,
@@ -112,20 +143,26 @@ export function legacyFamilyCase({ client: options, legacy, requirements }: Lega
             )
           );
           const { result: captured, evidence: readbacks } = result;
-          const wire = capturedExchangeEvidence(captured.sessions).map(({ response }) => ({
+          const exchanges = capturedExchangeEvidence(captured.sessions);
+          const wire = exchanges.map(({ response }) => ({
             source: "Captured peer exchange",
             observation: `The peer fixture recorded HTTP ${response.status}.`,
           }));
           const verdict = outcomeOf(requirements, legacy.assertion, captured.result, [...readbacks, ...wire]);
-          if ((verdict.outcome !== "pass" && verdict.outcome !== "fail") || !local.length) {
+          if (verdict.outcome !== "pass" && verdict.outcome !== "fail") {
             return verdict;
           }
+          const example =
+            matrixScope && verdict.outcome === "pass"
+              ? recordedExample({ ...captured.result, evidence: captured.result.evidence ?? exchanges })
+              : undefined;
           return {
             ...verdict,
+            ...(example && sampledPass([example])),
             evidence: [
               verdict.evidence[0],
               ...verdict.evidence.slice(1),
-              ...local.map((observation) => ({ source: "UU API synthetic local grant readback", observation })),
+              ...local.map((observation) => ({ source: "Target local grant readback", observation })),
             ],
           };
         }

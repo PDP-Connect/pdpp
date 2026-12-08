@@ -1182,7 +1182,7 @@ const SECTION_4: readonly ClauseEntry[] = [
     partial: {
       client: {
         scope: "sample",
-        reason: "Other URI members and the profile-defined branch are instances of the same no-retrieval duty.",
+        reason: "Other URI references without a profile definition repeat the same no-retrieval duty.",
       },
     },
     caseIds: ["4.7-12/evidence-uri-is-not-retrieved-without-a-profile-definition"],
@@ -4073,7 +4073,16 @@ const SECTION_6: readonly ClauseEntry[] = [
     specAnchor: "#stream-selection-parameters",
     applicability: "always",
     observable: "client-capture",
-    caseIds: [],
+    partial: {
+      client: {
+        scope: "distinct",
+        reason:
+          "Preserving a requested projection does not establish that the selected data is necessary for the purpose.",
+      },
+    },
+    caseIds: ["UU/selection-preserves-explicit-projection"],
+    gapNote:
+      "Observes one service forwarding an explicit narrow projection. The app must establish its data needs separately.",
   },
   {
     clauseId: "6.11-22",
@@ -11214,7 +11223,11 @@ const SECTION_8: readonly ClauseEntry[] = [
     specAnchor: "#list-records",
     applicability: "always",
     observable: "client-capture",
+    partial: {
+      client: { scope: "sample", reason: "Other cursor values and list paths repeat the same opaque-cursor duty." },
+    },
     caseIds: ["CL-3/forwards-cursors-as-opaque-values"],
+    gapNote: "One issued page cursor is forwarded unchanged. The wire does not expose internal parsing.",
   },
   {
     clauseId: "8.12-2",
@@ -12765,6 +12778,79 @@ const SECTION_8: readonly ClauseEntry[] = [
     ],
     gapNote:
       "Success or failure, an authentication challenge, redirection and retry timing are each served to a record read with a body that points elsewhere: a 403 with an unknown code, a 401 invalid_token challenge, a 302 or 307 with Location, and a 429 or 503 with Retry-After. The redirect and retry cases judge what the client sends next and when, from the peer's own request log.",
+  },
+  {
+    clauseId: "CL-2",
+    requirementIds: ["CL-2"],
+    level: "must",
+    role: ["client"],
+    text: "Uses access tokens (not raw grants) to authenticate with the resource server.",
+    specAnchor: "#conformance",
+    applicability: "always",
+    observable: "client-capture",
+    partial: {
+      client: {
+        scope: "sample",
+        reason: "Other resource operations and access tokens repeat the same authentication duty.",
+      },
+    },
+    caseIds: ["CL-2/grant-revocation-stops-further-requests"],
+    gapNote: "Observes one record read bearing the access token that the peer issued before its revocation response.",
+  },
+  {
+    clauseId: "CL-3a",
+    requirementIds: ["CL-3"],
+    level: "must",
+    role: ["client"],
+    text: "Treats `cursor` and `changes_since` tokens as opaque and from distinct token spaces.",
+    specAnchor: "#conformance",
+    applicability: "always",
+    observable: "client-capture",
+    partial: {
+      client: {
+        scope: "distinct",
+        reason: "An independent checkpoint and the separation of the two token spaces also need observation.",
+      },
+    },
+    caseIds: ["CL-3/forwards-cursors-as-opaque-values"],
+    gapNote: "Observes byte-for-byte forwarding of a single issued page cursor.",
+  },
+  {
+    clauseId: "CL-6a",
+    requirementIds: ["CL-6"],
+    level: "must",
+    role: ["client"],
+    text: "Honors retention commitments declared in the grant.",
+    specAnchor: "#conformance",
+    applicability: "always",
+    observable: "client-capture",
+    partial: {
+      client: {
+        scope: "distinct",
+        reason:
+          "A valid retention ceiling and the required expiry action on stored records and derivatives also need observation.",
+      },
+    },
+    caseIds: ["CL-23/invalid-retention-duration-is-already-due"],
+    gapNote: "Observes refusal to use data under malformed durations, with a valid-duration control.",
+  },
+  {
+    clauseId: "CL-16c",
+    requirementIds: ["CL-16"],
+    level: "must",
+    role: ["client"],
+    text: "Treats a local reference to an item that the response does not carry as absent, and retrieves a URI reference only as the type's profile defines.",
+    specAnchor: "#conformance",
+    applicability: "always",
+    observable: "client-capture",
+    partial: {
+      client: {
+        scope: "distinct",
+        reason: "Treating an absent local reference as absent is a separate observable duty.",
+      },
+    },
+    caseIds: ["4.7-12/evidence-uri-is-not-retrieved-without-a-profile-definition"],
+    gapNote: "Observes no retrieval of a URI in an evidence item whose type has no supported profile.",
   },
   {
     clauseId: "CL-20b",
