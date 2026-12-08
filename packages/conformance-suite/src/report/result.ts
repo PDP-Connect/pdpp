@@ -182,7 +182,7 @@ export type RecordOutcome =
 
 /** The one honest outcome of one in-scope Core record. */
 export interface RecordAssessment extends Partial<SampledPass> {
-  /** Account model used by the deciding case; the deployment's duty stays open pending an ownership ruling. */
+  /** Account model used by the deciding case; the deployed duty stays open until the Account change ships. */
   readonly accountModel?: AccountModel;
   /** The part judged in this assessment, when the app's part remains outside it. */
   readonly assessedPart?: string;

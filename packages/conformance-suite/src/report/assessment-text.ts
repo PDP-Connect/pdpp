@@ -80,7 +80,7 @@ const fixtureActions = new Map([
 
 const gapActions = new Map([
   ["stale-declaration", "Review the implementation statement for the assessed revision."],
-  ["account-model", "Resolve the owner ruling and assess the deployed authorization path."],
+  ["account-model", "Deploy the Account change that checks data-access support, then assess the deployed authorization path."],
 ]);
 
 function gapLines(gap: View["roles"][number]["gaps"][number]): string[] {
