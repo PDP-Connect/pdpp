@@ -16,7 +16,7 @@ import { TOKEN_LIFECYCLE_CASES } from "../src/tests/token-family.ts";
 const now = Date.parse("2026-12-01T00:00:00Z");
 
 async function run(testCase: FamilyCase<"tokens">, fault?: TokenLifecycleFault) {
-  const registration = ["AS-25", "AS-44i"].includes(testCase.requirements[0].id)
+  const registration = ["AS-25", "AS-44i", "7-1739-0", "D3-2", "7-1720-0"].includes(testCase.requirements[0].id)
     ? { clientId: "fixture-client", clientSecret: "synthetic + secret" }
     : undefined;
   const peer = await startClientFixture(undefined, registration, undefined, undefined, {
@@ -44,12 +44,21 @@ test("each token and lifecycle case passes on the clean stand-in without PAR", a
   }
 });
 
+/** Cases outside a fault's record set whose own oracle judges the same fact; mirrors test/token-family.test.ts. */
+const OVERLAPS: Partial<Record<TokenLifecycleFault, readonly string[]>> = {
+  "7-1714-3": ["AS-39"],
+  "7-1731-0": ["AS-25"],
+  "D3-3": ["AS-47"],
+};
+
 /** The records a seeded fault fails, where its case cites more than the record the fault is named for. */
 const FAULT_FAILS: Partial<Record<TokenLifecycleFault, readonly string[]>> = {
   "AS-20": ["AS-20", "S10-token-security-18"],
   "S10-token-security-10": ["S10-token-security-10"],
   "S10-token-security-16": ["AS-20", "S10-token-security-16", "S10-token-security-17"],
   "S10-token-security-17": ["AS-20", "S10-token-security-16", "S10-token-security-17"],
+  "7-1714-3": ["7-1714-3", "D5-2", "7-1808-11"],
+  "7-1731-0": ["7-1731-0", "7-1731-3"],
 };
 
 for (const fault of TOKEN_LIFECYCLE_FAULTS) {
@@ -59,15 +68,17 @@ for (const fault of TOKEN_LIFECYCLE_FAULTS) {
       const testCase = TOKEN_LIFECYCLE_CASES[index];
       assert.ok(testCase);
       const cites = testCase.requirements.some(({ id }) => id === fault);
+      const overlapped = (OVERLAPS[fault] ?? []).includes(testCase.requirements[0].id);
       for (const [assertionIndex, result] of resultSet.entries()) {
         const record: RequirementRecord | undefined = testCase.requirements[assertionIndex];
         // The AS-44i fault also changes the retained instruction covered by 7.23-35.
         const named = FAULT_FAILS[fault];
         const appliesToRecord: boolean =
-          testCase.verdict === "per-record"
+          overlapped ||
+          (testCase.verdict === "per-record"
             ? (named ? named.includes(record?.id ?? "") : record?.id === fault) ||
               (fault === "AS-44i" && record?.id === "7.23-35")
-            : cites;
+            : cites);
         const dutyNeedsAnUnobservedProbe = ["AS-9/", "AS-10/", "AS-39/"].some((prefix) =>
           testCase.caseId.startsWith(prefix)
         );

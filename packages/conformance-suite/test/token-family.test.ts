@@ -25,7 +25,7 @@ const object = (value: unknown): Record<string, unknown> =>
 const subject = { id: "Core client peer", version: "0.1", limits: [TOKEN_LIFECYCLE_MEMORY_LIMIT] };
 const plan = TOKEN_LIFECYCLE_CASES.flatMap(familyPlanItems);
 
-const CONFIDENTIAL = new Set(["AS-25", "AS-44i"]);
+const CONFIDENTIAL = new Set(["AS-25", "AS-44i", "7-1739-0", "D3-2", "7-1720-0"]);
 
 async function run(testCase: FamilyCase<"tokens">, fault?: TokenLifecycleFault) {
   const registration = CONFIDENTIAL.has(testCase.requirements[0].id)
@@ -61,7 +61,7 @@ test("each token and lifecycle case passes clean and contributes to a complete s
       JSON.stringify(result)
     );
   }
-  assert.equal(clean.filter(({ outcome }) => outcome === "pass").length, 18);
+  assert.equal(clean.filter(({ outcome }) => outcome === "pass").length, 32);
   assert.equal(clean.filter(({ outcome }) => outcome === "not-verified").length, 3);
   for (const result of clean) {
     if (result.outcome === "pass") {
@@ -84,6 +84,27 @@ const FAULT_FAILS: Partial<Record<TokenLifecycleFault, readonly string[]>> = {
   "S10-token-security-10": ["S10-token-security-10"],
   "S10-token-security-16": ["AS-20", "S10-token-security-16", "S10-token-security-17"],
   "S10-token-security-17": ["AS-20", "S10-token-security-16", "S10-token-security-17"],
+  "7-1714-3": ["7-1714-3", "D5-2", "7-1808-11"],
+  "7-1731-0": ["7-1731-0", "7-1731-3"],
+  "D3-3": ["D3-3"],
+  "7-1720-0": ["7-1720-0"],
+  "7-1720-1": ["7-1720-1"],
+  "7-1739-0": ["7-1739-0"],
+  "7-1739-1": ["7-1739-1"],
+  "D3-1": ["D3-1"],
+  "7-1717-0": ["7-1717-0"],
+  "D3-2": ["D3-2"],
+  "7-1748-6": ["7-1748-6"],
+};
+
+/**
+ * Cases outside a fault's own record set whose oracle truly judges the same fact, so the fault must fail them too.
+ * Each is a single-record case; the stand-in change is a real violation of that case's own record.
+ */
+const OVERLAPS: Partial<Record<TokenLifecycleFault, readonly string[]>> = {
+  "7-1714-3": ["AS-39"], // A retired token that writes is also a retired public query that changed disposition.
+  "7-1731-0": ["AS-25"], // A later attempt that moves the first ending also changes the retired refresh disposition.
+  "D3-3": ["AS-47"], // Data-access detail in the recovery response is a lifecycle-only scope failure.
 };
 
 for (const fault of TOKEN_LIFECYCLE_FAULTS) {
@@ -92,14 +113,19 @@ for (const fault of TOKEN_LIFECYCLE_FAULTS) {
     const report = buildAssessmentReport({ subject, plan, results });
     const failures = [...report.required, ...report.should].filter(({ outcome }) => outcome === "fail");
     const named = FAULT_FAILS[fault];
+    const overlaps = OVERLAPS[fault] ?? [];
     assert.deepEqual(
       failures.map(({ caseId }) => caseId).sort((a, b) => a.localeCompare(b)),
-      TOKEN_LIFECYCLE_CASES.filter((testCase) => cites(testCase, fault))
-        .flatMap(familyPlanItems)
-        .filter(
-          ({ requirement }) =>
-            named?.includes(requirement.id) ??
-            !((fault === "AS-44i" && requirement.id === "7.23-34") || fault === "AS-10" || fault === "AS-35")
+      TOKEN_LIFECYCLE_CASES.filter(
+        (testCase) => cites(testCase, fault) || overlaps.includes(testCase.requirements[0].id)
+      )
+        .flatMap((testCase) =>
+          familyPlanItems(testCase).filter(
+            ({ requirement }) =>
+              overlaps.includes(testCase.requirements[0].id) ||
+              (named?.includes(requirement.id) ??
+                !((fault === "AS-44i" && requirement.id === "7.23-34") || fault === "AS-10" || fault === "AS-35"))
+          )
         )
         .map(({ caseId }) => caseId)
         .sort((a, b) => a.localeCompare(b)),
