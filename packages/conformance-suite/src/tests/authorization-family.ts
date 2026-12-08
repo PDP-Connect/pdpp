@@ -18,12 +18,15 @@ import { AUTHORIZATION_GRANT_CASES, issue } from "./authorization-family-grants.
 import { AUTHORIZATION_PUSHED_REQUEST_CASES } from "./authorization-family-pushed-requests.ts";
 import { AUTHORIZATION_REVIEW_CASES } from "./authorization-family-review.ts";
 import {
+  ACCEPTANCE_INPUT,
   accepted,
+  deferralOutcome,
   defineAuthorizationCase,
   discovery,
   exchangeEvidence,
   input,
   oauth,
+  observeDeferral,
   observed,
   plain,
   publicRefusal,
@@ -179,7 +182,10 @@ export const AUTHORIZATION_CASES: readonly FamilyCase<"authorization">[] = [
     {
       "AS-2a": [0, 1, 2],
       "AS-2b": "Correlated resolution and grant evidence identifying the same retained SourceDeclaration snapshot",
-    }
+    },
+    undefined,
+    // Each probe needs the source declaration to be invalid: an undeclared stream, field and preset (Core 2515).
+    [0, 1, 2]
   ),
   shapeCase(
     ["AS-5a", "AS-5b", "AS-5c"],
@@ -467,7 +473,11 @@ export const AUTHORIZATION_CASES: readonly FamilyCase<"authorization">[] = [
       "6.R1202-1": [2, 4],
       // Core 6.11-14: a time_range on a stream with no consent_time_field (probe 7).
       "6.11-14": [7],
-    }
+    },
+    undefined,
+    // Probes 2 and 4 are a bound of the wrong type for the field, and probe 7 a time_range on a stream with no
+    // consent_time_field. Both need the declaration; the other probes are invalid in their own grammar (Core 2543).
+    [2, 4, 7]
   ),
   // Core 5.3-7: the AS rejects a grant that requests time_range on a stream without a consent_time_field, and one that
   // requests a selection parameter the stream's declaration does not support. Each half has its own valid control, so a
@@ -486,27 +496,45 @@ export const AUTHORIZATION_CASES: readonly FamilyCase<"authorization">[] = [
           (details) => client.submit(details)
         )
       );
-      const probes = await Promise.all(
-        [
-          timed(DATE_RANGE, timeless),
-          [selection({ streams: [{ ...fieldsOnly, resources: ["synthetic-record"] }] })],
-        ].map((details) => client.submit(details))
-      );
-      const [timeRefused, parameterRefused] = await Promise.all(probes.map(publicRefusal));
-      const controlsAccepted = (await Promise.all(controls.map(accepted))).every(Boolean);
+      const probeDetails = [
+        timed(DATE_RANGE, timeless),
+        [selection({ streams: [{ ...fieldsOnly, resources: ["synthetic-record"] }] })],
+      ];
+      const probes = await Promise.all(probeDetails.map((details) => client.submit(details)));
+      // Both probes are invalid only through the stream's declaration: the time_range needs its consent_time_field and
+      // `resources` needs its selection capability. Whose state that acceptance is decides where they are refused.
+      const acceptance = input(family.declarationAcceptance, ACCEPTANCE_INPUT);
+      const controlsAccepted = (await Promise.all(controls.map((control) => accepted(control.clone())))).every(Boolean);
+      const source =
+        "Selection requests that use time_range on a stream with no consent_time_field and resources on a fields-only stream";
+      let verdict: AssertionOutcome;
+      let reviewed: readonly Response[] = [];
+      if (acceptance.scope === "owner") {
+        const observations = await Promise.all(
+          probeDetails.map((details, index) =>
+            observeDeferral(family, client, details, [probes[index] as Response], `Request ${index + 1}`)
+          )
+        );
+        reviewed = observations.flatMap(({ responses }) => responses);
+        verdict = deferralOutcome(
+          observations.map(({ deferral }) => deferral),
+          controlsAccepted,
+          source
+        );
+      } else {
+        const [timeRefused, parameterRefused] = await Promise.all(probes.map(publicRefusal));
+        verdict = observed(
+          source,
+          controlsAccepted && timeRefused === true && parameterRefused === true,
+          "The valid controls were accepted, and both the time_range and the unsupported resources request were refused as invalid.",
+          controlsAccepted
+            ? "The AS accepted a time_range on a stream that declares no consent_time_field, or a resources request on a stream whose declaration supports only fields."
+            : "A valid control was refused, so a refusal of the probes cannot be attributed to the unsupported parameter."
+        );
+      }
       return {
         byRecord: {
-          "5.3-7": withExchangeEvidence(
-            observed(
-              "Selection requests that use time_range on a stream with no consent_time_field and resources on a fields-only stream",
-              controlsAccepted && timeRefused === true && parameterRefused === true,
-              "The valid controls were accepted, and both the time_range and the unsupported resources request were refused as invalid.",
-              controlsAccepted
-                ? "The AS accepted a time_range on a stream that declares no consent_time_field, or a resources request on a stream whose declaration supports only fields."
-                : "A valid control was refused, so a refusal of the probes cannot be attributed to the unsupported parameter."
-            ),
-            await exchangeEvidence(...controls, ...probes)
-          ),
+          "5.3-7": withExchangeEvidence(verdict, await exchangeEvidence(...controls, ...probes, ...reviewed)),
         },
       };
     }),

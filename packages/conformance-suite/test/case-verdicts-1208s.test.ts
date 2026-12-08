@@ -49,7 +49,6 @@ const PATTERN_3 = /rendered final owner review.*\(target\)/u;
 const PATTERN_4 = /time explanation of the final owner review.*\(target\)/u;
 const PATTERN_5 = /phrasing the suite samples.*\(suite\)/u;
 const PATTERN_6 = /omits a field the unprojected read carries/u;
-const PATTERN_7 = /A valid minimum reaches review/u;
 const PATTERN_8 = /A valid control the target accepts: the target refused valid control 7 \(of 8\).*\(target\)/u;
 
 const authorizationCase = (caseId: string) => {
@@ -368,8 +367,12 @@ test("8.L2416a is Not verified when the owner read ignores `fields`", async () =
   assert.match(missing(result), PATTERN_6);
 });
 
-test("a legacy failure keeps its assertion text through credential redaction", () => {
+test("a legacy failure keeps its record's own sentence through credential redaction", () => {
   const plan = buildAssessmentPlan({ roles: ["authorization-server"] });
+  // The minimum case returns one verdict per record, so each linked record's failure reads that record's own sentence.
+  const linked = plan.cases.filter(({ legacy }) => legacy?.caseId === MINIMA);
+  assert.ok(linked.length > 0);
+  const failing = { outcome: "fail", detail: "A variant reached owner review.", evidence: [] } as const;
   const failed = legacyAssertionResults(plan, [
     {
       caseId: MINIMA,
@@ -377,10 +380,17 @@ test("a legacy failure keeps its assertion text through credential redaction", (
       detail: "A variant reached owner review.",
       assertion: legacyCase(MINIMA).assertion,
       evidence: [],
+      byRecord: Object.fromEntries(linked.map(({ requirement }) => [requirement.id, failing])),
     } as never,
-  ]).find((result) => result.outcome === "fail");
-  assert.ok(failed && failed.outcome === "fail");
-  assert.match(redactCredentials(failed.detail), PATTERN_7);
+  ]).filter((result) => result.outcome === "fail");
+  assert.equal(failed.length, linked.length);
+  for (const result of failed) {
+    assert.ok(result.outcome === "fail");
+    const item = linked.find(({ caseId }) => caseId === result.caseId);
+    assert.ok(item);
+    const sentence = item.legacy?.partial?.reason ?? item.requirement.text;
+    assert.ok(redactCredentials(result.detail).includes(sentence), result.detail);
+  }
 });
 
 /** A front that removes `instance_id` from the `fetch_url` the RS injects on the reads `pick` selects. */

@@ -44,6 +44,24 @@ export const DECLARATION_SELECTION_FIXTURE = {
   },
 } as const;
 
+/**
+ * Whose state the acceptance of the fixture's source declaration is. Core 1214 makes private source-declaration
+ * acceptance protected owner state, so a server that holds it per owner must defer every check that needs the declaration
+ * to the owner's review (Core 1220, 1222, 2543), while a server that accepts the declaration for every owner refuses a
+ * request that contradicts it as public invalidity. A run that does not know which holds cannot tell a deferral from an
+ * accepted invalid request, so the records that depend on it are Not verified.
+ */
+export interface DeclarationAcceptance {
+  /** `public`: accepted for every owner. `owner`: accepted privately, per owner. */
+  readonly scope: "public" | "owner";
+  /** Where the fact comes from: the target's own declaration of its registry, or an independent observation. */
+  readonly source: string;
+}
+
+/** What the target must say before a deferral to owner review can be told from an accepted invalid request. */
+export const DECLARATION_ACCEPTANCE_INPUT =
+  "Whose state the acceptance of the fixture source's declaration is (the authorization family's declarationAcceptance): a request that only the declaration makes invalid is refused in public when acceptance is public, and deferred to the owner's review when it is per owner (Core 1220, 1222, 2543), so without it a deferral cannot be told from an accepted invalid request";
+
 /** A declaration display value exactly as rendered, with the language the AS attributed to it (null for none). */
 export interface DeclarationLabel {
   readonly language: string | null;
@@ -319,6 +337,8 @@ export interface SelectionFixture {
   };
   /** Count records in the main stream through an independent owner read. */
   readonly countItems?: () => Promise<number | null>;
+  /** Whose state the acceptance of this fixture's source declaration is. Omit when the target does not say. */
+  readonly declarationAcceptance?: DeclarationAcceptance;
   /** Snapshot the deployment's declaration trust record and its outbound declaration retrieval audit.
    * Read-only; the suite calls it before and after an ordinary request. */
   readonly declarationActivity?: () => Promise<DeclarationActivity | null>;

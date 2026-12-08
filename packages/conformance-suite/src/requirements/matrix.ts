@@ -5297,7 +5297,6 @@ const SECTION_6: readonly ClauseEntry[] = [
     },
     caseIds: [
       "AS-52/private-review-finishes-before-client-denial",
-      "AS-53/minimum-validates-field-members-and-ceiling",
       "AS-53/unmet-required-field-minimum-denies",
       "AS-53/unmet-required-time-minimum-denies",
     ],

@@ -7,7 +7,7 @@ import { createHash, createHmac, randomBytes, randomUUID } from "node:crypto";
 import { clientCredentials } from "../client-authentication.ts";
 import { createFixtureGrants } from "../client-grants.ts";
 import { FIXTURE_AS_PATHS, parseAuthorizationDetails } from "../client-oauth.ts";
-import type { ClientFixtureSource, Detail, FixtureGrant } from "../client-selection.ts";
+import type { ClientFixtureSource, ClientFixtureStream, Detail, FixtureGrant } from "../client-selection.ts";
 import { approveDetail, DATA_ACCESS, LIFECYCLE_RECOVERY, object, validDataAccessDetail } from "../client-selection.ts";
 import type {
   AuthorizationFault,
@@ -155,6 +155,65 @@ function meetsPublicCapabilities(detail: Detail, declaration: ClientFixtureSourc
     };
     return approveDetail({ ...base, streams: [{ ...stream, necessity: "required" }] }, [publicShape], {}) !== undefined;
   });
+}
+
+/**
+ * The declaration widened to hold whatever the request itself says about it: a stream, a field, a preset, a consent time
+ * type or resource selection the request names. A request that fails the declaration but passes this widened one is
+ * invalid only because of the declaration, which a server that holds acceptance per owner cannot decide in public
+ * (Core 1220, 1222). A request that fails both is invalid in its own grammar: unknown members, a missing or reversed
+ * bound, an impossible date, mixed bound types.
+ */
+function widenedToRequest(detail: Detail, declaration: ClientFixtureSource): ClientFixtureSource {
+  const streams = [...declaration.streams];
+  for (const entry of Array.isArray(detail.streams) ? detail.streams : []) {
+    const request = object(entry);
+    const name = request?.name;
+    if (!request || typeof name !== "string" || name === "*") {
+      continue;
+    }
+    const index = streams.findIndex((member) => member.name === name);
+    streams.splice(index < 0 ? streams.length : index, index < 0 ? 0 : 1, widenedStream(streams[index], name, request));
+  }
+  const preset = detail.selection_preset;
+  const undeclaredPreset = typeof preset === "string" && !declaration.presets?.[preset];
+  return {
+    ...declaration,
+    streams,
+    ...(undeclaredPreset
+      ? { presets: { ...declaration.presets, [preset]: [{ name: FIXTURE.stream, fields: [FIXTURE.minimum] }] } }
+      : {}),
+  };
+}
+
+/** The time type the request's own bounds are written in, or none when it bounds nothing. */
+function askedTimeType(request: Detail): "date" | "date-time" | undefined {
+  const bound = object(request.time_range) ?? object(object(request.minimum)?.time_range);
+  const sample = bound?.since ?? bound?.until;
+  if (typeof sample !== "string") {
+    return;
+  }
+  return sample.includes("T") ? "date-time" : "date";
+}
+
+/** One declared stream widened to hold the fields, time type and selection the request names of it. */
+function widenedStream(declared: ClientFixtureStream | undefined, name: string, request: Detail): ClientFixtureStream {
+  const { resourceSelection: _resources, ...base } = declared ?? {
+    name,
+    fields: [FIXTURE.floor],
+    requiredFields: [FIXTURE.floor],
+    instanceIds: ["instance-a"],
+  };
+  const named = [request.fields, object(request.minimum)?.fields]
+    .flatMap((fields) => (Array.isArray(fields) ? fields : []))
+    .filter((member): member is string => typeof member === "string");
+  const type = askedTimeType(request);
+  const timeField = base.consentTime?.field ?? "widened_time";
+  return {
+    ...base,
+    fields: [...new Set([...base.fields, ...named, ...(type ? [timeField] : [])])],
+    ...(type ? { consentTime: { field: timeField, type } } : {}),
+  };
 }
 
 function detailRequestsMinimum(detail: Detail | undefined): boolean {
@@ -443,6 +502,18 @@ function redirect(params: URLSearchParams, fields: Record<string, string>, heade
 }
 
 export interface AuthorizationStandInOptions {
+  /**
+   * Calibration faults for `declarationAcceptance: "owner"`. `leaks-error` decides the declaration-dependent check in
+   * public and tells the client `invalid_authorization_details`. `approves-in-review` defers the check and then lets the
+   * owner approve what the declaration cannot support.
+   */
+  readonly acceptanceFault?: "leaks-error" | "approves-in-review";
+  /**
+   * Whose state the acceptance of the fixture source's declaration is. `public` (the default) refuses a request that
+   * contradicts the declaration as `invalid_authorization_details`. `owner` keeps acceptance as private owner state, so
+   * the same request is deferred to the owner's review and refused there as `access_denied` (Core 1220, 1222).
+   */
+  readonly declarationAcceptance?: "public" | "owner";
   /** What the stand-in claims about its deployment. Defaults to a production claim; `null` makes no claim. */
   readonly deploymentPurpose?: "production" | "test" | null;
   /** Offer RFC 9126 pushed requests. Core makes PAR a SHOULD, so `false` models a conformant server that has none. */
@@ -544,6 +615,10 @@ export function createAuthorizationStandIn(
     }));
   }
 
+  /** Requests whose declaration-dependent check was deferred to the owner's review. */
+  const deferredToReview = new WeakSet<Detail>();
+  const defersToOwner = options.declarationAcceptance === "owner" && options.acceptanceFault !== "leaks-error";
+
   // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: Binding envelope and selection checks return one public validity decision.
   function prepareDetails(params: URLSearchParams, declaration = currentDeclaration): Detail | undefined {
     const entries = parseAuthorizationDetails(params.get("authorization_details") ?? "") ?? [];
@@ -592,8 +667,12 @@ export function createAuthorizationStandIn(
     if (!validDataAccessDetail(supportedRequest ? withoutRequest : checked)) {
       return;
     }
+    let deferred = false;
     if (fault !== "5.3-7" && requestsUnsupportedParameter(checked, declaration)) {
-      return;
+      if (!defersToOwner) {
+        return;
+      }
+      deferred = true;
     }
     if (fault === "AS-6a" && !String(checked.purpose_code).startsWith("https://pdpp.dev/purpose/")) {
       return;
@@ -606,7 +685,13 @@ export function createAuthorizationStandIn(
       object(checked.source)?.id === declaration.id &&
       !meetsPublicCapabilities(checked, declaration, fault === "AS-2a")
     ) {
-      return;
+      if (!(defersToOwner && meetsPublicCapabilities(checked, widenedToRequest(checked, declaration), false))) {
+        return;
+      }
+      deferred = true;
+    }
+    if (deferred) {
+      deferredToReview.add(checked);
     }
     return checked;
   }
@@ -867,6 +952,10 @@ export function createAuthorizationStandIn(
     async publicRegistrationInventory() {
       return structuredClone({ clients: registrations, privateValues });
     },
+    declarationAcceptance: {
+      scope: options.declarationAcceptance ?? "public",
+      source: "stand-in declaration registry",
+    },
     ...(options.deploymentPurpose !== null && {
       deployment: { purpose: options.deploymentPurpose ?? "production", source: "stand-in deployment declaration" },
     }),
@@ -932,7 +1021,7 @@ export function createAuthorizationStandIn(
           : [];
       const { processing_permissions: _set, ...withoutPermissions } = detail;
       const approvable = supportedPermissions.length > 0 ? withoutPermissions : detail;
-      const requested =
+      const asked =
         fault === "AS-30a" && Array.isArray(approvable.streams)
           ? {
               ...approvable,
@@ -942,32 +1031,41 @@ export function createAuthorizationStandIn(
               }),
             }
           : approvable;
+      // The approves-in-review fault lets the owner approve a deferred request by granting a stream the declaration supports.
+      const requested =
+        options.acceptanceFault === "approves-in-review" && deferredToReview.has(detail)
+          ? { ...asked, streams: [{ name: FIXTURE.stream, fields: [FIXTURE.minimum] }], selection_preset: undefined }
+          : asked;
       // The minimum exchange: a request with a minimum, approved by an owner who declined an optional stream.
       const minimumExchange =
         detailRequestsMinimum(detail) && Object.values(choice.streams ?? {}).some((decision) => decision === null);
-      const terms = approveDetail(requested, ownerSources, {
-        chooseStream: (_request, stream) => {
-          // The 6.11-1a and 6.11-1b faults keep an optional stream the owner declined, when the request has a minimum.
-          // The 4.3-6a fault keeps the declined optional stream the same way; the 4.3-6b fault keeps a declined
-          // required stream, so issuance proceeds without it being granted.
-          const chosen = choice.streams?.[stream.name];
-          if (
-            chosen === null &&
-            minimumExchange &&
-            (fault === "6.11-1a" || fault === "6.11-1b") &&
-            stream.name === FIXTURE.optional
-          ) {
-            return;
-          }
-          if (chosen === null && fault === "4.3-6a" && stream.name === FIXTURE.optional) {
-            return;
-          }
-          if (chosen === null && fault === "4.3-6b" && stream.name === FIXTURE.stream) {
-            return;
-          }
-          return chosen;
-        },
-      });
+      // The owner's review performs the check the public step deferred: a stream whose declaration lacks the selection parameter.
+      const unsupportedHere = fault !== "5.3-7" && requestsUnsupportedParameter(requested, declaration);
+      const terms = unsupportedHere
+        ? undefined
+        : approveDetail(requested, ownerSources, {
+            chooseStream: (_request, stream) => {
+              // The 6.11-1a and 6.11-1b faults keep an optional stream the owner declined, when the request has a minimum.
+              // The 4.3-6a fault keeps the declined optional stream the same way; the 4.3-6b fault keeps a declined
+              // required stream, so issuance proceeds without it being granted.
+              const chosen = choice.streams?.[stream.name];
+              if (
+                chosen === null &&
+                minimumExchange &&
+                (fault === "6.11-1a" || fault === "6.11-1b") &&
+                stream.name === FIXTURE.optional
+              ) {
+                return;
+              }
+              if (chosen === null && fault === "4.3-6a" && stream.name === FIXTURE.optional) {
+                return;
+              }
+              if (chosen === null && fault === "4.3-6b" && stream.name === FIXTURE.stream) {
+                return;
+              }
+              return chosen;
+            },
+          });
       const pairwiseSubject = fault === "AS-29a" ? subject : pairwise("subject", subject, clientId);
       const subjectId = elections.get(clientId) === "chosen" ? CHOSEN_IDENTIFIER : pairwiseSubject;
       const identity = clientId === client.id ? registeredIdentity : undefined;

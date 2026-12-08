@@ -15,6 +15,17 @@
 import type { FamilyAdapters } from "../harness/family.ts";
 import type { FamilyCase } from "../harness/runner.ts";
 
+/**
+ * Legacy cases that return `byRecord`: one verdict per record, from the variants that decide it. A record the matrix links
+ * to such a case takes its own entry, never the case's single verdict. The case must return an entry for every record the
+ * matrix links to it (test/declaration-deferral.test.ts checks that).
+ */
+export const PER_RECORD_LEGACY_CASES: ReadonlySet<string> = new Set([
+  "AS-53/minimum-validates-field-members-and-ceiling",
+  "AS-53/minimum-validates-time-window-and-capability",
+  "AS-53/minimum-time-window-requires-declared-time-field",
+]);
+
 /** Legacy cases that make an isolated observation for a Core record. The aggregate verdict never substitutes for it. */
 export const LEGACY_RECORD_CASES: Readonly<Record<string, { caseIds: readonly string[]; sample?: string }>> = {
   "4.2-1a": {

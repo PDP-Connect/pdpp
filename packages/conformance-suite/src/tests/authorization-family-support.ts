@@ -9,9 +9,10 @@ import type {
   AuthorizationFault,
   AuthorizationOwnerChoice,
 } from "../harness/families/authorization.ts";
+import { isNonDecision } from "../harness/http.ts";
 import type { FamilyCase } from "../harness/runner.ts";
 import { MissingFamilyInput } from "../harness/runner.ts";
-import { SELECTION_FIXTURE as FIXTURE } from "../harness/selection-fixture.ts";
+import { DECLARATION_ACCEPTANCE_INPUT, SELECTION_FIXTURE as FIXTURE } from "../harness/selection-fixture.ts";
 import type { AssertionEvidence, AssertionOutcome } from "../report/result.ts";
 import { requirementRecords } from "../requirements/records/index.ts";
 import { PURPOSE_CODE } from "./selection-request-shape.ts";
@@ -491,6 +492,198 @@ export function refusalOutcome(
   );
 }
 
+export const ACCEPTANCE_INPUT = DECLARATION_ACCEPTANCE_INPUT;
+
+/** What one declaration-dependent request did when acceptance is per owner. */
+export type Deferral =
+  | { readonly outcome: "refused-in-review" }
+  | {
+      readonly outcome: "fail";
+      readonly detail: string;
+      /** The client-visible answer differed from the valid control's, which only counts once a control was accepted. */
+      readonly beforeReview?: true;
+    }
+  | { readonly outcome: "not-verified"; readonly missingInput: string };
+
+/**
+ * Observe a request that only the declaration makes invalid, against a target whose declaration acceptance is per owner.
+ * The client-visible answers must match the valid control's (the request reaches owner review), and the owner's review
+ * must then refuse it as `access_denied` with no code. A client-visible `invalid_authorization_details`, or any other
+ * answer before review, tells the client something only protected owner state decides (Core 1222, 2543); an approval
+ * in review means the deferred check never ran (Core 1220). `answers` are this request's responses, one per entry
+ * point, and are read through clones.
+ */
+export async function observeDeferral(
+  family: AuthorizationFamily,
+  client: Awaited<ReturnType<typeof oauth>>,
+  details: readonly unknown[],
+  answers: readonly Response[],
+  label: string
+): Promise<{ readonly deferral: Deferral; readonly responses: readonly Response[] }> {
+  const decided = await Promise.all(
+    answers.map(async (answer) => ({
+      status: answer.status,
+      accepted: await accepted(answer.clone()),
+      leaked: await publicRefusal(answer.clone()),
+    }))
+  );
+  if (decided.some(({ leaked }) => leaked)) {
+    return {
+      responses: [],
+      deferral: {
+        outcome: "fail",
+        beforeReview: true,
+        detail: `${label} was answered with a client-visible invalid_authorization_details before owner review, though the valid control reached review. Only the declaration makes it invalid, and its acceptance is private owner state (Core 1222, 2543).`,
+      },
+    };
+  }
+  const undecided = decided.find(({ accepted: ok, status }) => !ok && isNonDecision(status));
+  if (undecided) {
+    return {
+      responses: [],
+      deferral: {
+        outcome: "not-verified",
+        missingInput: `A decision on ${label}: the authorization step answered HTTP ${undecided.status}, which is not a decision`,
+      },
+    };
+  }
+  const differs = decided.find(({ accepted: ok }) => !ok);
+  if (differs) {
+    return {
+      responses: [],
+      deferral: {
+        outcome: "fail",
+        beforeReview: true,
+        detail: `${label} was answered HTTP ${differs.status} before owner review, though the valid control reached review. Core 1222 forbids a client-visible declaration-dependent answer.`,
+      },
+    };
+  }
+  try {
+    const staged = await client.stage(details, {}, client.stagesViaPar);
+    const opened = await staged.open();
+    const reviewed = await reviewFrom(family, opened);
+    const finished = await reviewed.finish("approve", reviewed.revision);
+    const query = callback(finished, family.client);
+    const responses = [staged.response, opened, finished];
+    if (!query) {
+      return {
+        responses,
+        deferral: {
+          outcome: "not-verified",
+          missingInput: `The owner's decision on ${label}: the review did not return to the client's callback (HTTP ${finished.status})`,
+        },
+      };
+    }
+    if (query.get("error") === "access_denied" && !query.has("code")) {
+      return { responses, deferral: { outcome: "refused-in-review" } };
+    }
+    const ended = query.has("code") ? "issued an authorization code" : `ended with ${query.get("error") ?? "no error"}`;
+    return {
+      responses,
+      deferral: {
+        outcome: "fail",
+        detail: `Owner review of ${label} ${ended} instead of refusing it as access_denied. The declaration-dependent check was deferred to review and not performed there (Core 1220).`,
+      },
+    };
+  } catch (error) {
+    if (error instanceof MissingFamilyInput) {
+      return { responses: [], deferral: { outcome: "not-verified", missingInput: error.message } };
+    }
+    throw error;
+  }
+}
+
+/**
+ * The verdict of one refusal duty over declaration-dependent requests, once acceptance is per owner. `controlsAccepted`
+ * says whether every valid control reached review: a refused control means no answer can be attributed to the request.
+ */
+export function deferralOutcome(
+  deferrals: readonly Deferral[],
+  controlsAccepted: boolean,
+  source: string
+): AssertionOutcome {
+  // A request the owner's review mishandled was accepted at the client-visible step, whatever the controls did. A
+  // client-visible answer differs from the control's only if the control was accepted.
+  const failed = deferrals.find(
+    (deferral) => deferral.outcome === "fail" && (deferral.beforeReview !== true || controlsAccepted)
+  );
+  if (failed?.outcome === "fail") {
+    return observed(source, false, "", failed.detail);
+  }
+  if (!controlsAccepted) {
+    return {
+      outcome: "not-verified",
+      missingInput:
+        "A valid control the target accepts: the target refused a valid control, so an answer to the declaration-dependent requests cannot be attributed to what the declaration makes invalid",
+      cause: "target",
+    };
+  }
+  const unverified = deferrals.find((deferral) => deferral.outcome === "not-verified");
+  if (unverified?.outcome === "not-verified") {
+    return { outcome: "not-verified", missingInput: unverified.missingInput, cause: "target" };
+  }
+  return observed(
+    source,
+    true,
+    "The valid controls reached owner review. Each declaration-dependent request was answered the same way before review and refused inside the owner's review as access_denied.",
+    ""
+  );
+}
+
+/** One verdict from the parts that decide a record: any Fail stands, then any Not verified, else the parts' passes together. */
+export function combineOutcomes(parts: readonly AssertionOutcome[]): AssertionOutcome {
+  const failed = parts.find((part) => part.outcome === "fail");
+  if (failed) {
+    return failed;
+  }
+  const unverified = parts.find((part) => part.outcome === "not-verified");
+  if (unverified) {
+    return unverified;
+  }
+  const [first, ...rest] = parts.flatMap((part) => (part.outcome === "pass" ? part.evidence : []));
+  return first
+    ? { outcome: "pass", evidence: [first, ...rest] }
+    : { outcome: "not-verified", missingInput: "A decided part of this record", cause: "suite" };
+}
+
+/**
+ * The verdict of one refusal duty over invalid requests, some of which only the declaration makes invalid. Requests that
+ * are invalid in their own grammar are refused in public whatever owns the acceptance. A declaration-dependent request is
+ * refused in public when acceptance is public, deferred to owner review when it is per owner, and cannot be judged when
+ * the target says nothing.
+ */
+export function judgeRefusals(
+  decisions: RefusalDecisions,
+  indexes: readonly number[],
+  source: string,
+  acceptance: AuthorizationFamily["declarationAcceptance"],
+  dependent: ReadonlyMap<number, Deferral | undefined>,
+  acceptanceDuty = false
+): AssertionOutcome {
+  const own = indexes.filter((index) => !dependent.has(index));
+  const declared = indexes.filter((index) => dependent.has(index));
+  const parts: AssertionOutcome[] = [];
+  if (own.length > 0 || declared.length === 0) {
+    parts.push(refusalOutcome(decisions, own, source, acceptanceDuty));
+  }
+  if (declared.length > 0) {
+    if (acceptance === undefined) {
+      parts.push({ outcome: "not-verified", missingInput: ACCEPTANCE_INPUT, cause: "target" });
+    } else if (acceptance.scope === "public") {
+      parts.push(refusalOutcome(decisions, declared, source, acceptanceDuty));
+    } else {
+      parts.push(
+        deferralOutcome(
+          declared.flatMap((index) => dependent.get(index) ?? []),
+          decisions.controlsAccepted.every(Boolean),
+          source
+        )
+      );
+    }
+  }
+  return combineOutcomes(parts);
+}
+
 export function shapeCase(
   ids: readonly [AuthorizationFault, ...string[]],
   slug: string,
@@ -498,7 +691,9 @@ export function shapeCase(
   invalid: readonly (readonly unknown[])[],
   bindings?: Readonly<Record<string, readonly number[] | string>>,
   /** The record whose duty is to accept the valid controls: a refused control fails it, and it judges entry availability. */
-  entryRequirement?: string
+  entryRequirement?: string,
+  /** The invalid requests only the source declaration makes invalid: Core defers them to owner review when acceptance is per owner. */
+  declarationDependent: readonly number[] = []
 ) {
   const testCase = defineAuthorizationCase(ids, slug, async (family) => {
     const client = await oauth(family);
@@ -514,15 +709,38 @@ export function shapeCase(
     const sendEach = (value: readonly unknown[]) => Promise.all(entriesSupported.map((send) => send(value)));
     const controlResponses = (await Promise.all(controls.map(sendEach))).flat();
     const invalidResponses = await Promise.all(invalid.map(sendEach));
+    // A declaration-dependent request is observed through its review before the decisions read the responses' bodies.
+    const acceptance = declarationDependent.length > 0 ? family.declarationAcceptance : undefined;
+    const dependent = new Map<number, Deferral | undefined>();
+    const reviewResponses: Response[] = [];
+    for (const index of declarationDependent) {
+      const probe = invalid[index];
+      if (acceptance?.scope === "owner" && probe) {
+        // biome-ignore lint/performance/noAwaitInLoops: Each review is its own owner transaction on the same target.
+        const observation = await observeDeferral(
+          family,
+          client,
+          probe,
+          invalidResponses[index] ?? [],
+          `Request ${index + 1}`
+        );
+        dependent.set(index, observation.deferral);
+        reviewResponses.push(...observation.responses);
+      } else {
+        dependent.set(index, undefined);
+      }
+    }
     const decisions = await decideRefusals(controlResponses, invalidResponses);
     if (!bindings) {
       return withExchangeEvidence(
-        refusalOutcome(
+        judgeRefusals(
           decisions,
           invalid.map((_, index) => index),
-          "OAuth authorization requests"
+          "OAuth authorization requests",
+          acceptance,
+          dependent
         ),
-        await exchangeEvidence(...controlResponses, ...invalidResponses.flat())
+        await exchangeEvidence(...controlResponses, ...invalidResponses.flat(), ...reviewResponses)
       );
     }
     const entries = await Promise.all(
@@ -533,8 +751,19 @@ export function shapeCase(
         return [
           id,
           withExchangeEvidence(
-            refusalOutcome(decisions, binding, "Matched authorization request decisions", id === entryRequirement),
-            await exchangeEvidence(...controlResponses, ...binding.flatMap((index) => invalidResponses[index] ?? [])),
+            judgeRefusals(
+              decisions,
+              binding,
+              "Matched authorization request decisions",
+              acceptance,
+              dependent,
+              id === entryRequirement
+            ),
+            await exchangeEvidence(
+              ...controlResponses,
+              ...binding.flatMap((index) => invalidResponses[index] ?? []),
+              ...(acceptance?.scope === "owner" && binding.some((index) => dependent.has(index)) ? reviewResponses : [])
+            ),
             id === entryRequirement
           ),
         ];

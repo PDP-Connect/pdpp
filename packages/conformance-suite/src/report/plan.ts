@@ -18,7 +18,7 @@ import { NOT_TESTED_DIRECTLY, statesRequirement } from "../requirements/not-test
 import type { OtherPartyDuty } from "../requirements/other-party.ts";
 import { CORE_CLIENT_DUTIES } from "../requirements/other-party.ts";
 import { CORE_RECORDS } from "../requirements/records/index.ts";
-import { LEGACY_RECORD_CASES } from "../tests/case-judgements.ts";
+import { LEGACY_RECORD_CASES, PER_RECORD_LEGACY_CASES } from "../tests/case-judgements.ts";
 import { registeredFamilyCases } from "../tests/family-registry.ts";
 import { caseRole } from "./requirements.ts";
 import type {
@@ -164,6 +164,7 @@ function legacyPlanItems(record: RequirementRecord): readonly AssertionPlanItem[
       requirement: record,
       legacy: {
         caseId,
+        ...(PER_RECORD_LEGACY_CASES.has(caseId) && { perRecord: true as const }),
         ...(clause.partial?.[record.role] && { partial: clause.partial[record.role] }),
         ...(clause.gapNote && { gapNote: clause.gapNote }),
         ...(role !== record.role && { otherRole: role ?? "unresolved" }),

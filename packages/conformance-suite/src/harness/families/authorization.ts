@@ -6,6 +6,7 @@ import type { ClientFixtureOwnerChoice, FixtureStreamGrant } from "../client-sel
 import type { ConformanceFamily, FamilyControls, StandInFamily } from "../family.ts";
 import type { GrantorBinding } from "../representative-approval.ts";
 import type {
+  DeclarationAcceptance,
   DeclarationFetchScenario,
   DeclarationFetchTrace,
   DeclarationLabel,
@@ -115,6 +116,12 @@ export interface AuthorizationFamily extends ConformanceFamily<"authorization", 
     readonly id: string;
     readonly redirectUri: string;
   };
+  /**
+   * Whose state the acceptance of the fixture source's declaration is (Core 1214). With `owner`, a request that only the
+   * declaration makes invalid must be deferred to the owner's review and refused there as `access_denied`. With `public`
+   * it is refused as `invalid_authorization_details`. Without it those records are Not verified naming this input.
+   */
+  readonly declarationAcceptance?: DeclarationAcceptance;
   readonly declarations?: {
     readonly admit: (document: unknown, protectedResource?: string) => Promise<"accepted" | "rejected" | "violation">;
     readonly read: (source: string, revision: string) => Promise<unknown>;

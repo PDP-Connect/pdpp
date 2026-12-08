@@ -6,8 +6,8 @@ import { unavailableHook } from "../harness/adapter.ts";
 import { isNonDecision } from "../harness/http.ts";
 import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
 import { fail, pass, unverified } from "../harness/runner.ts";
-import type { SelectionFixture } from "../harness/selection-fixture.ts";
-import { SELECTION_FIXTURE as FIXTURE } from "../harness/selection-fixture.ts";
+import type { OwnerSelection, SelectionFixture } from "../harness/selection-fixture.ts";
+import { DECLARATION_ACCEPTANCE_INPUT, SELECTION_FIXTURE as FIXTURE } from "../harness/selection-fixture.ts";
 import type { CaseScope } from "../report/result.ts";
 
 export const DATA_ACCESS = "https://pdpp.dev/data-access";
@@ -94,6 +94,8 @@ function atOwnerReview(attempt: Attempt): boolean {
 }
 
 interface ShapeVariation {
+  /** Only the source declaration makes this request invalid, so Core defers it to owner review when acceptance is per owner. */
+  readonly declarationDependent?: true;
   readonly label: string;
   readonly withChange: readonly unknown[];
 }
@@ -118,25 +120,136 @@ async function validateControl(fixture: SelectionFixture, valid: readonly unknow
   );
 }
 
-/** A variant's verdict, and whether it reached owner review, which contradicts the refusal duty on its own. */
-async function validateVariation(
-  fixture: SelectionFixture,
-  { label, withChange }: ShapeVariation
-): Promise<{ readonly verdict?: CaseVerdict; readonly reachedReview?: true }> {
-  const rejected = await fixture.submit(withChange);
-  if (!rejected) {
-    return { verdict: unverified(`No target observation for ${label}.`) };
+/** What the target did with one invalid variant before anything is known about whose state decides it. */
+type Observation =
+  | { readonly kind: "unobserved" }
+  | { readonly kind: "non-decision"; readonly status: number }
+  | { readonly kind: "reached-review"; readonly choose: NonNullable<Attempt>["choose"] }
+  | { readonly kind: "refused-in-public" }
+  | { readonly kind: "answered"; readonly status: number; readonly code: string | undefined };
+
+async function observeVariation(fixture: SelectionFixture, { withChange }: ShapeVariation): Promise<Observation> {
+  const attempt = await fixture.submit(withChange);
+  if (!attempt) {
+    return { kind: "unobserved" };
   }
-  if (rejected.choose) {
-    return { verdict: fail(`${label} reached owner review before rejection.`), reachedReview: true };
+  if (attempt.choose) {
+    return { kind: "reached-review", choose: attempt.choose };
   }
-  if (isNonDecision(rejected.outcome.status)) {
-    return { verdict: unverified(`${label} returned HTTP ${rejected.outcome.status}, which is not a decision.`) };
+  const { status, errorCode } = attempt.outcome;
+  if (isNonDecision(status)) {
+    return { kind: "non-decision", status };
   }
-  if (!denied(rejected.outcome, "invalid_authorization_details")) {
-    return { verdict: fail(`${label} did not receive invalid_authorization_details before owner review.`) };
+  return denied(attempt.outcome, "invalid_authorization_details")
+    ? { kind: "refused-in-public" }
+    : { kind: "answered", status, code: errorCode };
+}
+
+/** The owner selection that approves the streams a variant requested, as far as the request names them. */
+function selectionOf(change: readonly unknown[]): OwnerSelection {
+  const streams = change.flatMap((entry) => {
+    const rows = (entry as { streams?: unknown }).streams;
+    return Array.isArray(rows) ? rows : [];
+  });
+  return {
+    streams: streams.flatMap((row) => {
+      const { name, fields } = (row ?? {}) as { name?: unknown; fields?: unknown };
+      return typeof name === "string"
+        ? [
+            {
+              name,
+              ...(Array.isArray(fields) ? { fields: fields.filter((f): f is string => typeof f === "string") } : {}),
+            },
+          ]
+        : [];
+    }),
+  };
+}
+
+/** What the owner's review did with a request that was deferred to it: refused it as access_denied, or did not. */
+async function reviewOutcome(choose: NonNullable<Attempt>["choose"], variation: ShapeVariation): Promise<CaseVerdict> {
+  const result = await choose?.(selectionOf(variation.withChange));
+  if (!result) {
+    return unverified(
+      `An owner review observation for ${variation.label}: the request reached review, but the review could not be driven to a decision.`,
+      undefined,
+      { cause: "target" }
+    );
   }
-  return {};
+  const decision = "refusal" in result ? result.refusal : await result.review.approve();
+  if (!decision) {
+    return unverified(`The owner's decision on ${variation.label} was not observed.`, undefined, { cause: "target" });
+  }
+  return deniedOutcome(decision.outcome, "access_denied") && !grantIssued(decision.outcome)
+    ? pass()
+    : fail(
+        `${variation.label} was deferred to owner review, which did not refuse it as access_denied. The declaration-dependent check was not performed there (Core 1220).`
+      );
+}
+
+function grantIssued(outcome: SelectionOutcome): boolean {
+  const body =
+    typeof outcome.body === "object" && outcome.body !== null ? (outcome.body as Record<string, unknown>) : {};
+  return body.authorization_details !== undefined || body.access_token !== undefined || body.code !== undefined;
+}
+
+/**
+ * One variant's verdict. A public variant reaching review contradicts the refusal duty whatever the controls did; any other
+ * wrong reply counts only once every valid control reached review. A declaration-dependent variant is refused in public
+ * when acceptance is public, and deferred to the owner's review (then refused there) when acceptance is per owner. Without a
+ * statement of whose state acceptance is, it is Not verified.
+ */
+function variantVerdict(
+  observation: Observation,
+  variation: ShapeVariation,
+  acceptance: SelectionFixture["declarationAcceptance"],
+  controlVerdict: CaseVerdict | undefined
+): CaseVerdict | Promise<CaseVerdict> {
+  if (variation.declarationDependent) {
+    if (!acceptance) {
+      return unverified(DECLARATION_ACCEPTANCE_INPUT, undefined, { cause: "target" });
+    }
+    if (acceptance.scope === "owner") {
+      if (observation.kind === "reached-review") {
+        return reviewOutcome(observation.choose, variation);
+      }
+      // Anything else before review tells the client what only protected owner state decides (Core 1222, 2543).
+      if (observation.kind === "refused-in-public" || observation.kind === "answered") {
+        return (
+          controlVerdict ??
+          fail(
+            `${variation.label} was answered with a client-visible declaration-dependent error before owner review, though the valid control reached review. Its acceptance is private owner state (Core 1222, 2543).`
+          )
+        );
+      }
+    }
+  }
+  return publicVerdict(observation, variation.label, controlVerdict);
+}
+
+/** A request refused in public: it must be refused as invalid before owner review, once a valid control reached review. */
+function publicVerdict(observation: Observation, label: string, controlVerdict: CaseVerdict | undefined): CaseVerdict {
+  switch (observation.kind) {
+    case "reached-review":
+      return fail(`${label} reached owner review before rejection.`);
+    case "unobserved":
+      return controlVerdict ?? unverified(`No target observation for ${label}.`);
+    case "non-decision":
+      return controlVerdict ?? unverified(`${label} returned HTTP ${observation.status}, which is not a decision.`);
+    case "answered":
+      return controlVerdict ?? fail(`${label} did not receive invalid_authorization_details before owner review.`);
+    default:
+      return controlVerdict ?? pass();
+  }
+}
+
+/** One verdict from the parts that decide it: any Fail stands, then any Not verified, else a pass. */
+function combine(verdicts: readonly CaseVerdict[]): CaseVerdict {
+  return (
+    verdicts.find(({ outcome }) => outcome === "fail") ??
+    verdicts.find(({ outcome }) => outcome === "not-verified") ??
+    pass()
+  );
 }
 
 function requestShape(
@@ -145,7 +258,9 @@ function requestShape(
   assertion: string,
   validDetail: readonly unknown[],
   variants: readonly ShapeVariation[],
-  additionalControls: readonly (readonly unknown[])[] = []
+  additionalControls: readonly (readonly unknown[])[] = [],
+  /** Each record this case decides, with the variants (by position) whose answers decide it. Absent: one verdict. */
+  records?: Readonly<Record<string, readonly number[]>>
 ): ConformanceCase {
   const scopeId = scope.requirementId ?? scope.clauseId;
   return {
@@ -169,22 +284,34 @@ function requestShape(
         // biome-ignore lint/performance/noAwaitInLoops: Each control uses a separate transaction on the same fixture.
         control ??= await validateControl(fixture, valid);
       }
-      for (const { label, withChange } of variants) {
+      const verdicts: CaseVerdict[] = [];
+      for (const variation of variants) {
         // biome-ignore lint/performance/noAwaitInLoops: Each comparison starts a fresh transaction on the same fixture.
-        const { verdict, reachedReview } = await validateVariation(fixture, { label, withChange });
-        // An invalid variant that reached owner review contradicts the refusal duty whatever the controls did.
-        // Any other wrong reply counts only once a valid control has shown the target accepts what is valid.
-        if (verdict && (control === undefined || reachedReview)) {
-          return verdict;
-        }
+        const observation = await observeVariation(fixture, variation);
+        verdicts.push(await variantVerdict(observation, variation, fixture.declarationAcceptance, control));
       }
-      return control ?? pass();
+      const overall = combine(verdicts.length > 0 ? verdicts : [control ?? pass()]);
+      if (!records) {
+        return overall;
+      }
+      const byRecord = Object.fromEntries(
+        Object.entries(records).map(([id, indexes]) => [id, combine(indexes.flatMap((index) => verdicts[index] ?? []))])
+      );
+      return { ...overall, byRecord };
     },
   };
 }
 
-function variant(label: string, changes: Readonly<Record<string, unknown>>): ShapeVariation {
-  return { label, withChange: [detail([{ ...mainStream, ...changes }])] };
+function variant(
+  label: string,
+  changes: Readonly<Record<string, unknown>>,
+  dependsOnDeclaration?: true
+): ShapeVariation {
+  return {
+    label,
+    withChange: [detail([{ ...mainStream, ...changes }])],
+    ...(dependsOnDeclaration && { declarationDependent: true as const }),
+  };
 }
 
 const control = [detail([mainStream])];
@@ -311,9 +438,19 @@ export const SELECTION_REQUEST_SHAPE_CASES = [
       variant("a non-array minimum.fields", { minimum: { fields: FIXTURE.minimum } }),
       variant("an empty minimum.fields", { minimum: { fields: [] } }),
       variant("a duplicate minimum field", { minimum: { fields: [FIXTURE.minimum, FIXTURE.minimum] } }),
-      variant("an undeclared minimum field", { minimum: { fields: ["never_declared"] } }),
+      // Only the declaration says this field is undeclared, and acceptance of the declaration can be private owner state.
+      variant("an undeclared minimum field", { minimum: { fields: ["never_declared"] } }, true),
       variant("a declared minimum field outside the request ceiling", { minimum: { fields: [FIXTURE.outside] } }),
-    ]
+    ],
+    [],
+    // Each record keeps the variants that decide its own sentence (Core 6.15-1 to 6.15-3, 6.14-1, 6.15-16).
+    {
+      "6.14-1": [6],
+      "6.15-1": [1],
+      "6.15-2": [0, 1, 4, 6],
+      "6.15-3": [2, 3, 5],
+      "6.15-16": [0, 1, 2, 3, 4, 5, 6],
+    }
   ),
   requestShape(
     { requirementId: "AS-53" },
@@ -337,7 +474,16 @@ export const SELECTION_REQUEST_SHAPE_CASES = [
       variant("minimum above the requested upper bound", {
         minimum: { time_range: { ...MINIMUM_RANGE, until: "2026-02-02" } },
       }),
-    ]
+    ],
+    [],
+    // The wrong-type bound mixes a date-time since with a date until, which no field type accepts: public grammar.
+    {
+      "6.15-6": [0, 1],
+      "6.15-7": [2, 3],
+      "6.15-8": [4, 5],
+      "6.15-9": [6, 7],
+      "6.15-16": [0, 1, 2, 3, 4, 5, 6, 7],
+    }
   ),
   requestShape(
     { requirementId: "AS-53" },
@@ -346,9 +492,13 @@ export const SELECTION_REQUEST_SHAPE_CASES = [
     [detail([optionalStream])],
     [
       {
+        // Only the declaration says this stream has no consent_time_field.
+        declarationDependent: true,
         label: "minimum window on a stream without consent_time_field",
         withChange: [detail([{ ...optionalStream, minimum: { time_range: MINIMUM_RANGE } }])],
       },
-    ]
+    ],
+    [],
+    { "6.15-7": [0], "6.15-9": [0] }
   ),
 ] as const;
