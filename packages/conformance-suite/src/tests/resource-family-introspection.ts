@@ -37,6 +37,28 @@ import {
 const FORM = "application/x-www-form-urlencoded";
 const CACHE_SECONDS = 60;
 const CAPTURE = "The resource server's RS-to-AS introspection capture, with a cooperating authorization server";
+const CHALLENGE_PART = /(?:[^",]|"(?:[^"\\]|\\.)*")+/gu;
+const AUTH_SCHEME = /^(?<scheme>[^\s=]+)(?:[ \t]+(?![ \t]*=)|$)/u;
+const INVALID_TOKEN = /^(?<parameter>[^\s=]+)\s*=\s*(?:"invalid_token"|invalid_token)$/u;
+
+function challengesInvalidToken(response: PdppResponse): boolean {
+  const parts = response.headers.get("www-authenticate")?.match(CHALLENGE_PART) ?? [];
+  let bearer = false;
+  for (const value of parts) {
+    const part = value.trim();
+    const scheme = AUTH_SCHEME.exec(part);
+    if (scheme) {
+      bearer = scheme.groups?.scheme?.toLowerCase() === "bearer";
+    }
+    if (
+      bearer &&
+      INVALID_TOKEN.exec(part.slice(scheme?.[0].length ?? 0))?.groups?.parameter?.toLowerCase() === "error"
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
 
 function facetOf(family: ResourcesFamily): ResourceIntrospectionFacet {
   return input(family.introspection, CAPTURE);
@@ -203,6 +225,10 @@ async function agesOut(
   for (const each of later.calls) {
     seen.cite(describeIntrospectionCall(each));
   }
+  if (!(decodedListReply(later.response) || challengesInvalidToken(later.response))) {
+    seen.unresolved(`a deciding resource response after the ${rule}`);
+    return;
+  }
   seen.expect(
     later.calls.length > 0,
     `After ${seconds} s the RS resolved the same bearer again instead of using its cached answer (${rule}).`,
@@ -236,8 +262,8 @@ const cacheAgesOut = defineCase(
     const bounds = joinOutcomes([boundedAge, boundedExpiry]);
     return {
       byRecord: {
-        "8.L1957b": boundedAge,
-        "8.L2018a": boundedExpiry,
+        "8.L1957b": bounds,
+        "8.L2018a": bounds,
         "RS-3c": bounds,
         "S10-token-security-4": bounds,
       },
@@ -350,11 +376,21 @@ const activityAndKind = defineCase(
   async (family) => {
     facetOf(family);
     await control(family);
-    const inactive = refused(
-      await changedRead(family, "Read under an inactive answer", "inactive"),
-      "an answer with active: false",
-      { status: 401, code: "authentication_error" }
-    );
+    const underInactive = await changedRead(family, "Read under an inactive answer", "inactive");
+    if (!("missing" in underInactive)) {
+      const { seen, response } = underInactive;
+      seen.expectResponse(
+        response,
+        challengesInvalidToken(response),
+        "The inactive bearer was challenged with error=invalid_token.",
+        "The response omitted the required Bearer invalid_token challenge.",
+        "a response to the inactive bearer"
+      );
+    }
+    const inactive = refused(underInactive, "an answer with active: false", {
+      status: 401,
+      code: "authentication_error",
+    });
     const noGrant = refused(
       await changedRead(family, "Read under an answer with no grant", "grant-absent"),
       "an active client answer with no authorization_details"
@@ -387,6 +423,46 @@ const GRANT_INVALID = { status: 403, code: "grant_invalid" } as const;
 const NOT_ARRAY = "a stream grant whose required_fields is not an array of unique strings";
 const NOT_GRANTED = "a stream grant that requires a field it does not grant";
 
+async function changedArrayFloor(
+  family: ResourcesFamily,
+  kind: "duplicate" | "non-string",
+  otherStream: boolean
+): Promise<Leg | { readonly missing: string }> {
+  try {
+    const seen = new Observation("Read with a malformed required_fields array");
+    const { instances, streams } = family.fixture.cast;
+    const affected = otherStream ? streams.related : streams.primary;
+    const names = otherStream ? [streams.primary, affected] : [affected];
+    const selection = names.map((name) => {
+      const declared = input(
+        family.fixture.streams.find((stream) => stream.name === name),
+        "A second declared stream for the unused StreamGrant witness"
+      );
+      return { name, fields: [...new Set([...declared.requiredFields, "id"])], instanceIds: [instances.first] };
+    });
+    const facet = facetOf(family);
+    const baseline = await grantOf(family, selection);
+    const before = await readIntrospected(family, seen, baseline.token, streams.primary);
+    input(decodedListReply(before.response), "A served primary read under the unchanged StreamGrant selection");
+    const { token } = await grantOf(family, selection);
+    await facet.answer(token, kind === "duplicate" ? "floor-duplicate" : "floor-non-string", affected);
+    const read = await readIntrospected(family, seen, token, streams.primary);
+    const call = onlyCall(seen, read, "a primary read whose grant contains the malformed StreamGrant");
+    input(
+      call.active &&
+        call.kind === "client" &&
+        call.floorProblems?.some((entry) => entry.stream === affected && entry.kind === kind),
+      `The received AS grant containing a ${kind} required_fields entry on the ${otherStream ? "unused" : "requested"} stream`
+    );
+    return { ...read, seen };
+  } catch (error) {
+    if (!(error instanceof MissingFamilyInput)) {
+      throw error;
+    }
+    return { missing: error.message };
+  }
+}
+
 const grantContext = defineCase(
   "rs-enforces-the-grant-context-from-the-answer",
   [
@@ -411,24 +487,24 @@ const grantContext = defineCase(
     const notGranted = await changedRead(family, "Read under a required field the grant omits", "floor-not-granted");
     const noFloor = await changedRead(family, "Read under no required_fields", "floor-absent");
     const noFloorDescription = "a stream grant with no required_fields member";
-    const malformedRefused = refused(notArray, NOT_ARRAY);
+    const duplicate = await changedArrayFloor(family, "duplicate", true);
+    const nonString = await changedArrayFloor(family, "non-string", false);
+    const arrayProblems = [
+      [notArray, NOT_ARRAY],
+      [duplicate, "an unused stream grant with a repeated required field"],
+      [nonString, "a stream grant with a non-string required field"],
+    ] as const;
+    const malformedRefused = joinOutcomes(arrayProblems.map(([read, description]) => refused(read, description)));
     const outsideRefused = refused(notGranted, NOT_GRANTED);
     const absentRefused = refused(noFloor, noFloorDescription, GRANT_INVALID);
     const exactFloorRefusals = refusedExactly(
       "Classification of missing or malformed frozen required fields",
-      [
-        [notArray, NOT_ARRAY],
-        [notGranted, NOT_GRANTED],
-        [noFloor, noFloorDescription],
-      ],
+      [...arrayProblems, [notGranted, NOT_GRANTED], [noFloor, noFloorDescription]],
       GRANT_INVALID
     );
     const malformedGrant = refusedExactly(
       "Refusal of a grant with an invalid required_fields",
-      [
-        [notArray, NOT_ARRAY],
-        [notGranted, NOT_GRANTED],
-      ],
+      [...arrayProblems, [notGranted, NOT_GRANTED]],
       GRANT_INVALID
     );
     const streamDropped = await changedRead(

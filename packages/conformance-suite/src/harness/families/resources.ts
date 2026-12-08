@@ -216,6 +216,8 @@ export type IntrospectionAnswerChange =
   /** Each stream's `required_fields` names a field the stream does not grant. */
   | "floor-not-granted"
   | "floor-absent"
+  | "floor-non-string"
+  | "floor-duplicate"
   | "exp-absent"
   /** `exp` five seconds after the answer, on the resource server's clock. */
   | "exp-soon";
@@ -246,6 +248,8 @@ export interface ResourceIntrospectionCall {
   };
   /** Whole seconds from the call to the answer's `exp`, when it has one. */
   readonly expiresIn?: number;
+  /** Local, shape-only observations of the AS's received required_fields arrays. */
+  readonly floorProblems?: readonly { readonly stream: string; readonly kind: "non-string" | "duplicate" }[];
   /** The protected request this call served. */
   readonly inbound: number;
   /** `pdpp_token_kind`, compared exactly: anything other than "client" or "owner" is "other". */
