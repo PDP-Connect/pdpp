@@ -42,9 +42,10 @@ export const CASE_JUDGEMENTS: Readonly<Record<string, Readonly<Record<string, st
   // AS-3a, AS-16a and AS-31a state each cited record's own outcome in their case (verdict "per-record"),
   // so the grant-shape records they decide need no entry here.
   "AS-57a/authorization-family-matched-private-selection-variants": ALL,
+  // AS-11a and AS-24a state each cited record's own outcome in their case (verdict "per-record"), so the grant
+  // records they decide (7-1403-4, 7-1403-5, 7-1376-4) carry no entry here; an entry would force every-record.
   "AS-13a/authorization-family-resolved-views-and-frozen-sort": ALL,
   "AS-15a/authorization-family-exact-review-and-stale-approval": ALL,
-  "AS-24a/authorization-family-independent-grant-identities": ALL,
   "AS-28a/authorization-family-reviewed-time-meaning-and-bounds": {
     "AS-28b":
       "needs a rendered relative label (such as 'last month') with a frozen clock and time zone to compare against the exact bounds shown, and an owner artifact or adapter record that the AS verified the label for those bounds; no review the family reads shows a label, and without one there is no positive evidence either way",
