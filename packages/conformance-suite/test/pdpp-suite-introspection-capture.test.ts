@@ -18,6 +18,61 @@ import { RESOURCE_CASES } from "../src/tests/resource-family.ts";
 import { INTROSPECTION_CASES } from "../src/tests/resource-family-introspection.ts";
 import { behind, json, parsed } from "./fixtures/resource-front.ts";
 
+test("an issuer-authenticated form POST can return inactive without failing request form", async () => {
+  const testCase = cases().find(({ requirements }) => requirements.some(({ id }) => id === "8.L1957a"));
+  assert.ok(testCase);
+  const peer = await startResourceStandIn();
+  try {
+    assert.ok(peer.introspection);
+    const facet = peer.introspection;
+    const { grant } = peer;
+    const family: ResourcesFamily = {
+      ...peer,
+      grant: async (selection) => {
+        const issued = await grant(selection);
+        await facet.answer(issued.token, "inactive");
+        return issued;
+      },
+      introspection: {
+        ...facet,
+        calls: () =>
+          facet.calls().map((call) => ({
+            ...call,
+            requestMedia: "application/x-www-form-urlencoded; charset=UTF-8",
+            request: { ...call.request, headerNames: ["content-type"] },
+          })),
+      },
+    };
+    const results = await runFamilyAssertions(testCase, { families: { resources: family } });
+    assert.equal(results.find(({ caseId }) => caseId.endsWith("@8.3-1"))?.outcome, "pass");
+    assert.equal(results.find(({ caseId }) => caseId.endsWith("@8.L1957a"))?.outcome, "pass");
+  } finally {
+    await peer.close();
+  }
+});
+
+test("header presence alone cannot verify issuer authentication", async () => {
+  const testCase = cases().find(({ requirements }) => requirements.some(({ id }) => id === "8.L1957a"));
+  assert.ok(testCase);
+  const peer = await startResourceStandIn();
+  try {
+    assert.ok(peer.introspection);
+    const facet = peer.introspection;
+    const family: ResourcesFamily = {
+      ...peer,
+      introspection: {
+        ...facet,
+        calls: () => facet.calls().map(({ authenticated: _auth, ...call }) => call),
+      },
+    };
+    const results = await runFamilyAssertions(testCase, { families: { resources: family } });
+    assert.equal(results.find(({ caseId }) => caseId.endsWith("@8.3-1"))?.outcome, "not-verified");
+    assert.equal(results.find(({ caseId }) => caseId.endsWith("@8.L2006c"))?.outcome, "pass");
+  } finally {
+    await peer.close();
+  }
+});
+
 test("an inactive-token read fails if the resource server returns a bare success", async () => {
   const testCase = cases().find(({ requirements }) => requirements.some(({ id }) => id === "8.1-4"));
   assert.ok(testCase);

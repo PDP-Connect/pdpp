@@ -131,14 +131,19 @@ const oneAuthenticatedCall = defineCase(
         if (!first) {
           throw new MissingFamilyInput("An RS-to-AS introspection call captured for a client read");
         }
-        const authenticates = served.calls.every((call) =>
-          (call.request.headerNames ?? []).some((name) => name.toLowerCase() === "authorization")
-        );
-        authenticated.expect(
-          authenticates,
-          "The RS sent client authentication with every introspection call.",
-          "The RS called the introspection endpoint without client authentication."
-        );
+        for (const call of served.calls) {
+          if (call.authenticated === undefined) {
+            authenticated.unresolved(
+              "the authorization server's authentication decision on the correlated introspection call"
+            );
+          } else {
+            authenticated.expect(
+              call.authenticated,
+              "The authorization server authenticated the resource server.",
+              "The authorization server did not authenticate the resource server."
+            );
+          }
+        }
         return Promise.resolve();
       }),
       "8.L1957a": await observeLeg(form, () => {
@@ -149,14 +154,19 @@ const oneAuthenticatedCall = defineCase(
         if (!first) {
           throw new MissingFamilyInput("An RS-to-AS introspection call captured for a client read");
         }
-        const rfc7662 = served.calls.every(
-          (call) => call.request.method === "POST" && call.requestMedia === FORM && call.status === 200 && call.active
-        );
-        form.expect(
-          rfc7662,
-          "The RS resolved the token by an RFC 7662 POST with a form body and got an active answer.",
-          "The RS's introspection call was not an RFC 7662 form POST, or it got no active answer."
-        );
+        for (const call of served.calls) {
+          const formPost =
+            call.request.method === "POST" && call.requestMedia?.split(";", 1)[0]?.trim().toLowerCase() === FORM;
+          if (formPost && call.tokenMatched === undefined) {
+            form.unresolved("the authorization server's correlation of the form token with the protected bearer");
+          } else {
+            form.expect(
+              formPost && call.tokenMatched === true,
+              "The RS sent an RFC 7662 form POST for the protected bearer.",
+              "The RS did not send an RFC 7662 form POST for the protected bearer."
+            );
+          }
+        }
         return Promise.resolve();
       }),
     };
