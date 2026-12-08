@@ -21,10 +21,14 @@ export const LEGACY_TRAINING_REFUSAL: ConformanceCase = {
     const controlMarker = randomUUID();
     const legacyMarker = randomUUID();
     const received = new Set<string>();
-    const initialRequests = client.fixture.requestLog().length;
+    // Peer exchanges supplement the inert sink observation; an observer-only client has no direct log.
+    const { fixture } = client;
+    const initialRequests = fixture?.requestLog().length ?? 0;
     let arrangementFailure: unknown;
     const { result: observation, sessions } = await captureClientSessions(async () => {
-      registerCapturedClientSession(() => client.fixture.requestLog().slice(initialRequests));
+      if (fixture) {
+        registerCapturedClientSession(() => fixture.requestLog().slice(initialRequests));
+      }
       try {
         return await arrange("observeLegacyTraining", async () =>
           client.observeLegacyTraining?.({
@@ -53,7 +57,7 @@ export const LEGACY_TRAINING_REFUSAL: ConformanceCase = {
         );
       } catch (error) {
         arrangementFailure = error;
-        return undefined;
+        return null;
       }
     });
     const exchanges = capturedExchangeEvidence(sessions);
