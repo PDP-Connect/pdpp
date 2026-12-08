@@ -86,14 +86,3 @@ export const rowsOf = (body: Record<string, unknown>): Record<string, unknown>[]
 export const sinceOf = (exchange: Exchange) => exchange.url.searchParams.get("changes_since");
 export const beginsSync = (exchange: Exchange) => sinceOf(exchange) === "beginning";
 export const bearer = (exchange: Exchange) => exchange.headers.authorization?.replace("Bearer ", "");
-
-/** Isolate another probe from the bundled fixture's known incomplete client DELETE refusal. */
-export function completeFixtureDeleteRefusal({ method }: Pick<Exchange, "method">, answer: Answer): Answer {
-  if (method !== "DELETE" || answer.status !== 403) {
-    return answer;
-  }
-  const error = parsed(answer).error as Record<string, unknown> | undefined;
-  return error?.code === "insufficient_scope" && !Object.hasOwn(error, "request_id")
-    ? json(answer, { error: { ...error, request_id: "fixture-delete" } })
-    : answer;
-}

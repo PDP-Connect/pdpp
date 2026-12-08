@@ -11,6 +11,7 @@
 // (see the `privacy-timing` and `identifier-non-reversibility` procedures).
 
 import { isDeepStrictEqual } from "node:util";
+import { unavailableHook } from "../harness/adapter.ts";
 import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
 import { advisory, arrange, fail, pass, unverified } from "../harness/runner.ts";
 import type {
@@ -48,7 +49,7 @@ function consentCase(
     async run({ adapter }) {
       const fixture = await adapter.selectionFixture?.();
       if (!fixture) {
-        return unverified(MISSING);
+        return unverified(unavailableHook(adapter, "selectionFixture", MISSING));
       }
       return hook(fixture) ? exercise(fixture) : unverified(MISSING);
     },

@@ -1,0 +1,85 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+//
+// The case families for the bundled in-process reference target.
+//
+// The bundled target is a self-test of the suite (README "Fixture" row). Its loopback server,
+// reference-server.ts, serves the legacy cases only: it has no pushed requests, owner review,
+// producer interface, second instance or blob store, so it cannot be the subject of the family
+// cases. The suite already holds a conforming in-process implementation of each family surface,
+// the stand-in its own calibration tests run every family case against with no fault set. This
+// module supplies those stand-ins, fault-free, so the bundled report shows each family case
+// running end to end and states the result it reached. Each case gets a fresh stand-in, as the
+// calibration tests do, so no case sees another's grants or writes.
+
+import { startClientFixture } from "../harness/client-adapter.ts";
+import type { AuthorizationFamily } from "../harness/families/authorization.ts";
+import type { ResourceStandIn, ResourcesFamily } from "../harness/families/resources.ts";
+import type { TokenLifecycleFamily } from "../harness/families/tokens.ts";
+import type { FamilyAdapters } from "../harness/family.ts";
+import { createAuthorizationStandIn } from "../harness/standins/authorization.ts";
+import { startResourceStandIn } from "../harness/standins/resources.ts";
+
+/** Stated on every family the bundled target supplies, so a reader knows what the verdicts describe. */
+export const REFERENCE_FAMILY_LIMIT =
+  "Family cases run against the suite's own fault-free in-process stand-in for each family, a fresh one per case. The verdicts show the suite's cases and oracles working end to end; they make no claim about any deployed implementation.";
+
+/** The synthetic start time the authorization stand-in also uses; the token stand-in advances from it on request. */
+const SYNTHETIC_START = Date.parse("2026-12-01T00:00:00Z");
+/** A registered client that authenticates at the token endpoint, as a deployment's own client would. */
+const CONFIDENTIAL_CLIENT = { clientId: "fixture-client", clientSecret: "synthetic + secret" };
+
+type Supplied = {
+  -readonly [Kind in "authorization" | "resources" | "tokens"]: FamilyAdapters[Kind];
+};
+type SuppliedKind = keyof Supplied;
+
+/** The stand-in's own object, with the bundled target's limit added to the limits it states. */
+function withLimit<Family extends { readonly limits: readonly string[] }>(family: Family): Family {
+  const limits = [...family.limits, REFERENCE_FAMILY_LIMIT];
+  return new Proxy(family, {
+    get: (target, property) => (property === "limits" ? limits : Reflect.get(target, property, target)),
+  });
+}
+
+export class ReferenceFamilies {
+  private readonly current: Partial<Supplied> = {};
+  private readonly closers: Partial<Record<SuppliedKind, () => Promise<void>>> = {};
+
+  /** The families in use by the current case. A family no case has asked for yet is absent. */
+  get families(): Partial<FamilyAdapters> {
+    return this.current;
+  }
+
+  /** Replace the stand-in for `kind` with a fresh one. Other families keep theirs. */
+  async begin(kind: keyof FamilyAdapters): Promise<void> {
+    if (!(kind === "authorization" || kind === "resources" || kind === "tokens")) {
+      return;
+    }
+    await this.closeOne(kind);
+    if (kind === "authorization") {
+      this.current.authorization = withLimit<AuthorizationFamily>(createAuthorizationStandIn());
+    } else if (kind === "resources") {
+      const standIn: ResourceStandIn = await startResourceStandIn();
+      this.closers.resources = () => standIn.close();
+      this.current.resources = withLimit<ResourcesFamily>(standIn);
+    } else {
+      const peer = await startClientFixture(undefined, CONFIDENTIAL_CLIENT, undefined, undefined, {
+        clock: () => SYNTHETIC_START,
+      });
+      this.closers.tokens = () => peer.close();
+      this.current.tokens = withLimit<TokenLifecycleFamily>(peer.tokenLifecycle);
+    }
+  }
+
+  async close(): Promise<void> {
+    await Promise.all((["authorization", "resources", "tokens"] as const).map((kind) => this.closeOne(kind)));
+  }
+
+  private async closeOne(kind: SuppliedKind): Promise<void> {
+    const close = this.closers[kind];
+    delete this.closers[kind];
+    delete this.current[kind];
+    await close?.();
+  }
+}

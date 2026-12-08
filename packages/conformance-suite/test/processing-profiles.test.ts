@@ -12,7 +12,7 @@ import { AUTHORIZATION_SERVER_CASES } from "../src/tests/authorization-server.ts
 import { exerciseProfileAssertion, PROCESSING_PROFILE_CASES } from "../src/tests/processing-profiles.ts";
 import { PROCESSING_REFUSAL } from "../src/tests/processing-refusal.ts";
 import { PROFILE_ASSERTIONS } from "../src/tests/processing-trials.ts";
-import { createLifecycleDeployment } from "./fixtures/lifecycle-deployment.ts";
+import { createLifecycleDeployment } from "../src/harness/standins/lifecycle-deployment.ts";
 import { ORACLE_ONLY, simulatedProbe } from "./fixtures/processing-profile.ts";
 
 for (const scenario of PROFILE_ASSERTIONS) {

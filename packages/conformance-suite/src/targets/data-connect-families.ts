@@ -17,6 +17,7 @@ import type { ClientFixtureSource, ClientFixtureStream } from "../harness/client
 import { DATA_ACCESS } from "../harness/client-selection.ts";
 import type {
   AuthorizationFamily,
+  AuthorizationOwnerChoice,
   AuthorizationReview,
   AuthorizationReviewTerms,
 } from "../harness/families/authorization.ts";
@@ -35,6 +36,7 @@ import { request as observeRequest } from "../harness/http.ts";
 import type { FixtureRecordWrite } from "../harness/record-operator-fixture.ts";
 import { revisedResourceSource } from "../harness/resource-declaration-fixture.ts";
 import { MissingFamilyInput } from "../harness/runner.ts";
+import type { DisclosureStatement } from "../harness/selection-fixture.ts";
 import { SELECTION_FIXTURE as FIXTURE, DECLARATION_SELECTION_FIXTURE as SEEDS } from "../harness/selection-fixture.ts";
 import { resourceData } from "../harness/standins/resources-data.ts";
 import type { AliasRelay } from "./data-connect-relay.ts";
@@ -52,6 +54,11 @@ export interface DataConnectFamilyConfig {
 }
 
 const CALLBACK = "http://127.0.0.1/conformance-callback";
+/** The one prose line on Data Connect's rendered final review, and how prose is found there. */
+const FINAL_REVIEW_INTRO = "These are the exact facts your server saved when you completed review.";
+const PROSE_ELEMENT = /<(?<tag>p|li|blockquote)\b[^>]*>(?<body>[\s\S]*?)<\/\k<tag>>/giu;
+const MARKUP = /<[^>]+>/gu;
+const SPACES = /\s+/gu;
 const PURPOSE = "https://pdpp.dev/purpose/analytics";
 /** The subject the product assigns to an owner action taken without a session. */
 const OPEN_OWNER = "owner_local";
@@ -61,6 +68,36 @@ const { first: FIRST_INSTANCE, second: SECOND_INSTANCE } = RESOURCES.cast.instan
 const INSTANCE_ALIASES = [FIRST_INSTANCE, SECOND_INSTANCE] as const;
 const REGISTRY = "https://registry.pdpp.dev/connectors/";
 const BLOB_TEXT = "PDPP resource blob\n";
+
+/**
+ * The hooks Data Connect lacks, keyed by the target or family member a case needs, each naming the product
+ * feature or deployment control that is missing. See unavailableHook and unavailableMember.
+ */
+const RECORDER =
+  "Data Connect can send its resource server's introspection calls to a recording endpoint (its rsIntrospectionEndpoint server option), but this target runs no recorder there yet, and Data Connect's resource server has no controllable clock";
+export const DATA_CONNECT_UNAVAILABLE = {
+  lifecycleDeployment:
+    "An isolated lifecycle deployment: Data Connect has no controllable clock, no backup, restore or crash hook, no grant lifecycle endpoint, and no owner ending that records a disposition or erasure instruction.",
+  selectionFixture:
+    "A disposable OAuth/RAR selection fixture: Data Connect serves PAR, owner review and approval, but its consent review takes no owner stream or field choices on a single request and it refuses the Core minimum and necessity request members, so this target supplies no selection fixture.",
+  separatedIntrospectionFixture: `Ordinary AS/RS captures from a separated introspection fixture: ${RECORDER}.`,
+} as const;
+const UNAVAILABLE_TOKENS = {
+  confidentialClient:
+    "A registered confidential client with token-endpoint authentication. Data Connect's dynamic client registration refuses client_secret_basic, client_secret_post and private_key_jwt, so it registers only public clients.",
+  openOwnerLifecycle:
+    "An owner-ending and erasure-history fixture: Data Connect advertises no grant lifecycle endpoint, its owner revoke (POST /grants/{id}/revoke) takes no disposition, it records no erasure instruction, and it has no controllable clock.",
+} as const;
+const UNAVAILABLE_RESOURCE_CAPTURE = {
+  introspection: `The resource server's RS-to-AS introspection capture: ${RECORDER}.`,
+  openSeparatedResources: `A separated resource fixture with correlated AS lookups and protected HTTP captures: ${RECORDER}.`,
+} as const;
+const UNAVAILABLE_AUTHORIZATION = {
+  representativeSessions:
+    "Authorized and unauthorized representative sessions. Data Connect has no representative approval.",
+  setClientIdentityNames:
+    "Isolated requester metadata and trust control. Data Connect verifies a client only from the metadata document served at the client's own https client_id, which this sandboxed run cannot host, and its server reads no operator-registered names or trust.",
+} as const;
 
 export const DATA_CONNECT_LIMITS = [
   "The product is assessed over its HTTP routes, with owner steps taken through its open-owner mode (no owner password).",
@@ -185,6 +222,27 @@ function selectionSource(): ClientFixtureSource {
     ],
     presets: { basic: [{ name: FIXTURE.stream, view: "summary" }] },
   };
+}
+
+/**
+ * The owner choice a case asked for that Data Connect's consent review cannot take, named as the missing
+ * hook. Its consent review accepts per-source narrowing only on batch approvals ("Single approval review
+ * does not accept batch choices"), and it has no expiry, language or representative control.
+ */
+export function ownerChoiceGap(choice: AuthorizationOwnerChoice | undefined): string | undefined {
+  if (choice?.representativeSessions?.length) {
+    return "Representative sessions at owner review: Data Connect has no representative approval.";
+  }
+  if (choice?.streams && Object.keys(choice.streams).length > 0) {
+    return "Owner stream and field choices on a single authorization request: Data Connect's consent review takes them only on batch approvals.";
+  }
+  if (choice?.expiresAt !== undefined) {
+    return "An owner review control that sets the grant expiry: Data Connect's consent review has none.";
+  }
+  if (choice?.language !== undefined) {
+    return "An owner review in a chosen language: Data Connect's consent review has no language choice.";
+  }
+  return undefined;
 }
 
 /** Map the product's approval review artifact onto the suite's review terms. Unobservable terms stay absent. */
@@ -669,6 +727,7 @@ export class DataConnectFamilies {
     const resources: ResourcesFamily = {
       kind: "resources",
       requireCoreVersion: true,
+      unavailable: UNAVAILABLE_RESOURCE_CAPTURE,
       ...(ownerBearer ? { ownerToken: ownerBearer } : {}),
       limits: DATA_CONNECT_LIMITS,
       get fixture() {
@@ -784,6 +843,7 @@ export class DataConnectFamilies {
         streams: [{ name: "repositories", fields: ["id", "name"] }],
       },
       introspect: this.introspectTokenFamily,
+      unavailable: UNAVAILABLE_TOKENS,
       legacyGrantIdForSetup: (body) => text(body.grant_id),
       read: (token) =>
         this.send(`${this.config.rsUrl}/v1/streams/repositories/records?limit=1`, {
@@ -831,6 +891,31 @@ export class DataConnectFamilies {
     return this.selectionOnce;
   }
 
+  /**
+   * The disclosure statements Data Connect's rendered final review shows. That page is labelled fact rows
+   * (`dl` pairs), headings and buttons, with one prose line; it carries no statement about held data after the
+   * grant ends or about independent recipients. Any other prose means a statement this target cannot
+   * classify, so the observation is withheld rather than read as an absence.
+   */
+  private async renderedStatements(requestUri: string): Promise<readonly DisclosureStatement[]> {
+    const page = await this.send(`${this.config.asUrl}/consent?${new URLSearchParams({ request_uri: requestUri })}`, {
+      headers: { Accept: "text/html" },
+      redirect: "manual",
+    });
+    if (page.status !== 200) {
+      throw new MissingFamilyInput(`Data Connect's rendered final review (HTTP ${page.status})`);
+    }
+    const prose = [...(await page.text()).matchAll(PROSE_ELEMENT)].map((match) =>
+      (match.groups?.body ?? "").replace(MARKUP, " ").replace(SPACES, " ").trim()
+    );
+    if (prose.some((line) => line && line !== FINAL_REVIEW_INTRO)) {
+      throw new MissingFamilyInput(
+        "Classified disclosure statements: Data Connect's final review shows prose this target does not classify."
+      );
+    }
+    return [];
+  }
+
   private async authorizationFamily(metadataUrl: string): Promise<AuthorizationFamily> {
     const [first, second] = await Promise.all([
       this.registerClient("pdpp-conformance-families-authorization"),
@@ -850,9 +935,10 @@ export class DataConnectFamilies {
       if (!revision || Object.keys(artifact).length === 0) {
         return null;
       }
-      const shown = reviewTerms(artifact);
+      const terms = reviewTerms(artifact);
+      const shown = { ...terms, disclosureStatements: await this.renderedStatements(requestUri) };
       return {
-        artifact: shown,
+        artifact: terms,
         shown,
         revision,
         retained: () => Promise.resolve(null),
@@ -867,6 +953,7 @@ export class DataConnectFamilies {
     };
     return {
       kind: "authorization",
+      unavailable: UNAVAILABLE_AUTHORIZATION,
       authorizationEntry: "direct",
       limits: [AUTHORIZATION_MEMORY_LIMIT.startsWith("In-process") ? "" : "", ...DATA_CONNECT_LIMITS].filter(Boolean),
       client: { id: first, redirectUri: CALLBACK },
@@ -886,8 +973,9 @@ export class DataConnectFamilies {
         return response;
       },
       review: (location, choice) => {
-        if (choice && Object.keys(choice).length > 0) {
-          return Promise.resolve(null);
+        const missing = ownerChoiceGap(choice);
+        if (missing) {
+          throw new MissingFamilyInput(missing);
         }
         return review(location);
       },

@@ -1,8 +1,8 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import type { CapturedRequest } from "../../src/harness/http-evidence-shape.ts";
-import type { LifecycleExchange, LifecycleFixture } from "../../src/harness/lifecycle-deployment.ts";
+import type { CapturedRequest } from "../http-evidence-shape.ts";
+import type { LifecycleExchange, LifecycleFixture } from "../lifecycle-deployment.ts";
 
 /**
  * The synthetic deployment answers its fixture methods in process, so each answer is recorded with the

@@ -151,6 +151,19 @@ const CREDENTIAL_KEY =
   /(?:token|secret|password|passwd|api[_-]?key|authorization|credential|assertion|dpop|private[_-]?key|session|cookie|code|bearer)/iu;
 
 /** Keeps a target's refusal readable and removes anything shaped like a credential it may have echoed. */
+/**
+ * Why a target supplies no given optional hook, as the target states it: the product feature or deployment
+ * control it lacks. A case that needs the hook reports this statement as its missing input, and the
+ * generic absence when the target says nothing.
+ */
+export function unavailableHook(
+  adapter: Pick<TargetAdapter, "unavailable">,
+  hook: keyof TargetAdapter,
+  generic: string
+): string {
+  return adapter.unavailable?.[hook] ?? generic;
+}
+
 export function redactCredentials(text: string): string {
   const redactText = (value: string) =>
     redactNamedValues(
@@ -1188,6 +1201,12 @@ export interface TargetAdapter {
    * Base URL of the resource server, e.g. "http://localhost:4000".
    */
   readonly baseUrl: string;
+  /**
+   * Called before each family case, with the family it reads. A target whose families hold
+   * per-case state (a fresh store, a fresh grant history) resets it here, so no case sees another's
+   * writes. Absent means the families are shared across cases as they are.
+   */
+  beginFamilyCase?: (family: keyof FamilyAdapters) => Promise<void>;
 
   /**
    * A known, already-seeded blob plus the grant needed to reach it, for RS-1's
@@ -1751,6 +1770,11 @@ export interface TargetAdapter {
    * such seam, which reports the case Not verified naming this hook.
    */
   tokenWithIntrospectedKind?: (kind: string, request: GrantRequest) => Promise<{ readonly accessToken: string } | null>;
+  /**
+   * The target's statement of why it supplies no given optional hook, keyed by hook name: the product
+   * feature or deployment control it lacks (for example a controllable clock). See unavailableHook.
+   */
+  readonly unavailable?: Readonly<Partial<Record<keyof TargetAdapter, string>>>;
 
   /**
    * A fresh empty disposable stream whose stored semantics value the RS cannot recognize,

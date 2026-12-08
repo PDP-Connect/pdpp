@@ -10,7 +10,7 @@ import type { TargetAdapter } from "../src/harness/adapter.ts";
 import type { LifecycleFixture } from "../src/harness/lifecycle-deployment.ts";
 import { makeContext, runCase } from "../src/harness/runner.ts";
 import { PROCESSING_REFUSAL } from "../src/tests/processing-refusal.ts";
-import { createLifecycleDeployment } from "./fixtures/lifecycle-deployment.ts";
+import { createLifecycleDeployment } from "../src/harness/standins/lifecycle-deployment.ts";
 
 type Reply = Awaited<ReturnType<NonNullable<LifecycleFixture["authorizeDetails"]>>>;
 type Details = Parameters<NonNullable<LifecycleFixture["authorizeDetails"]>>[0];

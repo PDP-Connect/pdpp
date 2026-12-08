@@ -266,8 +266,29 @@ test("final review cannot deny that a processor acts on the app's behalf", async
       return { ...result, shown: { ...result.shown, disclosureStatements } };
     },
   };
-  const [result] = await runFamilyAssertions(probe, { families: { authorization } });
-  assert.equal(result?.outcome, "fail");
+  const result = await runFamilyAssertions(probe, { families: { authorization } });
+  // Core 2572: AS-56b, "Distinguishes parties acting for the client."
+  assert.equal(result.find(({ caseId }) => caseId.endsWith("@AS-56b"))?.outcome, "fail");
+});
+
+test("a final review that omits both recipient statements fails AS-56a and AS-56b, not AS-56c", async () => {
+  const probe = caseNamed("/authorization-family-independent-recipient-disclosure");
+  const standIn = createAuthorizationStandIn();
+  const { review } = standIn;
+  assert.ok(review);
+  const authorization: AuthorizationFamily = {
+    ...standIn,
+    async review(...args) {
+      const result = await review(...args);
+      return result?.shown ? { ...result, shown: { ...result.shown, disclosureStatements: [] } } : result;
+    },
+  };
+  const result = await runFamilyAssertions(probe, { families: { authorization } });
+  const outcome = (record: string) => result.find(({ caseId }) => caseId.endsWith(`@${record}`))?.outcome;
+  assert.equal(outcome("AS-56a"), "fail");
+  assert.equal(outcome("AS-56b"), "fail");
+  // Core 2572: AS-56c, "Does not claim that this duty technically prevents onward disclosure."
+  assert.equal(outcome("AS-56c"), "pass");
 });
 
 test("final review may affirm the processor's role and say it is not an independent recipient", async () => {
@@ -290,6 +311,8 @@ test("final review may affirm the processor's role and say it is not an independ
       return { ...result, shown: { ...result.shown, disclosureStatements } };
     },
   };
-  const [result] = await runFamilyAssertions(probe, { families: { authorization } });
-  assert.equal(result?.outcome, "pass");
+  const result = await runFamilyAssertions(probe, { families: { authorization } });
+  for (const record of ["AS-56a", "AS-56b", "AS-56c"]) {
+    assert.equal(result.find(({ caseId }) => caseId.endsWith(`@${record}`))?.outcome, "pass", record);
+  }
 });

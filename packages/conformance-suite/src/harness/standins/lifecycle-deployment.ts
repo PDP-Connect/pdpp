@@ -10,8 +10,8 @@ import type {
   LifecycleGrantFixture,
   LifecycleOwnerView,
   RevocationOptions,
-} from "../../src/harness/lifecycle-deployment.ts";
-import { closeLoopback, listenLoopback } from "../../src/harness/loopback.ts";
+} from "../lifecycle-deployment.ts";
+import { closeLoopback, listenLoopback } from "../loopback.ts";
 import { withRecordedExchanges } from "./lifecycle-exchanges.ts";
 import { persistedReaderFixture } from "./persisted-authorization.ts";
 

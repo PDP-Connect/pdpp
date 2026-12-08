@@ -6,8 +6,8 @@ import type { TargetAdapter } from "../../src/harness/adapter.ts";
 import type { LifecycleFixture } from "../../src/harness/lifecycle-deployment.ts";
 import type { ConformanceCase } from "../../src/harness/runner.ts";
 import { makeContext, runCase } from "../../src/harness/runner.ts";
-import type { LifecycleDefect } from "./lifecycle-deployment.ts";
-import { createLifecycleDeployment } from "./lifecycle-deployment.ts";
+import type { LifecycleDefect } from "../../src/harness/standins/lifecycle-deployment.ts";
+import { createLifecycleDeployment } from "../../src/harness/standins/lifecycle-deployment.ts";
 
 export interface Reply {
   readonly body: unknown;

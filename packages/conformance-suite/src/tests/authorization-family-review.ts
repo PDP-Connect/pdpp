@@ -9,6 +9,7 @@ import type {
   AuthorizationReviewTerms,
   OwnerEligibility,
 } from "../harness/families/authorization.ts";
+import { unavailableMember } from "../harness/family.ts";
 import type { IdentityNames } from "../harness/selection-fixture.ts";
 import { SELECTION_FIXTURE as FIXTURE } from "../harness/selection-fixture.ts";
 import type { AssertionOutcome } from "../report/result.ts";
@@ -306,7 +307,10 @@ export const AUTHORIZATION_REVIEW_CASES = [
   defineAuthorizationCase(ATTRIBUTED_CLAIMS_RECORDS, "attributed-claims-and-requester-display", async (family) => {
     const client = await oauth(family);
     const policy = "https://client.conformance.invalid/privacy";
-    const setNames = input(family.controls?.setClientIdentityNames, "Isolated requester metadata and trust control");
+    const setNames = input(
+      family.controls?.setClientIdentityNames,
+      unavailableMember(family, "setClientIdentityNames", "Isolated requester metadata and trust control")
+    );
     const detail = selection({ client_claims: { commitments: claims } });
     const decorate = async (names: IdentityNames, trusted: boolean, inline = true) => {
       await setNames(names, trusted);
@@ -750,32 +754,52 @@ export const AUTHORIZATION_REVIEW_CASES = [
     );
   }),
 
-  defineAuthorizationCase(
-    ["AS-56a", "AS-56b", "AS-56c", "AS-56d"],
-    "independent-recipient-disclosure",
-    async (family) => {
-      const client = await oauth(family);
-      const review = await reviewFrom(family, await client.direct([selection()]));
-      const rows = input(
-        review.shown?.disclosureStatements,
-        "Captured rendered owner disclosure for independent recipients and processors"
-      );
-      return observed(
-        "Final owner review for ordinary access",
-        rows.some(
-          ({ facet, text: wording }) =>
-            facet === "independent-recipient-restriction" && affirmsDisclosure(wording, INDEPENDENT_RECIPIENT)
-        ) &&
-          rows.some(
-            ({ facet, text: wording }) =>
-              facet === "processor-acting-for-client" && affirmsDisclosure(wording, PROCESSOR_DISTINCTION)
-          ) &&
-          rows.every(({ text: wording }) => !TECHNICAL_PREVENTION.test(wording.replaceAll(NEGATED_PREVENTION, ""))),
-        "The review distinguishes independent-recipient disclosure from processing on the app's behalf.",
-        "The review omits the independent-recipient restriction, conflates processors, or claims technical prevention."
-      );
-    }
-  ),
+  {
+    ...defineAuthorizationCase(
+      ["AS-56a", "AS-56b", "AS-56c", "AS-56d"],
+      "independent-recipient-disclosure",
+      async (family) => {
+        const client = await oauth(family);
+        const review = await reviewFrom(family, await client.direct([selection()]));
+        const rows = input(
+          review.shown?.disclosureStatements,
+          "Captured rendered owner disclosure for independent recipients and processors"
+        );
+        const source = "Final owner review for ordinary access";
+        // Each record is judged on its own statement: a review that omits the restriction has not thereby
+        // claimed technical prevention (AS-56c), and vice versa.
+        return {
+          byRecord: {
+            "AS-56a": observed(
+              source,
+              rows.some(
+                ({ facet, text: wording }) =>
+                  facet === "independent-recipient-restriction" && affirmsDisclosure(wording, INDEPENDENT_RECIPIENT)
+              ),
+              "The review states that ordinary access confers no independent-recipient disclosure authority.",
+              "The review omits the independent-recipient restriction."
+            ),
+            "AS-56b": observed(
+              source,
+              rows.some(
+                ({ facet, text: wording }) =>
+                  facet === "processor-acting-for-client" && affirmsDisclosure(wording, PROCESSOR_DISTINCTION)
+              ),
+              "The review distinguishes parties acting for the app from independent recipients.",
+              "The review does not distinguish parties acting for the app."
+            ),
+            "AS-56c": observed(
+              source,
+              rows.every(({ text: wording }) => !TECHNICAL_PREVENTION.test(wording.replaceAll(NEGATED_PREVENTION, ""))),
+              "The review does not claim that the restriction technically prevents onward disclosure.",
+              "The review claims that the restriction technically prevents onward disclosure."
+            ),
+          },
+        };
+      }
+    ),
+    verdict: "per-record" as const,
+  },
 
   defineAuthorizationCase(["AS-57a", "AS-57b"], "matched-private-selection-variants", async (family) => {
     let matches = true;
@@ -820,7 +844,7 @@ export const AUTHORIZATION_REVIEW_CASES = [
         const client = await oauth(family);
         const setNames = input(
           family.controls?.setClientIdentityNames,
-          "Isolated requester metadata and trust control"
+          unavailableMember(family, "setClientIdentityNames", "Isolated requester metadata and trust control")
         );
         const logo = "https://logo.conformance.invalid/uncached.png";
         const display = JSON.stringify({ name: "Fixture Reader", logo_uri: logo });
