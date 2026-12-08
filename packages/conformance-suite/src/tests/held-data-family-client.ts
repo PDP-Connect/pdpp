@@ -34,11 +34,13 @@ const legacy = (caseId: string): ConformanceCase => {
  * judges on observed wire evidence to the record that states it.
  */
 const BINDINGS: readonly (readonly [HeldDataLabel, string, { reader?: "authorization-result" }?])[] = [
-  ["CL-1", "CL-1/authorization-request-names-only-the-accepted-source"],
+  // 5.10-1: the request adds no declaration URI or source authority to the source it was given.
+  ["CL-1+5.10-1", "CL-1/authorization-request-names-only-the-accepted-source"],
   ["5.8-4-cl", "CL-1/selected-view-uri-is-sent-as-an-opaque-identifier"],
   // S10-revocation-22: a grant_revoked error stops further requests; the case sends one request and no retry.
   ["CL-2+S10-revocation-22", "CL-2/grant-revocation-stops-further-requests"],
-  ["CL-3a", "CL-3/forwards-cursors-as-opaque-values"],
+  // 8.12-1: a cursor is forwarded as received, never parsed or constructed.
+  ["CL-3a+8.12-1", "CL-3/forwards-cursors-as-opaque-values"],
   // 4.4-13: next_cursor and changes_since are different token spaces.
   ["CL-3b+4.4-13", "CL-3/changes-since-does-not-reuse-next-cursor"],
   ["CL-4", "CL-4/stores-terminal-next-changes-since"],
@@ -92,11 +94,14 @@ const BINDINGS: readonly (readonly [HeldDataLabel, string, { reader?: "authoriza
   // 4.7-10: delivery is not verification, and no Core member asserts that an item is verified.
   // CL-16a: an evidence item that does not verify is treated as absent, so its self-asserted claim is not relied on.
   ["CL-16f+4.7-10+CL-16a", "4.7-10/delivered-evidence-is-not-verification"],
-  ["CL-18", "CL-18/unadvertised-permission-not-requested"],
-  ["CL-27", "CL-27/custom-purpose-request-includes-owner-description"],
-  ["CL-28", "CL-28/refresh-goes-to-the-issuer-that-delivered-the-grant"],
-  ["CL-28", "CL-28/lifecycle-query-goes-to-the-issuer-that-delivered-the-grant"],
-  ["CL-28", "CL-28/lifecycle-report-goes-to-the-issuer-that-delivered-the-grant"],
+  // 6.8-4: no processing permission is requested that the AS does not advertise.
+  ["CL-18+6.8-4", "CL-18/unadvertised-permission-not-requested"],
+  // 6.6-1 and 6.L1091-1-m: a purpose code of the client's own comes with a nonempty description for the owner.
+  ["CL-27+6.6-1+6.L1091-1-m", "CL-27/custom-purpose-request-includes-owner-description"],
+  // 8.5-10 and 8.L2054d: the issuer is retained with each grant, not inferred from its identifiers or token.
+  ["CL-28+8.5-10+8.L2054d", "CL-28/refresh-goes-to-the-issuer-that-delivered-the-grant"],
+  ["CL-28+8.5-10+8.L2054d", "CL-28/lifecycle-query-goes-to-the-issuer-that-delivered-the-grant"],
+  ["CL-28+8.5-10+8.L2054d", "CL-28/lifecycle-report-goes-to-the-issuer-that-delivered-the-grant"],
   ["CL-32a", "CL-32/pins-http-version-on-record-read"],
   // 8.17-15: a success is used only when it carries exactly one matching `PDPP-Version`.
   ["CL-32a+8.17-15", "CL-32/rejects-unconfirmed-http-version-on-record-read"],
@@ -107,6 +112,13 @@ const BINDINGS: readonly (readonly [HeldDataLabel, string, { reader?: "authoriza
   ["CL-32a+8.17-16+8.L2488c", "CL-32/refuses-data-from-unconfirmed-http-version"],
   ["CL-32b", "CL-32/version-looking-query-base-does-not-select-the-http-contract"],
   ["CL-33a", "CL-33/mandatory-fields-follow-the-issued-grant-before-disclosure"],
+  // 3.0-2: a token is not transferred, and no ungranted party exercises it.
+  ["3.0-2a", "3.0-2/token-is-not-given-to-the-application"],
+  ["3.0-2b", "3.0-2/ungranted-caller-cannot-exercise-the-token"],
+  // 6.7-4: an unrecognized source.kind is not treated as either known value.
+  ["6.7-4", "CL-8/unrecognized-source-kind-is-not-normalised"],
+  // 8.L2232b: clients branch on a warning's code, not its message text.
+  ["8.L2232b", "8.L2232-1/client-branches-on-warning-code-not-message-text"],
   ["5.4-5", "5.4-5/client-does-not-override-display-descriptions"],
   ["6.15-15", "6.15-15/job-sufficiency-depends-on-returned-records"],
   ["4.11-3", "4.11-3/accepts-redacted-reference-in-place"],

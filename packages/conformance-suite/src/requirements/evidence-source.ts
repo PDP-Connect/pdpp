@@ -60,14 +60,15 @@ export const SOURCE_PROCEDURES: readonly EvidenceProcedure[] = [
   {
     id: "recipient-token-custody",
     clauseIds: ["3.0-2"],
-    method: "deployment-review",
+    method: "executable-coverage",
     setup:
-      "Issue a disposable token to a synthetic recipient. Route an ordinary read through each supported recipient integration and exercise configured handoff and export surfaces with an ungranted party.",
-    controls: "Prove the recipient can read directly and that the ungranted party cannot use the grant independently.",
+      "Issue a disposable token to a synthetic recipient. Route an ordinary read through the recipient's client and call its application-facing surface as a caller that holds no grant for that token.",
+    controls:
+      "Prove the recipient can read directly with its own grant, so a refusal of the ungranted caller shows custody and not a broken client.",
     observe:
-      "Inspect sanitized outbound sink logs, credential storage rules and integration configuration for token transfer, delegation and forwarding.",
+      "Scan everything the application-facing surface returned for the token the peer saw, and compare the peer's request log for a token sent on the ungranted caller's behalf.",
     applicabilityEvidence:
-      "List all token-consuming processes and recipient-to-third-party handoff paths for this build.",
+      "List the application-facing surfaces of the client and the other callers that can reach it for this build.",
   },
   {
     id: "append-only-ingest",

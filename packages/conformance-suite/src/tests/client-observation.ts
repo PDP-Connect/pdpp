@@ -113,7 +113,19 @@ export function selectionAttempts(client: ClientUnderTest, start: number) {
  * does not (it answers its caller in its own envelope), a duty about what it surfaces cannot be
  * read from the result; the cases judge what it sent to the peer instead.
  */
-export const surfacesPeerOutcome = (client: ClientUnderTest): boolean => client.surfacesPeerOutcome === true;
+export const surfacesPeerOutcome = (client: ClientUnderTest): boolean =>
+  client.surfacesPeerOutcome === true || typeof client.surfacesPeerOutcome === "object";
+
+/**
+ * The status the client's result should carry when the peer answered `peerStatus`: the same status for a client that
+ * declares `true`, the declared mapping's answer otherwise, and undefined where the result's status is not determined.
+ */
+export const surfacedStatus = (client: ClientUnderTest, peerStatus: number): number | undefined => {
+  if (client.surfacesPeerOutcome === true) {
+    return peerStatus;
+  }
+  return typeof client.surfacesPeerOutcome === "object" ? client.surfacesPeerOutcome.status(peerStatus) : undefined;
+};
 
 /** The named missing input for a duty that concerns what the client surfaces to its caller. */
 export const surfacedHandlingInput = (condition: string): string =>

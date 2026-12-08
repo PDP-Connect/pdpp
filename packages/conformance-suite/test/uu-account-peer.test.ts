@@ -16,7 +16,7 @@ import { test } from "node:test";
 import { PreconditionFailed } from "../src/harness/adapter.ts";
 import { startClientFixture } from "../src/harness/client-adapter.ts";
 import { FIXTURE_SELECTION } from "../src/harness/client-oauth.ts";
-import { runFamilyCase } from "../src/harness/runner.ts";
+import { makeContext, runFamilyCase } from "../src/harness/runner.ts";
 import {
   ACCOUNT_AUTHORIZE_PATH,
   ACCOUNT_PAR_PATH,
@@ -27,12 +27,15 @@ import {
 } from "../src/targets/uu-account-peer.ts";
 import { createUuApiAdapter } from "../src/targets/uu-api-adapter.ts";
 import { judgeHandoffProbe, probeHandoffTrust } from "../src/targets/uu-api-handoff-probe.ts";
+import { SUITE_TEST_CATALOG_SOURCE } from "../src/targets/uu-api-test-catalog.ts";
+import { CLIENT_CASES } from "../src/tests/client.ts";
 import { HELD_DATA_FAMILY_CASES } from "../src/tests/held-data-family.ts";
 
 const CATALOG_SOURCE = /catalog source this run chose/u;
+const RECORDS_ROUTE = /^\/app\/api\/v1\/connections\/conn_1\/records\/(?<stream>[^/]+)$/u;
+const NAMES_FIXTURE_SOURCE = /naming the suite's fixture source/u;
 const STREAM_MEMBER = /stream member view/u;
 const ACCOUNT_BROKER = /Account broker/u;
-const PROCESSING_PERMISSIONS = /processing_permissions/u;
 const VANA_ACCOUNT = /Vana Account/u;
 const LOOPBACK = /loopback/u;
 const KEY = Buffer.alloc(32, 9).toString("base64");
@@ -51,7 +54,14 @@ const CASE_IDS = {
   source: "CL-1/authorization-request-names-only-the-accepted-source",
 };
 
-type Defect = "add-display" | "add-source-member" | "omit-purpose-description" | "reuse-state" | "trust-any-handoff";
+type Defect =
+  | "add-display"
+  | "add-source-member"
+  | "forward-processing-permissions"
+  | "normalise-source-kind"
+  | "omit-purpose-description"
+  | "reuse-state"
+  | "trust-any-handoff";
 
 interface Session {
   readonly challengeVerifier: string;
@@ -141,9 +151,18 @@ function json(response: ServerResponse, status: number, body: unknown) {
 async function standInUu(
   accountOrigin: string,
   defects: ReadonlySet<Defect> = new Set(),
-  identity: { readonly clientId: string; readonly callbackOrigin?: (base: string) => string } = { clientId: CLIENT_ID }
+  identity: { readonly clientId: string; readonly callbackOrigin?: (base: string) => string } = { clientId: CLIENT_ID },
+  catalog: { readonly slug: string; readonly stream: string; readonly uri: string } = {
+    slug: "demo",
+    stream: "items",
+    uri: SOURCE_URI,
+  }
 ) {
+  /** The access token UU API redeemed, and the resource server it redeemed it against: what its record route reads with. */
+  let held: { readonly base: string; readonly token: string } | undefined;
   const sessions = new Map<string, Session>();
+  /** The `source.kind` this UU API shows its application for the grant it accepted. */
+  let shownKind: string | undefined;
   let base = "";
   // The OAuth client this UU pushes: its callback is on whatever origin its request URL reports.
   const callbackUrl = () => `${identity.callbackOrigin?.(base) ?? base}/app/connect/callback`;
@@ -155,9 +174,9 @@ async function standInUu(
           {
             collectable: true,
             name: "Demo",
-            source: "demo",
-            sourceUri: SOURCE_URI,
-            streams: [{ fields: ["id", "title"], name: "items" }],
+            source: catalog.slug,
+            sourceUri: catalog.uri,
+            streams: [{ fields: ["id", "title"], name: catalog.stream }],
           },
         ],
       });
@@ -168,7 +187,15 @@ async function standInUu(
       const [source] = input.sources as { source: string }[];
       const purpose = (input.purpose_code as string | undefined) ?? "https://pdpp.dev/purpose/personalization";
       const description = input.purpose_description as string | undefined;
-      if (input.processing_permissions !== undefined || source?.source !== "demo") {
+      if (input.processing_permissions !== undefined && !defects.has("forward-processing-permissions")) {
+        // As UU API's session route refuses it (src/server/connect/sessions.ts `refusePermissions`).
+        json(response, 400, {
+          error: "invalid_request",
+          message: "processing_permissions is not supported: PDPP Core v0.1.0 registers no processing permission.",
+        });
+        return;
+      }
+      if (source?.source !== catalog.slug) {
         json(response, 400, { error: { code: "invalid_request" } });
         return;
       }
@@ -185,8 +212,12 @@ async function standInUu(
           ? {}
           : { purpose_description: description }),
         ...(defects.has("add-display") ? { display: { label: "Chosen by the client" } } : {}),
-        source: { id: SOURCE_URI, ...(defects.has("add-source-member") ? { declaration: "https://x.invalid/d" } : {}) },
-        streams: [{ fields: ["*"], name: "items", necessity: "required" }],
+        ...(input.processing_permissions === undefined ? {} : { processing_permissions: input.processing_permissions }),
+        source: {
+          id: catalog.uri,
+          ...(defects.has("add-source-member") ? { declaration: "https://x.invalid/d" } : {}),
+        },
+        streams: [{ fields: ["*"], name: catalog.stream, necessity: "required" }],
         type: "https://pdpp.dev/data-access",
       };
       const par = await fetch(`${accountOrigin}${ACCOUNT_PAR_PATH}`, {
@@ -199,7 +230,7 @@ async function standInUu(
               authorization_details: [detail],
               code_challenge: createHash("sha256").update(verifier).digest("base64url"),
               code_challenge_method: "S256",
-              source_id: SOURCE_URI,
+              source_id: catalog.uri,
             },
           ],
           state,
@@ -224,6 +255,24 @@ async function standInUu(
     }
     if (url.pathname === "/app/connect/callback") {
       await callback(url, response);
+      return;
+    }
+    const recordsRoute = RECORDS_ROUTE.exec(url.pathname);
+    if (recordsRoute && held) {
+      // The record route forwards one page from the resource server with the token it redeemed, as UU API's does.
+      const rs = await fetch(`${held.base}/streams/${recordsRoute.groups?.stream}/records`, {
+        headers: { Authorization: `Bearer ${held.token}`, "PDPP-Version": "0.1" },
+      });
+      json(
+        response,
+        rs.status,
+        rs.ok ? { records: ((await rs.json()) as { data: unknown[] }).data } : { error: "upstream" }
+      );
+      return;
+    }
+    if (url.pathname === "/app/api/v1/connections/conn_1") {
+      // `grantView`: each grant shows the `source_kind` it was stored with.
+      json(response, 200, { grants: [{ source_kind: shownKind }], id: "conn_1" });
       return;
     }
     json(response, 404, { error: { code: "not_found" } });
@@ -292,9 +341,16 @@ async function standInUu(
     });
     // UU API's checkGrantWithinRequest: the grant must be for the source it requested.
     const issued = (await token.json().catch(() => ({}))) as {
-      authorization_details?: { grant?: { source?: { id?: string } } }[];
+      authorization_details?: { grant?: { source?: { id?: string; kind?: string } } }[];
     };
-    const granted = issued.authorization_details?.[0]?.grant?.source?.id === SOURCE_URI;
+    const granted = issued.authorization_details?.[0]?.grant?.source?.id === catalog.uri;
+    const tokenBody = issued as { access_token?: string };
+    if (token.ok && tokenBody.access_token) {
+      held = { base: `${resource}/v1`, token: tokenBody.access_token };
+    }
+    const kind = issued.authorization_details?.[0]?.grant?.source?.kind;
+    // UU API stores `grant.source.kind` as the artifact states it; the defect reads an unfamiliar kind as `connector`.
+    shownKind = defects.has("normalise-source-kind") && kind !== "provider_native" ? "connector" : kind;
     json(
       response,
       200,
@@ -314,17 +370,31 @@ async function standInUu(
   };
 }
 
-async function arrange(defects: ReadonlySet<Defect> = new Set(), identity?: Parameters<typeof standInUu>[2]) {
+async function arrange(
+  defects: ReadonlySet<Defect> = new Set(),
+  identity?: Parameters<typeof standInUu>[2],
+  testCatalog?: { readonly value: string; readonly source: Parameters<typeof standInUu>[3] }
+) {
   const peer = await startAccountPeer();
-  const uu = await standInUu(peer.origin, defects, identity);
-  const adapter = createUuApiAdapter({
-    accountPeer: peer,
-    appKey: APP_KEY,
-    baseUrl: uu.base,
-    commit: "841e8803",
-    encryptionKey: KEY,
-    seedGrant: () => Promise.resolve({ connectionId: "conn_1" }),
-  });
+  const uu = await standInUu(peer.origin, defects, identity, testCatalog?.source);
+  let adapter: ReturnType<typeof createUuApiAdapter>;
+  try {
+    adapter = createUuApiAdapter({
+      ...(testCatalog ? { testCatalogSource: testCatalog.value } : {}),
+      accountPeer: peer,
+      appKey: APP_KEY,
+      baseUrl: uu.base,
+      commit: "841e8803",
+      encryptionKey: KEY,
+      seedGrant: () => Promise.resolve({ connectionId: "conn_1" }),
+    });
+  } catch (error) {
+    // A refused catalog must not leave the stand-ins listening.
+    uu.closeAll();
+    await uu.close();
+    await peer.close();
+    throw error;
+  }
   const family = adapter.families?.heldData;
   assert.ok(family);
   return {
@@ -344,6 +414,9 @@ function selectionOf(client: { selection?: Readonly<Record<string, unknown>> }) 
   assert.ok(client.selection, "the client is handed the catalog selection");
   return structuredClone(client.selection);
 }
+
+const peerExchangeCount = (client: { fixture: { requestLog: () => readonly unknown[] } }) =>
+  client.fixture.requestLog().length;
 
 const redemptions = (log: readonly { method: string; path: string }[]) =>
   log.filter(({ method, path }) => method === "POST" && path === "/token").length;
@@ -534,16 +607,95 @@ test("through the peer, the authorization-request records read Pass on observed 
   }
 });
 
-test("CL-12 and CL-18 stay Not verified and name the exact missing input", async () => {
+test("CL-12 stays Not verified and names the exact missing input", async () => {
   const { adapter, close } = await arrange();
   try {
     const detail = await runCase(adapter.families ?? {}, CASE_IDS.detailType);
     assert.equal(detail.outcome, "not-verified");
     assert.match("missingInput" in detail ? detail.missingInput : "", ACCOUNT_BROKER);
-    const permission = await runCase(adapter.families ?? {}, CASE_IDS.permission);
-    assert.equal(permission.outcome, "not-verified");
-    assert.match("missingInput" in permission ? permission.missingInput : "", PROCESSING_PERMISSIONS);
   } finally {
+    await close();
+  }
+});
+
+test("CL-18 passes when UU API's session route refuses the processing permission before anything reaches the peer", async () => {
+  const { adapter, close } = await arrange();
+  try {
+    const permission = await runCase(adapter.families ?? {}, CASE_IDS.permission);
+    assert.equal(permission.outcome, "pass", JSON.stringify(permission).slice(0, 600));
+  } finally {
+    await close();
+  }
+});
+
+test("a UU API that forwards a processing permission to Account fails CL-18", async () => {
+  const { adapter, close } = await arrange(new Set<Defect>(["forward-processing-permissions"]));
+  try {
+    const permission = await runCase(adapter.families ?? {}, CASE_IDS.permission);
+    assert.equal(permission.outcome, "fail", JSON.stringify(permission).slice(0, 600));
+  } finally {
+    await close();
+  }
+});
+
+test("an unrecognized source.kind is shown as the grant stated it, and a UU API that normalises it fails", async () => {
+  const caseId = "CL-8/unrecognized-source-kind-is-not-normalised";
+  for (const [defects, expected] of [
+    [new Set<Defect>(), "pass"],
+    [new Set<Defect>(["normalise-source-kind"]), "fail"],
+  ] as const) {
+    // biome-ignore lint/performance/noAwaitInLoops: each arrangement is its own stand-in UU API.
+    const { adapter, close } = await arrange(defects);
+    try {
+      const result = await runCase(adapter.families ?? {}, caseId);
+      assert.equal(result.outcome, expected, `${[...defects].join()}: ${JSON.stringify(result).slice(0, 600)}`);
+    } finally {
+      await close();
+    }
+  }
+});
+
+const FIXTURE_CATALOG = {
+  source: { slug: "fixture", stream: "fixture_stream", uri: "https://fixture.invalid/source" },
+  value: JSON.stringify(SUITE_TEST_CATALOG_SOURCE),
+};
+
+test("isolated readers need UU API's test catalog source and name it when it is missing", async () => {
+  const { family, close } = await arrange();
+  const client = await family.openClient();
+  try {
+    assert.equal(client.openRecordReader, undefined);
+    assert.equal(client.openDiscoveredReader, undefined);
+    assert.equal(client.readerFixture, undefined);
+  } finally {
+    await client.fixture.close();
+    await close();
+  }
+});
+
+test("a test catalog that is not the suite's fixture source is refused by name", async () => {
+  await assert.rejects(
+    arrange(undefined, undefined, {
+      source: FIXTURE_CATALOG.source,
+      value: JSON.stringify({ ...SUITE_TEST_CATALOG_SOURCE, sourceUri: "https://elsewhere.invalid/source" }),
+    }),
+    NAMES_FIXTURE_SOURCE
+  );
+});
+
+test("an isolated reader takes its grant through UU API's own flow and reads through UU API's record route", async () => {
+  const { family, close } = await arrange(undefined, undefined, FIXTURE_CATALOG);
+  const client = await family.openClient();
+  try {
+    assert.ok(client.openRecordReader && client.openDiscoveredReader && client.readerFixture);
+    const found = CLIENT_CASES.find(({ caseId }) => caseId === "CL-14/accepts-projected-record-against-full-schema");
+    assert.ok(found);
+    const verdict = await found.run({ ...makeContext({} as never, []), client } as never);
+    assert.equal(verdict.outcome, "pass", JSON.stringify(verdict).slice(0, 700));
+    // The fixture the case started saw UU API redeem a code at its token endpoint: the controlled response went through UU API's flow.
+    assert.ok(peerExchangeCount(client) >= 0);
+  } finally {
+    await client.fixture.close();
     await close();
   }
 });

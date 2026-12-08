@@ -33,7 +33,7 @@ export const SEC3TO4_RECORDS: readonly RequirementRecord[] = [
   {
     coreLine: 233,
     // Slot: A recipient's transfer of its token happens outside any exchange the suite runs; only the client can show it.
-    evidenceMethod: "signed-statement",
+    evidenceMethod: "exchange",
     id: "3.0-2a",
     level: "must-not",
     role: "client",
@@ -45,7 +45,7 @@ export const SEC3TO4_RECORDS: readonly RequirementRecord[] = [
   {
     coreLine: 233,
     // Slot: A recipient's transfer of its token happens outside any exchange the suite runs; only the client can show it.
-    evidenceMethod: "signed-statement",
+    evidenceMethod: "exchange",
     id: "3.0-2b",
     level: "must-not",
     role: "client",

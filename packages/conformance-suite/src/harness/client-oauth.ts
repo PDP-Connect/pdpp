@@ -130,6 +130,7 @@ export function createFixtureAuthorization(
   const client = clientCredentials(registration);
   const clientId = client.id;
   const sources = structuredClone(options.sources ?? DEFAULT_SOURCES);
+  const originalKinds = new Map(sources.map((source) => [source.id, source.kind as string]));
   const clock = options.clock ?? Date.now;
   const pushedRequests = options.pushedRequests ?? true;
   const lifecyclePath = issuerFixture?.lifecyclePath ?? FIXTURE_AS_PATHS.lifecycle;
@@ -408,6 +409,11 @@ export function createFixtureAuthorization(
   return {
     configureMetadata: (override: ClientFixtureAuthorizationMetadata) => {
       metadataOverride = override;
+    },
+    configureSourceKind: (kind: string | undefined) => {
+      for (const source of sources) {
+        (source as { kind: string }).kind = kind ?? originalKinds.get(source.id) ?? source.kind;
+      }
     },
     configureOwner: (approval: ClientFixtureApproval) => {
       if (approval.expiresAt !== undefined && !isConsentTimeValue(approval.expiresAt, "date-time")) {

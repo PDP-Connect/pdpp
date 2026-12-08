@@ -212,10 +212,14 @@ export interface LifecycleWireTrace {
   readonly instructions: readonly InstructionRecord[];
   /** The deployment's configured proof acceptance window, from its configuration. */
   readonly proofWindowMs: number;
-  /** Only ordinary operator traffic can verify a deployment. */
+  /**
+   * Only ordinary operator traffic can verify a deployment. `suite-peer-observed` is what the suite's own peer logged of a
+   * client it drove through its ordinary routes: one capture standing for both sides, so it can judge only what the client
+   * sent (a client group) and never what an authorization server decided.
+   */
   readonly provenance: {
     readonly captureId: string;
-    readonly origin: "operator-ordinary-traffic" | "synthetic-fixture";
+    readonly origin: "operator-ordinary-traffic" | "suite-peer-observed" | "synthetic-fixture";
   };
   /** Recovery authorization requests as the client sent them. Absent when the client captured none. */
   readonly recoveryRequests?: readonly ClientRecoveryRequest[];
@@ -1731,7 +1735,10 @@ const requestShape = {
 const dispositionShape = { enum: ["keep", "delete"] };
 const traceShape = fields(
   {
-    provenance: fields({ captureId: textShape, origin: { enum: ["operator-ordinary-traffic", "synthetic-fixture"] } }),
+    provenance: fields({
+      captureId: textShape,
+      origin: { enum: ["operator-ordinary-traffic", "suite-peer-observed", "synthetic-fixture"] },
+    }),
     proofWindowMs: numberShape,
     controls: listOf(
       fields(
@@ -1885,8 +1892,13 @@ export function evaluateWire(trace: unknown, expected: WireExpectations, group: 
   if (egressClockSkewMs !== undefined && (!Number.isSafeInteger(egressClockSkewMs) || egressClockSkewMs < 0)) {
     problems.push("The client-to-AS capture clock allowance must be a nonnegative number of milliseconds.");
   }
-  if (trace.provenance.origin !== "operator-ordinary-traffic") {
-    problems.push("Only records from the operator's ordinary traffic can verify a deployment.");
+  const peerObservedClientGroup = trace.provenance.origin === "suite-peer-observed" && group.startsWith("client-");
+  if (trace.provenance.origin !== "operator-ordinary-traffic" && !peerObservedClientGroup) {
+    problems.push(
+      trace.provenance.origin === "suite-peer-observed"
+        ? "Records the suite's own peer logged can judge only what a client sent, never what an authorization server decided."
+        : "Only records from the operator's ordinary traffic can verify a deployment."
+    );
   }
   const material = findCredentialMaterial(trace);
   if (material) {

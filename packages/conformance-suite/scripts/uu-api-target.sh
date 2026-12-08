@@ -29,6 +29,8 @@ if [[ "${1:-}" == inner ]]; then
   export APP_KEY_ENCRYPTION_KEY=$(node -p 'require("crypto").randomBytes(32).toString("base64")')
   export AUTH_MODE=fake AUTH_FAKE_SECRET=$(node -p 'require("crypto").randomBytes(32).toString("base64url")')
   export PDPP_ALLOW_LOCAL=true VANA_MOKSHA_PLATFORM_PRIVATE_KEY= VANA_MAINNET_PLATFORM_PRIVATE_KEY=
+  # The suite's fixture source as UU API's test catalog names it (docs/targets/uu-api.md); the suite reads the same value.
+  export UU_PDPP_TEST_CATALOG_SOURCE='{"name":"Fixture","source":"fixture","sourceUri":"https://fixture.invalid/source","streams":[{"fields":["id","title"],"name":"fixture_stream"}]}'
   port=$(node -e 'const s=require("net").createServer().listen(0,"127.0.0.1",()=>{console.log(s.address().port);s.close()})')
   # The suite's Account-shaped peer listens here, in the suite process started below. UU API reads its Account origin
   # and pinned PDPP client from the environment at start, so both are set for this boot only, never exported earlier.

@@ -11,7 +11,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { HeldDataFault } from "../src/harness/families/held-data.ts";
 import { heldDataDefects } from "../src/harness/families/held-data.ts";
-import { familyPlanItems, runFamilyCase } from "../src/harness/runner.ts";
+import { familyPlanItems, runFamilyAssertions, runFamilyCase } from "../src/harness/runner.ts";
 import { createHeldDataStandIn } from "../src/harness/standins/held-data-stand-in.ts";
 import { buildAssessmentReport } from "../src/report/result.ts";
 import { CORE_RECORDS } from "../src/requirements/records/index.ts";
@@ -138,9 +138,10 @@ test("a client with a well-formed envelope and a changed opaque identifier fails
   const standIn = createHeldDataStandIn();
   // The changed identifier is the opacity case's defect; the envelope stays well formed.
   standIn.fault("5.8-4-cl" as HeldDataFault);
-  const results = await Promise.all(
-    cases.map((testCase) => runFamilyCase(testCase, { families: { heldData: standIn } }))
-  );
+  // The envelope case also cites 5.10-1, so each case states one result per record it cites.
+  const results = (
+    await Promise.all(cases.map((testCase) => runFamilyAssertions(testCase, { families: { heldData: standIn } })))
+  ).flat();
   const subject = { id: "Held-data stand-in", version: "0.1", limits: [] };
   const report = buildAssessmentReport({ subject, plan: cases.flatMap(familyPlanItems), results });
   const outcome = (id: string) => report.records.find(({ record }) => record.id === id)?.outcome;

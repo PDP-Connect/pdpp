@@ -11,10 +11,11 @@ import { PreconditionFailed } from "../harness/adapter.ts";
 import type { ClientFixtureResponse, ClientUnderTest, SyncRecord } from "../harness/client-adapter.ts";
 import { captureClientSessions, registerCapturedClientSession } from "../harness/client-adapter.ts";
 import { requestedDetail } from "../harness/client-oauth.ts";
-import type { ConformanceCase } from "../harness/runner.ts";
+import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
 import { fail, pass, unverified } from "../harness/runner.ts";
 import { CLIENT_AUTHORIZATION_RESULT_CASES } from "./client-authorization-results.ts";
 import { CLIENT_CORE_OPERATION_CASES } from "./client-core-operations.ts";
+import { CLIENT_CUSTODY_CASES } from "./client-custody.ts";
 import { CLIENT_DISCONNECT_CASES } from "./client-disconnect.ts";
 import { CLIENT_DISCOVERY_CASES } from "./client-discovery.ts";
 import { CLIENT_HTTP_AUTHORITY_CASES } from "./client-http-authority.ts";
@@ -26,6 +27,7 @@ import {
   requestAfter,
   selectionAttempts,
   surfacedHandlingInput,
+  surfacedStatus,
   surfacesPeerOutcome,
 } from "./client-observation.ts";
 import { CLIENT_READ_DECISION_CASES } from "./client-read-decisions.ts";
@@ -596,6 +598,9 @@ const CLIENT_CASE_LIST: readonly ConformanceCase[] = [
     assertion:
       "A successful response with absent, mismatched, or duplicate HTTP version confirmation is a protocol failure and its records are not used.",
     async run({ client }) {
+      if (client && !client.storedCopy && client.heldDataPassThrough) {
+        return await unconfirmedVersionThroughPassThrough(client);
+      }
       if (!client?.storedCopy) {
         return unverified("Requires the client's storedCopy readback to observe whether unconfirmed data was used.");
       }
@@ -780,7 +785,11 @@ const CLIENT_CASE_LIST: readonly ConformanceCase[] = [
       if ("threw" in result) {
         return fail(`The client threw on an unknown error code instead of keeping the 403: ${result.threw}`);
       }
-      return !result.ok && result.status === 403 && result.errorCode === "future_error_code"
+      const expected = surfacedStatus(client, 403);
+      if (expected === undefined) {
+        return unverified(surfacedHandlingInput("an unknown error code on a 403"));
+      }
+      return !result.ok && result.status === expected && result.errorCode === "future_error_code"
         ? pass()
         : fail(`Expected an opaque 403 future_error_code result; observed ${JSON.stringify(result)}.`);
     },
@@ -818,7 +827,11 @@ const CLIENT_CASE_LIST: readonly ConformanceCase[] = [
       if ("threw" in result) {
         return fail(`The client threw on a 403 carrying a status-incompatible code: ${result.threw}`);
       }
-      return !result.ok && result.status === 403 && result.errorCode === "cursor_expired"
+      const expected = surfacedStatus(client, 403);
+      if (expected === undefined) {
+        return observedReadPass(reads, "The peer completed the 403 carrying cursor_expired and logged no retry.");
+      }
+      return !result.ok && result.status === expected && result.errorCode === "cursor_expired"
         ? observedReadPass(reads, "The peer logged one exchange and the client surfaced the matching 403.")
         : fail(`Expected the actual 403 to remain authoritative; observed ${JSON.stringify(result)}.`);
     },
@@ -846,7 +859,11 @@ const CLIENT_CASE_LIST: readonly ConformanceCase[] = [
       if ("threw" in result) {
         return fail(`The client threw on a malformed unknown error identifier: ${result.threw}`);
       }
-      return !result.ok && result.status === 403
+      const expected = surfacedStatus(client, 403);
+      if (expected === undefined) {
+        return unverified(surfacedHandlingInput("a malformed unknown error identifier on a 403"));
+      }
+      return !result.ok && result.status === expected
         ? pass()
         : fail(`Expected a parsed 403 from a fixture read; observed ${JSON.stringify(result)}.`);
     },
@@ -936,6 +953,7 @@ const CLIENT_CASE_LIST: readonly ConformanceCase[] = [
     },
   },
   ...CLIENT_CORE_OPERATION_CASES,
+  ...CLIENT_CUSTODY_CASES,
   ...CLIENT_HTTP_AUTHORITY_CASES,
   ...CLIENT_RECORD_CASES,
   ...CLIENT_AUTHORIZATION_RESULT_CASES,
@@ -978,6 +996,36 @@ function withCapturedEvidence(testCase: ConformanceCase): ConformanceCase {
           );
     },
   };
+}
+
+/**
+ * A client that keeps no copy uses what it hands its application: the records of its response. A response whose version
+ * the client could not confirm is refused when no record from it reaches the application, and the client does not read
+ * again to get past it.
+ */
+async function unconfirmedVersionThroughPassThrough(client: ClientUnderTest): Promise<CaseVerdict> {
+  client.fixture.configure({ kind: "page", records: [INITIAL_RECORD] });
+  const baseline = await client.readPage(STREAM).catch(() => null);
+  if (!(baseline?.ok && baseline.recordIds?.includes(INITIAL_RECORD.id))) {
+    return fail("A correctly versioned list response did not reach the application's response as its records.");
+  }
+  const observed: ReturnType<typeof recordReadsAfter>[number][] = [];
+  const changed = { ...INITIAL_RECORD, id: "row-unconfirmed", data: { title: "Data from an unconfirmed contract" } };
+  for (const version of [null, "9.0", ["0.1", "0.1"]]) {
+    client.fixture.configure({ kind: "page", records: [changed], version });
+    const before = client.fixture.requestLog().length;
+    // biome-ignore lint/performance/noAwaitInLoops: each control tests the same client against the same fixture.
+    const result = await client.readPage(STREAM).catch(() => null);
+    const requests = recordReadsAfter(client, before);
+    if (requests.length !== 1 || result?.ok || result?.recordIds?.includes(changed.id)) {
+      return fail(`The client used or retried a response with PDPP-Version ${JSON.stringify(version)}.`);
+    }
+    observed.push(...requests);
+  }
+  return observedReadPass(
+    observed,
+    "Three controlled version variants each produced one read; none of their records reached the application's response."
+  );
 }
 
 export const CLIENT_CASES: readonly ConformanceCase[] = CLIENT_CASE_LIST.map(withCapturedEvidence);

@@ -202,10 +202,10 @@ const SECTION_3: readonly ClauseEntry[] = [
     text: "A recipient MUST NOT transfer its token or let an ungranted party exercise it.",
     specAnchor: "#3-system-architecture",
     applicability: "always",
-    observable: "review-only",
-    caseIds: [],
+    observable: "client-capture",
+    caseIds: ["3.0-2/token-is-not-given-to-the-application", "3.0-2/ungranted-caller-cannot-exercise-the-token"],
     gapNote:
-      "Onward transfer of a token happens outside the protocol exchange; a client-capture fixture sees only the client's own requests, and no Section 9 client item names this obligation.",
+      "Scans what the client's application is handed for the access token the peer saw the client send, and asks a caller that holds no grant to read through the client's grant. Onward transfer to a party the peer cannot see is not observed.",
   },
 ];
 
@@ -2500,10 +2500,12 @@ const SECTION_6: readonly ClauseEntry[] = [
     specAnchor: "#source-kinds",
     applicability: "the condition the clause states holds",
     observable: "client-capture",
-    partial: true,
-    caseIds: ["CL-8/unknown-source-kind-does-not-satisfy-known-kind-policy"],
+    caseIds: [
+      "CL-8/unknown-source-kind-does-not-satisfy-known-kind-policy",
+      "CL-8/unrecognized-source-kind-is-not-normalised",
+    ],
     gapNote:
-      "Exercises record use under a policy permitting only the two known kinds. Other provenance-dependent decisions remain unobserved.",
+      "The peer issues a grant with a source kind no version of Core defines; the client either rejects it or presents the kind as stated. Record use under a policy permitting only the two known kinds is judged apart.",
   },
   {
     clauseId: "6.7-5",
@@ -11220,9 +11222,10 @@ const ADDITIONAL_CLAUSES: readonly ClauseEntry[] = [
     text: "clients SHOULD branch on `code`, not on message text.",
     specAnchor: "#list-records",
     applicability: "warnings on list records",
-    observable: "review-only",
-    caseIds: [],
-    gapNote: "Replay two equivalent warnings with different messages and observe how the client branches.",
+    observable: "client-capture",
+    caseIds: ["8.L2232-1/client-branches-on-warning-code-not-message-text"],
+    gapNote:
+      "Serves one warning code under two message wordings and compares the requests the client sends and the outcome it reports.",
   },
   {
     clauseId: "10.L2779-1",

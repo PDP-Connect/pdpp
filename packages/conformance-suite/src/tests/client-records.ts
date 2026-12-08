@@ -14,7 +14,7 @@ import type {
 import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
 import { fail, pass, unverified } from "../harness/runner.ts";
 import type { Evidence } from "../report/result.ts";
-import { surfacesPeerOutcome } from "./client-observation.ts";
+import { surfacedStatus, surfacesPeerOutcome } from "./client-observation.ts";
 
 export const STREAM = "fixture_stream";
 export const SOURCE = "https://fixture.invalid/source";
@@ -68,6 +68,8 @@ export async function withReader(
   if (!client?.openRecordReader) {
     return unverified("Requires an isolated application reader accepting fixture token responses.");
   }
+  // A client that authorizes through its own route says what the fixture must register and declare for it.
+  const prepared = await client.readerFixture?.();
   const fixture = await startClientFixture(
     {
       access_token: token,
@@ -75,9 +77,10 @@ export async function withReader(
       ...(authorizationDetails === undefined ? {} : { authorization_details: authorizationDetails }),
       ...(refreshResponse ? { refresh_token: randomUUID() } : {}),
     },
+    prepared?.registration,
     undefined,
-    undefined,
-    refreshResponse
+    refreshResponse,
+    prepared?.options
   );
   try {
     const reader = await client.openRecordReader({ fixtureUrl: fixture.url, ...setup });
@@ -232,7 +235,13 @@ async function tokenCessation(client: ClientUnderTest | undefined, body: Challen
       return unverified("The credential did not reach the controlled 401 response.");
     }
     // A client with its own envelope has no peer status to read; what it sent to the peer is judged either way.
-    if ((client && surfacesPeerOutcome(client) && (denied.ok || denied.status !== 401)) || uses.length !== 1) {
+    const surfaced = client && surfacesPeerOutcome(client) ? surfacedStatus(client, 401) : undefined;
+    if (
+      (client &&
+        surfacesPeerOutcome(client) &&
+        (denied.ok || (surfaced !== undefined && denied.status !== surfaced))) ||
+      uses.length !== 1
+    ) {
       return fail("The application ignored the 401 or reused the rejected bearer during the failing operation.");
     }
     fixture.configure({ kind: "page", records: [ROW] });

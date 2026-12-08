@@ -10,16 +10,24 @@
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
 import type { TargetAdapter } from "../harness/adapter.ts";
 import { PreconditionFailed } from "../harness/adapter.ts";
-import type { ClientActionResult, ClientFixtureAuthorizationMetadata } from "../harness/client-adapter.ts";
+import type {
+  ClientActionResult,
+  ClientCoreOperations,
+  ClientFixtureAuthorizationMetadata,
+  PeerOutcomeMapping,
+} from "../harness/client-adapter.ts";
 import { registerClientLocalReadback, startClientFixture } from "../harness/client-adapter.ts";
 import { FIXTURE_AS_PATHS, FIXTURE_SELECTION } from "../harness/client-oauth.ts";
+import type { ClientRecordOutput, IsolatedRecordReader } from "../harness/client-record-reader.ts";
 import { DEFAULT_SOURCES } from "../harness/client-selection.ts";
 import type { HeldDataClient, HeldDataFamily } from "../harness/families/held-data.ts";
 import type { HeldDataPassThrough, PassThroughGrant } from "../harness/held-data-pass-through.ts";
 import type { AccountPeer } from "./uu-account-peer.ts";
-import type { AccountAuthorizer, AccountAuthorizerInput } from "./uu-api-authorize.ts";
+import type { AccountAuthorizer, AccountAuthorizerInput, AuthorizedResult } from "./uu-api-authorize.ts";
 import { createAccountAuthorizer, FIXTURE_CLIENT_ID } from "./uu-api-authorize.ts";
 import type { createUuLocalObserver, UuSeededGrantScope } from "./uu-api-observer.ts";
+import { parseTestCatalog } from "./uu-api-test-catalog.ts";
+import { wireTraceFromPeerLog } from "./uu-api-wire-trace.ts";
 
 const IV_BYTES = 12;
 const TAG_BYTES = 16;
@@ -77,6 +85,8 @@ export interface UuApiEnvironment {
   /** Base64 `APP_KEY_ENCRYPTION_KEY` of the running service, for the stored token ciphertext. */
   readonly encryptionKey: string;
   readonly observer?: ReturnType<typeof createUuLocalObserver>;
+  /** Another application of the same product, with its own account and key, that holds no grant. */
+  readonly otherApp?: () => Promise<{ readonly appKey: string }>;
   /** Store the grant and return the connection that reads it. Seeding is a test hook, not a UU API route. */
   readonly seedGrant: (
     seed: UuApiGrantSeed,
@@ -84,14 +94,34 @@ export interface UuApiEnvironment {
   ) => Promise<{ readonly connectionId: string; readonly localScope?: UuSeededGrantScope }>;
   /** The catalog choice every application of one run shares; the first one to need it makes it. */
   readonly sharedCatalog?: AccountAuthorizerInput["shared"];
+  /**
+   * The value of `UU_PDPP_TEST_CATALOG_SOURCE`, the fixture source UU API's test catalog names. Set, and equal to the
+   * suite's fixture source, the isolated-reader cases can be arranged through `authorize`; unset, they name the missing input.
+   */
+  readonly testCatalogSource?: string;
 }
 
 const missing = (input: string) => new PreconditionFailed(input);
+
+/**
+ * What UU API's record routes answer when the peer answered `peerStatus` (src/server/connect/read-failure.ts,
+ * `pdppReadError`): a 4xx that is not a token or grant-ending signal keeps its status. A 401 is settled through the grant
+ * lifecycle first, and a 5xx or an ended grant is mapped by what UU API then learns, so no status is claimed for them.
+ */
+const KEPT_PEER_STATUSES: ReadonlySet<number> = new Set([400, 403, 404, 410, 429]);
+const UU_PEER_OUTCOME: PeerOutcomeMapping = {
+  status: (peerStatus) => (KEPT_PEER_STATUSES.has(peerStatus) ? peerStatus : undefined),
+};
+
+const NO_BLOB_SIZE =
+  "UU API has no blob size route: `GET /connections/:id/blobs/:blobId` returns the bytes, and the application's only way to learn a size is to read them (docs/targets/uu-api.md).";
 
 const NO_SYNC =
   "A Stream Sync client: UU API has no sync session (it forwards cursor and changes_since verbatim and stores no copy). The held-data manager is the Vana SDK's, a separate product.";
 const NO_COPY =
   "A read-back of what UU API holds per stream: UU API stores no record payload, so no copy exists to read.";
+const NO_READER =
+  "An isolated reader for UU API: a grant for the suite's fixture source reaches UU API only through its Account flow, and UU API accepts a source only when its catalog names it. Set UU_PDPP_TEST_CATALOG_SOURCE (docs/targets/uu-api.md) for UU API and for the suite, with PDPP_ALLOW_LOCAL=true for UU API, to name the suite's fixture source.";
 const NO_AUTHORIZE =
   "A Vana Account-shaped peer, or a UU API hook that takes an AS directly: UU API starts a flow with a PAR to a Vana Account origin and trusts the callback only through Account's signed handoff, which the suite's PDPP AS peer does not issue.";
 
@@ -231,6 +261,7 @@ export function createUuApiAdapter(
   environment: UuApiEnvironment
 ): TargetAdapter & { readonly accountAuthorizer?: AccountAuthorizer } {
   const { accountPeer } = environment;
+  const testSource = parseTestCatalog(environment.testCatalogSource);
   // One authorizer per run: the catalog source it names and the session budget outlive any one client.
   const account = accountPeer
     ? createAccountAuthorizer({
@@ -239,6 +270,7 @@ export function createUuApiAdapter(
         ...(environment.diagnose ? { diagnose: environment.diagnose } : {}),
         peer: accountPeer,
         ...(environment.sharedCatalog ? { shared: environment.sharedCatalog } : {}),
+        ...(testSource ? { testSource } : {}),
       })
     : undefined;
   const heldData: HeldDataFamily = {
@@ -305,10 +337,33 @@ export function createUuApiAdapter(
         connection ??= seedAnother();
         return connection;
       };
+      /** Everything UU API's application routes have returned to this client's application, as text. */
+      const appOutput: string[] = [];
+      /** One call to an application route as an application: its text is kept, and its JSON body decoded when it has one. */
+      const callApp = async (
+        url: URL,
+        init: RequestInit & { readonly key?: string | undefined } = {}
+      ): Promise<{ readonly body: unknown; readonly response: Response }> => {
+        const { key = environment.appKey, ...rest } = init;
+        const response = await fetch(url, {
+          ...rest,
+          headers: { ...(rest.headers as Record<string, string> | undefined), Authorization: `Bearer ${key}` },
+        });
+        const text = await response.text();
+        appOutput.push(text);
+        let body: unknown;
+        try {
+          body = JSON.parse(text);
+        } catch {
+          body = undefined;
+        }
+        return { body, response };
+      };
       const readThrough = async (
         { connectionId, localScope }: SeededGrant,
         stream: string,
-        cursor?: string
+        cursor?: string,
+        key?: string
       ): Promise<ClientActionResult> => {
         const before =
           localScope && localScope.connectionId === connectionId
@@ -321,8 +376,7 @@ export function createUuApiAdapter(
         if (cursor !== undefined) {
           url.searchParams.set("cursor", cursor);
         }
-        const response = await fetch(url, { headers: { Authorization: `Bearer ${environment.appKey}` } });
-        const body: unknown = await response.json().catch(() => undefined);
+        const { body, response } = await callApp(url, { key });
         if (before && localScope) {
           const after = await environment.observer?.grant(localScope);
           if (after) {
@@ -353,15 +407,10 @@ export function createUuApiAdapter(
         route: "disconnect" | "erasure-receipt",
         body: Record<string, unknown>
       ): Promise<ClientActionResult> => {
-        const response = await fetch(
+        const { body: answer, response } = await callApp(
           new URL(`/app/api/v1/connections/${encodeURIComponent(connectionId)}/${route}`, environment.baseUrl),
-          {
-            body: JSON.stringify(body),
-            headers: { Authorization: `Bearer ${environment.appKey}`, "Content-Type": "application/json" },
-            method: "POST",
-          }
+          { body: JSON.stringify(body), headers: { "Content-Type": "application/json" }, method: "POST" }
         );
-        const answer: unknown = await response.json().catch(() => undefined);
         return response.ok
           ? { ok: true, status: response.status }
           : { errorCode: errorCodeOf(answer), ok: false, status: response.status };
@@ -380,6 +429,27 @@ export function createUuApiAdapter(
             retention_scope: report.retentionScope,
           }),
       });
+      /** One Core operation through UU API's own route for the seeded connection. */
+      const routeOperation = async (path: string): Promise<ClientActionResult> => {
+        const { connectionId } = await seeded();
+        const { body, response } = await callApp(
+          new URL(`/app/api/v1/connections/${encodeURIComponent(connectionId)}/${path}`, environment.baseUrl)
+        );
+        return response.ok
+          ? { ok: true, status: response.status }
+          : { errorCode: errorCodeOf(body), ok: false, status: response.status };
+      };
+      const coreOperations: ClientCoreOperations = {
+        listStreams: () => routeOperation("streams"),
+        readBlob: (blobId, instanceId) =>
+          routeOperation(`blobs/${encodeURIComponent(blobId)}?${new URLSearchParams({ instance_id: instanceId })}`),
+        readRecord: (stream, id, instanceId) =>
+          routeOperation(
+            `records/${encodeURIComponent(stream)}/${encodeURIComponent(id)}?${new URLSearchParams({ instance_id: instanceId })}`
+          ),
+        readStreamMetadata: (stream) => routeOperation(`streams/${encodeURIComponent(stream)}`),
+        unoffered: { readBlobSize: NO_BLOB_SIZE },
+      };
       const heldDataPassThrough: HeldDataPassThrough = {
         adapterId: "vana-uu-api",
         grant: async () => asPassThroughGrant(await seeded()),
@@ -387,18 +457,110 @@ export function createUuApiAdapter(
         source: PASS_THROUGH_SOURCE,
         stream: FIXTURE_STREAM,
       };
+      /** One read through the connection an isolated reader's authorization opened, or the refusal that authorization met. */
+      const readIsolated = async (authorized: AuthorizedResult, stream: string): Promise<ClientRecordOutput> => {
+        if (!(authorized.ok && authorized.connectionId)) {
+          return {
+            ...(authorized.errorCode === undefined ? {} : { errorCode: authorized.errorCode }),
+            ok: false,
+            status: authorized.status,
+          };
+        }
+        const { body, response } = await callApp(
+          new URL(
+            `/app/api/v1/connections/${encodeURIComponent(authorized.connectionId)}/records/${encodeURIComponent(stream)}`,
+            environment.baseUrl
+          )
+        );
+        const rows = typeof body === "object" && body !== null ? (body as { records?: unknown }).records : undefined;
+        return response.ok
+          ? { ...decodeRecordPage(body), ...(Array.isArray(rows) ? { records: rows } : {}), status: response.status }
+          : { errorCode: errorCodeOf(body), ok: false, status: response.status };
+      };
+      /**
+       * An isolated application that takes its grant through UU API's own flow: the fixture the case started stands in
+       * as the owner's authorization server, UU API redeems the code at the fixture's token endpoint, and every read is
+       * UU API's own route for the connection that authorization opened. A refusal at ingestion is what the first
+       * read answers. Needs the test catalog, because the case's grant names the suite's fixture source.
+       */
+      const isolatedReader = async (fixtureUrl: string): Promise<IsolatedRecordReader> => {
+        if (!(account && accountPeer && entry && testSource)) {
+          throw missing(NO_READER);
+        }
+        accountPeer.attach({ fixtureUrl });
+        const authorized = await account.authorize(entry.selection, undefined);
+        return {
+          close: () => {
+            accountPeer.attach({ fixtureUrl: fixture.url });
+            return Promise.resolve();
+          },
+          readPage: (stream) => readIsolated(authorized, stream),
+        };
+      };
+      const readers =
+        account && testSource
+          ? {
+              openDiscoveredReader: ({ resourceUrl }: { resourceUrl: string }) => isolatedReader(resourceUrl),
+              openRecordReader: ({ fixtureUrl }: { fixtureUrl: string }) => isolatedReader(fixtureUrl),
+            }
+          : {};
+      /**
+       * The client-role lifecycle records, from what the peer logged. UU API sends a lifecycle request only when its
+       * application uses a route, so a fresh grant is driven through the ordinary ones: ask for its lifecycle, then
+       * disconnect it with the owner's choice. The peer's own log is the one capture, and says so.
+       */
+      const lifecycleWireTrace = async () => {
+        const grant = await seedAnother();
+        const before = fixture.requestLog().length;
+        await callApp(
+          new URL(`/app/api/v1/connections/${encodeURIComponent(grant.connectionId)}/lifecycle`, environment.baseUrl)
+        );
+        await postJson(grant, "disconnect", { disposition: "delete" });
+        return wireTraceFromPeerLog({
+          captureId: `uu-api-peer-log-${grant.grantId}`,
+          clientId: entry?.registration.clientId ?? FIXTURE_CLIENT_ID,
+          issuer: fixture.url,
+          ownerChoice: { disposition: "delete" },
+          requests: fixture.requestLog().slice(before),
+        });
+      };
+      const { otherApp } = environment;
       return {
+        appFacingOutput: () => appOutput.slice(),
         authorize: account
           ? (selection) => account.authorize(selection, advertised.detailTypes)
           : () => Promise.reject(missing(NO_AUTHORIZE)),
+        coreOperations,
         fixture,
         heldDataPassThrough,
+        lifecycleWireTrace,
+        ...readers,
+        ...(account && testSource && entry
+          ? {
+              readerFixture: () =>
+                Promise.resolve({
+                  options: { sources: [...DEFAULT_SOURCES, entry.declaration] },
+                  registration: entry.registration,
+                }),
+            }
+          : {}),
+        ...(otherApp
+          ? {
+              openUngrantedCaller: async () => {
+                const { appKey } = await otherApp();
+                // The grant is the seeded one: this caller names its connection and holds no key for it.
+                const grant = await seeded();
+                return { readPage: (stream: string) => readThrough(grant, stream, undefined, appKey) };
+              },
+            }
+          : {}),
         ordinaryCopy: () => Promise.reject(missing(NO_COPY)),
         ...(entry ? { selection: entry.selection } : {}),
         ordinaryRead: () => Promise.reject(missing(NO_COPY)),
         readPage,
-        // UU API answers its callers with its own envelope: its status and error code are not the peer's.
-        surfacesPeerOutcome: false,
+        // UU API answers its callers with its own envelope. It keeps the peer's status for the errors it passes
+        // through, and settles a 401 or a 5xx through the grant lifecycle first.
+        surfacesPeerOutcome: UU_PEER_OUTCOME,
         syncAgain: () => Promise.reject(missing(NO_SYNC)),
         syncOnce: () => Promise.reject(missing(NO_SYNC)),
       };

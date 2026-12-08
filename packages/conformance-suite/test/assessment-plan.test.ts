@@ -161,10 +161,11 @@ test("matrix-linked legacy cases decide client records: partial never passes, fu
   const legacyEntries = plan.entries.filter(
     (entry) => entry.kind === "cases" && entry.cases.some((item) => item.legacy)
   );
-  // The 25 client records whose only deciding cases are matrix-linked legacy cases (7.22-2b and ten more were added
+  // The 24 client records whose only deciding cases are matrix-linked legacy cases (7.22-2b and ten more were added
   // as client-wire, peer-capture and partial rows); the other client records have family cases (the held-data
-  // bindings), which decide them directly.
-  assert.equal(legacyEntries.length, 25);
+  // bindings), which decide them directly. CL-20b left the legacy set when the before-use family cases began citing
+  // it.
+  assert.equal(legacyEntries.length, 24);
   const entryFor = (id: string) => {
     const entry = plan.entries.find(({ record }) => record.id === id);
     assert.ok(entry && entry.kind === "cases", id);

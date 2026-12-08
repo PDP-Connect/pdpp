@@ -8,7 +8,7 @@
 // The fixture answers every operation the client's application offers; the request log is the observation.
 
 import { PreconditionFailed } from "../harness/adapter.ts";
-import type { ClientCoreOperations, ClientRequest } from "../harness/client-adapter.ts";
+import type { ClientCoreOperations, ClientRequest, CoreOperationName } from "../harness/client-adapter.ts";
 import type { ConformanceCase } from "../harness/runner.ts";
 import { fail, pass, unverified } from "../harness/runner.ts";
 import { observedRecordReads, requestAfter } from "./client-observation.ts";
@@ -21,7 +21,7 @@ const CORE_PATH = /^\/v1\/(?:streams|blobs)(?:\/|$)/u;
 /** One Core read operation, how a client carries it out, and the input a client that does not offer it must supply. */
 interface Operation {
   readonly input: string;
-  readonly name: keyof ClientCoreOperations;
+  readonly name: CoreOperationName;
   readonly run: (operations: ClientCoreOperations) => Promise<unknown> | undefined;
 }
 
@@ -96,7 +96,8 @@ const operationCase: ConformanceCase = {
     }
     const operations = client.coreOperations ?? {};
     const offered = OPERATIONS.filter(({ name }) => operations[name] !== undefined);
-    const missing = OPERATIONS.filter(({ name }) => operations[name] === undefined);
+    const declared = OPERATIONS.filter(({ name }) => operations[name] === undefined && operations.unoffered?.[name]);
+    const missing = OPERATIONS.filter(({ name }) => operations[name] === undefined && !operations.unoffered?.[name]);
     client.fixture.configure({ kind: "page", records: [RECORD] });
     const exchanges: ClientRequest[] = [];
     for (const operation of offered) {
@@ -125,7 +126,11 @@ const operationCase: ConformanceCase = {
     }
     const evidence = observedRecordReads(
       exchanges,
-      "Every captured Core read operation carried one PDPP-Version 0.1 and no trailer."
+      `Every captured Core read operation carried one PDPP-Version 0.1 and no trailer.${
+        declared.length === 0
+          ? ""
+          : ` The client declares it does not offer: ${declared.map(({ name }) => name).join(", ")}.`
+      }`
     );
     return evidence ? pass(evidence) : unverified("Finished responses matching the fixture's recorded requests.");
   },
