@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import type { EvidenceProfileFixture } from "../evidence-profile-fixture.ts";
 import type { ConformanceFamily, FamilyControls, StandInFamily } from "../family.ts";
 import type { PdppResponse } from "../http.ts";
 import { requestUrlOnWire } from "../http.ts";
@@ -357,6 +358,12 @@ export interface ResourcesFamily extends ConformanceFamily<"resources", Resource
     readonly ownerBefore: boolean | null;
     readonly ownerAfter: boolean | null;
   } | null>;
+  /**
+   * Provision the pinned synthetic profile through a deployed evidence producer,
+   * ordinary grants and independent key setup. Omit this operation when the
+   * target cannot expose those inputs and normal read/sync observations.
+   */
+  readonly openEvidenceProfile?: () => Promise<EvidenceProfileFixture>;
   /** Owner bearer for this store, when the adapter issues one. */
   readonly ownerToken?: string;
   /**
