@@ -289,6 +289,10 @@ EXPIRY_CLIENT_ID="expiring_widget"
 # A year: long enough that no case in a run sees a grant expire, while still
 # giving the AS a configured lifetime to state in the approval artifact (7.2-2).
 MAIN_GRANT_LIFETIME_SECONDS=31536000
+# A THIRD ordinary client for the same owner and instance. The authorization
+# cases that compare two clients' grants (otherClient) need one the server has
+# registered exactly as it registered CLIENT_ID; it gets the same lifetime.
+OTHER_CLIENT_ID="music_recommendations_other"
 EXPIRY_GRANT_LIFETIME_SECONDS=3
 
 # Both streams are declared and seeded on purpose. The stream-membership
@@ -548,6 +552,15 @@ write_boot_file() {
   ') | write_private "$STATE_DIR/declarations/conformance-notes.json" ||
     die "could not write the resources declaration"
 
+  # The authorization cases' selection fixture: the suite's own synthetic source
+  # (src/targets/vana-ps-selection.ts), written in Core's declaration shape. Its
+  # scope rows are derived from the same file inside the boot file.
+  (cd "$SUITE_DIR" && node --import tsx -e '
+    import("./src/targets/vana-ps-selection.ts").then((m) =>
+      process.stdout.write(JSON.stringify(m.vanaSelectionDeclaration())));
+  ') | write_private "$STATE_DIR/declarations/conformance-selection.json" ||
+    die "could not write the selection fixture declaration"
+
   # The state directory is caller-supplied, so it enters the TypeScript source as
   # a JSON string literal, never interpolated bare.
   local STATE_JSON
@@ -582,6 +595,7 @@ process.env.PS_ACCESS_TOKEN = "$OPERATOR_TOKEN";
 
 const SOURCE_ID = "$SOURCE_ID";
 const CLIENT_ID = "$CLIENT_ID";
+const OTHER_CLIENT_ID = "$OTHER_CLIENT_ID";
 const REDIRECT = "$REDIRECT_URI";
 const EXPIRY_CLIENT_ID = "$EXPIRY_CLIENT_ID";
 const EXPIRY_GRANT_LIFETIME_SECONDS = $EXPIRY_GRANT_LIFETIME_SECONDS;
@@ -618,6 +632,17 @@ const resourcesDeclarationPath = join(STATE, "declarations", "conformance-notes.
   const resources = JSON.parse(readFileSync(resourcesDeclarationPath, "utf-8"));
   const connector = resources.source.id.split("/").filter(Boolean).pop();
   for (const stream of resources.streams) {
+    SCOPES.push(\`\${connector}.\${stream.name}\`);
+  }
+}
+
+// The selection fixture's declaration, the same way: one scope row per stream.
+const selectionDeclarationPath = join(STATE, "declarations", "conformance-selection.json");
+{
+  const { readFileSync } = await import("node:fs");
+  const selection = JSON.parse(readFileSync(selectionDeclarationPath, "utf-8"));
+  const connector = selection.source.id.split("/").filter(Boolean).pop();
+  for (const stream of selection.streams) {
     SCOPES.push(\`\${connector}.\${stream.name}\`);
   }
 }
@@ -822,7 +847,7 @@ const config = ServerConfigSchema.parse({
   server: { origin: \`http://127.0.0.1:\${PORT}\` },
   pdpp: {
     enabled: true,
-    declarationPaths: [declarationPath, resourcesDeclarationPath],
+    declarationPaths: [declarationPath, resourcesDeclarationPath, selectionDeclarationPath],
     // expiring_widget is registered alongside CLIENT_ID and given an
     // operator-configured grantLifetimeSeconds. CLIENT_ID has none, so its
     // grants are unaffected -- AS-8's expiry oracle exercises the SAME real
@@ -843,6 +868,7 @@ const config = ServerConfigSchema.parse({
       // lifetime that AS-8's expiry oracle needs stays on its own dedicated
       // client below, for the reason recorded there.
       { clientId: CLIENT_ID, redirectUris: [REDIRECT], grantLifetimeSeconds: MAIN_GRANT_LIFETIME_SECONDS },
+      { clientId: OTHER_CLIENT_ID, redirectUris: [REDIRECT], grantLifetimeSeconds: MAIN_GRANT_LIFETIME_SECONDS },
       {
         clientId: EXPIRY_CLIENT_ID,
         redirectUris: [REDIRECT],
@@ -976,6 +1002,10 @@ write_target_env() {
     # Where this run listens, so the suite follows PDPP_VANA_PORT.
     printf 'export PDPP_VANA_BASE_URL=%q\n' "$BASE_URL"
     printf 'export PDPP_VANA_DECLARATION_PATH=%q\n' "$STATE_DIR/declarations/spotify.json"
+    # The generated boot file is this deployment's role manifest: one process serves the
+    # authorization server (/pdpp/v1) and the resource server (/v1). The suite hashes it
+    # as the evidence that the deployment is co-located.
+    printf 'export PDPP_VANA_ROLE_MANIFEST=%q\n' "$RUN_DIR/$BOOT_FILE_NAME"
   } | write_private "$ENV_FILE"
 }
 

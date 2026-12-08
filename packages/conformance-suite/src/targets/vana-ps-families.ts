@@ -9,16 +9,30 @@
 // docs/targets/vana-personal-server.md lists, per family, what is and is not
 // supplied and why.
 
-import { createHash } from "node:crypto";
-import type { AuthorizationFamily } from "../harness/families/authorization.ts";
+import { createHash, randomBytes } from "node:crypto";
+import type { SelectionOutcome } from "../harness/adapter.ts";
+import type {
+  AuthorizationFamily,
+  AuthorizationReview,
+  AuthorizationReviewTerms,
+} from "../harness/families/authorization.ts";
 import type { SourceArtifactsFamily } from "../harness/families/source-artifacts.ts";
 import type { TokenLifecycleFamily, TokenOwnerChoice } from "../harness/families/tokens.ts";
 import type { FamilyAdapters } from "../harness/family.ts";
 import { CORE_HTTP_VERSION, PDPP_VERSION_HEADER } from "../harness/http.ts";
 import { MissingFamilyInput } from "../harness/runner.ts";
+import type { OwnerSelection, SelectionDecision, SelectionFixture } from "../harness/selection-fixture.ts";
 import { vanaResources } from "./vana-ps-resources.ts";
+import { seedVanaSelectionFixture, vanaSelectionTimeType } from "./vana-ps-selection.ts";
 
 export interface VanaFamilyConfig {
+  /**
+   * The owner consent surface in front of this server: Vana Account's PDPP consent routes. When set,
+   * the owner's review, approval and denial go through Account exactly as its consent page sends them
+   * (an Account session cookie plus the owner's PS token in `x-pdpp-owner-token`). When absent, the
+   * owner steps go to the server's own owner routes.
+   */
+  readonly account?: { readonly origin: string; readonly sessionCookie: string };
   readonly baseUrl: string;
   /** Pre-registered client and its exactly matching redirect URI. */
   readonly clientId: string;
@@ -28,6 +42,8 @@ export interface VanaFamilyConfig {
   readonly declarationText?: string;
   /** Operator credential for POST /pdpp/declarations. */
   readonly operatorToken?: string;
+  /** A second pre-registered client for the same owner and instance, with the same redirect URI. */
+  readonly otherClientId?: string;
   readonly ownerBootstrapToken: string;
   readonly purposeCode: string;
   readonly redirectUri: string;
@@ -42,7 +58,180 @@ export const VANA_SERVER_LIMITS: readonly string[] = [
   "No clock, crash or restart control is offered by the server; none is supplied.",
 ];
 
+/** The client entry the family plays, because the deployment's client-facing step is outside it. */
+export const VANA_ENTRY_LIMIT =
+  "The advertised authorization_endpoint serves no client GET: in production Context Gateway takes the client's request and the owner's consent surface opens the server session. The run plays that step: a client authorization request is sent to the server as POST /pdpp/v1/authorize with the owner's token and the client's own parameters, and an accepted session answers 302 to the owner review. Evidence labelled 'OAuth authorization endpoint (GET)' is that step.";
+
+/** What the composed deployment adds when Account supplies the owner steps. */
+export const VANA_ACCOUNT_LIMITS: readonly string[] = [
+  "The owner's review, approval and denial go through Vana Account's consent routes (/api/pdpp-consent/:session/review|approve|deny), which authenticate the Account owner and forward to the server.",
+  "Account's owner sign-in (Privy) is not exercised: the run opens one Account session row in a disposable Account database, the row Account's own session store writes after sign-in.",
+  "The owner's PS token reaches Account in x-pdpp-owner-token, as the owner's browser sends it; the run mints it from the server's boot credential instead of a wallet signature.",
+  "Account's consent page is not rendered: in production it opens only from a Context Gateway flow, which is outside this deployment. The review is read from the route the page calls.",
+];
+
+/**
+ * The client-facing authorization entry. In Vana's deployment a client never reaches the server's
+ * authorization endpoint itself: Context Gateway takes the client's request and the owner's own consent
+ * surface opens the server session with the owner's token (Account's openPersonalServerSession,
+ * POST /pdpp/v1/authorize). This plays that step for a client's authorization request, so the server
+ * decides on exactly the parameters the client sent. An accepted request answers 302 to the owner
+ * interaction; a refusal is the server's own reply, unchanged.
+ */
+async function openOwnerSession(config: VanaFamilyConfig, http: Fetch, request: Request): Promise<Response> {
+  const url = new URL(request.url);
+  const parameters: Record<string, unknown> = Object.fromEntries(url.searchParams);
+  const details = url.searchParams.get("authorization_details");
+  if (details !== null) {
+    try {
+      parameters.authorization_details = JSON.parse(details) as unknown;
+    } catch {
+      // Unparseable JSON is still the client's request; the server judges it as sent.
+    }
+  }
+  const opened = await openSession(config, http, parameters);
+  const session = (await opened
+    .clone()
+    .json()
+    .catch(() => undefined)) as { session_id?: unknown } | undefined;
+  if (opened.status !== 201 || typeof session?.session_id !== "string" || !session.session_id) {
+    return opened;
+  }
+  return new Response(null, { status: 302, headers: { location: reviewLocation(config, session.session_id) } });
+}
+
+/** The owner's surface opens the server session for a client's parameters, with the owner's token. */
+async function openSession(config: VanaFamilyConfig, http: Fetch, parameters: Readonly<Record<string, unknown>>) {
+  const owner = await ownerBearer(config, http);
+  const opened = await http(`${config.baseUrl}/pdpp/v1/authorize`, {
+    method: "POST",
+    headers: { authorization: `Bearer ${owner}`, "content-type": "application/json" },
+    redirect: "manual",
+    body: JSON.stringify(parameters),
+  });
+  if (opened.status !== 201 && process.env.VANA_TRACE) {
+    // VANA_TRACE=1: show the server's refusal, to tell it from an arrangement fault.
+    process.stderr.write(
+      `  POST /pdpp/v1/authorize ${JSON.stringify(parameters)} -> ${opened.status} ${(await opened.clone().text()).slice(0, 400)}\n`
+    );
+  }
+  return opened;
+}
+
+/** Where the owner reviews a pending session: Account's consent route when Account fronts the server. */
+function reviewLocation(config: VanaFamilyConfig, sessionId: string): string {
+  const id = encodeURIComponent(sessionId);
+  return config.account
+    ? `${config.account.origin}/api/pdpp-consent/${id}/review`
+    : `${config.baseUrl}/pdpp/v1/authorize/${id}/review`;
+}
+
+type Json = Record<string, unknown>;
+const object = (value: unknown): Json =>
+  typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Json) : {};
+const rows = (value: unknown): readonly unknown[] => (Array.isArray(value) ? value : []);
+const text = (value: unknown): string | undefined =>
+  typeof value === "string" && value.length > 0 ? value : undefined;
+
+/** Map the server's review model (`review` in GET .../review) onto the suite's review terms. Unshown terms stay absent. */
+export function vanaReviewTerms(review: Json): AuthorizationReviewTerms {
+  const data = object(review.data);
+  const policy = object(review.policy);
+  const requester = object(review.requester);
+  const expiresAt = data.expires_at;
+  return {
+    accessMode: data.access_mode === "single_use" ? "single_use" : "continuous",
+    earlierDeclarationLabels: [],
+    streams: rows(data.streams).map((entry) => {
+      const stream = object(entry);
+      const window = object(stream.time_constraint);
+      const name = String(stream.name);
+      const field = text(window.field);
+      const type = field === undefined ? undefined : vanaSelectionTimeType(name, field);
+      return {
+        name,
+        fields: rows(stream.fields).map(String),
+        instance_ids: rows(stream.instance_ids).map(String),
+        required_fields: rows(stream.required_fields).map(String),
+        ...(Array.isArray(stream.resources) ? { resources: stream.resources.map(String) } : {}),
+        ...(text(stream.sort_field) ? { sort_field: String(stream.sort_field) } : {}),
+        ...(field && type
+          ? {
+              time_constraint: {
+                field,
+                type,
+                ...(text(window.since) ? { since: String(window.since) } : {}),
+                ...(text(window.until) ? { until: String(window.until) } : {}),
+              },
+            }
+          : {}),
+      };
+    }),
+    ...(text(requester.client_id) ? { clientId: String(requester.client_id) } : {}),
+    ...(text(requester.display_name) ? { requesterLabel: String(requester.display_name) } : {}),
+    ...(text(policy.purpose_code) ? { purposeCode: String(policy.purpose_code) } : {}),
+    ...(text(policy.purpose_description) ? { purposeDescription: String(policy.purpose_description) } : {}),
+    ...(policy.retention === undefined ? {} : { retention: policy.retention }),
+    ...(typeof expiresAt === "string" ? { expiresAt } : {}),
+  };
+}
+
+/** The server answers an owner decision with `{ redirect_uri }`; a browser follows it. Express that as the redirect. */
+async function asRedirect(response: Response): Promise<Response> {
+  if (!response.ok) {
+    return response;
+  }
+  const body = (await response
+    .clone()
+    .json()
+    .catch(() => undefined)) as { redirect_uri?: unknown } | undefined;
+  return typeof body?.redirect_uri === "string"
+    ? new Response(null, { status: 302, headers: { location: body.redirect_uri } })
+    : response;
+}
+
+/** The owner's review and decision, through Account when it fronts the server, else the server's owner routes. */
+function ownerReview(config: VanaFamilyConfig, http: Fetch) {
+  return async (location: string): Promise<AuthorizationReview | null> => {
+    const owner = await ownerBearer(config, http);
+    const reviewUrl = new URL(location);
+    const sessionUrl = reviewUrl.href.replace(REVIEW_SUFFIX, "");
+    const headers: Record<string, string> = config.account
+      ? { cookie: `vana_account_session=${config.account.sessionCookie}`, "x-pdpp-owner-token": owner }
+      : { authorization: `Bearer ${owner}` };
+    const reviewed = await http(reviewUrl, { headers, redirect: "manual" });
+    if (!reviewed.ok) {
+      throw new MissingFamilyInput(`An owner review of the pending request (review answered ${reviewed.status})`);
+    }
+    const envelope = object(await reviewed.json().catch(() => undefined));
+    const review = object(envelope.review);
+    const digest = text(review.review_digest);
+    if (!digest) {
+      // The server asks the owner to choose an instance before it shows a review.
+      return null;
+    }
+    const shown = vanaReviewTerms(review);
+    const decide = (path: "approve" | "deny", body: Json) =>
+      http(`${sessionUrl}/${path}`, {
+        method: "POST",
+        headers: { ...headers, "content-type": "application/json" },
+        redirect: "manual",
+        body: JSON.stringify(body),
+      }).then(asRedirect);
+    return {
+      artifact: shown,
+      shown,
+      revision: digest,
+      retained: () => Promise.resolve(null),
+      finish: (decision, revision) =>
+        decision === "approve" ? decide("approve", { review_digest: revision }) : decide("deny", {}),
+    };
+  };
+}
+
 type Fetch = typeof fetch;
+
+const REVIEW_SUFFIX = /\/review$/u;
 
 const METADATA_PATH = "/.well-known/oauth-authorization-server/pdpp/v1";
 const DATA_ACCESS_TYPE = "https://pdpp.dev/data-access";
@@ -87,37 +276,20 @@ async function approveTokenRequest(config: VanaFamilyConfig, http: Fetch, url: s
   if (authorization.origin !== endpoint.origin || authorization.pathname !== endpoint.pathname) {
     throw new MissingFamilyInput("The Personal Server's owner-session authorization endpoint");
   }
-  const { authorization_details: details, ...parameters } = Object.fromEntries(authorization.searchParams);
-  if (details === undefined) {
+  if (!authorization.searchParams.has("authorization_details")) {
     throw new MissingFamilyInput("Authorization details for the owner session");
   }
-  const owner = await ownerBearer(config, http);
-  const headers = { authorization: `Bearer ${owner}`, "content-type": "application/json" };
-  const opened = await http(endpoint, {
-    method: "POST",
-    headers,
-    redirect: "manual",
-    body: JSON.stringify({ ...parameters, authorization_details: JSON.parse(details) }),
-  });
-  const session = (await opened.json().catch(() => undefined)) as { session_id?: unknown } | undefined;
-  if (opened.status !== 201 || typeof session?.session_id !== "string" || !session.session_id) {
+  const opened = await openOwnerSession(config, http, new Request(authorization));
+  const location = opened.headers.get("location");
+  if (opened.status !== 302 || !location) {
     throw new MissingFamilyInput(`An owner authorization session for token setup (HTTP ${opened.status})`);
   }
-  const sessionUrl = `${endpoint.href}/${encodeURIComponent(session.session_id)}`;
-  const reviewed = await http(`${sessionUrl}/review`, { headers, redirect: "manual" });
-  const body = (await reviewed.json().catch(() => undefined)) as { review?: { review_digest?: unknown } } | undefined;
-  const digest = body?.review?.review_digest;
-  if (!reviewed.ok || typeof digest !== "string" || !digest) {
-    throw new MissingFamilyInput(`An owner review with the approval digest for token setup (HTTP ${reviewed.status})`);
+  const review = await ownerReview(config, http)(location);
+  if (!review) {
+    throw new MissingFamilyInput("An owner review with the approval digest for token setup");
   }
-  const approved = await http(`${sessionUrl}/approve`, {
-    method: "POST",
-    headers,
-    redirect: "manual",
-    body: JSON.stringify({ review_digest: digest }),
-  });
-  const approval = (await approved.json().catch(() => undefined)) as { redirect_uri?: unknown } | undefined;
-  return approved.ok && typeof approval?.redirect_uri === "string" ? approval.redirect_uri : null;
+  const approved = await review.finish("approve", review.revision);
+  return approved.status === 302 ? approved.headers.get("location") : null;
 }
 
 function tokenFamily(config: VanaFamilyConfig, http: Fetch): TokenLifecycleFamily {
@@ -141,10 +313,38 @@ function tokenFamily(config: VanaFamilyConfig, http: Fetch): TokenLifecycleFamil
       http(`${config.baseUrl}/v1/streams/${encodeURIComponent(config.stream.name)}/records?limit=1`, {
         headers: { authorization: `Bearer ${token}`, [PDPP_VERSION_HEADER]: CORE_HTTP_VERSION },
       }),
+    controls: { endGrant: (grantId, disposition) => endGrant(config, http, grantId, disposition) },
   };
 }
 
-function authorizationFamily(config: VanaFamilyConfig, http: Fetch): AuthorizationFamily {
+/**
+ * The owner ends a grant through the server's owner revocation route (POST /pdpp/v1/revoke). The route
+ * takes no disposition and records none, so it is an ending that keeps held data; an ending that asks
+ * the client to delete has no route here and reads Not verified.
+ */
+async function endGrant(config: VanaFamilyConfig, http: Fetch, grantId: string, disposition: "keep" | "delete") {
+  if (disposition === "delete") {
+    throw new MissingFamilyInput("An owner ending that records a delete disposition (POST /pdpp/v1/revoke takes none)");
+  }
+  const owner = await ownerBearer(config, http);
+  const response = await http(`${config.baseUrl}/pdpp/v1/revoke`, {
+    method: "POST",
+    headers: { authorization: `Bearer ${owner}`, "content-type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({ grant_id: grantId }).toString(),
+  });
+  const body = (await response.json().catch(() => undefined)) as { status?: unknown } | undefined;
+  if (!(response.ok && body?.status === "revoked")) {
+    throw new MissingFamilyInput(
+      `An owner revocation the server confirms (POST /pdpp/v1/revoke answered ${response.status})`
+    );
+  }
+}
+
+function authorizationFamily(
+  config: VanaFamilyConfig,
+  http: Fetch,
+  selection: { readonly failure: string | undefined } = { failure: undefined }
+): AuthorizationFamily {
   const sourceMismatch = (snapshot: { source_id?: unknown }, document: unknown) =>
     typeof document === "object" &&
     document !== null &&
@@ -156,13 +356,46 @@ function authorizationFamily(config: VanaFamilyConfig, http: Fetch): Authorizati
       "Exact retained declaration read-back (the server retains a snapshot but publishes no route that returns the accepted document)"
     );
   };
+  const authorizationEndpoint = `${config.baseUrl}/pdpp/v1/authorize`;
+  const review = ownerReview(config, http);
   return {
     kind: "authorization",
-    limits: VANA_SERVER_LIMITS,
+    limits: [...VANA_SERVER_LIMITS, VANA_ENTRY_LIMIT, ...(config.account ? VANA_ACCOUNT_LIMITS : [])],
+    authorizationEntry: "direct",
     client: { id: config.clientId, redirectUri: config.redirectUri },
+    ...(config.otherClientId ? { otherClient: { id: config.otherClientId, redirectUri: config.redirectUri } } : {}),
     introspect: introspector(config, http),
     metadataUrl: `${config.baseUrl}${METADATA_PATH}`,
-    request: (request) => http(request),
+    request: (request) => {
+      if (selection.failure !== undefined) {
+        throw new MissingFamilyInput(`The seeded selection fixture (${selection.failure})`);
+      }
+      const url = new URL(request.url);
+      return request.method === "GET" && `${url.origin}${url.pathname}` === authorizationEndpoint
+        ? openOwnerSession(config, http, request)
+        : http(request);
+    },
+    review: async (location, choice) => {
+      if (choice?.streams !== undefined) {
+        // Account's review and approve routes forward the owner's instance picks and nothing else, so an owner
+        // who narrows or declines a stream on Account's surface is not heard by the server.
+        throw new MissingFamilyInput(
+          config.account
+            ? "An owner narrowing control on Account's consent routes (they forward instance choices only)"
+            : "An owner narrowing control (not driven through the server's owner routes by this adapter)"
+        );
+      }
+      if (choice?.expiresAt !== undefined) {
+        throw new MissingFamilyInput("An owner review control that sets the grant expiry");
+      }
+      if (choice?.language !== undefined) {
+        throw new MissingFamilyInput("An owner language choice on the consent surface");
+      }
+      if (choice?.representativeSessions !== undefined) {
+        throw new MissingFamilyInput("Authorized and unauthorized representative sessions");
+      }
+      return await review(location);
+    },
     ...(config.operatorToken
       ? {
           declarations: {
@@ -246,6 +479,137 @@ function sourceArtifactsFamily(declaration: unknown, declarationText: string | u
   };
 }
 
+const sameSet = (a: readonly string[], b: readonly string[]) =>
+  a.length === b.length && a.every((item) => b.includes(item)) && b.every((item) => a.includes(item));
+
+/** Whether an owner selection is exactly what the review shows: the only choice the consent surface can carry. */
+function choiceIsReview(choice: OwnerSelection, shown: AuthorizationReviewTerms): boolean {
+  if (choice.proposedCondition !== undefined || choice.proposedRetention !== undefined) {
+    return false;
+  }
+  if (
+    !sameSet(
+      choice.streams.map(({ name }) => name),
+      shown.streams.map(({ name }) => name)
+    )
+  ) {
+    return false;
+  }
+  return choice.streams.every((wanted) => {
+    const row = shown.streams.find(({ name }) => name === wanted.name);
+    if (!row) {
+      return false;
+    }
+    const fieldsMatch = wanted.fields === undefined || sameSet(wanted.fields, row.fields);
+    const window = row.time_constraint;
+    const timeMatches =
+      wanted.timeRange === undefined ||
+      (window?.since === wanted.timeRange.since && window.until === wanted.timeRange.until);
+    return fieldsMatch && timeMatches;
+  });
+}
+
+async function outcomeOf(response: Response, request: SelectionOutcome["request"]): Promise<SelectionOutcome> {
+  const body = (await response
+    .clone()
+    .json()
+    .catch(() => undefined)) as unknown;
+  const error = typeof body === "object" && body !== null ? (body as { error?: unknown }).error : undefined;
+  return {
+    status: response.status,
+    ...(body === undefined ? {} : { body }),
+    ...(typeof error === "string" ? { errorCode: error } : {}),
+    ...(request ? { request } : {}),
+  };
+}
+
+/**
+ * The disposable OAuth/RAR selection fixture over this deployment: the client's request opens an owner session
+ * (as Context Gateway and the owner's consent surface do), the owner reviews and approves on the same surface the
+ * authorization family uses, and the client redeems the code with its PKCE verifier. The only owner choice the
+ * surface carries is approving what the review shows; any other choice reads Not verified.
+ */
+export function vanaSelectionFixture(
+  config: VanaFamilyConfig,
+  http: Fetch,
+  instance: () => string | undefined
+): () => Promise<SelectionFixture | null> {
+  return async () => {
+    const instanceId = instance();
+    if (!instanceId) {
+      return null;
+    }
+    await Promise.resolve();
+    return {
+      clientId: config.clientId,
+      instanceId,
+      submit: async (details, options) => {
+        const verifier = randomBytes(32).toString("base64url");
+        const opened = await openSession(config, http, {
+          client_id: config.clientId,
+          redirect_uri: config.redirectUri,
+          response_type: "code",
+          state: "synthetic-selection-state",
+          code_challenge: createHash("sha256").update(verifier).digest("base64url"),
+          code_challenge_method: "S256",
+          authorization_details: details,
+          ...(options?.clientDisplay ? { client_display: options.clientDisplay } : {}),
+        });
+        const outcome = await outcomeOf(opened, {
+          method: "POST",
+          url: `${config.baseUrl}/pdpp/v1/authorize`,
+          headerNames: ["authorization", "content-type"],
+        });
+        const sessionId = (outcome.body as { session_id?: unknown } | undefined)?.session_id;
+        if (opened.status !== 201 || typeof sessionId !== "string") {
+          return { outcome };
+        }
+        return {
+          outcome,
+          choose: async (choice) => {
+            const review = await ownerReview(config, http)(reviewLocation(config, sessionId));
+            if (!(review?.shown && choiceIsReview(choice, review.shown))) {
+              return null;
+            }
+            return {
+              review: {
+                shown: review.shown,
+                ...(review.artifact ? { artifact: review.artifact } : {}),
+                approve: async (): Promise<SelectionDecision | null> => {
+                  const approved = await review.finish("approve", review.revision);
+                  const location = approved.headers.get("location");
+                  const code = approved.status === 302 && location ? new URL(location).searchParams.get("code") : null;
+                  if (!code) {
+                    return { outcome: await outcomeOf(approved, undefined) };
+                  }
+                  const token = await http(`${config.baseUrl}/pdpp/v1/token`, {
+                    method: "POST",
+                    headers: { "content-type": "application/x-www-form-urlencoded" },
+                    body: new URLSearchParams({
+                      grant_type: "authorization_code",
+                      code,
+                      client_id: config.clientId,
+                      redirect_uri: config.redirectUri,
+                      code_verifier: verifier,
+                    }).toString(),
+                  });
+                  return {
+                    outcome: await outcomeOf(token, {
+                      method: "POST",
+                      url: `${config.baseUrl}/pdpp/v1/token`,
+                      headerNames: ["content-type"],
+                    }),
+                  };
+                },
+              },
+            };
+          },
+        };
+      },
+    };
+  };
+}
+
 /**
  * The families this server can supply from the configuration it was booted with, and the one step
  * that must run before the cases: the resources family seeds its fixture through the server's own routes.
@@ -253,20 +617,38 @@ function sourceArtifactsFamily(declaration: unknown, declarationText: string | u
 export function vanaFamiliesWithSetup(
   config: VanaFamilyConfig,
   http: Fetch = fetch
-): { readonly families: Partial<FamilyAdapters>; readonly prepare: () => Promise<void> } {
+): {
+  readonly families: Partial<FamilyAdapters>;
+  readonly prepare: () => Promise<void>;
+  readonly selectionFixture: () => Promise<SelectionFixture | null>;
+} {
   // The resources family has its own declared source; the config's source belongs to the other families.
   const { sourceId: _own, ...rest } = config;
   const resources = vanaResources(rest, http);
+  const selection = { failure: undefined as string | undefined, instance: undefined as string | undefined };
   return {
     families: {
-      authorization: authorizationFamily(config, http),
+      authorization: authorizationFamily(config, http, selection),
       resources: resources.family,
       tokens: tokenFamily(config, http),
       ...(config.declaration === undefined
         ? {}
         : { sourceArtifacts: sourceArtifactsFamily(config.declaration, config.declarationText) }),
     },
-    prepare: resources.prepare,
+    prepare: async () => {
+      // The selection fixture is the authorization cases' input. A seeding failure is kept and named by
+      // those cases; it does not stop the resources family from preparing.
+      await seedVanaSelectionFixture({ ...config, ownerBearer: () => ownerBearer(config, http), http }).then(
+        (instance) => {
+          selection.instance = instance;
+        },
+        (error: unknown) => {
+          selection.failure = error instanceof Error ? error.message : String(error);
+        }
+      );
+      await resources.prepare();
+    },
+    selectionFixture: vanaSelectionFixture(config, http, () => selection.instance),
   };
 }
 
