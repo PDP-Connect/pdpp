@@ -13,7 +13,10 @@ type Owner = ReturnType<typeof createFixtureGrants>["owner"];
 type Row = ReturnType<Owner["knownGrants"]>[number];
 type HasFault = (id: OwnerLifecycleFault) => boolean;
 
-function deleteNotice(hasFault: HasFault) {
+function deleteNotice(hasFault: HasFault, processingSelected = false) {
+  const processingOutage = hasFault("processing-outage-allows-use")
+    ? "If the server never answers again, the client may keep using the data for the approved purpose."
+    : "If the server never answers again, the client may keep the data but gains no use or processing authority.";
   return {
     scope: [
       ...(hasFault("omit-delete-scope") ? [] : ["all data received under this grant"]),
@@ -28,8 +31,9 @@ function deleteNotice(hasFault: HasFault) {
     ],
     delivery:
       "The client learns of the instruction only when the server answers. It attempts a query daily while running and holding data. An attempt is not receipt. There is no maximum delivery delay.",
-    outage:
-      "If the server never answers again, the client may use data without a processing permission for the approved purpose until the retention ceiling, or indefinitely if none applies. With a processing permission, it may keep the data and gains no use or processing authority.",
+    outage: processingSelected
+      ? processingOutage
+      : "If the server never answers again, the client may use data without a processing permission for the approved purpose until the retention ceiling, or indefinitely if none applies. With a processing permission, it may keep the data and gains no use or processing authority.",
     stopUse:
       "Stop use as soon as practicable, by 48 hours from the effective time if learned by then, or at once if learned later.",
     deletion: "Delete by the earlier of 30 days from first authenticated receipt and the applicable retention ceiling.",
@@ -107,7 +111,12 @@ function historyRow(owner: Owner, state: Row, view: string, hasFault: HasFault) 
   };
 }
 
-export function ownerLifecycleRoutes(owner: Owner, token: string, hasFault: HasFault) {
+export function ownerLifecycleRoutes(
+  owner: Owner,
+  token: string,
+  hasFault: HasFault,
+  processingStopBy?: (row: Row) => string | null
+) {
   function submit(scope: readonly Row[], body: unknown, response: ServerResponse) {
     const choices = object(body) ?? {};
     const choice = (id: string) => choices[id] ?? (hasFault("default-missing-disposition") ? "keep" : undefined);
@@ -150,14 +159,29 @@ export function ownerLifecycleRoutes(owner: Owner, token: string, hasFault: HasF
         reports: id ? owner.reportsFor(id) : [],
       });
     } else if (method === "GET" && route === "ending") {
+      const selectsDelete = url.searchParams.get("choice") === "delete";
+      const visible = scope.filter(
+        ({ grant }) =>
+          (!hasFault("omit-single-use") || grant.access_mode !== "single_use") &&
+          !(clientId && hasFault("processing-omit-roster") && grant.processing_permissions?.length)
+      );
       oauthJson(response, 200, {
-        grants: scope
-          .filter(({ grant }) => !hasFault("omit-single-use") || grant.access_mode !== "single_use")
-          .map((state) => endingRow(state, hasFault)),
+        grants: visible.map((state) => ({
+          ...endingRow(state, hasFault),
+          ...(selectsDelete && {
+            selected: "delete",
+            delete: deleteNotice(hasFault, !!state.grant.processing_permissions?.length),
+          }),
+        })),
       });
     } else if (method === "GET" && ["erasure", "security", "decommission"].includes(route)) {
       const visible = route === "decommission" && hasFault("omit-decommission-grant") ? grants.slice(1) : grants;
-      oauthJson(response, 200, { grants: visible.map((state) => historyRow(owner, state, route, hasFault)) });
+      oauthJson(response, 200, {
+        grants: visible.map((state) => ({
+          ...historyRow(owner, state, route, hasFault),
+          ...(route === "erasure" && { processingStopsBy: processingStopBy?.(state) ?? undefined }),
+        })),
+      });
     } else if (method === "POST" && ["ending", "end-at-api"].includes(route)) {
       submit(scope, body, response);
     } else if (method === "POST" && route === "erase" && id) {

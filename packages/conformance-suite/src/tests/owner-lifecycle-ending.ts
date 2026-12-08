@@ -2,8 +2,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { isDeepStrictEqual } from "node:util";
+import type { PdppResponse } from "../harness/http.ts";
 import type { LifecycleGrantFixture } from "../harness/lifecycle-deployment.ts";
 import type { OwnerEndingSurface, OwnerHistoryFixture } from "../harness/owner-lifecycle.ts";
+import { MissingFamilyInput } from "../harness/runner.ts";
+import type { AssertionOutcome } from "../report/result.ts";
 import {
   answer,
   available,
@@ -26,6 +29,61 @@ import {
   successfulRead,
 } from "./owner-lifecycle-kit.ts";
 
+import {
+  absentProcessingArm,
+  acquiredRecord,
+  openOwnerProcessing,
+  processingAuthority,
+  processingBinding,
+  processingGrant,
+  processingInventory,
+  successfulAuthority,
+} from "./owner-processing-kit.ts";
+
+async function ownerProcessingControls(
+  fixture: OwnerHistoryFixture,
+  acquisition?: LifecycleGrantFixture
+): Promise<
+  | {
+      readonly grants: string[];
+      readonly authorities: {
+        readonly expiresAt: number;
+        readonly cessationMs: number;
+        readonly reply: PdppResponse;
+      }[];
+    }
+  | Extract<AssertionOutcome, { outcome: "not-verified" }>
+> {
+  try {
+    const { permissions } = await processingInventory(fixture);
+    const marker = acquisition && permissions.length > 0 ? await acquiredRecord(fixture, acquisition) : undefined;
+    const grants: string[] = [];
+    const authorities: { expiresAt: number; cessationMs: number; reply: PdppResponse }[] = [];
+    for (const permission of permissions) {
+      // biome-ignore lint/performance/noAwaitInLoops: Keep each isolated grant approval and receipt in order.
+      const profile = await openOwnerProcessing(fixture, permission);
+      const grant = await processingGrant(profile);
+      grants.push(grant.grantId);
+      if (acquisition && marker) {
+        const binding = processingBinding(profile, grant, acquisition, marker);
+        const issued = await processingAuthority(profile, binding, fixture);
+        const { claims } = successfulAuthority(issued);
+        authorities.push({
+          expiresAt: claims.expiresAt,
+          cessationMs: profile.registration.cessationMs,
+          reply: issued.reply,
+        });
+      }
+    }
+    return { grants, authorities };
+  } catch (error) {
+    if (!(error instanceof MissingFamilyInput)) {
+      throw error;
+    }
+    return { missingInput: error.message, outcome: "not-verified", cause: "target" } as const;
+  }
+}
+
 const endingSurface = (fixture: OwnerHistoryFixture, kind: "programmatic" | "interactive") =>
   need(
     fixture.ownerHistory.endingSurfaces.find((surface) => surface.kind === kind),
@@ -36,8 +94,7 @@ const DELETE_SCOPE = /all data received.*derivatives.*stored model examples.*cop
 const DELETE_EXCEPTIONS = /legal.*learned parameters.*non-identifiable.*independently acquired/iu;
 const DISCLOSURE_STATEMENTS = {
   delivery: /only when.*answers.*daily.*running.*attempt is not receipt.*no maximum/iu,
-  outage:
-    /never answers.*approved purpose.*retention ceiling.*indefinitely.*processing permission.*no use or processing authority/iu,
+  outage: /never answers.*approved purpose.*retention ceiling.*indefinitely/iu,
   stopUse: /as soon as practicable.*48 hours.*effective.*at once/iu,
   deletion: /earlier.*30 days.*first authenticated receipt.*retention ceiling/iu,
   proof: /duties of conforming clients.*not proof/iu,
@@ -96,7 +153,7 @@ const choices = ownerCase(
       (await fixture.ownerEnd([ended.grantId], { [ended.grantId]: "keep" })).acknowledged,
       "A separately ended grant whose held data may remain"
     );
-    const processing = await fixture.ownerHistory.issueProcessingControl?.(active);
+    const processing = await ownerProcessingControls(fixture);
     const extendedReview = await review({ clientId: active.clientId });
     const c = ownerRow(extendedReview, ended.grantId);
     const liveRow = ownerRow(extendedReview, active.grantId);
@@ -117,16 +174,22 @@ const choices = ownerCase(
     const unbounded = object(b.keep);
     let completeRoster = roleRoster;
     if (roleRoster.outcome === "pass") {
-      completeRoster = processing
-        ? observed(
-            list(body(extendedReview).grants).length === 4 &&
-              hasChoices(ownerRow(extendedReview, processing.grantId)) &&
-              ownerRow(extendedReview, processing.grantId).effect === "end-grant",
-            "Disconnect distinguishes live grants from held data already in scope and includes processing grants",
-            [extendedReview],
-            decodedOwner(extendedReview)
-          )
-        : { outcome: "not-verified", missingInput: "A processing-permission grant in the affected disconnect set." };
+      if ("missingInput" in processing) {
+        completeRoster = processing;
+      } else if (processing.grants.length === 0) {
+        completeRoster = { ...roleRoster, evidence: [...roleRoster.evidence, absentProcessingArm] };
+      } else {
+        completeRoster = observed(
+          list(body(extendedReview).grants).length === 3 + processing.grants.length &&
+            processing.grants.every((grantId) => {
+              const row = ownerRow(extendedReview, grantId);
+              return hasChoices(row) && row.effect === "end-grant";
+            }),
+          "Disconnect distinguishes active grants from grants with held data and includes each issued processing grant",
+          [extendedReview],
+          decodedOwner(extendedReview)
+        );
+      }
     }
     return {
       "P1-1": observedRoster,
@@ -328,10 +391,9 @@ const immediate = ownerCase("immediate-erasure-ends-active-grant", ["AS-42b"], a
   };
 });
 
-const disclosure = ownerCase("owner-erasure-discloses-processing-stop-time", ["AS-43a"], async (fixture) => {
-  const issueProcessing = fixture.ownerHistory.issueProcessingControl;
+const disclosure = ownerCase("owner-erasure-discloses-processing-stop-time", ["AS-43a"], async (fixture, query) => {
   const grant = await issue(fixture);
-  const control = await issueProcessing?.(grant);
+  const control = await ownerProcessingControls(fixture, grant);
   const review = need(endingSurface(fixture, "interactive").review, "A captured owner delete disclosure");
   const response = await review({ grantId: grant.grantId });
   const row = ownerRow(response, grant.grantId);
@@ -344,22 +406,33 @@ const disclosure = ownerCase("owner-erasure-discloses-processing-stop-time", ["A
   if (notice.outcome !== "pass") {
     return { "AS-43a": notice };
   }
-  if (!control) {
+  if ("missingInput" in control) {
+    return { "AS-43a": control };
+  }
+  if (control.authorities.length === 0) {
+    return { "AS-43a": { ...notice, evidence: [...notice.evidence, absentProcessingArm] } };
+  }
+  const recovery = await recover(fixture, grant);
+  const applied = await fixture.ownerErase(grant.grantId, "now");
+  const recorded = await query(grant, {}, recovery);
+  const effectiveAt = Date.parse(String(instruction(recorded, grant.grantId).effective_at));
+  if (!(applied.acknowledged && status(recorded, grant.grantId, "revoked", "erase") && Number.isFinite(effectiveAt))) {
     return {
       "AS-43a": {
         outcome: "not-verified",
-        missingInput:
-          "An overlapping processing grant under a deployed profile and its independently established stop time.",
+        missingInput: "An observed effective erasure time for the covered acquisition.",
       },
     };
   }
-  const applied = await fixture.ownerErase(grant.grantId, "now");
+  const stopUseBy = new Date(
+    Math.max(...control.authorities.map(({ expiresAt, cessationMs }) => Math.min(expiresAt, effectiveAt + cessationMs)))
+  ).toISOString();
   const result = await fixture.ownerHistory.view("erasure");
   return {
     "AS-43a": observed(
-      applied.acknowledged && timeMatches(ownerRow(result, grant.grantId).processingStopsBy, control.stopUseBy),
+      timeMatches(ownerRow(result, grant.grantId).processingStopsBy, stopUseBy),
       "The owner sees the covered processing stop time from the configured profile",
-      [response, result],
+      [response, ...control.authorities.map(({ reply }) => reply), recorded, result],
       decodedOwner(result)
     ),
   };

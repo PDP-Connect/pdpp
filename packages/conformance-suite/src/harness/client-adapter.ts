@@ -1042,7 +1042,8 @@ async function startFixture(
       ? ownerLifecycleRoutes(
           authorize.grants.owner,
           options.ownerHistoryToken,
-          (probe) => ownerHistory.fault() === probe
+          (probe) => ownerHistory.fault() === probe,
+          options.processing?.stopBy
         )
       : undefined;
   const resources = createFixtureResources(
@@ -1235,7 +1236,11 @@ async function startFixture(
         typeof refreshResponse?.access_token === "string" &&
         presented === refreshResponse.access_token);
     const active = presented ? authorize.grants.readAccess(presented) : {};
-    if (!(legacyToken || active.grant)) {
+    const granted =
+      active.grant ??
+      (presented &&
+        options.processing?.faultyReadGrant(presented, authorize.grants.owner, authorize.issuedAuthorizations));
+    if (!(legacyToken || granted)) {
       const version = request.headers["pdpp-version"];
       if (version === undefined || version === "0.1") {
         response.setHeader("PDPP-Version", "0.1");
@@ -1252,8 +1257,8 @@ async function startFixture(
       return;
     }
     if ((path.kind !== "records" && path.kind !== "record") || !(legacyToken || scriptedReads)) {
-      if (active.grant) {
-        resources.serve(url, path, active.grant, response);
+      if (granted) {
+        resources.serve(url, path, granted, response);
       } else {
         resourceError(response, 403, "grant_stream_not_allowed");
       }
@@ -1388,7 +1393,7 @@ async function startFixture(
       ownerLifecycleFault = probe;
     },
     approve: (authorizationUrl, choice) =>
-      authorize.decideAs(choice?.expiresAt === undefined ? {} : { expiresAt: choice.expiresAt }, async () => {
+      authorize.decideAs(choice ?? {}, async () => {
         const response = await fetch(authorizationUrl, { redirect: "manual" });
         return response.status === 302 ? response.headers.get("location") : null;
       }),

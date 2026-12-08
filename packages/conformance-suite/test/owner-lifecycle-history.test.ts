@@ -13,7 +13,6 @@ import { OWNER_REPORT_CASES } from "../src/tests/owner-lifecycle-reports.ts";
 
 const cases = [...OWNER_ENDING_CASES, ...OWNER_INSTRUCTION_CASES, ...OWNER_REPORT_CASES];
 const MISSING_OWNER_OPERATION = /owner-ending and erasure-history operation/u;
-const unverified = new Set(["AS-41b", "AS-43a"]);
 
 for (const scenario of cases) {
   test(`${scenario.caseId} judges the real fixture exchanges and names missing inputs`, async (t) => {
@@ -21,9 +20,8 @@ for (const scenario of cases) {
     t.after(peer.close);
     assert.ok(FAMILY_CASES.tokens?.includes(scenario));
     const clean = await runFamilyAssertions(scenario, { families: { tokens: peer.tokenLifecycle } });
-    for (const [index, item] of clean.entries()) {
-      const id = scenario.requirements[index]?.id ?? "";
-      assert.equal(item.outcome, unverified.has(id) ? "not-verified" : "pass", JSON.stringify(item));
+    for (const item of clean) {
+      assert.equal(item.outcome, "pass", JSON.stringify(item));
     }
     const { openOwnerLifecycle: _open, ...missing } = peer.tokenLifecycle;
     const absent = await runFamilyAssertions(scenario, { families: { tokens: missing } });

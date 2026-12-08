@@ -706,15 +706,9 @@ export const AUTHORIZATION_EVIDENCE_GAPS: readonly AssessedAssertion[] = [
   },
   {
     suffix: "processing-authority-separate-from-read",
-    ids: ["AS-37a", "AS-37b", "AS-37c", "AS-37d", "AS-37e"],
+    ids: ["AS-37a", "AS-37c", "AS-37d", "AS-37e"],
     missingInput:
       "A registered profile with a processing authority exchange and independent read-window, expiry and revocation observations.",
-  },
-  {
-    suffix: "erasure-ends-processing-authority",
-    ids: ["AS-42f"],
-    missingInput:
-      "A registered profile with a processing authority exchange, an erasure instruction at a known effective time, and an attempt to obtain processing authority for the covered data after that time.",
   },
   {
     suffix: "operator-training-use",

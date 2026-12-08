@@ -21,6 +21,8 @@ import {
 } from "./client-selection.ts";
 
 import { FIXTURE_AS_PATHS } from "./evidence-routes.ts";
+import type { StandInProcessing } from "./standins/processing-lifecycle.ts";
+import { FIXTURE_PROCESSING_GRANT_TYPE } from "./standins/processing-lifecycle.ts";
 
 export const FIXTURE_SELECTION = {
   type: DATA_ACCESS,
@@ -34,6 +36,7 @@ export { FIXTURE_AS_PATHS } from "./evidence-routes.ts";
 
 const PAR_SECONDS = 60;
 const CODE_MS = 60_000;
+
 const PKCE_CHALLENGE = /^[A-Za-z0-9_-]{43}$/u;
 const PKCE_VERIFIER = /^[A-Za-z0-9._~-]{43,128}$/u;
 const FORM = "application/x-www-form-urlencoded";
@@ -53,6 +56,8 @@ export interface ClientFixtureAuthorizationOptions {
   readonly mintAccessToken?: Parameters<typeof createFixtureGrants>[5];
   readonly onTokenIssued?: (issuance: FixtureTokenIssuance) => void;
   readonly ownerHistory?: Parameters<typeof createFixtureGrants>[4];
+  /** Synthetic permission for the isolated processing lifecycle stand-in. */
+  readonly processing?: StandInProcessing;
   /** Offer RFC 9126 pushed requests (default true). Core makes PAR a SHOULD, so `false` models a server without it. */
   readonly pushedRequests?: boolean;
   readonly sources?: readonly ClientFixtureSource[];
@@ -83,7 +88,7 @@ function repeats(params: URLSearchParams) {
 }
 
 type PreparedDetails =
-  | { readonly kind: "data"; readonly detail: Detail }
+  | { readonly kind: "data"; readonly detail: Detail; readonly permission?: string }
   | { readonly kind: "recovery"; readonly grantIds: readonly string[] };
 
 type Approval =
@@ -174,7 +179,19 @@ export function createFixtureAuthorization(
       }
       return;
     }
-    return validDataAccessDetail(detail) ? { kind: "data", detail } : undefined;
+    return prepareData(detail);
+  }
+
+  function prepareData(detail: Detail): PreparedDetails | undefined {
+    if (validDataAccessDetail(detail)) {
+      return { kind: "data", detail };
+    }
+    const permission = options.processing?.permission;
+    const { processing_permissions: permissions, ...ordinary } = detail;
+    if (permission && Array.isArray(permissions) && permissions.length === 1 && permissions[0] === permission) {
+      return validDataAccessDetail(ordinary) ? { kind: "data", detail: ordinary, permission } : undefined;
+    }
+    return undefined;
   }
 
   // Reaching this step simulates the fixture owner completing authenticated review.
@@ -186,12 +203,15 @@ export function createFixtureAuthorization(
       return prepared.grantIds.every(grants.ownsGrant) ? prepared : { error: "invalid_authorization_details" };
     }
     const terms = approveDetail(prepared.detail, sources, owner);
-    if (!terms) {
+    if (!terms || (prepared.permission && !owner.approveProcessing)) {
       return { error: "access_denied" };
     }
     return {
       kind: "data",
-      selection: prepared.detail,
+      selection: {
+        ...prepared.detail,
+        ...(prepared.permission && { processing_permissions: [prepared.permission] }),
+      },
       grant: {
         ...terms,
         version: "0.1.0",
@@ -199,6 +219,7 @@ export function createFixtureAuthorization(
         subject: { id: "fixture-subject" },
         client: { client_id: clientId },
         ...(owner.expiresAt ? { expires_at: owner.expiresAt } : {}),
+        ...(prepared.permission && { processing_permissions: [prepared.permission] }),
       },
     };
   }
@@ -316,10 +337,23 @@ export function createFixtureAuthorization(
       return;
     }
     if (type !== "authorization_code") {
-      oauthJson(response, 400, { error: type ? "unsupported_grant_type" : "invalid_request" });
+      redeemExtension(type, form, response);
       return;
     }
     redeemCode(form, response);
+  }
+
+  function redeemExtension(type: string | null, form: URLSearchParams, response: ServerResponse) {
+    if (type !== FIXTURE_PROCESSING_GRANT_TYPE || !options.processing) {
+      oauthJson(response, 400, { error: type ? "unsupported_grant_type" : "invalid_request" });
+      return;
+    }
+    const result = options.processing.issue(form, clientId, grants.owner);
+    if (result) {
+      tokenReply(response, result);
+    } else {
+      oauthJson(response, 400, { error: "invalid_grant" });
+    }
   }
 
   function redeemCode(form: URLSearchParams, response: ServerResponse) {
@@ -381,7 +415,7 @@ export function createFixtureAuthorization(
         : `${origin}${FIXTURE_AS_PATHS.revocation}`,
       pdpp_grant_lifecycle_endpoint: `${origin}${lifecyclePath}`,
       ...(types === null ? {} : { authorization_details_types_supported: types }),
-      pdpp_processing_permissions_supported: [],
+      pdpp_processing_permissions_supported: options.processing ? [options.processing.permission] : [],
       response_types_supported: ["code"],
       grant_types_supported: ["authorization_code", "refresh_token"],
       token_endpoint_auth_methods_supported: [client.method],
