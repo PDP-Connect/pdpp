@@ -17,6 +17,7 @@ import {
   fetchUrlOf,
   grantOf,
   idsOf,
+  input,
   instanceQuery,
   joinOutcomes,
   Observation,
@@ -57,7 +58,7 @@ const timeByType = defineCase("time-bounds-follow-the-frozen-type", ["RS-22a"], 
 
 const invalidExcluded = defineCase(
   "absent-or-invalid-time-excluded-everywhere",
-  ["RS-22c", "RS-22a"],
+  ["RS-22c", "RS-22a", "RS-22b"],
   async (family) => {
     const { instances, time } = family.fixture.cast;
     const seen = new Observation("Reads under a time constraint", true);
@@ -422,7 +423,7 @@ const requiredFloor = defineCase(
 const mixedFields: FamilyCase<"resources"> = {
   ...defineCase(
     "mixed-fields-request-refused-whole",
-    ["RS-31a", "8.L2223a", "4.7-16", "4.7-17a", "4.7-17b"],
+    ["RS-31a", "8.L2223a", "4.7-16", "4.7-17a", "4.7-17b", "RS-31b"],
     async (family) => {
       const { instances, streams: names } = family.fixture.cast;
       const refusal = new Observation("Client list with granted and ungranted fields", true);
@@ -466,6 +467,7 @@ const mixedFields: FamilyCase<"resources"> = {
           "4.7-16": refusal.outcome(),
           "4.7-17a": param.outcome(),
           "4.7-17b": message.outcome(),
+          "RS-31b": message.outcome(),
         },
       };
     }
@@ -591,6 +593,100 @@ const defaultOrder: FamilyCase<"resources"> = {
   verdict: "per-record",
 };
 
+// A list without `limit` is one page of 25; a `limit` above 100 is bounded to 100 with a limit_clamped warning.
+// The store is filled past 100 records for the probe and emptied again, so the page sizes are observable.
+const FILL_COUNT = 101;
+const pageSize: FamilyCase<"resources"> = {
+  ...defineCase("default-page-and-clamped-limit", ["8.L2218a", "8.L2218b", "8.L2232c"], async (family) => {
+    const { instances, streams: names } = family.fixture.cast;
+    const write = input(family.controls?.write, "A control that changes the store's records");
+    const fill = Array.from({ length: FILL_COUNT }, (_, index) => `page-fill-${index}`);
+    const defaults = new Observation("Client record list with no limit", true);
+    const clampPage = new Observation("Client record list with limit 500: page size", true);
+    const clampWarning = new Observation("Client record list with limit 500: warning", true);
+    const { token } = await grantOf(family, [
+      { name: names.primary, fields: ["id", "title"], instanceIds: [instances.first] },
+    ]);
+    const path = `/streams/${names.primary}/records`;
+    try {
+      for (const id of fill) {
+        // biome-ignore lint/performance/noAwaitInLoops: the store applies each seeded record before the next.
+        await write({
+          kind: "upsert",
+          stream: names.primary,
+          instanceId: instances.first,
+          id,
+          data: { id, title: id },
+        });
+      }
+      const list = await defaults.get(family, path, { token });
+      defaults.expectResponse(
+        list,
+        list.status === 200 && dataOf(list).length === 25 && object(list.json).has_more === true,
+        "A list with no limit returned the default 25 records and more to come.",
+        `A list with no limit returned ${dataOf(list).length} records; the default page is 25.`,
+        "A protocol decision for the default-page resource-server reply"
+      );
+      const clamped = await clampPage.get(family, path, { token, query: { limit: "500" } });
+      clampPage.expectResponse(
+        clamped,
+        clamped.status === 200 && dataOf(clamped).length === 100,
+        "A limit of 500 returned a page of 100 records.",
+        `A limit of 500 returned ${clamped.status} with ${dataOf(clamped).length} records; the page is clamped to 100.`,
+        "A protocol decision for the clamped resource-server reply"
+      );
+      const { warnings: clampWarnings } = object(object(clamped.json).meta);
+      const warnings: readonly unknown[] = Array.isArray(clampWarnings) ? clampWarnings : [];
+      clampWarning.adopt(clampPage, clamped);
+      clampWarning.expectResponse(
+        clamped,
+        clamped.status === 200 && warnings.some((warning) => object(warning).code === "limit_clamped"),
+        "The clamped page carried a limit_clamped warning.",
+        "The clamped page carried no limit_clamped warning, so a client cannot tell it was bounded.",
+        "A protocol decision for the clamped resource-server reply"
+      );
+      const clampOutcome = joinOutcomes([clampPage.outcome(), clampWarning.outcome()]);
+      return {
+        byRecord: {
+          "8.L2218a": defaults.outcome(),
+          "8.L2218b": clampOutcome,
+          "8.L2232c": clampOutcome,
+        },
+      };
+    } finally {
+      for (const id of fill) {
+        // biome-ignore lint/performance/noAwaitInLoops: the store applies each removal before the next.
+        await write({ kind: "remove", stream: names.primary, instanceId: instances.first, id });
+      }
+    }
+  }),
+  verdict: "per-record",
+};
+
+// Core 2223: `fields` names top-level fields only; a dotted name is refused with 400 invalid_request.
+const topLevelFields = defineCase("fields-are-top-level-names-only", ["8.L2223c"], async (family) => {
+  const { instances, streams: names } = family.fixture.cast;
+  const seen = new Observation("Client list with a nested name in fields", true);
+  const { token } = await grantOf(family, [
+    { name: names.primary, fields: ["id", "title"], instanceIds: [instances.first] },
+  ]);
+  const response = await seen.get(family, `/streams/${names.primary}/records`, {
+    token,
+    query: { fields: "id,title.x" },
+  });
+  seen.expectDecision(
+    resourceDecision(
+      response,
+      () => response.status === 400 && errorOf(response).code === "invalid_request",
+      "decoded invalid_request or a decoded list response",
+      decodedListReply(response)
+    ),
+    "A dotted name in fields was refused as invalid_request.",
+    `A dotted name in fields returned ${response.status}; fields names top-level fields only.`
+  );
+  return seen.outcome();
+});
+
 export const READ_CASES: readonly FamilyCase<"resources">[] = [
   timeByType,
   invalidExcluded,
@@ -601,4 +697,6 @@ export const READ_CASES: readonly FamilyCase<"resources">[] = [
   mixedFields,
   sameRefusal,
   defaultOrder,
+  pageSize,
+  topLevelFields,
 ];
