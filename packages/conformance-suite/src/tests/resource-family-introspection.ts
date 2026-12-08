@@ -27,6 +27,7 @@ import {
   grantOf,
   input,
   joinOutcomes,
+  matchesResourceError,
   Observation,
   object,
   observeLeg,
@@ -265,22 +266,21 @@ async function changedRead(
   }
 }
 
-/** The read must be refused with a decoded protocol refusal; `exact` narrows it to one status and code. */
+/** The changed introspection answer was observed on this request. Judge the resulting refusal at the wire. */
 function expectRefused(
   seen: Observation,
   response: PdppResponse,
   what: string,
   exact?: { readonly code: string; readonly status: number }
 ): void {
-  const matches = () =>
-    exact
-      ? response.status === exact.status && errorOf(response).code === exact.code
-      : response.status >= 400 && response.status < 500;
+  const matches = exact ? matchesResourceError(response, exact.code) : response.status >= 400 && response.status < 500;
   const wanted = exact ? `${exact.status} ${exact.code}` : "a refusal";
-  seen.expectDecision(
-    resourceDecision(response, matches, `A protocol decision for the read under ${what}`, decodedListReply(response)),
+  seen.expectResponse(
+    response,
+    matches,
     `The RS answered ${wanted} to a read under ${what}.`,
-    `The RS answered HTTP ${response.status} to a read under ${what}, without the required ${wanted} classification.`
+    `The RS answered HTTP ${response.status} to a read under ${what}, without the required ${wanted} classification.`,
+    `A resource response to the read under ${what}`
   );
 }
 
@@ -342,7 +342,8 @@ const activityAndKind = defineCase(
     await control(family);
     const inactive = refused(
       await changedRead(family, "Read under an inactive answer", "inactive"),
-      "an answer with active: false"
+      "an answer with active: false",
+      { status: 401, code: "authentication_error" }
     );
     const noGrant = refused(
       await changedRead(family, "Read under an answer with no grant", "grant-absent"),
@@ -402,7 +403,7 @@ const grantContext = defineCase(
     const noFloorDescription = "a stream grant with no required_fields member";
     const malformedRefused = refused(notArray, NOT_ARRAY);
     const outsideRefused = refused(notGranted, NOT_GRANTED);
-    const absentRefused = refused(noFloor, noFloorDescription);
+    const absentRefused = refused(noFloor, noFloorDescription, GRANT_INVALID);
     const exactFloorRefusals = refusedExactly(
       "Classification of missing or malformed frozen required fields",
       [
@@ -420,12 +421,23 @@ const grantContext = defineCase(
       ],
       GRANT_INVALID
     );
+    const streamDropped = await changedRead(
+      family,
+      "Read of a stream the answer no longer grants",
+      "stream-dropped",
+      primary
+    );
+    if (!("missing" in streamDropped)) {
+      const { seen, calls } = streamDropped;
+      seen.expect(
+        calls.length === 1,
+        "The RS used one captured introspection result when deciding the changed grant.",
+        "The RS consulted the authorization server again during the same read."
+      );
+    }
     return {
       byRecord: {
-        "8.L2006b": refused(
-          await changedRead(family, "Read of a stream the answer no longer grants", "stream-dropped", primary),
-          "an answer whose grant does not list the requested stream"
-        ),
+        "8.L2006b": refused(streamDropped, "an answer whose grant does not list the requested stream"),
         "8.L2002d": refused(
           await changedRead(family, "Read under conflicting bindings", "binding-conflict"),
           "bindings that name two rs_instance values for one instance",
@@ -438,7 +450,8 @@ const grantContext = defineCase(
         ),
         "8.3-17b": refused(
           await changedRead(family, "Read of a handle with no binding", "binding-missing"),
-          "an answer with no binding for the granted handle"
+          "an answer with no binding for the granted handle",
+          GRANT_INVALID
         ),
         "8.L2014b": refused(
           await changedRead(family, "Read through a binding to no stored instance", "binding-unstored"),
