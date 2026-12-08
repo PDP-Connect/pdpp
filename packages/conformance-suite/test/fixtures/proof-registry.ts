@@ -39,6 +39,36 @@ import { TOKEN_LIFECYCLE_CASES } from "../../src/tests/token-lifecycle.ts";
 import { HELD_DATA_PROOFS } from "./held-data-deployment-proofs.ts";
 import { LIFECYCLE_PROOFS } from "./lifecycle-deployment-proofs.ts";
 
+// The focused family tests run these seeds and check the neighboring verdicts.
+export const FAMILY_AUDIT_PROOFS = {
+  tokenKindMetadata: { record: "8.L2045a", defect: "advertise-unimplemented-profile-kind" },
+  freshness: { record: "8.L2179a", defect: "empty-client-freshness" },
+  ownerDelete: {
+    record: "8.L2345c",
+    defect: "owner-delete-success-without-removal",
+    singleInstanceDefect: "single-instance-delete-success-without-removal",
+  },
+  narrowingDisclosures: [
+    ["opposite-keep", "keep", "The client cannot keep using data under the old grant outside the new grant."],
+    [
+      "opposite-delete",
+      "delete",
+      "The client need not delete its old copy; erasure exclusions allow reading it again.",
+    ],
+    [
+      "negated-keep",
+      "keep",
+      "It is false that the client can keep using its existing copy on the old grant's terms, including data outside the new grant.",
+    ],
+  ],
+  syncOrder: { record: "8.L2245e", defect: "sync-sorts-by-key-before-instance" },
+  pinnedHorizon: {
+    record: "8.L2255a",
+    defect: "leak-insert-on-extra-sync-page",
+    nextSessionDefect: "omit-insert-from-next-sync",
+  },
+} as const;
+
 export const TARGET_DISCRIMINATION_MATRIX: readonly {
   readonly caseId: string;
   readonly defect: Defect;
@@ -853,6 +883,10 @@ export const CLIENT_AUTHORIZATION_RESULT_PROOFS = [
  * server. `proof` names where the failing run lives.
  */
 export const BESPOKE_PROOFS: readonly { readonly caseId: string; readonly proof: string }[] = [
+  {
+    caseId: "CL-7/retry-after-stays-authoritative",
+    proof: "client-http-authority-1207.test.ts: one missing first status leaves a later early retry observable",
+  },
   {
     caseId: "CL-33/required-fields-follow-the-result-and-allow-stored-absence",
     proof:

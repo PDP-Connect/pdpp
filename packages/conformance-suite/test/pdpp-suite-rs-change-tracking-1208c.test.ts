@@ -3,10 +3,12 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import type { ResourceFault } from "../src/harness/families/resources.ts";
 import { runFamilyAssertions } from "../src/harness/runner.ts";
 import { startResourceStandIn } from "../src/harness/standins/resources.ts";
 import { buildAssessmentPlan } from "../src/report/plan.ts";
 import { RESOURCE_CASES } from "../src/tests/resource-family.ts";
+import { FAMILY_AUDIT_PROOFS } from "./fixtures/proof-registry.ts";
 
 const DECIDING_STATUS = /HTTP (?:200|204|400|404)/u;
 const PRIVATE_VALUES = /change-probe|blob-a|Synthetic key probe|127\.0\.0\.1/u;
@@ -28,18 +30,18 @@ test("the six resource cases replace the previously uncovered assessment rows", 
   }
 });
 
-async function outcome(record: string, slug: string, fault?: (typeof records)[number][0]) {
+async function observe(record: string, slug: string, family: Awaited<ReturnType<typeof startResourceStandIn>>) {
   const caseId = `${record}/${slug}`;
   const probe = RESOURCE_CASES.find((item) => item.caseId === caseId);
   assert.ok(probe, "the resource case is registered");
+  return (await runFamilyAssertions(probe, { families: { resources: family } })).find((item) => item.caseId === caseId);
+}
+
+async function outcome(record: string, slug: string, fault?: ResourceFault) {
   const family = await startResourceStandIn();
   try {
-    if (fault) {
-      family.fault(fault);
-    }
-    return (await runFamilyAssertions(probe, { families: { resources: family } })).find(
-      (item) => item.caseId === `${caseId}`
-    );
+    family.fault(fault);
+    return await observe(record, slug, family);
   } finally {
     await family.close();
   }
@@ -56,5 +58,25 @@ for (const [record, slug] of records) {
   test(`${record} independent seeded fault is observed as failure`, async () => {
     const result = await outcome(record, slug, record);
     assert.equal(result?.outcome, "fail", JSON.stringify(result));
+  });
+}
+
+const deletionProof = FAMILY_AUDIT_PROOFS.ownerDelete;
+for (const [defect, detail] of [
+  [deletionProof.defect, "The selected record still read after a successful owner deletion."],
+  [deletionProof.singleInstanceDefect, "The single-instance record still read after a successful owner deletion."],
+] as const) {
+  test(`the oracle catches ${defect}`, async () => {
+    const family = await startResourceStandIn();
+    try {
+      family.fault(defect);
+      const result = await observe(deletionProof.record, "owner-delete-obeys-instance-selector", family);
+      assert.equal(result?.outcome, "fail", JSON.stringify(result));
+      assert.ok(result.detail.includes(detail), JSON.stringify(result));
+      const sibling = await observe("8.L2334b", "single-read-decodes-canonical-key-once", family);
+      assert.equal(sibling?.outcome, "pass", JSON.stringify(sibling));
+    } finally {
+      await family.close();
+    }
   });
 }

@@ -14,6 +14,7 @@ import { startResourceStandIn } from "../src/harness/standins/resources.ts";
 import { buildAssessmentPlan } from "../src/report/plan.ts";
 import { RESOURCE_CASES } from "../src/tests/resource-family.ts";
 import { protectedResourceMetadataUrl } from "../src/tests/resource-family-access.ts";
+import { FAMILY_AUDIT_PROOFS } from "./fixtures/proof-registry.ts";
 
 const CASE_ID = "8.L2045a/metadata-token-kinds-and-self-export-match-reads";
 const RECORDS = ["8.L2045a", "8.L2046a"] as const;
@@ -104,4 +105,26 @@ test("each seeded lie fails only its own record", async () => {
   const selfExport = await outcomes("8.L2046a");
   assert.equal(selfExport.byRecord["8.L2046a"]?.outcome, "fail", "a false self-export flag fails 8.L2046a");
   assert.equal(selfExport.byRecord["8.L2045a"]?.outcome, "pass", "a false self-export flag leaves 8.L2045a passing");
+});
+
+test("an unimplemented advertised token kind fails without affecting self-export", async () => {
+  const proof = FAMILY_AUDIT_PROOFS.tokenKindMetadata;
+  const { byRecord } = await outcomes(proof.defect);
+  assert.equal(byRecord["8.L2046a"]?.outcome, "pass");
+  assert.equal(byRecord[proof.record]?.outcome, "fail", JSON.stringify(byRecord[proof.record]));
+});
+
+test("profile support is unverified when the deployment inventory was not observed", async () => {
+  const peer = await startResourceStandIn();
+  try {
+    const { profileTokenKindProbes: _missing, ...resources } = peer;
+    const results = await runFamilyAssertions(theCase(), { families: { resources } });
+    const selfExport = results.find(({ caseId }) => caseId.endsWith("@8.L2046a"));
+    const kinds = results.find(({ caseId }) => caseId.endsWith("@8.L2045a"));
+    assert.equal(selfExport?.outcome, "pass");
+    assert.equal(kinds?.outcome, "not-verified");
+    assert.ok(kinds.missingInput.includes("inventory of profile token kinds"));
+  } finally {
+    await peer.close();
+  }
 });

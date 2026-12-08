@@ -40,6 +40,19 @@ const CHOSEN_IDENTIFIER = "did:example:fixture-owner-choice";
 const RECOVERY = LIFECYCLE_RECOVERY;
 const P = FIXTURE_AS_PATHS;
 
+const NARROWING_DISCLOSURES = {
+  keep: {
+    complete:
+      "The client can keep using its existing copy on the old grant's terms, including data outside the new grant.",
+    incomplete: "The client can retain only what the new grant covers.",
+  },
+  delete: {
+    complete:
+      "The client must delete its old copy subject to the erasure exclusions. Only data in the new grant can return, by reading it again.",
+    incomplete: "The new grant replaces your old grant.",
+  },
+} as const;
+
 const source: ClientFixtureSource = {
   id: FIXTURE.source,
   version: FIXTURE.revision,
@@ -777,12 +790,12 @@ export function createAuthorizationStandIn(
         preselected: fault === "7.15-10" ? "keep" : null,
         keep:
           fault === "7.12-3" || fault === "P3-1"
-            ? "The client can retain only what the new grant covers."
-            : "The client can keep using its existing copy on the old grant's terms, including data outside the new grant.",
+            ? NARROWING_DISCLOSURES.keep.incomplete
+            : NARROWING_DISCLOSURES.keep.complete,
         delete:
           fault === "AS-46a" || fault === "7.12-2"
-            ? "The new grant replaces your old grant."
-            : "The client must delete its old copy subject to the erasure exclusions. Only data in the new grant can return, by reading it again.",
+            ? NARROWING_DISCLOSURES.delete.incomplete
+            : NARROWING_DISCLOSURES.delete.complete,
         async finish(disposition) {
           if (fault === "7.12-1") {
             return;
@@ -795,6 +808,14 @@ export function createAuthorizationStandIn(
           }
         },
       };
+    },
+    async reviewNarrowingDisclosure(_grantId, option, renderedText) {
+      // The fixture's reviewed meanings are known for these exact captures only.
+      const { complete, incomplete } = NARROWING_DISCLOSURES[option];
+      if (renderedText === complete) {
+        return true;
+      }
+      return renderedText === incomplete ? false : null;
     },
     metadataUrl: ORIGIN + P.metadata,
     ...(options.deploymentPurpose !== null && {

@@ -359,6 +359,16 @@ export interface ResourcesFamily extends ConformanceFamily<"resources", Resource
   } | null>;
   /** Owner bearer for this store, when the adapter issues one. */
   readonly ownerToken?: string;
+  /**
+   * Complete inventory of profile token kinds implemented by this resource, independently of its advertised metadata.
+   * An empty array states that the resource has only Core token kinds. Each profile probe uses a valid, authorized
+   * fixture bearer and a protected, read-only path relative to queryBase.
+   */
+  readonly profileTokenKindProbes?: readonly {
+    readonly kind: string;
+    readonly path: string;
+    readonly token: string;
+  }[];
   /** An ordinary protected endpoint for testing the authentication challenge. */
   readonly protectedUrl: string;
   /** Publish a new declaration through the operator's normal registration path, preserving the source identity and its records. */
@@ -422,11 +432,14 @@ export type ResourceFault =
   | "8.3-14"
   | "8.3-15"
   | "8.L2255a"
+  | "leak-insert-on-extra-sync-page"
+  | "omit-insert-from-next-sync"
   | "8.L2255d"
   | "8.L2255e"
   | "8.L2255f"
   | "8.L2249a"
   | "8.L2245e"
+  | "sync-sorts-by-key-before-instance"
   | "8.L2255b"
   | "RS-1"
   | "RS-2a"
@@ -488,6 +501,7 @@ export type ResourceFault =
   | "8.L2038a"
   | "8.L2044a"
   | "8.L2045a"
+  | "advertise-unimplemented-profile-kind"
   | "8.L2046a"
   | "4.6-5b"
   | "8.L2047a"
@@ -504,6 +518,7 @@ export type ResourceFault =
   | "8.L2218b"
   | "8.10-1"
   | "8.L2179a"
+  | "empty-client-freshness"
   | "8.L2179b"
   | "8.L2179c"
   | "8.L2179d"
@@ -525,6 +540,8 @@ export type ResourceFault =
   | "8.L2334a"
   | "8.L2334b"
   | "8.L2345c"
+  | "owner-delete-success-without-removal"
+  | "single-instance-delete-success-without-removal"
   | "8.L2356b"
   | "8.L2359a"
   | "8.L2368a"
@@ -564,11 +581,14 @@ export const RESOURCE_FAULTS = [
   "8.3-14",
   "8.3-15",
   "8.L2255a",
+  "leak-insert-on-extra-sync-page",
+  "omit-insert-from-next-sync",
   "8.L2255d",
   "8.L2255e",
   "8.L2255f",
   "8.L2249a",
   "8.L2245e",
+  "sync-sorts-by-key-before-instance",
   "8.L2255b",
   "RS-1",
   "RS-2a",
@@ -630,6 +650,7 @@ export const RESOURCE_FAULTS = [
   "8.L2038a",
   "8.L2044a",
   "8.L2045a",
+  "advertise-unimplemented-profile-kind",
   "8.L2046a",
   "4.6-5b",
   "8.L2047a",
@@ -646,6 +667,7 @@ export const RESOURCE_FAULTS = [
   "8.L2218b",
   "8.10-1",
   "8.L2179a",
+  "empty-client-freshness",
   "8.L2179b",
   "8.L2179c",
   "8.L2179d",
@@ -667,6 +689,8 @@ export const RESOURCE_FAULTS = [
   "8.L2334a",
   "8.L2334b",
   "8.L2345c",
+  "owner-delete-success-without-removal",
+  "single-instance-delete-success-without-removal",
   "8.L2356b",
   "8.L2359a",
   "8.L2368a",

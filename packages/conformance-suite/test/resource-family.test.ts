@@ -19,6 +19,7 @@ import { requirementRecord } from "../src/requirements/records/index.ts";
 import { RESOURCE_CASES } from "../src/tests/resource-family.ts";
 import { resolveFetchUrl } from "../src/tests/resource-family-kit.ts";
 import { collapsedFamilyCase } from "./family-collapse.ts";
+import { FAMILY_AUDIT_PROOFS } from "./fixtures/proof-registry.ts";
 
 // Owner-query faults are tested per record across the full registered family in pdpp-suite-owner-query.test.ts.
 const LEGACY_RESOURCE_FAULTS = RESOURCE_FAULTS.filter(
@@ -66,7 +67,7 @@ test("resource case records match Core and cite the inventory", () => {
 test("every fault keys a case and every case cites a fault", () => {
   const cited = new Set(RESOURCE_CASES.flatMap(({ requirements }) => requirements.map(({ id }) => id)));
   for (const fault of LEGACY_RESOURCE_FAULTS) {
-    assert.ok(cited.has(fault), fault);
+    assert.ok(cited.has(fault) || ALSO_FAILS[fault]?.some((record) => cited.has(record)), fault);
   }
   for (const { caseId, requirements } of RESOURCE_CASES) {
     assert.ok(
@@ -110,6 +111,8 @@ const RS6_MISSING = [
   ["8.L2416a/owner-current-field-error", "A decoded owner-current refusal"],
   ["8.L2416b/client-field-errors", "a decoded client field refusal or list response"],
   ["8.L2334a/single-read-returns-the-chosen-key", "decoded deciding resource exchange"],
+  // A bare 404 cannot establish that a successful delete removed the selected record.
+  ["8.L2345c/owner-delete-obeys-instance-selector", "decoded deciding resource exchange"],
   ["8.L2356b/blob-authorization-is-rechecked-after-removal", "decoded deciding resource exchange"],
   ["8.L2359a/blob-reference-respects-frozen-record-filter", "decoded deciding resource exchange"],
 ] as const;
@@ -127,6 +130,13 @@ const SYNC_INSERT_MISSING = [
  * request instead of refusing it refuses neither name, so RS-32a (two refusals alike) has no refusal to compare.
  */
 const ALSO_FAILS: Readonly<Partial<Record<ResourceFault, readonly string[]>>> = {
+  [FAMILY_AUDIT_PROOFS.tokenKindMetadata.defect]: [FAMILY_AUDIT_PROOFS.tokenKindMetadata.record],
+  [FAMILY_AUDIT_PROOFS.freshness.defect]: [FAMILY_AUDIT_PROOFS.freshness.record],
+  [FAMILY_AUDIT_PROOFS.ownerDelete.defect]: [FAMILY_AUDIT_PROOFS.ownerDelete.record],
+  [FAMILY_AUDIT_PROOFS.ownerDelete.singleInstanceDefect]: [FAMILY_AUDIT_PROOFS.ownerDelete.record],
+  [FAMILY_AUDIT_PROOFS.syncOrder.defect]: [FAMILY_AUDIT_PROOFS.syncOrder.record],
+  [FAMILY_AUDIT_PROOFS.pinnedHorizon.defect]: [FAMILY_AUDIT_PROOFS.pinnedHorizon.record],
+  [FAMILY_AUDIT_PROOFS.pinnedHorizon.nextSessionDefect]: [FAMILY_AUDIT_PROOFS.pinnedHorizon.record],
   "8.3-2b": ["RS-12b"],
   "RS-31a": ["RS-32a", "8.L2416b"],
   "RS-32a": ["8.L2416b"],

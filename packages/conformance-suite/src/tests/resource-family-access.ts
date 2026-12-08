@@ -1162,6 +1162,58 @@ const metadataMembers = defineCase(
 // The metadata's token kinds and its self-export flag are each held against what the resource server does: a
 // client-token read through the client query endpoints, and an owner-token read of the same endpoint with no client
 // grant. A kind the server was seen to accept must be listed; the flag must say whether the owner read was served.
+function expectAdvertisedKind(
+  seen: Observation,
+  listed: readonly unknown[],
+  kind: "client" | "owner",
+  receipt: PdppResponse
+) {
+  seen.expect(
+    listed.includes(kind),
+    `The resource served a ${kind}-token request and advertised that kind.`,
+    `The resource served a ${kind}-token request and omitted that kind from metadata.`,
+    [receipt]
+  );
+}
+
+const isAuthorizationRefusal = (reply: PdppResponse) => reply.status === 401 || reply.status === 403;
+
+async function observeProfileTokenKinds(
+  family: ResourcesFamily,
+  seen: Observation,
+  metadata: PdppResponse,
+  listed: readonly unknown[]
+) {
+  const probes = family.profileTokenKindProbes;
+  if (probes === undefined) {
+    seen.unresolved("An independently provisioned inventory of profile token kinds for this resource");
+    return;
+  }
+  const implemented = new Set<unknown>(probes.map(({ kind }) => kind));
+  const advertised = listed.filter((kind) => kind !== "client" && kind !== "owner");
+  seen.expect(
+    advertised.every((kind) => implemented.has(kind)),
+    "The metadata did not advertise any undeclared profile token kind.",
+    "The metadata advertised a token kind not defined by any implemented profile.",
+    [metadata]
+  );
+  for (const { kind, path, token } of probes) {
+    // biome-ignore lint/performance/noAwaitInLoops: the two receipts are for this profile and use the same test resource.
+    const denied = await seen.get(family, path);
+    const served = await seen.get(family, path, { token });
+    if (!isAuthorizationRefusal(denied) || served.status < 200 || served.status >= 300) {
+      seen.unresolved("An observed successful read with a profile token on its protected endpoint");
+      continue;
+    }
+    seen.expect(
+      advertised.includes(kind),
+      "The metadata advertised the profile token kind accepted on its protected endpoint.",
+      "The metadata omitted a profile token kind accepted on its protected endpoint.",
+      [metadata, denied, served]
+    );
+  }
+}
+
 const metadataTruth = defineCase(
   "metadata-token-kinds-and-self-export-match-reads",
   ["8.L2045a", "8.L2046a"],
@@ -1210,15 +1262,12 @@ const metadataTruth = defineCase(
     if (isNonDecision(client.status)) {
       kinds.unresolved("a client-token read through the client query endpoints");
     } else if (decodedListReply(client)) {
-      kinds.expect(
-        listed.includes("client"),
-        "A client token read the store, and the metadata lists the client kind.",
-        "A client token read the store, but pdpp_token_kinds_supported does not list the client kind.",
-        [metadata, client]
-      );
+      expectAdvertisedKind(kinds, listed, "client", client);
     } else {
       kinds.unresolved("a served client-token read through the client query endpoints");
     }
+
+    await observeProfileTokenKinds(family, kinds, metadata, listed);
 
     // The owner token reads the same endpoint with no client grant.
     const { ownerToken } = family;
@@ -1233,41 +1282,31 @@ const metadataTruth = defineCase(
       kinds.unresolved("an owner-token read through the client query endpoints");
       selfExport.unresolved("an owner-token read through the client query endpoints");
     } else if (decodedListReply(owner)) {
-      kinds.expect(
-        listed.includes("owner"),
-        "The owner token read the store, and the metadata lists the owner kind.",
-        "The owner token read the store, but pdpp_token_kinds_supported does not list the owner kind.",
-        [metadata, owner]
-      );
+      expectAdvertisedKind(kinds, listed, "owner", owner);
       selfExport.expect(
         flag === true,
         "The owner token read through the client query endpoints with no grant, and self-export is declared.",
         "The owner token read through the client query endpoints with no grant, but pdpp_self_export_supported is not true.",
         [metadata, owner]
       );
-    } else if (owner.status !== 401 && owner.status !== 403) {
-      // Only an authorization refusal answers whether the owner token may read here; another error does not.
-      kinds.unresolved("an owner-token read served or refused for its authorization");
-      selfExport.unresolved("an owner-token read served or refused for its authorization");
-    } else {
+    } else if (isAuthorizationRefusal(owner)) {
       selfExport.expect(
         flag === false,
         `The owner-token read was refused (HTTP ${owner.status}), and self-export is not declared.`,
         `The owner-token read was refused (HTTP ${owner.status}), but pdpp_self_export_supported is true.`,
         [metadata, owner]
       );
-      // A refused owner read leaves the owner kind open when it is listed: an owner token may still be accepted
-      // on an owner-only route. An unlisted owner kind agrees with the refusal.
-      if (listed.includes("owner")) {
-        kinds.unresolved("an owner-token exchange the server serves, for the listed owner kind");
+      // Self-export is optional, so use the owner-scoped stream listing as a separate witness.
+      const ownerListing = await kinds.get(family, "/streams", { token: ownerToken });
+      if (decodedListReply(ownerListing)) {
+        expectAdvertisedKind(kinds, listed, "owner", ownerListing);
       } else {
-        kinds.expect(
-          true,
-          "The owner-token read was refused, and the metadata does not list the owner kind.",
-          "The owner-token read was refused, and the metadata does not list the owner kind.",
-          [metadata, owner]
-        );
+        kinds.unresolved("A recognized owner token on an owner-scoped route");
       }
+    } else {
+      // Only an authorization refusal answers whether the owner token may read here; another error does not.
+      kinds.unresolved("an owner-token read served or refused for its authorization");
+      selfExport.unresolved("an owner-token read served or refused for its authorization");
     }
     return { byRecord: { "8.L2045a": kinds.outcome(), "8.L2046a": selfExport.outcome() } };
   }

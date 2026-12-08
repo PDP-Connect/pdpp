@@ -18,6 +18,7 @@ const none = () => undefined;
 export const FRESHNESS_FAULTS = {
   "8.10-1": none,
   "8.L2179a": none,
+  "empty-client-freshness": none,
   "8.L2179b": none,
   "8.L2179c": none,
   "8.L2179d": none,
@@ -45,9 +46,9 @@ const RECORDS_PATH = /^\/v1\/streams\/(?<stream>[^/]+)\/records$/u;
 type Surface = "listing" | "metadata" | "records";
 
 export interface FreshnessInputs {
-  readonly active: ResourceFault | undefined;
   /** An instance the fixture never holds, for the fault that names one outside the grant. */
   readonly absentInstance: string;
+  readonly active: ResourceFault | undefined;
   readonly exchange: Exchange;
   readonly owner: boolean;
   /** The selection the presented client token was issued for; undefined for the owner or an unknown token. */
@@ -57,9 +58,9 @@ export interface FreshnessInputs {
 
 export interface FreshnessFront {
   /** The reply with freshness attached, where Core puts it. */
-  attach(inputs: FreshnessInputs, reply: Reply): Reply;
+  attach: (inputs: FreshnessInputs, reply: Reply) => Reply;
   /** A write to the store. Only the fault for 8.L2187a lets it move what a client sees. */
-  wrote(active: ResourceFault | undefined): void;
+  wrote: (active: ResourceFault | undefined) => void;
 }
 
 const isObject = (value: unknown): value is Record<string, unknown> =>
@@ -69,6 +70,7 @@ const floorTo = (seconds: number, granularity: number) => Math.floor(seconds / g
 const instant = (seconds: number) => new Date(seconds * 1000).toISOString().replace(".000Z", "Z");
 
 function bodyOf(reply: Reply): Record<string, unknown> | undefined {
+  // biome-ignore lint/suspicious/noUnnecessaryConditions: an HTTP response can omit this header.
   if (!(reply.headers["content-type"] ?? "").includes("json")) {
     return undefined;
   }
@@ -160,6 +162,9 @@ export function freshnessFront(now = Date.now()): FreshnessFront {
         last_failure_at: active === "8.10-10" ? "yesterday" : instant(failed),
       }));
     }
+    if (active === "empty-client-freshness" && surface === "metadata") {
+      return [];
+    }
     let chosen = surface === "records" && active === "8.L2179b" ? ids.filter((id) => present.includes(id)) : [...ids];
     if (active === "8.L2179a") {
       chosen = [...chosen, inputs.absentInstance];
@@ -203,6 +208,7 @@ export function freshnessFront(now = Date.now()): FreshnessFront {
     return withBody(reply, { ...body, freshness });
   }
 
+  // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: the dispatch keeps the response shape and freshness scope for each route together.
   function attach(inputs: FreshnessInputs, reply: Reply): Reply {
     const { active, exchange } = inputs;
     if (exchange.method !== "GET" || reply.status !== 200) {
@@ -216,7 +222,8 @@ export function freshnessFront(now = Date.now()): FreshnessFront {
       if (active === "RS-16b") {
         return reply;
       }
-      const declared = active === "8.10-5" ? G / 2 : active === "8.L2048a" ? String(G) : G;
+      const seconds = active === "8.10-5" ? G / 2 : G;
+      const declared = active === "8.L2048a" ? String(seconds) : seconds;
       return withBody(reply, { ...body, pdpp_freshness_granularity_seconds: declared });
     }
     if (!(inputs.owner || inputs.selection !== undefined)) {

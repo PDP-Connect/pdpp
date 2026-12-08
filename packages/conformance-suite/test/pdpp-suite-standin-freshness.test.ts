@@ -14,6 +14,7 @@ import { runFamilyAssertions } from "../src/harness/runner.ts";
 import { startResourceStandIn } from "../src/harness/standins/resources.ts";
 import { buildAssessmentPlan } from "../src/report/plan.ts";
 import { RESOURCE_CASES } from "../src/tests/resource-family.ts";
+import { FAMILY_AUDIT_PROOFS } from "./fixtures/proof-registry.ts";
 
 const CASES = [
   "8.10-1/freshness-lists-each-authorized-instance-once",
@@ -49,9 +50,12 @@ const UNJUDGED = ["8.L2184a", "8.10-8", "8.L2195f"] as const;
 
 /** A fault whose value another record judges too, so that record fails beside it. */
 const ALSO_FAILS: Readonly<Partial<Record<string, readonly string[]>>> = {
+  "8.L2179b": ["8.L2179a"],
+  "8.L2179c": ["8.L2179a"],
   "8.L2185a": ["8.L2193a"],
   "8.10-6": ["8.L2195d"],
-  "8.L2195a": ["8.L2195e"],
+  "8.L2195a": ["8.L2195e", "8.L2048a"],
+  "8.L2195e": ["8.L2048a"],
   "8.10-5": ["8.L2048a"],
 };
 
@@ -117,4 +121,19 @@ test("the assessment plan decides every freshness record by a family case", () =
       `${id} is decided by a family case`
     );
   }
+});
+
+test("an empty client freshness array fails the exact authorized inventory check", async () => {
+  const proof = FAMILY_AUDIT_PROOFS.freshness;
+  const seen = await outcomes(proof.defect);
+  assert.equal(seen["8.L2179b"], "fail", "the empty array did not name any authorized instance");
+  assert.equal(seen["8.10-1"], "pass", "the array still has the required JSON type");
+  assert.equal(seen["8.L2179c"], "pass", "the empty array repeats no handle");
+  assert.equal(seen[proof.record], "fail", JSON.stringify(seen));
+});
+
+test("a well-formed declared granularity fails when timestamps do not use it", async () => {
+  const seen = await outcomes("8.L2195a");
+  assert.equal(seen["8.L2048a"], "fail");
+  assert.equal(seen["8.10-5"], "pass", "the declared integer still meets the minimum");
 });

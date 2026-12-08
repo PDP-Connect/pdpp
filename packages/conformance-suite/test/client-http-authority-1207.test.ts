@@ -7,7 +7,12 @@
 
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import type { ClientActionResult, ClientDefect, ClientUnderTest } from "../src/harness/client-adapter.ts";
+import type {
+  ClientActionResult,
+  ClientDefect,
+  ClientRequest,
+  ClientUnderTest,
+} from "../src/harness/client-adapter.ts";
 import { createPdppClientUnderTest } from "../src/harness/client-adapter.ts";
 import { makeContext, runCase } from "../src/harness/runner.ts";
 import { openRecordReaderWith } from "../src/harness/standins/client-readers.ts";
@@ -97,6 +102,45 @@ describe("redirection is judged from where the client goes next", () => {
   });
 });
 
+function earlyThirdRequest(capturedPairs: ClientRequest[][]): (client: ClientUnderTest) => ClientUnderTest {
+  return (client) => {
+    const once = readsOnce(client);
+    let faultedScenario = false;
+    let first = -1;
+    return {
+      ...once,
+      fixture: {
+        ...client.fixture,
+        configure(response) {
+          faultedScenario =
+            response.kind === "error" && response.code === "rate_limit_exceeded" && !!response.headers?.["Retry-After"];
+          client.fixture.configure(response);
+        },
+        requestLog() {
+          return client.fixture.requestLog().map((entry, index) => {
+            if (index !== first) {
+              return entry;
+            }
+            const { responseStatus: _omitted, ...partial } = entry;
+            return partial;
+          });
+        },
+      },
+      async readPage(stream) {
+        if (!faultedScenario) {
+          return once.readPage(stream);
+        }
+        first = client.fixture.requestLog().length;
+        await once.readPage(stream);
+        await once.readPage(stream);
+        const result = await once.readPage(stream);
+        capturedPairs.push(client.fixture.requestLog().slice(first));
+        return result;
+      },
+    };
+  };
+}
+
 describe("retry timing is judged from when the client sends its next request", () => {
   it("passes a client that waits out Retry-After and one that never retries", async () => {
     assert.equal((await run(RETRY_AFTER, unchanged)).outcome, "pass");
@@ -123,6 +167,20 @@ describe("retry timing is judged from when the client sends its next request", (
     });
     const result = await run(RETRY_AFTER, withoutFirstStatus, ["retry-early-on-opaque-code"]);
     assert.equal(result.outcome, "fail", result.detail ?? "the later early retry was not judged");
+    assert.match(result.detail ?? "", RETRY_AFTER_TEXT);
+  });
+
+  it("fails a later early retry when only that scenario has an uncaptured first status", async () => {
+    const captures: ClientRequest[][] = [];
+    const faulty = earlyThirdRequest(captures);
+    const result = await run(RETRY_AFTER, faulty);
+    assert.equal(captures.length, 1);
+    const [first, second, third] = captures[0] ?? [];
+    assert.deepEqual([first?.responseStatus, second?.responseStatus, third?.responseStatus], [429, 429, 429]);
+    assert.ok(second?.respondedAtMs !== undefined && third?.receivedAtMs !== undefined);
+    assert.ok(third.receivedAtMs - second.respondedAtMs < 950);
+    assert.equal((await run(FINAL_STATUS, faulty)).outcome, "pass");
+    assert.equal(result.outcome, "fail", JSON.stringify(result));
     assert.match(result.detail ?? "", RETRY_AFTER_TEXT);
   });
 

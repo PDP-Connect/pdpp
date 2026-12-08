@@ -15,7 +15,7 @@ import {
   UNHELD_RECORD_PROBE_ID,
   UNISSUED_TOKEN_PROBE,
 } from "../families/resources.ts";
-import { compareRecordSortValues } from "../record-order.ts";
+import { compareCodePoints, compareRecordSortValues } from "../record-order.ts";
 import type { ResourceNames } from "./resources-data.ts";
 import { FRESHNESS_FAULTS } from "./resources-freshness.ts";
 import { INTROSPECTION_FAULTS } from "./resources-introspection.ts";
@@ -170,6 +170,18 @@ function horizonFault(id: ResourceFault): Fault {
     if (!entries.some((row) => title(row) === "Sync horizon newly written record")) {
       return;
     }
+    if (id === "omit-insert-from-next-sync" && exchange.query.get("order") === "desc") {
+      return withJson(reply, {
+        ...body,
+        data: entries.filter((row) => title(row) !== "Sync horizon newly written record"),
+      });
+    }
+    if (id === "sync-sorts-by-key-before-instance") {
+      return withJson(reply, {
+        ...body,
+        data: entries.sort((a, b) => compareCodePoints(String(b.id), String(a.id))),
+      });
+    }
     const edited = entries.map((row) => {
       if (id === "8.L2249a" && row.id === names.records.added) {
         return { ...row, data: { ...object(row.data), body: "ungranted synthetic field" } };
@@ -273,11 +285,47 @@ export const FAULTS: Readonly<Record<ResourceFault, Fault>> = {
     return withJson(reply, { ...body, data: body.data.slice(1) });
   },
   "8.L2255a": horizonFault("8.L2255a"),
+  "leak-insert-on-extra-sync-page": async ({ exchange, forward, names, records, reply }) => {
+    const cursor = exchange.query.get("cursor");
+    const prefix = "extra-sync-page:";
+    if (!isRecordsList(exchange.path) || cursor === null || exchange.query.get("order") !== "desc") {
+      return;
+    }
+    const late = records().find(
+      (row) =>
+        row.stream === names.streams.primary &&
+        row.instance_id === names.instances.first &&
+        row.id === names.records.added &&
+        row.data.title === "Sync horizon newly written record"
+    );
+    if (!late) {
+      return;
+    }
+    if (cursor.startsWith(prefix)) {
+      // Let the real terminal page supply the token so the next session still sees the insert.
+      const query = new URLSearchParams(exchange.query);
+      query.set("cursor", cursor.slice(prefix.length));
+      const terminal = await forward({ query });
+      const { id, instance_id, stream } = late;
+      return withJson(terminal, {
+        ...parsed(terminal),
+        data: [{ object: "record", id, instance_id, stream, data: { id, title: late.data.title } }],
+      });
+    }
+    const body = parsed(reply);
+    if (!(reply.status === 200 && body.has_more === false && typeof body.next_changes_since === "string")) {
+      return;
+    }
+    const { next_changes_since: _delayed, ...page } = body;
+    return withJson(reply, { ...page, has_more: true, next_cursor: prefix + cursor });
+  },
+  "omit-insert-from-next-sync": horizonFault("omit-insert-from-next-sync"),
   "8.L2255d": horizonFault("8.L2255d"),
   "8.L2255e": horizonFault("8.L2255e"),
   "8.L2255f": horizonFault("8.L2255f"),
   "8.L2249a": horizonFault("8.L2249a"),
   "8.L2245e": horizonFault("8.L2245e"),
+  "sync-sorts-by-key-before-instance": horizonFault("sync-sorts-by-key-before-instance"),
   // These faults act inside the owner's query engine, before a reply exists.
   "8.L2222b": () => undefined,
   "8.L2235a": () => undefined,
@@ -313,7 +361,8 @@ export const FAULTS: Readonly<Record<ResourceFault, Fault>> = {
         : normalize(body)
     );
   },
-  "8.L2334a": ({ exchange, names, reply }) =>
+  "8.L2334a": ({ exchange, names, owner, reply }) =>
+    !owner &&
     exchange.headers[RESOURCE_PROBE_HEADER] === "record-blob" &&
     SINGLE_RECORD.test(exchange.path) &&
     reply.status === 200 &&
@@ -328,6 +377,8 @@ export const FAULTS: Readonly<Record<ResourceFault, Fault>> = {
   },
   // These two faults are injected in the owner-delete and stale-authorization paths.
   "8.L2345c": () => undefined,
+  "owner-delete-success-without-removal": () => undefined,
+  "single-instance-delete-success-without-removal": () => undefined,
   "8.L2356b": () => undefined,
   "8.L2359a": async ({ exchange, forward, reply, token, widen }) =>
     exchange.headers[RESOURCE_PROBE_HEADER] === "record-blob" &&
@@ -629,6 +680,17 @@ export const FAULTS: Readonly<Record<ResourceFault, Fault>> = {
     exchange.path.startsWith(METADATA_PATH) && reply.status === 200
       ? withJson(reply, { ...parsed(reply), pdpp_token_kinds_supported: ["client"] })
       : undefined,
+
+  "advertise-unimplemented-profile-kind": ({ exchange, reply }) => {
+    const document = parsed(reply);
+    const kinds = document.pdpp_token_kinds_supported;
+    return exchange.path.startsWith(METADATA_PATH) && reply.status === 200 && Array.isArray(kinds)
+      ? withJson(reply, {
+          ...document,
+          pdpp_token_kinds_supported: [...kinds, "urn:example:pdpp:unimplemented-token-kind"],
+        })
+      : undefined;
+  },
 
   // The metadata says owner tokens cannot read through the client query endpoints, though they do with no grant.
   "8.L2046a": ({ exchange, reply }) =>

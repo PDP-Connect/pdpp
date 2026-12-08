@@ -92,6 +92,12 @@ For provider-action cases, bind the target's permission checks and response proj
 
 For independent stream lookups, supply the source-only, target-only and time-bounded grants on `resourceReferenceFixture.independentLookup` and its restricted legs. The client lookup case also needs caller-visible source claims from an empty list and a single-record miss. [Resource reference fixture](src/harness/adapter.ts) · [Reader contract](src/harness/client-record-reader.ts)
 
+For grant narrowing, capture both complete owner-visible disposition explanations
+before confirmation. Use `reviewNarrowingDisclosure` to bind an independent
+review of the displayed words to the same grant and option. A capture whose
+meaning has not been reviewed leaves the disclosure Not verified. The bundled
+stand-in reviews only its own synthetic examples.
+
 ### Representative approval and erasure records
 
 For AS-23, supply `selectionFixture.representativeApproval` and `representativeRefusal` from the AS's approval log and the approval surfaces observed by each grantor. Use the same monotonic event sequence to order authority verification, display, each approval and issuance. Keep the subject, grantor and capacity distinct. Identify the source of the authority decision in the deployment evidence. [Approval trace contract](src/harness/representative-approval.ts)
@@ -123,6 +129,13 @@ fixture's stored records and frozen consent. Use the client-visible record and
 instance IDs for the whole stream under that grant. Keep visibility stable while
 the walk runs so a premature terminal page can be distinguished from missing
 fixture evidence.
+
+For token-kind metadata, supply `resources.profileTokenKindProbes` from the
+deployment's profile inventory, independently of its metadata document. Use
+an empty array for a Core-only resource. For each implemented profile kind,
+provide an authorized synthetic bearer and a protected read-only profile path
+relative to the Core query base. Without this inventory the case can still
+report an observed omission of a Core kind, and the full list remains unverified.
 
 Set `multiInstanceOwnerNamespaceDisposable` only when the whole namespace reachable by the fixture's owner credential is disposable, including unlisted records. The fan-in case requires this declaration before sending any owner DELETE.
 
