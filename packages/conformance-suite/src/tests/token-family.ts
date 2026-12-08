@@ -397,6 +397,10 @@ function combines(decisions: readonly ("pass" | "fail" | "not-verified")[]): Ass
 const PASS_ROUTES: Partial<Record<TokenLifecycleFault, readonly TokenRoute[]>> = {
   "AS-8": ["Token introspection"],
   "AS-9": ["POST token endpoint (authorization code)", "Token introspection"],
+  "S10-token-security-12": [
+    "POST token endpoint (authorization code)",
+    "POST token endpoint (repeated authorization code)",
+  ],
   "AS-10": ["Token introspection", "RS ordinary read", "POST token endpoint (repeated authorization code)"],
   "AS-20": ["POST token endpoint (authorization code)", "POST token endpoint (refresh)", "Token introspection"],
   "AS-25": ["POST revocation endpoint", "POST lifecycle endpoint"],
@@ -548,8 +552,12 @@ const binding = defineCase("AS-9", "token-family-one-grant-token-binding", async
   );
 });
 
+/** The single-use window decision. `expiry` receives the 8.L2000a observation from the positive introspection. */
 // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: Keep the ordered clock, token and replay observations together so their precedence stays visible.
-const singleUseWindow = defineCase("AS-10", "token-family-first-single-use-window", async (family) => {
+async function singleUseWindowDecision(
+  family: CapturingTokenFamily,
+  expiry: { exp?: AssertionOutcome }
+): Promise<AssertionOutcome> {
   const advance = input(family.controls?.advanceTo, "Controlled clock for the single-use read window");
   input(family.approve, "Owner approval control that sets a grant expiry");
   const expiresAt = new Date(Math.floor((Date.now() + DAY) / 1000) * 1000);
@@ -561,6 +569,12 @@ const singleUseWindow = defineCase("AS-10", "token-family-first-single-use-windo
   if (status.active !== true) {
     return unresolved("Initial single-use token introspection", "A decoded active status with the token expiry");
   }
+  expiry.exp = observed(
+    "Positive introspection response for the first single-use token",
+    typeof status.body.exp === "number" && Number.isSafeInteger(status.body.exp),
+    "The positive response for the single-use token carried its expiration.",
+    "The positive response for the single-use token omitted exp."
+  );
   const opened = epoch(granted.grant.issued_at);
   const grantExpiry = epoch(granted.grant.expires_at);
   input(Number.isFinite(grantExpiry), "Issued single-use grant expiry");
@@ -646,8 +660,33 @@ const singleUseWindow = defineCase("AS-10", "token-family-first-single-use-windo
     "Single-use grant consumption",
     "An issuance decision independently bound to the consumed grant, plus atomic first-token consumption and refresh-family behavior"
   );
-});
+}
 
+const singleUseWindow = defineCase(
+  "AS-10",
+  "token-family-first-single-use-window",
+  async (family) => {
+    const expiry: { exp?: AssertionOutcome } = {};
+    const decision = await singleUseWindowDecision(family, expiry);
+    const { capture } = family;
+    return {
+      byRecord: {
+        "AS-10": capture.attach(decision, "case", PASS_ROUTES["AS-10"]),
+        "8.L2000a": capture.attach(
+          expiry.exp ??
+            unresolved(
+              "Positive introspection response for the first single-use token",
+              "A decoded positive introspection response"
+            ),
+          "case",
+          ["Token introspection"]
+        ),
+      },
+    };
+  },
+  ["8.L2000a", "7.L1483-1"],
+  "per-record"
+);
 const NO_STORE_REPLY = /\bno-store\b/iu;
 
 const noStoreReply = (headers: Headers) =>
@@ -732,9 +771,100 @@ function replayOutcome(
   );
 }
 
+/**
+ * One authorization code, redeemed, then redeemed again with the same verifier. The repeat must return invalid_grant
+ * and issue no token (S10-12, S10-12-mn, AS-19b). Atomic consumption under two simultaneous redemptions is not sent here.
+ */
+const codeReplay = defineCase(
+  "S10-token-security-12",
+  "token-family-code-replay-refused",
+  async (family) => {
+    const as = await oauth(family);
+    await issue(family, as);
+    const replay = await as.redeemAgain().catch(() => undefined);
+    if (!replay || isNonDecision(replay.status)) {
+      return unresolved(
+        "Repeated authorization code redemption",
+        "A decoded invalid_grant reply to the repeated redemption"
+      );
+    }
+    const body = object(replay.json);
+    const refused =
+      replay.status === 400 &&
+      body.error === "invalid_grant" &&
+      !("access_token" in body) &&
+      !("refresh_token" in body);
+    return observed(
+      "Repeated authorization code redemption with the same PKCE verifier",
+      refused,
+      "The repeated redemption returned invalid_grant and issued no token.",
+      "The repeated redemption issued a token or did not return invalid_grant."
+    );
+  },
+  ["AS-19a", "AS-19b", "S10-token-security-11", "S10-token-security-12-mn"]
+);
+
+/** S10-token-security-13: a successful refresh rotates the credential, and the family ends when the old one is reused. */
+function rotationOutcome(rotates: boolean | undefined, familyEnds: boolean | undefined): AssertionOutcome {
+  if (rotates === undefined) {
+    return unresolved("Continuous refresh rotation", "A decoded refresh response with a successor refresh credential");
+  }
+  if (!rotates) {
+    return observed(
+      "Continuous refresh rotation",
+      false,
+      "",
+      "The successful refresh reused its prior refresh credential."
+    );
+  }
+  if (familyEnds === undefined) {
+    return unresolved("Refresh family membership", "Decoded reuse decision for the superseded refresh token");
+  }
+  return decided(
+    "Continuous refresh rotation and family membership",
+    familyEnds,
+    "The successful refresh issued a different refresh credential, and reuse of the superseded one ended its family.",
+    "The successor refresh credential was not family-linked: reuse of the superseded one left the family usable.",
+    "Decoded refresh successor and superseded replay decisions"
+  );
+}
+
+/**
+ * Presents the successor before the superseded credential is replayed. `live` is undefined when the reply is no
+ * decision; `refresh` is the credential the family holds after the probe, the successor itself when the probe failed.
+ */
+async function probeSuccessor(as: OAuth, successorRefresh: string) {
+  const probe = await as.refresh(successorRefresh).catch(() => undefined);
+  const body = object(probe?.json);
+  const live =
+    probe && !isNonDecision(probe.status)
+      ? probe.status === 200 && !!text(body.access_token) && !!text(body.refresh_token)
+      : undefined;
+  return {
+    live,
+    access: live ? [text(body.access_token) as string] : [],
+    refresh: live ? (text(body.refresh_token) as string) : successorRefresh,
+  };
+}
+
+/** A refresh-issued access token has a finite lifetime that ends no later than the grant, which has no end when unset. */
+function lifetimeWithinGrant(grant: Readonly<Record<string, unknown>>, rotated: Readonly<Record<string, unknown>>) {
+  const declaredEnd = text(grant.expires_at);
+  const grantEnd = declaredEnd === undefined ? Number.POSITIVE_INFINITY : epoch(declaredEnd);
+  const lifetimeSeconds = rotated.expires_in;
+  return {
+    known: !Number.isNaN(grantEnd),
+    within:
+      typeof lifetimeSeconds === "number" &&
+      finitePositive(lifetimeSeconds) &&
+      Date.now() + lifetimeSeconds * 1000 <= grantEnd,
+  };
+}
+
 const refreshEligibility = defineCase(
   "AS-20",
   "token-family-no-single-use-refresh-token",
+  // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: The ordered refresh steps (rotate, probe the successor, replay, read the family) must stay in one visible sequence; each early return names the input it could not decode.
   async (family) => {
     const { capture } = family;
     const as = await oauth(family);
@@ -759,9 +889,28 @@ const refreshEligibility = defineCase(
       "Family-linked access token status",
       "Decoded inactive decisions for both family-linked access tokens"
     );
+    // Set once the successful refresh's credentials are decoded: did it rotate, and is the successor usable first?
+    let rotates: boolean | undefined;
+    let familyEnds: boolean | undefined;
+    let linkedShortLived = unresolved(
+      "Refresh-issued access token expiration and family linkage",
+      "A finite expires_in no later than the grant expiration, and family-linked access tokens inactive after reuse"
+    );
+    let supersede = unresolved(
+      "Superseded refresh token refused and successor active",
+      "A decoded successor refresh and a decoded invalid_grant reply to the superseded token"
+    );
     const finish = (asOutcome: AssertionOutcome) => ({
       byRecord: {
         "AS-20": capture.attach(asOutcome, "case", PASS_ROUTES["AS-20"]),
+        "S10-token-security-6": capture.attach(linkedShortLived, "case", [
+          "POST token endpoint (refresh)",
+          "Token introspection",
+        ]),
+        "S10-token-security-13": capture.attach(rotationOutcome(rotates, familyEnds), "case", [
+          "POST token endpoint (refresh)",
+        ]),
+        "S10-token-security-15": capture.attach(supersede, "case", ["POST token endpoint (refresh)"]),
         "S10-token-security-10": capture.attach(
           decided(
             "Successful token responses",
@@ -823,6 +972,11 @@ const refreshEligibility = defineCase(
     if (!successorRefresh) {
       return finish(unresolved("Continuous refresh rotation", "A replacement refresh token for the continuous grant"));
     }
+    rotates = successorRefresh !== originalRefresh;
+    const lifetime = lifetimeWithinGrant(continuous.grant, object(rotated.json));
+    if (!lifetime.known) {
+      return finish(unresolved("Continuous grant expiration", "A decoded grant expires_at"));
+    }
     if (successorRefresh === originalRefresh) {
       return finish(
         observed(
@@ -833,6 +987,8 @@ const refreshEligibility = defineCase(
         )
       );
     }
+    // The successor must be active while the superseded credential is still presented, so it is probed first.
+    const successor = await probeSuccessor(as, successorRefresh);
     const replay = await as.refresh(originalRefresh).catch(() => undefined);
     const replayBody = object(replay?.json);
     if (!replay) {
@@ -847,9 +1003,34 @@ const refreshEligibility = defineCase(
       return finish(unresolved("Superseded refresh replay", "A decoded issuance or OAuth error in the replay reply"));
     }
     const replayRefused = replay.status === 400 && replayBody.error === "invalid_grant";
-    const accessTokens = [continuous.token, text(object(rotated.json).access_token) as string];
-    const { successorRefused, accessInactive } = await familyAfterReplay(family, as, successorRefresh, accessTokens);
+    const accessTokens = [continuous.token, text(object(rotated.json).access_token) as string, ...successor.access];
+    const { successorRefused, accessInactive } = await familyAfterReplay(family, as, successor.refresh, accessTokens);
     const reuseDecision = allDecided([replayRefused, successorRefused, accessInactive]);
+    familyEnds = reuseDecision;
+    linkedShortLived = decided(
+      "Refresh-issued access token expiration and family linkage",
+      accessInactive && lifetime.within,
+      "The refresh-issued access token ended with a finite lifetime no later than the grant, and the family's access tokens were inactive after reuse.",
+      lifetime.within
+        ? "A family-linked access token stayed active after the superseded refresh token was replayed."
+        : "The refresh-issued access token had no finite lifetime ending no later than the grant.",
+      "Token-response expires_in against the grant expiration, and decoded inactive decisions for the family's access tokens"
+    );
+    supersede =
+      successor.live === undefined
+        ? unresolved(
+            "Superseded refresh token refused and successor active",
+            "A decoded successor refresh reply before the superseded token is replayed"
+          )
+        : decided(
+            "Superseded refresh token refused and successor active",
+            successor.live && replayRefused,
+            "The successor refresh credential was active before the superseded one was replayed, and the superseded one was then refused.",
+            successor.live
+              ? "The superseded refresh credential was not refused after its successor was issued."
+              : "The successor refresh credential was refused before the superseded one was replayed.",
+            "Decoded successor refresh and superseded replay decisions"
+          );
     reuse = decided(
       "Superseded refresh replay and successor refresh",
       reuseDecision,
@@ -868,7 +1049,19 @@ const refreshEligibility = defineCase(
     );
     return finish(replayOutcome(replayRefused, accessInactive, reuseDecision));
   },
-  ["S10-token-security-10", "S10-token-security-16", "S10-token-security-17", "S10-token-security-18"],
+  [
+    "S10-token-security-6",
+    "S10-token-security-10",
+    "S10-token-security-13",
+    "S10-token-security-14",
+    "S10-token-security-15",
+    "S10-token-security-16",
+    "S10-token-security-17",
+    "S10-token-security-18",
+    "S10-token-security-20",
+    "S10-token-security-21a",
+    "S10-token-security-21b",
+  ],
   "per-record"
 );
 
@@ -1017,60 +1210,214 @@ export function finiteWireDeadline(seconds: unknown, offsetMs: number, afterMs: 
   return Number.isFinite(deadline) && deadline > afterMs;
 }
 
-const finiteExpiration = defineCase("AS-35", "token-family-continuous-token-finite-expiration", async (family) => {
-  const as = await oauth(family);
-  const first = await issue(family, as);
-  const status = tokenObservation(await family.introspect(first.token).catch(() => undefined));
-  const issuedAt = epoch(first.grant.issued_at);
-  input(Number.isFinite(issuedAt), "Issuance time of the continuous grant");
-  const hasExpiryEvidence = (
-    response: Readonly<Record<string, unknown>>,
-    introspection: ReturnType<typeof tokenObservation>
-  ) => "expires_in" in response || (introspection.active === true && "exp" in introspection.body);
-  const finiteDeadline = (
-    response: Readonly<Record<string, unknown>>,
-    introspection: ReturnType<typeof tokenObservation>,
-    at: number
-  ) =>
-    finiteWireDeadline(response.expires_in, at, at) ||
-    (introspection.active === true && finiteWireDeadline(introspection.body.exp, 0, at));
-  if (!hasExpiryEvidence(first.body, status)) {
-    return unresolved("Continuous token expiry", "Token-response expires_in or introspection exp evidence");
+/** Two seconds covers the whole-second rounding of expires_in and exp plus the time between the two replies. */
+const EXPIRY_TOLERANCE_MS = 2000;
+const EXPIRY_CONDITION = { coreLine: 2736, condition: "The access token has no expiration" } as const;
+
+/**
+ * S10-token-security-7: expires_in is the lifetime that the introspection exp states, both measured from the grant's
+ * issuance on the server's clock, so a server whose clock differs from the suite's is judged on its own terms.
+ */
+function expiresInAgreesWithExp(
+  response: Readonly<Record<string, unknown>>,
+  introspection: ReturnType<typeof tokenObservation>,
+  issuedAt: number
+): AssertionOutcome {
+  const source = "Token response expires_in against introspection exp";
+  if (introspection.active !== true || !("exp" in introspection.body)) {
+    return unresolved(source, "A decoded active introspection response with exp for the same token");
   }
-  let hasRefreshFamily = !!first.refresh;
-  let successorHasExpiry = true;
-  if (first.refresh) {
-    const next = await as.refresh(first.refresh).catch(() => undefined);
-    if (next?.status !== 200 || !text(object(next.json).access_token)) {
-      return unresolved("Continuous token renewal", "A decoded refresh response that issues a successor access token");
-    }
-    const nextBody = object(next.json);
-    const successor = await family.introspect(text(nextBody.access_token) as string).catch(() => undefined);
-    const successorStatus = tokenObservation(successor);
-    const successorExpiryEvidence = hasExpiryEvidence(nextBody, successorStatus);
-    if (!successorExpiryEvidence) {
-      return unresolved("Renewed continuous token expiry", "Expiry evidence for the refresh successor");
-    }
-    successorHasExpiry = finiteDeadline(nextBody, successorStatus, Date.now());
-  } else {
-    hasRefreshFamily = false;
-  }
-  const initialHasExpiry = finiteDeadline(first.body, status, issuedAt);
-  if (!(initialHasExpiry && successorHasExpiry && hasRefreshFamily)) {
+  if (!("expires_in" in response)) {
     return observed(
-      "Continuous token and refresh observations",
+      source,
       false,
-      "The continuous token and its renewal showed finite expiry.",
-      "The observed continuous-token result missed the Core SHOULD for finite expiry or refresh-family renewal."
+      "",
+      "The token response omitted expires_in although the introspection gives the token an expiration."
     );
   }
+  const { expires_in: lifetime } = response;
+  const { exp } = introspection.body;
+  const agrees =
+    typeof lifetime === "number" &&
+    typeof exp === "number" &&
+    Math.abs(lifetime * 1000 - (exp * 1000 - issuedAt)) <= EXPIRY_TOLERANCE_MS;
   return observed(
-    "Continuous token response and active introspection",
-    true,
-    "The token and its refresh successor showed finite expiry.",
-    "The continuous access token showed no finite expiry."
+    source,
+    agrees,
+    "The token response's expires_in matched the introspection exp within two seconds.",
+    "The token response's expires_in did not match the introspection exp within two seconds."
   );
-});
+}
+
+/** S10-token-security-8: an access token with no expiration gets no expires_in. The condition is the introspection's missing exp. */
+function noExpiryOmitsExpiresIn(
+  response: Readonly<Record<string, unknown>>,
+  introspection: ReturnType<typeof tokenObservation>
+): AssertionOutcome {
+  const source = "Token response expires_in for a token whose introspection has no exp";
+  if (introspection.active !== true) {
+    return unresolved(source, "A decoded active introspection response for the token");
+  }
+  if ("exp" in introspection.body) {
+    return {
+      outcome: "not-applicable",
+      condition: EXPIRY_CONDITION,
+      evidence: [
+        {
+          source: "Token introspection",
+          observation: "The introspection response carried exp, so the access token has an expiration.",
+        },
+      ],
+    };
+  }
+  return observed(
+    source,
+    !("expires_in" in response),
+    "The token response omitted expires_in for the token with no expiration.",
+    "The token response carried expires_in for a token whose introspection has no exp."
+  );
+}
+
+/** S10-token-security-9: a token response with no expires_in is a token with no expiration, so its introspection omits exp. */
+function noExpiresInOmitsExp(
+  response: Readonly<Record<string, unknown>>,
+  introspection: ReturnType<typeof tokenObservation>
+): AssertionOutcome {
+  const source = "Introspection exp for a token response with no expires_in";
+  if ("expires_in" in response) {
+    return {
+      outcome: "not-applicable",
+      condition: EXPIRY_CONDITION,
+      evidence: [
+        {
+          source: "POST token endpoint (authorization code)",
+          observation: "The token response carried expires_in, so the access token has an expiration.",
+        },
+      ],
+    };
+  }
+  if (introspection.active !== true) {
+    return unresolved(source, "A decoded active introspection response for the token");
+  }
+  return observed(
+    source,
+    !("exp" in introspection.body),
+    "The introspection response omitted exp for the token with no expiration.",
+    "The introspection response carried exp for a token whose response has no expires_in."
+  );
+}
+
+const finiteExpiration = defineCase(
+  "AS-35",
+  "token-family-continuous-token-finite-expiration",
+  async (family) => {
+    const { capture } = family;
+    const as = await oauth(family);
+    const first = await issue(family, as);
+    const status = tokenObservation(await family.introspect(first.token).catch(() => undefined));
+    const issuedAt = epoch(first.grant.issued_at);
+    input(Number.isFinite(issuedAt), "Issuance time of the continuous grant");
+    const hasExpiryEvidence = (
+      response: Readonly<Record<string, unknown>>,
+      introspection: ReturnType<typeof tokenObservation>
+    ) => "expires_in" in response || (introspection.active === true && "exp" in introspection.body);
+    const finiteDeadline = (
+      response: Readonly<Record<string, unknown>>,
+      introspection: ReturnType<typeof tokenObservation>,
+      at: number
+    ) =>
+      (typeof response.expires_in === "number" && finitePositive(response.expires_in)) ||
+      (introspection.active === true &&
+        typeof introspection.body.exp === "number" &&
+        finitePositive(introspection.body.exp) &&
+        introspection.body.exp * 1000 > at);
+    // Core 1484 SHOULD: a continuous token with no expiration is a SHOULD fail. Undecoded evidence stays unresolved.
+    const noExpiration = (source: string) =>
+      status.active === true
+        ? observed(
+            source,
+            false,
+            "",
+            "The continuous access token has no expiration: its token response omits expires_in and its introspection omits exp."
+          )
+        : unresolved(source, "Token-response expires_in or introspection exp evidence");
+    const expiry = (outcome: AssertionOutcome) => {
+      const expiryRoutes = ["POST token endpoint (authorization code)", "Token introspection"] as const;
+      return {
+        byRecord: {
+          "AS-35": capture.attach(outcome, "case", PASS_ROUTES["AS-35"]),
+          "AS-35b": capture.attach(outcome, "case", PASS_ROUTES["AS-35"]),
+          "7-1484-4": capture.attach(outcome, "case", PASS_ROUTES["AS-35"]),
+          "7-1484-4b": capture.attach(outcome, "case", PASS_ROUTES["AS-35"]),
+          "S10-token-security-7": capture.attach(
+            expiresInAgreesWithExp(first.body, status, issuedAt),
+            "case",
+            expiryRoutes
+          ),
+          "S10-token-security-8": capture.attach(noExpiryOmitsExpiresIn(first.body, status), "case", expiryRoutes),
+          "S10-token-security-9": capture.attach(noExpiresInOmitsExp(first.body, status), "case", expiryRoutes),
+        },
+      };
+    };
+    if (!hasExpiryEvidence(first.body, status)) {
+      return expiry(noExpiration("Continuous token expiry"));
+    }
+    let hasRefreshFamily = !!first.refresh;
+    let successorHasExpiry = true;
+    if (first.refresh) {
+      const next = await as.refresh(first.refresh).catch(() => undefined);
+      if (next?.status !== 200 || !text(object(next.json).access_token)) {
+        return expiry(
+          unresolved("Continuous token renewal", "A decoded refresh response that issues a successor access token")
+        );
+      }
+      const nextBody = object(next.json);
+      const successor = await family.introspect(text(nextBody.access_token) as string).catch(() => undefined);
+      const successorStatus = tokenObservation(successor);
+      if (!hasExpiryEvidence(nextBody, successorStatus)) {
+        return expiry(
+          successorStatus.active === true
+            ? observed(
+                "Renewed continuous token expiry",
+                false,
+                "",
+                "The refresh successor has no expiration: its token response omits expires_in and its introspection omits exp."
+              )
+            : unresolved("Renewed continuous token expiry", "Expiry evidence for the refresh successor")
+        );
+      }
+      successorHasExpiry = finiteDeadline(nextBody, successorStatus, Date.now());
+    } else {
+      hasRefreshFamily = false;
+    }
+    const initialHasExpiry = finiteDeadline(first.body, status, issuedAt);
+    return expiry(
+      initialHasExpiry && successorHasExpiry && hasRefreshFamily
+        ? observed(
+            "Continuous token response and active introspection",
+            true,
+            "The token and its refresh successor showed finite expiry.",
+            "The continuous access token showed no finite expiry."
+          )
+        : observed(
+            "Continuous token and refresh observations",
+            false,
+            "The continuous token and its renewal showed finite expiry.",
+            "The observed continuous-token result missed the Core SHOULD for finite expiry or refresh-family renewal."
+          )
+    );
+  },
+  [
+    "AS-35b",
+    "7-1484-4",
+    "7-1484-4b",
+    "8.L2000b",
+    "S10-token-security-7",
+    "S10-token-security-8",
+    "S10-token-security-9",
+  ],
+  "per-record"
+);
 
 const historicalQuery = defineCase("AS-39", "token-family-retired-public-query-only", async (family) => {
   input(family.client.authentication === "public", "Public client for historical lifecycle query");
@@ -1953,10 +2300,173 @@ const lifecycleAnswerAndFirstEnding = defineCase(
   "per-record"
 );
 
+const SELF_CONTAINED_SHAPE = /^[\w-]+\.[\w-]+\.[\w-]+$/u;
+const SELF_CONTAINED_CONDITION = {
+  coreLine: 2730,
+  condition: "The deployment uses self-contained JWT access tokens",
+} as const;
+const isGrantElement = (value: unknown) => {
+  const element = object(value);
+  return text(element.type) !== undefined && typeof element.grant === "object" && element.grant !== null;
+};
+
+/**
+ * S10-token-security-3: an opaque token is not a self-contained JWT, so the clause does not apply. A self-contained
+ * token must stop reading active when its grant is revoked, because introspection cannot be the sole mechanism.
+ */
+async function selfContainedRevocation(
+  family: CapturingTokenFamily,
+  granted: { readonly token: string; readonly id: string }
+): Promise<AssertionOutcome> {
+  if (!SELF_CONTAINED_SHAPE.test(granted.token)) {
+    return {
+      outcome: "not-applicable",
+      condition: SELF_CONTAINED_CONDITION,
+      evidence: [
+        {
+          source: "Issued access token",
+          observation: "The access token is opaque: it is not in the three-part shape of a self-contained token.",
+        },
+      ],
+    };
+  }
+  const end = family.controls?.endGrant;
+  if (!end) {
+    return unresolved("Revocation of the self-contained access token", "Synthetic owner revocation control");
+  }
+  await end(granted.id, "keep");
+  const after = tokenObservation(await family.introspect(granted.token).catch(() => undefined));
+  const source = "Introspection after owner revocation of the self-contained token";
+  if (after.active === true) {
+    return observed(
+      source,
+      false,
+      "",
+      "The self-contained access token stayed active after its grant was revoked, so introspection is not the revocation mechanism."
+    );
+  }
+  if (after.active !== false) {
+    return unresolved(source, "A decoded post-revocation active decision");
+  }
+  return observed(
+    source,
+    true,
+    "The self-contained access token was inactive after its grant was revoked.",
+    "Introspection did not report the revoked self-contained token inactive."
+  );
+}
+
+/**
+ * 8.L1995a and its siblings: the members a client-facing introspection response carries, each judged on
+ * one positive response. Bindings (AS-18a, 8.L2002a, 8.L2002b, 8.L2006a) are RS-facing and are not judged here.
+ */
+const introspectionMembers = defineCase(
+  "8.L1995a",
+  "token-family-introspection-response-members",
+  async (family) => {
+    const { capture } = family;
+    const as = await oauth(family);
+    const granted = await issue(family, as);
+    const status = tokenObservation(await family.introspect(granted.token).catch(() => undefined));
+    const { body } = status;
+    const decoded = Object.keys(body).length > 0;
+    const details = rows(body.authorization_details);
+    const source = "Token introspection for the issued client token";
+    const member = (matches: boolean, success: string, failure: string) =>
+      decoded
+        ? observed(source, matches, success, failure)
+        : unresolved(source, "A decoded introspection response for the issued token");
+    const ROUTE = ["Token introspection"] as const;
+    return {
+      byRecord: {
+        "8.L1995a": capture.attach(
+          member(
+            body.active === true,
+            "The introspection response reported the issued token active as a boolean.",
+            "The introspection response for the issued token lacked a boolean active member set to true."
+          ),
+          "case",
+          ROUTE
+        ),
+        "8.L1996a": capture.attach(
+          member(
+            body.pdpp_token_kind === "client",
+            "The introspection response named the token kind client.",
+            "The introspection response did not name the issued client token's kind as client."
+          ),
+          "case",
+          ROUTE
+        ),
+        "8.L1998a": capture.attach(
+          member(
+            text(body.client_id) !== undefined,
+            "The introspection response carried client_id for the client token.",
+            "The introspection response omitted client_id for the client token."
+          ),
+          "case",
+          ROUTE
+        ),
+        "8.L1999a": capture.attach(
+          member(
+            text(body.grant_id) !== undefined,
+            "The introspection response carried grant_id for the client token.",
+            "The introspection response omitted grant_id for the client token."
+          ),
+          "case",
+          ROUTE
+        ),
+        "8.L2001a": capture.attach(
+          member(
+            details.length > 0 && details.every(isGrantElement),
+            "Each authorization_details element carried a type and a grant object.",
+            "An authorization_details element lacked a type or a grant object."
+          ),
+          "case",
+          ROUTE
+        ),
+        "8.L2028a": capture.attach(
+          member(
+            details.length === 1 && body.grant_id === granted.id,
+            "The client token was bound to exactly one grant, the one issued.",
+            "The client token was not bound to exactly the issued grant."
+          ),
+          "case",
+          ROUTE
+        ),
+        "AS-18b": capture.attach(
+          member(
+            !("pdpp_instance_bindings" in body),
+            "The client-facing introspection response carried no pdpp_instance_bindings.",
+            "The client-facing introspection response carried pdpp_instance_bindings, which the AS must not return to a client."
+          ),
+          "case",
+          ROUTE
+        ),
+        "S10-token-security-3": capture.attach(await selfContainedRevocation(family, granted), "case", ROUTE),
+      },
+    };
+  },
+  [
+    "8.L1996a",
+    "8.L1998a",
+    "8.L1999a",
+    "8.L2001a",
+    "8.L2028a",
+    "AS-18a",
+    "AS-18b",
+    "8.L2002a",
+    "8.L2002b",
+    "8.L2006a",
+    "S10-token-security-3",
+  ],
+  "per-record"
+);
+
 export const TOKEN_LIFECYCLE_CASES: readonly FamilyCase<"tokens">[] = [
   revocationStatus,
   binding,
   singleUseWindow,
+  codeReplay,
   refreshEligibility,
   confidentialDisposition,
   refreshResult,
@@ -1973,6 +2483,7 @@ export const TOKEN_LIFECYCLE_CASES: readonly FamilyCase<"tokens">[] = [
   recoveryOpenAfterDisable,
   recoveryTokenScope,
   lifecycleAnswerAndFirstEnding,
+  introspectionMembers,
 ].map((testCase) => {
   const assessed = judged(testCase);
   return assessed.caseId === "AS-44i/token-family-ended-grant-bindings-kept-while-erasure-is-owed"

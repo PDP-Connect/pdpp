@@ -218,9 +218,43 @@ export const CASE_JUDGEMENTS: Readonly<Record<string, Readonly<Record<string, st
   },
   "8.3-2b/internal-subject-id-absent-from-record-reads-and-refusals": ALL,
   "AS-8/token-family-immediate-introspection-revocation": ALL,
-  // AS-20/token-family-no-single-use-refresh-token is per-record: its case returns byRecord and declares
-  // that in token-family.ts, so it has no entry here (an entry would force every-record).
+  // AS-20/token-family-no-single-use-refresh-token is per-record (listed in PER_RECORD_CASES): its case decides each
+  // record separately and lists here only the records no exchange in the stand-in can show.
+  "AS-35/token-family-continuous-token-finite-expiration": {
+    "8.L2000b":
+      "the record duty applies only to a token with no expiration; the clean stand-in issues none, and the no-expiration omission is judged in S10-token-security-9 under its stated condition",
+  },
+  "AS-20/token-family-no-single-use-refresh-token": {
+    "S10-token-security-14":
+      "serialized refresh and family revocation needs a revocation that races a refresh; the suite sends one exchange at a time, so no interleaving is observed",
+    "S10-token-security-20":
+      "the upgrade rule concerns a bearer issued before an upgrade; the stand-in is a fresh instance with no pre-upgrade state, so no upgrade is observed",
+    "S10-token-security-21a":
+      "the upgrade rule concerns a live refresh family left from before an upgrade; the stand-in has no pre-upgrade family, so no upgrade is observed",
+    "S10-token-security-21b":
+      "the same upgrade state as S10-token-security-21a, reached only when the covered bearer is presented for renewal; no pre-upgrade family exists to present",
+  },
   "AS-44i/token-family-ended-grant-bindings-kept-while-erasure-is-owed": ALL,
+  "8.L1995a/token-family-introspection-response-members": {
+    "8.L2002a":
+      "the per-stream instance bindings are returned only to the resource server that authenticates to introspection, and AS-18b forbids returning them to a client; the suite introspects as a client, so the entries this duty names are not in the response it reads",
+    "8.L2002b":
+      "the owner-token instance bindings are returned only to the resource server that authenticates to introspection, and AS-18b forbids returning them to a client; the suite introspects as a client, so the entries this duty names are not in the response it reads",
+    "8.L2006a":
+      "the complete enforcement context includes pdpp_instance_bindings, which only the authenticated resource server receives; the client-facing response the suite reads must not carry them, so the completeness of the resource-server response is not observed",
+    "AS-18a":
+      "for a separated AS and RS the bindings come back in the resource server's authenticated introspection response; the suite has no authenticated resource-server introspection call, so that response is not observed",
+  },
+  "AS-10/token-family-first-single-use-window": {
+    "7.L1483-1":
+      "the Core duty says the first single_use token's expiration SHOULD be short but gives no numeric bound, so the suite has no threshold to judge the observed lifetime against; the lifetime is measured by this case and the duty is left to the owner's review",
+  },
+  "S10-token-security-12/token-family-code-replay-refused": {
+    "AS-19a":
+      "atomic consumption is decided only under two simultaneous redemptions of one code; this case redeems the code once and then again in sequence, and the stand-in's single synchronous step cannot show the difference, so the atomic part is not observed (the sequential refusal is judged by AS-19b and S10-token-security-12)",
+    "S10-token-security-11":
+      "the same atomicity atom as AS-19a: two simultaneous redemptions of one code are not sent, so atomic consumption under concurrency is not observed; the sequential refusal of a repeat is judged by S10-token-security-12",
+  },
 };
 
 /**
@@ -250,6 +284,14 @@ const PER_RECORD_CASES: ReadonlySet<string> = new Set([
   "RS-16a/protected-resource-metadata-and-challenge",
   // One blob exchange decides the readable-reference rule as separate refusals, not as one verdict.
   "RS-18a/blob-served-only-through-a-readable-reference",
+  // One refresh exchange decides rotation, family linkage, successor activity and the refresh-issued lifetime as separate observations.
+  "AS-20/token-family-no-single-use-refresh-token",
+  // One positive introspection exchange decides the client-facing members (8.L1995a and siblings) and S10-token-security-3 as separate observations.
+  "8.L1995a/token-family-introspection-response-members",
+  // One single-use exchange decides the first token's window (AS-10) and its positive introspection's exp (8.L2000a) as separate observations.
+  "AS-10/token-family-first-single-use-window",
+  // One expiry exchange decides the continuous token's finite expiration and the agreement of expires_in with exp as separate observations.
+  "AS-35/token-family-continuous-token-finite-expiration",
 ]);
 
 /** The case with its judgement declared. A single-record case needs none. */

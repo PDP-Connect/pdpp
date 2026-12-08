@@ -40,7 +40,34 @@ async function run(testCase: FamilyCase<"tokens">, fault?: TokenLifecycleFault) 
   }
 }
 
-const cites = (testCase: FamilyCase<"tokens">, fault: string) => testCase.requirements.some(({ id }) => id === fault);
+/** One case's result. A case that decides its records one by one reports its first record here. */
+async function runCaseResult(
+  testCase: FamilyCase<"tokens">,
+  adapter: Parameters<typeof runFamilyCase>[1]
+): Promise<AssertionResult> {
+  if (testCase.verdict !== "per-record") {
+    return await runFamilyCase(testCase, adapter);
+  }
+  const results = await runFamilyAssertions(testCase, adapter);
+  const first = `${testCase.caseId}@${testCase.requirements[0]?.id}`;
+  const result = results.find(({ caseId }) => caseId === first);
+  assert.ok(result, first);
+  return result;
+}
+
+// A case is cited by a fault when it names the fault or a record the fault is named to fail.
+// A table entry names a record id or, for a record shared by two cases, one case id.
+const namedFor = (fault: string) => FAULT_FAILS[fault as TokenLifecycleFault];
+const cites = (testCase: FamilyCase<"tokens">, fault: string) =>
+  testCase.requirements.some(({ id }) => id === fault || (namedFor(fault)?.includes(id) ?? false)) ||
+  (namedFor(fault)?.includes(testCase.caseId) ?? false);
+
+function expectedCleanOutcome(caseId: string): string {
+  if (NOT_APPLICABLE_IN_CLEAN_RUN.includes(caseId)) {
+    return "not-applicable";
+  }
+  return unverifiedInCleanRun(caseId) ? "not-verified" : "pass";
+}
 
 test("each token and lifecycle case passes clean and contributes to a complete scoped assessment", async () => {
   const planned = new Set(plan.map(({ requirement }) => requirement.id));
@@ -55,14 +82,12 @@ test("each token and lifecycle case passes clean and contributes to a complete s
   }
   const clean = (await Promise.all(TOKEN_LIFECYCLE_CASES.map((testCase) => run(testCase)))).flat();
   for (const result of clean) {
-    assert.equal(
-      result.outcome,
-      ["AS-9/", "AS-10/", "AS-39/"].some((prefix) => result.caseId.startsWith(prefix)) ? "not-verified" : "pass",
-      JSON.stringify(result)
-    );
+    const expected = expectedCleanOutcome(result.caseId);
+    assert.equal(result.outcome, expected, JSON.stringify(result));
   }
-  assert.equal(clean.filter(({ outcome }) => outcome === "pass").length, 32);
-  assert.equal(clean.filter(({ outcome }) => outcome === "not-verified").length, 3);
+  assert.equal(clean.filter(({ outcome }) => outcome === "not-applicable").length, 3);
+  assert.equal(clean.filter(({ outcome }) => outcome === "pass").length, 36);
+  assert.equal(clean.filter(({ outcome }) => outcome === "not-verified").length, 15);
   for (const result of clean) {
     if (result.outcome === "pass") {
       assert.ok(
@@ -74,16 +99,45 @@ test("each token and lifecycle case passes clean and contributes to a complete s
   const report = buildAssessmentReport({ subject, plan, results: clean });
   assert.equal(report.exitCode, 2);
   assert.equal(report.required.length + report.should.length, plan.length);
-  assert.equal(report.should[0]?.requirement.id, "AS-35");
+  assert.ok(report.should.some(({ requirement }) => requirement.id === "AS-35"));
   assert.deepEqual(report.subject.limits, [TOKEN_LIFECYCLE_MEMORY_LIMIT]);
 });
+
+/** Cases whose every assertion is Not verified in a clean run, by design. */
+const UNVERIFIED_PREFIXES = ["AS-9/", "AS-39/"] as const;
+/** The AS-10 record stays Not verified on a clean run; its sibling 8.L2000a is observed and passes. */
+const UNVERIFIED_RECORDS = ["AS-10/token-family-first-single-use-window@AS-10"] as const;
+/** Assertions a case leaves Not verified by a reasoned judgement: the stand-in cannot show the duty it names. */
+const UNJUDGED_BY_DESIGN = [
+  "S10-token-security-12/token-family-code-replay-refused@AS-19a",
+  "S10-token-security-12/token-family-code-replay-refused@S10-token-security-11",
+  "AS-20/token-family-no-single-use-refresh-token@S10-token-security-14",
+  "AS-20/token-family-no-single-use-refresh-token@S10-token-security-20",
+  "AS-20/token-family-no-single-use-refresh-token@S10-token-security-21a",
+  "AS-20/token-family-no-single-use-refresh-token@S10-token-security-21b",
+  "AS-35/token-family-continuous-token-finite-expiration@8.L2000b",
+  "AS-10/token-family-first-single-use-window@7.L1483-1",
+  "8.L1995a/token-family-introspection-response-members@8.L2002a",
+  "8.L1995a/token-family-introspection-response-members@8.L2002b",
+  "8.L1995a/token-family-introspection-response-members@8.L2006a",
+  "8.L1995a/token-family-introspection-response-members@AS-18a",
+];
+/** Assertions whose Core condition is absent on a clean run: the token has an expiration, so the no-expiration duty is not triggered. */
+const NOT_APPLICABLE_IN_CLEAN_RUN = [
+  "AS-35/token-family-continuous-token-finite-expiration@S10-token-security-8",
+  "AS-35/token-family-continuous-token-finite-expiration@S10-token-security-9",
+  "8.L1995a/token-family-introspection-response-members@S10-token-security-3",
+];
+const unverifiedInCleanRun = (caseId: string) =>
+  [...UNVERIFIED_PREFIXES].some((prefix) => caseId.startsWith(prefix)) ||
+  UNVERIFIED_RECORDS.includes(caseId as (typeof UNVERIFIED_RECORDS)[number]) ||
+  UNJUDGED_BY_DESIGN.includes(caseId);
 
 /** The records a seeded fault fails, where the case records more than the one the fault is named for. */
 const FAULT_FAILS: Partial<Record<TokenLifecycleFault, readonly string[]>> = {
   "AS-20": ["AS-20", "S10-token-security-18"],
+  "S10-token-security-12": ["AS-19b", "S10-token-security-12", "S10-token-security-12-mn"],
   "S10-token-security-10": ["S10-token-security-10"],
-  "S10-token-security-16": ["AS-20", "S10-token-security-16", "S10-token-security-17"],
-  "S10-token-security-17": ["AS-20", "S10-token-security-16", "S10-token-security-17"],
   "7-1714-3": ["7-1714-3", "D5-2", "7-1808-11"],
   "7-1731-0": ["7-1731-0", "7-1731-3"],
   "D3-3": ["D3-3"],
@@ -105,6 +159,58 @@ const OVERLAPS: Partial<Record<TokenLifecycleFault, readonly string[]>> = {
   "7-1714-3": ["AS-39"], // A retired token that writes is also a retired public query that changed disposition.
   "7-1731-0": ["AS-25"], // A later attempt that moves the first ending also changes the retired refresh disposition.
   "D3-3": ["AS-47"], // Data-access detail in the recovery response is a lifecycle-only scope failure.
+  "S10-token-security-6": ["AS-35", "AS-35b", "7-1484-4", "7-1484-4b", "S10-token-security-6"],
+  // Without an expiration a continuous token is a SHOULD fail (Core 1484). The refresh-issued token is the S10-token-security-6 record.
+  "AS-35": ["AS-35", "AS-35b", "7-1484-4", "7-1484-4b", "S10-token-security-6"],
+  "AS-10": ["8.L2000a"],
+  "AS-9": ["AS-9", "8.L1999a", "8.L2028a"],
+  "8.L1995a": ["8.L1995a"],
+  // A missing or wrong member also fails the binding case (AS-9) and, for the authorization details, the refresh result (AS-32).
+  "8.L1996a": ["8.L1996a", "AS-9"],
+  "8.L1998a": ["8.L1998a", "AS-9"],
+  "8.L2001a": ["8.L2001a", "AS-9", "AS-32"],
+  "8.L2028a": ["8.L2028a", "AS-9", "AS-32"],
+  "AS-18b": ["AS-18b"],
+  // Introspection that reports a revoked self-contained token active breaks every case that revokes and then introspects.
+  "S10-token-security-3": [
+    "AS-8",
+    "S10-revocation-20",
+    "AS-10",
+    "AS-20",
+    "S10-token-security-6",
+    "S10-token-security-13",
+    "S10-token-security-16",
+    "S10-token-security-17",
+    "AS-44c/token-family-expiry-yields-no-token",
+    "S10-token-security-3",
+  ],
+  "S10-token-security-7": ["S10-token-security-7"],
+  "S10-token-security-8": ["S10-token-security-8"],
+  "S10-token-security-9": [
+    "AS-35",
+    "AS-35b",
+    "7-1484-4",
+    "7-1484-4b",
+    "S10-token-security-6",
+    "S10-token-security-7",
+    "S10-token-security-9",
+  ],
+  "S10-token-security-13": ["AS-20", "S10-token-security-13"],
+  "S10-token-security-15": ["S10-token-security-15"],
+  "S10-token-security-16": [
+    "AS-20",
+    "S10-token-security-6",
+    "S10-token-security-13",
+    "S10-token-security-16",
+    "S10-token-security-17",
+  ],
+  "S10-token-security-17": [
+    "AS-20",
+    "S10-token-security-6",
+    "S10-token-security-13",
+    "S10-token-security-16",
+    "S10-token-security-17",
+  ],
 };
 
 for (const fault of TOKEN_LIFECYCLE_FAULTS) {
@@ -112,7 +218,7 @@ for (const fault of TOKEN_LIFECYCLE_FAULTS) {
     const results = (await Promise.all(TOKEN_LIFECYCLE_CASES.map((testCase) => run(testCase, fault)))).flat();
     const report = buildAssessmentReport({ subject, plan, results });
     const failures = [...report.required, ...report.should].filter(({ outcome }) => outcome === "fail");
-    const named = FAULT_FAILS[fault];
+    const named = namedFor(fault);
     const overlaps = OVERLAPS[fault] ?? [];
     assert.deepEqual(
       failures.map(({ caseId }) => caseId).sort((a, b) => a.localeCompare(b)),
@@ -123,8 +229,9 @@ for (const fault of TOKEN_LIFECYCLE_FAULTS) {
           familyPlanItems(testCase).filter(
             ({ requirement }) =>
               overlaps.includes(testCase.requirements[0].id) ||
-              (named?.includes(requirement.id) ??
-                !((fault === "AS-44i" && requirement.id === "7.23-34") || fault === "AS-10" || fault === "AS-35"))
+              (named
+                ? named.includes(requirement.id) || named.includes(testCase.caseId)
+                : !((fault === "AS-44i" && requirement.id === "7.23-34") || fault === "AS-10" || fault === "AS-35"))
           )
         )
         .map(({ caseId }) => caseId)
@@ -135,19 +242,24 @@ for (const fault of TOKEN_LIFECYCLE_FAULTS) {
       assert.ok(
         result.outcome === "pass" ||
           result.outcome === "fail" ||
-          (["AS-9/", "AS-10/", "AS-39/", "AS-35/", "AS-20/"].some((prefix) => result.caseId.startsWith(prefix)) &&
-            result.outcome === "not-verified"),
+          (([...UNVERIFIED_PREFIXES, "AS-35/", "AS-20/"].some((prefix) => result.caseId.startsWith(prefix)) ||
+            UNVERIFIED_RECORDS.includes(result.caseId as (typeof UNVERIFIED_RECORDS)[number])) &&
+            result.outcome === "not-verified") ||
+          // Without a boolean active member, every case that starts from an active token is not verified, with its missing input named.
+          (fault === "8.L1995a" && result.outcome === "not-verified") ||
+          (UNJUDGED_BY_DESIGN.includes(result.caseId) && result.outcome === "not-verified") ||
+          (NOT_APPLICABLE_IN_CLEAN_RUN.includes(result.caseId) && result.outcome === "not-applicable"),
         JSON.stringify(result)
       );
     }
-    assert.equal(report.exitCode, ["AS-10", "AS-35"].includes(fault) ? 2 : 1);
+    assert.equal(report.exitCode, 1);
   });
 }
 
 test("an omitted family adapter yields a named unverified assertion", async () => {
   const [testCase] = TOKEN_LIFECYCLE_CASES;
   assert.ok(testCase);
-  const result = await runFamilyCase(testCase, {});
+  const result = await runCaseResult(testCase, {});
   assert.deepEqual(result, {
     caseId: testCase.caseId,
     outcome: "not-verified",
@@ -254,7 +366,7 @@ test("a target that supplies no owner approval control reads Not verified where 
   const peer = await startClientFixture(undefined, undefined, undefined, undefined, { clock: () => now });
   try {
     const { approve: _approve, ...withoutApproval } = peer.tokenLifecycle;
-    const result = await runFamilyCase(testCase, { families: { tokens: { ...withoutApproval } } });
+    const result = await runCaseResult(testCase, { families: { tokens: { ...withoutApproval } } });
     assert.equal(result.outcome, "not-verified");
     assert.equal(
       result.outcome === "not-verified" && result.missingInput,
@@ -282,7 +394,7 @@ async function runWithTokenEndpoint(caseId: string, answer: (form: URLSearchPara
     return replaced ? Promise.resolve(replaced) : realFetch(input, init);
   };
   try {
-    return await runFamilyCase(testCase, {
+    return await runCaseResult(testCase, {
       families: { tokens: peer.tokenLifecycle },
     });
   } finally {
@@ -296,7 +408,7 @@ async function runWithTokenFamily(caseId: string, change: (family: TokenLifecycl
   assert.ok(testCase, caseId);
   const peer = await startClientFixture(undefined, undefined, undefined, undefined, { clock: () => now });
   try {
-    return await runFamilyCase(testCase, { families: { tokens: change(peer.tokenLifecycle) } });
+    return await runCaseResult(testCase, { families: { tokens: change(peer.tokenLifecycle) } });
   } finally {
     await peer.close();
   }
@@ -343,7 +455,7 @@ async function runWithFetchRewrite(
   };
   try {
     const adapter = { families: { tokens: changeFamily(peer.tokenLifecycle) } };
-    return allAssertions ? await runFamilyAssertions(testCase, adapter) : await runFamilyCase(testCase, adapter);
+    return allAssertions ? await runFamilyAssertions(testCase, adapter) : await runCaseResult(testCase, adapter);
   } finally {
     globalThis.fetch = realFetch;
     await peer.close();
@@ -1269,7 +1381,8 @@ test("single-use expiry in expires_in is enough when introspection has no exp", 
   assert.equal(result.outcome, "not-verified", JSON.stringify(result));
 });
 
-test("missing continuous-token expiry sources leave AS-35 unverified", async () => {
+// Core 1484: a continuous token with no expiration is a SHOULD failure. Both decoded expiry sources absent is that case.
+test("a continuous token whose responses omit both expiry sources fails AS-35", async () => {
   const result = await runWithFetchRewrite(
     "AS-35/token-family-continuous-token-finite-expiration",
     async (url, request, response) => {
@@ -1300,7 +1413,7 @@ test("missing continuous-token expiry sources leave AS-35 unverified", async () 
       };
     }
   );
-  assert.equal(result.outcome, "not-verified", JSON.stringify(result));
+  assert.equal(result.outcome, "fail", JSON.stringify(result));
 });
 
 test("a rate-limited retired-token disposition write is not a conformance failure", async () => {
@@ -1614,7 +1727,7 @@ test("a single-use token whose grant shows no expiry is Not verified, not a pass
     return new Response(JSON.stringify(body), { status: response.status, headers: response.headers });
   };
   try {
-    const result = await runFamilyCase(testCase, { families: { tokens: peer.tokenLifecycle } });
+    const result = await runCaseResult(testCase, { families: { tokens: peer.tokenLifecycle } });
     assert.equal(result.outcome, "not-verified", JSON.stringify(result));
     assert.match(result.outcome === "not-verified" ? result.missingInput : "", GRANT_EXPIRY);
   } finally {
@@ -1624,9 +1737,9 @@ test("a single-use token whose grant shows no expiry is Not verified, not a pass
 });
 
 test("an introspection expiry that is not later than issuance does not show a finite expiry", async () => {
-  const caseId = "AS-35/token-family-continuous-token-finite-expiration";
-  const testCase = TOKEN_LIFECYCLE_CASES.find((candidate) => candidate.caseId === caseId);
-  assert.ok(testCase, caseId);
+  const expiryCaseId = "AS-35/token-family-continuous-token-finite-expiration";
+  const testCase = TOKEN_LIFECYCLE_CASES.find((candidate) => candidate.caseId === expiryCaseId);
+  assert.ok(testCase, expiryCaseId);
   const peer = await startClientFixture(undefined, undefined, undefined, undefined, { clock: () => now });
   const realFetch = globalThis.fetch;
   globalThis.fetch = async (input, init) => {
@@ -1647,8 +1760,9 @@ test("an introspection expiry that is not later than issuance does not show a fi
       ...peer.tokenLifecycle,
       introspect: async (token: string) => ({ ...((await introspect(token)) as object), exp: 1 }),
     };
-    const result = await runFamilyCase(testCase, { families: { tokens: past } });
-    assert.equal(result.outcome, "fail", JSON.stringify(result));
+    const results = await runFamilyAssertions(testCase, { families: { tokens: past } });
+    const result = results.find(({ caseId: resultCaseId }) => resultCaseId === `${expiryCaseId}@AS-35`);
+    assert.equal(result?.outcome, "fail", JSON.stringify(results));
   } finally {
     globalThis.fetch = realFetch;
     await peer.close();
@@ -1681,7 +1795,7 @@ async function runSingleUseWithRedemptions(onRepeat: (first: Response) => Respon
     return response;
   };
   try {
-    return await runFamilyCase(testCase, { families: { tokens: peer.tokenLifecycle } });
+    return await runCaseResult(testCase, { families: { tokens: peer.tokenLifecycle } });
   } finally {
     globalThis.fetch = realFetch;
     await peer.close();
@@ -1712,7 +1826,7 @@ test("AS-10 does not fail a server when the post-expiry read is a 503", async ()
         return reads === 1 ? await originalRead(token) : new Response("unavailable", { status: 503 });
       },
     };
-    const result = await runFamilyCase(testCase, { families: { tokens: uncertainRead } });
+    const result = await runCaseResult(testCase, { families: { tokens: uncertainRead } });
     assert.equal(result.outcome, "not-verified", JSON.stringify(result));
   } finally {
     await peer.close();

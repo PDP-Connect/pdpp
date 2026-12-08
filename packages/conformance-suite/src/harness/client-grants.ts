@@ -1,7 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { createHash, randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import type { ServerResponse } from "node:http";
 import { compareConsentTimes, isConsentTimeValue, parseRfc3339Instant } from "../source/consent-time.ts";
 import type { clientCredentials } from "./client-authentication.ts";
@@ -84,6 +84,12 @@ export function invalidClient(response: ServerResponse, header?: string) {
     response.setHeader("WWW-Authenticate", 'Basic realm="PDPP fixture"');
   }
   oauthJson(response, 401, { error: "invalid_client" });
+}
+
+/** A token with the three-part shape of a self-contained JWT. Its segments carry no claims. */
+function selfContainedLookingToken(): string {
+  const segment = () => randomBytes(12).toString("base64url");
+  return `${segment()}.${segment()}.${segment()}`;
 }
 
 function digest(token: string) {
@@ -243,12 +249,18 @@ export function createFixtureGrants(
     return token;
   }
 
-  function accessResult(state: GrantState, family?: Family) {
+  /** S10-token-security-3 issues a self-contained-looking token, so the introspection check has a JWT-shaped token to judge. */
+  function mintAccessToken(): string {
+    return faultEnabled("S10-token-security-3") ? selfContainedLookingToken() : mintToken("access");
+  }
+
+  /** `presented` returns the refresh credential the caller sent instead of minting a successor. */
+  function accessResult(state: GrantState, family?: Family, presented?: string) {
     const now = clock();
-    const accessToken = mintToken("access");
+    const accessToken = mintAccessToken();
     const { grant, readUntil } = state;
     const tokenDeadline =
-      grant.access_mode === "continuous" && faultEnabled("AS-35")
+      (grant.access_mode === "continuous" && faultEnabled("AS-35")) || (family && faultEnabled("S10-token-security-6"))
         ? Number.POSITIVE_INFINITY
         : now + accessSeconds * 1000;
     const expires = Math.min(tokenDeadline, expiryOf(grant.expires_at), readUntil);
@@ -256,8 +268,14 @@ export function createFixtureGrants(
     return {
       access_token: accessToken,
       token_type: "Bearer",
-      ...(Number.isFinite(expires) ? { expires_in: Math.floor((expires - now) / 1000) } : {}),
-      ...(family ? { refresh_token: putRefresh(family) } : {}),
+      // S10-token-security-9 leaves expires_in out of a family token whose expiration the introspection still reports.
+      ...(Number.isFinite(expires) && !(family && faultEnabled("S10-token-security-9"))
+        ? {
+            // S10-token-security-7 reports an expires_in an hour away from the token's real expiration.
+            expires_in: Math.floor((expires - now) / 1000) + (faultEnabled("S10-token-security-7") ? 3600 : 0),
+          }
+        : {}),
+      ...(family ? { refresh_token: presented ?? putRefresh(family) } : {}),
       ...(state.grant.access_mode === "single_use" && faultEnabled("AS-20")
         ? { refresh_token: mintToken("refresh") }
         : {}),
@@ -318,7 +336,16 @@ export function createFixtureGrants(
     if (!faultEnabled("AS-44c") && readState(family.state, clock()).read_state !== "active") {
       return;
     }
-    const { authorization_details, ...tokens } = accessResult(family.state, family);
+    // S10-token-security-13 hands back the presented credential: nothing rotates, so the family keeps the same credential.
+    const { authorization_details, ...tokens } = accessResult(
+      family.state,
+      family,
+      faultEnabled("S10-token-security-13") ? token : undefined
+    );
+    // S10-token-security-15 keeps the presented credential current, so the successor it returned is not active.
+    if (faultEnabled("S10-token-security-15")) {
+      family.current = key;
+    }
     return faultEnabled("AS-32") ? tokens : { ...tokens, authorization_details };
   }
 
@@ -616,21 +643,52 @@ export function createFixtureGrants(
     return credential ? { grant: credential.state.grant } : { error };
   }
 
-  function introspect(token: string) {
-    const { credential } = accessDecision(token);
-    if (!credential) {
-      return { active: false };
+  /** S10-token-security-3: a self-contained token whose introspection still reports it active after its grant is revoked. */
+  function revokedStillActive(token: string) {
+    const known = credentials.get(digest(token));
+    if (!(faultEnabled("S10-token-security-3") && known?.kind === "access")) {
+      return;
     }
-    const { grant } = credential.state;
-    const omitExpiry = grant.access_mode === "single_use" && faultEnabled("AS-10");
     return {
       active: true,
       pdpp_token_kind: "client",
+      client_id: known.state.grant.client.client_id,
+      grant_id: known.state.grant.grant_id,
+      authorization_details: [{ type: DATA_ACCESS, grant: known.state.grant }],
+    };
+  }
+
+  /** The authorization details a client token's introspection reports: one element per authorized grant. */
+  function clientAuthorizationDetails(
+    grant: FixtureGrant
+  ): readonly { readonly type?: string; readonly grant: FixtureGrant }[] {
+    if (faultEnabled("8.L2001a")) {
+      return [{ grant }];
+    }
+    const element = { type: DATA_ACCESS, grant };
+    return faultEnabled("8.L2028a") ? [element, element] : [element];
+  }
+
+  function introspect(token: string) {
+    const { credential } = accessDecision(token);
+    if (!credential) {
+      return revokedStillActive(token) ?? { active: false };
+    }
+    const { grant } = credential.state;
+    // S10-token-security-8 omits exp from a continuous token whose response still carries expires_in.
+    const omitExpiry =
+      (grant.access_mode === "single_use" && faultEnabled("AS-10")) ||
+      (grant.access_mode === "continuous" && faultEnabled("S10-token-security-8"));
+    return {
+      ...(faultEnabled("8.L1995a") ? {} : { active: true }),
+      ...(faultEnabled("8.L1996a") ? {} : { pdpp_token_kind: "client" }),
       subject_id: grant.subject.id,
-      client_id: grant.client.client_id,
+      ...(faultEnabled("8.L1998a") ? {} : { client_id: grant.client.client_id }),
       ...(faultEnabled("AS-9") ? {} : { grant_id: grant.grant_id }),
       ...(Number.isFinite(credential.expires) && !omitExpiry ? { exp: Math.floor(credential.expires / 1000) } : {}),
-      authorization_details: [{ type: DATA_ACCESS, grant }],
+      authorization_details: clientAuthorizationDetails(grant),
+      // AS-18b: the AS must never return instance bindings to a client; this fault does.
+      ...(faultEnabled("AS-18b") ? { pdpp_instance_bindings: [] } : {}),
     };
   }
 
