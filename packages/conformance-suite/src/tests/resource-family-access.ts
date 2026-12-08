@@ -11,6 +11,7 @@ import {
   UNHELD_RECORD_PROBE_ID,
   UNISSUED_TOKEN_PROBE,
 } from "../harness/families/resources.ts";
+import type { PdppResponse } from "../harness/http.ts";
 import { isNonDecision, resolveResponseLink } from "../harness/http.ts";
 import { captureBodyShape } from "../harness/http-evidence-shape.ts";
 import type { FamilyCase } from "../harness/runner.ts";
@@ -951,6 +952,28 @@ export function protectedResourceMetadataUrl(resourceId: string): string {
   return new URL(`/.well-known/oauth-protected-resource${path}${resource.search}`, resource.origin).href;
 }
 
+function expectCoreChallenge(
+  observation: Observation,
+  response: PdppResponse,
+  matches: boolean,
+  success: string,
+  failure: string
+): void {
+  if (response.status === 400 && errorOf(response).code === "unsupported_version") {
+    observation.unresolved(
+      "An authentication response under Core HTTP 0.1. See RS-11/http-contract-confirmation-on-read."
+    );
+    return;
+  }
+  observation.expectResponse(
+    response,
+    response.status === 401 && matches,
+    success,
+    failure,
+    "A protocol decision for the challenged resource request"
+  );
+}
+
 const protectedMetadata = defineCase(
   "protected-resource-metadata-and-challenge",
   ["RS-16a", "RS-16c", "8.L2036a", "8.L2036b", "8.L2036c", "8.L2038a"],
@@ -990,20 +1013,20 @@ const protectedMetadata = defineCase(
       "A protocol decision for the metadata identifier reply"
     );
     scheme.adopt(unauthenticated, challenged);
-    scheme.expectResponse(
+    expectCoreChallenge(
+      scheme,
       challenged,
-      challenged.status === 401 && BEARER_WORD.test(challengeText),
+      BEARER_WORD.test(challengeText),
       "The 401 challenge named the Bearer scheme.",
-      "The 401 challenge omitted the Bearer scheme.",
-      "A protocol decision for the challenged resource-server reply"
+      `The challenged request returned HTTP ${challenged.status} without the required 401 Bearer challenge.`
     );
     pointer.adopt(unauthenticated, challenged);
-    pointer.expectResponse(
+    expectCoreChallenge(
+      pointer,
       challenged,
-      challenged.status === 401 && challengeText.includes(`resource_metadata="${metadataUrl}"`),
+      challengeText.includes(`resource_metadata="${metadataUrl}"`),
       "The 401 challenge named the metadata document.",
-      "The 401 challenge omitted the resource_metadata parameter.",
-      "A protocol decision for the challenged resource-server reply"
+      `The challenged request returned HTTP ${challenged.status} without the required 401 resource_metadata pointer.`
     );
     // A token that was presented and rejected is named as invalid_token in the same challenge.
     const refused = await rejected.raw(family, family.protectedUrl, {
@@ -1011,12 +1034,12 @@ const protectedMetadata = defineCase(
       token: "not-an-issued-token",
     });
     const refusedChallenge = refused.headers.get("www-authenticate") ?? "";
-    rejected.expectResponse(
+    expectCoreChallenge(
+      rejected,
       refused,
-      refused.status === 401 && refusedChallenge.includes('error="invalid_token"'),
+      refusedChallenge.includes('error="invalid_token"'),
       "A rejected token was challenged with error=invalid_token.",
-      "A rejected token's challenge omitted error=invalid_token.",
-      "A protocol decision for the rejected-token resource-server reply"
+      `The rejected token received HTTP ${refused.status} without the required 401 invalid_token challenge.`
     );
     const challengeOutcome = joinOutcomes([scheme.outcome(), pointer.outcome()]);
     return {

@@ -32,3 +32,28 @@ test("a published issuer is verified independently of the missing Core query bas
     await peer.close();
   }
 });
+
+test("a refusal to select Core does not act as a missing header on a 401 challenge", async () => {
+  const peer = await startResourceStandIn();
+  const nativeFetch = globalThis.fetch;
+  globalThis.fetch = (input, init) => {
+    const request = new Request(input, init);
+    if (request.url === peer.protectedUrl && request.headers.get("PDPP-Version") === "0.1") {
+      return Promise.resolve(Response.json({ error: { code: "unsupported_version" } }, { status: 400 }));
+    }
+    return nativeFetch(input, init);
+  };
+  try {
+    const probe = RESOURCE_CASES.find(({ caseId }) => caseId.endsWith("/protected-resource-metadata-and-challenge"));
+    assert.ok(probe);
+    const result = await runFamilyAssertions(probe, { families: { resources: peer } });
+    const identity = result.find(({ caseId }) => caseId.endsWith("@8.L2038a"));
+    const challenge = result.find(({ caseId }) => caseId.endsWith("@8.L2036a"));
+    assert.equal(identity?.outcome, "pass");
+    assert.equal(challenge?.outcome, "not-verified");
+    assert.ok(challenge.missingInput.includes("Core HTTP 0.1"));
+  } finally {
+    globalThis.fetch = nativeFetch;
+    await peer.close();
+  }
+});
