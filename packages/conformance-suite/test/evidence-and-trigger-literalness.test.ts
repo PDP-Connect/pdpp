@@ -133,7 +133,8 @@ test("changed triggers are literal Core or unconditional, and the reply comparis
   const erasure = requirementRecord("7.18-21").trigger;
   assert.ok(erasure.kind === "core-condition");
   assert.equal(erasure.coreLine, 1650);
-  const comparison = "RS-32a/staged-current-schema-does-not-affect-denial";
+  const comparison = "RS-32/staged-current-schema-does-not-affect-denial";
   assert.ok(clauseById("4.7-18")?.caseIds.includes(comparison));
+  assert.match(clauseById("4.7-18")?.gapNote ?? "", /reply-equality duty, RS-32a, not the lookup-order duty, RS-32b/u);
   assert.equal(caseRole(comparison), "resource-server");
 });

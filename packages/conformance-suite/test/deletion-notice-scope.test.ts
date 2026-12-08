@@ -46,12 +46,13 @@ function changeNotices(change: (notice: Notice) => Notice, selected = false): Fi
           if (surface.kind !== "interactive" || !endpoint) {
             return surface;
           }
+          const reviewEndpoint = endpoint;
           function capture(reply: PdppResponse) {
             const value = reply.json as Review;
             assert.ok(Array.isArray(value.grants) && value.grants.length > 0);
             const grants = value.grants.map((row) => (row.delete ? { ...row, delete: change(row.delete) } : row));
             // The suite captures the synthetic response body itself, rather than editing an already-captured object.
-            return request(endpoint, endpoint, { fetch: () => Promise.resolve(Response.json({ ...value, grants })) });
+            return request(reviewEndpoint, reviewEndpoint, { fetch: () => Promise.resolve(Response.json({ ...value, grants })) });
           }
           return {
             ...surface,
@@ -91,7 +92,7 @@ test("a partly prepared processing roster is Not verified, without hiding a know
   let metadataUrl: string | undefined;
   let reviewedPartlyPreparedRoster = false;
   const fetchOriginal = globalThis.fetch;
-  t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+  t.mock.method(globalThis, "fetch", async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
     const response = await fetchOriginal(input, init);
     if (metadataUrl === undefined || String(input) !== metadataUrl || !response.ok) {
       return response;

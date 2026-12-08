@@ -186,10 +186,7 @@ type CaseFinding = Pick<
 export function caseRole(caseId: string): Role | undefined {
   const scope = caseId.split("/")[0] ?? "";
   const roles = clauseById(scope)?.role.filter(isCoreRole);
-  // The staged reply comparison is labelled with the atomic record, but its
-  // legacy requirement family remains the complete Section 9 item.
-  const family = caseId === "RS-32a/staged-current-schema-does-not-affect-denial" ? "RS-32" : scope;
-  return requirementById(family)?.role ?? (roles?.length === 1 ? roles[0] : undefined);
+  return requirementById(scope)?.role ?? (roles?.length === 1 ? roles[0] : undefined);
 }
 
 /** Scoped review findings by `<clauseId>/<role>`. A review closes only the slot assigned to review. */

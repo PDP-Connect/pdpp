@@ -1388,7 +1388,7 @@ Given the same request and grant, returns the same status, headers, and body, ap
 | Clause | Spec line | Level | Observable | Cases | Gap | Evidence procedure |
 | --- | --- | --- | --- | --- | --- | --- |
 | `4.7-15` | 449 | MUST | black-box-http | `RS-31/mixed-fieldset-refuses-the-whole-read`<br>`RS-32/field-denial-precedes-source-schema-and-record-reads` | resource-server · statement. The order of source-schema and record lookups is internal; the implementer must instrument both lookup boundaries.<br>The HTTP case checks the refusal independently of the trace. Instrument both lookup boundaries on the target to check the ordering. Other read surfaces are unobserved. | [record-fields](#record-fields) |
-| `4.7-18` | 449 | MUST | black-box-http | `RS-32a/staged-current-schema-does-not-affect-denial` | resource-server · sample. Same identical-response check with other names and comparison granularity.<br>The linked case samples reply equality (RS-32a), not storage access (RS-32b). Raw wire framing and exact JSON whitespace are unobserved. | [record-fields](#record-fields) |
+| `4.7-18` | 449 | MUST | black-box-http | `RS-32/staged-current-schema-does-not-affect-denial` | resource-server · sample. Same identical-response check with other names and comparison granularity.<br>Compares the fetch-visible headers and parsed body apart from per-request correlation: the reply-equality duty, RS-32a, not the lookup-order duty, RS-32b. Raw wire framing and exact JSON whitespace are unobserved. | [record-fields](#record-fields) |
 
 ### RS-33 (resource-server, MUST)
 
