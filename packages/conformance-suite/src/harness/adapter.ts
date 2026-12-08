@@ -1428,6 +1428,11 @@ export interface TargetAdapter {
   issueRefreshableGrant?: (request: GrantRequest) => Promise<RefreshableGrant | null>;
   readonly lifecycleDeployment?: LifecycleDeployment;
   /**
+   * Why this target supplies no `lifecycleDeployment`, naming the deployment hook it lacks (for example a
+   * controllable clock). The lifecycle cases report it as their missing input instead of a generic absence.
+   */
+  readonly lifecycleDeploymentUnavailable?: string;
+  /**
    * Passive, sanitized lifecycle records of the operator's own client and AS.
    * Reading them sends nothing. A client-only adapter may supply them on
    * `ClientUnderTest` instead.

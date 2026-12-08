@@ -11,7 +11,7 @@
 
 import type { TargetAdapter } from "../harness/adapter.ts";
 import type { FamilyAdapters } from "../harness/family.ts";
-import { DataConnectFamilies } from "./data-connect-families.ts";
+import { DATA_CONNECT_NO_LIFECYCLE_DEPLOYMENT, DataConnectFamilies } from "./data-connect-families.ts";
 import type { ReferenceAsAdapter, ReferenceAsConfig } from "./reference-as-adapter.ts";
 
 const wrappedTargets = new WeakMap<object, TargetAdapter>();
@@ -33,6 +33,7 @@ export function withDataConnectFamilies(
   let setupResult: Awaited<ReturnType<typeof setup>>;
   const wrapped = Object.defineProperties(adapter, {
     families: { enumerable: true, get: () => families },
+    lifecycleDeploymentUnavailable: { enumerable: true, value: DATA_CONNECT_NO_LIFECYCLE_DEPLOYMENT },
     setup: {
       value: async () => {
         if (families) {

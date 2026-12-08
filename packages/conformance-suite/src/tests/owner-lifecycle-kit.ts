@@ -462,7 +462,10 @@ export function ownerFixtureCase(
     requirements: requirementRecords(records),
     verdict: "per-record",
     async run(family) {
-      const open = need(family.openOwnerLifecycle, "The target exposes no owner-ending and erasure-history operation.");
+      const open = need(
+        family.openOwnerLifecycle,
+        family.ownerLifecycleUnavailable ?? "The target exposes no owner-ending and erasure-history operation."
+      );
       const fixture = await open();
       try {
         return { byRecord: await run(fixture, await lifecycle(fixture)) };

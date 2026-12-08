@@ -63,6 +63,12 @@ const INSTANCE_ALIASES = [FIRST_INSTANCE, SECOND_INSTANCE] as const;
 const REGISTRY = "https://registry.pdpp.dev/connectors/";
 const BLOB_TEXT = "PDPP resource blob\n";
 
+/** The lifecycle hooks data-connect lacks, named for the cases that need them. */
+export const DATA_CONNECT_NO_LIFECYCLE_DEPLOYMENT =
+  "An isolated lifecycle deployment: data-connect has no controllable clock, no backup, restore or crash hook, no grant lifecycle endpoint, and no owner ending that records a disposition or erasure instruction.";
+const NO_OWNER_LIFECYCLE =
+  "An owner-ending and erasure-history fixture: data-connect advertises no grant lifecycle endpoint, its owner revoke (POST /grants/{id}/revoke) takes no disposition, it records no erasure instruction, and it has no controllable clock.";
+
 export const DATA_CONNECT_LIMITS = [
   "The product is assessed over its HTTP routes, with owner steps taken through its open-owner mode (no owner password).",
   "Resource reads go through a local relay that maps the cast's instance handles to the handles the product assigned, and the product's origin to the relay's. Evidence shows the aliased handles.",
@@ -806,6 +812,7 @@ export class DataConnectFamilies {
         streams: [{ name: "repositories", fields: ["id", "name"] }],
       },
       introspect: this.introspectTokenFamily,
+      ownerLifecycleUnavailable: NO_OWNER_LIFECYCLE,
       legacyGrantIdForSetup: (body) => text(body.grant_id),
       read: (token) =>
         this.send(`${this.config.rsUrl}/v1/streams/repositories/records?limit=1`, {

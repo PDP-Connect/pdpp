@@ -133,6 +133,10 @@ export async function recorded<T>(
   return { value, exchanges: capturedExchanges(...(fixture.exchanges?.().slice(before) ?? [])) };
 }
 
+/** The target's own statement of the lifecycle hook it lacks, or the generic absence. */
+const noDeploymentReason = (adapter: TargetAdapter): string =>
+  adapter.lifecycleDeploymentUnavailable ?? "No declared isolated lifecycle deployment and failure domains.";
+
 export function deploymentCase(
   requirementId: string,
   suffix: string,
@@ -149,7 +153,7 @@ export function deploymentCase(
     async run({ adapter }) {
       const deployment = adapter.lifecycleDeployment;
       if (!(deployment?.adapterId && deployment.operationSurfaces.length && deployment.failureDomains.length)) {
-        return unverified("No declared isolated lifecycle deployment and failure domains.");
+        return unverified(noDeploymentReason(adapter));
       }
       const {
         operationSurfaces,
