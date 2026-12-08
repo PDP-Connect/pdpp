@@ -420,7 +420,7 @@ test("the assessment plan leaves 62 authorization-server, 96 resource-server and
   const gaps = (role: (typeof CORE_ROLES)[number]) =>
     buildAssessmentPlan({ roles: [role] }).entries.filter((entry) => entry.kind === "gap").length;
   // The current-authentication lifecycle write has a deciding case.
-  assert.equal(gaps("authorization-server"), 25);
+  assert.equal(gaps("authorization-server"), 22);
   // Producer writes, declaration revisions and owner filters decide twelve more resource-server records.
   assert.equal(gaps("resource-server"), 96);
   assert.equal(gaps("client"), 0);

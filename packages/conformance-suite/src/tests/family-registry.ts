@@ -11,6 +11,7 @@ import { HELD_DATA_FAMILY_CASES } from "./held-data-family.ts";
 import { HOSTED_CLIENT_PROTOCOL_CASES } from "./hosted-client-protocol.ts";
 import { OWNER_ENDING_CASES } from "./owner-lifecycle-ending.ts";
 import { OWNER_INSTRUCTION_CASES } from "./owner-lifecycle-instructions.ts";
+import { OWNER_PACKAGE_CASES } from "./owner-lifecycle-package.ts";
 import { OWNER_REPORT_CASES } from "./owner-lifecycle-reports.ts";
 import { RESOURCE_CASES } from "./resource-family.ts";
 import { APPEND_ONLY_CONFLICT_CASE } from "./resource-family-append-only-conflict.ts";
@@ -47,6 +48,7 @@ export const FAMILY_CASES: { readonly [Kind in keyof FamilyAdapters]?: readonly 
     ...OWNER_ENDING_CASES,
     ...OWNER_INSTRUCTION_CASES,
     ...OWNER_REPORT_CASES,
+    ...OWNER_PACKAGE_CASES,
   ],
 };
 
