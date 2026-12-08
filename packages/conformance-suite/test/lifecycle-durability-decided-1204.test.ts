@@ -11,11 +11,11 @@ import type { TestContext } from "node:test";
 import { it } from "node:test";
 import type { LifecycleExchange } from "../src/harness/lifecycle-deployment.ts";
 import { makeContext, runCase } from "../src/harness/runner.ts";
+import type { LifecycleDefect } from "../src/harness/standins/lifecycle-deployment.ts";
 import { LIFECYCLE_DURABILITY_CASES } from "../src/tests/lifecycle-durability.ts";
 import { outcomeForRecord } from "./fixtures/legacy-record-outcomes.ts";
 import type { Patch } from "./fixtures/lifecycle-decided.ts";
 import { expectOutcomes, targetWith } from "./fixtures/lifecycle-decided.ts";
-import type { LifecycleDefect } from "../src/harness/standins/lifecycle-deployment.ts";
 
 const durability = (suffix: string) => LIFECYCLE_DURABILITY_CASES.find(({ caseId }) => caseId.endsWith(`/${suffix}`));
 const row = (suffix: string, label: string, patch: Patch, expected: string, defect?: LifecycleDefect) =>

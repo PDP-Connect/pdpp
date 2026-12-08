@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { startClientFixture } from "../src/harness/client-adapter.ts";
 import type { TokenLifecycleFault } from "../src/harness/families/tokens.ts";
-import { TOKEN_LIFECYCLE_FAULTS, TOKEN_LIFECYCLE_MEMORY_LIMIT } from "../src/harness/families/tokens.ts";
+import { TOKEN_LIFECYCLE_FAULTS } from "../src/harness/families/tokens.ts";
 import type { FamilyCase } from "../src/harness/runner.ts";
 import { runFamilyAssertions } from "../src/harness/runner.ts";
 import { buildAssessmentPlan } from "../src/report/plan.ts";
@@ -46,7 +46,6 @@ const NEW_FAULTS = [
 
 const now = Date.parse("2026-12-01T00:00:00Z");
 const CONFIDENTIAL = new Set(["AS-25", "AS-44i", "7-1739-0", "D3-2", "7-1720-0"]);
-const subject = { id: "Core client peer", version: "0.1", limits: [TOKEN_LIFECYCLE_MEMORY_LIMIT] };
 
 async function run(testCase: FamilyCase<"tokens">, fault?: TokenLifecycleFault) {
   const registration = CONFIDENTIAL.has(testCase.requirements[0].id)
@@ -83,6 +82,7 @@ test("each new seeded fault is registered and flips its named record's case to F
     assert.ok((TOKEN_LIFECYCLE_FAULTS as readonly string[]).includes(fault), `${fault} is not a seeded fault`);
     const [testCase] = citing(fault);
     assert.ok(testCase, `${fault} has no citing case`);
+    // biome-ignore lint/performance/noAwaitInLoops: each iteration starts and closes its own loopback fixture server; run one at a time so only one server is open and the first failure is deterministic
     const clean = await run(testCase);
     assert.equal(
       clean.some((result) => result.outcome === "fail"),

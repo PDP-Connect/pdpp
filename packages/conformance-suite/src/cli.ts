@@ -553,19 +553,18 @@ function candidateForRun(
   ]);
 }
 
-/** Write every requested report, print the run, and return the exit code. */
-function writeRunOutputs(
-  values: RunValues,
-  diagnostics: ConformanceReport,
-  assessment: AssessmentReport | undefined,
-  spec: ReturnType<typeof readSpecText>,
-  candidate: ReturnType<typeof candidateForRun>
-): number {
-  const report = shareableReport(diagnostics);
-  const heading = candidate ? candidate490Heading(candidate) : "";
-  const markdown = renderMarkdown(report);
-  const requirements = values["requirements-json"] ? buildRequirementsReport(report, spec) : undefined;
+type Candidate = ReturnType<typeof candidateForRun>;
 
+/** Write the legacy report files the run was asked for. */
+function writeDiagnosticReports(
+  values: RunValues,
+  report: ReturnType<typeof shareableReport>,
+  diagnostics: ConformanceReport,
+  requirements: ReturnType<typeof buildRequirementsReport> | undefined,
+  candidate: Candidate,
+  heading: string,
+  markdown: string
+): void {
   if (values.json) {
     writePrivateReport(values.json, `${JSON.stringify(attachCandidate490(report, candidate), null, 2)}\n`);
   }
@@ -579,7 +578,16 @@ function writeRunOutputs(
     const privateReport = { ...diagnostics, disclosure: "private-diagnostics" };
     writePrivateReport(values["private-diagnostics"], `${JSON.stringify(privateReport, null, 2)}\n`);
   }
-  const assessmentOptions = { public: values["assessment-public"] === true };
+}
+
+/** Write the assessment report files the run was asked for. */
+function writeAssessmentReports(
+  values: RunValues,
+  assessment: AssessmentReport | undefined,
+  assessmentOptions: { readonly public: boolean },
+  candidate: Candidate,
+  heading: string
+): void {
   if (assessment && values["assessment-json"]) {
     const assessmentJson = assessmentOptions.public ? publicAssessmentReport(assessment) : assessment;
     writePrivateReport(
@@ -593,22 +601,42 @@ function writeRunOutputs(
       heading + renderAssessmentMarkdown(assessment, assessmentOptions)
     );
   }
+}
+
+/** A failure in either report is a failure; complete means both are complete. */
+function combinedExitCode(report: ReturnType<typeof shareableReport>, assessment: AssessmentReport | undefined) {
+  const legacy = exitCodeFor(report);
+  const assessed = assessment?.exitCode ?? 0;
+  if (legacy === 1 || assessed === 1) {
+    return 1;
+  }
+  return legacy === 0 && assessed === 0 ? 0 : 2;
+}
+
+/** Write every requested report, print the run, and return the exit code. */
+function writeRunOutputs(
+  values: RunValues,
+  diagnostics: ConformanceReport,
+  assessment: AssessmentReport | undefined,
+  spec: ReturnType<typeof readSpecText>,
+  candidate: Candidate
+): number {
+  const report = shareableReport(diagnostics);
+  const heading = candidate ? candidate490Heading(candidate) : "";
+  const markdown = renderMarkdown(report);
+  // Built before any file is written, so a failure here leaves no partial output.
+  const requirements = values["requirements-json"] ? buildRequirementsReport(report, spec) : undefined;
+  const assessmentOptions = { public: values["assessment-public"] === true };
+
+  writeDiagnosticReports(values, report, diagnostics, requirements, candidate, heading, markdown);
+  writeAssessmentReports(values, assessment, assessmentOptions, candidate, heading);
   if (!values.quiet) {
     process.stdout.write(heading + renderRunOutput(report, markdown));
     if (assessment) {
       process.stdout.write(`\n${renderAssessmentText(assessment, assessmentOptions)}`);
     }
   }
-
-  return combinedExitCode(exitCodeFor(report), assessment?.exitCode ?? 0);
-}
-
-/** A failure in either report is a failure; complete means both are complete. */
-function combinedExitCode(legacy: number, assessed: number): number {
-  if (legacy === 1 || assessed === 1) {
-    return 1;
-  }
-  return legacy === 0 && assessed === 0 ? 0 : 2;
+  return combinedExitCode(report, assessment);
 }
 
 main().then(

@@ -523,7 +523,7 @@ it("RS-14 accepts equivalent metadata with a reordered required array", async ()
 
 const SYNTHETIC_TOKEN_PATTERN = /token_[0-9]+/u;
 
-class SingleUseReferenceAdapter extends SelfTestAdapter {
+class SingleUseSelfTestAdapter extends SelfTestAdapter {
   constructor(defects: ReadonlySet<Defect> = new Set()) {
     super(undefined, defects, { singleUseGrants: true });
   }
@@ -540,20 +540,20 @@ async function runSingleUseCase(adapter: TargetAdapter) {
 
 describe("AS-10 observes the issuance decision for the same consumed grant", () => {
   it("skips when the adapter has no direct issuance hook", async () => {
-    const adapter = new SingleUseReferenceAdapter();
+    const adapter = new SingleUseSelfTestAdapter();
     Object.defineProperty(adapter, "reissueAgainstConsumedGrant", { value: undefined });
     const result = await runSingleUseCase(adapter);
     assert.equal(result.outcome, "not-verified", result.detail ?? "");
   });
 
   it("passes on a refusal from the synthetic target's actual issuance path", async () => {
-    const result = await runSingleUseCase(new SingleUseReferenceAdapter());
+    const result = await runSingleUseCase(new SingleUseSelfTestAdapter());
     assert.equal(result.outcome, "pass", result.detail ?? "");
     assert.deepEqual(result.evidence ?? [], [], "the stand-in decided this in its own process, so no request is cited");
   });
 
   it("fails when the same issuance path issues another token", async () => {
-    const adapter = new SingleUseReferenceAdapter(new Set(["reissue-consumed-single-use-grant"]));
+    const adapter = new SingleUseSelfTestAdapter(new Set(["reissue-consumed-single-use-grant"]));
     const result = await runSingleUseCase(adapter);
     assert.equal(result.outcome, "fail", result.detail ?? "");
     assert.deepEqual(result.evidence ?? [], [], "the stand-in decided this in its own process, so no request is cited");
@@ -561,7 +561,7 @@ describe("AS-10 observes the issuance decision for the same consumed grant", () 
   });
 
   it("skips an unclassified successful response and retains sanitized evidence", async () => {
-    const adapter = new SingleUseReferenceAdapter();
+    const adapter = new SingleUseSelfTestAdapter();
     adapter.reissueAgainstConsumedGrant = () =>
       Promise.resolve({
         kind: "inconclusive",
@@ -577,7 +577,7 @@ describe("AS-10 observes the issuance decision for the same consumed grant", () 
   });
 
   it("skips a refusal attributed to another grant", async () => {
-    const adapter = new SingleUseReferenceAdapter();
+    const adapter = new SingleUseSelfTestAdapter();
     const issue = adapter.reissueAgainstConsumedGrant.bind(adapter);
     adapter.reissueAgainstConsumedGrant = async (grantId) => {
       const result = await issue(grantId);

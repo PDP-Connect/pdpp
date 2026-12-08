@@ -12,6 +12,8 @@ import { clauseById } from "../src/requirements/matrix.ts";
 import { requirementRecord } from "../src/requirements/records/index.ts";
 import { PROFILE_EVIDENCE_CASE } from "../src/tests/resource-family-evidence-profile.ts";
 
+const REPLY_EQUALITY_NOTE = /reply-equality duty, RS-32a, not the lookup-order duty, RS-32b/u;
+
 const CORE = readFileSync(new URL("../spec/spec-core.md", import.meta.url), "utf8").split("\n");
 const STORE = "instance-fixture";
 const ORIGIN = "https://fixture.invalid";
@@ -23,7 +25,10 @@ const issue = (result: Awaited<ReturnType<typeof read>>, id: string) => {
   return row;
 };
 
-function fixture(t: TestContext, options: { unknownItem?: boolean; tombstoneEvidence?: boolean } = {}): ResourcesFamily {
+function fixture(
+  t: TestContext,
+  options: { unknownItem?: boolean; tombstoneEvidence?: boolean } = {}
+): ResourcesFamily {
   let current = "";
   let deleted = false;
   const row = (id: string) => ({ object: "record", id, instance_id: STORE, stream: "items" });
@@ -31,10 +36,12 @@ function fixture(t: TestContext, options: { unknownItem?: boolean; tombstoneEvid
     const url = new URL(input);
     assert.equal(url.origin, ORIGIN);
     if (url.href === `${RECORDS}/seed`) {
-      return Promise.resolve(Response.json({
-        ...row("seed"),
-        ...(options.unknownItem && { evidence: [{}] }),
-      }));
+      return Promise.resolve(
+        Response.json({
+          ...row("seed"),
+          ...(options.unknownItem && { evidence: [{}] }),
+        })
+      );
     }
     assert.equal(`${url.origin}${url.pathname}`, RECORDS);
     assert.ok(current);
@@ -44,9 +51,11 @@ function fixture(t: TestContext, options: { unknownItem?: boolean; tombstoneEvid
     }
     assert.equal(url.searchParams.get("changes_since"), "complete-fixture-page");
     assert.equal(deleted, true);
-    return Promise.resolve(Response.json({
-      data: [{ ...row(current), deleted: true, ...(options.tombstoneEvidence && { evidence: [] }) }],
-    }));
+    return Promise.resolve(
+      Response.json({
+        data: [{ ...row(current), deleted: true, ...(options.tombstoneEvidence && { evidence: [] }) }],
+      })
+    );
   });
   return {
     kind: "resources",
@@ -135,6 +144,6 @@ test("changed triggers are literal Core or unconditional, and the reply comparis
   assert.equal(erasure.coreLine, 1650);
   const comparison = "RS-32/staged-current-schema-does-not-affect-denial";
   assert.ok(clauseById("4.7-18")?.caseIds.includes(comparison));
-  assert.match(clauseById("4.7-18")?.gapNote ?? "", /reply-equality duty, RS-32a, not the lookup-order duty, RS-32b/u);
+  assert.match(clauseById("4.7-18")?.gapNote ?? "", REPLY_EQUALITY_NOTE);
   assert.equal(caseRole(comparison), "resource-server");
 });

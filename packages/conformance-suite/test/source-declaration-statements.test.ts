@@ -14,6 +14,13 @@ import { requirementRecord } from "../src/requirements/records/index.ts";
 import { SOURCE_ARTIFACT_CASES } from "../src/source/family.ts";
 import { registeredFamilyCases } from "../src/tests/family-registry.ts";
 
+function byCodeUnit(a: string, b: string): number {
+  if (a < b) {
+    return -1;
+  }
+  return a > b ? 1 : 0;
+}
+
 const expected = [
   { id: "5.R868-1", line: 868, reason: "separate members by construction" },
   { id: "S12-predicate-based-grant-scoping-3", line: 2890, reason: "design preference" },
@@ -53,7 +60,10 @@ function signed(requirementIds: readonly string[], checksum = subjectSha256(pins
     issuedAt: "2026-11-01T00:00:00Z",
     expiresAt: "2027-11-01T00:00:00Z",
   };
-  return { ...fields, signature: sign(null, Buffer.from(statementPayload(fields)), keys.privateKey).toString("base64") };
+  return {
+    ...fields,
+    signature: sign(null, Buffer.from(statementPayload(fields)), keys.privateKey).toString("base64"),
+  };
 }
 
 test("the four source Core records plan and render as signed-statement slots", () => {
@@ -74,7 +84,11 @@ test("the four source Core records plan and render as signed-statement slots", (
     const label = `Needs the implementer's signed statement · ${id} · Core line ${line}\n`;
     const start = rendered.indexOf(label);
     assert.ok(start >= 0, id);
-    const block = rendered.slice(start + label.length).split("\n").slice(0, 2).join("\n");
+    const block = rendered
+      .slice(start + label.length)
+      .split("\n")
+      .slice(0, 2)
+      .join("\n");
     assert.ok(block.includes(requirementRecord(id).text), id);
     assert.ok(block.includes(reason), id);
   }
@@ -106,7 +120,10 @@ test("the source slots close for the assessed subject, not another subject or an
     ],
   });
   const screened = screenAttestations(report, [signed([...ids, hardItem.requirement.id])], context);
-  assert.deepEqual(screened.slots.map(({ requirementId }) => requirementId).sort(), [...ids].sort());
+  assert.deepEqual(
+    screened.slots.map(({ requirementId }) => requirementId).sort(byCodeUnit),
+    [...ids].sort(byCodeUnit)
+  );
   assert.ok(screened.slots.every(({ label }) => label === "Attested, not reviewed"));
   assert.equal(screened.accepted[0]?.refusedSlots[0]?.reason, "executable-observation-required");
   assert.deepEqual(screened.report.records, report.records);
@@ -131,10 +148,10 @@ test("admission lists missing source statements as pending without making the SH
   const [source] = decision.roles;
   assert.ok(source && "pendingStatements" in source);
   assert.ok(Array.isArray(source.pendingStatements));
-  assert.deepEqual([...source.pendingStatements].sort(), [...ids].sort());
+  assert.deepEqual([...source.pendingStatements].sort(byCodeUnit), [...ids].sort(byCodeUnit));
   const pending = source.registered.blockers.find(({ reason }) => reason.startsWith("Pending, not failed"));
   assert.deepEqual(
-    [...(pending?.requirementIds ?? [])].sort(),
-    ids.filter((id) => id !== "S12-predicate-based-grant-scoping-3").sort()
+    [...(pending?.requirementIds ?? [])].sort(byCodeUnit),
+    ids.filter((id) => id !== "S12-predicate-based-grant-scoping-3").sort(byCodeUnit)
   );
 });

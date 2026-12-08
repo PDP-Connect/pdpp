@@ -88,7 +88,7 @@ Still Fail from the old report (18): 6.11-14, 6.R1202-1, 6.11-17, AS-27b, AS-2a,
    per-stream `views[].id` is accepted at issuance, then the review answers "selection preset 'basic' is not defined by the
    retained snapshot" and "view 'chronological' is not defined for this source" (also "view 'summary' ..."). Core 1096 and
    1187 make both protocol-enforced. A valid request that uses a view or preset therefore never reaches review, which fails
-   the controls of AS-27b, AS-2a, AS-53 (6.14-*, 6.15-*) and AS-12. The old report's reasons "`minimum` refused under the Core
+   the controls of AS-27b, AS-2a, AS-53 (6.14-_, 6.15-_) and AS-12. The old report's reasons "`minimum` refused under the Core
    detail type" and "time bounds at millisecond precision" are gone: a `minimum` and a one-nanosecond time range are now
    accepted and reach review when sent without a view.
 2. **No grant-lifecycle type.** The metadata does not advertise `https://pdpp.dev/grant-lifecycle` (AS-33, 7.22-1). Core 1804:
@@ -105,24 +105,24 @@ AS-51a, AS-51b); canonical resource keys (AS-11a, AS-11c); a declaration that na
 
 ## What stays Not verified, and why
 
-| Records | Missing input | Why the deployment cannot supply it |
-| ------: | ------------- | ----------------------------------- |
-| 108 | Isolated lifecycle deployment and failure domains | no crash, restart or clock control |
-| 47 | Owner-ending and erasure-history operation | the run supplies no owner ending that records an erasure history; `/pdpp/v1/revoke` takes a disposition but the cases need more than it returns |
-| 24 | Owner interaction location | the owner review refused the request (see Fail 1) |
-| 24 | Isolated requester metadata and trust control | no such control |
-| 24 + 22 | RS-to-AS introspection capture; separated resource fixture | AS and RS are co-located in one process |
-| 20 | Owner choices on the consent surface | Account forwards only instance choices and the review digest |
-| 20 | A client response that carries freshness | not observed in this run |
-| 17 | Approved client grant for the case's synthetic selection | a second-instance grant is refused |
-| 16 | Owner narrowing control | Account's consent routes forward instance choices only |
-| 13 | An owner review of the pending request | the review answered 400 for a preset or view the server does not read (Fail 1) |
-| 13 | Isolated owner eligibility control | no such control |
-| 12 | Rendered owner disclosure | the consent page opens only from Context Gateway |
-| 12 | Representative sessions | none |
-| 11 | Owner language choice | Account's consent routes take none |
-| 10 | Exact retained declaration read-back | the server publishes no route returning the accepted document |
-| 10 | Registered confidential client | the server registers public clients only |
+| Records | Missing input                                              | Why the deployment cannot supply it                                                                                                             |
+| ------: | ---------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+|     108 | Isolated lifecycle deployment and failure domains          | no crash, restart or clock control                                                                                                              |
+|      47 | Owner-ending and erasure-history operation                 | the run supplies no owner ending that records an erasure history; `/pdpp/v1/revoke` takes a disposition but the cases need more than it returns |
+|      24 | Owner interaction location                                 | the owner review refused the request (see Fail 1)                                                                                               |
+|      24 | Isolated requester metadata and trust control              | no such control                                                                                                                                 |
+| 24 + 22 | RS-to-AS introspection capture; separated resource fixture | AS and RS are co-located in one process                                                                                                         |
+|      20 | Owner choices on the consent surface                       | Account forwards only instance choices and the review digest                                                                                    |
+|      20 | A client response that carries freshness                   | not observed in this run                                                                                                                        |
+|      17 | Approved client grant for the case's synthetic selection   | a second-instance grant is refused                                                                                                              |
+|      16 | Owner narrowing control                                    | Account's consent routes forward instance choices only                                                                                          |
+|      13 | An owner review of the pending request                     | the review answered 400 for a preset or view the server does not read (Fail 1)                                                                  |
+|      13 | Isolated owner eligibility control                         | no such control                                                                                                                                 |
+|      12 | Rendered owner disclosure                                  | the consent page opens only from Context Gateway                                                                                                |
+|      12 | Representative sessions                                    | none                                                                                                                                            |
+|      11 | Owner language choice                                      | Account's consent routes take none                                                                                                              |
+|      10 | Exact retained declaration read-back                       | the server publishes no route returning the accepted document                                                                                   |
+|      10 | Registered confidential client                             | the server registers public clients only                                                                                                        |
 
 The 25 suite-caused Not verified are the suite's: records written for a separated AS and RS whose planned Core condition the
 co-located topology does not decide, and a few where a case passed without recording the exchange that decides a clause.
