@@ -458,6 +458,7 @@ export async function startResourceStandIn(
 
   return {
     kind: "resources",
+    profileTokenKindProbes: [],
     resource: frontUrl,
     protectedUrl: `${frontUrl}${QUERY_BASE}/streams`,
     queryBase: `${frontUrl}${QUERY_BASE}`,

@@ -130,6 +130,13 @@ instance IDs for the whole stream under that grant. Keep visibility stable while
 the walk runs so a premature terminal page can be distinguished from missing
 fixture evidence.
 
+For token-kind metadata, supply `resources.profileTokenKindProbes` from the
+deployment's profile inventory, independently of its metadata document. Use
+an empty array for a Core-only resource. For each implemented profile kind,
+provide an authorized synthetic bearer and a protected read-only profile path
+relative to the Core query base. Without this inventory the case can still
+report an observed omission of a Core kind, and the full list remains unverified.
+
 Set `multiInstanceOwnerNamespaceDisposable` only when the whole namespace reachable by the fixture's owner credential is disposable, including unlisted records. The fan-in case requires this declaration before sending any owner DELETE.
 
 Provide `recordOperatorFixture(semantics)` only for an independently provisioned

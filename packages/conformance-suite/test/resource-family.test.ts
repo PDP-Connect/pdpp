@@ -130,6 +130,7 @@ const SYNC_INSERT_MISSING = [
  * request instead of refusing it refuses neither name, so RS-32a (two refusals alike) has no refusal to compare.
  */
 const ALSO_FAILS: Readonly<Partial<Record<ResourceFault, readonly string[]>>> = {
+  [FAMILY_AUDIT_PROOFS.tokenKindMetadata.defect]: [FAMILY_AUDIT_PROOFS.tokenKindMetadata.record],
   [FAMILY_AUDIT_PROOFS.freshness.defect]: [FAMILY_AUDIT_PROOFS.freshness.record],
   [FAMILY_AUDIT_PROOFS.ownerDelete.defect]: [FAMILY_AUDIT_PROOFS.ownerDelete.record],
   [FAMILY_AUDIT_PROOFS.ownerDelete.singleInstanceDefect]: [FAMILY_AUDIT_PROOFS.ownerDelete.record],

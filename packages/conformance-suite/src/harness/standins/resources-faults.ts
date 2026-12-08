@@ -681,6 +681,17 @@ export const FAULTS: Readonly<Record<ResourceFault, Fault>> = {
       ? withJson(reply, { ...parsed(reply), pdpp_token_kinds_supported: ["client"] })
       : undefined,
 
+  "advertise-unimplemented-profile-kind": ({ exchange, reply }) => {
+    const document = parsed(reply);
+    const kinds = document.pdpp_token_kinds_supported;
+    return exchange.path.startsWith(METADATA_PATH) && reply.status === 200 && Array.isArray(kinds)
+      ? withJson(reply, {
+          ...document,
+          pdpp_token_kinds_supported: [...kinds, "urn:example:pdpp:unimplemented-token-kind"],
+        })
+      : undefined;
+  },
+
   // The metadata says owner tokens cannot read through the client query endpoints, though they do with no grant.
   "8.L2046a": ({ exchange, reply }) =>
     exchange.path.startsWith(METADATA_PATH) && reply.status === 200

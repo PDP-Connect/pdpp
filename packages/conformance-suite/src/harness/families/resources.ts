@@ -350,6 +350,16 @@ export interface ResourcesFamily extends ConformanceFamily<"resources", Resource
   } | null>;
   /** Owner bearer for this store, when the adapter issues one. */
   readonly ownerToken?: string;
+  /**
+   * Complete inventory of profile token kinds implemented by this resource, independently of its advertised metadata.
+   * An empty array states that the resource has only Core token kinds. Each profile probe uses a valid, authorized
+   * fixture bearer and a protected, read-only path relative to queryBase.
+   */
+  readonly profileTokenKindProbes?: readonly {
+    readonly kind: string;
+    readonly path: string;
+    readonly token: string;
+  }[];
   /** An ordinary protected endpoint for testing the authentication challenge. */
   readonly protectedUrl: string;
   /** Absolute URL the Core endpoint paths extend, as the adapter declares it (no trailing slash). */
@@ -474,6 +484,7 @@ export type ResourceFault =
   | "8.L2038a"
   | "8.L2044a"
   | "8.L2045a"
+  | "advertise-unimplemented-profile-kind"
   | "8.L2046a"
   | "4.6-5b"
   | "8.L2047a"
@@ -622,6 +633,7 @@ export const RESOURCE_FAULTS = [
   "8.L2038a",
   "8.L2044a",
   "8.L2045a",
+  "advertise-unimplemented-profile-kind",
   "8.L2046a",
   "4.6-5b",
   "8.L2047a",

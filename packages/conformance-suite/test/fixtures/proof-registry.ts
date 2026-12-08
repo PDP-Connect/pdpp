@@ -41,6 +41,7 @@ import { LIFECYCLE_PROOFS } from "./lifecycle-deployment-proofs.ts";
 
 // The focused family tests run these seeds and check the neighboring verdicts.
 export const FAMILY_AUDIT_PROOFS = {
+  tokenKindMetadata: { record: "8.L2045a", defect: "advertise-unimplemented-profile-kind" },
   freshness: { record: "8.L2179a", defect: "empty-client-freshness" },
   ownerDelete: {
     record: "8.L2345c",
