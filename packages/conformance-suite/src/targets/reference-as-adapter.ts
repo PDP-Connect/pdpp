@@ -100,7 +100,10 @@ async function step(name: string, send: () => Promise<Response>): Promise<Respon
 }
 
 async function stepJson<T>(name: string, send: () => Promise<Response>): Promise<T> {
-  const response = await step(name, send);
+  return decodeStepJson(name, await step(name, send));
+}
+
+async function decodeStepJson<T>(name: string, response: Response): Promise<T> {
   try {
     return (await response.json()) as T;
   } catch (error) {
@@ -167,18 +170,6 @@ function errorCodeOf(body: Record<string, unknown> | null): string | undefined {
   }
   const code = (error as { code?: unknown } | null | undefined)?.code;
   return typeof code === "string" ? code : undefined;
-}
-
-/** A request that is plain enough to repeat down the OAuth route without changing its meaning. */
-function isPlainRequest(wanted: GrantRequest): boolean {
-  return (
-    wanted.accessMode === undefined &&
-    wanted.clientClaims === undefined &&
-    wanted.purposeCode === undefined &&
-    wanted.retention === undefined &&
-    wanted.timeConstraint === undefined &&
-    wanted.streams.every((s) => s.view === undefined)
-  );
 }
 
 /** A staged OAuth authorization request: the pending consent and the PKCE secret that will redeem its code. */
@@ -839,16 +830,18 @@ export class ReferenceAsAdapter implements TargetAdapter {
     // again: Section 9 item 15 binds the decision to the reviewed artifact, and
     // the AS rejects an approval that tries to restate it (including a repeated
     // subject_id, which the review step already fixed).
-    const approval = await stepJson<{
-      token?: string;
-      grant_id?: string;
-      grant?: { streams?: { name?: string; fields?: string[]; time_constraint?: unknown }[] };
-    }>("consent approval", () =>
-      postJson(`${this.config.asUrl}/consent/approve`, {
+    const approvalUrl = `${this.config.asUrl}/consent/approve`;
+    const approvalResponse = await step("consent approval", () =>
+      postJson(approvalUrl, {
         request_uri: requestUri,
         ...(revision ? { approval_review_revision: revision } : {}),
       })
     );
+    const approval = await decodeStepJson<{
+      token?: string;
+      grant_id?: string;
+      grant?: { streams?: { name?: string; fields?: string[]; time_constraint?: unknown }[] };
+    }>("consent approval", approvalResponse);
     if (!(approval.token && approval.grant_id)) {
       throw new PreconditionFailed("consent approval returned no token/grant_id");
     }
@@ -885,49 +878,16 @@ export class ReferenceAsAdapter implements TargetAdapter {
       streams: returnedGrantStreams(approval.grant, approval.grant_id) ?? [],
       // Passed through only when the approval response carried a grant body.
       rawGrant: approval.grant,
-      ...(isPlainRequest(wanted) ? await this.tokenEndpointObservation(wanted) : {}),
+      rawGrantExchange: {
+        request: { method: "POST", url: approvalUrl, headerNames: ["content-type", "accept"] },
+        status: approvalResponse.status,
+      },
     };
   }
 
-  /**
-   * What the token endpoint returned for a request of this shape.
-   *
-   * The consent-approval route that carries the grant artifact (`rawGrant`)
-   * hands back the token itself, so it never touches the token endpoint. The
-   * authorization-code route is the one that does. A single grant cannot take
-   * both routes, so this repeats the SAME request down the code route and
-   * reports that route's token response. It is evidence about the token
-   * endpoint's behavior for this request shape, not about this grant's own
-   * token; the grant it creates is discarded. Any step that does not complete
-   * yields nothing, and the cases then Not verified rather than judge.
-   */
-  private async tokenEndpointObservation(
-    wanted: GrantRequest
-  ): Promise<{ tokenResponseBody?: unknown; tokenResponseHeaders?: Record<string, string> }> {
-    try {
-      const started = await this.startOAuthRequest(wanted);
-      if ("status" in started) {
-        return {};
-      }
-      const reviewed = await this.reviewPending(started.requestUri);
-      if ("status" in reviewed) {
-        return {};
-      }
-      const approved = await this.approveAndRedeem(started, reviewed.revision);
-      if ("status" in approved || !approved.grant) {
-        return {};
-      }
-      return {
-        ...(approved.grant.tokenResponseBody === undefined
-          ? {}
-          : { tokenResponseBody: approved.grant.tokenResponseBody }),
-        ...(approved.grant.tokenResponseHeaders === undefined
-          ? {}
-          : { tokenResponseHeaders: { ...approved.grant.tokenResponseHeaders } }),
-      };
-    } catch {
-      return {};
-    }
+  async issueGrantByAuthorizationCode(wanted: GrantRequest): Promise<IssuedGrant | null> {
+    const staged = await this.stageApproval(wanted);
+    return staged?.approve(staged.reviewRevision) ?? null;
   }
 
   /** One owner bearer for the run's data arrangement (writes and blob staging). */

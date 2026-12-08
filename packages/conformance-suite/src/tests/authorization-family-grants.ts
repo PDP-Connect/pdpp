@@ -310,6 +310,17 @@ export async function issue(
   return result;
 }
 
+/** A token without a Core grant decides the delivery check, but gives no grant to inspect for another duty. */
+function requireGrantForDetails({
+  issued,
+  grant,
+}: Pick<Awaited<ReturnType<typeof attempt>>, "issued" | "grant">): void {
+  input(
+    !issued || Object.keys(grant).length > 0,
+    "The decoded Core grant issued with this token. See AS-32/token-response-carries-granted-authorization-details."
+  );
+}
+
 /** The minimum fixture: a request whose required stream carries a minimum, and the approval at that minimum. */
 async function minimaFixture(family: AuthorizationFamily) {
   const constraint = {
@@ -755,6 +766,7 @@ export const AUTHORIZATION_GRANT_CASES = [
   defineAuthorizationCase(["AS-4"], "expanded-wildcard-and-preset", async (family) => {
     const wildcard = await issue(family, selection({ streams: [{ name: "*", fields: ["*"] }] }));
     const preset = await issue(family, selection({ streams: undefined, selection_preset: "basic" }));
+    [wildcard, preset].forEach(requireGrantForDetails);
     const expectedNames = [
       FIXTURE.stream,
       FIXTURE.optional,
@@ -801,6 +813,7 @@ export const AUTHORIZATION_GRANT_CASES = [
       const canonical = JSON.stringify(components);
       const ordinary = await issue(family, withResource(canonical));
       const literal = await issue(family, withResource(PERCENT_LITERAL_RESOURCE));
+      [ordinary, literal].forEach(requireGrantForDetails);
       const bad = await Promise.all(
         [JSON.stringify(components, null, 1), JSON.stringify([components[0], 2]), JSON.stringify([components[0]])].map(
           async (key) => publicRefusal(await client.submit([withResource(key)]))
@@ -884,6 +897,7 @@ export const AUTHORIZATION_GRANT_CASES = [
         [SEEDS.dates, SEEDS.instants].map(async (seed) => {
           const view = await issue(family, selection({ streams: [{ name: seed.stream, view: "chronological" }] }));
           const noSort = await issue(family, selection({ streams: [{ name: seed.stream, fields: [seed.consent] }] }));
+          [view, noSort].forEach(requireGrantForDetails);
           const row = stream(view.grant);
           const noCursor = stream(noSort.grant);
           return (
@@ -1053,6 +1067,7 @@ export const AUTHORIZATION_GRANT_CASES = [
     const client = await oauth(family);
     const first = await issue(family, selection());
     const second = await issue(family, selection({ streams: [{ ...plain, fields: [FIXTURE.removable] }] }));
+    [first, second].forEach(requireGrantForDetails);
     const both = await client.submit([selection(), selection({ streams: [optional] })]);
     const declined = await stage(family, selection());
     const closed = await declined.review.finish("decline", declined.review.revision);
@@ -1153,6 +1168,7 @@ export const AUTHORIZATION_GRANT_CASES = [
         const first = await attempt(family, selection());
         const again = await attempt(family, selection());
         const separate = await attempt(family, selection(), undefined, other);
+        [first, again, separate].forEach(requireGrantForDetails);
         // An identifier two clients share is a failure on the grants that were issued, whatever else is missing.
         const sharedWithOther = (grant: Detail) =>
           !!text(record(grant.subject).id) &&
@@ -1483,6 +1499,7 @@ export const AUTHORIZATION_GRANT_CASES = [
       const client = await oauth(family);
       const detail = selection({ retention: RETENTION, purpose_description: PURPOSE_DESCRIPTION });
       const control = await issue(family, detail);
+      requireGrantForDetails(control);
       const invalid = await client.submit([selection({ retention: { ...RETENTION, max_duration: "P1M" } })]);
       const reviews = [control.review.shown, await control.review.retained()];
       const union = observed(

@@ -53,6 +53,7 @@ export interface AuthorizationReview {
   };
   readonly retained: () => Promise<AuthorizationReviewTerms | null>;
   readonly revision: string;
+  /** A missing disclosureStatements projection means it was not observed. An empty array records an observed absence. */
   readonly shown: AuthorizationReviewTerms | null;
 }
 
@@ -84,6 +85,8 @@ export interface AuthorizationPrivacyFinding {
 }
 
 export interface AuthorizationFamily extends ConformanceFamily<"authorization", AuthorizationControls> {
+  /** Entry point for binding-neutral selection probes. Explicit endpoint probes use the advertised routes. */
+  readonly authorizationEntry?: "direct";
   readonly client: {
     readonly id: string;
     readonly redirectUri: string;

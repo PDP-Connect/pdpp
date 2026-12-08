@@ -1371,6 +1371,9 @@ export interface TargetAdapter {
    */
   issueGrant: (request: GrantRequest) => Promise<IssuedGrant | null>;
 
+  /** Arrange a grant through OAuth code redemption when the general grant setup uses a different route. */
+  issueGrantByAuthorizationCode?: (request: GrantRequest) => Promise<IssuedGrant | null>;
+
   /**
    * Arrange a client grant listing two instance handles for one `mutable_state`
    * stream, with interleaved cursor values, some missing cursor values and more

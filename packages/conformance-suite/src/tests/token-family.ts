@@ -260,9 +260,9 @@ async function oauth(family: CapturingTokenFamily) {
         state,
         authorization_details: JSON.stringify(details),
       };
-      // Core makes PAR a SHOULD: start the request the way the server advertises.
+      // Token probes can arrange grants using direct authorization. The authorization family tests PAR itself.
       let query: Record<string, string> = parameters;
-      if (text(document.pushed_authorization_request_endpoint)) {
+      if (family.authorizationEntry !== "direct" && text(document.pushed_authorization_request_endpoint)) {
         const pushed = await post("pushed_authorization_request_endpoint", parameters);
         input(pushed.status === 201, "Accepted pushed authorization request");
         const uri = input(text(object(pushed.json).request_uri), "PAR request URI");
@@ -331,7 +331,7 @@ async function issue(family: TokenLifecycleFamily, as: OAuth, singleUse = false,
     token: input(text(body.access_token), "First access token"),
     refresh: text(body.refresh_token),
     grant,
-    id: input(text(grant.grant_id), "Issued grant ID"),
+    id: input(text(grant.grant_id) ?? family.legacyGrantIdForSetup?.(body), "Grant ID issued with the access token"),
     details,
     body,
     headers: response.headers,

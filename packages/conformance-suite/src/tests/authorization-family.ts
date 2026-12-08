@@ -144,13 +144,13 @@ export const AUTHORIZATION_CASES: readonly FamilyCase<"authorization">[] = [
         const shownDescription = review?.shown?.purposeDescription;
         const boundCode = review?.shown?.purposeCode;
         const acceptance = observed(
-          "Pushed request for a purpose outside Appendix A",
+          "Authorization request for a purpose outside Appendix A",
           allowed,
           "A complete purpose with its description was accepted.",
           "The AS rejected a complete purpose solely because its code is outside Appendix A."
         );
         const refusals = observed(
-          "Pushed requests that omit or blank the description",
+          "Authorization requests that omit or blank the description",
           missing && blank,
           "Omitted and blank descriptions were refused.",
           "The AS accepted a purpose outside Appendix A without its required description."

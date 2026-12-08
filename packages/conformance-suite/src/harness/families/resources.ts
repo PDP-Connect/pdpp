@@ -354,6 +354,8 @@ export interface ResourcesFamily extends ConformanceFamily<"resources", Resource
   readonly protectedUrl: string;
   /** Absolute URL the Core endpoint paths extend, as the adapter declares it (no trailing slash). */
   readonly queryBase: string;
+  /** Select and confirm Core HTTP 0.1 for ordinary probes on a server that also serves another contract. */
+  readonly requireCoreVersion?: true;
   /** Resource identifier, used to derive the RFC 9728 metadata location. */
   readonly resource: string;
 }

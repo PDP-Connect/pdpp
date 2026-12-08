@@ -10,10 +10,13 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { PreconditionFailed } from "../src/harness/adapter.ts";
-import { MissingFamilyInput } from "../src/harness/runner.ts";
+import { MissingFamilyInput, runFamilyAssertions } from "../src/harness/runner.ts";
 import { DataConnectFamilies, reviewTerms } from "../src/targets/data-connect-families.ts";
 import { startAliasRelay } from "../src/targets/data-connect-relay.ts";
 import { withDataConnectFamilies } from "../src/targets/data-connect-target.ts";
+import { oauth, selection } from "../src/tests/authorization-family-support.ts";
+import { RESOURCE_CASES } from "../src/tests/resource-family.ts";
+import { TOKEN_LIFECYCLE_CASES } from "../src/tests/token-family.ts";
 
 const AS = "http://as.test";
 const RS = "http://rs.test";
@@ -124,6 +127,116 @@ test("the families supply authorization, tokens and resources, and name no heldD
   }
 });
 
+test("ordinary authorization probes can use direct RAR while explicit PAR probes still see its refusal", async () => {
+  const product = fakeProduct();
+  const send: typeof fetch = async (input, init) => {
+    const request = input instanceof Request ? input : new Request(input, init);
+    const url = new URL(request.url);
+    if (url.pathname === "/.well-known/oauth-authorization-server") {
+      return reply({
+        authorization_endpoint: `${AS}/oauth/authorize`,
+        pushed_authorization_request_endpoint: `${AS}/oauth/par`,
+      });
+    }
+    if (url.pathname === "/oauth/par") {
+      return reply({ error: "invalid_request" }, 400);
+    }
+    if (url.pathname === "/oauth/authorize") {
+      const details = JSON.parse(url.searchParams.get("authorization_details") ?? "[]");
+      if (details[0]?.type !== "https://pdpp.dev/data-access") {
+        return reply({ error: "invalid_authorization_details" }, 400);
+      }
+      return new Response(null, { status: 302, headers: { location: `${AS}/consent?request_uri=urn:par:1` } });
+    }
+    return product.send(request);
+  };
+  const supply = new DataConnectFamilies(config(send));
+  try {
+    const { authorization } = await supply.start();
+    assert.ok(authorization);
+    const client = await oauth(authorization);
+    const ordinary = await client.stage([selection()]);
+    assert.equal(ordinary.response.status, 201);
+    assert.equal((await ordinary.open()).headers.get("location"), `${AS}/consent?request_uri=urn:par:1`);
+    assert.equal((await client.submit([{ type: "unsupported" }])).status, 400);
+    assert.equal(client.pushedRequests, true);
+    assert.equal((await client.push([selection()])).status, 400);
+  } finally {
+    await supply.stop();
+  }
+});
+
+test("token cases redeem the code after owner review even when the grant ID is only a separate wire member", async () => {
+  const product = fakeProduct();
+  const callback = "http://127.0.0.1/conformance-callback";
+  let state: string | null = null;
+  let reviewed = false;
+  let redemptions = 0;
+  const send: typeof fetch = async (input, init) => {
+    const request = input instanceof Request ? input : new Request(input, init);
+    const url = new URL(request.url);
+    switch (url.pathname) {
+      case "/.well-known/oauth-authorization-server":
+        return reply({
+          authorization_endpoint: `${AS}/oauth/authorize`,
+          pushed_authorization_request_endpoint: `${AS}/oauth/par`,
+          token_endpoint: `${AS}/oauth/token`,
+        });
+      case "/oauth/par":
+        return reply({ error: "invalid_request" }, 400);
+      case "/oauth/authorize":
+        assert.equal(request.redirect, "manual");
+        assert.equal(url.searchParams.get("redirect_uri"), callback);
+        state = url.searchParams.get("state");
+        assert.ok(state && url.searchParams.has("code_challenge"));
+        return new Response(null, { status: 302, headers: { location: "/consent?request_uri=urn:par:1" } });
+      case "/consent/review":
+        reviewed = true;
+        assert.deepEqual(await request.json(), { request_uri: "urn:par:1", subject_id: "subject_x" });
+        return reply({ approval_review_revision: "reviewed-revision" });
+      case "/consent/approve":
+        assert.ok(reviewed);
+        assert.deepEqual(await request.json(), {
+          request_uri: "urn:par:1",
+          approval_review_revision: "reviewed-revision",
+        });
+        return new Response(null, {
+          status: 302,
+          headers: { location: `${callback}?${new URLSearchParams({ code: "fixture-code", state: state ?? "" })}` },
+        });
+      case "/oauth/token": {
+        const form = new URLSearchParams(await request.clone().text());
+        if (form.get("grant_type") !== "authorization_code") {
+          break;
+        }
+        assert.equal(form.get("code"), "fixture-code");
+        assert.ok(form.get("code_verifier"));
+        redemptions += 1;
+        return redemptions === 1
+          ? reply({ access_token: "fixture-access", grant_id: "fixture-grant" })
+          : reply({ error: "invalid_grant" }, 400);
+      }
+      default:
+        break;
+    }
+    return product.send(request);
+  };
+  const supply = new DataConnectFamilies(config(send));
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = send;
+  try {
+    const families = await supply.start();
+    const replay = TOKEN_LIFECYCLE_CASES.find(({ caseId }) => caseId.includes("token-family-code-replay-refused"));
+    assert.ok(replay);
+    const results = await runFamilyAssertions(replay, { families });
+    assert.equal(redemptions, 2);
+    assert.equal(results.find(({ caseId }) => caseId.endsWith("@S10-token-security-12"))?.outcome, "pass");
+  } finally {
+    globalThis.fetch = originalFetch;
+    await supply.stop();
+  }
+});
+
 test("the token family retains the HTTP status with the introspection body", async () => {
   const product = fakeProduct();
   product.control.introspectionStatus = 401;
@@ -220,6 +333,54 @@ test("the relay rewrites the resource metadata origin in WWW-Authenticate and pr
     assert.equal(response.headers.get("set-cookie"), "session=untouched; HttpOnly");
   } finally {
     await relay.stop();
+  }
+});
+
+test("protected resource metadata names the same endpoint through the relay", async () => {
+  const relay = await startAliasRelay(RS, async () =>
+    Response.json({
+      resource: RS,
+      pdpp_core_query_base: `${RS}/v1`,
+      authorization_servers: [AS],
+    })
+  );
+  try {
+    const metadata = await fetch(`${relay.origin}/.well-known/oauth-protected-resource`);
+    assert.deepEqual(await metadata.json(), {
+      resource: relay.origin,
+      pdpp_core_query_base: `${relay.origin}/v1`,
+      authorization_servers: [AS],
+    });
+  } finally {
+    await relay.stop();
+  }
+});
+
+test("resource probes cannot judge the other contract that DataConnect serves by default", async () => {
+  const product = fakeProduct();
+  const requestVersions: (string | null)[] = [];
+  const send: typeof fetch = async (input, init) => {
+    const request = input instanceof Request ? input : new Request(input, init);
+    if (new URL(request.url).pathname === "/v1/streams/notes/records") {
+      const version = request.headers.get("PDPP-Version");
+      requestVersions.push(version);
+      return version === "0.1"
+        ? Response.json({ error: { code: "unsupported_version" } }, { status: 400 })
+        : Response.json({ data: [{ data: { title: "Legacy shape" } }] }, { headers: { "PDPP-Version": "2026-04-06" } });
+    }
+    return product.send(request);
+  };
+  const supply = new DataConnectFamilies(config(send));
+  try {
+    const families = await supply.start();
+    const sparseRead = RESOURCE_CASES.find(({ caseId }) => caseId.endsWith("/required-fields-survive-narrowing"));
+    assert.ok(sparseRead);
+    const [result] = await runFamilyAssertions(sparseRead, { families });
+    assert.equal(result?.outcome, "not-verified");
+    assert.ok(result.blockedBy?.includes("RS-11/http-contract-confirmation-on-read"));
+    assert.deepEqual(requestVersions, ["0.1"]);
+  } finally {
+    await supply.stop();
   }
 });
 

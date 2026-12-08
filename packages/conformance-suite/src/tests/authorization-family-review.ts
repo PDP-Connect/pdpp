@@ -342,8 +342,14 @@ export const AUTHORIZATION_REVIEW_CASES = [
         ];
         const limited = await reviewFrom(family, await client.direct([selection({ retention: RETENTION })]));
         const unlimited = await reviewFrom(family, await client.direct([selection()]));
-        const limitedRows = limited.shown?.disclosureStatements ?? [];
-        const unlimitedRows = unlimited.shown?.disclosureStatements ?? [];
+        const limitedRows = input(
+          limited.shown?.disclosureStatements,
+          "Captured rendered owner disclosure for the grant with a retention limit"
+        );
+        const unlimitedRows = input(
+          unlimited.shown?.disclosureStatements,
+          "Captured rendered owner disclosure for the grant without a retention limit"
+        );
         const present = (rows: typeof limitedRows, facet: string) =>
           rows.some((row) => row.facet === facet && row.text.trim() !== "");
         // Each record's verdict is observed on the final review; the evidence names the facets shown, never their text.
@@ -569,7 +575,10 @@ export const AUTHORIZATION_REVIEW_CASES = [
     async (family) => {
       const client = await oauth(family);
       const review = await reviewFrom(family, await client.direct([selection()]));
-      const rows = review.shown?.disclosureStatements ?? [];
+      const rows = input(
+        review.shown?.disclosureStatements,
+        "Captured rendered owner disclosure for independent recipients and processors"
+      );
       return observed(
         "Final owner review for ordinary access",
         rows.some(

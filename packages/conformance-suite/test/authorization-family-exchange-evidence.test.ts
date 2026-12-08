@@ -68,3 +68,32 @@ test("authorization evidence refuses a Pass when only the control exchange was d
   assert.equal(withExchangeEvidence(verdict, await exchangeEvidence(decoded, opaque)).outcome, "not-verified");
   assert.equal(withExchangeEvidence(verdict, await exchangeEvidence(decoded, undefined)).outcome, "not-verified");
 });
+
+test("a structured approval artifact cannot prove the owner disclosure was absent", async () => {
+  await Promise.all(
+    ["-post-ending-disclosure", "-independent-recipient-disclosure"].map(async (slug) => {
+      const standIn = createAuthorizationStandIn();
+      const { review } = standIn;
+      assert.ok(review);
+      const authorization = {
+        ...standIn,
+        async review(...args: Parameters<typeof review>) {
+          const rendered = await review(...args);
+          if (!rendered?.shown) {
+            return rendered;
+          }
+          const { disclosureStatements: _disclosures, ...shown } = rendered.shown;
+          const { renderedHtml: _html, ...artifactOnly } = rendered;
+          return { ...artifactOnly, shown };
+        },
+      };
+      const testCase = AUTHORIZATION_CASES.find(({ caseId }) => caseId.endsWith(slug));
+      assert.ok(testCase);
+      const [verdict] = await runFamilyAssertions(testCase, { families: { authorization } });
+      assert.equal(verdict?.outcome, "not-verified");
+      assert.ok(verdict.missingInput.includes("rendered owner disclosure"));
+      const [control] = await runFamilyAssertions(testCase, { families: { authorization: standIn } });
+      assert.equal(control?.outcome, "pass");
+    })
+  );
+});

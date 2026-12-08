@@ -3,6 +3,7 @@
 //
 // Sub-area 1: endpoints, grant enforcement, request shape, errors, API versioning and metadata.
 
+import { PreconditionFailed } from "../harness/adapter.ts";
 import type { ResourcesFamily } from "../harness/families/resources.ts";
 import {
   FIELD_ORDER_PROBE_LIMIT,
@@ -10,9 +11,11 @@ import {
   UNHELD_RECORD_PROBE_ID,
   UNISSUED_TOKEN_PROBE,
 } from "../harness/families/resources.ts";
+import type { PdppResponse } from "../harness/http.ts";
 import { isNonDecision, resolveResponseLink } from "../harness/http.ts";
 import { captureBodyShape } from "../harness/http-evidence-shape.ts";
 import type { FamilyCase } from "../harness/runner.ts";
+import { MissingFamilyInput } from "../harness/runner.ts";
 import type { AssertionOutcome } from "../report/result.ts";
 import {
   dataOf,
@@ -681,7 +684,7 @@ const versioning = defineCase(
     ]);
     const path = `/streams/${names.primary}/records`;
     const absentSeen = new Observation("PDPP-Version absent on a client read", true);
-    const absent = await absentSeen.get(family, path, { token, query: { limit: "1" } });
+    const absent = await absentSeen.get(family, path, { token, observeVersion: true, query: { limit: "1" } });
     absentSeen.expectResponse(
       absent,
       absent.status === 200 && absent.headers.get("pdpp-version") === "0.1",
@@ -693,6 +696,7 @@ const versioning = defineCase(
     const exactSeen = new Observation("PDPP-Version 0.1 on a client read", true);
     const exact = await exactSeen.get(family, path, {
       token,
+      observeVersion: true,
       headers: { "PDPP-Version": "0.1" },
       query: { limit: "1" },
     });
@@ -704,8 +708,9 @@ const versioning = defineCase(
       "A protocol decision for the exact resource-server reply"
     );
 
-    // An alias is refused by the reply's code, its param, and the absence of a selected contract. Each is its own
-    // observation over the same reply, and the disclosure check reads the reply's body only.
+    // These identifiers cannot select 0.1. A server may support one as a distinct contract.
+    const alternate = new Observation("Exact selection or refusal of alternate HTTP contracts", true);
+    const identity = new Observation("Alternate HTTP contract identifiers do not select 0.1", true);
     const aliasCode = new Observation("PDPP-Version aliases refused as unsupported_version", true);
     const aliasParam = new Observation("PDPP-Version aliases refused with param PDPP-Version", true);
     const aliasFallback = new Observation("PDPP-Version aliases served without a selected contract", true);
@@ -714,10 +719,32 @@ const versioning = defineCase(
       // biome-ignore lint/performance/noAwaitInLoops: each alias is one exchange, made in the probe order.
       const response = await aliasCode.get(family, path, {
         token,
+        observeVersion: true,
         headers: { "PDPP-Version": alias },
         query: { limit: "1" },
       });
       const error = errorOf(response);
+      const selected = response.headers.get("pdpp-version");
+      const exactAlternate = selected === alias && error.code !== "unsupported_version";
+      alternate.adopt(aliasCode, response);
+      alternate.expectResponse(
+        response,
+        exactAlternate || (response.status === 400 && error.code === "unsupported_version" && selected === null),
+        `${alias} selected its own contract or was refused without selection.`,
+        `${alias} was neither selected exactly nor refused as unsupported without selection.`,
+        "A protocol decision for the alternate HTTP contract"
+      );
+      identity.adopt(aliasCode, response);
+      identity.expectResponse(
+        response,
+        exactAlternate || (response.status === 400 && selected === null),
+        `${alias} did not select a different contract.`,
+        `${alias} was substituted with another contract or was served without confirming the selected identifier.`,
+        "A protocol decision for the alternate HTTP contract identifier"
+      );
+      if (exactAlternate) {
+        continue;
+      }
       aliasCode.expectResponse(
         response,
         response.status === 400 && error.code === "unsupported_version",
@@ -756,6 +783,7 @@ const versioning = defineCase(
       // biome-ignore lint/performance/noAwaitInLoops: each malformed value is one exchange, made in the probe order.
       const response = await malformedSeen.get(family, path, {
         token,
+        observeVersion: true,
         headers: { "PDPP-Version": malformed },
         query: { limit: "1" },
       });
@@ -779,6 +807,7 @@ const versioning = defineCase(
     const main = new Observation("PDPP-Version on refused and metadata reads", true);
     const refused = await main.get(family, `/streams/${names.unrelated}`, {
       token,
+      observeVersion: true,
       headers: { "PDPP-Version": "0.1" },
     });
     main.expectResponse(
@@ -805,6 +834,7 @@ const versioning = defineCase(
         "RS-11a": joinOutcomes([
           absentOutcome,
           exactOutcome,
+          alternate.outcome(),
           aliasOutcomes,
           malformedOutcome,
           disclosure,
@@ -812,13 +842,13 @@ const versioning = defineCase(
         ]),
         "8.L2047a": main.outcome(),
         "8.L2482a": absentOutcome,
-        "8.L2482c": joinOutcomes([exactOutcome, aliasCode.outcome()]),
-        "8.L2482e": aliasFallback.outcome(),
+        "8.L2482c": joinOutcomes([exactOutcome, alternate.outcome()]),
+        "8.L2482e": identity.outcome(),
         "8.L2417a": aliasCode.outcome(),
         "8.L2417b": aliasParam.outcome(),
         "8.L2417c": aliasFallback.outcome(),
         "8.L2442e": malformedOutcome,
-        "8.L2498c": aliasFallback.outcome(),
+        "8.L2498c": identity.outcome(),
         "8.L2484c": disclosure,
       },
     };
@@ -931,6 +961,28 @@ export function protectedResourceMetadataUrl(resourceId: string): string {
   return new URL(`/.well-known/oauth-protected-resource${path}${resource.search}`, resource.origin).href;
 }
 
+function expectCoreChallenge(
+  observation: Observation,
+  response: PdppResponse,
+  matches: boolean,
+  success: string,
+  failure: string
+): void {
+  if (response.status === 400 && errorOf(response).code === "unsupported_version") {
+    observation.unresolved(
+      "An authentication response under Core HTTP 0.1. See RS-11/http-contract-confirmation-on-read."
+    );
+    return;
+  }
+  observation.expectResponse(
+    response,
+    response.status === 401 && matches,
+    success,
+    failure,
+    "A protocol decision for the challenged resource request"
+  );
+}
+
 const protectedMetadata = defineCase(
   "protected-resource-metadata-and-challenge",
   ["RS-16a", "RS-16c", "8.L2036a", "8.L2036b", "8.L2036c", "8.L2038a"],
@@ -970,20 +1022,20 @@ const protectedMetadata = defineCase(
       "A protocol decision for the metadata identifier reply"
     );
     scheme.adopt(unauthenticated, challenged);
-    scheme.expectResponse(
+    expectCoreChallenge(
+      scheme,
       challenged,
-      challenged.status === 401 && BEARER_WORD.test(challengeText),
+      BEARER_WORD.test(challengeText),
       "The 401 challenge named the Bearer scheme.",
-      "The 401 challenge omitted the Bearer scheme.",
-      "A protocol decision for the challenged resource-server reply"
+      `The challenged request returned HTTP ${challenged.status} without the required 401 Bearer challenge.`
     );
     pointer.adopt(unauthenticated, challenged);
-    pointer.expectResponse(
+    expectCoreChallenge(
+      pointer,
       challenged,
-      challenged.status === 401 && challengeText.includes(`resource_metadata="${metadataUrl}"`),
+      challengeText.includes(`resource_metadata="${metadataUrl}"`),
       "The 401 challenge named the metadata document.",
-      "The 401 challenge omitted the resource_metadata parameter.",
-      "A protocol decision for the challenged resource-server reply"
+      `The challenged request returned HTTP ${challenged.status} without the required 401 resource_metadata pointer.`
     );
     // A token that was presented and rejected is named as invalid_token in the same challenge.
     const refused = await rejected.raw(family, family.protectedUrl, {
@@ -991,12 +1043,12 @@ const protectedMetadata = defineCase(
       token: "not-an-issued-token",
     });
     const refusedChallenge = refused.headers.get("www-authenticate") ?? "";
-    rejected.expectResponse(
+    expectCoreChallenge(
+      rejected,
       refused,
-      refused.status === 401 && refusedChallenge.includes('error="invalid_token"'),
+      refusedChallenge.includes('error="invalid_token"'),
       "A rejected token was challenged with error=invalid_token.",
-      "A rejected token's challenge omitted error=invalid_token.",
-      "A protocol decision for the rejected-token resource-server reply"
+      `The rejected token received HTTP ${refused.status} without the required 401 invalid_token challenge.`
     );
     const challengeOutcome = joinOutcomes([scheme.outcome(), pointer.outcome()]);
     return {
@@ -1018,53 +1070,92 @@ const metadataMembers = defineCase(
   async (family) => {
     const { instances, streams: names } = family.fixture.cast;
     const seen = new Observation("RFC 9728 metadata document", true);
-    const metadata = await seen.raw(family, protectedResourceMetadataUrl(family.resource), {
-      headers: { "PDPP-Version": "9.9" },
-    });
+    const metadata = await seen.raw(family, protectedResourceMetadataUrl(family.resource));
     const document = object(metadata.json);
-    if (
-      !(
-        metadata.status === 200 &&
-        metadata.json !== null &&
-        typeof metadata.json === "object" &&
-        !Array.isArray(metadata.json)
-      )
-    ) {
+    const decoded =
+      metadata.status === 200 &&
+      metadata.json !== null &&
+      typeof metadata.json === "object" &&
+      !Array.isArray(metadata.json);
+    const base = typeof document.pdpp_core_query_base === "string" ? document.pdpp_core_query_base : "";
+    const baseSeen = new Observation("Core query base in RFC 9728 metadata", true);
+    let listing: Awaited<ReturnType<Observation["get"]>> | undefined;
+    let listingInput: string | undefined;
+    // Only the base record needs a grant and a listing. Keep a missing control local to that record.
+    if (decoded && URL.canParse(base)) {
+      try {
+        const grant = await grantOf(family, [{ name: names.primary, fields: ["id"], instanceIds: [instances.first] }]);
+        listing = await baseSeen.get({ ...family, queryBase: base }, "/streams", { token: grant.token });
+      } catch (error) {
+        if (!(error instanceof PreconditionFailed || error instanceof MissingFamilyInput)) {
+          throw error;
+        }
+        listingInput = error.message;
+      }
+    }
+
+    if (!decoded) {
       const decision = resourceDecision(metadata, () => false, "decoded protected-resource metadata");
       seen.expectDecision(decision, "Decoded metadata.", "A decoded refusal rejected the metadata request.");
-      return seen.outcome();
+      return {
+        byRecord: {
+          "RS-16a": seen.outcome(),
+          "8.L2044a": {
+            outcome: "not-verified",
+            missingInput: "A decoded metadata document naming the Core query base",
+          },
+          "8.L2054a": {
+            outcome: "not-verified",
+            missingInput: "A decoded metadata document naming the authorization servers",
+          },
+        },
+      };
     }
-    seen.expect(
+
+    const issuer = new Observation("Authorization servers named in RFC 9728 metadata", true);
+    issuer.adopt(seen, metadata);
+    issuer.expect(
       rows(document.authorization_servers).length > 0 &&
         rows(document.authorization_servers).every((entry) => typeof entry === "string"),
-      "authorization_servers named the issuer.",
+      "Metadata named the authorization servers.",
       "Metadata omitted authorization_servers although the issuer set is enumerable.",
       [metadata]
     );
-    const base = typeof document.pdpp_core_query_base === "string" ? document.pdpp_core_query_base : "";
-    seen.expect(
-      URL.canParse(base) &&
-        Array.isArray(document.pdpp_token_kinds_supported) &&
-        typeof document.pdpp_self_export_supported === "boolean" &&
-        typeof document.pdpp_provider_connect_version === "string",
-      "The Core query base and the other members have their documented types.",
-      "A required pdpp_ member was missing or had the wrong type.",
+    baseSeen.adopt(seen, metadata);
+    baseSeen.expect(
+      URL.canParse(base),
+      "Metadata supplied an absolute Core query base.",
+      "Metadata did not supply an absolute Core query base.",
       [metadata]
     );
-    // A failure already seen is the verdict: arranging the grant below can throw and must not discard it.
-    if (seen.failed) {
-      return seen.outcome();
+    if (listing) {
+      baseSeen.expectResponse(
+        listing,
+        listing.status === 200 && Array.isArray(object(listing.json).data),
+        "The advertised query base serves the stream list at its Section 8 path.",
+        "The advertised query base does not serve the stream list at its Section 8 path.",
+        "A Core stream list at the advertised query base"
+      );
+    } else if (listingInput !== undefined) {
+      baseSeen.unresolved(listingInput);
     }
-    // The Section 8 paths extend the advertised base: the stream list is served at base/streams.
-    const grant = await grantOf(family, [{ name: names.primary, fields: ["id"], instanceIds: [instances.first] }]);
-    const listing = URL.canParse(base) ? await seen.raw(family, `${base}/streams`, { token: grant.token }) : undefined;
     seen.expect(
-      listing?.status === 200 && Array.isArray(object(listing.json).data),
-      "The advertised query base serves the stream list at its Section 8 path.",
-      "The advertised query base does not serve the stream list, so the Section 8 paths do not extend it.",
-      listing ? [listing] : []
+      Array.isArray(document.pdpp_token_kinds_supported) &&
+        typeof document.pdpp_self_export_supported === "boolean" &&
+        typeof document.pdpp_provider_connect_version === "string",
+      "The other required metadata members have their documented types.",
+      "Another required pdpp_ member was missing or had the wrong type.",
+      [metadata]
     );
-    return seen.outcome();
+    const baseOutcome = baseSeen.outcome();
+    const issuerOutcome = issuer.outcome();
+    return {
+      byRecord: {
+        "RS-16a": joinOutcomes([seen.outcome(), baseOutcome, issuerOutcome]),
+        "8.L2044a": baseOutcome,
+        "8.L2054a": issuerOutcome,
+      },
+    };
   }
 );
 
