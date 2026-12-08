@@ -46,9 +46,12 @@ const ALSO_FAILS: Readonly<Partial<Record<string, readonly string[]>>> = {
   "8.3-19": ["8.L1961a"],
   "8.L2016e": ["8.L1961a"],
   // 8.3-14 judges the exact refusal of the two malformed-floor reads.
-  "8.3-12": ["8.3-14", "8.L2426a"],
-  "8.3-13": ["8.3-14", "8.L2426a"],
-  "8.3-14": ["8.L2426a"],
+  "8.L1957b": ["RS-3c", "S10-token-security-4"],
+  "8.L2018a": ["RS-3c", "S10-token-security-4"],
+  "8.3-12": ["8.3-14", "8.L2426a", "RS-30a", "RS-30b"],
+  "8.3-13": ["8.3-14", "8.L2426a", "RS-30a", "RS-30b"],
+  "8.3-14": ["8.L2426a", "RS-30b"],
+  "8.3-15": ["RS-30a", "RS-30b"],
 };
 
 function cases(): readonly FamilyCase<"resources">[] {
