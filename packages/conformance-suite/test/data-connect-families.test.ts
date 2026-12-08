@@ -40,6 +40,7 @@ function fakeProduct(options: { refuse?: string } = {}) {
     introspectionBody: { active: true } as unknown,
     introspectionRaw: undefined as string | undefined,
     ingestCount: undefined as unknown,
+    rejectRecordKey: undefined as string | undefined,
   };
   const calls: Call[] = [];
   let drafts = 0;
@@ -80,7 +81,11 @@ function fakeProduct(options: { refuse?: string } = {}) {
       return reply({ connector_instance_id: drafts === 1 ? REAL_A : REAL_B }, 201);
     }
     if (path.startsWith("/v1/ingest/")) {
-      return reply({ records_accepted: control.ingestCount ?? body.split("\n").length });
+      const entries = body.split("\n").map((line) => JSON.parse(line));
+      if (control.rejectRecordKey && entries.some(({ key }) => key === control.rejectRecordKey)) {
+        return reply({ records_accepted: 0, records_rejected: 1 }, 200);
+      }
+      return reply({ records_accepted: control.ingestCount ?? entries.length, records_rejected: 0 });
     }
     if (path === "/v1/blobs") {
       return reply({ blob_id: "blob_1", mime_type: "text/plain", size_bytes: 19, sha256: "ab" });
@@ -726,6 +731,31 @@ test("ingest refusal does not echo a server-controlled count string", async () =
         return true;
       }
     );
+  } finally {
+    await supply.stop();
+  }
+});
+
+test("the resource producer submits independent key and data fields to the real connection path", async () => {
+  const product = fakeProduct();
+  product.control.rejectRecordKey = "producer-mismatch";
+  const supply = new DataConnectFamilies(config(product.send));
+  try {
+    const { resources } = await supply.start();
+    assert.ok(resources?.submitRecord);
+    const record = {
+      stream: resources.fixture.cast.streams.primary,
+      key: "producer-mismatch",
+      emitted_at: "2026-03-04T00:00:00Z",
+      data: { id: "different-key", title: "synthetic" },
+    };
+    const response = await resources.submitRecord(resources.fixture.cast.instances.first, record);
+    assert.deepEqual(response.json, { records_accepted: 0, records_rejected: 1 });
+    const submitted = product.calls.at(-1);
+    assert.ok(submitted);
+    assert.equal(submitted.method, "POST");
+    assert.equal(new URL(submitted.url).searchParams.get("connector_instance_id"), REAL_A);
+    assert.deepEqual(JSON.parse(submitted.body), { type: "RECORD", ...record });
   } finally {
     await supply.stop();
   }

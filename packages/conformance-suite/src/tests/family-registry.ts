@@ -14,6 +14,7 @@ import { APPEND_ONLY_CONFLICT_CASE } from "./resource-family-append-only-conflic
 import { EVIDENCE_PROFILE_SHAPE_CASE } from "./resource-family-evidence.ts";
 import { OWNER_BINDING_LIST_CASE, SEPARATED_HANDLE_CASE } from "./resource-family-introspection.ts";
 import { OWNER_QUERY_CASES } from "./resource-family-owner-query.ts";
+import { PRODUCER_CASES } from "./resource-family-producer.ts";
 import { TOKEN_LIFECYCLE_CASES } from "./token-family.ts";
 
 /**
@@ -27,6 +28,7 @@ export const FAMILY_CASES: { readonly [Kind in keyof FamilyAdapters]?: readonly 
   resources: [
     ...RESOURCE_CASES,
     ...OWNER_QUERY_CASES,
+    ...PRODUCER_CASES,
     EVIDENCE_PROFILE_SHAPE_CASE,
     APPEND_ONLY_CONFLICT_CASE,
     SEPARATED_HANDLE_CASE,

@@ -5,6 +5,7 @@ import type { ConformanceFamily, FamilyControls, StandInFamily } from "../family
 import type { PdppResponse } from "../http.ts";
 import { requestUrlOnWire } from "../http.ts";
 import type { CapturedRequest } from "../http-evidence-shape.ts";
+import type { FixtureRecordWrite } from "../record-operator-fixture.ts";
 
 /** Selects a fixture exchange without changing its Core query parameters. */
 export const RESOURCE_PROBE_HEADER = "x-pdpp-conformance-control";
@@ -61,6 +62,8 @@ export interface ResourceStreamSelection {
 
 export interface ResourceGrant {
   readonly grantId: string;
+  /** Frozen grant from the target's own issuance response when it exposes one. */
+  readonly issuedGrant?: unknown;
   /** Bearer for exactly this grant. */
   readonly token: string;
 }
@@ -358,6 +361,12 @@ export interface ResourcesFamily extends ConformanceFamily<"resources", Resource
   readonly requireCoreVersion?: true;
   /** Resource identifier, used to derive the RFC 9728 metadata location. */
   readonly resource: string;
+  /**
+   * Submit one exact RECORD envelope through the target's producer interface. Return the
+   * captured response, including refusals. In particular, do not derive key from data or
+   * use the fixture's storage write control to bypass producer admission.
+   */
+  readonly submitRecord?: (instanceId: string, record: FixtureRecordWrite) => Promise<PdppResponse>;
 }
 
 /**

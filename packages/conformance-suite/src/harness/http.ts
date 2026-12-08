@@ -276,6 +276,8 @@ export interface RequestOptions {
    * evidence: it may carry adapter credentials, and no conformance case asserts
    * on it. */
   readonly body?: string;
+  /** Adapter-provided transport, when its setup and observations share a transport. */
+  readonly fetch?: typeof fetch;
   readonly headers?: Record<string, string>;
   readonly method?: string;
   readonly query?: Record<string, string | undefined>;
@@ -340,7 +342,7 @@ async function readExchange(baseUrl: string, path: string, options: RequestOptio
   };
   let partial: Evidence | undefined;
   try {
-    const response = await fetch(url, {
+    const response = await (options.fetch ?? fetch)(url, {
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
       method,
       headers,

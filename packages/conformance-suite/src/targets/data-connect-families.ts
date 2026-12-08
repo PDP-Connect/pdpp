@@ -29,6 +29,9 @@ import type {
 } from "../harness/families/resources.ts";
 import type { TokenLifecycleFamily, TokenOwnerChoice } from "../harness/families/tokens.ts";
 import type { FamilyAdapters } from "../harness/family.ts";
+import type { PdppResponse } from "../harness/http.ts";
+import { request as observeRequest } from "../harness/http.ts";
+import type { FixtureRecordWrite } from "../harness/record-operator-fixture.ts";
 import { MissingFamilyInput } from "../harness/runner.ts";
 import { SELECTION_FIXTURE as FIXTURE, DECLARATION_SELECTION_FIXTURE as SEEDS } from "../harness/selection-fixture.ts";
 import { resourceData } from "../harness/standins/resources-data.ts";
@@ -363,11 +366,7 @@ export class DataConnectFamilies {
   }
 
   /** PAR, owner review and owner approval of one selection; returns the issued grant and token. */
-  private async approve(
-    details: readonly Json[],
-    subject: string,
-    clientId: string
-  ): Promise<{ grantId: string; token: string }> {
+  private async approve(details: readonly Json[], subject: string, clientId: string): Promise<ResourceGrant> {
     const par = await this.stepJson("PAR (stage selection request)", () =>
       this.json(`${this.config.asUrl}/oauth/par`, {
         client_id: clientId,
@@ -394,7 +393,7 @@ export class DataConnectFamilies {
     if (!(token && grantId)) {
       throw this.refused("consent approval returned no token/grant_id");
     }
-    return { grantId, token };
+    return { grantId, token, ...(approval.grant === undefined ? {} : { issuedGrant: approval.grant }) };
   }
 
   private async register(manifest: Json): Promise<void> {
@@ -438,6 +437,22 @@ export class DataConnectFamilies {
           : "did not return a valid accepted-record count";
       throw this.refused(`ingest into ${stream} ${detail}`);
     }
+  }
+
+  private async submitRecord(instanceId: string, record: FixtureRecordWrite): Promise<PdppResponse> {
+    const state = await this.ensureResourceFixture();
+    const instance = state.aliases[instanceId];
+    if (!instance) {
+      throw new MissingFamilyInput("A provisioned producer connection for the requested fixture handle");
+    }
+    return observeRequest(this.config.rsUrl, `/v1/ingest/${encodeURIComponent(record.stream)}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/x-ndjson" },
+      token: await this.ownerToken(OPEN_OWNER),
+      query: { connector_id: state.connectorKey, connector_instance_id: instance },
+      body: JSON.stringify({ type: "RECORD", ...record }),
+      fetch: this.send,
+    });
   }
 
   // ---- resources ----------------------------------------------------------------------------
@@ -648,6 +663,7 @@ export class DataConnectFamilies {
         };
       },
       grant: (streams) => this.grantFor(streams),
+      submitRecord: (instanceId, record) => this.submitRecord(instanceId, record),
       protectedUrl: `${relay.origin}/v1/streams/${RESOURCES.cast.streams.primary}/records`,
       queryBase: `${relay.origin}/v1`,
       resource: relay.origin,

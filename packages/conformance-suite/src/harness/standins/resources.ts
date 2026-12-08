@@ -21,6 +21,7 @@ import type {
   ResourceWrite,
 } from "../families/resources.ts";
 import { RESOURCE_FAULTS, RESOURCE_PROBE_HEADER } from "../families/resources.ts";
+import { request as observeRequest } from "../http.ts";
 import { closeLoopback, listenLoopback } from "../loopback.ts";
 import type { ResourceNames } from "./resources-data.ts";
 import { DEFAULT_NAMES, resourceData, SOURCE_ID } from "./resources-data.ts";
@@ -34,6 +35,7 @@ import { ownerData } from "./resources-owner-data.ts";
 const QUERY_BASE = "/v1";
 const BEARER = /^Bearer (?<token>[^\s]+)$/iu;
 const HOP_HEADERS = new Set(["connection", "content-length", "transfer-encoding", "date", "keep-alive"]);
+const PRODUCER_PATH = /^\/v1\/ingest\/(?<stream>[^/]+)$/u;
 const RECORD_PATH = /^\/v1\/streams\/(?<stream>[^/]+)\/records\/(?<id>[^/]+)$/u;
 
 const object = (value: unknown): Record<string, unknown> =>
@@ -58,10 +60,18 @@ async function readBody(request: IncomingMessage): Promise<Buffer | undefined> {
 /** A fresh, in-process peer for the resources family. */
 const SHAPE_PROFILE = "urn:example:pdpp-conformance:evidence-shape-v1";
 type EvidenceFixture = "clean" | "marks-verified" | "marks-unverified";
+export type ProducerFault =
+  | "stores-mismatched-key"
+  | "decodes-json-id"
+  | "decodes-path-twice"
+  | "sorts-lexically"
+  | "sync-orders-by-update"
+  | "sync-reveals-hidden-edit";
 
 export async function startResourceStandIn(
   names: ResourceNames = DEFAULT_NAMES,
-  evidenceFixture?: EvidenceFixture
+  evidenceFixture?: EvidenceFixture,
+  producerFault?: ProducerFault
 ): Promise<ResourceStandIn> {
   // Positive control for item shape, not an independently validated profile.
   const attester = evidenceFixture === undefined ? undefined : generateKeyPairSync("ed25519");
@@ -167,7 +177,7 @@ export async function startResourceStandIn(
     }
     const accessToken = token.access_token;
     issued.set(accessToken, streams);
-    return { token: accessToken, grantId: String(grant.grant_id) };
+    return { token: accessToken, grantId: String(grant.grant_id), issuedGrant: grant };
   }
 
   /**
@@ -296,6 +306,16 @@ export async function startResourceStandIn(
       body: await readBody(request),
     };
     const presented = BEARER.exec(request.headers.authorization ?? "")?.groups?.token;
+    const ingest = PRODUCER_PATH.exec(exchange.path)?.groups?.stream;
+    if (exchange.method === "POST" && ingest) {
+      const reply =
+        presented === ownerToken
+          ? await acceptRecord(exchange, decodeURIComponent(ingest))
+          : jsonReply(401, { error: "owner_authentication_required" });
+      response.writeHead(reply.status, reply.headers);
+      response.end(reply.body);
+      return;
+    }
     // Existing deletes use the main owner's local decision. Reads use the AS's resolved scope.
     const deleting = exchange.method === "DELETE" && RECORD_PATH.test(exchange.path);
     const inbound = presented === undefined || deleting ? undefined : introspection.inbound();
@@ -321,8 +341,13 @@ export async function startResourceStandIn(
         { "PDPP-Version": "0.1" }
       );
     } else {
+      const producerRead = exchange.headers[RESOURCE_PROBE_HEADER] === "producer";
       const call = async (change: Partial<Exchange>): Promise<Reply> => {
         const next = { ...exchange, ...change };
+        if (producerRead && producerFault === "decodes-path-twice" && next.path.includes("/producer-key%252F")) {
+          const slash = next.path.lastIndexOf("/");
+          next.path = next.path.slice(0, slash + 1) + decodeURIComponent(next.path.slice(slash + 1));
+        }
         const served =
           (admission?.owner && owners.read(next, admission.owner, frontUrl, active)) ?? (await forward(next));
         const body = object(parseJson(served.body));
@@ -391,6 +416,26 @@ export async function startResourceStandIn(
           reply = jsonReply(reply.status, { ...body, evidence: [item] }, reply.headers);
         }
       }
+      if (producerRead && producerFault && reply.status === 200) {
+        const resumed = exchange.query.get("changes_since");
+        if (producerFault === "sync-reveals-hidden-edit" && resumed && resumed !== "beginning") {
+          const query = new URLSearchParams(exchange.query);
+          query.delete("changes_since");
+          const current = object(parseJson((await call({ query })).body));
+          const changed = object(parseJson(reply.body));
+          const hidden =
+            Array.isArray(current.data) && current.data.find((row) => object(row).id === "producer-sync-b");
+          if (hidden && Array.isArray(changed.data)) {
+            reply = jsonReply(
+              200,
+              { ...changed, data: [changed.data[0], hidden, ...changed.data.slice(1)] },
+              reply.headers
+            );
+          }
+        } else {
+          reply = faultProducerRead(reply, exchange, producerFault);
+        }
+      }
       // Freshness is attached after any fault has run, so a fault for another record never takes it away.
       reply = freshness.attach(
         {
@@ -444,6 +489,39 @@ export async function startResourceStandIn(
     freshness.wrote(active);
   }
 
+  async function acceptRecord(exchange: Exchange, stream: string): Promise<Reply> {
+    const { type, key, emitted_at, op, ...envelope } = object(parseJson(exchange.body));
+    const instanceId = exchange.query.get("connector_instance_id");
+    const declaration = seeded.streamFixtures.find(({ name }) => name === stream);
+    const data = object(envelope.data);
+    const rejected = () => jsonReply(200, { records_accepted: 0, records_rejected: 1 });
+    if (
+      !(instanceId && declaration?.instanceIds.includes(instanceId)) ||
+      type !== "RECORD" ||
+      envelope.stream !== stream ||
+      typeof key !== "string" ||
+      key.length === 0 ||
+      typeof emitted_at !== "string" ||
+      !Number.isFinite(Date.parse(emitted_at)) ||
+      (op !== undefined && op !== "delete") ||
+      (key !== data.id && producerFault !== "stores-mismatched-key")
+    ) {
+      return rejected();
+    }
+    await write(
+      op === "delete"
+        ? { kind: "remove", stream, instanceId, id: key }
+        : {
+            kind: "upsert",
+            stream,
+            instanceId,
+            id: key,
+            data,
+          }
+    );
+    return jsonReply(200, { records_accepted: 1, records_rejected: 0 });
+  }
+
   return {
     kind: "resources",
     resource: frontUrl,
@@ -471,6 +549,14 @@ export async function startResourceStandIn(
       ],
     },
     ownerToken,
+    submitRecord: (instanceId, record) =>
+      observeRequest(frontUrl, `/v1/ingest/${encodeURIComponent(record.stream)}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/x-ndjson" },
+        token: ownerToken,
+        query: { connector_instance_id: instanceId },
+        body: JSON.stringify({ type: "RECORD", ...record }),
+      }),
     controls: { ...peer.tokenLifecycle.controls, write },
     grant: oauthGrant,
     introspection: introspection.facet,
@@ -486,4 +572,33 @@ export async function startResourceStandIn(
       active = id;
     },
   };
+}
+
+function faultProducerRead(reply: Reply, exchange: Exchange, fault: ProducerFault): Reply {
+  const body = object(parseJson(reply.body));
+  if (fault === "decodes-json-id" && Array.isArray(body.data)) {
+    const data = body.data.map((value) => {
+      const row = object(value);
+      const { id } = row;
+      return typeof id === "string" && id.startsWith("producer-key%2F") ? { ...row, id: decodeURIComponent(id) } : row;
+    });
+    return jsonReply(200, { ...body, data }, reply.headers);
+  }
+  if (fault === "sorts-lexically" && exchange.query.get("order") === "asc" && Array.isArray(body.data)) {
+    const time = (row: unknown) => String(object(object(row).data).created_at);
+    return jsonReply(
+      200,
+      { ...body, data: [...body.data].sort((a, b) => time(a).localeCompare(time(b))) },
+      reply.headers
+    );
+  }
+  if (
+    fault === "sync-orders-by-update" &&
+    exchange.query.get("changes_since") !== "beginning" &&
+    exchange.query.has("changes_since") &&
+    Array.isArray(body.data)
+  ) {
+    return jsonReply(200, { ...body, data: [...body.data].reverse() }, reply.headers);
+  }
+  return reply;
 }
