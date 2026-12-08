@@ -481,6 +481,8 @@ function fixture(defect?: string): SelectionFixture {
   };
   return {
     clientId: CLIENT,
+    // This fixture's declaration is accepted for every owner, so a request that contradicts it is refused in public.
+    declarationAcceptance: { scope: "public", source: "synthetic fixture declaration" },
     setIdentityNames: async (input) => {
       names = { ...input };
       return { ...names };
