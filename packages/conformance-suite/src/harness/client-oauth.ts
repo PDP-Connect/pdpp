@@ -375,6 +375,16 @@ export function createFixtureAuthorization(
       oauthJson(response, 400, { error: "invalid_grant" });
       return;
     }
+    // AS-19a fault: the check above and the consumption below are two steps with a gap between them, as a
+    // check-then-act race has, so simultaneous redemptions of one code can each pass the check.
+    if (grants.faultEnabled("AS-19a")) {
+      setImmediate(() => consumeAndIssue(code, pending, response));
+      return;
+    }
+    consumeAndIssue(code, pending, response);
+  }
+
+  function consumeAndIssue(code: string, pending: NonNullable<ReturnType<typeof codes.get>>, response: ServerResponse) {
     // A code is consumed by its first successful redemption. The fault keeps it redeemable so a repeat issues a token.
     if (!grants.faultEnabled("S10-token-security-12")) {
       codes.delete(code);

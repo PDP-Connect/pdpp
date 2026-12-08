@@ -331,12 +331,8 @@ export const CASE_JUDGEMENTS: Readonly<Record<string, Readonly<Record<string, st
     "7.L1483-1":
       "the Core duty says the first single_use token's expiration SHOULD be short but gives no numeric bound, so the suite has no threshold to judge the observed lifetime against; the lifetime is measured by this case and the duty is left to the owner's review",
   },
-  "S10-token-security-12/token-family-code-replay-refused": {
-    "AS-19a":
-      "atomic consumption is decided only under two simultaneous redemptions of one code; this case redeems the code once and then again in sequence, and the stand-in's single synchronous step cannot show the difference, so the atomic part is not observed (the sequential refusal is judged by AS-19b and S10-token-security-12)",
-    "S10-token-security-11":
-      "the same atomicity atom as AS-19a: two simultaneous redemptions of one code are not sent, so atomic consumption under concurrency is not observed; the sequential refusal of a repeat is judged by S10-token-security-12",
-  },
+  "S10-token-security-12/token-family-code-replay-refused": ALL,
+  "AS-19a/token-family-concurrent-code-redemption": ALL,
   // Confidential revocation after an interrupted request: the crash atoms need a durable store between retention and effect.
   "AS-25/token-family-retired-refresh-disposition-after-interruption": {
     "S10-revocation-16":

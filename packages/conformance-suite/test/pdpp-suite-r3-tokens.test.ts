@@ -114,6 +114,18 @@ const JUDGEMENTS: readonly {
     record: "S10-token-security-12-mn",
     clean: "pass",
   },
+  {
+    fault: "AS-19a",
+    caseId: "AS-19a/token-family-concurrent-code-redemption",
+    record: "AS-19a",
+    clean: "pass",
+  },
+  {
+    fault: "AS-19a",
+    caseId: "AS-19a/token-family-concurrent-code-redemption",
+    record: "S10-token-security-11",
+    clean: "pass",
+  },
   { fault: "AS-10", caseId: "AS-10/token-family-first-single-use-window", record: "8.L2000a", clean: "pass" },
   {
     fault: "S10-token-security-7",
@@ -214,3 +226,24 @@ for (const { fault, caseId, record, clean } of JUDGEMENTS) {
     assert.equal(passing?.outcome, clean, JSON.stringify(passing ?? cleanResults));
   });
 }
+
+test("the race fault turns the concurrent probe red and leaves the sequential replay case and its records green", async () => {
+  const racing = await runWith("AS-19a/token-family-concurrent-code-redemption", "AS-19a");
+  assert.deepEqual(
+    racing.map(({ outcome }) => outcome),
+    ["fail", "fail"]
+  );
+  // A code that is consumed only after a gap still refuses a repeat sent afterwards: the sequential duty is unaffected.
+  const sequential = await runWith("S10-token-security-12/token-family-code-replay-refused", "AS-19a");
+  for (const result of sequential) {
+    assert.equal(result.outcome, "pass", JSON.stringify(result));
+  }
+});
+
+test("the concurrent probe lists every round it tested and passes only on the sampled scope", async () => {
+  const results = await runWith("AS-19a/token-family-concurrent-code-redemption");
+  const pass = results.find(({ caseId }) => caseId.endsWith("@AS-19a"));
+  assert.equal(pass?.outcome, "pass");
+  assert.ok(pass?.outcome === "pass" && pass.testedOn?.length === 3);
+  assert.ok(pass?.outcome === "pass" && pass.testedOn?.every(({ exchanges }) => exchanges.length === 4));
+});

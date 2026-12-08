@@ -52,8 +52,6 @@ export const UNVERIFIED_PREFIXES = ["AS-9/", "AS-39/", ...NOT_VERIFIED_CLEAN] as
 export const UNVERIFIED_RECORDS = ["AS-10/token-family-first-single-use-window@AS-10"] as const;
 /** Assertions a case leaves Not verified by a reasoned judgement: the stand-in cannot show the duty it names. */
 export const UNJUDGED_BY_DESIGN = [
-  "S10-token-security-12/token-family-code-replay-refused@AS-19a",
-  "S10-token-security-12/token-family-code-replay-refused@S10-token-security-11",
   "AS-20/token-family-no-single-use-refresh-token@S10-token-security-14",
   "AS-20/token-family-no-single-use-refresh-token@S10-token-security-20",
   "AS-20/token-family-no-single-use-refresh-token@S10-token-security-21a",
@@ -120,7 +118,16 @@ const FAULT_FAILS: Partial<Record<TokenLifecycleFault, readonly string[]>> = {
   "S10-revocation-12a": ["P4-8", "S10-revocation-12a", "S10-revocation-12b", "7-1731-0", "7-1731-3"],
   "S10-revocation-12b": ["P4-8", "S10-revocation-12b"],
   "S10-revocation-13": ["S10-revocation-13"],
-  "S10-token-security-12": ["AS-19b", "S10-token-security-12", "S10-token-security-12-mn"],
+  // A code that is never consumed also yields a token to every one of several simultaneous redemptions.
+  "S10-token-security-12": [
+    "AS-19a",
+    "AS-19b",
+    "S10-token-security-11",
+    "S10-token-security-12",
+    "S10-token-security-12-mn",
+  ],
+  // A check-then-act race fails only the simultaneous probe: a repeat sent after the first redemption is still refused.
+  "AS-19a": ["AS-19a", "S10-token-security-11"],
   "S10-token-security-10": ["S10-token-security-10"],
   "7-1714-3": ["7-1714-3", "D5-2", "7-1808-11"],
   "7-1731-0": ["7-1731-0", "7-1731-3"],

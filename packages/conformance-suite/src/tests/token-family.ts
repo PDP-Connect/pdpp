@@ -9,6 +9,8 @@ import { isNonDecision, request } from "../harness/http.ts";
 import type { FamilyCase } from "../harness/runner.ts";
 import { MissingFamilyInput } from "../harness/runner.ts";
 import type { AssertionOutcome, AssessedAssertion } from "../report/result.ts";
+import type { TestedExample } from "../report/tested-example.ts";
+import { SAMPLED_PASS_NOTE } from "../report/tested-example.ts";
 import { requirementRecords } from "../requirements/records/index.ts";
 import { judged } from "./case-judgements.ts";
 
@@ -244,63 +246,70 @@ async function oauth(family: CapturingTokenFamily) {
     return capture.response(route, response);
   };
   let lastRedemption: Record<string, string> | undefined;
+  /** An owner-approved authorization code with the form that redeems it, nothing redeemed yet. */
+  async function authorize(details: readonly unknown[], choice?: TokenOwnerChoice): Promise<Record<string, string>> {
+    const verifier = randomBytes(32).toString("base64url");
+    const challenge = createHash("sha256").update(verifier).digest("base64url");
+    const state = randomBytes(16).toString("base64url");
+    const parameters = {
+      client_id: client.id,
+      redirect_uri: client.redirectUri,
+      response_type: "code",
+      code_challenge: challenge,
+      code_challenge_method: "S256",
+      state,
+      authorization_details: JSON.stringify(details),
+    };
+    // Token probes can arrange grants using direct authorization. The authorization family tests PAR itself.
+    let query: Record<string, string> = parameters;
+    if (family.authorizationEntry !== "direct" && text(document.pushed_authorization_request_endpoint)) {
+      const pushed = await post("pushed_authorization_request_endpoint", parameters);
+      input(pushed.status === 201, "Accepted pushed authorization request");
+      const uri = input(text(object(pushed.json).request_uri), "PAR request URI");
+      query = { client_id: client.id, request_uri: uri };
+    }
+    let location: string | null | undefined;
+    if (family.approve) {
+      const owner = new URL(endpoint("authorization_endpoint"));
+      for (const [name, value] of Object.entries(query)) {
+        owner.searchParams.set(name, value);
+      }
+      location = await family.approve(owner.href, choice);
+    } else {
+      input(!choice, "Owner approval control for an owner-chosen grant");
+      const approval = capture.response(
+        "GET authorization endpoint",
+        await request(family.metadataUrl, endpoint("authorization_endpoint"), { query, redirect: "manual" })
+      );
+      input(approval.status === 302, "Approved synthetic authorization");
+      location = approval.headers.get("location");
+    }
+    input(location, "Authorization callback");
+    const callback = input(URL.parse(location as string, client.redirectUri), "Decoded authorization callback URL");
+    const redirect = new URL(client.redirectUri);
+    const matchesRedirect = callback.origin === redirect.origin && callback.pathname === redirect.pathname;
+    const hasExpectedState = callback.searchParams.get("state") === state;
+    capture.approval(callback.searchParams.has("code"), matchesRedirect, hasExpectedState);
+    input(matchesRedirect && hasExpectedState, "Authorization response bound to this transaction");
+    const code = input(callback.searchParams.get("code"), "Approved authorization code");
+    lastRedemption = {
+      grant_type: "authorization_code",
+      client_id: client.id,
+      redirect_uri: client.redirectUri,
+      code,
+      code_verifier: verifier,
+    };
+    return lastRedemption;
+  }
   return {
     /** Redeem the last authorization code again: a second issuance attempt against the same grant. */
     redeemAgain: () => post("token_endpoint", input(lastRedemption, "A previous authorization code redemption"), true),
+    authorize,
     async exchange(details: readonly unknown[], choice?: TokenOwnerChoice) {
-      const verifier = randomBytes(32).toString("base64url");
-      const challenge = createHash("sha256").update(verifier).digest("base64url");
-      const state = randomBytes(16).toString("base64url");
-      const parameters = {
-        client_id: client.id,
-        redirect_uri: client.redirectUri,
-        response_type: "code",
-        code_challenge: challenge,
-        code_challenge_method: "S256",
-        state,
-        authorization_details: JSON.stringify(details),
-      };
-      // Token probes can arrange grants using direct authorization. The authorization family tests PAR itself.
-      let query: Record<string, string> = parameters;
-      if (family.authorizationEntry !== "direct" && text(document.pushed_authorization_request_endpoint)) {
-        const pushed = await post("pushed_authorization_request_endpoint", parameters);
-        input(pushed.status === 201, "Accepted pushed authorization request");
-        const uri = input(text(object(pushed.json).request_uri), "PAR request URI");
-        query = { client_id: client.id, request_uri: uri };
-      }
-      let location: string | null | undefined;
-      if (family.approve) {
-        const owner = new URL(endpoint("authorization_endpoint"));
-        for (const [name, value] of Object.entries(query)) {
-          owner.searchParams.set(name, value);
-        }
-        location = await family.approve(owner.href, choice);
-      } else {
-        input(!choice, "Owner approval control for an owner-chosen grant");
-        const approval = capture.response(
-          "GET authorization endpoint",
-          await request(family.metadataUrl, endpoint("authorization_endpoint"), { query, redirect: "manual" })
-        );
-        input(approval.status === 302, "Approved synthetic authorization");
-        location = approval.headers.get("location");
-      }
-      input(location, "Authorization callback");
-      const callback = input(URL.parse(location as string, client.redirectUri), "Decoded authorization callback URL");
-      const redirect = new URL(client.redirectUri);
-      const matchesRedirect = callback.origin === redirect.origin && callback.pathname === redirect.pathname;
-      const hasExpectedState = callback.searchParams.get("state") === state;
-      capture.approval(callback.searchParams.has("code"), matchesRedirect, hasExpectedState);
-      input(matchesRedirect && hasExpectedState, "Authorization response bound to this transaction");
-      const code = input(callback.searchParams.get("code"), "Approved authorization code");
-      lastRedemption = {
-        grant_type: "authorization_code",
-        client_id: client.id,
-        redirect_uri: client.redirectUri,
-        code,
-        code_verifier: verifier,
-      };
-      return post("token_endpoint", lastRedemption);
+      return post("token_endpoint", await authorize(details, choice));
     },
+    /** One redemption of an authorization code, as one of several sent at the same moment. */
+    redeem: (form: Record<string, string>) => post("token_endpoint", form),
     refresh: (token: string) =>
       post("token_endpoint", { grant_type: "refresh_token", client_id: client.id, refresh_token: token }),
     revoke: (token: string, fields: Record<string, string> = {}) =>
@@ -387,6 +396,7 @@ const PASS_ROUTES: Partial<Record<string, readonly TokenRoute[]>> = {
     "POST token endpoint (authorization code)",
     "POST token endpoint (repeated authorization code)",
   ],
+  "AS-19a": ["POST token endpoint (authorization code)"],
   "AS-10": ["Token introspection", "RS ordinary read", "POST token endpoint (repeated authorization code)"],
   "AS-20": ["POST token endpoint (authorization code)", "POST token endpoint (refresh)", "Token introspection"],
   "AS-25": ["POST revocation endpoint", "POST lifecycle endpoint"],
@@ -788,7 +798,93 @@ const codeReplay = defineCase(
       "The repeated redemption issued a token or did not return invalid_grant."
     );
   },
-  ["AS-19a", "AS-19b", "S10-token-security-11", "S10-token-security-12-mn"]
+  ["AS-19b", "S10-token-security-12-mn"]
+);
+
+/** Rounds of simultaneous redemption, each on a fresh owner-approved code, and the attempts sent together in a round. */
+const REDEMPTION_ROUNDS = 3;
+const SIMULTANEOUS_REDEMPTIONS = 4;
+const CONCURRENT_CASE_ID = "AS-19a/token-family-concurrent-code-redemption";
+const REDEMPTION_OPERATION = "POST token endpoint (authorization code)";
+
+/**
+ * Atomic consumption (AS-19a, S10-token-security-11) shows only when several redemptions of one code arrive together.
+ * The probe sends SIMULTANEOUS_REDEMPTIONS at once, REDEMPTION_ROUNDS times, each round on a fresh code. A round with
+ * two successes is a failure; a pass means at most one succeeded in every round tested, and lists each round.
+ */
+const concurrentRedemption = defineCase(
+  "AS-19a",
+  "token-family-concurrent-code-redemption",
+  async (family) => {
+    const as = await oauth(family);
+    const rounds: { statuses: number[]; successes: number }[] = [];
+    const examples: TestedExample[] = [];
+    const evidence: { source: string; observation: string }[] = [];
+    // biome-ignore-start lint/performance/noAwaitInLoops: Each round needs its own fresh owner-approved code.
+    for (let round = 1; round <= REDEMPTION_ROUNDS; round += 1) {
+      const redemption = await as.authorize([family.ordinaryDetail]).catch(() => undefined);
+      if (!redemption) {
+        return unresolved("Owner-approved authorization code", "An approved authorization code for each round");
+      }
+      const replies = await Promise.all(
+        Array.from({ length: SIMULTANEOUS_REDEMPTIONS }, () => as.redeem(redemption).catch(() => undefined))
+      );
+      if (replies.some((reply) => !reply || isNonDecision(reply.status))) {
+        return unresolved(
+          "Simultaneous redemption of one authorization code",
+          `A decoded reply to every one of ${SIMULTANEOUS_REDEMPTIONS} simultaneous redemptions in round ${round}`
+        );
+      }
+      const statuses = replies.map((reply) => reply?.status ?? 0);
+      const issued = replies.map(
+        (reply) => reply?.status === 200 && text(object(reply.json).access_token) !== undefined
+      );
+      rounds.push({ statuses, successes: issued.filter(Boolean).length });
+      const exchanges = statuses.map((status, index) => {
+        evidence.push({
+          source: `Round ${round}, redemption ${index + 1} of ${SIMULTANEOUS_REDEMPTIONS}`,
+          observation: `HTTP ${status}; ${issued[index] ? "an access token was issued" : "no access token was issued"}.`,
+        });
+        return { evidenceIndex: evidence.length, operation: REDEMPTION_OPERATION, status };
+      });
+      const [first, ...rest] = exchanges;
+      if (first) {
+        examples.push({
+          caseId: CONCURRENT_CASE_ID,
+          assertion: `Round ${round}: ${SIMULTANEOUS_REDEMPTIONS} simultaneous redemptions of one authorization code`,
+          exchanges: [first, ...rest],
+        });
+      }
+    }
+    // biome-ignore-end lint/performance/noAwaitInLoops: Each round needs its own fresh owner-approved code.
+    const doubled = rounds.findIndex(({ successes }) => successes > 1);
+    const [firstEvidence, ...restEvidence] = evidence;
+    const [firstExample, ...restExamples] = examples;
+    if (!(firstEvidence && firstExample)) {
+      return unresolved("Simultaneous redemption of one authorization code", "At least one tested round");
+    }
+    if (doubled >= 0) {
+      const detail = `${rounds[doubled]?.successes} of ${SIMULTANEOUS_REDEMPTIONS} simultaneous redemptions of one authorization code issued tokens in round ${doubled + 1}.`;
+      return {
+        outcome: "fail",
+        detail,
+        evidence: [{ source: REDEMPTION_OPERATION, observation: detail }, firstEvidence, ...restEvidence],
+      };
+    }
+    if (!rounds.some(({ successes }) => successes === 1)) {
+      return unresolved(
+        "Simultaneous redemption of one authorization code",
+        "One successful redemption in at least one round, so that consumption on the first success is observed"
+      );
+    }
+    return {
+      outcome: "pass",
+      evidence: [firstEvidence, ...restEvidence],
+      testedOn: [firstExample, ...restExamples],
+      sampleNote: SAMPLED_PASS_NOTE,
+    };
+  },
+  ["S10-token-security-11"]
 );
 
 /** S10-token-security-13: a successful refresh rotates the credential, and the family ends when the old one is reused. */
@@ -3065,6 +3161,7 @@ export const TOKEN_LIFECYCLE_CASES: readonly FamilyCase<"tokens">[] = [
   binding,
   singleUseWindow,
   codeReplay,
+  concurrentRedemption,
   refreshEligibility,
   confidentialDisposition,
   refreshResult,

@@ -248,6 +248,7 @@ export type TokenLifecycleFault =
   | "AS-8"
   | "AS-9"
   | "AS-10"
+  | "AS-19a"
   | "AS-20"
   | "AS-25"
   | "AS-32"
@@ -306,6 +307,7 @@ export const TOKEN_LIFECYCLE_FAULTS = [
   "AS-8",
   "AS-9",
   "AS-10",
+  "AS-19a",
   "AS-20",
   "AS-25",
   "AS-32",
