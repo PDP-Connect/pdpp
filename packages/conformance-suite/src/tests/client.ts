@@ -26,6 +26,7 @@ import {
   dataAccessDetails,
   givenSelection,
   observedRecordReads,
+  requestAction,
   requestAfter,
   requestParams,
   sameObservedGrant,
@@ -80,11 +81,12 @@ const SYNC_SESSION: ClientFixtureResponse = {
   terminal: { kind: "page", nextChangesSince: CHANGES_SINCE },
 };
 
+function isFixtureRecordRead({ method, path }: ClientRequest): boolean {
+  return method === "GET" && path.endsWith(`/streams/${STREAM}/records`);
+}
+
 function recordReadsAfter(client: ClientUnderTest, index: number, end?: number) {
-  return client.fixture
-    .requestLog()
-    .slice(index, end)
-    .filter(({ method, path }) => method === "GET" && path.endsWith(`/streams/${STREAM}/records`));
+  return client.fixture.requestLog().slice(index, end).filter(isFixtureRecordRead);
 }
 
 function pinnedVersion(read: ClientRequest): boolean {
@@ -165,11 +167,7 @@ async function observeForbiddenRead(client: ClientUnderTest, code?: string, type
   const reads = recordReadsAfter(client, before);
   const [first] = reads;
   const requests = requestAfter(client, before);
-  const followUps = first
-    ? requests
-        .slice(requests.indexOf(first) + 1)
-        .map(({ method, path, query, headers }) => [method, path, query, headers["pdpp-version"]])
-    : [];
+  const followUps = first ? requests.slice(requests.indexOf(first) + 1).map(requestAction) : [];
   return { result, reads, followUps, completed: first?.responseStatus === 403 };
 }
 
@@ -700,7 +698,7 @@ const CLIENT_CASE_LIST: readonly ConformanceCase[] = [
     caseId: "CL-32/sends-one-version-field-line-and-none-in-a-trailer",
     requirementId: "CL-32",
     assertion:
-      "Every Core list request carries one PDPP-Version 0.1 field line in its header section and none in a trailer.",
+      "Core resource requests carry at most one PDPP-Version header line and none in a trailer. List reads explicitly select contract 0.1.",
     async run({ client }) {
       if (!client) {
         return unverified("Requires a ClientUnderTest adapter with a fixture request log.");
@@ -708,15 +706,21 @@ const CLIENT_CASE_LIST: readonly ConformanceCase[] = [
       client.fixture.configure(SYNC_SESSION);
       const before = client.fixture.requestLog().length;
       await paginate(client);
-      const reads = recordReadsAfter(client, before);
-      if (reads.length === 0) {
-        return unverified(UNREACHED);
-      }
-      const offence = reads.find(
+      const requests = requestAfter(client, before);
+      const reads = requests.filter(isFixtureRecordRead);
+      const operations = requests.filter(
         (request) =>
-          request.headers["pdpp-version"] !== "0.1" ||
-          (request.versionFieldLines !== undefined && request.versionFieldLines !== 1) ||
-          request.versionInTrailer
+          isFixtureRecordRead(request) ||
+          request.path.startsWith("/v1/") ||
+          request.path.startsWith("/.well-known/oauth-protected-resource")
+      );
+      const offence = operations.find(
+        (request) =>
+          (request.versionFieldLines ?? 0) > 1 ||
+          request.versionInTrailer === true ||
+          (isFixtureRecordRead(request) &&
+            (request.headers["pdpp-version"] !== "0.1" ||
+              (request.versionFieldLines !== undefined && request.versionFieldLines !== 1)))
       );
       if (offence) {
         return fail(
@@ -725,12 +729,20 @@ const CLIENT_CASE_LIST: readonly ConformanceCase[] = [
             : "The client did not send exactly one PDPP-Version field line selecting contract 0.1."
         );
       }
-      if (!reads.every(pinnedVersion)) {
+      if (reads.length === 0) {
+        return unverified(UNREACHED);
+      }
+      if (
+        !reads.every(pinnedVersion) ||
+        operations.some(
+          ({ versionFieldLines, versionInTrailer }) => versionFieldLines === undefined || versionInTrailer === undefined
+        )
+      ) {
         return unverified("The peer's count of PDPP-Version field lines and trailers on each Core request.");
       }
       return observedReadPass(
-        reads,
-        "Each captured request carried exactly one PDPP-Version field line and no trailer."
+        operations,
+        "Captured Core resource requests carried at most one version header line and no version trailer."
       );
     },
   },
@@ -802,7 +814,7 @@ const CLIENT_CASE_LIST: readonly ConformanceCase[] = [
       const issued = client.fixture.issuedAuthorizations().length;
       const authorized = await client.authorize(givenSelection(client));
       const requests = requestAfter(client, before);
-      const selected = dataAccessDetails(requests);
+      const { details: selected, complete: completeDetails } = dataAccessDetails(requests);
       const requestedSource = (givenSelection(client) as { source?: { id?: string } }).source;
       const introducedBinding = requests.some((request) => {
         const params = requestParams(request);
@@ -824,6 +836,9 @@ const CLIENT_CASE_LIST: readonly ConformanceCase[] = [
         return fail(
           "The authorization request introduced a different source or a client-supplied declaration binding."
         );
+      }
+      if (!completeDetails) {
+        return unverified("A decoded single Core data-access detail on each observed authorization attempt.");
       }
       const evidence = completedAuthorizationEvidence(client, before, issued, authorized);
       return selected.length && evidence
@@ -850,14 +865,18 @@ const CLIENT_CASE_LIST: readonly ConformanceCase[] = [
       const authorized = await client.authorize(givenSelection(client));
       const completed = client.fixture.issuedAuthorizations().slice(issued);
       const issuedGrant = completed.length === 1 ? completed[0] : undefined;
+      const { details, complete } = dataAccessDetails(requestAfter(client, before));
       if (
-        dataAccessDetails(requestAfter(client, before)).some(
+        details.some(
           (detail) =>
             hasMember(detail, DISPLAY_MEMBERS) ||
             (Array.isArray(detail.streams) && detail.streams.some((row) => hasMember(row, DISPLAY_MEMBERS)))
         )
       ) {
         return fail("The captured selection included a prohibited client-authored field.");
+      }
+      if (!complete) {
+        return unverified("A decoded single Core data-access detail on each observed authorization attempt.");
       }
       if (!(issuedGrant && authorized.ok)) {
         return unverified("The peer did not observe a completed supported fixture authorization.");
@@ -1051,7 +1070,7 @@ const CLIENT_CASE_LIST: readonly ConformanceCase[] = [
         purpose_code: code,
         purpose_description: description,
       });
-      const details = dataAccessDetails(requestAfter(client, start));
+      const { details, complete } = dataAccessDetails(requestAfter(client, start));
       const custom = details.filter(
         (detail) => typeof detail.purpose_code === "string" && !APPENDIX_A_PURPOSES.has(detail.purpose_code)
       );
@@ -1059,6 +1078,9 @@ const CLIENT_CASE_LIST: readonly ConformanceCase[] = [
         custom.some((detail) => typeof detail.purpose_description !== "string" || !detail.purpose_description.trim())
       ) {
         return fail("A custom-purpose request had no nonempty description.");
+      }
+      if (!complete) {
+        return unverified("A decoded single Core data-access detail on each observed custom-purpose request.");
       }
       const selected = custom.find((detail) => detail.purpose_code === code);
       if (typeof selected?.purpose_description !== "string") {

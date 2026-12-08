@@ -14,6 +14,7 @@ import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
 import { fail, pass, unverified } from "../harness/runner.ts";
 import {
   observedRecordReads,
+  requestAction,
   requestAfter,
   surfacedHandlingInput,
   surfacedStatus,
@@ -158,13 +159,46 @@ const redirectScenarios: readonly (Scenario & { readonly status: number })[] = R
   ),
 ]);
 
+function judgeFollowedRedirect(
+  first: ClientRequest,
+  next: ClientRequest,
+  result: Exclude<Read, { threw: string }>,
+  client: ClientUnderTest,
+  description: string
+): CaseVerdict | undefined {
+  const location = new URLSearchParams(first.queryString ?? first.query);
+  location.set(REDIRECTED, "1");
+  const requested = new URLSearchParams(next.queryString ?? next.query);
+  location.sort();
+  requested.sort();
+  if (next.method !== "GET" || next.path !== first.path || requested.toString() !== location.toString()) {
+    return fail(`The first request after ${description} did not go to the redirect Location.`);
+  }
+  if (result.ok || !surfacesPeerOutcome(client)) {
+    return;
+  }
+  const status = next.responseStatus;
+  if (status === undefined) {
+    return unverified("A completed response from the followed redirect Location.");
+  }
+  const expected = surfacedStatus(client, status);
+  if (expected === undefined) {
+    return unverified(surfacedHandlingInput("a followed HTTP redirect"));
+  }
+  if (result.status !== expected || (status >= 200 && status < 300)) {
+    return fail("The client reported a failure inconsistent with the response from the redirect Location.");
+  }
+  return undefined;
+}
+
 const redirectCase: ConformanceCase = {
   caseId: "CL-7/redirect-status-and-location-stay-authoritative",
   requirementId: "CL-7",
   assertion:
     "A redirect answered to a record read is handled by its status and Location: the client's next request goes to the Location, or it sends none, whatever error code or type the body carries.",
-  run: ({ client }) =>
-    judgeScenarios(
+  run({ client }) {
+    const controlByStatus = new Map<number, string>();
+    return judgeScenarios(
       client,
       redirectScenarios,
       ({ reads, afterInitial, result }, scenario, under) => {
@@ -176,16 +210,20 @@ const redirectCase: ConformanceCase = {
         if ("threw" in result) {
           return fail(`The client threw on ${scenario.description}: ${result.threw}`);
         }
+        const actions = JSON.stringify(
+          afterInitial
+            .filter(({ headers, path }) => headers.authorization !== undefined || path.endsWith(RECORDS_ROUTE))
+            .map(requestAction)
+        );
+        const control = controlByStatus.get(status);
+        if (control === undefined) {
+          controlByStatus.set(status, actions);
+        } else if (control !== actions) {
+          return fail("The opaque redirect identifier changed a subsequent record request or credential.");
+        }
         const [next] = afterInitial;
         if (next) {
-          const location = new URLSearchParams(first.queryString ?? first.query);
-          location.set(REDIRECTED, "1");
-          const requested = new URLSearchParams(next.queryString ?? next.query);
-          location.sort();
-          requested.sort();
-          return next.method !== "GET" || next.path !== first.path || requested.toString() !== location.toString()
-            ? fail(`The first request after ${scenario.description} did not go to the redirect Location.`)
-            : undefined;
+          return judgeFollowedRedirect(first, next, result, under, scenario.description);
         }
         if (result.ok) {
           return fail(`The client reported success for ${scenario.description} without following it.`);
@@ -196,8 +234,9 @@ const redirectCase: ConformanceCase = {
         }
         return result.status === expected ? undefined : fail("The client changed an unfollowed redirect's status.");
       },
-      "The peer answered a redirect. The next observed request, when present, went to its Location."
-    ),
+      "The peer answered a redirect. The first follow-up reached its Location and later authenticated requests matched the bare redirect control."
+    );
+  },
 };
 
 // --------------------------------------------------------------------------- retry timing
@@ -320,9 +359,7 @@ const finalStatusCase: ConformanceCase = {
         if (reads[0]?.responseStatus !== status) {
           return unverified("The peer's completed error response was not observed.");
         }
-        const actions = JSON.stringify(
-          afterInitial.map(({ method, path, queryString, query }) => [method, path, queryString ?? query])
-        );
+        const actions = JSON.stringify(afterInitial.map(requestAction));
         const control = controlByStatus.get(status);
         if (control === undefined) {
           controlByStatus.set(status, actions);

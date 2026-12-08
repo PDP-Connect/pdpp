@@ -161,3 +161,8 @@ it("RS-2 compares projected field values even when the field names and record ID
   }));
   assert.equal(result.outcome, "fail", result.detail ?? "");
 });
+
+it("RS-2 compares claimed and claim-free lists independently of page row order", async () => {
+  const result = await outcome((page) => ({ ...page, data: [...page.data].reverse() }));
+  assert.equal(result.outcome, "pass", result.detail ?? "");
+});

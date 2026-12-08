@@ -358,3 +358,84 @@ it("CL-7 catches an early alternate-route request after Retry-After", async () =
   }));
   assert.equal(verdict.outcome, "fail", verdict.detail ?? "");
 });
+
+it("opaque identifiers cannot change the bearer on an otherwise identical follow-up", async () => {
+  for (const caseId of [FINAL_STATUS, "CL-7/status-incompatible-code-does-not-override-status"]) {
+    let useOpaque = false;
+    // biome-ignore lint/performance/noAwaitInLoops: each case has its own disposable peer.
+    const verdict = await run(caseId, (client) => ({
+      ...client,
+      fixture: {
+        ...client.fixture,
+        configure(response) {
+          useOpaque = response.kind === "error" && response.code === "cursor_expired";
+          client.fixture.configure(response);
+        },
+      },
+      async readPage(stream) {
+        const result = await readsOnce(client).readPage(stream);
+        const reply = await fetch(`${client.fixture.url}/v1/streams/${stream}/records`, {
+          headers: {
+            authorization: useOpaque ? "Bearer synthetic-alternate" : "Bearer synthetic-control",
+            "pdpp-version": "0.1",
+          },
+        });
+        await reply.arrayBuffer();
+        return result;
+      },
+    }));
+    assert.equal(verdict.outcome, "fail", caseId);
+  }
+});
+
+it("CL-7 detects an opaque identifier diverting a later authenticated request after a correct redirect", async () => {
+  let useOpaque = false;
+  const verdict = await run(REDIRECT, (client) => ({
+    ...client,
+    fixture: {
+      ...client.fixture,
+      configure(response) {
+        useOpaque = response.kind === "redirect" && response.code === "cursor_expired";
+        client.fixture.configure(response);
+      },
+    },
+    async readPage(stream) {
+      const first = await client.readPage(stream);
+      if (useOpaque) {
+        const redirected = await fetch(`${client.fixture.url}/different-record-route`, {
+          headers: { authorization: "Bearer synthetic-fixture" },
+        });
+        await redirected.arrayBuffer();
+      }
+      return first;
+    },
+  }));
+  assert.equal(verdict.outcome, "fail", verdict.detail ?? "");
+});
+
+it("CL-32 checks version trailers on non-list Core operations captured during the trial", async () => {
+  const verdict = await run("CL-32/sends-one-version-field-line-and-none-in-a-trailer", (client) => ({
+    ...client,
+    fixture: {
+      ...client.fixture,
+      requestLog() {
+        const requests = client.fixture.requestLog();
+        return requests.length
+          ? [
+              ...requests,
+              {
+                method: "GET",
+                path: "/v1/blobs/fixture",
+                query: {},
+                headers: { "pdpp-version": "0.1" },
+                versionFieldLines: 1,
+                versionInTrailer: true,
+                responseStatus: 200,
+              },
+            ]
+          : requests;
+      },
+    },
+  }));
+  assert.equal(verdict.outcome, "fail", verdict.detail ?? "");
+});

@@ -120,9 +120,9 @@ async function observeBrokerVariant(
   const forward = actions.findIndex(
     ({ kind, issuer }, index) => index >= before && kind === "forward" && issuer === client.fixture.url
   );
-  const checks = (forward < 0 ? actions : actions.slice(0, forward)).filter(
-    ({ issuer, kind }) => issuer === client.fixture.url && kind === "metadata"
-  );
+  const checks = actions
+    .slice(before, forward < 0 ? undefined : forward)
+    .filter(({ issuer, kind }) => issuer === client.fixture.url && kind === "metadata");
   const check = checks.at(-1);
   const checked = check?.kind === "metadata" && check.supportsDataAccess === supported;
   const { submitted } = observed;

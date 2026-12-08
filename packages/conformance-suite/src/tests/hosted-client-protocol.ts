@@ -95,6 +95,8 @@ async function pagination(client: ClientUnderTest | undefined, arm: Continuation
   const preservesContext =
     firstInContext.path === PATH &&
     firstInContext.query.changes_since === CHECKPOINT &&
+    firstInContext.query.instance_id === CONTEXT.instance_id &&
+    next.query.instance_id === firstInContext.query.instance_id &&
     firstInContext.query.cursor === undefined &&
     (firstInContext.query.order ?? "desc") === CONTEXT.order &&
     firstInContext.headers["pdpp-version"] === "0.1" &&
@@ -223,7 +225,7 @@ async function selection(
   const start = client.fixture.requestLog().length;
   const issued = client.fixture.issuedAuthorizations().length;
   const result = await client.authorize(request);
-  const selected = dataAccessDetails(client.fixture.requestLog().slice(start));
+  const { details: selected, complete } = dataAccessDetails(client.fixture.requestLog().slice(start));
   if (!selected.length) {
     return unverified("A captured authorization selection of the baseline source and stream.");
   }
@@ -231,7 +233,12 @@ async function selection(
   if (arm === "description") {
     const negativeStart = client.fixture.requestLog().length;
     const negative = await client.authorize({ ...ordinary, purpose_code: CUSTOM_PURPOSE, purpose_description: " " });
-    const attempted = dataAccessDetails(client.fixture.requestLog().slice(negativeStart));
+    const { details: attempted, complete: completeNegative } = dataAccessDetails(
+      client.fixture.requestLog().slice(negativeStart)
+    );
+    if (!completeNegative) {
+      return unverified("A decoded single Core data-access detail on the blank-description control.");
+    }
     handledBlank = attempted.length
       ? attempted.every((detail) => detail.purpose_code === CUSTOM_PURPOSE && nonemptyDescription(detail))
       : !negative.ok;
@@ -246,6 +253,9 @@ async function selection(
     const { purpose_code, purpose_description: _givenDescription, ...actual } = detail;
     return completePurpose(detail) && typeof purpose_code === "string" && isDeepStrictEqual(actual, request);
   };
+  if (!complete) {
+    return unverified("A decoded single Core data-access detail on each observed hosted selection.");
+  }
   if (arm === "fallback") {
     if (!selected.every(completePurpose)) {
       return fail("The received selection carried no valid standard or described custom purpose.");
