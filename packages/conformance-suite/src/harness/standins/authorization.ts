@@ -134,6 +134,19 @@ function withStreamFault<
   if (fault === "AS-27f" && stream.time_constraint?.type === "date-time") {
     return { ...stream, time_constraint: { ...stream.time_constraint, type: "date" } };
   }
+  if (fault === "6.R1202-5" && stream.time_constraint?.type === "date-time") {
+    // Each issued date-time bound is restated as UTC at millisecond precision, so its offset and finer digits are lost.
+    const { since, until } = stream.time_constraint as { readonly since?: unknown; readonly until?: unknown };
+    const utc = (bound: unknown) => (typeof bound === "string" ? new Date(bound).toISOString() : bound);
+    return {
+      ...stream,
+      time_constraint: {
+        ...stream.time_constraint,
+        ...(since === undefined ? {} : { since: utc(since) }),
+        ...(until === undefined ? {} : { until: utc(until) }),
+      },
+    };
+  }
   if (fault === "AS-51c" && stream.required_fields.length === 0) {
     const { required_fields: _empty, ...withoutFloor } = stream;
     return withoutFloor as unknown as Stream;

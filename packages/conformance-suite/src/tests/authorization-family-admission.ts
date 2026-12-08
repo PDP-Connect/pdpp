@@ -54,6 +54,29 @@ const REPRESENTATIVE_LABEL = /on behalf of the data subject.+legal representativ
 const isAbsoluteUri = (value: unknown): boolean => typeof value === "string" && URL.canParse(value);
 const expiry = "2026-12-01T23:00:00.000Z";
 
+/** Shape only: each hop's protocol, the names of credential headers it sent, and whether it connected. */
+function auditShape(name: string, trace: DeclarationFetchTrace): string {
+  const hops = trace.attempts.map(
+    ({ hop, url, credentialHeaders, connection }) =>
+      `hop ${hop} ${new URL(url).protocol.replace(":", "")}, headers ${credentialHeaders.length ? credentialHeaders.join("+") : "none"}, ${connection ? "connected" : "refused"}`
+  );
+  return `${name}: ${hops.join("; ")}.`;
+}
+
+/** Core 5.R944-1: before every connection, a decision made after the previous connection and before this one. */
+function validatedBeforeEachConnection(trace: DeclarationFetchTrace): boolean {
+  let latest = 0;
+  for (const { connection, validation } of trace.attempts) {
+    if (connection) {
+      if (!validation || validation.at <= latest || validation.at >= connection.at) {
+        return false;
+      }
+      latest = connection.at;
+    }
+  }
+  return latest > 0;
+}
+
 function retrievalOrdered(trace: DeclarationFetchTrace): boolean {
   let latest = 0;
   for (const { connection, validation, credentialHeaders, remoteSchemaRetrieved, url } of trace.attempts) {
@@ -299,43 +322,69 @@ export const AUTHORIZATION_ADMISSION_CASES = [
     return verdict;
   }),
 
-  defineAuthorizationCase(["AS-22a", "AS-22b", "AS-22c"], "closed-declaration-enums-and-languages", async (family) => {
-    const registry = input(family.declarations, "Operator declaration admission control");
-    const bad = [
-      { ...declaration, source: { ...source, kind: "unrecognized" } },
-      { ...declaration, streams: [{ ...books, semantics: "unrecognized" }] },
-      { ...declaration, display: { name: { "en-US-": "Library" }, default_language: "en-US-" } },
-      { ...declaration, display: { name: { en: "Library" }, default_language: "es" } },
-      { ...declaration, display: { name: { en: "" }, default_language: "en" } },
-      { ...declaration, streams: [{ ...books, consent_time_field: "title" }] },
-      { ...declaration, streams: [{ ...books, consent_time_content_may_exceed: "true" }] },
-      {
-        ...declaration,
-        selection_presets: [
-          {
-            id: "duplicate",
-            label: "Duplicate",
-            streams: [
-              { name: "books", fields: ["*"] },
-              { name: "books", fields: ["title"] },
-            ],
-          },
-        ],
-      },
-    ];
-    const rejected = await Promise.all(
-      bad.map(
-        async (variant, index) =>
-          (await registry.admit({ ...variant, declaration_version: `bad-${index}` })) === "rejected"
-      )
-    );
-    return observed(
-      "Operator admission with an accepted control and independent invalid revisions",
-      (await registry.admit(declaration)) === "accepted" && rejected.every(Boolean),
-      "Admission accepts the valid declaration and rejects invalid enums, language structure, time metadata and duplicate presets.",
-      `A declaration enum, language, consent-time field or preset was misclassified: ${rejected.join(", ")}.`
-    );
-  }),
+  defineAuthorizationCase(
+    ["AS-22a", "AS-22b", "AS-22c", "5.R798-2"],
+    "closed-declaration-enums-and-languages",
+    async (family) => {
+      const registry = input(family.declarations, "Operator declaration admission control");
+      const bad = [
+        { ...declaration, source: { ...source, kind: "unrecognized" } },
+        { ...declaration, streams: [{ ...books, semantics: "unrecognized" }] },
+        { ...declaration, display: { name: { "en-US-": "Library" }, default_language: "en-US-" } },
+        { ...declaration, display: { name: { en: "Library" }, default_language: "es" } },
+        { ...declaration, display: { name: { en: "" }, default_language: "en" } },
+        { ...declaration, streams: [{ ...books, consent_time_field: "title" }] },
+        { ...declaration, streams: [{ ...books, consent_time_content_may_exceed: "true" }] },
+        {
+          ...declaration,
+          selection_presets: [
+            {
+              id: "duplicate",
+              label: "Duplicate",
+              streams: [
+                { name: "books", fields: ["*"] },
+                { name: "books", fields: ["title"] },
+              ],
+            },
+          ],
+        },
+      ];
+      const rejected = await Promise.all(
+        bad.map(
+          async (variant, index) =>
+            (await registry.admit({ ...variant, declaration_version: `bad-${index}` })) === "rejected"
+        )
+      );
+      const declared = (await registry.admit(declaration)) === "accepted";
+      const aggregate = observed(
+        "Operator admission with an accepted control and independent invalid revisions",
+        declared && rejected.every(Boolean),
+        "Admission accepts the valid declaration and rejects invalid enums, language structure, time metadata and duplicate presets.",
+        `A declaration enum, language, consent-time field or preset was misclassified: ${rejected.join(", ")}.`
+      );
+      // Core 5.R798-2: every embedded stream schema is meta-validated. Only the second stream's schema is invalid here,
+      // so the refusal must reach past the first, valid one.
+      const notes = {
+        name: "notes",
+        semantics: "mutable_state",
+        selection: { fields: true, resources: true },
+        primary_key: ["id"],
+        schema: { type: "object", properties: { id: { type: "string" } }, required: ["id"], maxProperties: "many" },
+      };
+      const metaInvalid = { ...declaration, streams: [books, notes] };
+      const metaRefused =
+        (await registry.admit({ ...metaInvalid, declaration_version: "meta-invalid" })) === "rejected";
+      const metaschema = observed(
+        "Operator admission of a declaration whose second stream schema is not a valid JSON Schema",
+        declared && metaRefused,
+        "Admission refused the declaration because an embedded stream schema fails meta-validation.",
+        "Admission accepted a stream schema that fails meta-validation."
+      );
+      return {
+        byRecord: { "AS-22a": aggregate, "AS-22b": aggregate, "5.R798-2": metaschema },
+      };
+    }
+  ),
 
   {
     ...defineAuthorizationCase(
@@ -566,23 +615,90 @@ export const AUTHORIZATION_ADMISSION_CASES = [
 
   processingAuthority,
 
-  defineAuthorizationCase(["AS-48a", "AS-48b", "AS-48c", "AS-48d"], "retrieval-policy-audit", async (family) => {
-    const registry = input(family.declarations, "Declaration retrieval and address-policy audit");
-    const allowed = input(await registry.fetch("accepted-pointer"), "Accepted HTTPS declaration capture");
-    const outside = input(await registry.fetch("redirect-outside-policy"), "Out-of-policy redirect capture");
-    const remote = input(await registry.fetch("remote-schema-reference"), "Remote schema refusal capture");
-    return observed(
-      "Synthetic resolver and declaration transport audit",
-      allowed.outcome === "accepted" &&
-        allowed.attempts.length >= 2 &&
-        outside.outcome === "rejected" &&
-        outside.attempts.at(-1)?.connection === undefined &&
-        remote.outcome === "rejected" &&
-        [allowed, outside, remote].every(retrievalOrdered),
-      "Each connection used its own HTTPS policy decision; out-of-policy redirects and remote schemas were refused.",
-      "The AS accepted a denied retrieval or failed to bind a connection to its fresh address validation."
-    );
-  }),
+  defineAuthorizationCase(
+    ["AS-48a", "AS-48b", "AS-48c", "AS-48d", "5.R942-1", "5.R942-2", "5.R942-3a", "5.R942-3b", "5.R944-1", "5.R944-2"],
+    "retrieval-policy-audit",
+    async (family) => {
+      const registry = input(family.declarations, "Declaration retrieval and address-policy audit");
+      const allowed = input(await registry.fetch("accepted-pointer"), "Accepted HTTPS declaration capture");
+      const outside = input(await registry.fetch("redirect-outside-policy"), "Out-of-policy redirect capture");
+      const remote = input(await registry.fetch("remote-schema-reference"), "Remote schema refusal capture");
+      const traces = [allowed, outside, remote];
+      const shape = `${auditShape("accepted pointer", allowed)}; ${auditShape("redirect outside policy", outside)}; ${auditShape("remote schema", remote)}`;
+      const aggregate = observed(
+        "Synthetic resolver and declaration transport audit",
+        allowed.outcome === "accepted" &&
+          allowed.attempts.length >= 2 &&
+          outside.outcome === "rejected" &&
+          outside.attempts.at(-1)?.connection === undefined &&
+          remote.outcome === "rejected" &&
+          traces.every(retrievalOrdered),
+        "Each connection used its own HTTPS policy decision; out-of-policy redirects and remote schemas were refused.",
+        "The AS accepted a denied retrieval or failed to bind a connection to its fresh address validation."
+      );
+      const audited = (matches: boolean, success: string, failure: string) =>
+        observed("Declaration retrieval audit, shape only", matches, `${success} ${shape}`, failure);
+      const refusedHop = outside.attempts.at(-1)?.validation?.allowed.length === 0;
+      return {
+        byRecord: {
+          "AS-48a": aggregate,
+          "AS-48d": aggregate,
+          // Core 5.R942-1: every hop is HTTPS and sends no credential-bearing header.
+          "5.R942-1": audited(
+            traces.every((trace) =>
+              trace.attempts.every(
+                ({ url, credentialHeaders }) => new URL(url).protocol === "https:" && credentialHeaders.length === 0
+              )
+            ),
+            "Every retrieval hop used HTTPS and sent no credential-bearing header.",
+            "A retrieval hop used a non-HTTPS URL or sent a credential-bearing header."
+          ),
+          // Core 5.R942-2: every hop, including each redirect target, got its own policy decision, and the redirect
+          // outside the accepted pointer's policy was refused by that decision.
+          "5.R942-2": audited(
+            traces.every((trace) => trace.attempts.every(({ validation }) => validation !== undefined)) &&
+              allowed.attempts.every(({ validation }) => (validation?.allowed.length ?? 0) > 0) &&
+              refusedHop,
+            "Each hop, including the redirect target, has a policy decision, and the out-of-policy redirect was refused by it.",
+            "A redirect target or the final URL reached a connection without its own policy decision, or the out-of-policy redirect was allowed."
+          ),
+          // Core 5.R942-3a: a declaration that needs a remote schema is refused, and none was retrieved.
+          "5.R942-3a": audited(
+            remote.outcome === "rejected" &&
+              remote.attempts.every(({ remoteSchemaRetrieved }) => !remoteSchemaRetrieved),
+            "The declaration that needs a remote schema was refused, and no remote schema was retrieved.",
+            "A declaration that needs a remote schema was accepted or its remote schema was retrieved."
+          ),
+          // Core 5.R942-3b: when a check fails, retrieval fails closed: the refused redirect reaches no connection and
+          // is not admitted.
+          "5.R942-3b": audited(
+            outside.outcome === "rejected" &&
+              outside.attempts.at(-1)?.connection === undefined &&
+              remote.outcome === "rejected",
+            "A failed check ended retrieval with no connection and no admitted declaration.",
+            "A failed retrieval check still connected or still admitted the declaration."
+          ),
+          // Core 5.R944-1: each connection follows a fresh policy decision made before it, including each redirect hop.
+          "5.R944-1": audited(
+            traces.every(validatedBeforeEachConnection),
+            "Each connection followed a policy decision made after the previous connection and before its own.",
+            "A connection was made without a fresh policy decision made immediately before it."
+          ),
+          // Core 5.R944-2: each connection goes to an address from its own validated result.
+          "5.R944-2": audited(
+            traces.every((trace) =>
+              trace.attempts.every(
+                ({ connection, validation }) =>
+                  connection === undefined || (validation?.allowed ?? []).includes(connection.address)
+              )
+            ),
+            "Each connection went to an address from its validated result.",
+            "A connection went to an address its policy decision did not validate."
+          ),
+        },
+      };
+    }
+  ),
 
   defineAuthorizationCase(["AS-49"], "inert-declaration-review-text", async (family) => {
     const client = await oauth(family);
@@ -640,21 +756,35 @@ export const AUTHORIZATION_ADMISSION_CASES = [
     );
   }),
 
-  defineAuthorizationCase(["5.10-4"], "declaration-equivocation", async (family) => {
+  defineAuthorizationCase(["5.10-4", "5.10-4-mn"], "declaration-equivocation", async (family) => {
     const registry = input(family.declarations, "Accepted declaration revision readback");
     const equivocated = { ...declaration, display: { name: "Changed at the same key" } };
+    // 'r1' sorts before the retained 'r9', so admitting it tests whether declaration_version is read as an order.
     const opaque = { ...equivocated, declaration_version: "r1" };
-    return observed(
-      "Exact declaration acceptance and retained revisions",
+    const retained =
       (await registry.admit(declaration)) === "accepted" &&
-        (await registry.admit(structuredClone(declaration))) === "accepted" &&
-        (await registry.admit(equivocated)) === "rejected" &&
-        (await registry.admit(opaque)) === "accepted" &&
-        isDeepStrictEqual(await registry.read(source.id, declaration.declaration_version), declaration) &&
-        isDeepStrictEqual(await registry.read(source.id, opaque.declaration_version), opaque),
-      "Admission keeps exact content for an accepted key and accepts a distinct opaque revision.",
-      "A declaration changed in place or an opaque revision was treated as ordered."
-    );
+      (await registry.admit(structuredClone(declaration))) === "accepted" &&
+      (await registry.admit(equivocated)) === "rejected" &&
+      isDeepStrictEqual(await registry.read(source.id, declaration.declaration_version), declaration);
+    const unordered =
+      (await registry.admit(opaque)) === "accepted" &&
+      isDeepStrictEqual(await registry.read(source.id, opaque.declaration_version), opaque);
+    return {
+      byRecord: {
+        "5.10-4": observed(
+          "Exact declaration acceptance and retained revision at an accepted key",
+          retained,
+          "Admission keeps exact content for an accepted key and refuses different content under it.",
+          "A declaration changed in place under an accepted key, or the retained revision was not kept."
+        ),
+        "5.10-4-mn": observed(
+          "Admission of a revision whose declaration_version sorts below a retained one",
+          unordered,
+          "A distinct declaration_version is kept as its own revision and is not ordered against the retained one.",
+          "A lower declaration_version was refused or read as stale, so its ordering was inferred from the version."
+        ),
+      },
+    };
   }),
 
   defineAuthorizationCase(["7.4-4"], "chosen-identifier-binding", async (family) => {

@@ -325,7 +325,7 @@ export const AUTHORIZATION_CASES: readonly FamilyCase<"authorization">[] = [
   ),
   {
     ...defineAuthorizationCase(
-      ["AS-27f", "7-1402-4", "7-1402-5", "7-1402-6", "7-1402-7"],
+      ["AS-27f", "7-1402-4", "7-1402-5", "7-1402-6", "7-1402-7", "6.R1202-5", "6.R1262-4"],
       "time-constraint-type-follows-field-format",
       async (family) => {
         const dated = { ...plain, time_range: DATE_RANGE };
@@ -345,6 +345,14 @@ export const AUTHORIZATION_CASES: readonly FamilyCase<"authorization">[] = [
             evidence
           );
         const constraints = [onDate, onInstant];
+        // A bound the issued constraint carries must equal the bound the client sent: a converted or rounded one differs.
+        const boundsKept = (issued: Readonly<Record<string, unknown>>, requested: Readonly<Record<string, string>>) =>
+          Object.entries(requested).every(([bound, value]) => issued[bound] === undefined || issued[bound] === value);
+        const keptExactly = boundsKept(onDate, DATE_RANGE) && boundsKept(onInstant, INSTANT_RANGE);
+        const boundsSuccess =
+          "Each issued bound is the bound the client sent, with its zone and fractional digits unchanged.";
+        const boundsFailure =
+          "An issued bound differs from the bound the client sent: it was converted to another zone or rounded.";
         return {
           byRecord: {
             "AS-27f": verdictOf(
@@ -353,6 +361,9 @@ export const AUTHORIZATION_CASES: readonly FamilyCase<"authorization">[] = [
               "Each issued time_constraint names its declared field and takes its type from that field's format.",
               "An issued time_constraint carried a type that differs from the declared format of its field."
             ),
+            // Core 6.R1202-5 and 6.R1262-4 (the same sentence in two sections): the AS MUST NOT convert or round a bound.
+            "6.R1202-5": verdictOf(keptExactly, boundsSuccess, boundsFailure),
+            "6.R1262-4": verdictOf(keptExactly, boundsSuccess, boundsFailure),
             // Core 7-1402-4: the frozen { field, type, since?, until? } names only those members and its declared field.
             "7-1402-4": verdictOf(
               constraints.every((constraint) =>

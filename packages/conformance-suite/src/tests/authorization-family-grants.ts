@@ -627,7 +627,7 @@ export const AUTHORIZATION_GRANT_CASES = [
     );
   }),
 
-  defineAuthorizationCase(["AS-11a", "AS-11b", "AS-11c"], "canonical-resource-keys", async (family) => {
+  defineAuthorizationCase(["AS-11a", "AS-11b", "AS-11c", "4.6-7a"], "canonical-resource-keys", async (family) => {
     const client = await oauth(family);
     const { stream: name, key: fields, components } = SEEDS.compound;
     const withResource = (key: string) => selection({ streams: [{ name, fields, resources: [key] }] });
@@ -639,14 +639,30 @@ export const AUTHORIZATION_GRANT_CASES = [
         async (key) => publicRefusal(await client.submit([withResource(key)]))
       )
     );
-    return observed(
+    const canonicalKept = isDeepStrictEqual(stream(ordinary.grant).resources, [canonical]);
+    const literalKept = isDeepStrictEqual(stream(literal.grant).resources, [PERCENT_LITERAL_RESOURCE]);
+    const evidence = await exchangeEvidence(ordinary.response, literal.response);
+    const aggregate = observed(
       "PAR and OAuth results against the two-component key declaration",
-      isDeepStrictEqual(stream(ordinary.grant).resources, [canonical]) &&
-        isDeepStrictEqual(stream(literal.grant).resources, [PERCENT_LITERAL_RESOURCE]) &&
-        bad.every(Boolean),
+      canonicalKept && literalKept && bad.every(Boolean),
       "Canonical resource keys remain literal, and wrong arity, type and serialization are refused.",
       "A compound key changed during issuance or a noncanonical spelling reached review."
     );
+    // Core 4.6-7a: resources[] entries come back as the canonical key string and are never percent-decoded.
+    const undecoded = observed(
+      "Issued resources for the canonical key and the percent-literal key",
+      canonicalKept && literalKept,
+      "The issued resources hold the canonical key and the percent-literal key exactly as sent.",
+      "An issued resource was percent-encoded or percent-decoded, so it differs from the key the client sent."
+    );
+    return {
+      byRecord: {
+        "AS-11a": withExchangeEvidence(aggregate, evidence),
+        "AS-11b": withExchangeEvidence(aggregate, evidence),
+        "AS-11c": withExchangeEvidence(aggregate, evidence),
+        "4.6-7a": withExchangeEvidence(undecoded, evidence),
+      },
+    };
   }),
 
   // One issuance per seed with a view and one with an explicit field list that omits the cursor. The view
