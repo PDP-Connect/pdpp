@@ -41,6 +41,11 @@ import { LIFECYCLE_PROOFS } from "./lifecycle-deployment-proofs.ts";
 
 // The focused family tests run these seeds and check the neighboring verdicts.
 export const FAMILY_AUDIT_PROOFS = {
+  ownerDelete: {
+    record: "8.L2345c",
+    defect: "owner-delete-success-without-removal",
+    singleInstanceDefect: "single-instance-delete-success-without-removal",
+  },
   narrowingDisclosures: [
     ["opposite-keep", "keep", "The client cannot keep using data under the old grant outside the new grant."],
     [

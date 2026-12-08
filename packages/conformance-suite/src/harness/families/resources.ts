@@ -511,6 +511,8 @@ export type ResourceFault =
   | "8.L2334a"
   | "8.L2334b"
   | "8.L2345c"
+  | "owner-delete-success-without-removal"
+  | "single-instance-delete-success-without-removal"
   | "8.L2356b"
   | "8.L2359a"
   | "8.L2368a"
@@ -656,6 +658,8 @@ export const RESOURCE_FAULTS = [
   "8.L2334a",
   "8.L2334b",
   "8.L2345c",
+  "owner-delete-success-without-removal",
+  "single-instance-delete-success-without-removal",
   "8.L2356b",
   "8.L2359a",
   "8.L2368a",

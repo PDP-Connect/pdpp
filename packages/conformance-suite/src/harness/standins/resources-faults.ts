@@ -361,7 +361,8 @@ export const FAULTS: Readonly<Record<ResourceFault, Fault>> = {
         : normalize(body)
     );
   },
-  "8.L2334a": ({ exchange, names, reply }) =>
+  "8.L2334a": ({ exchange, names, owner, reply }) =>
+    !owner &&
     exchange.headers[RESOURCE_PROBE_HEADER] === "record-blob" &&
     SINGLE_RECORD.test(exchange.path) &&
     reply.status === 200 &&
@@ -376,6 +377,8 @@ export const FAULTS: Readonly<Record<ResourceFault, Fault>> = {
   },
   // These two faults are injected in the owner-delete and stale-authorization paths.
   "8.L2345c": () => undefined,
+  "owner-delete-success-without-removal": () => undefined,
+  "single-instance-delete-success-without-removal": () => undefined,
   "8.L2356b": () => undefined,
   "8.L2359a": async ({ exchange, forward, reply, token, widen }) =>
     exchange.headers[RESOURCE_PROBE_HEADER] === "record-blob" &&

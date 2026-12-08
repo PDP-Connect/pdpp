@@ -55,6 +55,16 @@ async function readBody(request: IncomingMessage): Promise<Buffer | undefined> {
   return chunks.length ? Buffer.concat(chunks) : undefined;
 }
 
+function ownerDeleteNoOp(exchange: Exchange, instanceCount: number, active: ResourceFault | undefined): boolean {
+  if (exchange.headers[RESOURCE_PROBE_HEADER] !== "record-blob") {
+    return false;
+  }
+  return (
+    active ===
+    (instanceCount === 1 ? "single-instance-delete-success-without-removal" : "owner-delete-success-without-removal")
+  );
+}
+
 /** A fresh, in-process peer for the resources family. */
 const SHAPE_PROFILE = "urn:example:pdpp-conformance:evidence-shape-v1";
 type EvidenceFixture = "clean" | "marks-verified" | "marks-unverified";
@@ -278,8 +288,10 @@ export async function startResourceStandIn(
     if (!target || active === "RS-1") {
       return failure(404, "not_found_error", "not_found");
     }
-    records = records.filter((row) => row !== target);
-    replaceRecords();
+    if (!ownerDeleteNoOp(exchange, instances.length, active)) {
+      records = records.filter((row) => row !== target);
+      replaceRecords();
+    }
     return { status: 204, headers: common, body: undefined };
   }
 

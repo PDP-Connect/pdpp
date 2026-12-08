@@ -110,6 +110,23 @@ const deleteSelector = defineCase("owner-delete-obeys-instance-selector", ["8.L2
     `/streams/${encodeURIComponent(stream)}/records/${encodeURIComponent(id)}`;
   const remove = (stream: string, id: string, instance_id?: string) =>
     seen.get(family, path(stream, id), { method: "DELETE", token, headers: PROBE_HEADERS, query: { instance_id } });
+  const read = (stream: string, id: string, instance_id?: string) =>
+    seen.get(family, path(stream, id), { token, headers: PROBE_HEADERS, query: { instance_id } });
+  async function present(stream: string, id: string, instance: string, failure: string, implicit = false) {
+    const reply = await read(stream, id, implicit ? undefined : instance);
+    const row = object(reply.json);
+    decided(
+      seen,
+      reply,
+      isRecord(reply) && row.id === id && row.stream === stream && row.instance_id === instance && row.deleted !== true,
+      isRecord(reply),
+      failure
+    );
+  }
+  async function absent(stream: string, id: string, instance: string | undefined, failure: string) {
+    const reply = await read(stream, id, instance);
+    decided(seen, reply, notFound(reply), isRecord(reply), failure);
+  }
   function assess(reply: PdppResponse, status: number, code?: string) {
     decided(
       seen,
@@ -120,34 +137,46 @@ const deleteSelector = defineCase("owner-delete-obeys-instance-selector", ["8.L2
     );
   }
   if (stored.includes(instances.second)) {
-    const missing = await remove(streams.primary, records.shared);
-    assess(missing, 400, "invalid_request");
-    const outside = await remove(streams.primary, records.shared, instances.absent);
-    assess(outside, 404, "not_found");
-    const selected = await remove(streams.primary, records.shared, instances.first);
-    assess(selected, 204);
-    const peer = await seen.get(family, path(streams.primary, records.shared), {
-      token,
-      headers: PROBE_HEADERS,
-      query: { instance_id: instances.second },
-    });
-    decided(
-      seen,
-      peer,
-      isRecord(peer) && object(peer.json).instance_id === instances.second,
-      isRecord(peer),
+    async function bothPresent(failure: string) {
+      await present(streams.primary, records.shared, instances.first, failure);
+      await present(streams.primary, records.shared, instances.second, failure);
+    }
+    await bothPresent("A seeded record did not read before the multi-instance delete attempts.");
+    assess(await remove(streams.primary, records.shared), 400, "invalid_request");
+    await bothPresent("Rejecting a delete without an instance removed or hid a record.");
+    assess(await remove(streams.primary, records.shared, instances.absent), 404, "not_found");
+    await bothPresent("Rejecting a delete with a foreign instance removed or hid a record.");
+    assess(await remove(streams.primary, records.shared, instances.first), 204);
+    await absent(
+      streams.primary,
+      records.shared,
+      instances.first,
+      "The selected record still read after a successful owner deletion."
+    );
+    await present(
+      streams.primary,
+      records.shared,
+      instances.second,
       "Deleting in one instance removed or hid the other instance's record."
     );
   } else {
     seen.unresolved("A multi-instance owner scope with a stored record");
   }
-  if (single?.instanceIds.length === 1) {
+  const onlyInstance = single?.instanceIds[0];
+  if (single?.instanceIds.length === 1 && onlyInstance !== undefined) {
     const listing = await seen.get(family, `/streams/${single.name}/records`, { token });
     const key = dataOf(listing)[0]?.id;
     if (!decodedListReply(listing) || typeof key !== "string") {
       seen.unresolved("A record in the single-instance owner stream");
     } else {
+      await present(single.name, key, onlyInstance, "The single-instance record did not read before deletion.", true);
       assess(await remove(single.name, key), 204);
+      await absent(
+        single.name,
+        key,
+        undefined,
+        "The single-instance record still read after a successful owner deletion."
+      );
     }
   } else {
     seen.unresolved("An owner-authorized stream scoped to one instance");
