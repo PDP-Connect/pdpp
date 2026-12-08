@@ -23,13 +23,14 @@ import { appendFileSync } from "node:fs";
 import { join } from "node:path";
 import type { TargetAdapter } from "../harness/adapter.ts";
 import type { ClientUnderTest } from "../harness/client-adapter.ts";
+import type { HeldDataFamily } from "../harness/families/held-data.ts";
 import type { AccountPeer, AccountPeerDiagnostic } from "./uu-account-peer.ts";
 import { startAccountPeer } from "./uu-account-peer.ts";
 import { createUuApiAdapter } from "./uu-api-adapter.ts";
 import type { CatalogChoice } from "./uu-api-authorize.ts";
 import { createUuLocalObserver } from "./uu-api-observer.ts";
 import type { RunSql } from "./uu-api-seed.ts";
-import { grantSeeder, runPsql, seedApp } from "./uu-api-seed.ts";
+import { grantSeeder, runPsql, seedApp, tokenDueMaker } from "./uu-api-seed.ts";
 
 const PORT = /^\d{1,5}$/u;
 const LOCAL_SOCKET_DIRECTORY = /^\/[a-zA-Z0-9/_.-]+$/u;
@@ -113,6 +114,7 @@ async function openTarget(run: RunSql, encryptionKey: string, peerPort: number |
     commit: need("UU_COMMIT"),
     encryptionKey,
     seedGrant: grantSeeder(run, appId),
+    makeTokenDue: tokenDueMaker(run, appId),
     ...(observerEnabled ? { observer: createUuLocalObserver(run) } : {}),
   });
 }
@@ -138,6 +140,44 @@ function caseTarget(adapter: TargetAdapter): TargetAdapter {
   };
 }
 
+function heldDataOf(adapter: TargetAdapter): HeldDataFamily {
+  const family = adapter.families?.heldData;
+  if (!family) {
+    throw new Error("The UU API adapter declares no held-data family.");
+  }
+  return family;
+}
+
+/**
+ * The held-data family opens one client per case, and each must be a client of its own: UU API counts connect sessions
+ * per account per day, so cases that shared one account would spend each other's allowance. Each opened client gets its
+ * own application, account and stand-in (as `createClientTarget` gives the legacy cases), and closing its fixture ends them.
+ */
+function ownApplications(
+  adapter: TargetAdapter,
+  run: RunSql,
+  encryptionKey: string,
+  peerPort: number | undefined
+): HeldDataFamily {
+  return {
+    ...heldDataOf(adapter),
+    openClient: async (options) => {
+      const own = await openTarget(run, encryptionKey, peerPort);
+      const client = await heldDataOf(own).openClient(options);
+      return {
+        ...client,
+        fixture: {
+          ...client.fixture,
+          close: async () => {
+            await client.fixture.close();
+            await own.teardown();
+          },
+        },
+      };
+    },
+  };
+}
+
 /** The target factory over a SQL runner; the CLI's default export runs psql, a test runs its own. */
 export function uuApiTargetOver(run: RunSql): () => Promise<TargetAdapter> {
   return async () => {
@@ -150,6 +190,9 @@ export function uuApiTargetOver(run: RunSql): () => Promise<TargetAdapter> {
     const adapter = await openTarget(run, encryptionKey, port);
     return Object.assign(adapter, {
       createClientTarget: async () => caseTarget(await openTarget(run, encryptionKey, port)),
+      ...(adapter.families?.heldData
+        ? { families: { ...adapter.families, heldData: ownApplications(adapter, run, encryptionKey, port) } }
+        : {}),
     });
   };
 }

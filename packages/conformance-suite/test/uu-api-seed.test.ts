@@ -6,7 +6,7 @@ import { createHash } from "node:crypto";
 import { test } from "node:test";
 import type { UuApiGrantSeed } from "../src/targets/uu-api-adapter.ts";
 import type { RunSql } from "../src/targets/uu-api-seed.ts";
-import { grantSeeder, seedApp } from "../src/targets/uu-api-seed.ts";
+import { grantSeeder, seedApp, tokenDueMaker } from "../src/targets/uu-api-seed.ts";
 
 const APP_KEY = /^uu_test_sk_[0-9a-f]{48}$/u;
 const CONNECTION_ID = /^conn_[0-9a-f]{32}$/u;
@@ -57,4 +57,14 @@ test("a grant seed becomes one connection and one active grant row, with data on
   assert.equal(call?.variables.query_base, "http://127.0.0.1:1/v1");
   assert.deepEqual(JSON.parse(call?.variables.artifact ?? "{}"), seed.artifact);
   assert.ok(!call?.sql.includes("127.0.0.1"), "no value is spliced into the SQL text");
+});
+
+test("the token-due hook updates the connection of the id UU API itself makes (twelve random bytes), and no other", async () => {
+  const { calls, run } = recorder();
+  const due = tokenDueMaker(run, "app_1");
+  await due(`conn_${"ab".repeat(12)}`);
+  assert.equal(calls.length, 1);
+  assert.deepEqual(calls[0]?.variables, { app: "app_1", connection: `conn_${"ab".repeat(12)}` });
+  await assert.rejects(due("conn_1'; DROP TABLE pdpp_grants; --"));
+  assert.equal(calls.length, 1);
 });

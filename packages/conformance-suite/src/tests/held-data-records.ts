@@ -25,7 +25,14 @@ import {
   unverified,
 } from "./held-data.ts";
 import { absentCapability, DOWNSTREAM_HOLDERS } from "./held-data-absence.ts";
-import { receiptAndCompletionScenario, receivedReportScenario, withPassThrough } from "./held-data-pass-through.ts";
+import {
+  prohibitedReportScenario,
+  receiptAndCompletionScenario,
+  receivedReportScenario,
+  retainedDateReportScenario,
+  unauthenticatedReportScenario,
+  withPassThrough,
+} from "./held-data-pass-through.ts";
 
 const BASIS = "Synthetic invoice retention rule";
 const MODES = [
@@ -417,7 +424,16 @@ const receivedReportGivesFirstReceipt = withPassThrough(receivedReportGivesFirst
 export const HELD_DATA_RECORD_CASES = [
   reportsReceiptAndCompletion,
   receivedReportGivesFirstReceipt,
-  ...MODES.map(legalRecord),
+  ...MODES.map((mode) =>
+    withPassThrough(
+      legalRecord(mode),
+      {
+        allowed: retainedDateReportScenario,
+        "legally-prohibited": prohibitedReportScenario,
+        "no-current-authentication": unauthenticatedReportScenario,
+      }[mode.mode]
+    )
+  ),
   processorRecords,
   processorMixedDerivative("before-receipt"),
   processorMixedDerivative("after-receipt"),

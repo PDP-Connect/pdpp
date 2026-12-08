@@ -7,13 +7,16 @@ import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { test } from "node:test";
 import { PreconditionFailed } from "../src/harness/adapter.ts";
+import { DEFAULT_SOURCES } from "../src/harness/client-selection.ts";
 import { runFamilyCase } from "../src/harness/runner.ts";
 import type { UuApiGrantSeed } from "../src/targets/uu-api-adapter.ts";
 import {
   createUuApiAdapter,
   decryptUuApiToken,
   encryptUuApiToken,
+  fixtureSources,
   issueGrantAtPeer,
+  sourceClaimsOf,
 } from "../src/targets/uu-api-adapter.ts";
 import { HELD_DATA_FAMILY_CASES } from "../src/tests/held-data-family.ts";
 
@@ -411,4 +414,44 @@ test("a 2xx answer counts as a read only when its body decodes to a record list"
     await client?.fixture.close();
     await new Promise<void>((resolve) => plain.close(() => resolve()));
   }
+});
+
+test("the owner can approve every stream of the catalog's source, because the suite's source and the catalog's are one entry", () => {
+  const [own] = DEFAULT_SOURCES;
+  assert.ok(own);
+  const stream = (name: string) => ({ fields: ["id"], instanceIds: ["instance-a"], name, requiredFields: ["id"] });
+  const declared = { ...own, streams: [stream("fixture_stream"), stream("other_stream"), stream("media")] };
+  const sources = fixtureSources(declared);
+  // The owner finds a source by id: one entry per id, so no stream of the catalog hides behind an earlier entry.
+  assert.deepEqual(
+    sources.map(({ id }) => id),
+    [own.id]
+  );
+  assert.deepEqual(
+    sources[0]?.streams.map(({ name }) => name),
+    ["fixture_stream", "other_stream", "media"]
+  );
+  // The suite's own definition of a stream it already has is kept.
+  assert.deepEqual(sources[0]?.streams[0], own.streams[0]);
+  // A source the suite does not define is added beside the suite's.
+  assert.equal(fixtureSources({ ...declared, id: "https://other.invalid/source" }).length, 2);
+});
+
+test("UU API's own page and miss answers state no source claim, and an answer that does state one is read as that claim", () => {
+  const none = { collectionComplete: false, recordAbsent: false };
+  assert.deepEqual(sourceClaimsOf({ has_more: false, records: [], stream: "fixture_stream" }), none);
+  assert.deepEqual(
+    sourceClaimsOf({ error: { code: "data_not_found", message: "No such record or stream under this grant." } }),
+    none
+  );
+  assert.deepEqual(sourceClaimsOf(undefined), none);
+  assert.deepEqual(sourceClaimsOf({ has_more: false, meta: { collection_complete: true }, records: [] }), {
+    collectionComplete: true,
+    recordAbsent: false,
+  });
+  assert.deepEqual(sourceClaimsOf({ error: { code: "data_not_found", record_absent: true } }), {
+    collectionComplete: false,
+    recordAbsent: true,
+  });
+  assert.deepEqual(sourceClaimsOf({ exists: false }), { collectionComplete: false, recordAbsent: true });
 });

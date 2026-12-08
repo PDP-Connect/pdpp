@@ -48,6 +48,12 @@ export interface IsolatedRecordReader {
      */
     readonly unbound?: ClientEvidenceItem;
   }>;
+  /**
+   * The application supports no evidence profile: it verifies no evidence item and states no provenance from one. Set
+   * only for an application whose code has no evidence handling; a case that needs a recognized profile to judge
+   * still names the missing fixture, and a case that judges what an unprofiled type provokes may run without it.
+   */
+  noEvidenceProfile?: true;
   /** Read the application's effective mandatory fields for this stream before an RS request.
    * Omit when this state cannot be observed independently of the fixture response. */
   observedRequiredFields?: (stream: string) => Promise<readonly string[] | undefined>;

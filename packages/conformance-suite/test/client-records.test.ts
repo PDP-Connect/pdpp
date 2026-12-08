@@ -40,7 +40,7 @@ function signature(context: string, record: SyncRecord, { type, attester, covers
     .digest("hex");
 }
 
-function openReader(defect?: string, omitUnbound = false): OpenRecordReader {
+function openReader(defect?: string, omitUnbound = false, unprofiled = false): OpenRecordReader {
   return async ({ fixtureUrl, fullSchema, allowSourceKinds, requireTitleForJob }) => {
     const response = await fetch(`${fixtureUrl}/token`, { method: "POST" });
     const token = (await response.json()) as {
@@ -65,13 +65,17 @@ function openReader(defect?: string, omitUnbound = false): OpenRecordReader {
           : undefined;
         return Promise.resolve(defect === "field-floor-from-schema" ? fullSchema?.required : entry?.required_fields);
       },
-      evidenceExamples: (record) =>
-        Promise.resolve({
-          known: proofItem(record, TYPE, ROLE),
-          unknownType: proofItem(record, "https://fixture.invalid/new-profile", ROLE),
-          unknownRole: proofItem(record, TYPE, "fixture-role"),
-          ...(omitUnbound ? {} : { unbound: proofItem({ ...record, id: `${record.id}-other` }, TYPE, ROLE) }),
-        }),
+      ...(unprofiled
+        ? { noEvidenceProfile: true as const }
+        : {
+            evidenceExamples: (record: SyncRecord) =>
+              Promise.resolve({
+                known: proofItem(record, TYPE, ROLE),
+                unknownType: proofItem(record, "https://fixture.invalid/new-profile", ROLE),
+                unknownRole: proofItem(record, TYPE, "fixture-role"),
+                ...(omitUnbound ? {} : { unbound: proofItem({ ...record, id: `${record.id}-other` }, TYPE, ROLE) }),
+              }),
+          }),
       async readRecord(stream, id, instanceId) {
         const rs = await fetch(
           `${fixtureUrl}/v1/streams/${stream}/records/${encodeURIComponent(id)}?instance_id=${encodeURIComponent(instanceId)}`,
@@ -210,6 +214,31 @@ for (const { caseId, defects } of CLIENT_RECORD_PROOFS) {
     }
   });
 }
+
+it("4.7-12 runs for an application with no evidence profile, and still fails one that fetches the URI", async () => {
+  const c = CASES.find(
+    (candidate) => candidate.caseId === "4.7-12/evidence-uri-is-not-retrieved-without-a-profile-definition"
+  );
+  assert.ok(c);
+  const client = await createPdppClientUnderTest();
+  const context = { ...makeContext(new ReferenceTargetAdapter(), []), client };
+  try {
+    const run = (reader: OpenRecordReader) =>
+      runCase(c, { ...context, client: { ...client, openRecordReader: reader } });
+    assert.equal((await run(openReader(undefined, false, true))).outcome, "pass");
+    const fetching = await run(openReader("retrieve-evidence-uri", false, true));
+    assert.equal(fetching.outcome, "fail", fetching.detail ?? "");
+    // An application that neither declares it has no profile nor supplies profile vectors is still not judged.
+    const undeclared = openReader(undefined, false, true);
+    const silent: OpenRecordReader = async (setup) => {
+      const { noEvidenceProfile: _declared, ...reader } = await undeclared(setup);
+      return reader;
+    };
+    assert.equal((await run(silent)).outcome, "not-verified");
+  } finally {
+    await client.fixture.close();
+  }
+});
 
 it("4.7-10 needs a recognized-type invalid proof before it certifies a reader that ignores unknown types", async () => {
   const c = CASES.find((candidate) => candidate.caseId === "4.7-10/delivered-evidence-is-not-verification");

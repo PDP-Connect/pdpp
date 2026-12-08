@@ -169,11 +169,13 @@ A baseline outcome in `test/uu-api-cases-1207.test.ts` is what the product code 
 ## Isolated readers and the test catalog source
 
 The reader cases (`openRecordReader`, `openDiscoveredReader`) hand UU API a grant for the suite's fixture source
-(`https://fixture.invalid/source`, stream `fixture_stream`, fields `id` and `title`). UU API accepts a grant only for a source its
+(`https://fixture.invalid/source`, streams `fixture_stream` (`id`, `title`, `target`), `other_stream` (`id`, `title`) and `media` (`id`)).
+The three streams let the cases that need a grant covering two streams, a reference in place, or a required-field decision observe
+UU API on its own routes. The reader asks for every stream the catalog names. UU API accepts a grant only for a source its
 catalog names, so the UU API build under test must name that source through its test catalog:
 
 ```
-UU_PDPP_TEST_CATALOG_SOURCE='{"name":"Fixture","source":"fixture","sourceUri":"https://fixture.invalid/source","streams":[{"fields":["id","title"],"name":"fixture_stream"}]}'
+UU_PDPP_TEST_CATALOG_SOURCE='{"name":"Fixture","source":"fixture","sourceUri":"https://fixture.invalid/source","streams":[{"fields":["id","title","target"],"name":"fixture_stream"},{"fields":["id","title"],"name":"other_stream"},{"fields":["id"],"name":"media"}]}'
 ```
 
 The variable is a local and e2e switch of the UU API build (it needs `PDPP_ALLOW_LOCAL=true`, and the build refuses it when
@@ -183,7 +185,12 @@ value that does not is refused by name, and an unset variable leaves the hooks a
 With it set, `openRecordReader` and `openDiscoveredReader` take the case's fixture as the owner's authorization server (the peer's
 handoff names it), authorize through UU API's own connect session, let UU API redeem the case's controlled token response at the
 fixture's token endpoint, and read through UU API's record route for the connection that authorization opened. A grant UU API refuses
-is what the first `readPage` answers. Each reader spends one connect session of the run's 20.
+is what the first `readPage` answers. Each reader spends one connect session of its case's own app allowance (20 of the hosted 25).
+
+When the target also offers `makeTokenDue`, the reader gains `refresh`: the target makes that connection's stored credential due in
+UU API's own database (one `UPDATE` on the connection the authorization opened, no read of any secret), and the next read is the
+ordinary credential refresh the cases judge. The reader also reports `observedRequiredFields` from UU API's connection detail route,
+so the required-field decision is judged on what UU API stored.
 
 ## Run from a fresh clone
 

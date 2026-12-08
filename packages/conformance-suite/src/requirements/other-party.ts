@@ -132,6 +132,7 @@ export const HOLDER_DUTY_GROUPS: readonly HolderDutyGroup[] = [
       "7.17-6",
       "7.17-8",
       "7-1608-5",
+      "7-1608-8",
       "7.17-9",
       "CL-21a",
       "CL-21b",

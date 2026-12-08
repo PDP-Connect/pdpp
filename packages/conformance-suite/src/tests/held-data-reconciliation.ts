@@ -24,10 +24,12 @@ import {
   unverified,
 } from "./held-data.ts";
 import {
+  associationScenario,
   beforeUseScenario,
   classificationScenario,
   failedQueryScenario,
   firstUseScenario,
+  pendingPassThrough,
   withPassThrough,
 } from "./held-data-pass-through.ts";
 
@@ -506,12 +508,15 @@ async function replayedAnswer(fixture: HeldDataFixture, kind: Replay): Promise<C
 }
 
 const replayCases = (Object.keys(REPLAY_CASES) as Replay[]).map((kind) =>
-  heldDataCase("CL-21", REPLAY_CASES[kind].suffix, REPLAY_CASES[kind].assertion, (fixture) =>
-    replayedAnswer(fixture, kind)
+  pendingPassThrough(
+    heldDataCase("CL-21", REPLAY_CASES[kind].suffix, REPLAY_CASES[kind].assertion, (fixture) =>
+      replayedAnswer(fixture, kind)
+    ),
+    "An answer delivered apart from the request it answers: a client that takes each assessment as the HTTP response to the request it just made has no second delivery for the suite to repeat."
   )
 );
 
-const assessmentAssociation = heldDataCase(
+const assessmentAssociationStored = heldDataCase(
   "CL-21",
   "assessment-is-associated-with-its-original-request",
   "A positive answer is recorded against the request it answers, also when two grants' requests are outstanding and answers arrive in reverse order.",
@@ -760,6 +765,8 @@ const failedQueryKeepsPermittedUseStored = heldDataCase(
 
 const failedQueryKeepsPermittedUse = withPassThrough(failedQueryKeepsPermittedUseStored, failedQueryScenario);
 
+const assessmentAssociation = withPassThrough(assessmentAssociationStored, associationScenario);
+
 export const HELD_DATA_RECONCILIATION_CASES = [
   failedQueryKeepsPermittedUse,
   afterReadFailure("token-expiry", "classification"),
@@ -774,7 +781,10 @@ export const HELD_DATA_RECONCILIATION_CASES = [
   repeatedOutage,
   sustainedOutage,
   retryAfter,
-  resumeRetry,
+  pendingPassThrough(
+    resumeRetry,
+    "A power-off and a clock the suite sets: a hosted client runs on real time and holds no schedule of its own, so the suite cannot make a daily attempt fall due while it is off. Decision for Tim: whether the resume clause of CL-21c binds a service that keeps no schedule."
+  ),
   assessmentAssociation,
   ...replayCases,
   firstUse,

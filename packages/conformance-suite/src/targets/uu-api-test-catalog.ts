@@ -10,7 +10,8 @@
 // fixture, so a catalog that differs fails here by name and never reaches a case.
 
 import { PreconditionFailed } from "../harness/adapter.ts";
-import { SOURCE, STREAM } from "../tests/client-records.ts";
+import { OTHER_STREAM } from "../tests/client-read-decisions.ts";
+import { SOURCE, STREAM, TARGET_STREAM } from "../tests/client-records.ts";
 import type { TestCatalogSource } from "./uu-api-authorize.ts";
 
 export const TEST_CATALOG_VARIABLE = "UU_PDPP_TEST_CATALOG_SOURCE";
@@ -20,7 +21,11 @@ export const SUITE_TEST_CATALOG_SOURCE: TestCatalogSource & { readonly name: str
   name: "Fixture",
   source: "fixture",
   sourceUri: SOURCE,
-  streams: [{ fields: ["id", "title"], name: STREAM }],
+  streams: [
+    { fields: ["id", "title", "target"], name: STREAM },
+    { fields: ["id", "title"], name: OTHER_STREAM },
+    { fields: ["id"], name: TARGET_STREAM },
+  ],
 };
 
 const isObject = (value: unknown): value is Record<string, unknown> =>
@@ -48,12 +53,14 @@ export function parseTestCatalog(value: string | undefined): TestCatalogSource |
     );
   }
   const streams = Array.isArray(found.streams) ? found.streams.filter(isObject) : [];
-  const stream = streams.find((candidate) => candidate.name === STREAM);
-  const fields = Array.isArray(stream?.fields) ? stream.fields : [];
-  if (typeof found.source !== "string" || !(stream && fields.includes("id") && fields.includes("title"))) {
+  const complete = SUITE_TEST_CATALOG_SOURCE.streams.every((wanted) => {
+    const fields = streams.find((candidate) => candidate.name === wanted.name)?.fields;
+    return Array.isArray(fields) && wanted.fields.every((field) => fields.includes(field));
+  });
+  if (typeof found.source !== "string" || !complete) {
     throw new PreconditionFailed(
-      `${TEST_CATALOG_VARIABLE} naming the stream ${STREAM} with the fields id and title, as the suite's fixture source has them.`
+      `${TEST_CATALOG_VARIABLE} naming the streams ${SUITE_TEST_CATALOG_SOURCE.streams.map(({ name }) => name).join(", ")} with the fields the suite's fixture source has them.`
     );
   }
-  return { source: found.source, sourceUri: SOURCE, streams: [{ fields: ["id", "title"], name: STREAM }] };
+  return { source: found.source, sourceUri: SOURCE, streams: SUITE_TEST_CATALOG_SOURCE.streams };
 }

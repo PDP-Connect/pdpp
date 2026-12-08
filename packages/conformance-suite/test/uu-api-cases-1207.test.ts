@@ -11,6 +11,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { evaluateWire } from "../src/harness/lifecycle-wire-trace.ts";
 import { makeContext, runFamilyCase } from "../src/harness/runner.ts";
+import type { PushedRecovery } from "../src/targets/uu-account-peer.ts";
 import { createUuApiAdapter } from "../src/targets/uu-api-adapter.ts";
 import { SUITE_TEST_CATALOG_SOURCE, TEST_CATALOG_VARIABLE } from "../src/targets/uu-api-test-catalog.ts";
 import { wireTraceFromPeerLog } from "../src/targets/uu-api-wire-trace.ts";
@@ -74,6 +75,10 @@ const JUDGEMENTS: readonly (readonly [caseId: string, defect: ModelDefect])[] = 
   // W1: the lifecycle requests the peer logged name one grant, and the revocation carries the owner's choice.
   ["CL-21/observed-client-names-grants-as-lifecycle-requires", "duplicate-grant-id"],
   ["CL-21/observed-client-revocation-conveys-the-owner-choice", "omit-disposition-on-revocation"],
+  // W2: the revocation carries the time the owner chose, not the time the call arrived.
+  ["CL-21/observed-client-revocation-reports-the-time-of-the-choice", "revocation-reports-arrival-time"],
+  // R1: a page-level member Core does not define is not followed as paging, and does not hide the page's records.
+  ["CL-15/ignores-list-and-record-response-extensions", "follow-page-hint"],
   // V2: every Core read operation UU API carries pins the version; it has no blob size route to judge.
   ["CL-32/pins-http-version-on-every-core-read-operation", "omit-version-on-core-operations"],
 ];
@@ -113,6 +118,33 @@ test("a trace the suite's own peer logged judges client groups only, never what 
   ] as const) {
     assert.match(evaluateWire(trace, expected, group).problems.join(" "), CLIENT_ONLY, group);
   }
+});
+
+test("recovery requests the peer received are judged: one recovery detail passes, extra detail or authority fails", () => {
+  const row = { receivedAtMs: 1000, requestUri: "urn:x" };
+  const lifecycle = "https://pdpp.dev/grant-lifecycle";
+  const judge = (recoveries: readonly PushedRecovery[]) => {
+    const trace = wireTraceFromPeerLog({
+      captureId: "peer",
+      clientId: "client",
+      issuer: "http://peer.invalid",
+      recoveries,
+      requests: [],
+    });
+    const expected = { endpoint: trace.configuration?.endpoint ?? "", issuer: "http://peer.invalid", proofWindowMs: 0 };
+    return (["client-recovery-request", "client-recovery-read"] as const).map(
+      (group) => evaluateWire(trace, expected, group).findings[0]?.state
+    );
+  };
+  assert.deepEqual(judge([]), ["unobserved", "unobserved"]);
+  assert.deepEqual(judge([{ ...row, detailTypes: [lifecycle], requestsReadOrProcessing: false }]), [
+    "verified",
+    "verified",
+  ]);
+  assert.deepEqual(
+    judge([{ ...row, detailTypes: [lifecycle, "https://pdpp.dev/data-access"], requestsReadOrProcessing: true }]),
+    ["violated", "violated"]
+  );
 });
 
 test("the launcher sets UU API's test catalog source to exactly the suite's fixture source", () => {

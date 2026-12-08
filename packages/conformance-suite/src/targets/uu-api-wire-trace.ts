@@ -14,6 +14,7 @@ import { FIXTURE_AS_PATHS } from "../harness/client-oauth.ts";
 import type {
   AsDecision,
   ClientEgress,
+  ClientRecoveryRequest,
   ClientRevocationRequest,
   CredentialControl,
   LifecycleForm,
@@ -21,14 +22,17 @@ import type {
   WireClaims,
 } from "../harness/lifecycle-wire-trace.ts";
 import { claimsDigest } from "../harness/lifecycle-wire-trace.ts";
+import type { PushedRecovery } from "./uu-account-peer.ts";
 
 export interface PeerWireInput {
   readonly captureId: string;
   readonly clientId: string;
   /** The stand-in AS's origin, its issuer. */
   readonly issuer: string;
-  /** The owner's choice the application passed to UU API's disconnect route. */
-  readonly ownerChoice?: { readonly disposition: "keep" | "delete" };
+  /** The owner's choice the application passed to UU API's disconnect route, and when the owner made it. */
+  readonly ownerChoice?: { readonly at?: number; readonly disposition: "keep" | "delete" };
+  /** The recovery requests the Account-shaped peer received while this trace was captured. */
+  readonly recoveries?: readonly PushedRecovery[];
   readonly requests: readonly ClientRequest[];
 }
 
@@ -70,6 +74,7 @@ function revocationRow(
   return {
     clientId,
     ...(ownerChoice ? { ownerChoice: ownerChoice.disposition } : {}),
+    ...(ownerChoice?.at === undefined ? {} : { ownerChoiceAt: ownerChoice.at }),
     ...(disposition === null ? {} : { pdppDisposition: disposition }),
     ...(Number.isNaN(reported) ? {} : { reportedAt: reported }),
     requestId: `revocation-${index}`,
@@ -83,6 +88,7 @@ export function wireTraceFromPeerLog({
   clientId,
   issuer,
   ownerChoice,
+  recoveries = [],
   requests,
 }: PeerWireInput): LifecycleWireTrace {
   const endpoint = `${issuer}${FIXTURE_AS_PATHS.lifecycle}`;
@@ -145,6 +151,15 @@ export function wireTraceFromPeerLog({
     instructions: [],
     proofWindowMs: 0,
     provenance: { captureId, origin: "suite-peer-observed" },
+    recoveryRequests: recoveries.map(
+      (row, index): ClientRecoveryRequest => ({
+        clientId,
+        detailTypes: row.detailTypes,
+        requestId: `recovery-${index}`,
+        requestsReadOrProcessing: row.requestsReadOrProcessing,
+        sentAt: row.receivedAtMs,
+      })
+    ),
     retries: [],
     revocations: [],
   };

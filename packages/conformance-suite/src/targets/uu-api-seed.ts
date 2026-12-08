@@ -65,16 +65,16 @@ INSERT INTO connections (id, app_id, mode, network, owner_address, grant_id, ps_
   VALUES (:'connection', :'app', 'test', 'moksha', :'owner', :'grant', :'issuer', ARRAY[:'scope'], 'active');
 INSERT INTO pdpp_grants (id, connection_id, app_id, mode, network, grant_id, issuer, ps_origin, core_query_base_url,
     token_endpoint, lifecycle_endpoint, revocation_endpoint, client_id, pairwise_subject_id, source, source_id,
-    source_kind, access_mode, grant_artifact, access_token_ciphertext, status)
+    source_kind, access_mode, grant_artifact, access_token_ciphertext, refresh_token_ciphertext, status)
   VALUES (:'row', :'connection', :'app', 'test', 'moksha', :'grant', :'issuer', :'issuer', :'query_base',
     :'token_endpoint', :'lifecycle_endpoint', :'revocation_endpoint', :'client', 'synthetic-subject', :'source',
-    :'source_id', :'source_kind', 'continuous', :'artifact'::jsonb, :'cipher', 'active');
+    :'source_id', :'source_kind', 'continuous', :'artifact'::jsonb, :'cipher', NULLIF(:'refresh_cipher', ''), 'active');
 COMMIT;
 `;
 
 /** The `seedGrant` hook: one connection and one active grant row pointing at the suite peer. */
 export function grantSeeder(run: RunSql, appId: string) {
-  return async (seed: UuApiGrantSeed, ciphertext: string) => {
+  return async (seed: UuApiGrantSeed, ciphertext: string, refreshCiphertext?: string) => {
     const connectionId = `conn_${randomUUID().replaceAll("-", "")}`;
     const rowId = `pg_${randomUUID().replaceAll("-", "")}`;
     await run(GRANT_SQL, {
@@ -88,6 +88,7 @@ export function grantSeeder(run: RunSql, appId: string) {
       lifecycle_endpoint: seed.lifecycleEndpoint,
       owner: `synthetic-owner-${randomUUID()}`,
       query_base: seed.coreQueryBaseUrl,
+      refresh_cipher: refreshCiphertext ?? "",
       revocation_endpoint: seed.revocationEndpoint,
       row: rowId,
       scope: `pdpp.${seed.source}.${seed.streams[0] ?? ""}`,
@@ -97,5 +98,25 @@ export function grantSeeder(run: RunSql, appId: string) {
       token_endpoint: seed.tokenEndpoint,
     });
     return { connectionId, localScope: { rowId, appId, connectionId } };
+  };
+}
+
+const CONNECTION_ID = /^conn_[0-9a-f]{24,32}$/u;
+
+const TOKEN_DUE_SQL = `
+UPDATE pdpp_grants SET token_expires_at = now()
+  WHERE connection_id = :'connection' AND app_id = :'app' AND mode = 'test' AND status = 'active';
+`;
+
+/**
+ * The `makeTokenDue` hook: the access token UU API holds for a connection reaches the end of its life, as it would
+ * after waiting out its `expires_in`. Nothing else about the grant changes, and UU API alone decides what to do next.
+ */
+export function tokenDueMaker(run: RunSql, appId: string) {
+  return async (connectionId: string): Promise<void> => {
+    if (!CONNECTION_ID.test(connectionId)) {
+      throw new Error("A connection UU API opened, to wait out the life of its access token.");
+    }
+    await run(TOKEN_DUE_SQL, { app: appId, connection: connectionId });
   };
 }

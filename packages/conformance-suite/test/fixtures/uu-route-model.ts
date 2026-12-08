@@ -40,7 +40,11 @@ export type ModelDefect =
   /** A lifecycle request names the grant twice. */
   | "duplicate-grant-id"
   /** A revocation does not carry the owner's choice as `pdpp_disposition`. */
-  | "omit-disposition-on-revocation";
+  | "omit-disposition-on-revocation"
+  /** A revocation reports the time the call arrived, not the time the owner chose. */
+  | "revocation-reports-arrival-time"
+  /** A page-level member Core does not define that looks like paging is followed. */
+  | "follow-page-hint";
 
 interface Entry {
   erasure?: { instruction_id?: string };
@@ -221,10 +225,18 @@ export async function startUuRouteModel(defects: ReadonlySet<ModelDefect> = new 
     }
     const page = (await outcome.rs.json()) as {
       data: { id: string }[];
+      future_page_hint?: { next_cursor?: string };
       has_more?: boolean;
       meta?: { warnings?: { message?: string }[] };
       next_cursor?: string;
     };
+    if (has("follow-page-hint") && page.future_page_hint?.next_cursor !== undefined) {
+      await call(
+        g,
+        `/streams/${stream}/records?cursor=${encodeURIComponent(page.future_page_hint.next_cursor)}`,
+        false
+      );
+    }
     if (has("branch-on-warning-message") && page.meta?.warnings?.some(({ message }) => message?.includes("clamped"))) {
       await call(g, `/streams/${stream}/records`, false);
     }
@@ -301,7 +313,11 @@ export async function startUuRouteModel(defects: ReadonlySet<ModelDefect> = new 
     }
     g.status = "revoked";
     g.disposition = input.disposition;
-    const reportedAt = new Date().toISOString();
+    // The route carries the owner's own time of choice to the AS as `reported_at`; it defaults to now.
+    const reportedAt =
+      typeof input.reported_at === "string" && !has("revocation-reports-arrival-time")
+        ? input.reported_at
+        : new Date().toISOString();
     try {
       if (input.disposition === "delete") {
         await postForm(
