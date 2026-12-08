@@ -911,7 +911,12 @@ const CLIENT_CASE_LIST: readonly ConformanceCase[] = [
       if (!client) {
         return unverified("Requires a ClientUnderTest adapter with a fixture request log.");
       }
-      return judgeForbiddenRead(client, "future_error_code", "future_error_type", "an unknown error code on a 403");
+      return await judgeForbiddenRead(
+        client,
+        "future_error_code",
+        "future_error_type",
+        "an unknown error code on a 403"
+      );
     },
   },
 
@@ -925,7 +930,12 @@ const CLIENT_CASE_LIST: readonly ConformanceCase[] = [
       if (!client) {
         return unverified("Requires a ClientUnderTest adapter with a fixture request log.");
       }
-      return judgeForbiddenRead(client, "cursor_expired", "gone_error", "a status-incompatible error code on a 403");
+      return await judgeForbiddenRead(
+        client,
+        "cursor_expired",
+        "gone_error",
+        "a status-incompatible error code on a 403"
+      );
     },
   },
 
