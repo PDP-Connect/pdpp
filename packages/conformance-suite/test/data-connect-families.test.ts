@@ -14,6 +14,7 @@ import { MissingFamilyInput, runFamilyAssertions } from "../src/harness/runner.t
 import { DataConnectFamilies, reviewTerms } from "../src/targets/data-connect-families.ts";
 import { startAliasRelay } from "../src/targets/data-connect-relay.ts";
 import { withDataConnectFamilies } from "../src/targets/data-connect-target.ts";
+import { oauth, selection } from "../src/tests/authorization-family-support.ts";
 import { TOKEN_LIFECYCLE_CASES } from "../src/tests/token-family.ts";
 
 const AS = "http://as.test";
@@ -120,6 +121,45 @@ test("the families supply authorization, tokens and resources, and name no heldD
       ["authorization", "resources", "tokens"]
     );
     assert.equal(families.tokens?.client.authentication, "public");
+  } finally {
+    await supply.stop();
+  }
+});
+
+test("ordinary authorization probes can use direct RAR while explicit PAR probes still see its refusal", async () => {
+  const product = fakeProduct();
+  const send: typeof fetch = async (input, init) => {
+    const request = input instanceof Request ? input : new Request(input, init);
+    const url = new URL(request.url);
+    if (url.pathname === "/.well-known/oauth-authorization-server") {
+      return reply({
+        authorization_endpoint: `${AS}/oauth/authorize`,
+        pushed_authorization_request_endpoint: `${AS}/oauth/par`,
+      });
+    }
+    if (url.pathname === "/oauth/par") {
+      return reply({ error: "invalid_request" }, 400);
+    }
+    if (url.pathname === "/oauth/authorize") {
+      const details = JSON.parse(url.searchParams.get("authorization_details") ?? "[]");
+      if (details[0]?.type !== "https://pdpp.dev/data-access") {
+        return reply({ error: "invalid_authorization_details" }, 400);
+      }
+      return new Response(null, { status: 302, headers: { location: `${AS}/consent?request_uri=urn:par:1` } });
+    }
+    return product.send(request);
+  };
+  const supply = new DataConnectFamilies(config(send));
+  try {
+    const { authorization } = await supply.start();
+    assert.ok(authorization);
+    const client = await oauth(authorization);
+    const ordinary = await client.stage([selection()]);
+    assert.equal(ordinary.response.status, 201);
+    assert.equal((await ordinary.open()).headers.get("location"), `${AS}/consent?request_uri=urn:par:1`);
+    assert.equal((await client.submit([{ type: "unsupported" }])).status, 400);
+    assert.equal(client.pushedRequests, true);
+    assert.equal((await client.push([selection()])).status, 400);
   } finally {
     await supply.stop();
   }

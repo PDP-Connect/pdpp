@@ -202,6 +202,7 @@ export async function oauth(family: AuthorizationFamily, client = family.client)
       ...changes,
     });
   const advertisesPar = typeof metadata.pushed_authorization_request_endpoint === "string";
+  const stagesViaPar = advertisesPar && family.authorizationEntry !== "direct";
   const post = async (name: "pushed_authorization_request_endpoint" | "token_endpoint", body: URLSearchParams) =>
     observeExchange(
       await family.request(
@@ -232,14 +233,14 @@ export async function oauth(family: AuthorizationFamily, client = family.client)
   const follow = (requestUri: string) =>
     authorize(new URLSearchParams({ client_id: client.id, request_uri: requestUri }));
   /**
-   * Starts an authorization request the way the target advertises. Core makes PAR a SHOULD
-   * (Section 10, "Grant integrity"), so a target without a pushed endpoint is started through
-   * its authorization endpoint (RFC 6749 Section 3.1 with RFC 9396 `authorization_details`).
+   * Starts an ordinary selection on the chosen entry point. Core makes PAR a SHOULD
+   * (Section 10, "Grant integrity"), so the selection can travel through the authorization
+   * endpoint (RFC 6749 Section 3.1 with RFC 9396 `authorization_details`).
    * `response` has the pushed-request shape either way (201 with a request URI when the request
    * is accepted, 400 `{ error }` when it is refused), so one set of decision checks reads both.
    */
   const stage = async (details: readonly unknown[], changes: Readonly<Record<string, string>> = {}) => {
-    if (advertisesPar) {
+    if (stagesViaPar) {
       const response = await push(details, changes);
       const uri = response.status === 201 ? text(record(await response.clone().json()).request_uri) : undefined;
       return { response, open: () => follow(input(uri, "PAR request URI")) };
@@ -254,6 +255,7 @@ export async function oauth(family: AuthorizationFamily, client = family.client)
   };
   return {
     pushedRequests: advertisesPar,
+    stagesViaPar,
     stage,
     submit: async (details: readonly unknown[], changes: Readonly<Record<string, string>> = {}) =>
       (await stage(details, changes)).response,
@@ -369,10 +371,10 @@ export function shapeCase(
     const positive = await Promise.all(controlResponses.map(accepted));
     const negative = await Promise.all(invalidResponses.map(publicRefusal));
     const verdict = observed(
-      "OAuth pushed authorization requests",
+      "OAuth authorization requests",
       positive.every(Boolean) && negative.every(Boolean),
       `Accepted ${positive.length} valid selections and classified ${negative.length} invalid selections.`,
-      `Unexpected PAR decisions. Valid accepted: ${positive.join(", ")}. Invalid classified: ${negative.join(", ")}.`
+      `Unexpected authorization decisions. Valid accepted: ${positive.join(", ")}. Invalid classified: ${negative.join(", ")}.`
     );
     if (!bindings) {
       return withExchangeEvidence(verdict, await exchangeEvidence(...controlResponses, ...invalidResponses));

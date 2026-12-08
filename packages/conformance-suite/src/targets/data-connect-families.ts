@@ -820,6 +820,7 @@ export class DataConnectFamilies {
     };
     return {
       kind: "authorization",
+      authorizationEntry: "direct",
       limits: [AUTHORIZATION_MEMORY_LIMIT.startsWith("In-process") ? "" : "", ...DATA_CONNECT_LIMITS].filter(Boolean),
       client: { id: first, redirectUri: CALLBACK },
       otherClient: { id: second, redirectUri: CALLBACK },

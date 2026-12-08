@@ -84,6 +84,8 @@ export interface AuthorizationPrivacyFinding {
 }
 
 export interface AuthorizationFamily extends ConformanceFamily<"authorization", AuthorizationControls> {
+  /** Entry point for binding-neutral selection probes. Explicit endpoint probes use the advertised routes. */
+  readonly authorizationEntry?: "direct";
   readonly client: {
     readonly id: string;
     readonly redirectUri: string;
