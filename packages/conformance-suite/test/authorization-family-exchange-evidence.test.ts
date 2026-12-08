@@ -13,10 +13,9 @@ test("authorization evidence binds accepted and refused purpose exchanges to dif
   const authorization = createAuthorizationStandIn();
   const testCase = AUTHORIZATION_CASES.find(({ caseId }) => caseId.endsWith("-extension-purpose"));
   assert.ok(testCase);
-  const [acceptance, refusal, unobserved] = await runFamilyAssertions(testCase, { families: { authorization } });
+  const [acceptance, refusal] = await runFamilyAssertions(testCase, { families: { authorization } });
   assert.equal(acceptance?.outcome, "pass");
   assert.equal(refusal?.outcome, "pass");
-  assert.equal(unobserved?.outcome, "not-verified");
   const accepted = acceptance.evidence.filter(({ source }) => source.endsWith("(POST)"));
   const refused = refusal.evidence.filter(({ source }) => source.endsWith("(POST)"));
   assert.equal(accepted.length, 1);

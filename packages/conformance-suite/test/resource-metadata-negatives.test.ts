@@ -4,6 +4,7 @@
 // Resource-metadata negatives: a header-only confirmation is not an observation of a served response.
 
 import assert from "node:assert/strict";
+import http from "node:http";
 import { it } from "node:test";
 import { makeContext, runCase } from "../src/harness/runner.ts";
 import { ALL_CASES, runAssessedSuite } from "../src/suite.ts";
@@ -75,22 +76,21 @@ it("an unsupported version reply fails if it echoes that identifier as selected"
 });
 
 it("a working exact-version control cannot cover a refused padded-version trial", async (t) => {
-  const send = globalThis.fetch;
-  let reads = 0;
-  t.mock.method(globalThis, "fetch", (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
-    const request = new Request(input, init);
-    // Fetch removes the padding before network transmission. Refuse the second
-    // leg in the fixture so we can prove the first leg cannot mask its failure.
-    if (new URL(request.url).pathname.endsWith("/records") && request.headers.get("PDPP-Version") === "0.1") {
-      reads += 1;
-      if (reads === 2) {
-        return Promise.resolve(Response.json({ error: { code: "unsupported_version" } }, { status: 400 }));
-      }
+  // The padded leg is sent through node:http so its padding reaches the wire; refuse that leg there.
+  const send = http.request;
+  let padded = 0;
+  t.mock.method(http, "request", (...args: unknown[]) => {
+    const options = args.find(
+      (arg): arg is { headers?: Record<string, string> } => typeof arg === "object" && !(arg instanceof URL)
+    );
+    if (options?.headers?.["PDPP-Version"] !== undefined && options.headers["PDPP-Version"] !== "0.1") {
+      padded += 1;
+      options.headers["PDPP-Version"] = "9.9";
     }
-    return send(input, init);
+    return (send as (...rest: unknown[]) => ReturnType<typeof http.request>)(...args);
   });
   const result = await runMetadataCase("RS-11/padded-version-keeps-identifier");
-  assert.equal(reads, 2);
+  assert.equal(padded, 1);
   assert.equal(result.outcome, "fail");
 });
 

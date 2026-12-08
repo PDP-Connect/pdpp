@@ -13,6 +13,8 @@ import { describe, it } from "node:test";
 
 import { rawHeaderFetch } from "../src/harness/raw-fetch.ts";
 
+const PADDED_LINE = /PDPP-Version: \t?\s*\t0\.1\t \r\n/u;
+
 describe("rawHeaderFetch", () => {
   it("writes a padded header value to the socket and returns the receiver's reply", async () => {
     let received = "";
@@ -31,7 +33,7 @@ describe("rawHeaderFetch", () => {
       assert.equal(reply.status, 200);
       assert.equal(reply.headers.get("pdpp-version"), "0.1");
       assert.equal(await reply.text(), "{}");
-      assert.match(received, /PDPP-Version: \t?\s*\t0\.1\t \r\n/u);
+      assert.match(received, PADDED_LINE);
     } finally {
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }

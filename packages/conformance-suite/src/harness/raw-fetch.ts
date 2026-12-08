@@ -6,8 +6,8 @@
 // cannot be sent through it; this transport writes the padding to the socket.
 
 import type { IncomingHttpHeaders, IncomingMessage } from "node:http";
-import { request as httpRequest } from "node:http";
-import { request as httpsRequest } from "node:https";
+import http from "node:http";
+import https from "node:https";
 
 const NULL_BODY_STATUSES = new Set([204, 205, 304]);
 
@@ -45,7 +45,7 @@ function toResponse(res: IncomingMessage, chunks: readonly Buffer[], method: str
 export const rawHeaderFetch: typeof fetch = (input, init) => {
   const url = new URL(input instanceof Request ? input.url : String(input));
   const method = init?.method ?? "GET";
-  const send = url.protocol === "https:" ? httpsRequest : httpRequest;
+  const send = url.protocol === "https:" ? https.request : http.request;
   return new Promise<Response>((resolve, reject) => {
     const req = send(url, { method, headers: sentHeaders(init?.headers), signal: init?.signal ?? undefined }, (res) => {
       const chunks: Buffer[] = [];
