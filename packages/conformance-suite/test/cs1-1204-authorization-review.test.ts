@@ -198,7 +198,7 @@ test("AS-7d compares the links presented in review against the same issued grant
   assert.equal(result.find(({ caseId }) => caseId.endsWith("@AS-7a"))?.outcome, "pass");
 });
 
-test("the direct family comparison permits a witnessed transaction cookie that changes between runs", async () => {
+test("the direct family comparison needs independent provenance for a labelled cookie", async () => {
   const probe = caseNamed("/authorization-family-owner-declaration-failure-is-eligibility");
   const standIn = createAuthorizationStandIn();
   const cookies = new WeakMap<Response, { readonly name: string; readonly value: string }>();
@@ -223,7 +223,7 @@ test("the direct family comparison permits a witnessed transaction cookie that c
       return cookie && { cookie };
     },
   };
-  assert.equal((await runFamilyCase(probe, { families: { authorization } })).outcome, "pass");
+  assert.equal((await runFamilyCase(probe, { families: { authorization } })).outcome, "not-verified");
 });
 
 test("AS-34b judges the chosen language separately from the direction of its rendered text", async () => {
@@ -233,4 +233,39 @@ test("AS-34b judges the chosen language separately from the direction of its ren
   const result = await runFamilyAssertions(probe, { families: { authorization: standIn } });
   assert.equal(result.find(({ caseId }) => caseId.endsWith("@AS-34b"))?.outcome, "pass");
   assert.equal(result.find(({ caseId }) => caseId.endsWith("@6.5-5"))?.outcome, "fail");
+});
+
+for (const [name, html] of [
+  ["hidden subtree", "<div hidden><p>Fiction &#38; &#x3c;history&#62;</p></div>"],
+  ["unclosed script", "<script>Fiction &#38; &#x3c;history&#62;"],
+]) {
+  test(`AS-49 cannot credit an inert declaration label in a ${name}`, async () => {
+    const probe = caseNamed("/authorization-family-inert-declaration-review-text");
+    const result = await runFamilyCase(probe, { families: { authorization: withHtml(html ?? "") } });
+    assert.equal(result.outcome, "fail");
+  });
+}
+
+test("final review cannot deny that a processor acts on the app's behalf", async () => {
+  const probe = caseNamed("/authorization-family-independent-recipient-disclosure");
+  const standIn = createAuthorizationStandIn();
+  const { review } = standIn;
+  assert.ok(review);
+  const authorization: AuthorizationFamily = {
+    ...standIn,
+    async review(...args) {
+      const result = await review(...args);
+      if (!result?.shown?.disclosureStatements) {
+        return result;
+      }
+      const disclosureStatements = result.shown.disclosureStatements.map((row) =>
+        row.facet === "processor-acting-for-client"
+          ? { ...row, text: "It is false that the processor is acting on the app's behalf." }
+          : row
+      );
+      return { ...result, shown: { ...result.shown, disclosureStatements } };
+    },
+  };
+  const [result] = await runFamilyAssertions(probe, { families: { authorization } });
+  assert.equal(result?.outcome, "fail");
 });

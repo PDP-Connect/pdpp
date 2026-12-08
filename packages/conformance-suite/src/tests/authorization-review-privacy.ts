@@ -8,10 +8,16 @@ import type {
   AuthorizationReviewEvent,
   PrivateSelectionVariant,
 } from "../harness/adapter.ts";
-import type { ConformanceCase } from "../harness/runner.ts";
+import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
 import { fail, pass, unverified } from "../harness/runner.ts";
 
-import { normalizeDenial, privacyHeaders, privacyValues } from "./consent-artifact.ts";
+import {
+  normalizeDenial,
+  PRIVACY_CORRELATION_INPUT,
+  privacyHeaders,
+  privacyValues,
+  usedAdapterCorrelation,
+} from "./consent-artifact.ts";
 
 const PRIVATE_VARIANTS: readonly PrivateSelectionVariant[] = [
   "declaration-acceptance",
@@ -166,6 +172,37 @@ function missingOwnerInteraction(transcript: AuthorizationPrivacyTranscript) {
   );
 }
 
+const MATCHED_CAPTURE_INPUT = "A supported entry point lacks one or more matched, complete captures.";
+
+function archivedComparison(capture: AuthorizationPrivacyArchive["observations"][number]): CaseVerdict {
+  // A private marker is a leak even when the baseline refusal is missing.
+  if (leaksMarker(capture)) {
+    return fail("A matched private selection variant changed the client-visible refusal.");
+  }
+  const baseline = normalizeDenial(capture.decline.response);
+  if (
+    !(baseline && capture.unapprovedDiagnostics.length) ||
+    capture.unapprovedDiagnostics.some((value) => !value.trim())
+  ) {
+    return unverified(MATCHED_CAPTURE_INPUT);
+  }
+  const variants = matchedVariants(capture);
+  let usedCorrelation = usedAdapterCorrelation(capture.decline.response);
+  for (const variant of variants) {
+    const trial = capture.variants[variant];
+    if (trial) {
+      if (!isDeepStrictEqual(baseline, normalizeDenial(trial.response))) {
+        return fail("A matched private selection variant changed the client-visible refusal.");
+      }
+      usedCorrelation ||= usedAdapterCorrelation(trial.response);
+    }
+  }
+  if (usedCorrelation) {
+    return unverified(PRIVACY_CORRELATION_INPUT);
+  }
+  return variants.length === PRIVATE_VARIANTS.length ? pass() : unverified(MATCHED_CAPTURE_INPUT);
+}
+
 export const AUTHORIZATION_REVIEW_PRIVACY_CASES: readonly ConformanceCase[] = [
   {
     caseId: "AS-55/published-privacy-inventory-identifies-unobserved-paths",
@@ -191,43 +228,23 @@ export const AUTHORIZATION_REVIEW_PRIVACY_CASES: readonly ConformanceCase[] = [
       if (!archive?.supportedEntryPoints.length) {
         return unverified("Requires a declared entry-point inventory and matched archived transactions.");
       }
-      let missing = false;
+      let pending: CaseVerdict | undefined;
       for (const path of new Set(archive.supportedEntryPoints)) {
         const captures = archive.observations.filter((entry) => entry.entryPoint === path);
         const [capture] = captures;
         if (!capture || captures.length !== 1) {
-          missing = true;
+          pending ??= unverified(MATCHED_CAPTURE_INPUT);
           continue;
         }
-        const decline = normalizeDenial(capture.decline.response);
-        // A private marker in any captured variant response is a leak even when the baseline refusal is missing.
-        if (leaksMarker(capture)) {
-          return fail("A matched private selection variant changed the client-visible refusal.");
+        const verdict = archivedComparison(capture);
+        if (verdict.outcome === "fail") {
+          return verdict;
         }
-        if (
-          !(decline && capture.unapprovedDiagnostics.length) ||
-          capture.unapprovedDiagnostics.some((value) => !value.trim())
-        ) {
-          missing = true;
-          continue;
-        }
-        const variants = matchedVariants(capture);
-        missing ||= variants.length !== PRIVATE_VARIANTS.length;
-        for (const variant of variants) {
-          const trial = capture.variants[variant];
-          const bytes = JSON.stringify(trial?.response);
-          if (
-            trial &&
-            (!isDeepStrictEqual(decline, normalizeDenial(trial.response)) ||
-              capture.unapprovedDiagnostics.some(
-                (marker) => bytes.includes(marker) || bytes.includes(encodeURIComponent(marker))
-              ))
-          ) {
-            return fail("A matched private selection variant changed the client-visible refusal.");
-          }
+        if (verdict.outcome === "not-verified") {
+          pending ??= verdict;
         }
       }
-      return missing ? unverified("A supported entry point lacks one or more matched, complete captures.") : pass();
+      return pending ?? pass();
     },
   },
   {
@@ -298,9 +315,14 @@ export const AUTHORIZATION_REVIEW_PRIVACY_CASES: readonly ConformanceCase[] = [
       if (declinedResults.includes(null) || ineligibleResults.includes(null)) {
         return unverified("A decoded post-review denial and its observed callback correlation.");
       }
-      return isDeepStrictEqual(declinedResults, ineligibleResults)
-        ? pass()
-        : fail("Status, headers, redirects, body or transaction state differed after the owner's interaction.");
+      if (!isDeepStrictEqual(declinedResults, ineligibleResults)) {
+        return fail("Status, headers, redirects, body or transaction state differed after the owner's interaction.");
+      }
+      return [...declined, ...ineligible].some(
+        (event) => event.kind === "client" && usedAdapterCorrelation(event.transcript)
+      )
+        ? unverified(PRIVACY_CORRELATION_INPUT)
+        : pass();
     },
   },
   {
@@ -317,6 +339,9 @@ export const AUTHORIZATION_REVIEW_PRIVACY_CASES: readonly ConformanceCase[] = [
       const ineligible = pushedReceipt(pushed.ineligible);
       if (!(eligible && ineligible && isDeepStrictEqual(eligible.otherObservables, ineligible.otherObservables))) {
         return fail("The ordinary PAR responses did not both carry equivalent pre-owner binding receipts.");
+      }
+      if ([pushed.eligible, pushed.ineligible].some(usedAdapterCorrelation)) {
+        return unverified(PRIVACY_CORRELATION_INPUT);
       }
       return eligible.issuedUri === ineligible.issuedUri
         ? pass()
@@ -356,11 +381,14 @@ export const AUTHORIZATION_REVIEW_PRIVACY_CASES: readonly ConformanceCase[] = [
         );
       }
       const errors = [eligible, ineligible, withHint].every(missingOwnerInteraction);
-      return errors && isDeepStrictEqual(comparable(eligible), comparable(ineligible))
-        ? pass()
-        : fail(
-            "A noninteractive result omitted the owner-interaction error, treated an identity hint as authentication, or depended on private eligibility."
-          );
+      if (!(errors && isDeepStrictEqual(comparable(eligible), comparable(ineligible)))) {
+        return fail(
+          "A noninteractive result omitted the owner-interaction error, treated an identity hint as authentication, or depended on private eligibility."
+        );
+      }
+      return [eligible, ineligible, withHint].some(usedAdapterCorrelation)
+        ? unverified(PRIVACY_CORRELATION_INPUT)
+        : pass();
     },
   },
 ];

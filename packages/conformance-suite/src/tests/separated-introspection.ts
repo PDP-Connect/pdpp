@@ -106,9 +106,8 @@ function exposesIdentity(disclosed: string, internal: string | undefined): boole
   return (
     !!internal &&
     (disclosed === internal ||
-      disclosed.startsWith(`${internal}:`) ||
-      disclosed.endsWith(`:${internal}`) ||
-      disclosed.includes(`:${internal}:`))
+      disclosed.split(":").includes(internal) ||
+      (internal.length >= 8 && disclosed.includes(internal)))
   );
 }
 
@@ -126,6 +125,11 @@ function issuanceMatches(capture: IntrospectedIssuance): boolean {
     typeof pairwise !== "string" ||
     !pairwise ||
     exposesIdentity(pairwise, approved.internalSubject) ||
+    (Array.isArray(delivered?.grantors) &&
+      delivered.grantors.some((grantor) => {
+        const id = object(grantor)?.id;
+        return typeof id === "string" && exposesIdentity(id, approved.internalSubject);
+      })) ||
     approved.streams.some(({ instances }) => instances.some(({ handle, stored }) => exposesIdentity(handle, stored))) ||
     context.subject_id !== (approved.internalSubject ?? pairwise) ||
     context.grant_id !== delivered?.grant_id ||

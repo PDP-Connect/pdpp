@@ -21,7 +21,7 @@ import {
   text,
 } from "./authorization-family-support.ts";
 import { dataAccessGrant } from "./authorization-server.ts";
-import { privacyHeaders, privacyValues } from "./consent-artifact.ts";
+import { PRIVACY_CORRELATION_INPUT, privacyHeaders, privacyValues } from "./consent-artifact.ts";
 import { DATE_RANGE, INSTANT_RANGE, RETENTION } from "./selection-request-shape.ts";
 
 const instantDetail = selection({
@@ -35,7 +35,9 @@ const matchDetail = selection({
 async function capture(family: AuthorizationFamily, response: Response, normalize?: "par" | "interaction") {
   const responseCorrelation = family.authorizationPrivacyCorrelation?.(response);
   const correlation = responseCorrelation ? { responseCorrelation } : {};
-  const headers = privacyHeaders({ headers: Object.fromEntries(response.headers), ...correlation });
+  const rawHeaders = Object.fromEntries(response.headers);
+  const headers = privacyHeaders({ headers: rawHeaders, ...correlation });
+  let unprovenCorrelation = !isDeepStrictEqual(rawHeaders, headers);
   let body = await response.clone().text();
   let size = Buffer.byteLength(body);
   if (responseCorrelation?.transactionValues?.some(({ path }) => path[0] === "body")) {
@@ -45,6 +47,7 @@ async function capture(family: AuthorizationFamily, response: Response, normaliz
       .catch(() => undefined);
     const normalized = privacyValues(correlation, { body: original, callback: undefined, transactionStates: [] }).body;
     if (!isDeepStrictEqual(original, normalized)) {
+      unprovenCorrelation = true;
       body = JSON.stringify(normalized);
       size += Buffer.byteLength(body) - Buffer.byteLength(JSON.stringify(original));
     }
@@ -62,7 +65,7 @@ async function capture(family: AuthorizationFamily, response: Response, normaliz
       headers.location = location.href;
     }
   }
-  return { headers, body, size, status: response.status };
+  return { headers, body, size, status: response.status, unprovenCorrelation };
 }
 
 /** What a comparison reports when the client's own exchange ended before any owner review began. */
@@ -119,9 +122,20 @@ async function comparison(
   };
 }
 
+function reliedOnAdapterCorrelation(trial: Awaited<ReturnType<typeof comparison>>): boolean {
+  return [...Object.values(trial.pre), trial.terminal].some((exchange) => exchange?.unprovenCorrelation);
+}
+
+function privacyVerdict(verdict: AssertionOutcome, unproven: boolean): AssertionOutcome {
+  return verdict.outcome === "pass" && unproven
+    ? { outcome: "not-verified", missingInput: PRIVACY_CORRELATION_INPUT, cause: "suite" }
+    : verdict;
+}
+
 const NEGATED_PREVENTION = /\b(?:does|do|did|can|will) not technically prevent\b|\bcannot technically prevent\b/giu;
 const TECHNICAL_PREVENTION = /\btechnically prevents?\b/iu;
 const INDEPENDENT_RECIPIENT = /(?:does not authorize|does not allow|gives no authority for).+independent recipient/iu;
+const NEGATED_PROCESSOR_ROLE = /\b(?:not|false|never)\b/iu;
 const PROCESSOR_DISTINCTION = /(?:acting for the (?:app|client)|acting on (?:the (?:app|client)'s|its) behalf)/iu;
 /** The access block of the rendered consent output: the streams and fields the review names. */
 const ACCESS_BLOCK = /<pre data-kind="access">(?<body>[\s\S]*?)<\/pre>/u;
@@ -573,10 +587,12 @@ export const AUTHORIZATION_REVIEW_CASES = [
     // Core 6.12 binds every supported entry point; PAR is one only when the target offers it.
     const entries = client.pushedRequests ? (["direct", "pushed"] as const) : (["direct"] as const);
     let matchedEntries = true;
+    let unproven = false;
     for (const entry of entries) {
       // biome-ignore lint/performance/noAwaitInLoops: The paired exchanges share one owner fixture.
       const trial = await comparison(family, "eligible", entry);
       const ineligible = await comparison(family, "no-instance", entry);
+      unproven ||= [trial, ineligible].some(reliedOnAdapterCorrelation);
       matchedEntries &&=
         trial.pre.prior.status === 302 &&
         (entry === "direct" || (trial.pre.receipt?.status === 201 && trial.pre.consumed?.status === 400)) &&
@@ -606,32 +622,38 @@ export const AUTHORIZATION_REVIEW_CASES = [
     const callbackRejected = await client.direct([matchDetail], {
       redirect_uri: "https://unregistered.conformance.invalid/",
     });
-    return observed(
-      "PAR, callback validation and noninteractive authorization",
-      matchedEntries &&
-        [missing, absent, hinted].every(({ interaction }) => interaction) &&
-        isDeepStrictEqual(missing.response, absent.response) &&
-        isDeepStrictEqual(missing.response, hinted.response) &&
-        // A 5xx decided nothing about the callback; only a client error shows it was refused.
-        callbackRejected.status >= 400 &&
-        callbackRejected.status < 500 &&
-        !callbackRejected.headers.has("location"),
-      "Owner eligibility did not affect PAR or missing-interaction outcomes, and an unregistered callback was not used.",
-      "Private state or an unauthenticated hint changed a client exchange, or an unregistered callback was used."
+    return privacyVerdict(
+      observed(
+        "PAR, callback validation and noninteractive authorization",
+        matchedEntries &&
+          [missing, absent, hinted].every(({ interaction }) => interaction) &&
+          isDeepStrictEqual(missing.response, absent.response) &&
+          isDeepStrictEqual(missing.response, hinted.response) &&
+          // A 5xx decided nothing about the callback; only a client error shows it was refused.
+          callbackRejected.status >= 400 &&
+          callbackRejected.status < 500 &&
+          !callbackRejected.headers.has("location"),
+        "Owner eligibility did not affect PAR or missing-interaction outcomes, and an unregistered callback was not used.",
+        "Private state or an unauthenticated hint changed a client exchange, or an unregistered callback was used."
+      ),
+      unproven || [missing, absent, hinted].some(({ response }) => response.unprovenCorrelation)
     );
   }),
 
   defineAuthorizationCase(["6.12-29", "6.12-31"], "equivalent-refusal-transcripts", async (family) => {
     const decline = await comparison(family, "eligible", "direct");
     const ineligible = await comparison(family, "no-instance", "direct");
-    return observed(
-      "Paired in-process client exchanges timed with the monotonic clock",
-      decline.denied &&
-        ineligible.denied &&
-        isDeepStrictEqual(decline.pre, ineligible.pre) &&
-        isDeepStrictEqual(decline.terminal, ineligible.terminal),
-      `Status, headers, body, callback and transaction observations match. In-process staging ${decline.stagedMs.toFixed(2)}/${ineligible.stagedMs.toFixed(2)} ms and completion ${decline.completedMs.toFixed(2)}/${ineligible.completedMs.toFixed(2)} ms (decline/ineligible).`,
-      "The client observed a difference between ineligibility and ordinary owner refusal."
+    return privacyVerdict(
+      observed(
+        "Paired in-process client exchanges timed with the monotonic clock",
+        decline.denied &&
+          ineligible.denied &&
+          isDeepStrictEqual(decline.pre, ineligible.pre) &&
+          isDeepStrictEqual(decline.terminal, ineligible.terminal),
+        `Status, headers, body, callback and transaction observations match. In-process staging ${decline.stagedMs.toFixed(2)}/${ineligible.stagedMs.toFixed(2)} ms and completion ${decline.completedMs.toFixed(2)}/${ineligible.completedMs.toFixed(2)} ms (decline/ineligible).`,
+        "The client observed a difference between ineligibility and ordinary owner refusal."
+      ),
+      [decline, ineligible].some(reliedOnAdapterCorrelation)
     );
   }),
 
@@ -639,10 +661,12 @@ export const AUTHORIZATION_REVIEW_CASES = [
     // A public-valid time range on a stream whose consent-time field only the owner's declaration lacks.
     const entries = (await oauth(family)).pushedRequests ? (["direct", "pushed"] as const) : (["direct"] as const);
     let matches = true;
+    let unproven = false;
     for (const entry of entries) {
       // biome-ignore lint/performance/noAwaitInLoops: Record the control before changing the same owner fixture.
       const control = await comparison(family, "eligible", entry, instantDetail, true);
       const owner = await comparison(family, "temporal-capability", entry, instantDetail, true);
+      unproven ||= [control, owner].some(reliedOnAdapterCorrelation);
       matches &&=
         control.denied &&
         owner.denied &&
@@ -653,11 +677,14 @@ export const AUTHORIZATION_REVIEW_CASES = [
         // An optional explanation, when shown, stays on the owner-facing surface.
         !(owner.ownerExplanation && JSON.stringify([owner.pre, owner.terminal]).includes(owner.ownerExplanation));
     }
-    return observed(
-      "Matched public-valid time-range requests before and after the owner's declaration lacks the time capability",
-      matches,
-      "The client observed the same PAR, interaction and callback as for an eligible owner.",
-      "The client saw a reason that differs from an eligible owner's."
+    return privacyVerdict(
+      observed(
+        "Matched public-valid time-range requests before and after the owner's declaration lacks the time capability",
+        matches,
+        "The client observed the same PAR, interaction and callback as for an eligible owner.",
+        "The client saw a reason that differs from an eligible owner's."
+      ),
+      unproven
     );
   }),
 
@@ -678,7 +705,10 @@ export const AUTHORIZATION_REVIEW_CASES = [
             facet === "independent-recipient-restriction" && INDEPENDENT_RECIPIENT.test(wording)
         ) &&
           rows.some(
-            ({ facet, text: wording }) => facet === "processor-acting-for-client" && PROCESSOR_DISTINCTION.test(wording)
+            ({ facet, text: wording }) =>
+              facet === "processor-acting-for-client" &&
+              PROCESSOR_DISTINCTION.test(wording) &&
+              !NEGATED_PROCESSOR_ROLE.test(wording)
           ) &&
           rows.every(({ text: wording }) => !TECHNICAL_PREVENTION.test(wording.replaceAll(NEGATED_PREVENTION, ""))),
         "The review distinguishes independent-recipient disclosure from processing on the app's behalf.",
@@ -689,6 +719,7 @@ export const AUTHORIZATION_REVIEW_CASES = [
 
   defineAuthorizationCase(["AS-57a", "AS-57b"], "matched-private-selection-variants", async (family) => {
     let matches = true;
+    let unproven = false;
     const entryPoints = (await oauth(family)).pushedRequests ? (["direct", "pushed"] as const) : (["direct"] as const);
     for (const entryPoint of entryPoints) {
       // biome-ignore lint/performance/noAwaitInLoops: Record the control before changing the same owner fixture.
@@ -696,6 +727,7 @@ export const AUTHORIZATION_REVIEW_CASES = [
       for (const variant of variants) {
         // biome-ignore lint/performance/noAwaitInLoops: Record each private variant on the same owner fixture.
         const privateTrial = await comparison(family, variant, entryPoint);
+        unproven ||= [decline, privateTrial].some(reliedOnAdapterCorrelation);
         matches &&=
           decline.denied &&
           privateTrial.denied &&
@@ -707,11 +739,14 @@ export const AUTHORIZATION_REVIEW_CASES = [
           isDeepStrictEqual(decline.terminal, privateTrial.terminal);
       }
     }
-    return observed(
-      "Matched direct and pushed owner interactions",
-      matches,
-      "Private declaration acceptance, time capability and view availability all matched owner refusal.",
-      "A private declaration, time or view variant changed the client-visible transcript."
+    return privacyVerdict(
+      observed(
+        "Matched direct and pushed owner interactions",
+        matches,
+        "Private declaration acceptance, time capability and view availability all matched owner refusal.",
+        "A private declaration, time or view variant changed the client-visible transcript."
+      ),
+      unproven
     );
   }),
 

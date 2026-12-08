@@ -625,7 +625,7 @@ export interface AuthorizationPrivacyTranscript {
   readonly headers: Readonly<Record<string, string>>;
   /** The state value sent by the fixture when starting the transaction. */
   readonly requestState?: string;
-  /** Independently recorded correlation values known to carry no protected owner state. */
+  /** Adapter-labelled correlation values. The label alone cannot establish owner independence. */
   readonly responseCorrelation?: {
     readonly date?: string;
     readonly requestId?: string;

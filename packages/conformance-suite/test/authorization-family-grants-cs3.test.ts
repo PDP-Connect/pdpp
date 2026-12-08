@@ -499,3 +499,53 @@ test("AS-31c accepts equivalent prose about the identifiers in each disclosed re
   }));
   assert.equal(await outcome("AS-31a", family, "AS-31c"), "pass");
 });
+
+test("AS-3 refuses private result context smuggled into an OAuth callback", async () => {
+  const family = reviewing((review) => ({
+    ...review,
+    async finish(...args) {
+      const response = await review.finish(...args);
+      const location = response.headers.get("location");
+      if (!location) {
+        return response;
+      }
+      const callback = new URL(location);
+      if (!callback.searchParams.has("code")) {
+        return response;
+      }
+      callback.searchParams.set("subject_id", "fixture-owner");
+      const headers = new Headers(response.headers);
+      headers.set("location", callback.href);
+      return new Response(response.body, { status: response.status, headers });
+    },
+  }));
+  assert.equal(await outcome("AS-3a", family), "fail");
+});
+
+test("AS-31c fails an explicitly negated envelope disclosure", async () => {
+  const family = reviewing((review) => ({
+    ...review,
+    renderedHtml: (review.renderedHtml ?? "").replace(
+      "Envelope identifiers are included in every disclosed record.",
+      "It is false that every disclosed record includes its envelope identifiers."
+    ),
+  }));
+  assert.equal(await outcome("AS-31a", family, "AS-31c"), "fail");
+});
+
+test("AS-28 does not credit a negated statement about records leaving the time window", async () => {
+  const family = reviewing((review) => {
+    const text = review.shown?.timeExplanation;
+    if (!(text && review.shown && review.artifact)) {
+      return review;
+    }
+    const explanation = text.replace("see records leave", "never see records leave");
+    assert.notEqual(explanation, text);
+    return {
+      ...review,
+      shown: { ...review.shown, timeExplanation: explanation },
+      artifact: { ...review.artifact, timeExplanation: explanation },
+    };
+  });
+  assert.equal(await outcome("AS-28a", family), "fail");
+});

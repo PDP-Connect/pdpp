@@ -114,7 +114,7 @@ export const CLIENT_IDENTITY_CASES: readonly ConformanceCase[] = [
     caseId: "AS-50/valid-url-hosted-client-identity-accepted",
     requirementId: "AS-50",
     assertion:
-      "A valid URL-hosted client identity document from a trusted host is resolved and the client admitted, rather than refused for not being preregistered.",
+      "The adapter observes a valid client identity document fetched from its HTTPS URL and the resulting admission decision.",
     async run({ adapter }) {
       if (!adapter.offerUrlHostedClientIdentity) {
         return unverified(NO_HOOK);

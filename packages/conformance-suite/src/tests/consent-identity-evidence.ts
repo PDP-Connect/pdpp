@@ -354,7 +354,7 @@ const OAUTH_CALLBACK_PARAMETERS = new Set([
   "response",
 ]);
 
-function ownedBy(response: RedirectResponse, callback: string): boolean {
+function ownedBy(response: RedirectResponse, callback: string, requireQueryResult = false): boolean {
   if (!response.location) {
     return false;
   }
@@ -367,7 +367,22 @@ function ownedBy(response: RedirectResponse, callback: string): boolean {
     const matched = [...target.searchParams].filter(
       ([name]) => registered.searchParams.has(name) || !OAUTH_CALLBACK_PARAMETERS.has(name)
     );
-    return JSON.stringify(matched) === JSON.stringify([...registered.searchParams]);
+    if (requireQueryResult) {
+      const fragment = new URLSearchParams(target.hash.slice(1));
+      for (const name of OAUTH_CALLBACK_PARAMETERS) {
+        if (
+          fragment.has(name) ||
+          target.searchParams.getAll(name).length > registered.searchParams.getAll(name).length + 1
+        ) {
+          return false;
+        }
+      }
+    }
+    const queryPairs = (query: Iterable<[string, string]>) =>
+      [...query]
+        .map((entry) => JSON.stringify(entry))
+        .sort((left, right) => (left < right ? -1 : Number(left > right)));
+    return isDeepStrictEqual(queryPairs(matched), queryPairs(registered.searchParams));
   } catch {
     return false;
   }
@@ -403,7 +418,9 @@ function redirectVerdict(traces: readonly RedirectValidationTrace[]): CaseVerdic
     if (registered.redirectUri === unregistered.redirectUri) {
       return unverified(`The ${entry} fixture did not use two different callbacks.`);
     }
-    if (!registered.responses.some((response) => isRedirect(response) && ownedBy(response, registered.redirectUri))) {
+    if (
+      !registered.responses.some((response) => isRedirect(response) && ownedBy(response, registered.redirectUri, true))
+    ) {
       return unverified(`The ${entry} control never redirected to its registered callback.`);
     }
     if (!unregistered.responses.some(decodedDecision)) {
@@ -472,7 +489,7 @@ function earlierStepCase(): ConformanceCase {
 
 const FRONT_CHANNEL_RESULT = ["authorization_details", "access_token", "refresh_token", "grant", "grant_id"];
 
-function carriesGrantResult(value: unknown): boolean {
+export function carriesGrantResult(value: unknown): boolean {
   if (Array.isArray(value)) {
     return value.some(carriesGrantResult);
   }

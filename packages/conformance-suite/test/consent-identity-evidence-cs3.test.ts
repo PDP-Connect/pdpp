@@ -460,3 +460,18 @@ test("AS-32 refuses recorded grant material nested inside an error reply", async
   });
   assert.equal(await outcome(DELIVERY, traceOf(trace)), "fail");
 });
+
+test("callback ownership ignores the order of the registered query parameters", async () => {
+  const registered = `${REGISTERED_CALLBACK}?tenant=fixture&client=one`;
+  const trace = redirectTrace({
+    registered: {
+      redirectUri: registered,
+      responses: [{ status: 302, location: `${REGISTERED_CALLBACK}?client=one&tenant=fixture&code=x` }],
+    },
+    unregistered: {
+      redirectUri: `${REGISTERED_CALLBACK}?tenant=fixture&client=two`,
+      responses: [{ status: 400, decodedDecision: true }],
+    },
+  });
+  assert.equal(await outcome(REDIRECT, { redirectValidation: async () => [trace] }), "pass");
+});

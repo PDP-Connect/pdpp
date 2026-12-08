@@ -50,7 +50,7 @@ async function withTarget(replies: readonly Reply[], body: (adapter: TargetAdapt
 }
 
 const list = (...rows: unknown[]): Reply => ({ status: 200, body: { object: "list", data: rows } });
-const run = (adapter: TargetAdapter) => runCase(CASE, makeContext(adapter, [STREAM]));
+const run = (adapter: TargetAdapter, stream = STREAM) => runCase(CASE, makeContext(adapter, [stream]));
 
 describe("AS-13 freeze after widen needs a witness read before and after", () => {
   it("passes when the same seeded record keeps exactly the resolved fields", async () => {
@@ -83,10 +83,13 @@ describe("AS-13 freeze after widen needs a witness read before and after", () =>
       }
     );
   });
-  it("fails when the after read is missing a resolved field", async () => {
+  it("fails when the after read is missing a field from the required floor", async () => {
     const thin = { id: "r1", data: { id: "r1" } };
     await withTarget([list(SERVED), list(thin)], async (adapter) => {
-      assert.equal((await run(adapter)).outcome, "fail");
+      assert.equal(
+        (await run(adapter, { ...STREAM, expectedOwnerMetadata: { schemaRequired: ["id", "title"] } })).outcome,
+        "fail"
+      );
     });
   });
   it("stays unverified when the after-read page contains a different record", async () => {
@@ -119,5 +122,11 @@ it("fails a grant that recorded only part of the declared view", async () => {
     adapter.issueGrant = () =>
       Promise.resolve({ accessToken: "tok", grantId: "g", streams: [{ name: "items", fields: ["id"] }] });
     assert.equal((await run(adapter)).outcome, "fail");
+  });
+});
+
+it("an optional in-grant field may become absent after a view widens", async () => {
+  await withTarget([list(SERVED), list({ id: "r1", data: { id: "r1" } })], async (adapter) => {
+    assert.equal((await run(adapter)).outcome, "pass");
   });
 });

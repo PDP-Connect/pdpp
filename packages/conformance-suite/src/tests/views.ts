@@ -272,14 +272,9 @@ export const VIEW_CASES: readonly ConformanceCase[] = [
         );
       }
       const served = Object.keys(afterWitness.payload).sort((a, b) => a.localeCompare(b));
-      const beforeKeys = Object.keys(witness.payload).sort((a, b) => a.localeCompare(b));
-      if (
-        JSON.stringify(served) !== JSON.stringify(beforeKeys) ||
-        served.some((field) => !resolved.includes(field)) ||
-        floor?.some((field) => !served.includes(field))
-      ) {
+      if (served.some((field) => !resolved.includes(field)) || floor?.some((field) => !served.includes(field))) {
         return fail(
-          `After view '${declared.view}' was widened, record '${witness.id}' came back with fields ${JSON.stringify(served)}, different from the original ${JSON.stringify(beforeKeys)} projection or outside the ${JSON.stringify(resolved)} allowlist. A grant is bound to exactly the field set resolved at issuance.`,
+          `After view '${declared.view}' was widened, record '${witness.id}' returned fields ${JSON.stringify(served)} outside the issued projection or omitted a field in its required floor.`,
           evidence
         );
       }

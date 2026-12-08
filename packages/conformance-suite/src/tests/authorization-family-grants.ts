@@ -32,6 +32,7 @@ import {
   text,
   withExchangeEvidence,
 } from "./authorization-family-support.ts";
+import { carriesGrantResult } from "./consent-identity-evidence.ts";
 import { DATE_RANGE, MINIMUM_RANGE, PURPOSE_CODE, PURPOSE_DESCRIPTION, RETENTION } from "./selection-request-shape.ts";
 import { PERCENT_LITERAL_RESOURCE } from "./selection-resolution.ts";
 
@@ -49,7 +50,18 @@ const decodeEntities = (html: string) =>
     .replaceAll("&amp;", "&");
 
 /** Members that carry a grant or its credentials; none may reach a redemption without the client's proof. */
-const FRONT_CHANNEL_RESULT = ["authorization_details", "access_token", "refresh_token", "grant", "grant_id"];
+const PRIVATE_CALLBACK_FIELDS = [
+  "authorization_details",
+  "access_token",
+  "refresh_token",
+  "grant",
+  "grant_id",
+  "subject_id",
+  "instance_ids",
+  "pdpp_instance_bindings",
+  "owner_diagnostic",
+];
+const KNOWN_OAUTH_CALLBACK_PARAMETERS = new Set(["code", "state", "iss", "session_state"]);
 /** The authorization error codes that report a decision. server_error and temporarily_unavailable (RFC 6749
  * Section 4.1.2.1) report that none was made, so a retry could still issue. */
 const REFUSAL_ERRORS: ReadonlySet<string> = new Set([
@@ -76,10 +88,34 @@ const REQUIRED_GRANT_ROWS = [
 const REQUIRED_STREAM_ROWS = ["name", "fields", "required_fields", "instance_ids"] as const;
 const ENVELOPE_DISCLOSURE =
   /(?:envelope identifiers are included in every disclosed record|every disclosed record includes (?:its |the )?envelope identifiers)/iu;
+const NEGATED_DISCLOSURE_CLAUSE = /\b(?:not|never|false)\b/iu;
+const CLAUSE_BREAK = /[.!?;<>]+/u;
 const OUTSIDE_CONTENT = /(?:outside the selected (?:window|period)|outside (?:these|the selected) bounds)/iu;
 const RECORDS_LEAVING = /(?:see records leave|observe records (?:leave|fall outside)|see when records leave)/iu;
 
 /** A case that states each cited record's own outcome, so a failure is filed under the record it breaks. */
+function callbackError(query: URLSearchParams | undefined): string {
+  return query?.get("error") ?? "";
+}
+
+function callbackBoundVerdict(
+  verdict: AssertionOutcome,
+  front: URLSearchParams | undefined,
+  registeredRedirect: string
+): AssertionOutcome {
+  if (verdict.outcome !== "pass" || !front) {
+    return verdict;
+  }
+  const registered = new URL(registeredRedirect).searchParams;
+  return [...front.keys()].some((name) => !(KNOWN_OAUTH_CALLBACK_PARAMETERS.has(name) || registered.has(name)))
+    ? { outcome: "not-verified", missingInput: "Binding evidence for extra authorization callback parameters" }
+    : verdict;
+}
+
+function affirmsDisclosure(wording: string, phrase: RegExp): boolean {
+  return wording.split(CLAUSE_BREAK).some((clause) => phrase.test(clause) && !NEGATED_DISCLOSURE_CLAUSE.test(clause));
+}
+
 function perRecordCase(
   ids: readonly [AuthorizationFault, ...string[]],
   slug: string,
@@ -736,13 +772,14 @@ export const AUTHORIZATION_GRANT_CASES = [
               ) &&
               front !== undefined &&
               !front.has("error") &&
-              FRONT_CHANNEL_RESULT.every((name) => !front.has(name)) &&
+              PRIVATE_CALLBACK_FIELDS.every((name) => !front.has(name)) &&
               !!refused &&
               (refused.status === 400 || (refused.status === 401 && refusedBody.error === "invalid_client")) &&
-              FRONT_CHANNEL_RESULT.every((name) => !(name in refusedBody)),
+              !carriesGrantResult(refusedBody),
             "The authenticated exchange delivered a complete grant for the requesting client, source and request, with reviewed terms and without voluntary claims.",
             "The grant was incomplete, changed reviewed terms, carried claims, or escaped the authenticated exchange."
           );
+      const delivery = callbackBoundVerdict(complete, front, family.client.redirectUri);
       // Each Section 7 shape record is decided by the one issued grant, and only by the rows it names. AS-3a and
       // AS-3b keep the whole exchange's outcome, so no record here changes what they were judged to be.
       const issuedGrant = "Issued grant from the authenticated token exchange";
@@ -751,8 +788,8 @@ export const AUTHORIZATION_GRANT_CASES = [
         withExchangeEvidence(observed(issuedGrant, matches, success, failure), issuedEvidence);
       return {
         byRecord: {
-          "AS-3a": complete,
-          "AS-3b": complete,
+          "AS-3a": delivery,
+          "AS-3b": delivery,
           "7-1375-5": shapeRow(
             grant.version === "0.1.0",
             "The issued grant carries version 0.1.0, the grant schema this contract requires.",
@@ -1205,7 +1242,7 @@ export const AUTHORIZATION_GRANT_CASES = [
           inclusive &&
           exclusive &&
           OUTSIDE_CONTENT.test(wording) &&
-          RECORDS_LEAVING.test(wording) &&
+          affirmsDisclosure(wording, RECORDS_LEAVING) &&
           review.artifact?.timeExplanation === wording &&
           isDeepStrictEqual(constraint, { field: SEEDS.period.field, type: "date", ...DATE_RANGE }),
         "The reviewed continuous grant preserves exact bounds, their meaning and possible out-of-window content.",
@@ -1435,7 +1472,7 @@ export const AUTHORIZATION_GRANT_CASES = [
               ...MINIMUM_RANGE,
             }) &&
             // Whether a refusal is access_denied is AS-30d's own duty, observed by its own case below.
-            refusals.every(({ query, code }) => REFUSAL_ERRORS.has(query?.get("error") ?? "") && !code),
+            refusals.every(({ query, code }) => REFUSAL_ERRORS.has(callbackError(query)) && !code),
           "A narrowing at the minimum succeeds, and violations of the ceiling, floor, minimum or empty selection refuse issuance.",
           "A selection crossed a requested limit or lost a required minimum, or the valid control failed."
         );
@@ -1529,9 +1566,7 @@ export const AUTHORIZATION_GRANT_CASES = [
             ),
             "6.15-11": observed(
               "Owner-approved selections below the required stream's minimum",
-              [belowResult, timeResult].every(
-                ({ query, code }) => REFUSAL_ERRORS.has(query?.get("error") ?? "") && !code
-              ),
+              [belowResult, timeResult].every(({ query, code }) => REFUSAL_ERRORS.has(callbackError(query)) && !code),
               "Selections below the field and time minimum were refused with no authorization code.",
               "A selection below the required stream's minimum was issued an authorization code."
             ),
@@ -1599,7 +1634,7 @@ export const AUTHORIZATION_GRANT_CASES = [
       );
       const envelope = observed(
         "Rendered owner review",
-        ENVELOPE_DISCLOSURE.test(control.review.renderedHtml ?? ""),
+        affirmsDisclosure(control.review.renderedHtml ?? "", ENVELOPE_DISCLOSURE),
         "The review states that every disclosed record includes envelope identifiers.",
         "The review omits the statement about envelope identifiers."
       );

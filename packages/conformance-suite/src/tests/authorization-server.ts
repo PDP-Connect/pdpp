@@ -86,7 +86,7 @@ async function fetchAsMetadata(asBaseUrl: string): Promise<PdppResponse | undefi
   const issuerPath = pathname.replace(TRAILING_SLASH, "");
   const response = await request(origin, `${FIXTURE_AS_PATHS.metadata}${issuerPath}`);
   const issuer = (response.json as { issuer?: unknown } | undefined)?.issuer;
-  if (response.status === 200 && (issuerPath || issuer !== undefined) && issuer !== asBaseUrl) {
+  if (response.status === 200 && issuer !== asBaseUrl) {
     return undefined;
   }
   return response;

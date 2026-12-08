@@ -53,6 +53,32 @@ const INSTANT_BOUND = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?<fraction>\.\d+)?(?
 /** Core 7-1402-7: a bound has the type of its time_constraint, in the form that type names. */
 const boundMatches = (bound: unknown, type: unknown) =>
   typeof bound === "string" && (type === "date" ? DATE_BOUND.test(bound) : INSTANT_BOUND.test(bound));
+const REGISTRY_PURPOSE_REFUSAL =
+  /\b(?:purpose(?:_code| code)?\b[^.!?]*\b(?:not listed|not registered|not recognized|not in)\b[^.!?]*\b(?:Appendix A|purpose registry))\b/iu;
+
+async function sampledPurposeDecision(response: Response, allowed: boolean): Promise<AssertionOutcome> {
+  const surface = "Authorization request for a purpose outside Appendix A";
+  if (allowed) {
+    return observed(surface, true, "The sampled purpose outside Appendix A was accepted with its description.", "");
+  }
+  if (await publicRefusal(response.clone())) {
+    const body = record(await response.clone().json());
+    if (typeof body.error_description === "string" && REGISTRY_PURPOSE_REFUSAL.test(body.error_description)) {
+      return observed(
+        surface,
+        false,
+        "",
+        "The AS expressly declined the purpose because it was absent from the registry."
+      );
+    }
+  }
+  return {
+    outcome: "not-verified",
+    missingInput: "Independent evidence of whether local policy or registry membership caused the refusal.",
+    cause: "target",
+  };
+}
+
 const MAY_PURPOSE_POLICY =
   "a MAY (reject a purpose_code under local policy) leaves acceptance and refusal both conformant, so no input makes either outcome a verdict; it stays separate from the MUST NOT of rejecting solely for a purpose outside Appendix A, which the case judges";
 
@@ -146,18 +172,7 @@ export const AUTHORIZATION_CASES: readonly FamilyCase<"authorization">[] = [
         const blank = await publicRefusal(blankResponse);
         const shownDescription = review?.shown?.purposeDescription;
         const boundCode = review?.shown?.purposeCode;
-        const acceptance: AssertionOutcome = allowed
-          ? observed(
-              "Authorization request for a purpose outside Appendix A",
-              true,
-              "The sampled purpose outside Appendix A was accepted with its description.",
-              ""
-            )
-          : {
-              outcome: "not-verified",
-              missingInput: "Independent evidence of whether local policy or registry membership caused the refusal.",
-              cause: "target",
-            };
+        const acceptance = await sampledPurposeDecision(completeResponse, allowed);
         const refusals = observed(
           "Authorization requests that omit or blank the description",
           missing && blank,
