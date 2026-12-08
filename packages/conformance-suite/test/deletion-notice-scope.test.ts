@@ -11,10 +11,15 @@ import { runFamilyAssertions } from "../src/harness/runner.ts";
 import { OWNER_ENDING_CASES } from "../src/tests/owner-lifecycle-ending.ts";
 import { OWNER_PROCESSING_CASES } from "../src/tests/owner-processing-lifecycle.ts";
 
+const ADVERTISED_PERMISSION = /advertised processing permission/iu;
 const allCases = [...OWNER_ENDING_CASES, ...OWNER_PROCESSING_CASES];
 type FixtureEdit = (fixture: OwnerLifecycleFixture) => OwnerLifecycleFixture;
-type Notice = { outage?: string };
-type Review = { grants: { delete?: Notice }[] };
+interface Notice {
+  outage?: string;
+}
+interface Review {
+  grants: { delete?: Notice }[];
+}
 
 async function judge(recordId: string, change: FixtureEdit, processing = false) {
   const peer = await startClientFixture();
@@ -111,8 +116,8 @@ test("a partly prepared processing roster is Not verified, without hiding a know
     });
   });
   const partial: FixtureEdit = (fixture) => {
-    metadataUrl = fixture.metadataUrl;
-    const history = fixture.ownerHistory;
+    ({ metadataUrl } = fixture);
+    const { ownerHistory: history } = fixture;
     assert.ok(history);
     return {
       ...fixture,
@@ -138,7 +143,7 @@ test("a partly prepared processing roster is Not verified, without hiding a know
   const outcome = await judge("AS-41b", partial, true);
   assert.ok(reviewedPartlyPreparedRoster, "the review actually includes an issued processing grant");
   assert.ok(outcome?.outcome === "not-verified", JSON.stringify(outcome));
-  assert.match(outcome.missingInput, /advertised processing permission/iu);
+  assert.match(outcome.missingInput, ADVERTISED_PERMISSION);
   const failed = await judge(
     "AS-41b",
     (fixture) => ({ ...partial(fixture), ownerEnd: () => Promise.resolve({ acknowledged: false, status: 500 }) }),

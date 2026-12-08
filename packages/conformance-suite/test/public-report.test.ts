@@ -13,20 +13,16 @@ const REVIEWER = "Synthetic review team";
 const CLAIM = "The relay returns records without retaining them.";
 const PRIVATE_SOURCE = "src/server/private/relay.ts:26,41; package.json:2,3";
 const DIRECT_SOURCE = "Observed public endpoint";
-const RULES: readonly AssertionPlanItem[] = [
-  {
-    caseId: "client/case",
-    requirement: {
-      id: "CL-1",
-      role: "client",
-      coreLine: 200,
-      text: "The client MUST report the observation.",
-      level: "must",
-      evidenceMethod: "exchange",
-      trigger: { kind: "unconditional" },
-    },
-  },
-];
+const RULE_REQUIREMENT: AssertionPlanItem["requirement"] = {
+  id: "CL-1",
+  role: "client",
+  coreLine: 200,
+  text: "The client MUST report the observation.",
+  level: "must",
+  evidenceMethod: "exchange",
+  trigger: { kind: "unconditional" },
+};
+const RULES: readonly AssertionPlanItem[] = [{ caseId: "client/case", requirement: RULE_REQUIREMENT }];
 const EVIDENCE = [{ source: PRIVATE_SOURCE, observation: CLAIM }] as const;
 
 function assessment(reviewer?: string): AssessmentReport {
@@ -50,7 +46,7 @@ function assessment(reviewer?: string): AssessmentReport {
       missingInputs: [],
       outcome: "not-applicable",
       record: {
-        ...RULES[0]!.requirement,
+        ...RULE_REQUIREMENT,
         id: "CL-2",
         coreLine: 212,
         trigger: { kind: "core-condition", ...condition },
@@ -62,7 +58,7 @@ function assessment(reviewer?: string): AssessmentReport {
       caseIds: [],
       missingInputs: [],
       outcome: "other-party",
-      record: { ...RULES[0]!.requirement, id: "CL-3", coreLine: 213 },
+      record: { ...RULE_REQUIREMENT, id: "CL-3", coreLine: 213 },
       otherParty: {
         basis: "The app owns the retained copy.",
         coreLines: ["214"],

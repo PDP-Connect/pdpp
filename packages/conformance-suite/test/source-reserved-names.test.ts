@@ -8,6 +8,8 @@ import { createSourceArtifactStandIn } from "../src/harness/standins/source-arti
 import { SOURCE_ARTIFACT_CASES } from "../src/source/family.ts";
 import { FAMILY_CASES } from "../src/tests/family-registry.ts";
 
+const PLATFORM_FIELD_NAMES = /platformFieldNames/u;
+
 const RECORD = "4.8-1";
 const SIBLING = "4.6-3/primary-key-string-types";
 // Independently recorded platform evidence: the stand-in's declaration and fault do not generate it.
@@ -50,7 +52,7 @@ test("missing platform evidence is target Not verified, not inferred from the de
   });
   assert.ok(result.outcome === "not-verified");
   assert.equal(result.cause, "target");
-  assert.match(result.missingInput, /platformFieldNames/u);
+  assert.match(result.missingInput, PLATFORM_FIELD_NAMES);
 });
 
 test("an observed update time must use source_updated_at; no timestamps is Not applicable", async () => {

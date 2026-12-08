@@ -185,11 +185,18 @@ function subjectShift(record: "8.4-4a" | "RS-12a", sync: boolean) {
   );
 }
 
+function refusalCategory(status: number): "permission_error" | "not_found_error" | null {
+  if (status === 403) {
+    return "permission_error";
+  }
+  return status === 404 ? "not_found_error" : null;
+}
+
 /** Core 1964 requires a structured refusal, not the expansion-specific code. */
 export function ownerOperationRefused(response: Pick<PdppResponse, "status" | "json">): boolean {
   const body = object(response.json);
   const { type, code, message, request_id: requestId } = object(body.error);
-  const category = response.status === 403 ? "permission_error" : response.status === 404 ? "not_found_error" : null;
+  const category = refusalCategory(response.status);
   return (
     category !== null &&
     type === category &&
