@@ -422,6 +422,16 @@ Independent review supplies the registration and complete-profile evidence for `
 
 ## Read the result
 
+To prepare an assessment for readers outside the target team, add
+`--assessment-public` to the run that writes `--assessment-json` and/or
+`--assessment-markdown`. Assessment stdout uses the same projection. The
+public assessment keeps the Core lines, claims, outcomes, counts and exit code,
+but replaces private target source citations with a notice. The notice names
+the statement's target revision and recorded reviewer when available; a
+statement without a reviewer says so. This is not a new attestation. Default
+assessment output keeps the code-level citations, and private diagnostics are
+not publication output.
+
 The case result identifies the observation. The requirements report records each MUST and SHOULD in its own section, its role-specific result, and the named cases that supplied evidence. A section 9 item can involve several independent obligations. Inspect the clause results and scenario variants when assessing an item.
 
 | Process exit | Meaning                                                                                                                                 |

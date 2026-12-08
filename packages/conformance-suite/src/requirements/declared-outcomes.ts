@@ -30,6 +30,8 @@ export interface RequiredStatement {
 export interface ImplementationStatement {
   readonly facts: Readonly<Record<string, readonly [AssertionEvidence, ...AssertionEvidence[]]>>;
   readonly implementation: string;
+  /** Recorded reviewer of this revision, when the statement's source supplies one. */
+  readonly reviewer?: string;
   readonly revision: string;
   readonly schemaVersion: 1;
 }

@@ -25,6 +25,9 @@ export function markdownFromText(text: string): string {
 }
 
 /** Render escaped text as a Markdown document without interpreting target input. */
-export function renderAssessmentMarkdown(report: AssessmentReport): string {
-  return markdownFromText(renderAssessmentText(report));
+export function renderAssessmentMarkdown(
+  report: AssessmentReport,
+  options: { readonly public?: boolean } = {}
+): string {
+  return markdownFromText(renderAssessmentText(report, options));
 }

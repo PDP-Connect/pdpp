@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { assessmentView } from "./assessment-view.ts";
+import { publicAssessmentReport } from "./publish.ts";
 import type { AssessmentReport } from "./result.ts";
 import { SAMPLED_PASS_NOTE, TESTING_LIMIT, TESTING_STANDARD, TESTING_STANDARD_URL } from "./tested-example.ts";
 
@@ -80,7 +81,10 @@ const fixtureActions = new Map([
 
 const gapActions = new Map([
   ["stale-declaration", "Review the implementation statement for the assessed revision."],
-  ["account-model", "Deploy the Account change that checks data-access support, then assess the deployed authorization path."],
+  [
+    "account-model",
+    "Deploy the Account change that checks data-access support, then assess the deployed authorization path.",
+  ],
 ]);
 
 function gapLines(gap: View["roles"][number]["gaps"][number]): string[] {
@@ -209,8 +213,8 @@ function headerLines(view: View): string[] {
   ];
 }
 
-export function renderAssessmentText(report: AssessmentReport): string {
-  const view = assessmentView(report);
+export function renderAssessmentText(report: AssessmentReport, options: { readonly public?: boolean } = {}): string {
+  const view = assessmentView(options.public ? publicAssessmentReport(report) : report);
   const lines = headerLines(view);
   for (const role of view.roles) {
     lines.push(...roleLines(role));

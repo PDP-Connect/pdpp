@@ -7,7 +7,7 @@
 
 import type { AttestationContext, AttestedStatement } from "./attestation.ts";
 import { ed25519Verifier, screenAttestations } from "./attestation.ts";
-import type { AssessmentReport } from "./result.ts";
+import type { AssertionEvidence, AssessedAssertion, AssessmentReport } from "./result.ts";
 import type { SubjectPins } from "./subject.ts";
 
 export class PublishInputError extends Error {}
@@ -88,5 +88,64 @@ export function screenAssessment(
       ),
     ],
     slots: screened.slots,
+  };
+}
+
+const SOURCE_CITATION = /(?:\bsrc\/[\w./[\]-]+(?::\d+(?:[,-]\d+)*)?|\b[\w./[\]-]+\.[a-z][\w-]*:\d+(?:[,-]\d+)*)/iu;
+const WITHHELD = "code-level evidence withheld (reviewer not recorded)";
+const PRIVATE_EVIDENCE = "code-level evidence held by the reviewer";
+
+/** A public projection, not an attestation: no reviewer is inferred from authorship. */
+export function publicAssessmentReport(report: AssessmentReport): AssessmentReport {
+  const statement = report.implementationStatement;
+  const reviewer = statement?.reviewer?.trim();
+  const notice = statement
+    ? `reviewed against ${statement.revision}${reviewer ? ` by ${reviewer}` : " (reviewer not recorded)"}; ${reviewer ? PRIVATE_EVIDENCE : "code-level evidence withheld"}`
+    : WITHHELD;
+  const targetSources = new Set<string>();
+  for (const evidence of Object.values(statement?.facts ?? {})) {
+    for (const item of evidence) {
+      targetSources.add(item.source);
+    }
+  }
+  const privateSource = (source: string): boolean => targetSources.has(source) || SOURCE_CITATION.test(source);
+  const replaceEvidence = ({ observation }: AssertionEvidence): AssertionEvidence => ({
+    observation,
+    source: notice,
+  });
+  const mapEvidence = (
+    [first, ...rest]: readonly [AssertionEvidence, ...AssertionEvidence[]],
+    project: (entry: AssertionEvidence) => AssertionEvidence
+  ): readonly [AssertionEvidence, ...AssertionEvidence[]] => [project(first), ...rest.map(project)];
+  const projectEvidence = (item: AssertionEvidence): AssertionEvidence =>
+    privateSource(item.source) ? replaceEvidence(item) : item;
+  const projectAssertion = (assertion: AssessedAssertion): AssessedAssertion =>
+    "evidence" in assertion ? { ...assertion, evidence: mapEvidence(assertion.evidence, projectEvidence) } : assertion;
+  return {
+    ...report,
+    ...(statement && {
+      implementationStatement: {
+        ...statement,
+        facts: Object.fromEntries(
+          Object.entries(statement.facts).map(([name, evidence]) => [name, mapEvidence(evidence, replaceEvidence)])
+        ),
+      },
+    }),
+    records: report.records.map((entry) => ({
+      ...entry,
+      ...(entry.declaredInapplicability && {
+        declaredInapplicability: {
+          ...entry.declaredInapplicability,
+          evidence: mapEvidence(entry.declaredInapplicability.evidence, projectEvidence),
+        },
+      }),
+      ...(entry.otherParty &&
+        privateSource(entry.otherParty.declarationSource) && {
+          otherParty: { ...entry.otherParty, declarationSource: notice },
+        }),
+    })),
+    required: report.required.map(projectAssertion),
+    should: report.should.map(projectAssertion),
+    may: report.may.map(projectAssertion),
   };
 }

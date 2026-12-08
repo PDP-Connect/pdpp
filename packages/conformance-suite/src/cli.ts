@@ -34,6 +34,7 @@ import {
 } from "./report/legacy-import.ts";
 import { checkDestinations, ReportPathError, writePrivateReport } from "./report/local-files.ts";
 import { renderMarkdown } from "./report/markdown.ts";
+import { publicAssessmentReport } from "./report/publish.ts";
 import { buildRequirementsReport, readSpecText } from "./report/requirements.ts";
 import type { AssessmentReport, ConformanceReport } from "./report/result.ts";
 import { assertCaseScope, exitCodeFor, validateTargetRoles } from "./report/result.ts";
@@ -84,6 +85,9 @@ Options:
                      per Core duty) as JSON. A full run always prints it; these flags save it.
   --assessment-markdown <path>
                      Write the same assessment as Markdown.
+  --assessment-public
+                     Hide private target source citations in assessment JSON, Markdown and stdout.
+                     Verdicts are unchanged; the default still includes the citations.
   --statements <file> --trust-root <file> --subject <pins.json> [--revocations <file>] [--now <iso>]
                      Screen signed statements for the duties only the accountable party can
                      establish. Each statement shows as accepted or refused, with its reason.
@@ -422,6 +426,7 @@ function parseCli() {
       "requirements-json": { type: "string" },
       "assessment-json": { type: "string" },
       "assessment-markdown": { type: "string" },
+      "assessment-public": { type: "boolean", default: false },
       ...ATTESTATION_OPTIONS,
       "review-evidence": { type: "string" },
       "private-diagnostics": { type: "string" },
@@ -577,19 +582,24 @@ function writeRunOutputs(
     const privateReport = { ...diagnostics, disclosure: "private-diagnostics" };
     writePrivateReport(values["private-diagnostics"], `${JSON.stringify(privateReport, null, 2)}\n`);
   }
+  const assessmentOptions = { public: values["assessment-public"] };
   if (assessment && values["assessment-json"]) {
+    const assessmentJson = assessmentOptions.public ? publicAssessmentReport(assessment) : assessment;
     writePrivateReport(
       values["assessment-json"],
-      `${JSON.stringify(attachCandidate490(assessment, candidate), null, 2)}\n`
+      `${JSON.stringify(attachCandidate490(assessmentJson, candidate), null, 2)}\n`
     );
   }
   if (assessment && values["assessment-markdown"]) {
-    writePrivateReport(values["assessment-markdown"], heading + renderAssessmentMarkdown(assessment));
+    writePrivateReport(
+      values["assessment-markdown"],
+      heading + renderAssessmentMarkdown(assessment, assessmentOptions)
+    );
   }
   if (!values.quiet) {
     process.stdout.write(heading + renderRunOutput(report, markdown));
     if (assessment) {
-      process.stdout.write(`\n${renderAssessmentText(assessment)}`);
+      process.stdout.write(`\n${renderAssessmentText(assessment, assessmentOptions)}`);
     }
   }
 
