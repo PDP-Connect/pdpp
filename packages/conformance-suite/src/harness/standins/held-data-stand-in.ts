@@ -7,6 +7,8 @@
 
 import type { ClientActionResult, ClientDefect, ClientDisconnectCapture, SyncRecord } from "../client-adapter.ts";
 import { createPdppClientUnderTest, keptCopy } from "../client-adapter.ts";
+import { FIXTURE_SELECTION } from "../client-oauth.ts";
+import type { AuthorizationResultSource } from "../client-record-reader.ts";
 import type { HeldDataClient, HeldDataClientOptions, HeldDataFault, HeldDataStandIn } from "../families/held-data.ts";
 import { HELD_DATA_CASE_ALTERNATIVES, HELD_DATA_STAND_IN_LIMIT, heldDataDefects } from "../families/held-data.ts";
 import type { HeldDataDeployment } from "../held-data-deployment.ts";
@@ -32,6 +34,25 @@ function withDeclaredAbsences(deployment: HeldDataDeployment, absent: readonly s
     ),
   };
 }
+
+export const STAND_IN_RESULT_SOURCES = [
+  {
+    selection: FIXTURE_SELECTION,
+    sourceId: FIXTURE_SELECTION.source.id,
+    stream: "fixture_stream",
+    instanceId: "instance-a",
+  },
+  {
+    selection: {
+      ...FIXTURE_SELECTION,
+      source: { id: "https://fixture.invalid/other-source" },
+      streams: [{ name: "other_stream", fields: ["id", "title"] }],
+    },
+    sourceId: "https://fixture.invalid/other-source",
+    stream: "other_stream",
+    instanceId: "instance-b",
+  },
+] as const satisfies readonly [AuthorizationResultSource, AuthorizationResultSource];
 
 const key = (row: SyncRecord) => JSON.stringify([row.instance_id, row.id]);
 
@@ -112,6 +133,7 @@ export function createHeldDataStandIn(forced: readonly string[] = []): HeldDataS
           active,
           options.caseId === "CL-28/lifecycle-report-goes-to-the-issuer-that-delivered-the-grant"
         ),
+        authorizationResultSources: STAND_IN_RESULT_SOURCES,
         openRecordReader:
           options.reader === "authorization-result" ? openResultReaderWith(active) : openRecordReaderWith(active),
         ordinaryCopy: async () => [...copy.values()],

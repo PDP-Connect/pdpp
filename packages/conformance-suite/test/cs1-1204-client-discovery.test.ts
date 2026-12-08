@@ -89,6 +89,22 @@ it("CL-12: a request sent although the metadata lists no PDPP type still fails w
   assert.equal(result.outcome, "fail", result.detail ?? "");
 });
 
+it("CL-12 and 8.4-2 share one pending broker ruling, while the same direct client fails", async (t) => {
+  const client = await createPdppClientUnderTest(["request-before-detail-discovery"]);
+  t.after(() => client.fixture.close());
+  const direct = await runCl12(client);
+  assert.equal(direct.outcome, "fail", direct.detail ?? "");
+  const brokered = await runCl12({ ...client, authorizationBroker: { name: "Test broker" } });
+  assert.equal(brokered.outcome, "not-verified", brokered.detail ?? "");
+  assert.ok(brokered.detail?.includes("Pending owner ruling for CL-12 and 8.4-2"));
+  assert.ok(brokered.detail?.includes(direct.detail ?? "missing direct fault"));
+  assert.ok(
+    brokered.detail?.includes(
+      "POST PAR included a Core data-access detail; submission arrived before the source AS metadata GET"
+    )
+  );
+});
+
 /** Reads through the published base, and also sends the bearer to the same records path under /v1. */
 const readsBothBases: OpenDiscoveredReader = ({ resourceUrl }) => {
   let token: string | undefined;

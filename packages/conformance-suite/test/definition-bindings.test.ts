@@ -130,8 +130,18 @@ const HELD_BINDINGS: readonly HeldBinding[] = [
   },
   { definition: "1618-1629 erasure covers backups", record: "C8-2", caseId: "CL-23/C8-backup-restore-replays-erasure" },
   {
+    definition: "1090 the non-Appendix-A purpose is an absolute URI and has owner-readable copy",
+    record: "6.6-1-y",
+    caseId: "CL-27/custom-purpose-request-includes-owner-description",
+  },
+  {
+    definition: "2050 a version-looking resource base does not select the HTTP contract",
+    record: "8.5-7",
+    caseId: "CL-32/version-looking-query-base-does-not-select-the-http-contract",
+  },
+  {
     definition: "1698-1729 lifecycle answer: assessment tied to its request",
-    record: "CL-20a",
+    record: "7.17-3",
     caseId: "CL-21/assessment-is-associated-with-its-original-request",
   },
   { definition: "1698-1729 lifecycle answer: stop_use_by", record: "C2-1", caseId: "CL-22/C2-stop-use-on-receipt" },

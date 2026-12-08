@@ -51,13 +51,17 @@ export interface PassThroughGrant {
   readonly erasureRecord?: () => Promise<PassThroughErasureRecord | undefined>;
   /** The grant's identifier at the suite's authorization server peer. */
   readonly grantId: string;
+  /** Read the instruction made by the owner's local delete without asking the AS. */
+  readonly localErasureRecord?: () => Promise<PassThroughErasureRecord | undefined>;
   /** One application read of a stream through this grant. A served page is the client's use of data. */
   readonly readPage: (stream: string, cursor?: string) => Promise<ClientActionResult>;
   /** Hand the client an erasure report to convey to the authorization server. */
   readonly reportErasure?: (report: PassThroughErasureReport) => Promise<ClientActionResult>;
   /**
    * Ask the client where the grant stands now: it asks the authorization server first. `undefined` is a client
-   * that could not say, such as one whose query went unanswered.
+   * that could not say, such as one whose query went unanswered. Separate grants' calls must
+   * use their original application request and may be outstanding simultaneously. The hook
+   * reports the state from that call's result, with no extra query or shared latest-result readback.
    */
   readonly standing?: () => Promise<"active" | "ended" | undefined>;
 }

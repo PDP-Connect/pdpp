@@ -949,6 +949,10 @@ export const BESPOKE_PROOFS: readonly { readonly caseId: string; readonly proof:
     proof: "section9-representative-expiry-erasure.test.ts: CL-26: no record at all fails",
   },
   {
+    caseId: "CL-26/instruction-record-matches-observed-events-and-parties",
+    proof: "held-data-family.test.ts: an applied legal-retention exception is recorded with a changed end",
+  },
+  {
     caseId: "RS-23/missing-reference-history-expires-the-original-checkpoint",
     proof: "oracle-discrimination.test.ts: silently resets a checkpoint with removed reference dependency history",
   },

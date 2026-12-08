@@ -507,12 +507,20 @@ async function replayedAnswer(fixture: HeldDataFixture, kind: Replay): Promise<C
     : fail("Held-data use relied on a different request after delivery of the original assessment.");
 }
 
+const REPLAY_INPUTS: Record<Replay, string> = {
+  redelivery: "A controlled redelivery of an earlier assessment and readback of its original request association.",
+  retry:
+    "A synchronous or asynchronous retry returning the original assessed_at, plus readback that the client kept the original association and assessment time.",
+  restart:
+    "A restart followed by redelivery and retry of the earlier assessment, with the persisted request association read back.",
+};
+
 const replayCases = (Object.keys(REPLAY_CASES) as Replay[]).map((kind) =>
   pendingPassThrough(
     heldDataCase("CL-21", REPLAY_CASES[kind].suffix, REPLAY_CASES[kind].assertion, (fixture) =>
       replayedAnswer(fixture, kind)
     ),
-    "An answer delivered apart from the request it answers: a client that takes each assessment as the HTTP response to the request it just made has no second delivery for the suite to repeat."
+    REPLAY_INPUTS[kind]
   )
 );
 

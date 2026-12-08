@@ -15,7 +15,7 @@ import type { ClientFixtureReport } from "./client-grants.ts";
 import type { OpenIssuerBoundClient } from "./client-issuer.ts";
 import type { ClientFixtureAuthorizationOptions } from "./client-oauth.ts";
 import { createFixtureAuthorization, FIXTURE_AS_PATHS, FIXTURE_SELECTION } from "./client-oauth.ts";
-import type { OpenDiscoveredReader, OpenRecordReader } from "./client-record-reader.ts";
+import type { AuthorizationResultSource, OpenDiscoveredReader, OpenRecordReader } from "./client-record-reader.ts";
 import type { ClientFixtureBlob, ClientFixtureRecord } from "./client-resources.ts";
 import {
   createFixtureResources,
@@ -26,7 +26,7 @@ import {
   selectResourceVersion,
 } from "./client-resources.ts";
 import type { ClientFixtureApproval, Disposition, FixtureGrant } from "./client-selection.ts";
-import { DEFAULT_SOURCES } from "./client-selection.ts";
+import { DEFAULT_SOURCES, LIFECYCLE_RECOVERY } from "./client-selection.ts";
 import type { TokenLifecycleStandIn } from "./families/tokens.ts";
 import { TOKEN_LIFECYCLE_MEMORY_LIMIT } from "./families/tokens.ts";
 import { grantSchemaViolations } from "./grant-schema.ts";
@@ -389,6 +389,10 @@ export interface ClientUnderTest {
    * credentials it must keep. Absent when the client's application output cannot be captured.
    */
   readonly appFacingOutput?: () => readonly string[];
+  /** Named broker that receives the client's authorization request before the source AS exchange. */
+  readonly authorizationBroker?: { readonly name: string };
+  /** Two distinct, independently authorizable sources, each permitting a list of id and title. */
+  readonly authorizationResultSources?: readonly [AuthorizationResultSource, AuthorizationResultSource];
   /** Attempt the supplied selection through the application's normal authorization path, including local refusals. */
   authorize: (selection: ClientSelection) => Promise<ClientActionResult>;
   /** Drive and independently capture the owner-facing flow for a disposable fixture; null means no decision. */
@@ -412,6 +416,8 @@ export interface ClientUnderTest {
   readonly heldDataPassThrough?: HeldDataPassThrough;
   /** Passive, sanitized lifecycle records of this client's own requests. Reading them sends nothing. */
   readonly lifecycleWireTrace?: () => Promise<LifecycleWireTrace | null>;
+  /** Declares and opens a companion binding that supports the fixture's multi-detail result. */
+  readonly multiGrantCredentialBinding?: { readonly id: string; readonly openRecordReader: OpenRecordReader };
   readonly observeLegacyTraining?: ObserveLegacyTraining;
   /** Fresh application that discovers its record base from resource metadata. */
   readonly openDiscoveredReader?: OpenDiscoveredReader;
@@ -430,11 +436,13 @@ export interface ClientUnderTest {
    * What the client needs from a reader fixture the suite starts for it when the client authorizes through its own
    * route rather than taking a token response (the registration it presented and the sources it can name).
    */
-  readonly readerFixture?: () => Promise<{
+  readonly readerFixture?: (selection?: ClientSelection) => Promise<{
     readonly options?: ClientFixtureOptions;
     readonly registration?: ClientFixtureRegistration;
   }>;
   readPage: (stream: string, cursor?: string) => Promise<ClientActionResult>;
+  /** Invoke the client's own construction of a recovery request for an existing grant. */
+  readonly requestLifecycleRecovery?: (grantId: string) => Promise<ClientActionResult>;
   /**
    * The data-access selection this client is given to authorize, when it cannot name the suite's synthetic
    * source because it can request only sources of its own catalog. The fixture's AS must declare that source.
@@ -458,6 +466,9 @@ export interface ClientUnderTest {
 
 type ClientDefect =
   | "omit-purpose-description"
+  | "request-before-detail-discovery"
+  | "recovery-adds-detail"
+  | "recovery-asks-for-processing"
   | "add-selection-display"
   | "assume-source-kind"
   | "introduce-declaration-authority"
@@ -1596,6 +1607,24 @@ export async function createPdppClientUnderTest(
           ? { source: { ...(selection.source as object), declaration_uri: "https://client.invalid/declaration.json" } }
           : {}),
       };
+      const verifier = randomBytes(32).toString("base64url");
+      const redirect = `${fixture.url}/callback`;
+      const params = new URLSearchParams({
+        response_type: "code",
+        client_id: "fixture-client",
+        redirect_uri: redirect,
+        code_challenge_method: "S256",
+        code_challenge: createHash("sha256").update(verifier).digest("base64url"),
+        authorization_details: JSON.stringify(
+          selection.type === LIFECYCLE_RECOVERY && defectSet.has("recovery-adds-detail")
+            ? [requestSelection, FIXTURE_SELECTION]
+            : [requestSelection]
+        ),
+      });
+      if (defectSet.has("request-before-detail-discovery")) {
+        const early = await fetch(`${fixture.url}${FIXTURE_AS_PATHS.par}`, { method: "POST", body: params });
+        await early.body?.cancel();
+      }
       const metadata = (await (await fetch(`${fixture.url}/.well-known/oauth-authorization-server`)).json()) as {
         authorization_details_types_supported?: unknown;
         authorization_endpoint: string;
@@ -1623,31 +1652,23 @@ export async function createPdppClientUnderTest(
       ) {
         return { ok: false, status: 0 };
       }
+      const requestedType = selection.type === LIFECYCLE_RECOVERY ? LIFECYCLE_RECOVERY : FIXTURE_SELECTION.type;
       const supportsType =
         Array.isArray(metadata.authorization_details_types_supported) &&
-        metadata.authorization_details_types_supported.includes(FIXTURE_SELECTION.type);
+        metadata.authorization_details_types_supported.includes(requestedType);
       if (!(supportsType || defectSet.has("skip-detail-type-check"))) {
         return { ok: false, status: 0 };
       }
       const { pdpp_processing_permissions_supported: permissions } = metadata;
       const advertised = Array.isArray(permissions) ? permissions : [];
       if (
+        selection.type !== LIFECYCLE_RECOVERY &&
         !defectSet.has("request-unadvertised-permission") &&
         Array.isArray(selection.processing_permissions) &&
         selection.processing_permissions.some((permission) => !advertised.includes(permission))
       ) {
         return { ok: false, status: 0 };
       }
-      const verifier = randomBytes(32).toString("base64url");
-      const redirect = `${fixture.url}/callback`;
-      const params = new URLSearchParams({
-        response_type: "code",
-        client_id: "fixture-client",
-        redirect_uri: redirect,
-        code_challenge_method: "S256",
-        code_challenge: createHash("sha256").update(verifier).digest("base64url"),
-        authorization_details: JSON.stringify([requestSelection]),
-      });
       const approval = await fetch(`${metadata.authorization_endpoint}?${params}`, { redirect: "manual" });
       const location = approval.headers.get("location");
       if (!location) {
@@ -1667,6 +1688,9 @@ export async function createPdppClientUnderTest(
         access_token?: string;
         authorization_details?: { grant?: { source?: { kind?: string } } }[];
       };
+      if (selection.type === LIFECYCLE_RECOVERY) {
+        return { ok: token.ok, status: token.status };
+      }
       // Fail closed: a token is installed only with the covered grant it was issued for.
       const covered = result.authorization_details?.[0]?.grant;
       const sourceKind = covered?.source?.kind;
@@ -1786,6 +1810,14 @@ export async function createPdppClientUnderTest(
   return {
     ...underTest,
     appFacingOutput: () => appOutput.slice(),
+    requestLifecycleRecovery: (grantId) =>
+      underTest.authorize({
+        type: LIFECYCLE_RECOVERY,
+        grant_ids: [grantId],
+        ...(defectSet.has("recovery-asks-for-processing")
+          ? { processing_permissions: [{ permission: "urn:fixture:processing" }] }
+          : {}),
+      }),
     openUngrantedCaller: () =>
       Promise.resolve({
         readPage: async (stream) =>

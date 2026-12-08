@@ -95,7 +95,7 @@ export async function withReader(
     return unverified("Requires an isolated application reader accepting fixture token responses.");
   }
   // A client that authorizes through its own route says what the fixture must register and declare for it.
-  const prepared = await client.readerFixture?.();
+  const prepared = await client.readerFixture?.(setup.selection);
   const fixture = await startClientFixture(
     {
       access_token: token,
@@ -107,7 +107,17 @@ export async function withReader(
     },
     prepared?.registration,
     undefined,
-    refreshResponse,
+    refreshResponse && {
+      ...refreshResponse,
+      ...(Object.hasOwn(refreshResponse, "authorization_details")
+        ? {
+            authorization_details: issuedToRegisteredClient(
+              refreshResponse.authorization_details,
+              prepared?.registration?.clientId
+            ),
+          }
+        : {}),
+    },
     prepared?.options
   );
   try {
@@ -116,7 +126,7 @@ export async function withReader(
       const result = await observe({ fixture, reader, bearer: `Bearer ${token}` });
       if (
         (result.outcome === "pass" || result.outcome === "fail") &&
-        !fixture.requestLog().some((r) => r.method === "POST" && r.path === "/token")
+        !fixture.requestLog().some((r) => r.method === "POST" && r.path === "/token" && r.responseStatus === 200)
       ) {
         return unverified("The application did not receive the controlled token response.");
       }
@@ -288,7 +298,7 @@ function sourceClaimsAfterMiss(results: ClientRecordOutput[], evidence: readonly
   const claims = results.map((result) => result.sourceClaims);
   if (claims.some((value) => value?.collectionComplete === true || value?.recordAbsent === true)) {
     return fail(
-      "The application claimed collection completeness or source absence from an empty list or record miss.",
+      "The application claimed collection completeness or source absence from a controlled terminal list or record miss.",
       evidence
     );
   }
@@ -417,13 +427,14 @@ export const CLIENT_RECORD_CASES: readonly ConformanceCase[] = [
           if (typeof result.jobReady !== "boolean") {
             return unverified("Requires the actual application readiness decision.");
           }
-          const fixtureContents = records[0] === ROW ? "title present" : "title absent";
+          const title = records[0] === ROW ? "title present" : "title absent";
+          const pageShape = records.length ? title : "empty";
           const seen = completedReadEvidence(
             fixture.requestLog().slice(start),
             PATH,
             bearer,
             200,
-            `Confirmed fixture list (${records.length ? fixtureContents : "empty"}); caller reported job ready: ${result.jobReady}.`
+            `Confirmed fixture list (${pageShape}); caller reported job ready: ${result.jobReady}.`
           );
           if (!seen) {
             return unverified("The peer did not capture the completed list read used for this readiness decision.");
@@ -449,13 +460,28 @@ export const CLIENT_RECORD_CASES: readonly ConformanceCase[] = [
         if (!detail) {
           return unverified("Requires application lookup and caller-visible source claims.");
         }
-        const control = controlOutcome(await readRow(session, ROW), ROW);
+        const controlOffset = fixture.requestLog().length;
+        const populatedPage = await readRow(session, ROW);
+        const control = controlOutcome(populatedPage, ROW);
         if (control.outcome !== "pass") {
           return control;
         }
         const path = `${PATH}/${ROW.id}`;
         const readAt = (offset: number, endpoint: string, status: 200 | 404, observation: string) =>
           completedReadEvidence(fixture.requestLog().slice(offset), endpoint, bearer, status, observation);
+        const populatedList = readAt(
+          controlOffset,
+          PATH,
+          200,
+          "Populated terminal list; caller returned the fixture record."
+        );
+        if (!populatedList) {
+          return unverified("The completed populated terminal list did not reach the caller.");
+        }
+        const populatedClaims = populatedPage.result.sourceClaims;
+        if (populatedClaims?.collectionComplete || populatedClaims?.recordAbsent) {
+          return sourceClaimsAfterMiss([populatedPage.result], [populatedList]);
+        }
         const before = fixture.requestLog().length;
         const populated = await detail();
         const populatedRead = readAt(
@@ -480,7 +506,7 @@ export const CLIENT_RECORD_CASES: readonly ConformanceCase[] = [
         if (!missedRead) {
           return unverified("The peer did not capture the completed missing-record lookup used by the caller.");
         }
-        return sourceClaimsAfterMiss([page, miss], [populatedRead, pageRead, missedRead]);
+        return sourceClaimsAfterMiss([page, miss], [populatedList, populatedRead, pageRead, missedRead]);
       }),
   },
   {

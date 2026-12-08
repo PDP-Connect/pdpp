@@ -123,6 +123,14 @@ class StandInGrantApp {
     }
   }
 
+  standing: NonNullable<PassThroughGrant["standing"]> = async () => {
+    const answer = await this.query();
+    if (answer.kind === "failed") {
+      return;
+    }
+    return answer.ended ? "ended" : "active";
+  };
+
   private async rs(stream: string, cursor?: string) {
     const url = new URL(`/v1/streams/${encodeURIComponent(stream)}/records`, `${this.fixtureUrl}/`);
     if (cursor !== undefined) {
@@ -295,6 +303,8 @@ export function createPassThroughStandIn(forced: readonly string[] = []): HeldDa
       const active: ReadonlySet<string> = new Set([...(own ?? []), ...forced]);
       const base = await createPdppClientUnderTest([...active] as ClientDefect[], options);
       const { url } = base.fixture;
+      const completionOrder: Awaited<ReturnType<NonNullable<PassThroughGrant["standing"]>>>[] = [];
+      let outstanding = 0;
       const open = async (retention?: unknown): Promise<PassThroughGrant> => {
         const issued = await issueAtPeer(url);
         const app = new StandInGrantApp(url, issued, active, retention);
@@ -303,6 +313,15 @@ export function createPassThroughStandIn(forced: readonly string[] = []): HeldDa
           grantId: issued.grantId,
           readPage: app.readPage,
           reportErasure: app.reportErasure,
+          standing: async () => {
+            const position = outstanding;
+            outstanding += 1;
+            const state = await app.standing();
+            completionOrder.push(state);
+            return active.has("associate-assessment-with-latest-request")
+              ? (completionOrder[position] ?? state)
+              : state;
+          },
         };
       };
       let primary: Promise<PassThroughGrant> | undefined;
