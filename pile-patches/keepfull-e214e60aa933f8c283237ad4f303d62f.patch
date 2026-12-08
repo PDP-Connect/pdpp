@@ -1,0 +1,188 @@
+diff --git a/packages/conformance-suite/src/tests/token-family.ts b/packages/conformance-suite/src/tests/token-family.ts
+index 9ba1597d..aec7c918 100644
+--- a/packages/conformance-suite/src/tests/token-family.ts
++++ b/packages/conformance-suite/src/tests/token-family.ts
+@@ -402,6 +402,7 @@ const PASS_ROUTES: Partial<Record<string, readonly TokenRoute[]>> = {
+     "RS ordinary read",
+   ],
+   "RS-19": ["RS ordinary read"],
++  "7-1714-0": ["POST lifecycle endpoint"],
+   "7-1717-0": ["POST token endpoint (authorization code)", "RS ordinary read"],
+ };
+ 
+@@ -2085,6 +2086,59 @@ const endedTokenCannotWrite = defineCase(
+   "per-record"
+ );
+ 
++const currentWriteAuthentication = defineCase(
++  "7-1714-0",
++  "lifecycle-write-needs-current-authentication",
++  async (family) => {
++    const as = await oauth(family);
++    const target = await issue(family, as);
++    const control = await issue(family, as);
++    const source = "Lifecycle disposition write with and without current client authentication";
++    const isPublic = family.client.authentication === "public";
++    if (isPublic) {
++      const end = input(family.controls?.endGrant, "Owner ending control for the public client token");
++      await end(target.id, "keep");
++    }
++    const queryCredential = isPublic ? input(target.refresh, "Token with query authority for the ended grant") : undefined;
++    const before = lifecycleObservation(await as.lifecycle(target.id, queryCredential), target.id);
++    if (!(before.decoded && before.bound && before.answer?.held_data === "permitted" && before.answer.erasure === undefined)) {
++      return unresolved(source, "A bound before-write query showing the target's data was permitted with no erasure");
++    }
++    const write = isPublic
++      ? await as.lifecycle(target.id, target.token, { pdpp_disposition: "delete" })
++      : await as.lifecycleForm(
++          [["grant_id", target.id], ["pdpp_disposition", "delete"]],
++          { Authorization: `Basic ${Buffer.from(`${encodeURIComponent(family.client.id)}:synthetic-wrong-fixture-secret`).toString("base64")}` }
++        );
++    const refusal = isPublic
++      ? lifecycleWriteOutcome(lifecycleObservation(write, target.id))
++      : replyDecision(write, write.status === 401 && object(write.json).error === "invalid_client");
++    if (refusal === "fail") {
++      return observed(source, false, "", "The disposition write was accepted or not refused for lack of current authentication.");
++    }
++    const after = lifecycleObservation(await as.lifecycle(target.id, queryCredential), target.id);
++    if (after.decoded && after.bound &&
++        (after.answer?.held_data !== before.answer.held_data || after.answer?.erasure !== undefined)) {
++      return observed(source, false, "", "The unauthenticated write changed held data despite its reply.");
++    }
++    const accepted = lifecycleObservation(
++      await as.lifecycle(control.id, isPublic ? control.token : undefined, { pdpp_disposition: "delete" }),
++      control.id
++    );
++    if (refusal !== "pass" || !(after.decoded && after.bound && after.answer?.held_data === "permitted") ||
++        !(accepted.decoded && accepted.bound && instructionIdOf(accepted))) {
++      return unresolved(source, "Decoded refusal, unchanged target and a positive authenticated disposition control");
++    }
++    return observed(
++      source, true,
++      isPublic
++        ? "A revoked public access token could not write; a current token wrote on its own grant."
++        : "A confidential request with wrong client authentication could not write; registered client authentication could.",
++      ""
++    );
++  }
++);
++
+ /** Request-level failures use the RFC 6749 Section 5.2 error response; a disabled token is refused as invalid_token. */
+ const requestErrors = defineCase(
+   "7-1739-0",
+@@ -2925,6 +2979,7 @@ export const TOKEN_LIFECYCLE_CASES: readonly FamilyCase<"tokens">[] = [
+   bindingsKept,
+   inactiveBearer,
+   endedTokenCannotWrite,
++  currentWriteAuthentication,
+   requestErrors,
+   recoveryOpenAfterDisable,
+   recoveryTokenScope,
+diff --git a/packages/conformance-suite/test/assessment-plan.test.ts b/packages/conformance-suite/test/assessment-plan.test.ts
+index 0ce630fc..fe75795a 100644
+--- a/packages/conformance-suite/test/assessment-plan.test.ts
++++ b/packages/conformance-suite/test/assessment-plan.test.ts
+@@ -402,7 +402,7 @@ test("a sampled client case with no recorded examples cannot pass the record", (
+   assert.equal(verified.testedOn?.[0]?.exchanges[0]?.operation, "POST /token");
+ });
+ 
+-test("the assessment plan leaves 72 authorization-server, 141 resource-server and no client records without cases", () => {
++test("the assessment plan leaves 71 authorization-server, 141 resource-server and no client records without cases", () => {
+   // Before the bridge: 635 and 424. The bridge took them to 370 and 305; the family cases that
+   // decide records directly took them to 325 and 294. Reporting a MAY record with no case as optional took them to 280
+   // and 271. The second round of record groups (selection, request validation, metadata, grant shape, consent display,
+@@ -419,7 +419,8 @@ test("the assessment plan leaves 72 authorization-server, 141 resource-server an
+   // buildAssessmentPlan with every group merged: 75. The resource-server count is unchanged at 191.
+   const gaps = (role: (typeof CORE_ROLES)[number]) =>
+     buildAssessmentPlan({ roles: [role] }).entries.filter((entry) => entry.kind === "gap").length;
+-  assert.equal(gaps("authorization-server"), 72);
++  // Current authentication now has its own lifecycle-write case (7-1714-0).
++  assert.equal(gaps("authorization-server"), 71);
+   // The owner-query family closes seventeen records, including both owner sync arms.
+   assert.equal(gaps("resource-server"), 141);
+   assert.equal(gaps("client"), 0);
+diff --git a/packages/conformance-suite/test/token-family-expectations.ts b/packages/conformance-suite/test/token-family-expectations.ts
+index 0974a8f8..2b895df8 100644
+--- a/packages/conformance-suite/test/token-family-expectations.ts
++++ b/packages/conformance-suite/test/token-family-expectations.ts
+@@ -199,7 +199,8 @@ const FAULT_FAILS: Partial<Record<TokenLifecycleFault, readonly string[]>> = {
+  * Each names one record; the stand-in change is a real violation of that record's own duty.
+  */
+ const OVERLAPS: Partial<Record<TokenLifecycleFault, readonly string[]>> = {
+-  "7-1714-3": ["AS-39"], // A retired token that writes is also a retired public query that changed disposition.
++  // The fault violates both the retired-query protection and the direct current-authentication requirement.
++  "7-1714-3": ["AS-39", "7-1714-0"],
+   // A later attempt that moves the first ending also moves the ending that a recorded disposition and a retry must preserve.
+   "7-1731-0": ["P4-8", "S10-revocation-12a", "S10-revocation-12b"],
+   "D3-3": ["AS-47"], // Data-access detail in the recovery response is a lifecycle-only scope failure.
+@@ -230,6 +231,7 @@ export function expectedFailingCaseIds(fault: string, cases: readonly FamilyCase
+  * query they ask (AS-39), or never records the ending or instruction they start from. The prefix names the case or record.
+  */
+ const LEFT_OPEN: Partial<Record<TokenLifecycleFault, readonly string[]>> = {
++  "7-1748-6": ["7-1714-0/"], // A stale write echo hides the positive authenticated disposition control.
+   "AS-25": ["AS-25/token-family-retired-refresh-disposition-after-interruption@S10-revocation-12b"],
+   "AS-39": ["S10-revocation-4/", "S10-revocation-5/", "P4-5/"],
+   "P5-2": ["AS-25/"],
+diff --git a/packages/conformance-suite/test/pdpp-suite-as-grant-lifecycle-1208e.test.ts b/packages/conformance-suite/test/pdpp-suite-as-grant-lifecycle-1208e.test.ts
+new file mode 100644
+index 00000000..99677ae7
+--- /dev/null
++++ b/packages/conformance-suite/test/pdpp-suite-as-grant-lifecycle-1208e.test.ts
+@@ -0,0 +1,57 @@
++// Copyright The PDP-Connect Contributors
++// SPDX-License-Identifier: Apache-2.0
++
++import assert from "node:assert/strict";
++import { test } from "node:test";
++import { startClientFixture } from "../src/harness/client-adapter.ts";
++import { runFamilyAssertions } from "../src/harness/runner.ts";
++import { buildAssessmentPlan } from "../src/report/plan.ts";
++import { TOKEN_LIFECYCLE_CASES } from "../src/tests/token-family.ts";
++
++const RECORD = "7-1714-0";
++const CASE = "7-1714-0/lifecycle-write-needs-current-authentication";
++
++test("a registered case decides current lifecycle-write authentication", () => {
++  const plan = buildAssessmentPlan({ roles: ["authorization-server"] });
++  assert.ok(TOKEN_LIFECYCLE_CASES.some(({ caseId }) => caseId === CASE));
++  assert.equal(plan.entries.find(({ record }) => record.id === RECORD)?.kind, "cases");
++});
++
++for (const mode of ["public", "confidential"] as const) {
++  for (const fault of [false, true]) {
++    test(`current write authentication is judged for ${mode}; seeded fault: ${fault}`, async () => {
++      const current = TOKEN_LIFECYCLE_CASES.find(({ caseId }) => caseId === CASE);
++      const sibling = TOKEN_LIFECYCLE_CASES.find(({ caseId }) => caseId.startsWith("S10-revocation-13/"));
++      assert.ok(current && sibling);
++      const registration = mode === "confidential"
++        ? { clientId: "fixture-client", clientSecret: "synthetic fixture secret" }
++        : undefined;
++      const peer = await startClientFixture(undefined, registration);
++      const realFetch = globalThis.fetch;
++      let injected = 0;
++      globalThis.fetch = async (input, init) => {
++        const observed = new Request(input, init);
++        const response = await realFetch(input, init);
++        if (!fault || new URL(observed.url).pathname !== "/grant-lifecycle") return response;
++        const form = new URLSearchParams(await observed.text());
++        if (form.get("pdpp_disposition") !== "delete" || injected !== 0) return response;
++        const grantId = form.get("grant_id");
++        assert.ok(grantId);
++        injected += 1;
++        // The otherwise identical unauthenticated write is falsely accepted on the wire.
++        return Response.json({ grants: [{ grant_id: grantId, read_state: "revoked", held_data: "erase" }] });
++      };
++      try {
++        const adapter = { families: { tokens: peer.tokenLifecycle } };
++        const [outcome] = await runFamilyAssertions(current, adapter);
++        assert.equal(outcome?.outcome, fault ? "fail" : "pass", JSON.stringify(outcome));
++        assert.equal(injected, fault ? 1 : 0);
++        const [other] = await runFamilyAssertions(sibling, adapter);
++        assert.equal(other?.outcome, "pass", JSON.stringify(other));
++      } finally {
++        globalThis.fetch = realFetch;
++        await peer.close();
++      }
++    });
++  }
++}

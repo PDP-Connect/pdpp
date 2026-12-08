@@ -1,0 +1,208 @@
+# RE14 assessment coverage handoff
+
+Exact PDP-Connect/pdpp base: `4247d0571c86ba25ad0b66afcec2cc7cb06295d2`
+
+**Partial: 4 records registered, 26 unresolved.** Only the public document’s own identifier gains an executable decision. Three records name missing target evidence and cannot report Pass. None of the held rows was relabeled as target-dependent. Neither the locked specification nor the assessment plan changed.
+
+Exact patch: `art_re14_public_metadata_3813dad2`, 7064 bytes, SHA-256 `3813dad20ebdffd9fbbc31a43cfdec325d5704dcf4d27f770fd63e85835b746b`.
+
+## Exact diff
+
+```diff
+diff --git a/packages/conformance-suite/src/tests/family-registry.ts b/packages/conformance-suite/src/tests/family-registry.ts
+--- a/packages/conformance-suite/src/tests/family-registry.ts
++++ b/packages/conformance-suite/src/tests/family-registry.ts
+@@ -9,6 +9,7 @@
+ import { AUTHORIZATION_CASES } from "./authorization-family.ts";
+ import { HELD_DATA_FAMILY_CASES } from "./held-data-family.ts";
+ import { RESOURCE_CASES } from "./resource-family.ts";
++import { RESOURCE_PUBLIC_EVIDENCE_RE14_CASES } from "./resource-public-evidence-re14-1207.ts";
+ import { TOKEN_LIFECYCLE_CASES } from "./token-family.ts";
+ 
+ /**
+@@ -19,7 +20,7 @@
+ export const FAMILY_CASES: { readonly [Kind in keyof FamilyAdapters]?: readonly FamilyCase<Kind>[] } = {
+   authorization: AUTHORIZATION_CASES,
+   heldData: HELD_DATA_FAMILY_CASES,
+-  resources: RESOURCE_CASES,
++  resources: [...RESOURCE_CASES, ...RESOURCE_PUBLIC_EVIDENCE_RE14_CASES],
+   sourceArtifacts: SOURCE_ARTIFACT_CASES,
+   tokens: TOKEN_LIFECYCLE_CASES,
+ };
+diff --git a/packages/conformance-suite/src/tests/resource-public-evidence-re14-1207.ts b/packages/conformance-suite/src/tests/resource-public-evidence-re14-1207.ts
+new file mode 100644
+--- /dev/null
++++ b/packages/conformance-suite/src/tests/resource-public-evidence-re14-1207.ts
+@@ -0,0 +1,56 @@
++// Copyright The PDP-Connect Contributors
++// SPDX-License-Identifier: Apache-2.0
++
++import type { FamilyCase } from "../harness/runner.ts";
++import { defineCase, object, Observation } from "./resource-family-kit.ts";
++
++const TRAILING_SLASH = /\/$/u;
++
++export const RESOURCE_PUBLIC_ID_RE14 = defineCase("resource-metadata-own-identifier-re14", ["8.L2038a"], async (family) => {
++  const id = URL.parse(family.resource);
++  if (
++    !id ||
++    (id.protocol !== "https:" && id.protocol !== "http:") ||
++    id.username || id.password || id.search || id.hash
++  ) {
++    return {
++      outcome: "not-verified",
++      cause: "target",
++      missingInput: "The target adapter's HTTP(S) resource identifier for its public metadata.",
++    };
++  }
++  const url = new URL("/.well-known/oauth-protected-resource", id.origin);
++  url.pathname += id.pathname.replace(TRAILING_SLASH, "");
++  const seen = new Observation("Public resource metadata identity", true);
++  const response = await seen.raw(family, url.href);
++  if (response.status !== 200) {
++    return {
++      outcome: "not-verified",
++      cause: "target",
++      missingInput: "An HTTP 200 response carrying the target's public resource metadata document.",
++    };
++  }
++  seen.expectDecision(
++    { decision: "decoded", matches: object(response.json).resource === family.resource, reply: response },
++    "The public document carried this resource's own identifier.",
++    "The public document omitted the resource identifier or named a different resource."
++  );
++  return seen.outcome();
++});
++
++const TARGET_INPUTS = {
++  "8.L2006b": "Target-bound passive evidence that a separated resource server bases its decision on the bound authorization-server response.",
++  "8.L2006c": "A complete, redacted operation trace from the separated deployment showing the authorization-server lookup cardinality during the observed resource operation.",
++  "8.L2038b": "The deployed server's authoritative inventory of at least two resource identifiers and the correlated public metadata document for each identifier.",
++} as const;
++
++export const RESOURCE_PUBLIC_EVIDENCE_RE14_CASES: readonly FamilyCase<"resources">[] = [
++  RESOURCE_PUBLIC_ID_RE14,
++  ...Object.entries(TARGET_INPUTS).map(([id, missingInput]) =>
++    defineCase("target-observation-re14", [id], async () => ({
++      outcome: "not-verified",
++      cause: "target",
++      missingInput,
++    }))
++  ),
++];
+diff --git a/packages/conformance-suite/test/resource-public-evidence-re14-1207.test.ts b/packages/conformance-suite/test/resource-public-evidence-re14-1207.test.ts
+new file mode 100644
+--- /dev/null
++++ b/packages/conformance-suite/test/resource-public-evidence-re14-1207.test.ts
+@@ -0,0 +1,70 @@
++// Copyright The PDP-Connect Contributors
++// SPDX-License-Identifier: Apache-2.0
++
++import assert from "node:assert/strict";
++import { test } from "node:test";
++import type { ResourcesFamily } from "../src/harness/families/resources.ts";
++import { runFamilyAssertions } from "../src/harness/runner.ts";
++import { buildAssessmentPlan } from "../src/report/plan.ts";
++import {
++  RESOURCE_PUBLIC_EVIDENCE_RE14_CASES,
++  RESOURCE_PUBLIC_ID_RE14,
++} from "../src/tests/resource-public-evidence-re14-1207.ts";
++
++const resource = "https://metadata.example.invalid/synthetic-resource";
++const family = { resource, queryBase: resource } as ResourcesFamily;
++
++test("RE-14 public metadata judges its own identifier from the deciding exchange", async (t) => {
++  const metadataUrl = "https://metadata.example.invalid/.well-known/oauth-protected-resource/synthetic-resource";
++  let reply = Response.json({ resource });
++  let seen = 0;
++  t.mock.method(globalThis, "fetch", async (url: URL, init: RequestInit) => {
++    assert.equal(url.href, metadataUrl);
++    assert.equal(init.method, "GET");
++    assert.equal(new Headers(init.headers).has("authorization"), false);
++    seen += 1;
++    return reply;
++  });
++  const assess = async () => {
++    const [result] = await runFamilyAssertions(RESOURCE_PUBLIC_ID_RE14, { families: { resources: family } });
++    assert.ok(result);
++    return result;
++  };
++
++  const pass = await assess();
++  assert.equal(pass.outcome, "pass");
++  assert.match(JSON.stringify(pass), /HTTP 200/u);
++  assert.doesNotMatch(JSON.stringify(pass), /metadata\.example\.invalid/u);
++  reply = Response.json({ resource: "https://metadata.example.invalid/different-resource" });
++  const fail = await assess();
++  assert.equal(fail.outcome, "fail");
++  assert.match(JSON.stringify(fail), /different resource/u);
++  assert.doesNotMatch(JSON.stringify(fail), /metadata\.example\.invalid/u);
++  reply = Response.json({}, { status: 503 });
++  assert.equal((await assess()).outcome, "not-verified");
++  assert.equal(seen, 3);
++});
++
++test("RE-14 target-only inputs are named in the resource plan, never probed", async () => {
++  const plan = buildAssessmentPlan({ roles: ["resource-server"] });
++  const targetOnly = RESOURCE_PUBLIC_EVIDENCE_RE14_CASES.slice(1);
++  assert.deepEqual(targetOnly.map((candidate) => candidate.requirements[0].id), [
++    "8.L2006b",
++    "8.L2006c",
++    "8.L2038b",
++  ]);
++  const unreadable = new Proxy({} as ResourcesFamily, {
++    get() {
++      assert.fail("target-only input rows do not exercise the target");
++    },
++  });
++  for (const candidate of RESOURCE_PUBLIC_EVIDENCE_RE14_CASES) {
++    assert.equal(plan.cases.filter(({ caseId }) => caseId === candidate.caseId).length, 1);
++  }
++  for (const candidate of targetOnly) {
++    const [result] = await runFamilyAssertions(candidate, { families: { resources: unreadable } });
++    assert.ok(result?.outcome === "not-verified");
++    assert.equal(result.cause, "target");
++    assert.ok(result.missingInput.length > 60);
++  }
++});
+```
+
+## Record dispositions
+
+| Core record | Disposition |
+|---|---|
+| `8.L1965a` | Held: no isolated owner-read predicate proof establishes that the permitted request filter is the only effective filter. |
+| `8.L1965b` | Held: no same-read control independently judges the narrower permitted result. |
+| `8.L1967a` | Held: the existing RS-5b predicate-refusal assertion does not separately establish the full frozen-grant duty. |
+| `8.L1969a` | Held: no correlated same-grant/current-declaration observations decide retention of the original authorization. |
+| `8.L1969b` | Held: optional current serving metadata uses; no independently judged deployment binding. |
+| `8.L1969c` | Held: no decision covers the complete frozen tuple across the listed dimensions. |
+| `8.L1977c` | Held: optional legacy-interface model; no inference from the declared Core surface. |
+| `8.L1983a` | Held: optional minimal action receipt; no isolated observed target receipt. |
+| `8.L2002d` | Held: no separately verified fail-closed consistency decision for instance bindings. |
+| `8.L2006b` | `8.L2006b/target-observation-re14`: target-bound passive evidence of the separated resource server’s enforcement source. |
+| `8.L2006c` | `8.L2006c/target-observation-re14`: complete redacted lookup-count trace bound to that deployment and operation. |
+| `8.L2006d` | Held: optional co-located equivalent; no independent operational evidence. |
+| `8.3-17a` | Held: existing sibling observations do not establish use of the authoritative binding as the sole resolution source. |
+| `8.3-17b` | Held: no independent typed outcome for the missing-binding fail-closed duty. |
+| `8.L2014b` | Held: no independently attributed client failure for both missing and unavailable stored binding. |
+| `8.L2014c` | Held: no independently attributed owner-scope decision for an unbound instance. |
+| `8.L2016a` | Held: optional companion-profile support; no defining profile and target evidence in this packet. |
+| `8.L2016e` | Held: no independent evidence of exact token-kind comparison. |
+| `8.L2018a` | Held: no authoritative observed cache-age and credential-expiry limits. |
+| `8.L2018c` | Held: no deployment observation proving independently checked active status where self-contained credentials are used. |
+| `8.4-4a` | Held: introspected subject provenance is not independently established. |
+| `8.4-4b` | Held: effective subject isolation cannot be inferred from the provenance claim or a sibling verdict. |
+| `8.L2028b` | Held: observed client Bearer use alone does not decide transport format for both token kinds. |
+| `8.L2030a` | Held: optional owner self-export is not observed independently. |
+| `8.L2030b` | Held: public feature advertisement does not show a completed owner self-export. |
+| `8.L2036a` | Held: existing RS-16a aggregate does not independently attribute the Bearer challenge outcome. |
+| `8.L2036b` | Held: rejection of a presented token is not observed in the aggregate metadata/bootstrap case. |
+| `8.L2036c` | Held: existing RS-16a aggregate does not independently attribute the metadata-link parameter outcome. |
+| `8.L2038a` | New `8.L2038a/resource-metadata-own-identifier-re14`: a public metadata HTTP 200 judges only this resource’s exact identifier. |
+| `8.L2038b` | `8.L2038b/target-observation-re14`: target’s authoritative multi-resource inventory and each resource’s correlated public metadata document. |
+
+## Evidence and limits
+
+- Seven isolated checks passed using the exact case bodies, pinned HTTP/resource observation code and an in-memory fetch replacement. These covered the correct identifier, seeded wrong identifier, unsuccessful reply, invalid adapter resource and three no-probe target-only cases. No listener, target, account or protected operation was used.
+- TypeScript syntax stripping, exact patch preimage/postimage replay and `git apply --stat` passed. The native conformance test file is authored; the full package conformance tests, package typecheck and an owner Git apply check were not run. This is not a verified run of the package’s networked stand-in or its global proof registry.

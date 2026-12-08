@@ -1,0 +1,72 @@
+diff --git a/packages/conformance-suite/src/harness/lifecycle-wire-trace.ts b/packages/conformance-suite/src/harness/lifecycle-wire-trace.ts
+index 0a40c774..2b8a83f9 100644
+--- a/packages/conformance-suite/src/harness/lifecycle-wire-trace.ts
++++ b/packages/conformance-suite/src/harness/lifecycle-wire-trace.ts
+@@ -1309,6 +1309,7 @@ function retryFindings(trace: LifecycleWireTrace): WireFinding[] {
+   const facet = "retry-with-revoked-credential-authorizes-nothing-new";
+   const findings: WireFinding[] = [];
+   let matchingStatusWithoutAnswer = false;
++  let differingStatusWithoutAnswer = false;
+   for (const revocation of trace.revocations) {
+     const matches = (retry: RevocationRetry) =>
+       sameGrantScope(retry.grantIds, revocation.scopeGrantIds) &&
+@@ -1324,10 +1325,11 @@ function retryFindings(trace: LifecycleWireTrace): WireFinding[] {
+       if (matches(retry)) {
+         // A status-only trace has no answer body, so HTTP 200 cannot prove the retry returned the matching answer.
+         matchingStatusWithoutAnswer ||= answered(retry.status);
+-      } else if (accepted(retry.status) || recordedFor(retry.transactionId).length) {
++      } else if (recordedFor(retry.transactionId).some((row) => row.credentialId === retry.credentialId)) {
+         findings.push(violated(facet, `Retry ${retry.transactionId} authorized a new scope, disposition or report.`));
+-      } else if (refused(retry.status)) {
+-        // A differing refusal remains useful only when paired with a decoded matching answer.
++      } else {
++        // A success status without a decoded answer or attributable instruction proves no durable effect.
++        differingStatusWithoutAnswer ||= accepted(retry.status);
+       }
+     }
+   }
+@@ -1347,6 +1349,14 @@ function retryFindings(trace: LifecycleWireTrace): WireFinding[] {
+       ),
+     ];
+   }
++  if (differingStatusWithoutAnswer) {
++    return [
++      unobserved(
++        facet,
++        "A differing retry returned a success status, but the trace retains no answer body or attributable instruction to verify its effect."
++      ),
++    ];
++  }
+   return [
+     unobserved(
+       facet,
+diff --git a/packages/conformance-suite/test/lifecycle-wire-trace-wtr-1204.test.ts b/packages/conformance-suite/test/lifecycle-wire-trace-wtr-1204.test.ts
+index 4c0113a6..d31c0bb7 100644
+--- a/packages/conformance-suite/test/lifecycle-wire-trace-wtr-1204.test.ts
++++ b/packages/conformance-suite/test/lifecycle-wire-trace-wtr-1204.test.ts
+@@ -96,6 +96,25 @@ const SNAPSHOT = [
+   { grantId: "g2", instructionId: "ins-2", recordedAt: T + 200 },
+ ];
+ 
++it("retry facet: status alone is not proof of a differing retry causing a write", () => {
++  const inScope = [instruction("g1", "ins-1", T + 100), instruction("g2", "ins-2", T + 200)];
++  const trace = retryTrace(SNAPSHOT, inScope);
++  const succeededWithoutBody: LifecycleWireTrace = {
++    ...trace,
++    retries: trace.retries.map((retry) =>
++      retry.transactionId === "retry-differs" ? { ...retry, status: 202 } : retry
++    ),
++  };
++  assert.equal(stateOf(succeededWithoutBody, "revocation-retry", RETRY), "unobserved");
++  const findings = evaluateWire(succeededWithoutBody, EXPECTED, "revocation-retry").findings;
++  assert.match(findings.find((finding) => finding.facet === RETRY)?.detail ?? "", /no answer body or attributable instruction/u);
++  const recorded: LifecycleWireTrace = {
++    ...succeededWithoutBody,
++    instructions: [...inScope, { ...instruction("g3", "ins-3", T + 3100), transactionId: "retry-differs" }],
++  };
++  assert.equal(stateOf(recorded, "revocation-retry", RETRY), "violated");
++});
++
+ it("retry facet: the retained instructions are kept by grant, so two grants that swap tuples are replaced", () => {
+   const same = retryTrace(SNAPSHOT, [instruction("g1", "ins-1", T + 100), instruction("g2", "ins-2", T + 200)]);
+   assert.equal(stateOf(same, "revocation-retry", RETRY), "unobserved");

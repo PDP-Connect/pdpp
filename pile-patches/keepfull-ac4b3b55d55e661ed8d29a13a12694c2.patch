@@ -1,0 +1,213 @@
+diff --git a/packages/conformance-suite/src/harness/families/resources.ts b/packages/conformance-suite/src/harness/families/resources.ts
+index ae5d66b5..36311923 100644
+--- a/packages/conformance-suite/src/harness/families/resources.ts
++++ b/packages/conformance-suite/src/harness/families/resources.ts
+@@ -395,6 +395,12 @@ export interface ResourcesFamily extends ConformanceFamily<"resources", Resource
+    * target cannot expose those inputs and normal read/sync observations.
+    */
+   readonly openEvidenceProfile?: () => Promise<EvidenceProfileFixture>;
++  /**
++   * Arrange a disposable, authorized direct blob whose target really supports a byte-range GET.
++   * The case reads the ordinary record and performs both HTTP requests itself. Omit this operation
++   * when the target cannot provide that direct resource and a known nonempty payload.
++   */
++  readonly openBlobRangeFixture?: () => Promise<{ resources: ResourcesFamily; close?: () => Promise<void> }>;
+   /**
+    * Open controls for an isolated, separated deployment. The ordinary resource URLs and bearers on
+    * this family must exercise the configured issuer over HTTP and support owner self-export and client
+diff --git a/packages/conformance-suite/src/harness/standins/resources.ts b/packages/conformance-suite/src/harness/standins/resources.ts
+index dbaf6fb3..abd16ec7 100644
+--- a/packages/conformance-suite/src/harness/standins/resources.ts
++++ b/packages/conformance-suite/src/harness/standins/resources.ts
+@@ -103,6 +103,7 @@ export async function startResourceStandIn(
+     readonly ownerFilter?: OwnerFilterFault;
+     readonly evidenceProfile?: EvidenceProfileFault;
+     readonly separated?: SeparatedResourceFault;
++    readonly blobRanges?: "enabled" | "omit-advertisement";
+   } = {}
+ ): Promise<ResourceStandIn> {
+   // Positive control for item shape, not an independently validated profile.
+@@ -271,6 +272,14 @@ export async function startResourceStandIn(
+     }
+     const url = new URL(exchange.path, peer.url);
+     url.search = exchange.query.toString();
++    const fixtureRange =
++      faults.blobRanges !== undefined &&
++      exchange.method === "GET" &&
++      exchange.path.startsWith(`${QUERY_BASE}/blobs/`) &&
++      exchange.headers.range === "bytes=0-0";
++    if (fixtureRange) {
++      delete headers.range;
++    }
+     const upstream = await fetch(url, {
+       method: exchange.method,
+       headers,
+@@ -286,6 +295,19 @@ export async function startResourceStandIn(
+     const raw = Buffer.from(await upstream.arrayBuffer());
+     const type = upstream.headers.get("content-type") ?? "";
+     const directBlob = exchange.path.startsWith(`${QUERY_BASE}/blobs/`) && upstream.status === 200;
++    if (directBlob && faults.blobRanges !== undefined && exchange.method === "GET" && raw.length > 0) {
++      // Serve the one range sampled by this fixture only after the ordinary blob read has succeeded.
++      if (fixtureRange) {
++        outHeaders["content-range"] = `bytes 0-0/${raw.length}`;
++        outHeaders["content-length"] = "1";
++        return { status: 206, headers: outHeaders, body: raw.subarray(0, 1) };
++      }
++      if (faults.blobRanges !== "omit-advertisement") {
++        outHeaders["accept-ranges"] = "bytes";
++      } else {
++        delete outHeaders["accept-ranges"];
++      }
++    }
+     if (directBlob) {
+       // The proxy owns GET framing but HEAD has no body; keep its upstream representation size.
+       const length = exchange.method === "HEAD" ? upstream.headers.get("content-length") : String(raw.length);
+@@ -769,6 +791,13 @@ export async function startResourceStandIn(
+       return Promise.resolve();
+     },
+     openEvidenceProfile,
++    openBlobRangeFixture: async () => {
++      const resources = await startResourceStandIn(names, evidenceFixture, {
++        ...faults,
++        blobRanges: faults.blobRanges ?? "enabled",
++      });
++      return { resources, close: () => resources.close() };
++    },
+     submitRecord,
+     controls: { ...peer.tokenLifecycle.controls, write },
+     grant: oauthGrant,
+diff --git a/packages/conformance-suite/src/tests/resource-family-blobs.ts b/packages/conformance-suite/src/tests/resource-family-blobs.ts
+index 4a2c0222..6c0f4f69 100644
+--- a/packages/conformance-suite/src/tests/resource-family-blobs.ts
++++ b/packages/conformance-suite/src/tests/resource-family-blobs.ts
+@@ -477,4 +477,62 @@ const subjectPrivate = defineCase("subject-id-never-reaches-a-client", ["RS-12b"
+   });
+ });
+ 
+-export const BLOB_CASES: readonly FamilyCase<"resources">[] = [blobReadable, selfExport, subjectPrivate];
++export const BLOB_RANGE_ADVERTISEMENT_CASE = defineCase(
++  "direct-blob-advertises-byte-ranges",
++  ["8.L2370a"],
++  async (family) => {
++    const open = input(family.openBlobRangeFixture, "Target exposes no openBlobRangeFixture for a direct ranged blob");
++    const { resources, close } = await open();
++    try {
++      const { cast, blobs } = resources.fixture;
++      const { first } = cast.instances;
++      const { primary } = cast.streams;
++      const witnessBytes = input(
++        blobs.find((blob) => blob.instanceId === first && blob.recordId === cast.records.blobbed && (blob.bytes?.length ?? 0) > 0)?.bytes,
++        "A known nonempty payload referenced by the fixture record"
++      );
++      const credentials = await grantOf(resources, [{ name: primary, fields: ["id", "blob_ref"], instanceIds: [first] }]);
++      const seen = new Observation("Range advertisement on an authorized direct blob", true);
++      const read = await seen.get(resources, `/streams/${primary}/records/${cast.records.blobbed}`, {
++        token: credentials.token,
++        query: instanceQuery(resources, first),
++      });
++      const url = input(fetchUrlOf(read), "The authorized reference to the fixture blob");
++      if (read.status !== 200 || new URL(url).origin !== new URL(resources.queryBase).origin) {
++        throw new MissingFamilyInput("An authorized same-origin direct blob from the fixture record");
++      }
++      const full = await seen.raw(resources, url, { token: credentials.token, redirect: "manual" });
++      const range = await seen.raw(resources, url, {
++        token: credentials.token,
++        headers: { Range: "bytes=0-0" },
++        redirect: "manual",
++      });
++      if (
++        full.status !== 200 ||
++        !Buffer.from(full.body).equals(Buffer.from(witnessBytes)) ||
++        range.status !== 206 ||
++        range.headers.get("content-range") !== `bytes 0-0/${witnessBytes.length}` ||
++        !Buffer.from(range.body).equals(Buffer.from(witnessBytes).subarray(0, 1))
++      ) {
++        throw new MissingFamilyInput("A direct blob and successful byte-range control matching the independently seeded bytes");
++      }
++      const advertised = full.headers.get("accept-ranges");
++      seen.expect(
++        advertised?.trim().toLowerCase() === "bytes",
++        "The direct response advertised byte ranges, and the separate one-byte request confirmed support.",
++        "The target served the byte-range control but the direct response did not advertise Accept-Ranges: bytes.",
++        [full, range]
++      );
++      return seen.outcome();
++    } finally {
++      await close?.();
++    }
++  }
++);
++
++export const BLOB_CASES: readonly FamilyCase<"resources">[] = [
++  blobReadable,
++  selfExport,
++  subjectPrivate,
++  BLOB_RANGE_ADVERTISEMENT_CASE,
++];
+diff --git a/packages/conformance-suite/test/assessment-plan.test.ts b/packages/conformance-suite/test/assessment-plan.test.ts
+index b408f8e1..266f4480 100644
+--- a/packages/conformance-suite/test/assessment-plan.test.ts
++++ b/packages/conformance-suite/test/assessment-plan.test.ts
+@@ -424,7 +424,8 @@ test("the assessment plan leaves 22 authorization-server, 71 resource-server and
+   // Producer writes, declaration revisions and owner filters decide twelve more resource-server records.
+   // Separated token authority and enforceable bindings give thirteen more records a deciding case.
+   // One current-default read cannot observe whether a later release changed the default.
+-  assert.equal(gaps("resource-server"), 71);
++  // The observed direct-byte-range advertisement covers 8.L2370a.
++  assert.equal(gaps("resource-server"), 70);
+   assert.equal(gaps("client"), 0);
+ });
+ 
+diff --git a/packages/conformance-suite/test/capability-signed-blobs.test.ts b/packages/conformance-suite/test/capability-signed-blobs.test.ts
+new file mode 100644
+index 00000000..85fb0d4d
+--- /dev/null
++++ b/packages/conformance-suite/test/capability-signed-blobs.test.ts
+@@ -0,0 +1,47 @@
++// Copyright The PDP-Connect Contributors
++// SPDX-License-Identifier: Apache-2.0
++
++import assert from "node:assert/strict";
++import { test } from "node:test";
++import { runFamilyAssertions } from "../src/harness/runner.ts";
++import { startResourceStandIn } from "../src/harness/standins/resources.ts";
++import { assessPlan, buildAssessmentPlan } from "../src/report/plan.ts";
++import { FAMILY_CASES } from "../src/tests/family-registry.ts";
++
++const rangeId = "8.L2370a";
++const siblingId = "8.L2367a";
++
++for (const mode of ["enabled", "omit-advertisement", "missing"] as const) {
++  test(`real direct byte-range HTTP exchange: ${mode}`, async () => {
++    const cases = FAMILY_CASES.resources ?? [];
++    const range = cases.find(({ caseId }) => caseId.startsWith(`${rangeId}/`));
++    const sibling = cases.find(({ caseId }) => caseId.startsWith("RS-18a/"));
++    assert.ok(range, "the byte-range advertisement case must be registered");
++    assert.ok(sibling, "existing direct blob header sibling remains registered");
++    const peer = await startResourceStandIn(undefined, undefined, {
++      blobRanges: mode === "omit-advertisement" ? "omit-advertisement" : "enabled",
++    });
++    try {
++      const { openBlobRangeFixture: _open, ...withoutHook } = peer;
++      const resources = mode === "missing" ? withoutHook : peer;
++      const primary = await runFamilyAssertions(range, { families: { resources } });
++      const other = await runFamilyAssertions(sibling, { families: { resources } });
++      const report = assessPlan({
++        subject: { id: "direct byte-range fixture", version: "1", limits: [] },
++        plan: buildAssessmentPlan({ roles: ["resource-server"] }),
++        results: [...primary, ...other],
++      });
++      const row = report.records.find(({ record }) => record.id === rangeId);
++      const siblingRow = report.records.find(({ record }) => record.id === siblingId);
++      assert.ok(row);
++      assert.equal(row.outcome, mode === "enabled" ? "pass" : mode === "missing" ? "not-verified" : "fail");
++      if (mode === "missing") {
++        assert.equal(row.cause, "target");
++        assert.ok(row.missingInputs.some((missing) => missing.includes("openBlobRangeFixture")));
++      }
++      assert.equal(siblingRow?.outcome, "pass");
++    } finally {
++      await peer.close();
++    }
++  });
++}

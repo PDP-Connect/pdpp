@@ -1,0 +1,307 @@
+diff --git a/packages/conformance-suite/src/harness/families/resources.ts b/packages/conformance-suite/src/harness/families/resources.ts
+index ae5d66b5..e0b6436d 100644
+--- a/packages/conformance-suite/src/harness/families/resources.ts
++++ b/packages/conformance-suite/src/harness/families/resources.ts
+@@ -350,6 +350,15 @@ export interface ResourceTimeRevision {
+   readonly version: string;
+ }
+ 
++export interface AppendOnlyProducerHistory {
++  readonly stream: string;
++  readonly instanceId: string;
++  /** Captured declaration, independently consulted before producer writes. */
++  readonly declaration: () => Promise<PdppResponse>;
++  /** Ordinary owner-authorized HTTP audit of a synthetic key, including stored data, emission time, and retained counts. */
++  readonly history: (key: string) => Promise<PdppResponse>;
++}
++
+ export interface ResourcesFamily extends ConformanceFamily<"resources", ResourceControls> {
+   /** What the store holds, as the adapter declares it. */
+   readonly fixture: {
+@@ -434,6 +443,12 @@ export interface ResourcesFamily extends ConformanceFamily<"resources", Resource
+    * use the fixture's storage write control to bypass producer admission.
+    */
+   readonly submitRecord?: (instanceId: string, record: FixtureRecordWrite) => Promise<PdppResponse>;
++  /**
++   * Open a disposable, independently declared append-only stream. The real target provides a normal exact producer
++   * write and an owner-authorized history reader that independently observes the stored row, its timestamp and counts
++   * of retained versions and change-history events. Omit this operation when either boundary is unavailable.
++   */
++  readonly openAppendOnlyProducerHistory?: () => Promise<AppendOnlyProducerHistory>;
+ }
+ 
+ /**
+@@ -450,6 +465,8 @@ export const FIELD_ORDER_PROBE_LIMIT = "93";
+ export const SPARSE_LIST_PROBE_LIMIT = "94";
+ 
+ export type ResourceFault =
++  | "4.2-1a"
++  | "4.2-1b"
+   | "8.L2212a"
+   | "4.7-14a"
+   | "4.7-14b"
+@@ -599,6 +616,8 @@ export type ResourceStandIn = StandInFamily<ResourcesFamily, ResourceControls, R
+   close: () => Promise<void>;
+ };
+ export const RESOURCE_FAULTS = [
++  "4.2-1a",
++  "4.2-1b",
+   "8.L2212a",
+   "4.7-14a",
+   "4.7-14b",
+diff --git a/packages/conformance-suite/src/harness/standins/resources.ts b/packages/conformance-suite/src/harness/standins/resources.ts
+index dbaf6fb3..2fef785e 100644
+--- a/packages/conformance-suite/src/harness/standins/resources.ts
++++ b/packages/conformance-suite/src/harness/standins/resources.ts
+@@ -347,6 +347,16 @@ export async function startResourceStandIn(
+   }
+ 
+   // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: HTTP admission, forwarding and reply-side faults share the same exchange.
++  const appendStream = "append-only-history-fixture";
++  const appendInstance = "append-only-producer-fixture";
++  const auditPath = "/v1/fixture-history/append-only";
++  const declarationPath = "/v1/fixture-declaration/append-only";
++  let appendOpen = false;
++  type AppendEntry = { readonly data: Record<string, unknown>; readonly emitted_at: string };
++  const appendRows = new Map<string, AppendEntry>();
++  const appendVersions = new Map<string, AppendEntry[]>();
++  const appendEvents: { key: string; entry: AppendEntry }[] = [];
++
+   const server = createServer(async (request, response) => {
+     const url = new URL(request.url ?? "/", frontUrl);
+     const exchange: Exchange = {
+@@ -359,6 +369,29 @@ export async function startResourceStandIn(
+       body: await readBody(request),
+     };
+     const presented = BEARER.exec(request.headers.authorization ?? "")?.groups?.token;
++    if (appendOpen && exchange.method === "GET" && exchange.path === declarationPath) {
++      const reply = jsonReply(200, { stream: appendStream, instance: appendInstance, semantics: "append_only" });
++      response.writeHead(reply.status, reply.headers);
++      response.end(reply.body);
++      return;
++    }
++    if (appendOpen && exchange.method === "GET" && exchange.path === auditPath) {
++      const key = exchange.query.get("key");
++      const entry = key === null ? undefined : appendRows.get(key);
++      const reply = presented !== ownerToken
++        ? jsonReply(401, { error: "owner_authentication_required" })
++        : entry === undefined || key === null
++          ? jsonReply(404, { error: "not_found" })
++          : jsonReply(200, {
++              stream_semantics: "append_only",
++              record: entry,
++              versions: appendVersions.get(key)?.length ?? 0,
++              changes: appendEvents.filter((event) => event.key === key).length,
++            });
++      response.writeHead(reply.status, reply.headers);
++      response.end(reply.body);
++      return;
++    }
+     const profileReceipt = profile.receive(exchange, presented);
+     if (profileReceipt) {
+       response.writeHead(profileReceipt.status, profileReceipt.headers);
+@@ -637,6 +670,25 @@ export async function startResourceStandIn(
+   async function acceptRecord(exchange: Exchange, stream: string): Promise<Reply> {
+     const { type, key, emitted_at, op, ...envelope } = object(parseJson(exchange.body));
+     const instanceId = exchange.query.get("connector_instance_id");
++    if (appendOpen && stream === appendStream) {
++      const data = object(envelope.data);
++      if (
++        instanceId !== appendInstance || type !== "RECORD" || envelope.stream !== appendStream ||
++        typeof key !== "string" || !key || data.id !== key || typeof data.title !== "string" ||
++        typeof emitted_at !== "string" || !Number.isFinite(Date.parse(emitted_at)) || op !== undefined
++      ) return jsonReply(200, { records_accepted: 0, records_rejected: 1 });
++      const entry = { data, emitted_at };
++      const previous = appendRows.get(key);
++      if (previous !== undefined && previous.data.title !== data.title) {
++        return jsonReply(409, { error: "append_only_conflict" });
++      }
++      if (previous === undefined || active === "4.2-1a") appendRows.set(key, entry);
++      if (previous === undefined || active === "4.2-1b") {
++        appendVersions.set(key, [...(appendVersions.get(key) ?? []), entry]);
++        appendEvents.push({ key, entry });
++      }
++      return jsonReply(200, { records_accepted: 1, records_rejected: 0 });
++    }
+     const streamFixture = seeded.streamFixtures.find(({ name }) => name === stream);
+     const data = object(envelope.data);
+     const rejected = () => jsonReply(200, { records_accepted: 0, records_rejected: 1 });
+@@ -770,6 +822,15 @@ export async function startResourceStandIn(
+     },
+     openEvidenceProfile,
+     submitRecord,
++    openAppendOnlyProducerHistory: () => {
++      appendOpen = true;
++      return Promise.resolve({
++        stream: appendStream,
++        instanceId: appendInstance,
++        declaration: () => observeRequest(frontUrl, declarationPath),
++        history: (key) => observeRequest(frontUrl, auditPath, { token: ownerToken, query: { key } }),
++      });
++    },
+     controls: { ...peer.tokenLifecycle.controls, write },
+     grant: oauthGrant,
+     introspection: introspection.facet,
+diff --git a/packages/conformance-suite/src/tests/resource-family.ts b/packages/conformance-suite/src/tests/resource-family.ts
+index cf05c3b7..430c19fe 100644
+--- a/packages/conformance-suite/src/tests/resource-family.ts
++++ b/packages/conformance-suite/src/tests/resource-family.ts
+@@ -9,6 +9,7 @@ import { CHANGE_TRACKING_CASES } from "./resource-family-change-tracking.ts";
+ import { DATA_MODEL_CASES } from "./resource-family-data-model.ts";
+ import { FRESHNESS_CASES } from "./resource-family-freshness.ts";
+ import { INTROSPECTION_CASES } from "./resource-family-introspection.ts";
++import { PRODUCER_HISTORY_CASES } from "./resource-family-producer-history.ts";
+ import { READ_CASES } from "./resource-family-reads.ts";
+ import { storedRecordKeys } from "./resource-family-record-keys.ts";
+ import { SUBJECT_CASES } from "./resource-family-subject.ts";
+@@ -18,6 +19,7 @@ import { horizonCase } from "./resource-family-sync-horizons.ts";
+ export const RESOURCE_CASES: readonly FamilyCase<"resources">[] = [
+   ...ACCESS_CASES,
+   ...READ_CASES,
++  ...PRODUCER_HISTORY_CASES,
+   ...SYNC_CASES,
+   horizonCase,
+   ...BLOB_CASES,
+diff --git a/packages/conformance-suite/test/assessment-plan.test.ts b/packages/conformance-suite/test/assessment-plan.test.ts
+index b408f8e1..b87c82e0 100644
+--- a/packages/conformance-suite/test/assessment-plan.test.ts
++++ b/packages/conformance-suite/test/assessment-plan.test.ts
+@@ -424,7 +424,8 @@ test("the assessment plan leaves 22 authorization-server, 71 resource-server and
+   // Producer writes, declaration revisions and owner filters decide twelve more resource-server records.
+   // Separated token authority and enforceable bindings give thirteen more records a deciding case.
+   // One current-default read cannot observe whether a later release changed the default.
+-  assert.equal(gaps("resource-server"), 71);
++  // Append-only duplicate content/timestamp and retained version/change history are now independently judged.
++  assert.equal(gaps("resource-server"), 69);
+   assert.equal(gaps("client"), 0);
+ });
+ 
+diff --git a/packages/conformance-suite/src/tests/resource-family-producer-history.ts b/packages/conformance-suite/src/tests/resource-family-producer-history.ts
+new file mode 100644
+index 00000000..90d13605
+--- /dev/null
++++ b/packages/conformance-suite/src/tests/resource-family-producer-history.ts
+@@ -0,0 +1,79 @@
++// Copyright The PDP-Connect Contributors
++// SPDX-License-Identifier: Apache-2.0
++
++import { randomUUID } from "node:crypto";
++import type { ResourcesFamily } from "../harness/families/resources.ts";
++import type { PdppResponse } from "../harness/http.ts";
++import { MissingFamilyInput } from "../harness/runner.ts";
++import { defineCase, input, object, Observation, observeLeg } from "./resource-family-kit.ts";
++
++const ORIGINAL = "2026-01-10T00:00:00Z";
++const REPLAY = "2026-01-11T00:00:00Z";
++const TITLE = "Synthetic append-only record";
++const MISSING = "The target exposes no openAppendOnlyProducerHistory operation with an independently declared append-only stream, exact producer write, and owner-authorized version/change-history reader";
++
++async function trial(family: ResourcesFamily, seen: Observation) {
++  const open = input(family.openAppendOnlyProducerHistory, MISSING);
++  const submit = input(family.submitRecord, MISSING);
++  const fixture = await open();
++  const declaration = await fixture.declaration();
++  const declared = object(declaration.json);
++  if (declaration.status !== 200 || declared.stream !== fixture.stream || declared.instance !== fixture.instanceId || declared.semantics !== "append_only") {
++    throw new MissingFamilyInput("An independently readable append-only declaration for the producer's exact instance and stream");
++  }
++  const id = `append-history-${randomUUID()}`;
++  const send = (emitted_at: string) => submit(fixture.instanceId, {
++    stream: fixture.stream, key: id, emitted_at, data: { id, title: TITLE },
++  });
++  const initial = await send(ORIGINAL);
++  const before = await fixture.history(id);
++  const first = object(before.json);
++  const entry = object(first.record);
++  const data = object(entry.data);
++  const notes = (reply: PdppResponse) => "HTTP " + reply.status + " from the ordinary fixture boundary";
++  if (
++    initial.status < 200 || initial.status >= 300 || before.status !== 200 || first.stream_semantics !== "append_only" ||
++    entry.emitted_at !== ORIGINAL || data.id !== id || data.title !== TITLE ||
++    !Number.isSafeInteger(first.versions) || !Number.isSafeInteger(first.changes) ||
++    Number(first.versions) < 1 || Number(first.changes) < 0
++  ) {
++    throw new MissingFamilyInput("An accepted real initial producer write and its independently observed owner history baseline");
++  }
++  const replay = await send(REPLAY);
++  const after = await fixture.history(id);
++  seen.cite(notes(initial) + "; replay " + notes(replay) + "; owner baseline/post-replay " + before.status + "/" + after.status + ".");
++  if (after.status !== 200) throw new MissingFamilyInput("An owner-readable history witness after the ordinary producer replay");
++  return { id, first, last: object(after.json), replay };
++}
++
++export const PRODUCER_HISTORY_CASES = [
++  defineCase("append-only-replay-keeps-data-and-time", ["4.2-1a"], async (family) => {
++    const seen = new Observation("Append-only duplicate leaves the original record unchanged");
++    return { byRecord: { "4.2-1a": await observeLeg(seen, async () => {
++      const { id, last, replay } = await trial(family, seen);
++      const row = object(last.record);
++      const data = object(row.data);
++      seen.expect(
++        replay.status >= 200 && replay.status < 300 && row.emitted_at === ORIGINAL && data.id === id && data.title === TITLE,
++        "The duplicate did not replace data or the original emission time.",
++        "The producer replay changed the original stored record or its emission time.",
++        []
++      );
++    }) } };
++  }),
++  defineCase("append-only-replay-does-not-extend-history", ["4.2-1b"], async (family) => {
++    const seen = new Observation("Append-only duplicate creates no version or change event");
++    return { byRecord: { "4.2-1b": await observeLeg(seen, async () => {
++      const { first, last, replay } = await trial(family, seen);
++      for (const [name, before, after] of [["versions", first.versions, last.versions], ["changes", first.changes, last.changes]] as const) {
++        if (Number.isSafeInteger(before) && Number.isSafeInteger(after)) seen.cite(name + ": " + before + " before / " + after + " after replay.");
++      }
++      seen.expect(
++        replay.status >= 200 && replay.status < 300 && last.versions === first.versions && last.changes === first.changes,
++        "Neither retained count changed after the duplicate.",
++        "The duplicate appended a version or change event, or the producer rejected the replay.",
++        []
++      );
++    }) } };
++  }),
++];
+diff --git a/packages/conformance-suite/test/capability-producer-history-and-small-groups.test.ts b/packages/conformance-suite/test/capability-producer-history-and-small-groups.test.ts
+new file mode 100644
+index 00000000..088d5a3b
+--- /dev/null
++++ b/packages/conformance-suite/test/capability-producer-history-and-small-groups.test.ts
+@@ -0,0 +1,38 @@
++// Copyright The PDP-Connect Contributors
++// SPDX-License-Identifier: Apache-2.0
++
++import assert from "node:assert/strict";
++import { test } from "node:test";
++import { runFamilyAssertions } from "../src/harness/runner.ts";
++import { startResourceStandIn } from "../src/harness/standins/resources.ts";
++import { RESOURCE_CASES } from "../src/tests/resource-family.ts";
++
++const records = ["4.2-1a", "4.2-1b"] as const;
++
++test("append-only producer replay has independent stored-record and history verdicts", async () => {
++  const standIn = await startResourceStandIn();
++  try {
++    assert.ok(standIn.openAppendOnlyProducerHistory);
++    const cases = records.map((id) => {
++      const found = RESOURCE_CASES.find((entry) => entry.caseId.startsWith(id + "/"));
++      assert.ok(found, id + " is registered");
++      return found;
++    });
++    for (const fault of [undefined, ...records]) {
++      standIn.fault(fault);
++      for (const [index, entry] of cases.entries()) {
++        const [verdict] = await runFamilyAssertions(entry, { families: { resources: standIn } });
++        assert.equal(verdict?.outcome, records[index] === fault ? "fail" : "pass", entry.caseId);
++      }
++    }
++    const { openAppendOnlyProducerHistory: omitted, ...without } = standIn;
++    assert.ok(omitted);
++    for (const entry of cases) {
++      const [verdict] = await runFamilyAssertions(entry, { families: { resources: without } });
++      assert.equal(verdict?.outcome, "not-verified");
++      assert.match(JSON.stringify(verdict), /openAppendOnlyProducerHistory/);
++    }
++  } finally {
++    await standIn.close();
++  }
++});

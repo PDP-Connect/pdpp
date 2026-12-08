@@ -1,0 +1,132 @@
+diff --git a/packages/conformance-suite/src/tests/resource-family-sync.ts b/packages/conformance-suite/src/tests/resource-family-sync.ts
+index a26f08fd..e53ec1be 100644
+--- a/packages/conformance-suite/src/tests/resource-family-sync.ts
++++ b/packages/conformance-suite/src/tests/resource-family-sync.ts
+@@ -551,7 +551,54 @@ const sessionShape: FamilyCase<"resources"> = {
+   verdict: "per-record",
+ };
+ 
++const mixedChangeKeyOrder = defineCase("changes-order-includes-tombstones", ["8.L2245e"], async (family) => {
++  const { instances, records, streams } = family.fixture.cast;
++  const write = input(family.controls?.write, "A control that can update and delete independently seeded records");
++  const seen = new Observation("Mixed record and tombstone order in one change session", true);
++  const { token } = await grantOf(family, [
++    { name: streams.primary, fields: ["id", "title", "created_at"], instanceIds: [instances.first, instances.second] },
++  ]);
++  const path = `/streams/${streams.primary}/records`;
++  const orders = ["asc", "desc"] as const;
++  const checkpoints = new Map<string, string>();
++  for (const order of orders) {
++    const opening = await seen.get(family, path, { token, query: { changes_since: "beginning", limit: "100", order } });
++    const checkpoint = next(opening);
++    input(decodedListReply(opening) && typeof checkpoint === "string",
++      "A complete initial sync, with both fixture records and a closed checkpoint");
++    input(idsOf(opening).includes(`${instances.first}/${records.deletable}`) &&
++      idsOf(opening).includes(`${instances.second}/${records.secondOnly}`),
++      "Both seeded records visible at the original checkpoint");
++    checkpoints.set(order, checkpoint as string);
++  }
++  await write({ kind: "remove", stream: streams.primary, instanceId: instances.first, id: records.deletable });
++  await write({
++    kind: "patch", stream: streams.primary, instanceId: instances.second, id: records.secondOnly,
++    data: { title: "Changed visible fixture title", created_at: "2025-01-01T00:00:00Z" },
++  });
++  const gone = `${instances.first}/${records.deletable}`;
++  const live = `${instances.second}/${records.secondOnly}`;
++  const [lowest, highest] = [gone, live].sort();
++  for (const order of orders) {
++    const reply = await seen.get(family, path, { token, query: { changes_since: checkpoints.get(order), limit: "100", order } });
++    const rows = dataOf(reply);
++    const keys = idsOf(reply);
++    const expected = order === "asc" ? [lowest, highest] : [highest, lowest];
++    seen.expectResponse(
++      reply,
++      reply.status === 200 && decodedListReply(reply) && object(reply.json).has_more === false &&
++        keys.length === 2 && keys.every((key, index) => key === expected[index]) &&
++        rows[keys.indexOf(gone)]?.deleted === true && rows[keys.indexOf(live)]?.deleted !== true,
++      "The mixed change feed used the same instance/key order for refreshed records and tombstones.",
++      "A mixed change page did not order the live row and tombstone by instance and key.",
++      "A decoded mixed change page"
++    );
++  }
++  return seen.outcome();
++});
++
+ export const SYNC_CASES: readonly FamilyCase<"resources">[] = [
++  mixedChangeKeyOrder,
+   delta,
+   lateInsert,
+   terminalOnly,
+diff --git a/packages/conformance-suite/test/assessment-plan.test.ts b/packages/conformance-suite/test/assessment-plan.test.ts
+index 0ce630fc..7cda2a87 100644
+--- a/packages/conformance-suite/test/assessment-plan.test.ts
++++ b/packages/conformance-suite/test/assessment-plan.test.ts
+@@ -421,7 +421,8 @@ test("the assessment plan leaves 72 authorization-server, 141 resource-server an
+     buildAssessmentPlan({ roles: [role] }).entries.filter((entry) => entry.kind === "gap").length;
+   assert.equal(gaps("authorization-server"), 72);
+   // The owner-query family closes seventeen records, including both owner sync arms.
+-  assert.equal(gaps("resource-server"), 141);
++  // Mixed live rows and tombstones independently decide the change-feed ordering duty.
++  assert.equal(gaps("resource-server"), 140);
+   assert.equal(gaps("client"), 0);
+ });
+ 
+diff --git a/packages/conformance-suite/test/pdpp-suite-rs-sync-and-changes-1208e.test.ts b/packages/conformance-suite/test/pdpp-suite-rs-sync-and-changes-1208e.test.ts
+new file mode 100644
+index 00000000..49becb1e
+--- /dev/null
++++ b/packages/conformance-suite/test/pdpp-suite-rs-sync-and-changes-1208e.test.ts
+@@ -0,0 +1,53 @@
++// Copyright The PDP-Connect Contributors
++// SPDX-License-Identifier: Apache-2.0
++
++import assert from "node:assert/strict";
++import { test } from "node:test";
++import { runFamilyAssertions } from "../src/harness/runner.ts";
++import { buildAssessmentPlan } from "../src/report/plan.ts";
++import { RESOURCE_CASES } from "../src/tests/resource-family.ts";
++import { behind, json, parsed, rowsOf } from "./fixtures/resource-front.ts";
++
++const ID = "8.L2245e";
++const CASE = ID + "/changes-order-includes-tombstones";
++const SIBLING = "RS-21b/session-order-expansion-and-opaque-tokens";
++
++function registered(id: string) {
++  const selected = RESOURCE_CASES.find((item) => item.caseId === id);
++  assert.ok(selected, `${id} must be registered`);
++  return selected;
++}
++
++test("mixed change ordering has a deciding case in the resource-server plan", () => {
++  assert.deepEqual(registered(CASE).requirements.map(({ id }) => id), [ID]);
++  const entry = buildAssessmentPlan({ roles: ["resource-server"] }).entries.find(({ record }) => record.id === ID);
++  assert.ok(entry);
++  assert.notEqual(entry.kind === "gap" && entry.cause === "suite", true);
++});
++
++async function outcome(seedFault: boolean) {
++  let edits = 0;
++  await behind({
++    edit: (exchange, answer) => {
++      const { pathname, searchParams } = exchange.url;
++      if (!seedFault || answer.status !== 200 || !pathname.endsWith("/records") ||
++          !searchParams.has("changes_since") || searchParams.get("order") !== "asc") return answer;
++      const body = parsed(answer);
++      const rows = rowsOf(body);
++      if (rows.length !== 2 || rows.filter((record) => record.deleted === true).length !== 1) return answer;
++      edits++;
++      return json(answer, { ...body, data: rows.slice().reverse() });
++    },
++  }, async (family) => {
++    const sibling = registered(SIBLING);
++    const outcomes = await runFamilyAssertions(sibling, { families: { resources: family } });
++    const siblingIndex = sibling.requirements.findIndex(({ id }) => id === "RS-21b");
++    assert.equal(outcomes[siblingIndex]?.outcome, "pass");
++    const [result] = await runFamilyAssertions(registered(CASE), { families: { resources: family } });
++    assert.equal(result?.outcome, seedFault ? "fail" : "pass");
++  });
++  assert.equal(edits, seedFault ? 1 : 0);
++}
++
++test("clean stand-in orders a mixed change page; ordinary sync stays a passing sibling", async () => outcome(false));
++test("reversing only the observed mixed page fails the ordering record without affecting its sibling", async () => outcome(true));

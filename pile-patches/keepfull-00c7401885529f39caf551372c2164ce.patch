@@ -1,0 +1,253 @@
+diff --git a/packages/conformance-suite/src/harness/families/resources.ts b/packages/conformance-suite/src/harness/families/resources.ts
+index a72d2e5f..5eff773e 100644
+--- a/packages/conformance-suite/src/harness/families/resources.ts
++++ b/packages/conformance-suite/src/harness/families/resources.ts
+@@ -328,6 +328,13 @@ export interface ResourcesFamily extends ConformanceFamily<"resources", Resource
+   grant: (streams: readonly ResourceStreamSelection[]) => Promise<ResourceGrant>;
+   /** The RS-to-AS introspection capture, when the deployment can record it. */
+   readonly introspection?: ResourceIntrospectionFacet;
++  /** Isolated test deployment only: arrange the next ordinary read under this grant and stream.
++   * Return true only when the adapter can positively arrange this failure condition. Never contact a live target. */
++  arrangeReadError?: (arrangement: {
++    readonly kind: "rate-limit" | "internal";
++    readonly stream: string;
++    readonly token: string;
++  }) => Promise<boolean>;
+   /** Use the profile's normal producer path and independently read the disposable fixture's owner surface.
+    * Return null unless that path accepted the initial insert and received a valid same-key write with different data.
+    * Bind both owner reads to that fixture identity; never return text, keys, or credentials.
+@@ -390,6 +397,9 @@ export type ResourceFault =
+   | "8.L2422a"
+   | "8.L2429a"
+   | "8.L2434b"
++  | "8.L2431a"
++  | "8.L2431b"
++  | "8.L2432a"
+   | "8.L2500a"
+   | "8.L2482a"
+   | "8.L2482c"
+@@ -507,6 +517,9 @@ export const RESOURCE_FAULTS = [
+   "8.L2422a",
+   "8.L2429a",
+   "8.L2434b",
++  "8.L2431a",
++  "8.L2431b",
++  "8.L2432a",
+   "8.L2500a",
+   "8.L2482a",
+   "8.L2482c",
+diff --git a/packages/conformance-suite/src/harness/standins/resources-faults.ts b/packages/conformance-suite/src/harness/standins/resources-faults.ts
+index ff4ba98a..2e7f189d 100644
+--- a/packages/conformance-suite/src/harness/standins/resources-faults.ts
++++ b/packages/conformance-suite/src/harness/standins/resources-faults.ts
+@@ -250,6 +250,22 @@ export const FAULTS: Readonly<Record<ResourceFault, Fault>> = {
+       ? withJson(reply, { error: { ...(error as object), code: "record_missing" } })
+       : undefined;
+   },
++  "8.L2431a": ({ reply }) => {
++    const { error } = parsed(reply);
++    return reply.status === 429 && object(error).code === "rate_limit_exceeded"
++      ? withJson(reply, { error: { ...object(error), type: "api_error" } })
++      : undefined;
++  },
++  "8.L2431b": ({ reply }) =>
++    reply.status === 429 && object(parsed(reply).error).code === "rate_limit_exceeded"
++      ? { ...reply, headers: Object.fromEntries(Object.entries(reply.headers).filter(([key]) => key !== "retry-after")) }
++      : undefined,
++  "8.L2432a": ({ reply }) => {
++    const { error } = parsed(reply);
++    return reply.status === 500 && object(error).code === "api_error"
++      ? withJson(reply, { error: { ...object(error), code: "invalid_request" } })
++      : undefined;
++  },
+   "8.L2434b": ({ token, reply }) => {
+     const { error } = parsed(reply);
+     return token === UNISSUED_TOKEN_PROBE && reply.status === 401 && typeof error === "object"
+diff --git a/packages/conformance-suite/src/harness/standins/resources.ts b/packages/conformance-suite/src/harness/standins/resources.ts
+index 5d10d039..681012fc 100644
+--- a/packages/conformance-suite/src/harness/standins/resources.ts
++++ b/packages/conformance-suite/src/harness/standins/resources.ts
+@@ -87,6 +87,7 @@ export async function startResourceStandIn(
+   const issued = new Map<string, readonly ResourceStreamSelection[]>();
+   const widened = new Map<string, Promise<string>>();
+   const issuedTokens = new Set<string>();
++  const armedReadErrors = new Map<string, { path: string; kind: "rate-limit" | "internal" }>();
+   let active: ResourceFault | undefined;
+   let frontUrl = "";
+   const freshness = freshnessFront();
+@@ -315,7 +316,18 @@ export async function startResourceStandIn(
+         }
+         return served;
+       };
+-      const upstream = await call({});
++      const result = await call({});
++      const armed = presented === undefined ? undefined : armedReadErrors.get(presented);
++      let upstream = result;
++      if (presented !== undefined && armed?.path === exchange.path && exchange.method === "GET" && result.status === 200) {
++        armedReadErrors.delete(presented);
++        const rate = armed.kind === "rate-limit";
++        upstream = jsonReply(
++          rate ? 429 : 500,
++          { error: { type: rate ? "rate_limit_error" : "api_error", code: rate ? "rate_limit_exceeded" : "api_error", message: "Induced fixture failure." } },
++          rate ? { ...result.headers, "retry-after": "2" } : result.headers
++        );
++      }
+       const context: FaultContext = {
+         defaultInstance: names.instances.first,
+         streams: seeded.streamFixtures,
+@@ -441,6 +453,11 @@ export async function startResourceStandIn(
+     ownerToken,
+     controls: { ...peer.tokenLifecycle.controls, write },
+     grant: oauthGrant,
++    arrangeReadError: ({ kind, token, stream }) => {
++      if (!issued.get(token)?.some(({ name }) => name === stream)) return Promise.resolve(false);
++      armedReadErrors.set(token, { kind, path: `${QUERY_BASE}/streams/${encodeURIComponent(stream)}/records` });
++      return Promise.resolve(true);
++    },
+     introspection: introspection.facet,
+     close: async () => {
+       server.closeAllConnections();
+diff --git a/packages/conformance-suite/src/tests/resource-family-access.ts b/packages/conformance-suite/src/tests/resource-family-access.ts
+index 35651c55..33a40f84 100644
+--- a/packages/conformance-suite/src/tests/resource-family-access.ts
++++ b/packages/conformance-suite/src/tests/resource-family-access.ts
+@@ -4,8 +4,8 @@
+ // Sub-area 1: endpoints, grant enforcement, request shape, errors, API versioning and metadata.
+ 
+ import type { ResourcesFamily } from "../harness/families/resources.ts";
+-import { UNHELD_RECORD_PROBE_ID, UNISSUED_TOKEN_PROBE } from "../harness/families/resources.ts";
+-import { isNonDecision, resolveResponseLink } from "../harness/http.ts";
++import { describeResourceExchange, UNHELD_RECORD_PROBE_ID, UNISSUED_TOKEN_PROBE } from "../harness/families/resources.ts";
++import { isNonDecision, request, resolveResponseLink } from "../harness/http.ts";
+ import type { FamilyCase } from "../harness/runner.ts";
+ import type { AssertionOutcome } from "../report/result.ts";
+ import {
+@@ -1037,12 +1037,63 @@ const metadataTruth = defineCase(
+   }
+ );
+ 
++
++const plannedReadFailures = defineCase(
++  "structured-operational-read-errors",
++  ["8.L2431a", "8.L2431b", "8.L2432a"],
++  async (family) => {
++    const arrange = input(family.arrangeReadError, "a disposable deployment that can arrange read throttling and internal errors");
++    const { instances, streams } = family.fixture.cast;
++    const stream = streams.primary;
++    const path = `/streams/${encodeURIComponent(stream)}/records`;
++    const { token } = await grantOf(family, [{ name: stream, fields: ["id", "title"], instanceIds: [instances.first] }]);
++    const read = () => request(family.queryBase, `${family.queryBase}${path}`, {
++      token,
++      query: { limit: "100" },
++      advertisedEvidenceQueryBase: family.queryBase,
++    });
++    const control = await read();
++    input(decodedListReply(control), "a decoded authorized baseline read on the same stream");
++    const retrieve = async (kind: "rate-limit" | "internal") => {
++      return (await arrange({ kind, token, stream })) ? read() : undefined;
++    };
++    const limit = await retrieve("rate-limit");
++    const internal = await retrieve("internal");
++    const classify = (response: Awaited<ReturnType<typeof retrieve>>, label: string, ok: boolean): AssertionOutcome => {
++      const seen = new Observation(label, true);
++      if (!response || (response.status !== 429 && isNonDecision(response.status))) {
++        seen.unresolved("the arranged resource server response rather than a transport or gateway failure");
++        return seen.outcome();
++      }
++      // These cases deliberately arrange a 429/500. Do not drop the very response
++      // this case judges through the generic setup/non-decision path.
++      seen.cite(describeResourceExchange(control));
++      seen.cite(describeResourceExchange(response));
++      seen.expect(ok, label, `The arranged read did not satisfy: ${label}`);
++      return seen.outcome();
++    };
++    const rate = limit && errorOf(limit);
++    const failure = internal && errorOf(internal);
++    return {
++      byRecord: {
++        "8.L2431a": classify(limit, "Throttling returns HTTP 429 with rate_limit_exceeded and rate_limit_error.",
++          limit?.status === 429 && rate?.code === "rate_limit_exceeded" && rate.type === "rate_limit_error"),
++        "8.L2431b": classify(limit, "The throttling response supplies Retry-After.",
++          limit?.status === 429 && Boolean(limit.headers.get("retry-after")?.trim())),
++        "8.L2432a": classify(internal, "An internal failure returns HTTP 500 with api_error code and type.",
++          internal?.status === 500 && failure?.code === "api_error" && failure.type === "api_error"),
++      },
++    };
++  }
++);
++
+ export const ACCESS_CASES: readonly FamilyCase<"resources">[] = [
+   endpoints,
+   enforcement,
+   oneGrant,
+   predicate,
+   errors,
++  plannedReadFailures,
+   noFilters,
+   unknownParameters,
+   versioning,
+diff --git a/packages/conformance-suite/test/assessment-plan.test.ts b/packages/conformance-suite/test/assessment-plan.test.ts
+index 0ce630fc..e041d50d 100644
+--- a/packages/conformance-suite/test/assessment-plan.test.ts
++++ b/packages/conformance-suite/test/assessment-plan.test.ts
+@@ -402,7 +402,7 @@ test("a sampled client case with no recorded examples cannot pass the record", (
+   assert.equal(verified.testedOn?.[0]?.exchanges[0]?.operation, "POST /token");
+ });
+ 
+-test("the assessment plan leaves 72 authorization-server, 141 resource-server and no client records without cases", () => {
++test("the assessment plan leaves 72 authorization-server, 138 resource-server and no client records without cases", () => {
+   // Before the bridge: 635 and 424. The bridge took them to 370 and 305; the family cases that
+   // decide records directly took them to 325 and 294. Reporting a MAY record with no case as optional took them to 280
+   // and 271. The second round of record groups (selection, request validation, metadata, grant shape, consent display,
+@@ -421,7 +421,8 @@ test("the assessment plan leaves 72 authorization-server, 141 resource-server an
+     buildAssessmentPlan({ roles: [role] }).entries.filter((entry) => entry.kind === "gap").length;
+   assert.equal(gaps("authorization-server"), 72);
+   // The owner-query family closes seventeen records, including both owner sync arms.
+-  assert.equal(gaps("resource-server"), 141);
++  // Structured throttling, Retry-After, and internal-error observations close three RS records.
++  assert.equal(gaps("resource-server"), 138);
+   assert.equal(gaps("client"), 0);
+ });
+ 
+diff --git a/packages/conformance-suite/test/pdpp-suite-rs-error-responses-1208e.test.ts b/packages/conformance-suite/test/pdpp-suite-rs-error-responses-1208e.test.ts
+new file mode 100644
+index 00000000..a8fb2dc4
+--- /dev/null
++++ b/packages/conformance-suite/test/pdpp-suite-rs-error-responses-1208e.test.ts
+@@ -0,0 +1,36 @@
++// Copyright The PDP-Connect Contributors
++// SPDX-License-Identifier: Apache-2.0
++
++import assert from "node:assert/strict";
++import { test } from "node:test";
++import { runFamilyAssertions } from "../src/harness/runner.ts";
++import { startResourceStandIn } from "../src/harness/standins/resources.ts";
++import { buildAssessmentPlan } from "../src/report/plan.ts";
++import { RESOURCE_CASES } from "../src/tests/resource-family.ts";
++
++const records = ["8.L2431a", "8.L2431b", "8.L2432a"] as const;
++
++test("the resource-server report independently judges throttling, Retry-After, and internal errors", async () => {
++  const scenario = RESOURCE_CASES.find(({ caseId }) => caseId === "8.L2431a/structured-operational-read-errors");
++  assert.ok(scenario, "the operational error oracle is registered");
++  const plan = buildAssessmentPlan({ roles: ["resource-server"] });
++  for (const recordId of records) {
++    assert.equal(plan.entries.find(({ record }) => record.id === recordId)?.kind, "cases", recordId);
++  }
++  for (const fault of [undefined, ...records]) {
++    // biome-ignore lint/performance/noAwaitInLoops: each arm owns a fresh fixture and is closed before the next.
++    const peer = await startResourceStandIn();
++    try {
++      peer.fault(fault);
++      // biome-ignore lint/performance/noAwaitInLoops: the three assertions share the fixture's two observations.
++      const results = await runFamilyAssertions(scenario, { families: { resources: peer } });
++      for (const record of records) {
++        const verdict = results.find(({ caseId }) => caseId.endsWith(`@${record}`));
++        assert.equal(verdict?.outcome, fault === record ? "fail" : "pass", `${fault ?? "clean"} / ${record}: ${JSON.stringify(verdict)}`);
++      }
++    } finally {
++      // biome-ignore lint/performance/noAwaitInLoops: close the fixture even if an assertion fails.
++      await peer.close();
++    }
++  }
++});

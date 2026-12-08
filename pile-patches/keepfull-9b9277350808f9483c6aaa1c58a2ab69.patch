@@ -1,0 +1,400 @@
+diff --git a/packages/conformance-suite/src/harness/client-adapter.ts b/packages/conformance-suite/src/harness/client-adapter.ts
+index 21fac3ce..81626aeb 100644
+--- a/packages/conformance-suite/src/harness/client-adapter.ts
++++ b/packages/conformance-suite/src/harness/client-adapter.ts
+@@ -306,6 +306,8 @@ export interface ClientFixture {
+ export interface ClientFixtureOptions extends ClientFixtureAuthorizationOptions {
+   readonly blobs?: readonly ClientFixtureBlob[];
+   readonly ownerHistoryToken?: string;
++  readonly additionalQueryContracts?: () => readonly string[];
++  readonly continuationClock?: Parameters<typeof createFixtureResources>[4];
+   readonly records?: readonly ClientFixtureRecord[];
+ }
+ 
+@@ -1044,7 +1046,8 @@ async function startFixture(
+     queryBase,
+     options.sources ?? DEFAULT_SOURCES,
+     options.records,
+-    options.blobs
++    options.blobs,
++    options.continuationClock
+   );
+   const requests: ClientRequest[] = [];
+   registerCapturedClientSession(() => requests.slice());
+@@ -1243,7 +1246,7 @@ async function startFixture(
+       return;
+     }
+ 
+-    if (!(legacyToken || selectResourceVersion(captured.headers["pdpp-version"], response))) {
++    if (!(legacyToken || selectResourceVersion(captured.headers["pdpp-version"], response, options.additionalQueryContracts?.()))) {
+       return;
+     }
+     if ((path.kind !== "records" && path.kind !== "record") || !(legacyToken || scriptedReads)) {
+diff --git a/packages/conformance-suite/src/harness/client-resources.ts b/packages/conformance-suite/src/harness/client-resources.ts
+index c132d483..379c247a 100644
+--- a/packages/conformance-suite/src/harness/client-resources.ts
++++ b/packages/conformance-suite/src/harness/client-resources.ts
+@@ -75,9 +75,9 @@ export function resourceJson(response: ServerResponse, status: number, body: unk
+   response.end(JSON.stringify(body));
+ }
+ 
+-export function selectResourceVersion(value: string | undefined, response: ServerResponse): boolean {
+-  if (value === undefined || value === "0.1") {
+-    response.setHeader("PDPP-Version", "0.1");
++export function selectResourceVersion(value: string | undefined, response: ServerResponse, additional: readonly string[] = []): boolean {
++  if (value === undefined || value === "0.1" || additional.includes(value)) {
++    response.setHeader("PDPP-Version", value ?? "0.1");
+     return true;
+   }
+   const valid = HTTP_TOKEN.test(value);
+@@ -184,6 +184,7 @@ interface Projection {
+ 
+ interface Horizon {
+   readonly context: string;
++  readonly createdAt: number | undefined;
+   readonly snapshot: ReadonlyMap<string, Projection>;
+   readonly withheld: ReadonlySet<string>;
+ }
+@@ -203,12 +204,19 @@ export function invalidSparseFields(fields: string | null): boolean {
+   return fields?.split(",").some((field) => !field || NON_TOP_LEVEL_FIELD.test(field)) ?? false;
+ }
+ 
++export interface ContinuationClock {
++  readonly now: () => number;
++  readonly historyRetentionMs: number;
++  readonly fault?: "accept-expired-checkpoint" | "ignore-page-contract";
++}
++
+ /** Small in-memory RS. Only the grant's frozen terms participate in disclosure. */
+ export function createFixtureResources(
+   base: string,
+   sources: readonly ClientFixtureSource[],
+   initialRecords: readonly ClientFixtureRecord[] = [DEFAULT_RECORD],
+-  initialBlobs: readonly ClientFixtureBlob[] = [DEFAULT_BLOB]
++  initialBlobs: readonly ClientFixtureBlob[] = [DEFAULT_BLOB],
++  continuation?: ContinuationClock
+ ) {
+   let records = structuredClone(initialRecords);
+   const blobs = structuredClone(initialBlobs);
+@@ -354,8 +362,13 @@ export function createFixtureResources(
+     const direction = order === "asc" ? 1 : -1;
+     const since = query.get("changes_since");
+     const cursor = query.get("cursor");
+-    const context = JSON.stringify([grant.grant_id, stream.name, [...fields].sort(compareCodePoints), order, "0.1"]);
+-    const pageContext = JSON.stringify([context, since]);
++    const version = response.getHeader("PDPP-Version") ?? "0.1";
++    const queryContext = [grant.grant_id, stream.name, [...fields].sort(compareCodePoints), order];
++    const context = JSON.stringify([...queryContext, version]);
++    const pageBase = continuation?.fault === "ignore-page-contract" && since === null
++      ? JSON.stringify(queryContext)
++      : context;
++    const pageContext = JSON.stringify([pageBase, since]);
+     const page = cursor === null ? undefined : pages.get(cursor);
+     const prior = since === null || since === "beginning" ? undefined : changes.get(since);
+     if (
+@@ -366,12 +379,21 @@ export function createFixtureResources(
+       return;
+     }
+ 
++    if (continuation && prior?.createdAt !== undefined &&
++        continuation.now() - prior.createdAt >= continuation.historyRetentionMs &&
++        continuation.fault !== "accept-expired-checkpoint") {
++      // The position is recognized, but its history is no longer usable.
++      changes.set(since!, { ...prior, snapshot: new Map(), withheld: new Set() });
++      resourceError(response, 410, "cursor_expired");
++      return;
++    }
++
+     const projections = () =>
+       new Map(rows.map((row) => [identity(row), project(row, grant, stream.fields, url.origin)]));
+     const atRevision = page?.revision ?? revision;
+     const offset = page?.offset ?? 0;
+     const horizon =
+-      page?.horizon ?? (since === null ? undefined : { context, snapshot: projections(), withheld: new Set<string>() });
++      page?.horizon ?? (since === null ? undefined : { context, createdAt: continuation?.now(), snapshot: projections(), withheld: new Set<string>() });
+     const items =
+       page?.items ??
+       newListItems(rows, stream, (row) => project(row, grant, fields, url.origin), prior, horizon, direction);
+diff --git a/packages/conformance-suite/src/harness/families/resources.ts b/packages/conformance-suite/src/harness/families/resources.ts
+index ae5d66b5..e1b26739 100644
+--- a/packages/conformance-suite/src/harness/families/resources.ts
++++ b/packages/conformance-suite/src/harness/families/resources.ts
+@@ -395,6 +395,17 @@ export interface ResourcesFamily extends ConformanceFamily<"resources", Resource
+    * target cannot expose those inputs and normal read/sync observations.
+    */
+   readonly openEvidenceProfile?: () => Promise<EvidenceProfileFixture>;
++  /**
++   * Open normal query sessions under Core 0.1 and another supported contract
++   * on a disposable target. Advance its actual retained-history cutoff past
++   * a checkpoint issued in this fixture, without changing the returned token
++   * or the caller's grant/authorization. Omit when version, expiry or history
++   * controls are unavailable.
++   */
++  readonly openContinuationFixture?: () => Promise<{
++    readonly contracts: readonly string[];
++    age: (checkpoint: string) => Promise<void>;
++  }>;
+   /**
+    * Open controls for an isolated, separated deployment. The ordinary resource URLs and bearers on
+    * this family must exercise the configured issuer over HTTP and support owner self-export and client
+diff --git a/packages/conformance-suite/src/harness/standins/resources.ts b/packages/conformance-suite/src/harness/standins/resources.ts
+index dbaf6fb3..ba97a137 100644
+--- a/packages/conformance-suite/src/harness/standins/resources.ts
++++ b/packages/conformance-suite/src/harness/standins/resources.ts
+@@ -77,6 +77,9 @@ function ownerDeleteNoOp(exchange: Exchange, instanceCount: number, active: Reso
+ 
+ /** A fresh, in-process peer for the resources family. */
+ const SHAPE_PROFILE = "urn:example:pdpp-conformance:evidence-shape-v1";
++export type ContinuationFault = "accept-expired-checkpoint" | "ignore-page-contract";
++const FIXTURE_CONTINUATION_RETENTION_MS = 60_000;
++const QUERY_CONTRACTS = ["0.1", "0.2"] as const;
+ type EvidenceFixture = "clean" | "marks-verified" | "marks-unverified";
+ export type ProducerFault =
+   | "stores-mismatched-key"
+@@ -102,6 +105,7 @@ export async function startResourceStandIn(
+     readonly revision?: RevisionFault;
+     readonly ownerFilter?: OwnerFilterFault;
+     readonly evidenceProfile?: EvidenceProfileFault;
++    readonly continuation?: ContinuationFault;
+     readonly separated?: SeparatedResourceFault;
+   } = {}
+ ): Promise<ResourceStandIn> {
+@@ -115,6 +119,9 @@ export async function startResourceStandIn(
+   let records: ClientFixtureRecord[] = seeded.initialRecords();
+   let separated: ReturnType<typeof separatedIssuer> | undefined;
+   let issuerClock = Date.now;
++  let continuationOpen = false;
++  let historyClock = 0;
++  const capturedCheckpoints = new Map<string, number>();
+   const clientReads = separatedClientReads(
+     QUERY_BASE,
+     () => (declaration ? [declaration] : seeded.sources),
+@@ -126,6 +133,12 @@ export async function startResourceStandIn(
+     records,
+     blobs: [seeded.blob],
+     clock: () => issuerClock(),
++    additionalQueryContracts: () => continuationOpen ? QUERY_CONTRACTS.slice(1) : [],
++    continuationClock: {
++      now: () => historyClock,
++      historyRetentionMs: FIXTURE_CONTINUATION_RETENTION_MS,
++      ...(faults.continuation === undefined ? {} : { fault: faults.continuation }),
++    },
+     mintAccessToken: (grant, expires) => separated?.issue(grant, expires) ?? randomUUID(),
+   });
+   const ownerToken = randomBytes(24).toString("base64url");
+@@ -447,6 +460,9 @@ export async function startResourceStandIn(
+             owners.read(ownerFilterFault ? faultOwnerFilter(next) : next, admission.owner, frontUrl, active)) ??
+           (await forward(next));
+         const body = object(parseJson(served.body));
++        if (continuationOpen && typeof body.next_changes_since === "string") {
++          capturedCheckpoints.set(body.next_changes_since, historyClock);
++        }
+         for (const member of ["next_cursor", "next_changes_since"]) {
+           if (typeof body[member] === "string") {
+             issuedTokens.add(body[member]);
+@@ -769,6 +785,20 @@ export async function startResourceStandIn(
+       return Promise.resolve();
+     },
+     openEvidenceProfile,
++    openContinuationFixture: () => {
++      continuationOpen = true;
++      return Promise.resolve({
++        contracts: QUERY_CONTRACTS,
++        age: (checkpoint) => {
++          const issuedAt = capturedCheckpoints.get(checkpoint);
++          if (issuedAt === undefined) {
++            return Promise.reject(new Error("The target did not issue that checkpoint in the open fixture."));
++          }
++          historyClock = Math.max(historyClock, issuedAt + FIXTURE_CONTINUATION_RETENTION_MS);
++          return Promise.resolve();
++        },
++      });
++    },
+     submitRecord,
+     controls: { ...peer.tokenLifecycle.controls, write },
+     grant: oauthGrant,
+diff --git a/packages/conformance-suite/src/tests/resource-family-sync.ts b/packages/conformance-suite/src/tests/resource-family-sync.ts
+index a26f08fd..f0de1a53 100644
+--- a/packages/conformance-suite/src/tests/resource-family-sync.ts
++++ b/packages/conformance-suite/src/tests/resource-family-sync.ts
+@@ -6,6 +6,7 @@
+ import type { ResourcesFamily } from "../harness/families/resources.ts";
+ import type { PdppResponse } from "../harness/http.ts";
+ import type { FamilyCase } from "../harness/runner.ts";
++import { MissingFamilyInput } from "../harness/runner.ts";
+ import type { AssertionOutcome } from "../report/result.ts";
+ import { timeMarkers, tokenDisclosure } from "./record-continuation.ts";
+ import { lateInsert } from "./resource-family-horizon.ts";
+@@ -551,7 +552,89 @@ const sessionShape: FamilyCase<"resources"> = {
+   verdict: "per-record",
+ };
+ 
++async function clockedContinuation(family: ResourcesFamily) {
++  if (!family.openContinuationFixture) {
++    throw new MissingFamilyInput("target exposes no openContinuationFixture: need Core 0.1 and another query contract, plus expiry and retained-history controls");
++  }
++  const fixture = await family.openContinuationFixture();
++  const alternate = fixture.contracts.find((contract) => contract !== "0.1");
++  if (!fixture.contracts.includes("0.1") || !alternate) {
++    throw new MissingFamilyInput("Core 0.1 and a second supported contract on the same disposable query fixture");
++  }
++  return { fixture, alternate };
++}
++
++const clockedExpiry = defineCase("expired-original-sync-checkpoint", ["8.L2226c"], async (family) => {
++  const { fixture } = await clockedContinuation(family);
++  const { token } = await grantOf(family, [primaryGrant(family)]);
++  const path = `/streams/${encodeURIComponent(family.fixture.cast.streams.primary)}/records`;
++  const seen = new Observation("Original sync checkpoint before and after retained-history expiry", true);
++  const get = (changes_since: string) => seen.get(family, path, {
++    token, headers: { "PDPP-Version": "0.1" }, query: { changes_since, limit: "100" },
++  });
++  const first = await get("beginning");
++  const checkpoint = next(first);
++  if (!decodedListReply(first) || object(first.json).has_more !== false || typeof checkpoint !== "string" || !checkpoint) {
++    throw new MissingFamilyInput("A terminal, decoded Core 0.1 sync response with an original target-issued checkpoint");
++  }
++  const live = await get(checkpoint);
++  if (!decodedListReply(live) || object(live.json).has_more !== false) {
++    throw new MissingFamilyInput("The exact checkpoint accepted before ageing under the same fresh grant");
++  }
++  await fixture.age(checkpoint);
++  const aged = await get(checkpoint);
++  seen.expect(decodedListReply(first) && decodedListReply(live), "Both the initial sync and same-checkpoint pre-age controls succeeded.", "", [first, live]);
++  seen.expectDecision(resourceDecision(
++    aged,
++    () => aged.status === 410 && errorOf(aged).type === "gone_error" && errorOf(aged).code === "cursor_expired",
++    "A decoded response for the unchanged checkpoint after retained-history expiry",
++    decodedListReply(aged)
++  ), "After ageing, the same checkpoint returned 410 cursor_expired.", "Ageing left the checkpoint usable or produced a different refusal.");
++  return seen.outcome();
++});
++
++const pageContract = defineCase("page-continuation-binds-selected-contract", ["8.L2247b"], async (family) => {
++  const { alternate } = await clockedContinuation(family);
++  const { token } = await grantOf(family, [primaryGrant(family)]);
++  const path = `/streams/${encodeURIComponent(family.fixture.cast.streams.primary)}/records`;
++  const seen = new Observation("Same-contract controls and cross-contract page continuation", true);
++  const get = (version: string, cursor?: string) => seen.get(family, path, {
++    token, observeVersion: true, headers: { "PDPP-Version": version }, query: { limit: "1", cursor },
++  });
++  const first = await get("0.1");
++  const otherFirst = await get(alternate);
++  const cursor = object(first.json).next_cursor;
++  const otherCursor = object(otherFirst.json).next_cursor;
++  if (!decodedListReply(first) || !decodedListReply(otherFirst) ||
++      first.headers.get("PDPP-Version") !== "0.1" || otherFirst.headers.get("PDPP-Version") !== alternate ||
++      object(first.json).has_more !== true || object(otherFirst.json).has_more !== true ||
++      typeof cursor !== "string" || !cursor || typeof otherCursor !== "string" || !otherCursor) {
++    throw new MissingFamilyInput("Independently confirmed first pages and target-issued page cursors in both query contracts");
++  }
++  const native = await get("0.1", cursor);
++  const otherNative = await get(alternate, otherCursor);
++  if (!decodedListReply(native) || !decodedListReply(otherNative) ||
++      native.headers.get("PDPP-Version") !== "0.1" || otherNative.headers.get("PDPP-Version") !== alternate) {
++    throw new MissingFamilyInput("Each original cursor follows successfully under the contract that issued it");
++  }
++  seen.expect(true, "Both contracts accepted their own unmodified page continuations.", "", [first, otherFirst, native, otherNative]);
++  for (const [target, original] of [[alternate, cursor], ["0.1", otherCursor]] as const) {
++    // Each cross-check differs from that cursor's successful control only in contract selection.
++    // biome-ignore lint/performance/noAwaitInLoops: two independent observed cross-contract requests.
++    const cross = await get(target, original);
++    seen.expectDecision(resourceDecision(
++      cross,
++      () => cross.status === 400 && errorOf(cross).type === "invalid_request_error" && errorOf(cross).code === "invalid_cursor",
++      "A decoded cross-contract continuation response",
++      decodedListReply(cross)
++    ), "The other contract rejected the same unmodified cursor as invalid_cursor.", "The other contract reused the cursor or returned a different refusal.");
++  }
++  return seen.outcome();
++});
++
+ export const SYNC_CASES: readonly FamilyCase<"resources">[] = [
++  clockedExpiry,
++  pageContract,
+   delta,
+   lateInsert,
+   terminalOnly,
+diff --git a/packages/conformance-suite/test/assessment-plan.test.ts b/packages/conformance-suite/test/assessment-plan.test.ts
+index b408f8e1..2c393926 100644
+--- a/packages/conformance-suite/test/assessment-plan.test.ts
++++ b/packages/conformance-suite/test/assessment-plan.test.ts
+@@ -402,7 +402,7 @@ test("a sampled client case with no recorded examples cannot pass the record", (
+   assert.equal(verified.testedOn?.[0]?.exchanges[0]?.operation, "POST /token");
+ });
+ 
+-test("the assessment plan leaves 22 authorization-server, 71 resource-server and no client records without cases", () => {
++test("the assessment plan leaves 22 authorization-server, 69 resource-server and no client records without cases", () => {
+   // Before the bridge: 635 and 424. The bridge took them to 370 and 305; the family cases that
+   // decide records directly took them to 325 and 294. Reporting a MAY record with no case as optional took them to 280
+   // and 271. The second round of record groups (selection, request validation, metadata, grant shape, consent display,
+@@ -424,7 +424,8 @@ test("the assessment plan leaves 22 authorization-server, 71 resource-server and
+   // Producer writes, declaration revisions and owner filters decide twelve more resource-server records.
+   // Separated token authority and enforceable bindings give thirteen more records a deciding case.
+   // One current-default read cannot observe whether a later release changed the default.
+-  assert.equal(gaps("resource-server"), 71);
++  // Clocked sync expiry (8.L2226c) and cross-contract page binding (8.L2247b) close two independent records.
++  assert.equal(gaps("resource-server"), 69);
+   assert.equal(gaps("client"), 0);
+ });
+ 
+diff --git a/packages/conformance-suite/test/capability-clocked-cursors.test.ts b/packages/conformance-suite/test/capability-clocked-cursors.test.ts
+new file mode 100644
+index 00000000..a818cf1e
+--- /dev/null
++++ b/packages/conformance-suite/test/capability-clocked-cursors.test.ts
+@@ -0,0 +1,54 @@
++// Copyright The PDP-Connect Contributors
++// SPDX-License-Identifier: Apache-2.0
++
++import assert from "node:assert/strict";
++import { test } from "node:test";
++import { runFamilyAssertions } from "../src/harness/runner.ts";
++import { startResourceStandIn, type ContinuationFault } from "../src/harness/standins/resources.ts";
++import { buildAssessmentPlan } from "../src/report/plan.ts";
++import { RESOURCE_CASES } from "../src/tests/resource-family.ts";
++
++const cases = [
++  ["8.L2226c", "8.L2226c/expired-original-sync-checkpoint", "accept-expired-checkpoint"],
++  ["8.L2247b", "8.L2247b/page-continuation-binds-selected-contract", "ignore-page-contract"],
++] as const satisfies readonly (readonly [string, string, ContinuationFault])[];
++
++async function outcomes(fault?: ContinuationFault, omit = false) {
++  const target = await startResourceStandIn(undefined, undefined, fault ? { continuation: fault } : {});
++  try {
++    const { openContinuationFixture, ...withoutCapability } = target;
++    assert.ok(openContinuationFixture, "this target does not yet have the clocked continuation capability");
++    const fixture = await openContinuationFixture();
++    assert.deepEqual(fixture.contracts, ["0.1", "0.2"]);
++    await assert.rejects(fixture.age("never issued"), /did not issue/);
++    return await Promise.all(cases.map(async ([id, caseId]) => {
++      const entry = RESOURCE_CASES.find((candidate) => candidate.caseId === caseId);
++      assert.ok(entry, `the base has no deciding case for ${id}`);
++      const [result] = await runFamilyAssertions(entry, { families: { resources: omit ? withoutCapability : target } });
++      assert.ok(result);
++      return result;
++    }));
++  } finally {
++    await target.close();
++  }
++}
++
++test("clocked cursor capability registers independent deciding cases", async () => {
++  const plan = buildAssessmentPlan({ roles: ["resource-server"] });
++  for (const [id] of cases) {
++    assert.ok(plan.entries.some((entry) => entry.record.id === id && entry.kind !== "gap"), id);
++  }
++  const clean = await outcomes();
++  assert.deepEqual(clean.map(({ outcome }) => outcome), ["pass", "pass"], JSON.stringify(clean));
++  for (const [index, [, , fault]] of cases.entries()) {
++    const rows = await outcomes(fault);
++    assert.deepEqual(rows.map(({ outcome }, i) => outcome === (i === index ? "fail" : "pass")), [true, true], JSON.stringify(rows));
++  }
++  const unsupported = await outcomes(undefined, true);
++  for (const row of unsupported) {
++    assert.equal(row.outcome, "not-verified");
++    if (row.outcome !== "not-verified") continue;
++    assert.equal(row.cause, "target");
++    assert.match(row.missingInput, /openContinuationFixture/);
++  }
++});

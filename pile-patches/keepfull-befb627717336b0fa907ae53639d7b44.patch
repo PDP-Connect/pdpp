@@ -1,0 +1,285 @@
+diff --git a/packages/conformance-suite/src/harness/client-adapter.ts b/packages/conformance-suite/src/harness/client-adapter.ts
+index 21fac3ce..cbeb4325 100644
+--- a/packages/conformance-suite/src/harness/client-adapter.ts
++++ b/packages/conformance-suite/src/harness/client-adapter.ts
+@@ -306,6 +306,7 @@ export interface ClientFixture {
+ export interface ClientFixtureOptions extends ClientFixtureAuthorizationOptions {
+   readonly blobs?: readonly ClientFixtureBlob[];
+   readonly ownerHistoryToken?: string;
++  readonly rememberReferenceReplay?: boolean;
+   readonly records?: readonly ClientFixtureRecord[];
+ }
+ 
+@@ -1044,7 +1045,8 @@ async function startFixture(
+     queryBase,
+     options.sources ?? DEFAULT_SOURCES,
+     options.records,
+-    options.blobs
++    options.blobs,
++    options.rememberReferenceReplay
+   );
+   const requests: ClientRequest[] = [];
+   registerCapturedClientSession(() => requests.slice());
+diff --git a/packages/conformance-suite/src/harness/client-resources.ts b/packages/conformance-suite/src/harness/client-resources.ts
+index c132d483..184d885b 100644
+--- a/packages/conformance-suite/src/harness/client-resources.ts
++++ b/packages/conformance-suite/src/harness/client-resources.ts
+@@ -208,7 +208,8 @@ export function createFixtureResources(
+   base: string,
+   sources: readonly ClientFixtureSource[],
+   initialRecords: readonly ClientFixtureRecord[] = [DEFAULT_RECORD],
+-  initialBlobs: readonly ClientFixtureBlob[] = [DEFAULT_BLOB]
++  initialBlobs: readonly ClientFixtureBlob[] = [DEFAULT_BLOB],
++  rememberReferenceReplay = true
+ ) {
+   let records = structuredClone(initialRecords);
+   const blobs = structuredClone(initialBlobs);
+@@ -295,7 +296,7 @@ export function createFixtureResources(
+         const ref = object(data[field]);
+         if (ref && (deletions.get(target) ?? 0) > atRevision) {
+           data[field] = redactedReference(ref);
+-          withheld.add(identity(row));
++          if (rememberReferenceReplay) withheld.add(identity(row));
+         }
+       }
+       return [{ ...item.wire, data }];
+diff --git a/packages/conformance-suite/src/harness/families/resources.ts b/packages/conformance-suite/src/harness/families/resources.ts
+index ae5d66b5..d4fffa95 100644
+--- a/packages/conformance-suite/src/harness/families/resources.ts
++++ b/packages/conformance-suite/src/harness/families/resources.ts
+@@ -395,6 +395,21 @@ export interface ResourcesFamily extends ConformanceFamily<"resources", Resource
+    * target cannot expose those inputs and normal read/sync observations.
+    */
+   readonly openEvidenceProfile?: () => Promise<EvidenceProfileFixture>;
++  /**
++   * Identify an isolated source and instance with a declared resource_ref,
++   * a referring record, and an earlier independent sibling in sync order.
++   * The target must expose ordinary grant, owner delete and producer restore
++   * routes; it must not edit returned cursors or synthesize read responses.
++   */
++  readonly openReferenceSync?: () => Promise<{
++    readonly stream: string;
++    readonly targetStream: string;
++    readonly referenceField: string;
++    readonly instanceId: string;
++    readonly referringId: string;
++    readonly siblingId: string;
++    readonly targetId: string;
++  }>;
+   /**
+    * Open controls for an isolated, separated deployment. The ordinary resource URLs and bearers on
+    * this family must exercise the configured issuer over HTTP and support owner self-export and client
+diff --git a/packages/conformance-suite/src/harness/standins/resources.ts b/packages/conformance-suite/src/harness/standins/resources.ts
+index dbaf6fb3..7749c64b 100644
+--- a/packages/conformance-suite/src/harness/standins/resources.ts
++++ b/packages/conformance-suite/src/harness/standins/resources.ts
+@@ -102,6 +102,7 @@ export async function startResourceStandIn(
+     readonly revision?: RevisionFault;
+     readonly ownerFilter?: OwnerFilterFault;
+     readonly evidenceProfile?: EvidenceProfileFault;
++    readonly referenceSync?: "forgets-deletion-redaction";
+     readonly separated?: SeparatedResourceFault;
+   } = {}
+ ): Promise<ResourceStandIn> {
+@@ -126,6 +127,7 @@ export async function startResourceStandIn(
+     records,
+     blobs: [seeded.blob],
+     clock: () => issuerClock(),
++    rememberReferenceReplay: faults.referenceSync !== "forgets-deletion-redaction",
+     mintAccessToken: (grant, expires) => separated?.issue(grant, expires) ?? randomUUID(),
+   });
+   const ownerToken = randomBytes(24).toString("base64url");
+@@ -769,6 +771,15 @@ export async function startResourceStandIn(
+       return Promise.resolve();
+     },
+     openEvidenceProfile,
++    openReferenceSync: () => Promise.resolve({
++      stream: names.streams.primary,
++      targetStream: names.streams.related,
++      referenceField: "folder",
++      instanceId: names.instances.first,
++      referringId: names.records.blobbed,
++      siblingId: names.records.shared,
++      targetId: "f2",
++    }),
+     submitRecord,
+     controls: { ...peer.tokenLifecycle.controls, write },
+     grant: oauthGrant,
+diff --git a/packages/conformance-suite/src/tests/resource-family-sync.ts b/packages/conformance-suite/src/tests/resource-family-sync.ts
+index a26f08fd..5dd41ebe 100644
+--- a/packages/conformance-suite/src/tests/resource-family-sync.ts
++++ b/packages/conformance-suite/src/tests/resource-family-sync.ts
+@@ -6,6 +6,7 @@
+ import type { ResourcesFamily } from "../harness/families/resources.ts";
+ import type { PdppResponse } from "../harness/http.ts";
+ import type { FamilyCase } from "../harness/runner.ts";
++import { MissingFamilyInput } from "../harness/runner.ts";
+ import type { AssertionOutcome } from "../report/result.ts";
+ import { timeMarkers, tokenDisclosure } from "./record-continuation.ts";
+ import { lateInsert } from "./resource-family-horizon.ts";
+@@ -551,7 +552,90 @@ const sessionShape: FamilyCase<"resources"> = {
+   verdict: "per-record",
+ };
+ 
++const referenceReplay = defineCase("replays-reference-redacted-in-prior-session", ["RS-23c"], async (family) => {
++  if (!family.openReferenceSync) {
++    throw new MissingFamilyInput("target exposes no openReferenceSync: need a declared resource_ref, a source/instance fixture, and ordinary owner deletion and producer restoration");
++  }
++  const { stream, targetStream, instanceId, referenceField, referringId, siblingId, targetId } = await family.openReferenceSync();
++  const restore = input(family.submitRecord, "Ordinary producer restore of an independently read target");
++  const owner = input(family.ownerToken, "Owner bearer for the disposable fixture's deletion");
++  const grant = await grantOf(family, [
++    { name: stream, instanceIds: [instanceId], resources: [siblingId, referringId], fields: ["id", referenceField] },
++    { name: targetStream, instanceIds: [instanceId], fields: ["id", "name"] },
++  ]);
++  const seen = new Observation("Prior session redaction and following sync over one declared reference", true);
++  const path = `/streams/${encodeURIComponent(stream)}/records`;
++  const targetPath = `/streams/${encodeURIComponent(targetStream)}/records/${encodeURIComponent(targetId)}`;
++  const parentPath = `${path}/${encodeURIComponent(referringId)}`;
++  const detail = (url: string) => seen.get(family, url, { token: grant.token, query: { instance_id: instanceId } });
++  const originalParent = await detail(parentPath);
++  const originalTarget = await detail(targetPath);
++  const originalReference = object(object(object(originalParent.json).data)[referenceField]);
++  const originalTargetFields = object(object(originalTarget.json).data);
++  if (originalParent.status !== 200 || originalTarget.status !== 200 ||
++      originalReference.record_id !== targetId || originalReference.instance_id !== instanceId ||
++      originalReference.stream !== targetStream || originalReference.source_id !== family.fixture.sourceId ||
++      originalTargetFields.id !== targetId || typeof originalTargetFields.name !== "string") {
++    throw new MissingFamilyInput("An independently readable referring record and its resolved declared target");
++  }
++  const sync = (changes_since: string, limit: string, cursor?: string) => seen.get(family, path, {
++    token: grant.token, query: { changes_since, cursor, limit, order: "asc" },
++  });
++  const first = await sync("beginning", "1");
++  const cursor = object(first.json).next_cursor;
++  if (!decodedListReply(first) || object(first.json).has_more !== true ||
++      dataOf(first).length !== 1 || dataOf(first)[0]?.id !== siblingId || typeof cursor !== "string" || !cursor) {
++    throw new MissingFamilyInput("A first page containing only the independent sibling and a real continuation");
++  }
++
++  const deleted = await seen.get(family, targetPath, {
++    method: "DELETE", token: owner, query: { instance_id: instanceId },
++  });
++  const absent = await detail(targetPath);
++  input(deleted.status === 204 && absent.status === 404 && errorOf(absent).code === "not_found",
++    "A successful exact owner delete and a subsequent decoded missing-target response");
++  const terminal = await sync("beginning", "1", cursor);
++  const redactedRow = dataOf(terminal).find(({ id, instance_id }) => id === referringId && instance_id === instanceId);
++  const redacted = object(object(redactedRow?.data)[referenceField]);
++  const checkpoint = next(terminal);
++  if (!decodedListReply(terminal) || object(terminal.json).has_more !== false ||
++      redacted.redacted !== true || redacted.source_id !== family.fixture.sourceId || redacted.stream !== targetStream ||
++      Object.hasOwn(redacted, "record_id") || typeof checkpoint !== "string" || !checkpoint) {
++    throw new MissingFamilyInput("A terminal page that actually served the same record with its reference redacted after deletion");
++  }
++  const restored = await restore(instanceId, {
++    stream: targetStream, key: targetId, emitted_at: "2026-06-01T00:00:00Z",
++    data: { id: targetId, name: originalTargetFields.name },
++  });
++  const currentParent = await detail(parentPath);
++  const currentReference = object(object(object(currentParent.json).data)[referenceField]);
++  input(restored.status === 200 && object(restored.json).records_accepted === 1 &&
++      currentParent.status === 200 && currentReference.record_id === originalReference.record_id &&
++      currentReference.instance_id === originalReference.instance_id &&
++      currentReference.stream === originalReference.stream && currentReference.source_id === originalReference.source_id,
++    "The ordinary producer recreated the target and the unedited referring record regained its original projection");
++  const following = await sync(checkpoint, "1");
++  const followingRows = dataOf(following);
++  const replay = followingRows.find(({ id, instance_id }) => id === referringId && instance_id === instanceId);
++  const replayReference = object(object(replay?.data)[referenceField]);
++  seen.expect(true, "An independently visible target disappeared between pages and was restored; the untouched reference's original shape returned.", "", [
++    originalParent, originalTarget, first, deleted, absent, terminal, currentParent,
++  ]);
++  seen.expectDecision(resourceDecision(following,
++    () => object(following.json).has_more === false && followingRows.length === 1 &&
++      replayReference.record_id === originalReference.record_id &&
++      replayReference.instance_id === originalReference.instance_id &&
++      replayReference.source_id === originalReference.source_id &&
++      replayReference.stream === originalReference.stream,
++    "A decoded next session under the unchanged grant and original checkpoint",
++    decodedListReply(following)
++  ), "The next session replayed the previously redacted record even though the horizon projection returned to its original shape, without replaying the sibling.",
++     "The next session lost the previously redacted record, returned the wrong projection, or replayed its unaffected sibling.");
++  return seen.outcome();
++});
++
+ export const SYNC_CASES: readonly FamilyCase<"resources">[] = [
++  referenceReplay,
+   delta,
+   lateInsert,
+   terminalOnly,
+diff --git a/packages/conformance-suite/test/assessment-plan.test.ts b/packages/conformance-suite/test/assessment-plan.test.ts
+index b408f8e1..ebd79066 100644
+--- a/packages/conformance-suite/test/assessment-plan.test.ts
++++ b/packages/conformance-suite/test/assessment-plan.test.ts
+@@ -402,7 +402,7 @@ test("a sampled client case with no recorded examples cannot pass the record", (
+   assert.equal(verified.testedOn?.[0]?.exchanges[0]?.operation, "POST /token");
+ });
+ 
+-test("the assessment plan leaves 22 authorization-server, 71 resource-server and no client records without cases", () => {
++test("the assessment plan leaves 22 authorization-server, 70 resource-server and no client records without cases", () => {
+   // Before the bridge: 635 and 424. The bridge took them to 370 and 305; the family cases that
+   // decide records directly took them to 325 and 294. Reporting a MAY record with no case as optional took them to 280
+   // and 271. The second round of record groups (selection, request validation, metadata, grant shape, consent display,
+@@ -424,7 +424,8 @@ test("the assessment plan leaves 22 authorization-server, 71 resource-server and
+   // Producer writes, declaration revisions and owner filters decide twelve more resource-server records.
+   // Separated token authority and enforceable bindings give thirteen more records a deciding case.
+   // One current-default read cannot observe whether a later release changed the default.
+-  assert.equal(gaps("resource-server"), 71);
++  // The prior-session deletion-redaction replay example decides RS-23c.
++  assert.equal(gaps("resource-server"), 70);
+   assert.equal(gaps("client"), 0);
+ });
+ 
+diff --git a/packages/conformance-suite/test/capability-declaration-and-references.test.ts b/packages/conformance-suite/test/capability-declaration-and-references.test.ts
+new file mode 100644
+index 00000000..56646f91
+--- /dev/null
++++ b/packages/conformance-suite/test/capability-declaration-and-references.test.ts
+@@ -0,0 +1,46 @@
++// Copyright The PDP-Connect Contributors
++// SPDX-License-Identifier: Apache-2.0
++
++import assert from "node:assert/strict";
++import { test } from "node:test";
++import { assertionId, runFamilyAssertions } from "../src/harness/runner.ts";
++import { startResourceStandIn } from "../src/harness/standins/resources.ts";
++import { buildAssessmentPlan } from "../src/report/plan.ts";
++import type { AssertionResult } from "../src/report/result.ts";
++import { RESOURCE_CASES } from "../src/tests/resource-family.ts";
++
++const CASE_ID = "RS-23c/replays-reference-redacted-in-prior-session";
++const SIBLING_ID = "RS-8/continuation-token-on-the-terminal-page-only";
++
++test("reference replay is deliberate progress after an ordinary deletion and restoration", async () => {
++  const example = RESOURCE_CASES.find(({ caseId }) => caseId === CASE_ID);
++  const sibling = RESOURCE_CASES.find(({ caseId }) => caseId === SIBLING_ID);
++  assert.ok(example, "the base does not register the deletion-redaction replay case");
++  assert.ok(sibling);
++  const plan = buildAssessmentPlan({ roles: ["resource-server"] });
++  assert.equal(plan.entries.filter((entry) => entry.kind === "gap").length, 70);
++  assert.equal(plan.entries.find((entry) => entry.record.id === "RS-23c")?.kind, "cases");
++  const siblingRecord = sibling.requirements.find(({ id }) => id === "RS-8");
++  assert.ok(siblingRecord);
++
++  for (const mutates of [false, true]) {
++    const peer = await startResourceStandIn(undefined, undefined, mutates ? { referenceSync: "forgets-deletion-redaction" } : {});
++    try {
++      assert.ok(peer.openReferenceSync);
++      const [result]: readonly AssertionResult[] = await runFamilyAssertions(example, { families: { resources: peer } });
++      assert.equal(result?.outcome, mutates ? "fail" : "pass", JSON.stringify(result));
++      const controls: readonly AssertionResult[] = await runFamilyAssertions(sibling, { families: { resources: peer } });
++      const unaffected: AssertionResult | undefined = controls.find(({ caseId }) => caseId === assertionId(sibling, siblingRecord));
++      assert.equal(unaffected?.outcome, "pass", JSON.stringify(unaffected));
++      const { openReferenceSync: _open, ...withoutCapability } = peer;
++      const [unsupported]: readonly AssertionResult[] = await runFamilyAssertions(example, { families: { resources: withoutCapability } });
++      assert.equal(unsupported?.outcome, "not-verified");
++      if (unsupported?.outcome === "not-verified") {
++        assert.equal(unsupported.cause, "target");
++        assert.match(unsupported.missingInput, /openReferenceSync/);
++      }
++    } finally {
++      await peer.close();
++    }
++  }
++});

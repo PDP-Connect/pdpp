@@ -1,0 +1,176 @@
+diff --git a/packages/conformance-suite/src/report/assessment-text.ts b/packages/conformance-suite/src/report/assessment-text.ts
+index 06725476..e9d73a78 100644
+--- a/packages/conformance-suite/src/report/assessment-text.ts
++++ b/packages/conformance-suite/src/report/assessment-text.ts
+@@ -53,10 +53,14 @@ function gapLines(gap: View["roles"][number]["gaps"][number]): string[] {
+   return [
+     `NOT VERIFIED · ${gap.requirementId} · Core line ${gap.coreLine} · ${gap.basis}`,
+     `  Core: ${gap.coreText}`,
+-    ...gap.missingInputs.map((input) => `  Missing input (${who} must supply): ${input}`),
+-    gap.cause === "suite"
+-      ? "  Next step: A suite maintainer must add the missing case or observation; a target change alone cannot establish this duty."
+-      : "  Next step: Supply the named input using README.md or REVIEW.md, then rerun the assessment.",
++    ...(gap.attestation
++      ? [`  Statement: ${gap.attestation}; does not score a pass.`]
++      : [
++          ...gap.missingInputs.map((input) => `  Missing input (${who} must supply): ${input}`),
++          gap.cause === "suite"
++            ? "  Next step: A suite maintainer must add the missing case or observation; a target change alone cannot establish this duty."
++            : "  Next step: Supply the named input using README.md or REVIEW.md, then rerun the assessment.",
++        ]),
+     ...(gap.blockedBy.length > 0 ? [`  Blocked by: ${gap.blockedBy.join(", ")}`] : []),
+   ];
+ }
+diff --git a/packages/conformance-suite/src/report/assessment-view.ts b/packages/conformance-suite/src/report/assessment-view.ts
+index c4812f12..26f4cbc0 100644
+--- a/packages/conformance-suite/src/report/assessment-view.ts
++++ b/packages/conformance-suite/src/report/assessment-view.ts
+@@ -84,12 +84,13 @@ function assertionView(assertion: AssessedAssertion) {
+ const isRequiredLevel = (level: string) => !(level === "should" || level === "should-not" || level === "may");
+ 
+ /** A planned duty no case judged: it has no assertion to list, so the record names what is missing. */
+-function gapView({ record, basis, cause, missingInputs, blockedBy }: RecordAssessment) {
++function gapView({ record, basis, cause, missingInputs, blockedBy, attestation }: RecordAssessment) {
+   return {
+     requirementId: assessmentText(record.id),
+     coreLine: record.coreLine,
+     coreText: assessmentText(record.text),
+     basis,
++    ...(attestation && { attestation }),
+     cause: cause ?? "target",
+     missingInputs: missingInputs.map(assessmentText),
+     blockedBy: (blockedBy ?? []).map(assessmentText),
+diff --git a/packages/conformance-suite/src/report/publish.ts b/packages/conformance-suite/src/report/publish.ts
+index 128f7a30..fe351c3b 100644
+--- a/packages/conformance-suite/src/report/publish.ts
++++ b/packages/conformance-suite/src/report/publish.ts
+@@ -76,9 +76,20 @@ export function screenAssessment(
+   context: AttestationContext
+ ): AssessmentReport {
+   const screened = screenAttestations(report, statements, context);
+-  const closed = new Set(screened.slots.map(({ requirementId }) => requirementId));
++  const closed = new Map<string, (typeof screened.slots)[number]["label"]>();
++  for (const { requirementId, label } of screened.slots) {
++    if (!closed.has(requirementId) || label === "Attested — reviewed") {
++      closed.set(requirementId, label);
++    }
++  }
+   return {
+     ...screened.report,
++    records: screened.report.records.map((entry) => {
++      const attestation = closed.get(entry.record.id);
++      return attestation && entry.basis === "signed-statement" && entry.outcome === "not-verified"
++        ? { ...entry, attestation, missingInputs: [] }
++        : entry;
++    }),
+     counts: { ...report.counts, attested: report.records.filter((entry) => closed.has(entry.record.id)).length },
+     // A statement accepted for some slots still shows why it could not close the others.
+     refused: [
+diff --git a/packages/conformance-suite/src/report/result.ts b/packages/conformance-suite/src/report/result.ts
+index 2b474002..07b55017 100644
+--- a/packages/conformance-suite/src/report/result.ts
++++ b/packages/conformance-suite/src/report/result.ts
+@@ -33,7 +33,7 @@ import {
+   hasClauseCheck,
+ } from "../requirements/matrix.ts";
+ import { SUITE_SHA256 } from "../suite-identity.ts";
+-import type { RefusedStatement, SlotAttestation } from "./attestation.ts";
++import type { AttestationLabel, RefusedStatement, SlotAttestation } from "./attestation.ts";
+ import type { GovernanceReview } from "./governance-review.ts";
+ import { assessGovernanceReview } from "./governance-review.ts";
+ import type { AssessmentPlan, PlannedRecord } from "./plan.ts";
+@@ -141,6 +141,8 @@ export type RecordOutcome = "pass" | "fail" | "not-applicable" | "not-verified";
+ 
+ /** The one honest outcome of one in-scope Core record. */
+ export interface RecordAssessment {
++  /** Recorded only after the publication screen closes this statement slot. */
++  readonly attestation?: AttestationLabel;
+   /** How the outcome arose. `no-case` and `external-artifact` are Not verified before any case ran. */
+   readonly basis: "cases" | "no-case" | "signed-statement" | "external-artifact";
+   /** For Not verified: assertions that block the judgment, such as a failed version assertion. */
+@@ -309,8 +311,7 @@ export function assessRecords(
+ 
+ export function countRecords(
+   records: readonly RecordAssessment[],
+-  outOfScope: readonly RequirementRecord[],
+-  signedStatements: readonly SignedStatement[]
++  outOfScope: readonly RequirementRecord[]
+ ): AssessmentCounts {
+   const count = (outcome: RecordOutcome) => records.filter((r) => r.outcome === outcome).length;
+   const unverified = records.filter((r) => r.outcome === "not-verified");
+@@ -324,8 +325,8 @@ export function countRecords(
+       suite: unverified.filter((r) => r.cause === "suite").length,
+       target: unverified.filter((r) => r.cause !== "suite").length,
+     },
+-    attested: records.filter((r) => signedStatements.some(({ requirementIds }) => requirementIds.includes(r.record.id)))
+-      .length,
++    // Unscreened statements are input, not accepted evidence.
++    attested: 0,
+   };
+ }
+ 
+@@ -463,7 +464,7 @@ export function buildAssessmentReport({
+     signedStatements,
+     records,
+     outOfScope,
+-    counts: countRecords(records, outOfScope, signedStatements),
++    counts: countRecords(records, outOfScope),
+     exitCode: assessmentExitCode(
+       subject,
+       records.filter(({ record }) => isRequiredLevel(record.level))
+diff --git a/packages/conformance-suite/test/assessment-plan.test.ts b/packages/conformance-suite/test/assessment-plan.test.ts
+index f457ad86..9d4b4e1c 100644
+--- a/packages/conformance-suite/test/assessment-plan.test.ts
++++ b/packages/conformance-suite/test/assessment-plan.test.ts
+@@ -127,7 +127,7 @@ test("roles the subject does not claim are out of scope, and external actors nee
+   );
+ });
+ 
+-test("a signed statement is counted as attested but does not score a record", () => {
++test("a signed statement is not counted before screening and does not score a record", () => {
+   const plan = buildAssessmentPlan({ roles: inScopeRoles });
+   const slot = plan.entries.find(({ kind }) => kind === "statement-slot");
+   assert.ok(slot);
+@@ -141,6 +141,6 @@ test("a signed statement is counted as attested but does not score a record", ()
+   const report = assessPlan({ subject, plan, results: [], signedStatements: [statement] });
+   const row = report.records.find(({ record }) => record.id === slot.record.id);
+   assert.equal(row?.outcome, "not-verified");
+-  assert.equal(report.counts.attested, 1);
++  assert.equal(report.counts.attested, 0);
+   assert.equal(claimed("client").length > 0, true);
+ });
+diff --git a/packages/conformance-suite/test/report-publication.test.ts b/packages/conformance-suite/test/report-publication.test.ts
+index d8aeb090..0a66be13 100644
+--- a/packages/conformance-suite/test/report-publication.test.ts
++++ b/packages/conformance-suite/test/report-publication.test.ts
+@@ -46,6 +46,7 @@ const byCodeUnit = (a: string, b: string) => {
+   return a > b ? 1 : 0;
+ };
+ const EXECUTABLE_OBSERVATION_REQUIRED = /executable-observation-required/u;
++const ATTESTED_RECORD = /Statement: Attested, not reviewed; does not score a pass/u;
+ const ATTESTED_NOT_REVIEWED = /Attested, not reviewed/u;
+ const NOT_SCREENED = /Not screened/u;
+ const ASSESSMENT_INCOMPLETE_COUNT = /assessment incomplete \(\d+ Not verified/u;
+@@ -148,7 +149,11 @@ const signerKeys = keys();
+ const reviewerKeys = keys();
+ const pem = (key: ReturnType<typeof keys>["publicKey"]) => key.export({ type: "spki", format: "pem" }).toString();
+ const NOW = new Date("2026-12-01T00:00:00Z");
+-const verifier = ed25519Verifier({ "Operator Inc": pem(signerKeys.publicKey), Committee: pem(reviewerKeys.publicKey) });
++const verifier = ed25519Verifier(
++  { "Operator Inc": pem(signerKeys.publicKey), Committee: pem(reviewerKeys.publicKey) },
++  undefined,
++  { "Operator Inc": SUBJECT.party.id }
++);
+ 
+ function statement(requirementIds: readonly string[], overrides: Partial<AttestedStatement> = {}): AttestedStatement {
+   const body = {
+@@ -194,6 +199,9 @@ describe("a statement is screened before the report shows it", () => {
+     assert.equal(published.counts.attested, 1);
+     const record = published.records.find(({ record: r }) => r.id === slot.record.id);
+     assert.equal(record?.outcome, "not-verified");
++    assert.equal(record?.attestation, "Attested, not reviewed");
++    assert.deepEqual(record?.missingInputs, []);
++    assert.match(renderAssessmentText(published), ATTESTED_RECORD);
+     assert.equal(published.exitCode, 2);
+     assert.equal(published.counts.pass, report.counts.pass);
+   });

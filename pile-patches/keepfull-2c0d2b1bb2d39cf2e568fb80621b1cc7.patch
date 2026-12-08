@@ -1,0 +1,180 @@
+diff --git a/packages/conformance-suite/src/tests/family-registry.ts b/packages/conformance-suite/src/tests/family-registry.ts
+index 5ce83ba5..22c707b6 100644
+--- a/packages/conformance-suite/src/tests/family-registry.ts
++++ b/packages/conformance-suite/src/tests/family-registry.ts
+@@ -10,6 +10,7 @@ import { AUTHORIZATION_CASES } from "./authorization-family.ts";
+ import { HELD_DATA_FAMILY_CASES } from "./held-data-family.ts";
+ import { HOSTED_CLIENT_PROTOCOL_CASES } from "./hosted-client-protocol.ts";
+ import { RESOURCE_CASES } from "./resource-family.ts";
++import { SEPARATED_HANDLE_CASE } from "./resource-family-introspection.ts";
+ import { APPEND_ONLY_CONFLICT_CASE } from "./resource-family-append-only-conflict.ts";
+ import { EVIDENCE_PROFILE_SHAPE_CASE } from "./resource-family-evidence.ts";
+ import { OWNER_QUERY_CASES } from "./resource-family-owner-query.ts";
+@@ -23,7 +24,7 @@ import { TOKEN_LIFECYCLE_CASES } from "./token-family.ts";
+ export const FAMILY_CASES: { readonly [Kind in keyof FamilyAdapters]?: readonly FamilyCase<Kind>[] } = {
+   authorization: AUTHORIZATION_CASES,
+   heldData: [...HELD_DATA_FAMILY_CASES, ...HOSTED_CLIENT_PROTOCOL_CASES],
+-  resources: [...RESOURCE_CASES, ...OWNER_QUERY_CASES, EVIDENCE_PROFILE_SHAPE_CASE, APPEND_ONLY_CONFLICT_CASE],
++  resources: [...RESOURCE_CASES, ...OWNER_QUERY_CASES, EVIDENCE_PROFILE_SHAPE_CASE, APPEND_ONLY_CONFLICT_CASE, SEPARATED_HANDLE_CASE],
+   sourceArtifacts: SOURCE_ARTIFACT_CASES,
+   tokens: TOKEN_LIFECYCLE_CASES,
+ };
+diff --git a/packages/conformance-suite/src/tests/resource-family-introspection.ts b/packages/conformance-suite/src/tests/resource-family-introspection.ts
+index 72484295..373763d6 100644
+--- a/packages/conformance-suite/src/tests/resource-family-introspection.ts
++++ b/packages/conformance-suite/src/tests/resource-family-introspection.ts
+@@ -20,12 +20,14 @@ import { MissingFamilyInput } from "../harness/runner.ts";
+ import type { AssertionOutcome } from "../report/result.ts";
+ import {
+   decodedListReply,
++  decodedRecordReply,
+   defineCase,
+   errorOf,
+   grantOf,
+   input,
+   joinOutcomes,
+   Observation,
++  object,
+   observeLeg,
+   resourceDecision,
+ } from "./resource-family-kit.ts";
+@@ -402,6 +404,58 @@ const grantContext = defineCase(
+   }
+ );
+ 
++/**
++ * Bind the decision to a positive read of a real row, then remove its handle
++ * only from the cooperating AS's answer. Both server roles use real requests.
++ */
++export const SEPARATED_HANDLE_CASE = defineCase(
++  "separated-reads-need-introspected-bindings",
++  ["8.3-17a"],
++  async (family) => {
++    const facet = facetOf(family);
++    await control(family);
++    const client = refused(
++      await changedRead(family, "Client read missing an introspected handle", "binding-missing"),
++      "a grant whose instance is missing from the introspection bindings", GRANT_INVALID
++    );
++    const witness = new Observation("Owner record read with and without an introspected instance binding", true);
++    const owner = await observeLeg(witness, async () => {
++      const bearer = input(family.ownerToken, "Owner bearer for the record fixture");
++      const { instances, streams, records } = family.fixture.cast;
++      const path = `/streams/${encodeURIComponent(streams.primary)}/records/${encodeURIComponent(records.shared)}`;
++      const ownerRead = async () => {
++        const index = facet.requests().length;
++        const before = facet.calls().length;
++        const response = await witness.get(family, path, { token: bearer, query: { instance_id: instances.first } });
++        const inbound = facet.requests().slice(index).at(-1)?.inbound;
++        const calls = facet.calls().slice(before).filter((call) => call.inbound === inbound);
++        const call = onlyCall(witness, { calls, response }, "the owner read for the same stored instance");
++        input(call.kind === "owner" && call.active === true, "An active owner answer at the actual introspection boundary");
++        return response;
++      };
++      facet.advance(CACHE_SECONDS + 1);
++      const before = await ownerRead();
++      if (!decodedRecordReply(before, records.shared) || object(before.json).instance_id !== instances.first) {
++        throw new MissingFamilyInput("An authorized owner response proving this exact stored record and handle are present");
++      }
++      facet.answer(bearer, "binding-missing");
++      facet.advance(CACHE_SECONDS + 1);
++      const after = await ownerRead();
++      witness.expectDecision(
++        resourceDecision(
++          after,
++          () => after.status === 404 && errorOf(after).code === "not_found",
++          "A decoded refusal or returned record for the specifically withdrawn owner handle",
++          decodedRecordReply(after, records.shared)
++        ),
++        "The same owner could no longer read the stored record after its binding was removed.",
++        "The RS did not treat the omitted introspected owner handle as outside the owner scope."
++      );
++    });
++    return joinOutcomes([client, owner]);
++  }
++);
++
+ export const INTROSPECTION_CASES: readonly FamilyCase<"resources">[] = [
+   oneAuthenticatedCall,
+   cacheAgesOut,
+diff --git a/packages/conformance-suite/test/assessment-plan.test.ts b/packages/conformance-suite/test/assessment-plan.test.ts
+index 0ce630fc..e1cef59c 100644
+--- a/packages/conformance-suite/test/assessment-plan.test.ts
++++ b/packages/conformance-suite/test/assessment-plan.test.ts
+@@ -402,7 +402,7 @@ test("a sampled client case with no recorded examples cannot pass the record", (
+   assert.equal(verified.testedOn?.[0]?.exchanges[0]?.operation, "POST /token");
+ });
+ 
+-test("the assessment plan leaves 72 authorization-server, 141 resource-server and no client records without cases", () => {
++test("the assessment plan leaves 72 authorization-server, 140 resource-server and no client records without cases", () => {
+   // Before the bridge: 635 and 424. The bridge took them to 370 and 305; the family cases that
+   // decide records directly took them to 325 and 294. Reporting a MAY record with no case as optional took them to 280
+   // and 271. The second round of record groups (selection, request validation, metadata, grant shape, consent display,
+@@ -421,7 +421,8 @@ test("the assessment plan leaves 72 authorization-server, 141 resource-server an
+     buildAssessmentPlan({ roles: [role] }).entries.filter((entry) => entry.kind === "gap").length;
+   assert.equal(gaps("authorization-server"), 72);
+   // The owner-query family closes seventeen records, including both owner sync arms.
+-  assert.equal(gaps("resource-server"), 141);
++  // The separated-handle case directly observes the client and owner bindings (8.3-17a).
++  assert.equal(gaps("resource-server"), 140);
+   assert.equal(gaps("client"), 0);
+ });
+ 
+diff --git a/packages/conformance-suite/test/pdpp-suite-rs-blobs-extensions-lifecycle-1208e.test.ts b/packages/conformance-suite/test/pdpp-suite-rs-blobs-extensions-lifecycle-1208e.test.ts
+new file mode 100644
+index 00000000..221d62f6
+--- /dev/null
++++ b/packages/conformance-suite/test/pdpp-suite-rs-blobs-extensions-lifecycle-1208e.test.ts
+@@ -0,0 +1,52 @@
++// Copyright The PDP-Connect Contributors
++// SPDX-License-Identifier: Apache-2.0
++
++import assert from "node:assert/strict";
++import { test } from "node:test";
++import { runFamilyAssertions } from "../src/harness/runner.ts";
++import { buildAssessmentPlan } from "../src/report/plan.ts";
++import { FAMILY_CASES } from "../src/tests/family-registry.ts";
++import { bearer, behind, json } from "./fixtures/resource-front.ts";
++
++const RECORD = "8.3-17a";
++const CASE = "8.3-17a/separated-reads-need-introspected-bindings";
++
++test("the plan registers a direct separated-resource handle decision", () => {
++  const plan = buildAssessmentPlan({ roles: ["resource-server"] });
++  assert.ok(FAMILY_CASES.resources?.some(({ caseId }) => caseId === CASE));
++  const entry = plan.entries.find(({ record }) => record.id === RECORD);
++  assert.equal(entry?.kind === "declared" ? entry.underlying.kind : entry?.kind, "cases");
++});
++
++for (const fault of [false, true]) {
++  test(`an absent owner binding is not an invitation to serve the stored handle; fault: ${fault}`, async () => {
++    const testCase = FAMILY_CASES.resources?.find(({ caseId }) => caseId === CASE);
++    const sibling = FAMILY_CASES.resources?.find(({ requirements }) => requirements.some(({ id }) => id === "8.3-17b"));
++    assert.ok(testCase && sibling);
++    let changed = 0;
++    await behind(
++      (peer) => ({
++        edit: (exchange, answer) => {
++          const { streams, records, instances } = peer.fixture.cast;
++          if (
++            !(fault && answer.status === 404 && bearer(exchange) === peer.ownerToken &&
++              exchange.url.pathname.endsWith(`/streams/${streams.primary}/records/${records.shared}`))
++          ) return answer;
++          changed += 1;
++          return json({ ...answer, status: 200 }, {
++            object: "record", id: records.shared, stream: streams.primary, instance_id: instances.first,
++            data: { id: records.shared, title: "synthetic fallback to local handle" },
++          });
++        },
++      }),
++      async (family) => {
++        const [outcome] = await runFamilyAssertions(testCase, { families: { resources: family } });
++        assert.equal(outcome?.outcome, fault ? "fail" : "pass", JSON.stringify(outcome));
++        assert.equal(changed, fault ? 1 : 0);
++        const siblingResult = (await runFamilyAssertions(sibling, { families: { resources: family } }))
++          .find(({ caseId }) => caseId.endsWith("@8.3-17b"));
++        assert.equal(siblingResult?.outcome, "pass", JSON.stringify(siblingResult));
++      }
++    );
++  });
++}

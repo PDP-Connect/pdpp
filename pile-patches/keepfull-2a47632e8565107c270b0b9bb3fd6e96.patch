@@ -1,0 +1,304 @@
+diff --git a/packages/conformance-suite/src/harness/client-adapter.ts b/packages/conformance-suite/src/harness/client-adapter.ts
+index 21fac3ce..a0f0ef74 100644
+--- a/packages/conformance-suite/src/harness/client-adapter.ts
++++ b/packages/conformance-suite/src/harness/client-adapter.ts
+@@ -36,6 +36,7 @@ import type { HeldDataPassThrough } from "./held-data-pass-through.ts";
+ import type { LifecycleWireTrace } from "./lifecycle-wire-trace.ts";
+ import { closeLoopback, listenLoopback } from "./loopback.ts";
+ import type { ObserveLegacyTraining } from "./processing-profile.ts";
++import type { OrderedRecoveryFault } from "./owner-lifecycle.ts";
+ import { openStandInOwnerLifecycle } from "./standins/owner-lifecycle-adapter.ts";
+ import type { OwnerLifecycleFault } from "./standins/owner-lifecycle-faults.ts";
+ import { ownerLifecycleRoutes } from "./standins/owner-lifecycle-routes.ts";
+@@ -334,6 +335,7 @@ export interface CoreClientFixture extends ClientFixture {
+   readonly replaceSource: (source: ClientFixtureSource) => void;
+   readonly tokenLifecycle: TokenLifecycleStandIn & {
+     readonly ownerLifecycleFault: (fault?: OwnerLifecycleFault) => void;
++    readonly orderedRecoveryFault: (fault?: OrderedRecoveryFault) => void;
+   };
+ }
+ 
+@@ -1361,6 +1363,7 @@ async function startFixture(
+   const id = registration?.clientId ?? "fixture-client";
+   const secret = registration?.clientSecret;
+   let ownerLifecycleFault: OwnerLifecycleFault | undefined;
++  let orderedRecoveryFault: OrderedRecoveryFault | undefined;
+   const tokenLifecycle: CoreClientFixture["tokenLifecycle"] = {
+     kind: "tokens",
+     limits: [TOKEN_LIFECYCLE_MEMORY_LIMIT],
+@@ -1379,6 +1382,10 @@ async function startFixture(
+     },
+     ordinaryDetail: structuredClone(FIXTURE_SELECTION),
+     openOwnerLifecycle: () => openStandInOwnerLifecycle(startClientFixture, ownerLifecycleFault),
++    openLifecycleFaultFixture: () => openStandInOwnerLifecycle(startClientFixture, undefined, orderedRecoveryFault),
++    orderedRecoveryFault: (probe) => {
++      orderedRecoveryFault = probe;
++    },
+     ownerLifecycleFault: (probe) => {
+       ownerLifecycleFault = probe;
+     },
+diff --git a/packages/conformance-suite/src/harness/client-oauth.ts b/packages/conformance-suite/src/harness/client-oauth.ts
+index 0ddc9823..9c27a72b 100644
+--- a/packages/conformance-suite/src/harness/client-oauth.ts
++++ b/packages/conformance-suite/src/harness/client-oauth.ts
+@@ -53,6 +53,8 @@ export interface ClientFixtureAuthorizationOptions {
+   readonly mintAccessToken?: Parameters<typeof createFixtureGrants>[5];
+   readonly onTokenIssued?: (issuance: FixtureTokenIssuance) => void;
+   readonly ownerHistory?: Parameters<typeof createFixtureGrants>[4];
++  /** Test-only mutant for the stand-in's ordinary authorization-details parser. */
++  readonly acceptMixedRecoveryDetails?: true;
+   /** Offer RFC 9126 pushed requests (default true). Core makes PAR a SHOULD, so `false` models a server without it. */
+   readonly pushedRequests?: boolean;
+   readonly sources?: readonly ClientFixtureSource[];
+@@ -164,7 +166,10 @@ export function createFixtureAuthorization(
+     const detail = details?.[0];
+     // Core §7 permits one data-access detail without a companion binding.
+     // Core lifecycle recovery also requires a single detail with no other entries.
+-    if (!detail || details.length !== 1) {
++    if (!detail || (details.length !== 1 && !(
++      options.acceptMixedRecoveryDetails && detail.type === LIFECYCLE_RECOVERY
++      && details.length === 2 && details[1]?.type === DATA_ACCESS
++    ))) {
+       return;
+     }
+     if (detail.type === LIFECYCLE_RECOVERY) {
+diff --git a/packages/conformance-suite/src/harness/families/tokens.ts b/packages/conformance-suite/src/harness/families/tokens.ts
+index 23d8cffb..8ed1475e 100644
+--- a/packages/conformance-suite/src/harness/families/tokens.ts
++++ b/packages/conformance-suite/src/harness/families/tokens.ts
+@@ -3,7 +3,7 @@
+ 
+ import type { AssertionEvidence, AssertionOutcome } from "../../report/result.ts";
+ import type { ConformanceFamily, FamilyControls, StandInFamily } from "../family.ts";
+-import type { OwnerLifecycleFixture } from "../owner-lifecycle.ts";
++import type { OrderedRecoveryFixture, OwnerLifecycleFixture } from "../owner-lifecycle.ts";
+ 
+ export type TokenRoute =
+   | "GET AS metadata"
+@@ -233,6 +233,12 @@ export interface TokenLifecycleFamily extends ConformanceFamily<"tokens", TokenL
+   readonly observeOwnerErasureConfirmation?: (grantId: string) => Promise<OwnerErasureConfirmation | null>;
+   /** Open real owner actions, OAuth grants and independently captured history in a disposable namespace. */
+   readonly openOwnerLifecycle?: () => Promise<OwnerLifecycleFixture>;
++  /**
++   * A real target needs a disposable terminal-event fixture, operator restore/failover with safe
++   * history controls, trace correlation, and real recovery-only credentials for applicable probes.
++   * Prepare recovery and data selections via the ordinary OAuth route; return its unmodified reply.
++   */
++  readonly openLifecycleFaultFixture?: () => Promise<OrderedRecoveryFixture>;
+   /** A synthetic selection the adapter can arrange through normal OAuth. */
+   readonly ordinaryDetail: Readonly<Record<string, unknown>>;
+   /** Ordinary read with the token under the selected 0.1 contract. */
+diff --git a/packages/conformance-suite/src/harness/owner-lifecycle.ts b/packages/conformance-suite/src/harness/owner-lifecycle.ts
+index 293f6e34..40ac36b5 100644
+--- a/packages/conformance-suite/src/harness/owner-lifecycle.ts
++++ b/packages/conformance-suite/src/harness/owner-lifecycle.ts
+@@ -53,3 +53,10 @@ export type OwnerLifecycleFixture = LifecycleFixture & {
+ };
+ 
+ export type OwnerHistoryFixture = OwnerLifecycleFixture & { readonly ownerHistory: OwnerLifecycleHistory };
++
++export type OrderedRecoveryFault = "accept-mixed-recovery";
++
++/** A sibling of the owner lifecycle fixture; all replies are observed exchanges. */
++export type OrderedRecoveryFixture = OwnerLifecycleFixture & {
++  readonly prepareRecovery: (grantId: string, selection: "data" | "recovery" | "mixed") => Promise<PdppResponse>;
++};
+diff --git a/packages/conformance-suite/src/harness/standins/owner-lifecycle-adapter.ts b/packages/conformance-suite/src/harness/standins/owner-lifecycle-adapter.ts
+index 9499a93c..e8c7c4f9 100644
+--- a/packages/conformance-suite/src/harness/standins/owner-lifecycle-adapter.ts
++++ b/packages/conformance-suite/src/harness/standins/owner-lifecycle-adapter.ts
+@@ -10,7 +10,7 @@ import { FIXTURE_AS_PATHS, FIXTURE_SELECTION } from "../client-oauth.ts";
+ import { LIFECYCLE_RECOVERY, object } from "../client-selection.ts";
+ import type { PdppResponse } from "../http.ts";
+ import { request, requestCore } from "../http.ts";
+-import type { OwnerEndingScope, OwnerEndingSurface, OwnerLifecycleFixture } from "../owner-lifecycle.ts";
++import type { OrderedRecoveryFault, OrderedRecoveryFixture, OwnerEndingScope, OwnerEndingSurface, OwnerLifecycleFixture } from "../owner-lifecycle.ts";
+ import { ownerInstructionJournal } from "./owner-instruction-journal.ts";
+ import type { OwnerLifecycleFault } from "./owner-lifecycle-faults.ts";
+ import { OWNER_HISTORY_PREFIX } from "./owner-lifecycle-routes.ts";
+@@ -20,8 +20,9 @@ const iso = (time: number) => new Date(time).toISOString();
+ 
+ export async function openStandInOwnerLifecycle(
+   open: typeof startClientFixture,
+-  fault?: OwnerLifecycleFault
+-): Promise<OwnerLifecycleFixture> {
++  fault?: OwnerLifecycleFault,
++  orderedFault?: OrderedRecoveryFault
++): Promise<OrderedRecoveryFixture> {
+   let now = T0;
+   const directory = await mkdtemp(join(tmpdir(), "pdpp-owner-history-"));
+   const path = join(directory, "instructions");
+@@ -34,6 +35,7 @@ export async function openStandInOwnerLifecycle(
+       clock: () => now,
+       ownerHistory: { journal, fault: () => fault },
+       ownerHistoryToken: ownerToken,
++      ...(orderedFault === "accept-mixed-recovery" ? { acceptMixedRecoveryDetails: true } : {}),
+     });
+   } catch (error) {
+     await rm(directory, { recursive: true, force: true });
+@@ -144,6 +146,25 @@ export async function openStandInOwnerLifecycle(
+       }
+     },
+     issue,
++    prepareRecovery(grantId, selection) {
++      const verifier = randomBytes(32).toString("base64url");
++      const recovery = { type: LIFECYCLE_RECOVERY, grant_ids: [grantId] };
++      const details = selection === "data" ? [FIXTURE_SELECTION]
++        : selection === "recovery" ? [recovery] : [recovery, FIXTURE_SELECTION];
++      return request(peer.url, FIXTURE_AS_PATHS.par, {
++        method: "POST",
++        headers: { "Content-Type": "application/x-www-form-urlencoded" },
++        body: new URLSearchParams({
++          client_id: family.client.id,
++          redirect_uri: family.client.redirectUri,
++          response_type: "code",
++          code_challenge: createHash("sha256").update(verifier).digest("base64url"),
++          code_challenge_method: "S256",
++          state: randomBytes(16).toString("base64url"),
++          authorization_details: JSON.stringify(details),
++        }).toString(),
++      });
++    },
+     async recover(_clientId, ids) {
+       const reply = await exchange({ type: LIFECYCLE_RECOVERY, grant_ids: ids });
+       return { status: reply?.status ?? 0, body: reply?.json };
+diff --git a/packages/conformance-suite/src/tests/token-family.ts b/packages/conformance-suite/src/tests/token-family.ts
+index e3876a78..58cfa01d 100644
+--- a/packages/conformance-suite/src/tests/token-family.ts
++++ b/packages/conformance-suite/src/tests/token-family.ts
+@@ -3060,7 +3060,58 @@ const processingStopTime = defineCase("7-1822-0", "token-family-processing-stop-
+   )
+ );
+ 
++const mixedRecoveryDetails: FamilyCase<"tokens"> = {
++  caseId: "D3-4/mixed-recovery-details-after-ending",
++  family: "tokens",
++  requirements: requirementRecords(["D3-4"]),
++  async run(family) {
++    const fixture = await family.openLifecycleFaultFixture?.();
++    if (!fixture) {
++      throw new MissingFamilyInput("The target exposes no openLifecycleFaultFixture: disposable owner ending, safe history controls, correlated ordinary recovery requests and recovery tokens are needed.");
++    }
++    try {
++      const grant = await fixture.issue({});
++      if (!grant) {
++        throw new MissingFamilyInput("An issued disposable grant to end before exercising recovery.");
++      }
++      const history = fixture.ownerHistory;
++      if (!history?.reopenInstructions) {
++        throw new MissingFamilyInput("The target exposes no owner history reopen and independent instruction readback.");
++      }
++      if (!(await fixture.ownerEnd([grant.grantId], { [grant.grantId]: "delete" })).acknowledged) {
++        throw new MissingFamilyInput("An acknowledged owner deletion of the disposable grant.");
++      }
++      await history.reopenInstructions();
++      const persisted = await history.instruction(grant.grantId);
++      if (persisted.status !== 200 || !object(persisted.json).instruction) {
++        throw new MissingFamilyInput("Independent owner readback of the acknowledged instruction after reopening history.");
++      }
++      const recovery = await fixture.prepareRecovery(grant.grantId, "recovery");
++      const data = await fixture.prepareRecovery(grant.grantId, "data");
++      if (recovery.status !== 201 || data.status !== 201
++          || typeof object(recovery.json).request_uri !== "string" || typeof object(data.json).request_uri !== "string") {
++        throw new MissingFamilyInput("The target did not admit separately valid pure recovery and data-access preparations.");
++      }
++      const mixed = await fixture.prepareRecovery(grant.grantId, "mixed");
++      if (isNonDecision(mixed.status)) {
++        throw new MissingFamilyInput("No attributable OAuth decision for the mixed recovery/data preparation.");
++      }
++      const matched = mixed.status === 400 && object(mixed.json).error === "invalid_authorization_details";
++      const evidence = [{
++        source: "Ordinary OAuth pushed authorization request after owner deletion",
++        observation: `Owner history readback confirmed the stored instruction. Pure recovery and pure data requests returned HTTP 201; the mixed request returned HTTP ${mixed.status} ${matched ? "with" : "without the required combination of status and"} invalid_authorization_details.`,
++      }] as const;
++      return matched
++        ? { outcome: "pass", evidence }
++        : { outcome: "fail", detail: "Mixed recovery and data-access details were not refused with invalid_authorization_details.", evidence };
++    } finally {
++      await fixture.close();
++    }
++  },
++};
++
+ export const TOKEN_LIFECYCLE_CASES: readonly FamilyCase<"tokens">[] = [
++  mixedRecoveryDetails,
+   revocationStatus,
+   binding,
+   singleUseWindow,
+diff --git a/packages/conformance-suite/test/assessment-plan.test.ts b/packages/conformance-suite/test/assessment-plan.test.ts
+index b408f8e1..3a7ae959 100644
+--- a/packages/conformance-suite/test/assessment-plan.test.ts
++++ b/packages/conformance-suite/test/assessment-plan.test.ts
+@@ -402,7 +402,7 @@ test("a sampled client case with no recorded examples cannot pass the record", (
+   assert.equal(verified.testedOn?.[0]?.exchanges[0]?.operation, "POST /token");
+ });
+ 
+-test("the assessment plan leaves 22 authorization-server, 71 resource-server and no client records without cases", () => {
++test("the assessment plan leaves 21 authorization-server, 71 resource-server and no client records without cases", () => {
+   // Before the bridge: 635 and 424. The bridge took them to 370 and 305; the family cases that
+   // decide records directly took them to 325 and 294. Reporting a MAY record with no case as optional took them to 280
+   // and 271. The second round of record groups (selection, request validation, metadata, grant shape, consent display,
+@@ -420,7 +420,8 @@ test("the assessment plan leaves 22 authorization-server, 71 resource-server and
+   const gaps = (role: (typeof CORE_ROLES)[number]) =>
+     buildAssessmentPlan({ roles: [role] }).entries.filter((entry) => entry.kind === "gap").length;
+   // The current-authentication lifecycle write has a deciding case.
+-  assert.equal(gaps("authorization-server"), 22);
++  // D3-4 now has a deciding mixed recovery/data parser case with two positive controls.
++  assert.equal(gaps("authorization-server"), 21);
+   // Producer writes, declaration revisions and owner filters decide twelve more resource-server records.
+   // Separated token authority and enforceable bindings give thirteen more records a deciding case.
+   // One current-default read cannot observe whether a later release changed the default.
+diff --git a/packages/conformance-suite/test/capability-lifecycle-faults.test.ts b/packages/conformance-suite/test/capability-lifecycle-faults.test.ts
+new file mode 100644
+index 00000000..beb3be18
+--- /dev/null
++++ b/packages/conformance-suite/test/capability-lifecycle-faults.test.ts
+@@ -0,0 +1,48 @@
++// Copyright The PDP-Connect Contributors
++// SPDX-License-Identifier: Apache-2.0
++
++import assert from "node:assert/strict";
++import { test } from "node:test";
++import type { TokenLifecycleFamily } from "../src/harness/families/tokens.ts";
++import { runFamilyCase } from "../src/harness/runner.ts";
++import { startClientFixture } from "../src/harness/client-adapter.ts";
++import { TOKEN_LIFECYCLE_CASES } from "../src/tests/token-family.ts";
++
++function probe() {
++  const entry = TOKEN_LIFECYCLE_CASES.find(({ caseId }) => caseId === "D3-4/mixed-recovery-details-after-ending");
++  assert.ok(entry, "D3-4 must be registered");
++  return entry;
++}
++
++test("D3-4 rejects mixed details after a real terminal event while pure preparations stay admitted", async () => {
++  const peer = await startClientFixture();
++  try {
++    const family = peer.tokenLifecycle;
++    const clean = await runFamilyCase(probe(), { families: { tokens: family } });
++    assert.equal(clean.outcome, "pass", JSON.stringify(clean));
++    family.orderedRecoveryFault("accept-mixed-recovery");
++    // The case separately requires positive pure recovery and data-only sibling preparations.
++    // A refusal there is a missing setup input, not the D3-4 failure this fault must produce.
++    const broken = await runFamilyCase(probe(), { families: { tokens: family } });
++    assert.equal(broken.outcome, "fail", JSON.stringify(broken));
++  } finally {
++    await peer.close();
++  }
++});
++
++test("a target without the operator recovery fixture names the missing input", async () => {
++  const peer = await startClientFixture();
++  try {
++    const { openLifecycleFaultFixture, ...rest } = peer.tokenLifecycle;
++    assert.equal(typeof openLifecycleFaultFixture, "function");
++    const family: TokenLifecycleFamily = rest;
++    const result = await runFamilyCase(probe(), { families: { tokens: family } });
++    assert.equal(result.outcome, "not-verified");
++    if (result.outcome === "not-verified") {
++      assert.equal(result.cause, "target");
++      assert.match(result.missingInput, /openLifecycleFaultFixture.*recovery/);
++    }
++  } finally {
++    await peer.close();
++  }
++});

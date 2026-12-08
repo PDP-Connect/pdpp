@@ -1,0 +1,106 @@
+# RE-17 resource-server conformance gap review
+
+Base `4247d0571c86ba25ad0b66afcec2cc7cb06295d2`. Partial implementation: five target-dependent observations registered without probes, no verdict promotions, 25 suite-fixture gaps remain open. No locked Core, plan, target, or existing judgement changes.
+
+```diff
+diff --git a/packages/conformance-suite/src/tests/resource-family-re17.ts b/packages/conformance-suite/src/tests/resource-family-re17.ts
+new file mode 100644
+--- /dev/null
++++ b/packages/conformance-suite/src/tests/resource-family-re17.ts
+@@ -0,0 +1,45 @@
++// Copyright The PDP-Connect Contributors
++// SPDX-License-Identifier: Apache-2.0
++
++import type { FamilyCase } from "../harness/runner.ts";
++import { requirementRecord } from "../requirements/records/index.ts";
++
++const TARGET_INPUTS = [
++  [
++    "8.L2234a",
++    "filter-refusal-before-metadata",
++    "Exchange-correlated observation of 400 invalid_request and whether current SourceDeclaration/serving metadata was consulted before rejection.",
++  ],
++  [
++    "8.12-34",
++    "declared-owner-filtering",
++    "Declared optional owner filtering capability and attributable exact/range reply with known expected rows.",
++  ],
++  [
++    "8.L2236a",
++    "independent-owner-scope",
++    "Authorized synthetic owner context with independent subject, source, and connection controls and attributable replies.",
++  ],
++  [
++    "8.12-35",
++    "declared-owner-expansion",
++    "Declared optional owner expansion capability with current metadata and controlled owner expansion reply.",
++  ],
++  [
++    "8.L2247b",
++    "cursor-http-contract",
++    "Two supported selected PDPP-Version contracts in the assessed target and exchange-attributed same/cross-contract continuation verdicts.",
++  ],
++] as const;
++
++// Each record needs its own deciding observation. Do not borrow an outcome from a broader case.
++export const RE_17_TARGET_INPUT_CASES: readonly FamilyCase<"resources">[] = TARGET_INPUTS.map(
++  ([id, label, missingInput]): FamilyCase<"resources"> => ({
++    caseId: `${id}/re17-${label}`,
++    family: "resources",
++    requirements: [requirementRecord(id)],
++    async run() {
++      return { outcome: "not-verified", missingInput, cause: "target" };
++    },
++  })
++);
+diff --git a/packages/conformance-suite/src/tests/resource-family.ts b/packages/conformance-suite/src/tests/resource-family.ts
+--- a/packages/conformance-suite/src/tests/resource-family.ts
++++ b/packages/conformance-suite/src/tests/resource-family.ts
+@@ -8,3 +8,4 @@
+ import { READ_CASES } from "./resource-family-reads.ts";
++import { RE_17_TARGET_INPUT_CASES } from "./resource-family-re17.ts";
+ import { SUBJECT_CASES } from "./resource-family-subject.ts";
+ import { SYNC_CASES } from "./resource-family-sync.ts";
+@@ -16,3 +17,4 @@
+   ...BLOB_CASES,
+   ...SUBJECT_CASES,
++  ...RE_17_TARGET_INPUT_CASES,
+ ].map(judged);
+```
+
+| Record | Core line | Disposition | Deciding observation still needed |
+|---|---:|---|---|
+| `8.L2234a` | 2234 | `8.L2234a/re17-filter-refusal-before-metadata`; Not verified (target) | Exchange-correlated observation of 400 invalid_request and whether current SourceDeclaration/serving metadata was consulted before rejection. |
+| `8.L2234b` | 2234 | Not registered; suite gap | Paired attributable exact/range refusals for declared and undeclared fields/operators. |
+| `8.12-34` | 2234 | `8.12-34/re17-declared-owner-filtering`; Not verified (target) | Declared optional owner filtering capability and attributable exact/range reply with known expected rows. |
+| `8.L2235a` | 2235 | Not registered; suite gap | Otherwise-valid owner fixtures each varying a distinct unknown field, non-scalar field, or unsupported range shape and checking the decoded error. |
+| `8.L2236a` | 2236 | `8.L2236a/re17-independent-owner-scope`; Not verified (target) | Authorized synthetic owner context with independent subject, source, and connection controls and attributable replies. |
+| `8.L2236b` | 2236 | Not registered; suite gap | Matched owner/client fixture selecting a field absent from the client projection and observing the exact owner payload. |
+| `8.12-35` | 2239 | `8.12-35/re17-declared-owner-expansion`; Not verified (target) | Declared optional owner expansion capability with current metadata and controlled owner expansion reply. |
+| `8.L2241a` | 2241 | Not registered; suite gap | Declared vs undeclared range-field controls over the same synthetic dataset and decoded replies for each supported operator. |
+| `8.L2241b` | 2241 | Not registered; suite gap | Date and date-time boundary fixtures compared by calendar date/instant, with an otherwise-valid invalid-value control. |
+| `8.L2243a` | 2243 | Not registered; suite gap | Fixture with one structurally related but undeclared-for-expand relation and one declared expansion; attributable replies for both. |
+| `8.L2243b` | 2243 | Not registered; suite gap | Paired declared has_many and non-has_many cardinality controls isolating expand_limit. |
+| `8.L2243c` | 2243 | Not registered; suite gap | Synthetic same/cross-instance relation targets with distinguishable identities and attributable expanded rows. |
+| `8.L2245a` | 2245 | Not registered; suite gap | Owner list with known current cursor field, equal field values across instances/keys and exact ordered response. |
+| `8.L2245b` | 2245 | Not registered; suite gap | Frozen client sort field distinguished from changed current metadata and equal-sort instance/key tie fixtures. |
+| `8.L2245c` | 2245 | Not registered; suite gap | Distinct present, null, and absent fixture values with decoded order in applicable directions. |
+| `8.L2245d` | 2245 | Not registered; suite gap | Per-assertion separation of defaultOrder's no-sort key checks from unrelated frozen-sort checks. |
+| `8.L2245e` | 2245 | Not registered; suite gap | Multiple-instance incremental page sequence interleaving keyed tombstones with live records, in expected order. |
+| `8.L2245f` | 2245 | Not registered; suite gap | Controlled hidden-only timestamp changes around visible updates and paired transcript comparison including order. |
+| `8.L2245g` | 2245 | Not registered; suite gap | Equivalent timezone offsets and differing date/instant contrasts selected so textual and chronological order differ. |
+| `8.L2245h` | 2245 | Not registered; suite gap | Controlled valid, invalid, absent and null sort values in one attributable response. |
+| `8.L2247a` | 2247 | Not registered; suite gap | Same-context continuation plus per-dimension controls for omitted context dimensions, attributable independently. |
+| `8.L2247b` | 2247 | `8.L2247b/re17-cursor-http-contract`; Not verified (target) | Two supported selected PDPP-Version contracts in the assessed target and exchange-attributed same/cross-contract continuation verdicts. |
+| `8.L2247e` | 2247 | Not registered; suite gap | Independent full context contradiction/readback evidence; existing case aggregates page and changes_since outcomes. |
+| `8.L2249a` | 2249 | Not registered; suite gap | Controlled incremental transcript with both projected records and attributable valid tombstones for the same authorized dataset. |
+| `8.L2251a` | 2251 | Not registered; suite gap | Complete synthetic before/after visibility inventories and all pages closing the new visibility horizon. |
+| `8.L2251c` | 2251 | Not registered; suite gap | Separately attributable owner fields and resolved-view snapshots for the same controlled incremental visibility changes. |
+| `8.L2251d` | 2251 | Not registered; suite gap | Paired unchanged-projection and documented preceding-delete exception controls with independent expected outcomes. |
+| `8.L2253a` | 2253 | Not registered; suite gap | Same-token continuation plus independently attributed changes in each relevant context dimension, with input token excluded from binding. |
+| `8.L2253b` | 2253 | Not registered; suite gap | Same named owner view with independently observed resolution changing its field set and an attributable restart/rejection trace. |
+| `8.L2253c` | 2253 | Not registered; suite gap | Complete per-dimension changes_since mismatch outcomes; existing aggregate does not isolate owner effective scope, subject, and all query dimensions. |
+
+No existing case was widened: `resource-family-access.ts:373-391` checks refusals only for unknown filter fields/operators and cannot observe metadata consultation. `resource-family-reads.ts:422-468` merges no-sort and frozen-sort controls under one outcome, so transferring the aggregate would misattribute failures. `resource-family-sync.ts:283-369` checks some binding dimensions but aggregates page and sync outcomes and lacks the all-dimensions, version, and resolved owner-view evidence. Exact per-record registrations do not need CASE_JUDGEMENTS.
+
+Verification: all 30 catalogue ID/line pairs checked at the pin, new path absent on pinned GitHub, two exact registration preimages checked, five inert return-value fixtures passed with a fake dependency and a target proxy that rejects all access. Native package tests, typecheck and git apply --check were not run in this session. No endpoint calls, credentials, protected data, or fault execution.

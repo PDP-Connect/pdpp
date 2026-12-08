@@ -1,0 +1,162 @@
+diff --git a/packages/conformance-suite/src/tests/token-family.ts b/packages/conformance-suite/src/tests/token-family.ts
+--- a/packages/conformance-suite/src/tests/token-family.ts
++++ b/packages/conformance-suite/src/tests/token-family.ts
+@@ -16,6 +16,7 @@
+ import type { AssertionOutcome, AssessedAssertion } from "../report/result.ts";
+ import { requirementRecords } from "../requirements/records/index.ts";
+ import { judged } from "./case-judgements.ts";
++import { TOKEN_AU_11_CASES } from "./token-target-inputs-au-11.ts";
+ 
+ const BEARER_CHALLENGE = /^\s*Bearer\b/iu;
+ const BEARER_SCHEME = /^\s*Bearer\b(?<parameters>[\s\S]*?)(?=,\s*(?:Basic|Digest)\b|$)/iu;
+@@ -1339,6 +1340,7 @@
+   endedByExpiry,
+   bindingsKept,
+   inactiveBearer,
++  ...TOKEN_AU_11_CASES,
+ ].map((testCase) => {
+   const assessed = judged(testCase);
+   return assessed.caseId === "AS-44i/token-family-ended-grant-bindings-kept-while-erasure-is-owed"
+diff --git a/packages/conformance-suite/src/tests/token-target-inputs-au-11.ts b/packages/conformance-suite/src/tests/token-target-inputs-au-11.ts
+new file mode 100644
+--- /dev/null
++++ b/packages/conformance-suite/src/tests/token-target-inputs-au-11.ts
+@@ -0,0 +1,138 @@
++// Copyright The PDP-Connect Contributors
++// SPDX-License-Identifier: Apache-2.0
++
++import type { FamilyCase } from "../harness/runner.ts";
++import { requirementRecord } from "../requirements/records/index.ts";
++
++// These records need independently attributable observations of the stated
++// target boundary; an aggregate verdict about a nearby duty cannot decide them.
++export const TOKEN_AU_11_INPUTS = [
++  [
++    "S10-token-security-8",
++    "Normalized token issuance evidence linking a permitted non-expiring access token to its persisted expiration state and sanitized response fields.",
++  ],
++  [
++    "S10-token-security-9",
++    "Normalized introspection evidence linking a permitted non-expiring access token to its persisted expiration state and sanitized response fields.",
++  ],
++  [
++    "S10-token-security-10",
++    "Sanitized successful OAuth token-response header capture across supported exchange and package variants, plus evidence of pre-serialization header attachment.",
++  ],
++  [
++    "S10-token-security-11",
++    "Independent transaction evidence binding first successful authorization-code redemption to its durable consumption, without credential values.",
++  ],
++  [
++    "S10-token-security-12",
++    "Independent authorization-code terminal decision evidence with the stable OAuth error classification, without credential values.",
++  ],
++  [
++    "S10-token-security-12-mn",
++    "Independent authorization-code terminal decision and issuance inventory showing whether any additional token was created.",
++  ],
++  [
++    "S10-token-security-13",
++    "Sanitized successful refresh issuance evidence correlated with durable family membership and successor state.",
++  ],
++  [
++    "S10-token-security-14",
++    "Independently audited serialization evidence establishing the ordering of family termination and usable issuance.",
++  ],
++  [
++    "S10-token-security-15",
++    "Independently audited atomic persistence evidence for supersession and exactly one active family successor.",
++  ],
++  [
++    "S10-token-security-16",
++    "Independently correlated family termination, linked-access-token status, terminal OAuth decision and fresh-authorization evidence, without credential values.",
++  ],
++  [
++    "S10-token-security-17",
++    "Complete sanitized family-to-access-token inventory and aligned independently recorded introspection statuses after family termination on replay detection.",
++  ],
++  [
++    "S10-token-security-18",
++    "Sanitized authorization and token-response observation where all covered grants are Core data access and none continuous, without unrelated family verdicts.",
++  ],
++  [
++    "S10-token-security-19",
++    "Independently recorded grant read-window boundaries and correlated family-issued access evidence establishing whether the optional grant carriage stays within those boundaries.",
++  ],
++  [
++    "S10-token-security-20",
++    "Audited pre/post-upgrade token-binding inventory and migration evidence, without credential values.",
++  ],
++  [
++    "S10-token-security-21a",
++    "Audited pre/post-upgrade inventory of affected refresh families and grant- or package-bound bearer status, with values omitted.",
++  ],
++  [
++    "S10-token-security-21b",
++    "Independent evidence that fresh authorization is required after migration of an affected family, without credential values.",
++  ],
++  [
++    "S10-revocation-1",
++    "Deployed owner revocation affordance or independent owner-policy capability evidence for this optional operation.",
++  ],
++  [
++    "S10-revocation-2",
++    "Deployed AS security-ending capability or its independently reviewed ending and disposition evidence.",
++  ],
++  [
++    "S10-revocation-3",
++    "Deployed binding declaration or independent capability evidence for optional client-initiated credential revocation.",
++  ],
++  [
++    "S10-revocation-4",
++    "Independently correlated refresh-token family grant inventory and resulting grant and access-token ending evidence.",
++  ],
++  [
++    "S10-revocation-5",
++    "Independent access-token termination observation tied to revocation of that exact token, with values omitted.",
++  ],
++  [
++    "S10-revocation-6",
++    "Independent access-token revocation evidence correlated with covered grants and their refresh-family absence or presence.",
++  ],
++  [
++    "S10-revocation-7",
++    "Independent before/after inventory of the shared credential and unrelated grants in the affected connection.",
++  ],
++  [
++    "S10-revocation-8",
++    "Deployed OAuth binding capability declaration or independent observation of optional RFC 7009 support.",
++  ],
++  [
++    "S10-revocation-9",
++    "Independent deployed client disconnect affordance and RFC 7009 support evidence scoped to that affordance.",
++  ],
++  [
++    "S10-revocation-10",
++    "Independent evidence of deployed RFC 7009 support and captured successful RFC 8414 metadata showing the revocation endpoint member.",
++  ],
++  [
++    "S10-revocation-12a",
++    "Independent before/after evidence of read state and ending time for grants already ended before disposition recording.",
++  ],
++  [
++    "S10-revocation-12b",
++    "Independent before/after timestamps for an existing instruction when the disposition was recorded.",
++  ],
++  [
++    "S10-revocation-13",
++    "Independently classified sanitized disposition-validation decisions from the deployed RFC 7009 binding.",
++  ],
++  [
++    "S10-revocation-15",
++    "Independently correlated disposition and receipt audit evidence where a receipt time was not reported.",
++  ],
++] as const;
++
++/** One record per case; no authorization or revocation operation is performed. */
++export const TOKEN_AU_11_CASES: readonly FamilyCase<"tokens">[] = TOKEN_AU_11_INPUTS.map(([id, missingInput]) => ({
++  caseId: `${id}/token-family-au-11-target-input`,
++  family: "tokens",
++  requirements: [requirementRecord(id)],
++  run: async () => ({ outcome: "not-verified", cause: "target", missingInput }),
++}));
