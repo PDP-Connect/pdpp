@@ -2134,7 +2134,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     trigger: {
       kind: "core-condition",
       coreLine: 1650,
-      condition: "On learning of the instruction",
+      condition: "exercise processing authority issued before its effective time",
     },
   },
   {

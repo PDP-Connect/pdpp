@@ -312,7 +312,6 @@ const row = (recordId: string, coreLine: number, condition: string, evidence: Ev
   evidence,
 });
 const INAPPLICABLE: readonly DeclaredInapplicability[] = [
-  row("5.8-4-cl", 920, "A client meets a view URI it does not recognize.", [...NO_VIEW]),
   row("7.21-7", 1713, "A confidential client sends a lifecycle query.", [...PUBLIC_CLIENT]),
   row("7.21-8", 1713, "A lifecycle request presents a DPoP-bound token.", [...NO_DPOP]),
   row("7.21-12", 1715, "A lifecycle request carries a DPoP proof.", [...NO_DPOP]),
@@ -329,13 +328,13 @@ const INAPPLICABLE: readonly DeclaredInapplicability[] = [
   row(
     "7.18-21",
     1650,
-    "The client exercises processing authority issued before an erasure instruction's effective time.",
+    "exercise processing authority issued before its effective time",
     [...NO_PROCESSING]
   ),
-  row("CL-19b", 2638, "The client holds data only under a grant that carries a processing permission.", [
+  row("CL-19b", 2638, "data held only under a grant that carries a processing permission", [
     ...NO_PROCESSING,
   ]),
-  row("CL-26b", 2645, "The client exercises already-issued processing authority after effective erasure.", [
+  row("CL-26b", 2645, "Exercises already-issued processing authority after effective erasure", [
     ...NO_PROCESSING,
   ]),
   row("O9a-2", 2707, "A supported registered profile can supply valid processing authority", [...NO_PROCESSING]),
