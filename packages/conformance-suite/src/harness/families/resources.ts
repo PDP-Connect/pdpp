@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import type { Evidence } from "../../report/result.ts";
 import type { EvidenceProfileFixture } from "../evidence-profile-fixture.ts";
 import type { ConformanceFamily, FamilyControls, StandInFamily } from "../family.ts";
 import type { PdppResponse } from "../http.ts";
@@ -408,6 +409,12 @@ export interface ResourcesFamily extends ConformanceFamily<"resources", Resource
     readonly producerReportedConflict: boolean;
     readonly ownerBefore: boolean | null;
     readonly ownerAfter: boolean | null;
+    /** Redacted exchanges from the producer write and the independent owner surface. */
+    readonly exchanges?: {
+      readonly producer?: Evidence;
+      readonly ownerBefore?: Evidence;
+      readonly ownerAfter?: Evidence;
+    };
   } | null>;
   /**
    * Provision the pinned synthetic profile through a deployed evidence producer,
