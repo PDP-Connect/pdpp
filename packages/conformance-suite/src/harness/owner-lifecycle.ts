@@ -20,7 +20,12 @@ export interface OwnerLifecycleCapture {
   endingInventory?: () => Promise<PdppResponse>;
   /** Exact URLs without query strings. The configured deployment is the source of this binding. */
   readonly endpoints: Readonly<
-    Partial<Record<"inventory" | "instruction" | "securityEnd" | "read" | Exclude<OwnerHistoryView, "ending">, string>>
+    Partial<
+      Record<
+        "inventory" | "instruction" | "issuance" | "securityEnd" | "read" | Exclude<OwnerHistoryView, "ending">,
+        string
+      >
+    >
   >;
   /** Names the actual failure domains exercised by failNextInstructionWrite and reopenInstructions. */
   readonly instructionFailureDomains?: readonly string[];
@@ -79,15 +84,15 @@ export interface OwnerLifecycleHistory {
   /** Exercise a real failed instruction write at the storage boundary before acknowledgement. */
   failNextInstructionWrite?: () => Promise<void>;
   /**
-   * Read the stored record independently of the client response: { instruction?, firstReturnedAt?,
+   * Read the stored record independently of the client response: { grantId, instruction?, firstReturnedAt?,
    * reports }. Instruction and report members use Core's names. An absent instruction/return time
    * stays absent. Preserve event and recording times and report ordering.
    */
   instruction: (grantId: string) => Promise<PdppResponse>;
   /**
-   * Arrange a distinct grant for the same client and data under an implemented profile. Read the
-   * processing deadline independently from the issued authority and profile's cessation rule,
-   * for an erasure made at the current clock instant.
+   * Arrange a distinct grant for the same client and data under an implemented profile. The
+   * returned handle and proposed stop time are fixture inputs. A verdict also needs an
+   * independent issued-authority capture and a registered profile's cessation rule.
    */
   issueProcessingControl?: (readingGrant: LifecycleGrantFixture) => Promise<{
     readonly grantId: string;
@@ -113,7 +118,13 @@ export interface OwnerLifecycleHistory {
  * owner and history readbacks. Populate replies from observed exchanges or captured owner
  * content and preserve missing or unexpected fields. Use PreconditionFailed for unavailable inputs.
  */
-export type OwnerLifecycleFixture = LifecycleFixture & {
+export type OwnerLifecycleGrant = LifecycleGrantFixture & {
+  /** Captured ordinary OAuth token response carrying the immutable issued grant. */
+  readonly issuanceCapture?: PdppResponse;
+};
+
+export type OwnerLifecycleFixture = Omit<LifecycleFixture, "issue"> & {
+  readonly issue: (options: Parameters<LifecycleFixture["issue"]>[0]) => Promise<OwnerLifecycleGrant | null>;
   readonly ownerHistory?: OwnerLifecycleHistory;
   readonly now: () => number;
 };

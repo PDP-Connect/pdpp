@@ -10,7 +10,12 @@ import {
   requestUrlOnWire,
 } from "../harness/http.ts";
 import type { LifecycleGrantFixture } from "../harness/lifecycle-deployment.ts";
-import type { OwnerHistoryFixture, OwnerLifecycleFixture, OwnerLifecycleHistory } from "../harness/owner-lifecycle.ts";
+import type {
+  OwnerHistoryFixture,
+  OwnerLifecycleFixture,
+  OwnerLifecycleGrant,
+  OwnerLifecycleHistory,
+} from "../harness/owner-lifecycle.ts";
 import type { FamilyCase } from "../harness/runner.ts";
 import { MissingFamilyInput } from "../harness/runner.ts";
 import type { AssertionEvidence, AssertionOutcome } from "../report/result.ts";
@@ -53,6 +58,30 @@ export const decodedAnswer = (reply: PdppResponse) =>
 
 const ownerSources = new WeakMap<PdppResponse, { label: string; bound: boolean }>();
 
+function matchesEndpoint(reply: PdppResponse, endpoint: string | undefined) {
+  const actual = URL.parse(requestUrlOnWire(reply.evidence) ?? "");
+  const expected = URL.parse(endpoint ?? "");
+  return !!actual && !!expected && actual.origin === expected.origin && actual.pathname === expected.pathname;
+}
+
+export function issuedArtifact(fixture: OwnerHistoryFixture, grant: OwnerLifecycleGrant) {
+  const reply = grant.issuanceCapture;
+  if (
+    !(
+      reply?.status === 200 &&
+      matchesEndpoint(reply, fixture.ownerHistory.captures?.endpoints.issuance) &&
+      matchesCapturedResponse(reply, "POST") &&
+      body(reply).access_token === grant.accessToken
+    )
+  ) {
+    return;
+  }
+  const artifact = list(body(reply).authorization_details)
+    .map((detail) => object(detail.grant))
+    .find((entry) => entry.grant_id === grant.grantId && object(entry.client).client_id === grant.clientId);
+  return artifact ? { artifact, reply } : undefined;
+}
+
 function bindOwnerCapture(history: OwnerLifecycleHistory): OwnerLifecycleHistory {
   const { captures } = history;
   const endpoints = captures?.endpoints;
@@ -62,19 +91,16 @@ function bindOwnerCapture(history: OwnerLifecycleHistory): OwnerLifecycleHistory
     endpoint: string | undefined,
     method: string,
     label: string,
-    bearer?: string
+    binding?: { bearer?: string; grantId?: string }
   ) {
     const reply = await action;
-    const actual = URL.parse(requestUrlOnWire(reply.evidence) || "");
-    const expected = URL.parse(endpoint ?? "");
     const bound =
-      !!actual &&
-      !!expected &&
-      actual.origin === expected.origin &&
-      actual.pathname === expected.pathname &&
+      matchesEndpoint(reply, endpoint) &&
       !used.has(reply.evidence) &&
       matchesCapturedResponse(reply, method) &&
-      (bearer === undefined || requestHeaderOnWire(reply.evidence, "authorization") === `Bearer ${bearer}`);
+      (binding?.bearer === undefined ||
+        requestHeaderOnWire(reply.evidence, "authorization") === `Bearer ${binding.bearer}`) &&
+      (binding?.grantId === undefined || reply.status !== 200 || body(reply).grantId === binding.grantId);
     if (reply.evidence) {
       used.add(reply.evidence);
     }
@@ -103,10 +129,12 @@ function bindOwnerCapture(history: OwnerLifecycleHistory): OwnerLifecycleHistory
       };
     }),
     read: (grant) =>
-      captured(history.read(grant), endpoints?.read, "GET", "ordinary protected read", grant.accessToken),
+      captured(history.read(grant), endpoints?.read, "GET", "ordinary protected read", { bearer: grant.accessToken }),
     view: (view) => captured(history.view(view), endpoints?.[view], "GET", `owner ${view} display`),
     instruction: (id) =>
-      captured(history.instruction(id), endpoints?.instruction, "GET", "independent stored instruction history"),
+      captured(history.instruction(id), endpoints?.instruction, "GET", "independent stored instruction history", {
+        grantId: id,
+      }),
     securityEnd: (id, reason) =>
       captured(history.securityEnd(id, reason), endpoints?.securityEnd, "POST", "security ending"),
   };

@@ -222,3 +222,68 @@ test("the sent verdict and timing evidence survive a missing recovery input", as
   assert.equal(outcomes["C4-4"]?.outcome, "pass");
   assert.equal(outcomes["D5-4"]?.outcome, "not-verified");
 });
+
+test("duplicate controls cannot stand in for a second ending interface", async () => {
+  const outcomes = await runWithOwnerFixture("AS-41a", (fixture) => {
+    const history = fixture.ownerHistory;
+    const first = history?.endingSurfaces[0];
+    assert.ok(history && first);
+    return { ...fixture, ownerHistory: { ...history, endingSurfaces: [first, first] } };
+  });
+  assert.equal(outcomes["AS-41a"]?.outcome, "not-verified");
+  assert.ok(outcomes["AS-41a"].missingInput.includes("inventory"));
+});
+
+test("an asserted stop time cannot supply the processing witness", async () => {
+  const outcomes = await runWithOwnerFixture("AS-43a", (fixture) => {
+    const history = fixture.ownerHistory;
+    assert.ok(history?.captures);
+    return {
+      ...fixture,
+      ownerHistory: {
+        ...history,
+        issueProcessingControl: () =>
+          Promise.resolve({ grantId: "synthetic-grant", stopUseBy: "2027-01-01T01:00:00Z" }),
+        captures: { ...history.captures, processing: { supported: true, source: "Synthetic adapter claim" } },
+      },
+    };
+  });
+  assert.equal(outcomes["AS-43a"]?.outcome, "not-verified");
+  assert.ok(outcomes["AS-43a"].missingInput.includes("actual overlapping processing grant"));
+});
+
+test("stored instruction evidence must identify the grant whose history was requested", async () => {
+  const outcomes = await runWithOwnerFixture("P7-1", (fixture) => {
+    const history = fixture.ownerHistory;
+    assert.ok(history);
+    return {
+      ...fixture,
+      ownerHistory: { ...history, instruction: () => history.instruction("unrelated-synthetic-grant") },
+    };
+  });
+  assert.equal(outcomes["P7-1"]?.outcome, "not-verified");
+  assert.ok(outcomes["P7-1"].missingInput.includes("stored instruction history"));
+});
+
+test("owner keep terms require the actual issued grant as their independent comparison", async () => {
+  const outcomes = await runWithOwnerFixture("7.15-11", (fixture) => ({
+    ...fixture,
+    issue: async (options) => {
+      const grant = await fixture.issue(options);
+      if (!grant) {
+        return null;
+      }
+      return {
+        accessToken: grant.accessToken,
+        clientId: grant.clientId,
+        grantId: grant.grantId,
+        expiresAt: grant.expiresAt,
+        tokenExpiresAt: grant.tokenExpiresAt,
+        issuedGrant: grant.issuedGrant,
+      };
+    },
+  }));
+  assert.equal(outcomes["P1-1"]?.outcome, "pass");
+  assert.equal(outcomes["7.15-11"]?.outcome, "not-verified");
+  assert.ok(outcomes["7.15-11"].missingInput.includes("issued grant"));
+});

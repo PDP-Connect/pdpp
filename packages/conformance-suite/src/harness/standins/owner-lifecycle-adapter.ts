@@ -128,6 +128,7 @@ export async function openStandInOwnerLifecycle(
       expiresAt: typeof grant.expires_at === "string" ? Date.parse(grant.expires_at) : Number.POSITIVE_INFINITY,
       tokenExpiresAt: now + token.expires_in * 1000,
       issuedGrant: grant,
+      issuanceCapture: response,
     };
   };
 
@@ -176,6 +177,7 @@ export async function openStandInOwnerLifecycle(
         endingInventory: () => ownerRequest("inventory"),
         endpoints: {
           inventory: endpoint("inventory"),
+          issuance: new URL(FIXTURE_AS_PATHS.token, peer.url).href,
           read: new URL("/v1/streams/fixture_stream/records", peer.url).href,
           instruction: endpoint("instruction"),
           securityEnd: endpoint("security"),

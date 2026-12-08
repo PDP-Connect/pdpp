@@ -189,6 +189,7 @@ export function ownerLifecycleRoutes(owner: Owner, token: string, hasFault: HasF
       const [state] = scope;
       const instruction = id ? owner.storedInstruction(id) : undefined;
       oauthJson(response, 200, {
+        grantId: id,
         ...(instruction && {
           instruction: hasFault("extra-history-metadata")
             ? { ...instruction, audit: "synthetic instruction audit metadata" }

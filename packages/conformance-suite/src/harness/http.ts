@@ -375,6 +375,14 @@ async function readExchange(baseUrl: string, path: string, options: RequestOptio
   }
 }
 
+function parseJson(text: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return undefined;
+  }
+}
+
 /**
  * Perform a raw request for discovery, OAuth, or a version-negotiation oracle.
  * Ordinary Core RS operations use requestCore() so their evidence is scoped.
@@ -384,14 +392,6 @@ async function readExchange(baseUrl: string, path: string, options: RequestOptio
  * by hand — several negative oracles depend on sending exactly the parameter
  * form the spec names.
  */
-function parseJson(text: string): unknown {
-  try {
-    return JSON.parse(text);
-  } catch {
-    return undefined;
-  }
-}
-
 export async function request(baseUrl: string, path: string, options: RequestOptions = {}): Promise<PdppResponse> {
   const { url, headers, method, response, routes, body } = await readExchange(baseUrl, path, options);
   const text = new TextDecoder().decode(body);

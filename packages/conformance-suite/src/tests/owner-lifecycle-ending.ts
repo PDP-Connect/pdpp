@@ -17,6 +17,7 @@ import {
   immediateClocks,
   instruction,
   issue,
+  issuedArtifact,
   list,
   MINUTE,
   need,
@@ -147,30 +148,37 @@ const choices = ownerCase(
       decodedOwner(response)
     );
     const terms = object(a.keep);
-    const grant = object(active.issuedGrant);
+    const activeArtifact = issuedArtifact(fixture, active);
+    const consumedArtifact = issuedArtifact(fixture, consumed);
     const unbounded = object(b.keep);
     const coreReview = {
       "P1-1": observedRoster,
-      "7.15-11": observed(
-        terms.purpose === grant.purpose_code &&
-          typeof grant.purpose_code === "string" &&
-          terms.allowsNewUse === false &&
-          terms.independentRecipientDisclosure === false &&
-          typeof terms.ordinarySurvivingUse === "string" &&
-          ORDINARY_USE.test(terms.ordinarySurvivingUse) &&
-          USE_LIMIT.test(terms.ordinarySurvivingUse) &&
-          isDeepStrictEqual(terms.retention, grant.retention) &&
-          unbounded.purpose === object(consumed.issuedGrant).purpose_code &&
-          unbounded.allowsNewUse === false &&
-          unbounded.independentRecipientDisclosure === false &&
-          typeof unbounded.ordinarySurvivingUse === "string" &&
-          ORDINARY_USE.test(unbounded.ordinarySurvivingUse) &&
-          USE_LIMIT.test(unbounded.ordinarySurvivingUse) &&
-          unbounded.retention === null,
-        "Keep discloses each surviving purpose and the issued retention ceiling or its absence",
-        [response],
-        decodedOwner(response)
-      ),
+      "7.15-11":
+        activeArtifact && consumedArtifact
+          ? observed(
+              terms.purpose === activeArtifact.artifact.purpose_code &&
+                typeof activeArtifact.artifact.purpose_code === "string" &&
+                terms.allowsNewUse === false &&
+                terms.independentRecipientDisclosure === false &&
+                typeof terms.ordinarySurvivingUse === "string" &&
+                ORDINARY_USE.test(terms.ordinarySurvivingUse) &&
+                USE_LIMIT.test(terms.ordinarySurvivingUse) &&
+                isDeepStrictEqual(terms.retention, activeArtifact.artifact.retention) &&
+                unbounded.purpose === consumedArtifact.artifact.purpose_code &&
+                unbounded.allowsNewUse === false &&
+                unbounded.independentRecipientDisclosure === false &&
+                typeof unbounded.ordinarySurvivingUse === "string" &&
+                ORDINARY_USE.test(unbounded.ordinarySurvivingUse) &&
+                USE_LIMIT.test(unbounded.ordinarySurvivingUse) &&
+                unbounded.retention === null,
+              "Keep discloses each surviving purpose and the issued retention ceiling or its absence",
+              [activeArtifact.reply, consumedArtifact.reply, response],
+              decodedOwner(response)
+            )
+          : ({
+              outcome: "not-verified",
+              missingInput: "Captured OAuth token responses for each issued grant and its approved keep terms.",
+            } as const),
       "7.15-12": observed(
         labelledNotice(a.delete) && labelledNotice(b.delete),
         "Delete discloses scope, exceptions, delivery, use, and deletion duties",
@@ -241,6 +249,7 @@ const noDefault = ownerCase(
       !unboundCapture(inventory) &&
       listed.length === entryPoints.length &&
       new Set(listed.map(({ id }) => id)).size === listed.length &&
+      new Set(entryPoints.map(({ id }) => id)).size === listed.length &&
       entryPoints.every(
         (surface) => surface.id && listed.some(({ id, kind }) => id === surface.id && kind === surface.kind)
       );
