@@ -931,6 +931,9 @@ const metadataTruth = defineCase(
   ["8.L2045a", "8.L2046a"],
   async (family) => {
     const { instances, streams: names } = family.fixture.cast;
+    // Arrange the client grant before anything is judged, so a refused arrangement cannot discard a recorded violation.
+    const path = `/streams/${names.primary}/records`;
+    const grant = await grantOf(family, [{ name: names.primary, fields: ["id"], instanceIds: [instances.first] }]);
     const kinds = new Observation("pdpp_token_kinds_supported held against the token kinds the server accepts", true);
     const selfExport = new Observation(
       "pdpp_self_export_supported held against an owner-token read with no client grant",
@@ -967,8 +970,6 @@ const metadataTruth = defineCase(
     );
 
     // A client token reads through the client query endpoints, so the client kind must be listed.
-    const path = `/streams/${names.primary}/records`;
-    const grant = await grantOf(family, [{ name: names.primary, fields: ["id"], instanceIds: [instances.first] }]);
     const client = await kinds.get(family, path, { token: grant.token, query: { limit: "1" } });
     if (isNonDecision(client.status)) {
       kinds.unresolved("a client-token read through the client query endpoints");
