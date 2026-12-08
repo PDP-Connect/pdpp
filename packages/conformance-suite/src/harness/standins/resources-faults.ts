@@ -136,7 +136,61 @@ const servesAliasAs01: Fault = ({ exchange, forward, reply }) =>
     ? forward({ headers: { ...exchange.headers, "pdpp-version": "0.1" } })
     : undefined;
 
+// For the staged sync probe, corrupt only its deciding wire exchange; unrelated sync cases keep
+// the same fixture behavior. The synthetic row markers are only used inside this in-process stand-in.
+function horizonFault(id: ResourceFault): Fault {
+  return ({ exchange, names, reply }) => {
+    const body = parsed(reply);
+    const since = exchange.query.get("changes_since");
+    if (
+      !(isRecordsList(exchange.path) && since) ||
+      since === "beginning" ||
+      !Array.isArray(body.data) ||
+      reply.status !== 200
+    ) {
+      return;
+    }
+    const entries = body.data.map(object);
+    const title = (row: Record<string, unknown>) => object(row.data).title;
+    if (
+      id === "8.L2255a" &&
+      exchange.query.has("cursor") &&
+      entries.some((row) => title(row) === "Sync horizon before page one")
+    ) {
+      return withJson(reply, { ...body, data: entries.filter((row) => title(row) !== "Sync horizon before page one") });
+    }
+    if (!entries.some((row) => title(row) === "Sync horizon newly written record")) {
+      return;
+    }
+    const edited = entries.map((row) => {
+      if (id === "8.L2249a" && row.id === names.records.added) {
+        return { ...row, data: { ...object(row.data), body: "ungranted synthetic field" } };
+      }
+      if (id === "8.L2255e" && row.deleted === true) {
+        return { ...row, deleted: false };
+      }
+      if (id === "8.L2255f" && title(row) === "Sync horizon after page one") {
+        return { ...row, data: { ...object(row.data), title: "Sync horizon before page one" } };
+      }
+      return row;
+    });
+    if (id === "8.L2255d") {
+      return withJson(reply, {
+        ...body,
+        data: edited.filter((row) => title(row) !== "Sync horizon unchanged reinsertion"),
+      });
+    }
+    return withJson(reply, { ...body, data: id === "8.L2245e" ? edited.reverse() : edited });
+  };
+}
+
 export const FAULTS: Readonly<Record<ResourceFault, Fault>> = {
+  "8.L2255a": horizonFault("8.L2255a"),
+  "8.L2255d": horizonFault("8.L2255d"),
+  "8.L2255e": horizonFault("8.L2255e"),
+  "8.L2255f": horizonFault("8.L2255f"),
+  "8.L2249a": horizonFault("8.L2249a"),
+  "8.L2245e": horizonFault("8.L2245e"),
   // These faults act inside the owner's query engine, before a reply exists.
   "8.L2222b": () => undefined,
   "8.L2235a": () => undefined,
