@@ -5,6 +5,7 @@ import { isDeepStrictEqual } from "node:util";
 import { parse as parseLanguageTag } from "bcp-47";
 import type { Detail } from "../harness/client-selection.ts";
 import { DATA_ACCESS, LIFECYCLE_RECOVERY } from "../harness/client-selection.ts";
+import { FIXTURE_AS_PATHS } from "../harness/evidence-routes.ts";
 import { isNonDecision } from "../harness/http.ts";
 import type { FamilyCase } from "../harness/runner.ts";
 import { MissingFamilyInput } from "../harness/runner.ts";
@@ -20,6 +21,7 @@ import {
   defineAuthorizationCase,
   discovery,
   exchangeEvidence,
+  input,
   oauth,
   observed,
   plain,
@@ -28,6 +30,7 @@ import {
   reviewFrom,
   selection,
   shapeCase,
+  text,
   withExchangeEvidence,
 } from "./authorization-family-support.ts";
 import { PROCESSING_ABSENCE_RECORDS, processingAbsenceOutcomes } from "./authorization-profile-absence.ts";
@@ -48,6 +51,7 @@ const timeless = { name: FIXTURE.optional, fields: [FIXTURE.minimum] };
 const processing = "https://pdpp.dev/processing/ai_training";
 // A release permission the AS does not support (Core O7): the request for it must be refused, not granted ordinarily.
 const unsupportedRelease = "https://pdpp.dev/processing/unsupported-release";
+const TRAILING_SLASH = /\/$/u;
 const DATE_BOUND = /^\d{4}-\d{2}-\d{2}$/u;
 const INSTANT_BOUND = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?<fraction>\.\d+)?(?<zone>Z|[+-]\d{2}:\d{2})$/u;
 /** Core 7-1402-7: a bound has the type of its time_constraint, in the form that type names. */
@@ -82,7 +86,73 @@ async function sampledPurposeDecision(response: Response, allowed: boolean): Pro
 const MAY_PURPOSE_POLICY =
   "a MAY (reject a purpose_code under local policy) leaves acceptance and refusal both conformant, so no input makes either outcome a verdict; it stays separate from the MUST NOT of rejecting solely for a purpose outside Appendix A, which the case judges";
 
+const publicRegistration = defineAuthorizationCase(
+  ["6.R1041-1"],
+  "public-client-discovery-matches-registration-inventory",
+  async (family) => {
+    const inventory = input(
+      family.publicRegistrationInventory,
+      "An independently classified client registration inventory with synthetic private values"
+    );
+    const { clients, privateValues } = input(
+      await inventory(),
+      "The target's classified client registration inventory"
+    );
+    const byId = new Map(clients.map((client) => [client.id, client]));
+    input(
+      byId.size === clients.length &&
+        new Set(clients.map(({ kind }) => kind)).size === 4 &&
+        privateValues.length > 0 &&
+        privateValues.every((value) => value.length > 0),
+      "Separate public pre-registration, dynamic, owner-scoped and private registration controls with private values"
+    );
+    const response = await family.request(new Request(family.metadataUrl));
+    input(response.status === 200, "The issuer's public RFC 8414 discovery reply");
+    const document = record(await response.json().catch(() => undefined));
+    const issuer = typeof document.issuer === "string" ? URL.parse(document.issuer) : null;
+    const issuerPath = issuer?.pathname.replace(TRAILING_SLASH, "");
+    input(
+      issuer && new URL(FIXTURE_AS_PATHS.metadata + issuerPath, issuer).href === family.metadataUrl,
+      "RFC 8414 metadata attributable to the assessed issuer"
+    );
+    const entries = document.pdpp_pre_registered_public_clients;
+    input(entries !== undefined, "Public metadata publishing the pre-registered client field");
+    const rows = Array.isArray(entries) ? entries.map(record) : [];
+    const source = family.metadataUrl;
+    const hasPrivateValue = privateValues.some((value) =>
+      rows.some((entry) => Object.values(entry).some((member) => typeof member === "string" && member.includes(value)))
+    );
+    const allowedKeys = ["client_id", "client_name", "token_endpoint_auth_method"];
+    const malformed =
+      !Array.isArray(entries) ||
+      rows.some(
+        (entry) => Object.keys(entry).length !== allowedKeys.length || allowedKeys.some((key) => !text(entry[key]))
+      );
+    const classified = rows.map((entry) => byId.get(String(entry.client_id)));
+    const publishedPrivateClient = classified.some((client) => client && client.kind !== "pre-registered-public");
+    if (hasPrivateValue || malformed || publishedPrivateClient) {
+      return observed(
+        source,
+        false,
+        "",
+        "Public client discovery carries a non-public entry or private registration material."
+      );
+    }
+    input(
+      classified.length > 0 && classified.every((client) => client?.kind === "pre-registered-public"),
+      "Independent classification of each advertised client and a discovered public pre-registered control"
+    );
+    return observed(
+      source,
+      true,
+      "Every discovered client matches a public pre-registration. The dynamic, owner-scoped and private controls and private values are absent.",
+      ""
+    );
+  }
+);
+
 export const AUTHORIZATION_CASES: readonly FamilyCase<"authorization">[] = [
+  publicRegistration,
   shapeCase(
     // Core 8.4-3 (unknown detail types are rejected) is the same probe: an unsupported type inside the envelope.
     ["AS-1", "8.4-3"],

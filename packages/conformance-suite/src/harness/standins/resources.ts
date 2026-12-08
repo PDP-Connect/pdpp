@@ -123,7 +123,8 @@ export async function startResourceStandIn(
     QUERY_BASE,
     () => (declaration ? [declaration] : seeded.sources),
     () => records,
-    seeded.blob
+    seeded.blob,
+    faults.separated
   );
   const peer = await startClientFixture(undefined, undefined, undefined, undefined, {
     sources: seeded.sources,
@@ -173,8 +174,19 @@ export async function startResourceStandIn(
     throw error;
   });
 
+  const streamDetails = (streams: readonly ResourceStreamSelection[]) =>
+    streams.map((stream) => ({
+      name: stream.name,
+      fields: stream.fields,
+      instance_ids: stream.instanceIds,
+      ...(stream.resources ? { resources: stream.resources } : {}),
+      ...(stream.timeRange ? { time_range: stream.timeRange } : {}),
+    }));
+
   // Ordinary OAuth against the peer's authorization server: PAR, approval, code exchange.
-  async function oauthGrant(streams: readonly ResourceStreamSelection[]): Promise<ResourceGrant> {
+  async function oauthGrant(
+    selection: readonly ResourceStreamSelection[] | { readonly preset: string }
+  ): Promise<ResourceGrant> {
     const { client, metadataUrl } = peer.tokenLifecycle;
     const metadata = object(await (await fetch(metadataUrl)).json());
     const post = (endpoint: unknown, fields: Record<string, string>) =>
@@ -185,16 +197,11 @@ export async function startResourceStandIn(
       });
     const verifier = randomBytes(32).toString("base64url");
     const state = randomBytes(8).toString("base64url");
+    const { streams: _defaultStreams, ...ordinary } = peer.tokenLifecycle.ordinaryDetail;
     const detail = {
-      ...peer.tokenLifecycle.ordinaryDetail,
+      ...ordinary,
       source: { id: SOURCE_ID },
-      streams: streams.map((stream) => ({
-        name: stream.name,
-        fields: stream.fields,
-        instance_ids: stream.instanceIds,
-        ...(stream.resources ? { resources: stream.resources } : {}),
-        ...(stream.timeRange ? { time_range: stream.timeRange } : {}),
-      })),
+      ...("preset" in selection ? { selection_preset: selection.preset } : { streams: streamDetails(selection) }),
     };
     const pushed = await post(metadata.pushed_authorization_request_endpoint, {
       client_id: client.id,
@@ -235,7 +242,9 @@ export async function startResourceStandIn(
       throw new Error("The stand-in token response did not include an issued grant.");
     }
     const accessToken = token.access_token;
-    issued.set(accessToken, streams);
+    if (!("preset" in selection)) {
+      issued.set(accessToken, selection);
+    }
     issuedVersions.set(accessToken, String(object(grant.source_declaration).version));
     return { token: accessToken, grantId: String(grant.grant_id), issuedGrant: grant };
   }
@@ -840,6 +849,21 @@ export async function startResourceStandIn(
         delayNext: introspection.delayNext,
         unstoredInstance: introspection.unstoredInstance,
         clientTokenFormat: "self-contained-jwt",
+        grantFromPreset: (preset) => oauthGrant({ preset }),
+        publishPreset: (name, streams) => {
+          if (!declaration) {
+            throw new Error("The disposable source has no declaration.");
+          }
+          const next = {
+            ...declaration,
+            version: randomUUID(),
+            presets: { ...declaration.presets, [name]: streamDetails(streams) },
+          };
+          peer.replaceSource(next);
+          declaration = next;
+          clientReads.reset();
+          return Promise.resolve();
+        },
         revoke: ({ grantId }) => {
           peer.endGrant(grantId, "keep");
           return Promise.resolve();

@@ -63,6 +63,12 @@ export interface AuthorizationControls extends FamilyControls {
    * field a client can select. A target without this control leaves the empty-floor records (AS-51c) Not verified.
    */
   readonly declareEmptyRequiredFloor?: () => Promise<{ readonly stream: string; readonly field: string }>;
+  /** Provision an eligible nullable consent-time field and read its schema from the retained declaration. */
+  readonly declareNullableConsentTime?: () => Promise<{
+    readonly stream: string;
+    readonly field: string;
+    readonly schema: { readonly type: readonly string[]; readonly format: "date" | "date-time" };
+  } | null>;
   /** Independently supplied identifier selected by the owner for this client, when observable. */
   readonly identifierForElection?: (clientId: string) => Promise<string | null>;
   /** Replace the synthetic persisted state and report whether its reader accepted it. */
@@ -82,6 +88,16 @@ export interface AuthorizationPrivacyFinding {
   readonly status: "exercised" | "unverified";
   readonly timingMethod: string;
   readonly variants: readonly PrivateSelectionVariant[];
+}
+
+export interface PublicRegistrationInventory {
+  /** Independently read from the registration store, never from public discovery. */
+  readonly clients: readonly {
+    readonly id: string;
+    readonly kind: "pre-registered-public" | "dynamic" | "owner-scoped" | "private";
+  }[];
+  /** Synthetic private registration values. Compare locally and never copy them into the report. */
+  readonly privateValues: readonly string[];
 }
 
 export interface AuthorizationFamily extends ConformanceFamily<"authorization", AuthorizationControls> {
@@ -125,6 +141,8 @@ export interface AuthorizationFamily extends ConformanceFamily<"authorization", 
    * Without it a case cannot ask for a permission the AS accepts, so what the AS issues for one is Not verified.
    */
   readonly processingPermission?: string;
+  /** Classify every registration in the disposable issuer, including the private controls. */
+  readonly publicRegistrationInventory?: () => Promise<PublicRegistrationInventory | null>;
   readonly representativeSessions?: { readonly authorized: readonly string[]; readonly unauthorized: string };
   /** Ordinary OAuth exchanges. The adapter may connect to a deployment or dispatch in process. */
   readonly request: (request: Request) => Promise<Response>;
@@ -257,6 +275,8 @@ export const AUTHORIZATION_FAULTS = [
   "7-1379-7",
   "6.R1032-1",
   "5.R879-1",
+  "5.6-13",
+  "6.R1041-1",
   "S11-data-minimization-2",
   "6.R1286-1",
   "6.R1288-1",

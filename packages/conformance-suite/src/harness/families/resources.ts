@@ -239,6 +239,13 @@ export interface ResourceIntrospectionCall {
     readonly hasGrant: boolean;
     readonly streamNames?: readonly string[];
     readonly declarationVersion?: string;
+    /** Canonical digest of the received grant with extensions removed, for local comparison only. */
+    readonly coreGrantDigest?: string;
+    readonly grantId?: string;
+    readonly selectionPreset?: string;
+    readonly streamFields?: readonly { readonly name: string; readonly fields: readonly string[] }[];
+    /** Fixture extension values for in-process comparison only. Never put them in report evidence. */
+    readonly extensions?: Readonly<Record<string, unknown>>;
     readonly bindings: readonly {
       readonly source_id: string;
       readonly stream?: string;
@@ -286,6 +293,15 @@ export interface ResourceIntrospectionFacet {
   readonly clientTokenFormat?: "opaque" | "self-contained-jwt";
   /** Stall the next answer after validation starts, then change later answers to inactive. */
   delayNext?: (token: string, seconds: number) => void | Promise<void>;
+  /** Issue an ordinary grant by selecting a preset from the published declaration. */
+  readonly grantFromPreset?: (name: string) => Promise<ResourceGrant>;
+  /**
+   * Have the cooperating AS attach the supplied unrecognized URI and value to the resolved grant
+   * in introspection responses until restored. Capture the decoded value received by the RS.
+   */
+  readonly presentUnknownExtension?: (token: string, uri: string, value: unknown) => Promise<void> | void;
+  /** Publish a revision that replaces the named preset in the real source declaration. */
+  readonly publishPreset?: (name: string, streams: readonly ResourceStreamSelection[]) => Promise<void>;
   requests: () => readonly ResourceProtectedRequest[];
   /** Restore the original answer after a case changes a reusable fixture bearer. */
   restore?: (token: string) => void | Promise<void>;

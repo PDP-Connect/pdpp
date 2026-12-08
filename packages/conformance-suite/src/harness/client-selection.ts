@@ -60,6 +60,7 @@ export interface ClientFixtureSource {
 
 export interface ClientFixtureStream {
   readonly consentTime?: { readonly field: string; readonly type: TimeType };
+  readonly consentTimeNullable?: true;
   readonly cursorField?: string;
   /** The synthetic default stream resolves opaque view IDs to this field set. */
   readonly defaultViewFields?: readonly string[];

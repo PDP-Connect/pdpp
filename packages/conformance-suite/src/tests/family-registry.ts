@@ -23,7 +23,7 @@ import { OWNER_BINDING_LIST_CASE, SEPARATED_HANDLE_CASE } from "./resource-famil
 import { OWNER_FILTER_CASE } from "./resource-family-owner-filter.ts";
 import { OWNER_QUERY_CASES } from "./resource-family-owner-query.ts";
 import { PRODUCER_CASES } from "./resource-family-producer.ts";
-import { SEPARATED_RESOURCE_CASES } from "./resource-family-separated.ts";
+import { RESOURCE_GRANT_METADATA_CASES, SEPARATED_RESOURCE_CASES } from "./resource-family-separated.ts";
 import { TOKEN_LIFECYCLE_CASES } from "./token-family.ts";
 
 /**
@@ -46,6 +46,7 @@ export const FAMILY_CASES: { readonly [Kind in keyof FamilyAdapters]?: readonly 
     OWNER_BINDING_LIST_CASE,
     PROFILE_EVIDENCE_CASE,
     ...SEPARATED_RESOURCE_CASES,
+    ...RESOURCE_GRANT_METADATA_CASES,
     ...FAILURE_PROBE_CASES,
   ],
   sourceArtifacts: SOURCE_ARTIFACT_CASES,

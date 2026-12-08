@@ -21,6 +21,8 @@ export type SeparatedResourceFault =
   | "ignore-missing-owner-binding"
   | "ignore-unstored-client-binding"
   | "interpret-declaration-version"
+  | "resolve-live-preset"
+  | "interpret-unknown-extension"
   | "ignore-grant-version"
   | "ignore-http-version"
   | "accept-unknown-kind"
@@ -73,7 +75,8 @@ export function separatedClientReads(
   base: string,
   sources: () => readonly ClientFixtureSource[],
   records: () => readonly ClientFixtureRecord[],
-  blob: ClientFixtureBlob
+  blob: ClientFixtureBlob,
+  fault?: SeparatedResourceFault
 ) {
   const readers = new Map<string, ReturnType<typeof createFixtureResources>>();
   return {
@@ -97,6 +100,19 @@ export function separatedClientReads(
         resourceError(response, 404, "not_found");
         return;
       }
+      const preset =
+        fault === "resolve-live-preset" && grant.selection_preset
+          ? sources().find(({ id }) => id === grant.source.id)?.presets?.[grant.selection_preset]
+          : undefined;
+      const resolved = preset
+        ? {
+            ...grant,
+            streams: grant.streams.map((stream) => {
+              const fields = preset.find(({ name }) => name === stream.name)?.fields;
+              return Array.isArray(fields) ? { ...stream, fields } : stream;
+            }),
+          }
+        : grant;
       const key = JSON.stringify([grant.grant_id, bindings]);
       let reader = readers.get(key);
       if (!reader) {
@@ -116,7 +132,7 @@ export function separatedClientReads(
         reader = createFixtureResources(base, sources(), stored, blobs);
         readers.set(key, reader);
       }
-      reader.serve(url, path, grant, response);
+      reader.serve(url, path, resolved, response);
     },
   };
 }

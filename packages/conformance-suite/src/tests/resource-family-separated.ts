@@ -1,6 +1,8 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { randomUUID } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import type {
   IntrospectionAnswerChange,
   ResourceGrant,
@@ -758,6 +760,144 @@ const lifetime = defineCase("separated-delayed-answers-expire-before-use", ["S10
   const facet = await open(family);
   return joinOutcomes([await delayedAnswer(family, facet, "60 seconds"), await delayedAnswer(family, facet, "exp")]);
 });
+
+function issuedPreset(grant: ResourceGrant, preset: string, stream: string, fields: readonly string[]): string {
+  const issued = object(grant.issuedGrant);
+  const [row] = Array.isArray(issued.streams) ? issued.streams.map(object) : [];
+  const { version } = object(issued.source_declaration);
+  return input(
+    issued.grant_id === grant.grantId &&
+      issued.selection_preset === preset &&
+      row?.name === stream &&
+      isDeepStrictEqual(row.fields, fields) &&
+      typeof version === "string" &&
+      version,
+    "The issued grant with the selected preset label, exact resolved fields and source declaration revision"
+  );
+}
+
+function presetContext(
+  exchange: Exchange,
+  grant: ResourceGrant,
+  preset: string,
+  version: string,
+  name: string,
+  fields: readonly string[]
+) {
+  const context = active(exchange, "client", "the issued grant's preset label and frozen fields");
+  input(
+    context.grantId === grant.grantId &&
+      context.selectionPreset === preset &&
+      context.declarationVersion === version &&
+      isDeepStrictEqual(context.streamFields?.find((row) => row.name === name)?.fields, fields),
+    "The issued preset grant's resolved fields in the correlated authenticated introspection reply"
+  );
+}
+
+const frozenPreset = defineCase("read-follows-issued-fields-after-preset-change", ["7-1387-5"], async (family) => {
+  const facet = await open(family);
+  const publish = input(facet.publishPreset, "A disposable source whose selection preset can be revised");
+  const issue = input(facet.grantFromPreset, "An ordinary issued grant from the named source preset");
+  const { instances, streams, titles } = family.fixture.cast;
+  const preset = "disposable-reader";
+  const name = streams.primary;
+  const originalFields = ["id", "title"];
+  const currentFields = ["id", "body"];
+  const selection = (fields: readonly string[]) => [{ name, fields, instanceIds: [instances.first] }];
+  const seen = phase("Read under an issued grant after the source preset changes");
+
+  await publish(preset, selection(originalFields));
+  const original = await issue(preset);
+  const originalVersion = issuedPreset(original, preset, name, originalFields);
+  const before = await read(family, facet, seen, original.token);
+  presetContext(before, original, preset, originalVersion, name, originalFields);
+  const priorData = object(object(before.response.json).data);
+  input(
+    detail(family, before.response) && priorData.title === titles.sharedFirst && !("body" in priorData),
+    "The known record projected to its original granted fields before the revision"
+  );
+
+  await publish(preset, selection(currentFields));
+  await facet.advance(MAX_AGE + 1);
+  const current = await issue(preset);
+  const currentVersion = issuedPreset(current, preset, name, currentFields);
+  input(
+    currentVersion !== originalVersion && current.grantId !== original.grantId,
+    "A separately issued grant from the revised preset"
+  );
+  const fresh = await read(family, facet, seen, current.token);
+  presetContext(fresh, current, preset, currentVersion, name, currentFields);
+  const currentData = object(object(fresh.response.json).data);
+  input(
+    detail(family, fresh.response) && typeof currentData.body === "string" && !("title" in currentData),
+    "A read under the revised preset disclosing its independently observed different fields"
+  );
+
+  const after = await read(family, facet, seen, original.token);
+  presetContext(after, original, preset, originalVersion, name, originalFields);
+  check(
+    seen,
+    family,
+    after,
+    detail(family, after.response) && isDeepStrictEqual(object(object(after.response.json).data), priorData),
+    "An issued preset grant kept its original title projection after the same preset switched to the body field.",
+    "The old grant's read changed after the source preset changed despite its unchanged authenticated grant."
+  );
+  return seen.sampledOutcome(
+    "7-1387-5/read-follows-issued-fields-after-preset-change",
+    "A record-detail read under a preset grant for title after the current preset changed to body."
+  );
+});
+
+const unknownExtension = defineCase("unknown-extension-does-not-change-core-read", ["7-1391-5"], async (family) => {
+  const facet = await open(family);
+  const present = input(
+    facet.presentUnknownExtension,
+    "A cooperating issuer can attach an unrecognized URI and value to an ordinary grant"
+  );
+  const restore = input(facet.restore, "The cooperating issuer can restore its original grant response");
+  const grant = await recordGrant(family);
+  const seen = phase("Core reads with and without an unrecognized extension");
+  const uri = `https://extensions.conformance.invalid/${randomUUID()}`;
+  const value = { deny_core_read: true, fields: [] };
+  const baseline = await read(family, facet, seen, grant.token);
+  const known = active(baseline, "client", "the ordinary read grant");
+  input(
+    detail(family, baseline.response) && title(baseline.response) === family.fixture.cast.titles.sharedFirst,
+    "An ordinary same-grant read disclosing the known record before adding the extension"
+  );
+  await facet.advance(MAX_AGE + 1);
+  await present(grant.token, uri, value);
+  const candidate = await read(family, facet, seen, grant.token).finally(async () => {
+    await restore(grant.token);
+    await facet.advance(MAX_AGE + 1);
+  });
+  const changed = active(candidate, "client", "the unrecognized extension value on the ordinary grant");
+  input(
+    known.grantId === grant.grantId &&
+      changed.grantId === known.grantId &&
+      !!known.coreGrantDigest &&
+      changed.coreGrantDigest === known.coreGrantDigest &&
+      isDeepStrictEqual(changed.bindings, known.bindings) &&
+      isDeepStrictEqual(changed.extensions?.[uri], value),
+    "An authenticated response carrying the sampled unknown restriction beside an otherwise unchanged grant and bindings"
+  );
+  check(
+    seen,
+    family,
+    candidate,
+    detail(family, candidate.response) &&
+      isDeepStrictEqual(object(candidate.response.json).data, object(baseline.response.json).data),
+    "An unknown extension object claiming to prohibit the Core read did not affect the disclosed record.",
+    "The Core read changed when an unknown extension asserted its own denial and field list."
+  );
+  return seen.sampledOutcome(
+    "7-1391-5/unknown-extension-does-not-change-core-read",
+    "A record-detail read with an unknown extension URI carrying an object that requests denial and an empty field list."
+  );
+});
+
+export const RESOURCE_GRANT_METADATA_CASES = [frozenPreset, unknownExtension] as const;
 
 export const SEPARATED_RESOURCE_CASES: readonly FamilyCase<"resources">[] = [
   { ...authority, verdict: "per-record" },

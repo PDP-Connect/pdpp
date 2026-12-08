@@ -1,0 +1,91 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { runFamilyAssertions } from "../src/harness/runner.ts";
+import { createAuthorizationStandIn } from "../src/harness/standins/authorization.ts";
+import { startResourceStandIn } from "../src/harness/standins/resources.ts";
+import { AUTHORIZATION_CASES } from "../src/tests/authorization-family.ts";
+import { FAMILY_CASES } from "../src/tests/family-registry.ts";
+import { RESOURCE_GRANT_METADATA_CASES } from "../src/tests/resource-family-separated.ts";
+
+const MISSING_AS_INPUT = /nullable .* field|classified client registration inventory/u;
+const MISSING_RS_INPUT = /selection preset can be revised|attach an unrecognized URI/u;
+
+for (const [id, sibling] of [
+  ["5.6-13", "5.R879-1"],
+  ["6.R1041-1", "7-1692-0"],
+] as const) {
+  test(`${id} decides the captured owner or discovery exchange`, async () => {
+    const find = (record: string) => {
+      const scenario = AUTHORIZATION_CASES.find(({ requirements }) =>
+        requirements.some((requirement) => requirement.id === record)
+      );
+      assert.ok(scenario && FAMILY_CASES.authorization?.includes(scenario));
+      return scenario;
+    };
+    const peer = createAuthorizationStandIn();
+    const probe = find(id);
+    const check = async (scenario = probe, authorization = peer) => {
+      const results = await runFamilyAssertions(scenario, { families: { authorization } });
+      return results.find(({ caseId }) => caseId.endsWith(`@${id}`)) ?? results[0];
+    };
+    const clean = await check();
+    assert.equal(clean?.outcome, "pass", JSON.stringify(clean));
+
+    peer.fault(id);
+    const broken = await check();
+    assert.equal(broken?.outcome, "fail", JSON.stringify(broken));
+    const siblingResults = await runFamilyAssertions(find(sibling), { families: { authorization: peer } });
+    const other = siblingResults.find(({ caseId }) => caseId.endsWith(`@${sibling}`)) ?? siblingResults[0];
+    assert.equal(other?.outcome, "pass", JSON.stringify(other));
+
+    const { publicRegistrationInventory: _inventory, ...absent } = createAuthorizationStandIn();
+    const { declareNullableConsentTime: _declaration, ...controls } = absent.controls;
+    const missing = await check(probe, { ...absent, controls });
+    assert.equal(missing?.outcome, "not-verified", JSON.stringify(missing));
+    assert.equal(missing.cause, "target");
+    assert.match(missing.missingInput, MISSING_AS_INPUT);
+  });
+}
+
+const [preset, extension] = RESOURCE_GRANT_METADATA_CASES;
+for (const [probe, sibling, fault] of [
+  [preset, extension, "resolve-live-preset"],
+  [extension, preset, "interpret-unknown-extension"],
+] as const) {
+  test(`${probe.caseId} reports only the altered read`, async (t) => {
+    assert.ok(FAMILY_CASES.resources?.includes(probe));
+    const clean = await startResourceStandIn();
+    t.after(clean.close);
+    const run = (scenario = probe, resources = clean) => runFamilyAssertions(scenario, { families: { resources } });
+    const [passing] = await run();
+    assert.equal(passing?.outcome, "pass", JSON.stringify(passing));
+    assert.ok(
+      passing.testedOn?.some(({ exchanges }) => exchanges.length > 0),
+      JSON.stringify(passing)
+    );
+
+    const broken = await startResourceStandIn(undefined, undefined, { separated: fault });
+    t.after(broken.close);
+    const [failed] = await run(probe, broken);
+    assert.equal(failed?.outcome, "fail", JSON.stringify(failed));
+    const [other] = await run(sibling, broken);
+    assert.equal(other?.outcome, "pass", JSON.stringify(other));
+
+    const open = clean.openSeparatedResources;
+    assert.ok(open);
+    const absent = {
+      ...clean,
+      async openSeparatedResources() {
+        const { publishPreset: _preset, presentUnknownExtension: _extension, ...facet } = await open();
+        return facet;
+      },
+    };
+    const [missing] = await runFamilyAssertions(probe, { families: { resources: absent } });
+    assert.equal(missing?.outcome, "not-verified", JSON.stringify(missing));
+    assert.equal(missing.cause, "target");
+    assert.match(missing.missingInput, MISSING_RS_INPUT);
+  });
+}

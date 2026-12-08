@@ -12,7 +12,7 @@
 // the same grant the authorization server holds, so for an answer that was not changed the store
 // enforces it; the front enforces a changed answer itself, before any data is served.
 
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { createServer } from "node:http";
 import { invalidSparseFields } from "../client-resources.ts";
@@ -26,6 +26,7 @@ import type {
 } from "../families/resources.ts";
 import { FIELD_ORDER_PROBE_LIMIT } from "../families/resources.ts";
 import { captureBodyShape, captureHeaders } from "../http-evidence-shape.ts";
+import { canonicalJson } from "../lifecycle-wire-trace.ts";
 import { closeLoopback, listenLoopback } from "../loopback.ts";
 import type { Exchange, Reply } from "./resources-faults.ts";
 import type { OwnerBinding, OwnerScope } from "./resources-owner-data.ts";
@@ -134,7 +135,10 @@ function decodedBindings(answer: Json): Bindings {
   });
 }
 
-function capturedContext(answer: Json): NonNullable<ResourceIntrospectionCall["context"]> {
+function capturedContext(
+  answer: Json,
+  sampleExtensions: readonly string[]
+): NonNullable<ResourceIntrospectionCall["context"]> {
   const grant = grantOf(answer);
   const declarationVersion = object(grant?.source_declaration).version;
   return {
@@ -147,6 +151,24 @@ function capturedContext(answer: Json): NonNullable<ResourceIntrospectionCall["c
         .filter((name) => typeof name === "string"),
     }),
     ...(typeof declarationVersion === "string" && { declarationVersion }),
+    ...(typeof grant?.grant_id === "string" && { grantId: grant.grant_id }),
+    ...(typeof grant?.selection_preset === "string" && { selectionPreset: grant.selection_preset }),
+    ...(grant && {
+      coreGrantDigest: createHash("sha256")
+        .update(canonicalJson(withoutMember(grant, "extensions")))
+        .digest("hex"),
+      streamFields: rows(grant.streams).flatMap((stream) => {
+        const { name, fields } = object(stream);
+        return typeof name === "string" && Array.isArray(fields) && fields.every((field) => typeof field === "string")
+          ? [{ name, fields }]
+          : [];
+      }),
+    }),
+    ...(sampleExtensions.length > 0 && {
+      extensions: Object.fromEntries(
+        Object.entries(object(grant?.extensions)).filter(([uri]) => sampleExtensions.includes(uri))
+      ),
+    }),
   };
 }
 
@@ -382,6 +404,7 @@ export async function startIntrospection(options: IntrospectionOptions): Promise
   const rsSecret = randomBytes(18).toString("base64url");
   const authorization = `Basic ${Buffer.from(`${rsId}:${rsSecret}`).toString("base64")}`;
   const changes = new Map<string, Change>();
+  const extensions = new Map<string, Readonly<Record<string, unknown>>>();
   const stalls = new Map<string, number>();
   const boundaries = new Map<string, { token: string; authenticated?: boolean; matched?: boolean }>();
   const cache = new Map<string, { readonly answer: Json; readonly until: number }>();
@@ -402,9 +425,14 @@ export async function startIntrospection(options: IntrospectionOptions): Promise
       };
     }
     const answer = object(await options.introspect(token));
-    return answer.active === true && answer.pdpp_token_kind === "client"
-      ? { ...answer, pdpp_instance_bindings: clientBindings(answer) }
-      : answer;
+    if (answer.active !== true || answer.pdpp_token_kind !== "client") {
+      return answer;
+    }
+    const bound = { ...answer, pdpp_instance_bindings: clientBindings(answer) };
+    const extension = extensions.get(token);
+    return extension
+      ? withGrant(bound, (grant) => ({ ...grant, extensions: { ...object(grant.extensions), ...extension } }))
+      : bound;
   }
 
   // The authorization server's introspection endpoint. It answers whatever call reaches it: the RS's
@@ -510,7 +538,10 @@ export async function startIntrospection(options: IntrospectionOptions): Promise
       ...(boundary.authenticated === undefined ? {} : { authenticated: boundary.authenticated }),
       ...(boundary.matched === undefined ? {} : { tokenMatched: boundary.matched }),
       ...(json === undefined ? {} : { floorProblems: floorProblems(object(json)) }),
-      ...(separate && { receivedAt, context: capturedContext(object(json)) }),
+      ...(separate && {
+        receivedAt,
+        context: capturedContext(object(json), Object.keys(extensions.get(token) ?? {})),
+      }),
       inbound,
       // The configured endpoint without its query: a token sent in the query is never recorded.
       request: { method, url: endpoint, headerNames: Object.keys(headers) },
@@ -682,6 +713,12 @@ export async function startIntrospection(options: IntrospectionOptions): Promise
   /** Mutate only the RS interpretation. The AS exchange has already been recorded. */
   function faultyContext(token: string, answer: Json): Json {
     switch (options.separatedFault) {
+      case "interpret-unknown-extension": {
+        const rule = Object.values(object(grantOf(answer)?.extensions)).find(
+          (value) => object(value).deny_core_read === true
+        );
+        return rule ? withStreams(answer, () => []) : answer;
+      }
       case "enforce-issued-grant": {
         const signed = options.verifiedJwt(token, now());
         const issued = signed && grantOf(signed);
@@ -836,8 +873,12 @@ export async function startIntrospection(options: IntrospectionOptions): Promise
       answer(token, change, stream) {
         changes.set(token, stream === undefined ? { change } : { change, stream });
       },
+      presentUnknownExtension(token, uri, value) {
+        extensions.set(token, { [uri]: structuredClone(value) });
+      },
       restore(token) {
         changes.delete(token);
+        extensions.delete(token);
       },
       advance(seconds) {
         if (!(Number.isFinite(seconds) && seconds > 0)) {
