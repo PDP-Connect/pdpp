@@ -173,6 +173,7 @@ const clientWireCase = (suffix: string, assertion: string, group: WireGroup): Co
       ...verdict,
       observation: {
         kind: "adapter-observed",
+        ...(trace.provenance.source && { wireTraceSource: trace.provenance.source }),
         deployment: {
           adapterId: captureId,
           operationSurfaces: ["lifecycle requests as the client captured them"],

@@ -7,9 +7,35 @@ import { SAMPLED_PASS_NOTE, TESTING_LIMIT, TESTING_STANDARD, TESTING_STANDARD_UR
 
 type View = ReturnType<typeof assessmentView>;
 type Finding = View["roles"][number]["assertions"][number];
+function findingLabel(item: Finding): string {
+  if (item.outcome === "pass" && item.accountModel === "account-data-access-check") {
+    return "PASS (conditional on Account change)";
+  }
+  if (item.accountModel && (item.outcome === "pass" || item.outcome === "fail")) {
+    return `${item.outcome.toUpperCase()} (Account model)`;
+  }
+  if (item.outcome === "pass" && item.staleStatement) {
+    return "PASS (case only)";
+  }
+  if (item.outcome === "pass" && item.remainingDuty) {
+    return "PASS (UU part)";
+  }
+  return item.outcome.toUpperCase();
+}
+
 export function findingLines(item: Finding): string[] {
-  const lines = [`${item.outcome.toUpperCase()} · ${item.requirementId} · Core line ${item.coreLine} · ${item.caseId}`];
+  const inline = [
+    item.modelMode && `Suite Account model: ${item.modelMode}`,
+    item.outcome === "pass" && item.remainingDuty,
+    item.staleStatement,
+  ].filter(Boolean);
+  const lines = [
+    [findingLabel(item), item.requirementId, `Core line ${item.coreLine}`, item.caseId, ...inline].join(" · "),
+  ];
   lines.push(`  Core: ${item.coreText}`);
+  if (item.wireTraceSource) {
+    lines.push(`  Evidence: ${item.wireTraceSource} wire trace (source: UU API and suite peer captures)`);
+  }
   if ("detail" in item) {
     lines.push(`  Detail: ${item.detail}`);
   }
@@ -30,7 +56,7 @@ export function findingLines(item: Finding): string[] {
       lines.push(`  Evidence: ${evidence.observation} (source: ${evidence.source})`);
     }
   }
-  if (item.outcome === "fail") {
+  if (item.outcome === "fail" && !item.accountModel) {
     lines.push("  Next step: Compare the observed detail with the cited Core rule, then rerun this case with --case.");
   }
   return lines;
@@ -52,16 +78,23 @@ const fixtureActions = new Map([
   ],
 ]);
 
+const gapActions = new Map([
+  ["stale-declaration", "Review the implementation statement for the assessed revision."],
+  ["account-model", "Resolve the owner ruling and assess the deployed authorization path."],
+]);
+
 function gapLines(gap: View["roles"][number]["gaps"][number]): string[] {
   const who = gap.cause === "suite" ? "the suite" : "the target";
+  const defaultAction =
+    gap.cause === "suite"
+      ? "A suite maintainer must add the missing case or observation; a target change alone cannot establish this duty."
+      : "Supply the named input using README.md or REVIEW.md, then rerun the assessment.";
   return [
     `NOT VERIFIED · ${gap.requirementId} · Core line ${gap.coreLine} · ${gap.basis}`,
     `  Core: ${gap.coreText}`,
     ...gap.missingInputs.map((input) => `  Missing input (${who} must supply): ${input}`),
     ...(gap.requiredStatement === undefined ? [] : [`  Statement to sign: ${gap.requiredStatement}`]),
-    gap.cause === "suite"
-      ? "  Next step: A suite maintainer must add the missing case or observation; a target change alone cannot establish this duty."
-      : "  Next step: Supply the named input using README.md or REVIEW.md, then rerun the assessment.",
+    `  Next step: ${gapActions.get(gap.basis) ?? defaultAction}`,
     ...(gap.blockedBy.length > 0 ? [`  Blocked by: ${gap.blockedBy.join(", ")}`] : []),
   ];
 }
@@ -109,7 +142,7 @@ function roleLines(role: View["roles"][number]): string[] {
   const c = role.counts;
   return [
     "",
-    `${role.role}: pass ${c.pass}, fail ${c.fail}, not applicable ${c.notApplicable}, not verified ${c.notVerified}, not tested ${c.notTested}, other party ${c.otherParty}, attested ${c.attested}`,
+    `${role.role}: pass ${c.pass}, scoped pass ${c.scopedPass}, fail ${c.fail}, not applicable ${c.notApplicable}, not verified ${c.notVerified}, not tested ${c.notTested}, other party ${c.otherParty}, attested ${c.attested}`,
     ...role.assertions.flatMap(findingLines),
     ...role.declaredInapplicable.flatMap(declaredInapplicableLines),
     ...role.gaps.flatMap(gapLines),
@@ -140,7 +173,7 @@ function sharedDutyLines(duties: View["sharedDuties"]): string[] {
     "",
     "Shared client duties",
     ...duties.flatMap((duty) => [
-      `${duty.requirementId} · Core line ${duty.coreLine} · ${duty.outcome}`,
+      `${duty.requirementId} · Core line ${duty.coreLine} · ${duty.outcome === "pass" ? "PASS (UU part)" : duty.outcome}`,
       `  Assessed here: ${duty.assessedPart}`,
       `  Duty of ${duty.dataHolder}: ${duty.basis} (Core ${duty.coreLines.join(", ")})`,
       `  Deployment evidence: ${duty.declaration}`,
@@ -149,14 +182,19 @@ function sharedDutyLines(duties: View["sharedDuties"]): string[] {
   ];
 }
 
-export function renderAssessmentText(report: AssessmentReport): string {
-  const view = assessmentView(report);
-  const lines = [
+function headerLines(view: View): string[] {
+  return [
     `Assessment: ${view.subject.id} v${view.subject.version}`,
+    ...(view.subject.revision === undefined ? [] : [`Subject revision: ${view.subject.revision}`]),
     `Limits: ${view.subject.limits.join(", ") || "none specified"}`,
+    ...(view.statementMismatch ? [view.statementMismatch] : []),
     ...suiteLines(view.suite),
     `Core: ${view.spec.document} ${view.spec.version} (${view.spec.revision})`,
     `Verdict: ${view.verdict}`,
+    `Record passes: ${view.scope.pass} whole, ${view.scope.scopedPass} scoped (UU part)`,
+    ...(view.scope.scopedPass > 0
+      ? ["PASS (UU part) means the case observed UU's part of a shared duty. The row names the app's remaining duty."]
+      : []),
     `${SAMPLED_PASS_NOTE} The Tested on list names the examples for each sampled pass.`,
     `${TESTING_LIMIT} (${TESTING_STANDARD}, ${TESTING_STANDARD_URL})`,
     `Scope: ${view.scope.inScope} in scope, ${view.scope.outOfScope} belong to unclaimed roles and are listed apart`,
@@ -169,6 +207,11 @@ export function renderAssessmentText(report: AssessmentReport): string {
     "",
     "Required assertions",
   ];
+}
+
+export function renderAssessmentText(report: AssessmentReport): string {
+  const view = assessmentView(report);
+  const lines = headerLines(view);
   for (const role of view.roles) {
     lines.push(...roleLines(role));
   }

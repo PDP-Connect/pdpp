@@ -16,7 +16,9 @@ import { test } from "node:test";
 import { PreconditionFailed } from "../src/harness/adapter.ts";
 import { startClientFixture } from "../src/harness/client-adapter.ts";
 import { FIXTURE_SELECTION } from "../src/harness/client-oauth.ts";
-import { makeContext, runFamilyCase } from "../src/harness/runner.ts";
+import { familyPlanItems, makeContext, runFamilyAssertions, runFamilyCase } from "../src/harness/runner.ts";
+import { renderAssessmentMarkdown } from "../src/report/assessment-markdown.ts";
+import { assessPlan, buildAssessmentPlan } from "../src/report/plan.ts";
 import {
   ACCOUNT_AUTHORIZE_PATH,
   ACCOUNT_PAR_PATH,
@@ -802,6 +804,41 @@ for (const checkDataAccessSupport of [false, true]) {
         "CL-12/requests-detail-type-only-after-metadata-establishes-support"
       );
       assert.equal(outcome.outcome, checkDataAccessSupport ? "pass" : "fail", JSON.stringify(outcome));
+      const caseForBothRows = HELD_DATA_FAMILY_CASES.find(({ caseId }) => caseId === CASE_IDS.detailType);
+      assert.ok(caseForBothRows);
+      const plan = buildAssessmentPlan({
+        roles: ["client"],
+        records: caseForBothRows.requirements,
+        cases: familyPlanItems(caseForBothRows),
+        notTested: [],
+      });
+      const assessment = assessPlan({
+        subject: { id: "UU", version: "fixture", limits: [] },
+        plan,
+        results: await runFamilyAssertions(caseForBothRows, adapter),
+      });
+      const markdown = renderAssessmentMarkdown(assessment);
+      const rows = markdown.split("\n");
+      const mode = checkDataAccessSupport
+        ? "Account with data-access check (as in unity-surfaces PR \\#3102, unmerged)"
+        : "current Account behaviour (metadata HEAD only)";
+      for (const id of ["CL-12", "8.4-2"]) {
+        const row = rows.find((line) => line.includes(` · ${id} · Core line`) && line.includes(mode));
+        assert.ok(row, id);
+        assert.ok(
+          row.startsWith(checkDataAccessSupport ? "PASS (conditional on Account change)" : "FAIL (Account model)")
+        );
+        const record = assessment.records.find((entry) => entry.record.id === id);
+        assert.equal(record?.outcome, "not-verified", id);
+        assert.ok(
+          record.missingInputs.some((input) => input.startsWith("Owner ruling")),
+          id
+        );
+        assert.equal(record.accountModel, checkDataAccessSupport ? "account-data-access-check" : "current-account", id);
+      }
+      assert.equal(assessment.exitCode, 2);
+      assert.ok(markdown.includes("Verdict: assessment incomplete"));
+
       const client = await family.openClient();
       try {
         client.fixture.configureAuthorizationServer?.({ detailTypes: [] });

@@ -890,6 +890,7 @@ export function createUuApiAdapter(
           issuer: fixture.url,
           ownerChoice: { at: chosenAt, disposition: "delete" },
           requests: fixture.requestLog().slice(before),
+          source: "seeded",
         });
       };
 
@@ -955,6 +956,7 @@ export function createUuApiAdapter(
             issuer: issuer.url,
             ownerChoices: choices,
             requests: issuer.requestLog(),
+            source: "live",
           });
         } finally {
           bind(fixture.url);
@@ -1135,7 +1137,13 @@ export function createUuApiAdapter(
         appFacingOutput: () => appOutput.slice(),
         authorize,
         ...(accountPeer && account
-          ? { authorizationBroker: { name: "Vana Account", exchanges: accountPeer.authorizationExchanges } }
+          ? {
+              authorizationBroker: {
+                name: "Vana Account",
+                exchanges: accountPeer.authorizationExchanges,
+                model: accountPeer.model,
+              },
+            }
           : {}),
         ...(authorizationResultSources && account
           ? { authorizationResultSources, authorizeSeparateGrants, openIssuerBoundClient }

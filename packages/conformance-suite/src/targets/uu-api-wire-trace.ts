@@ -284,6 +284,7 @@ export interface PeerWireInput {
   readonly ownerChoice?: { readonly at?: number; readonly disposition: "keep" | "delete" };
   readonly ownerChoices?: ReadonlyMap<string, NonNullable<PeerWireInput["ownerChoice"]>>;
   readonly requests: readonly ClientRequest[];
+  readonly source?: "live" | "seeded";
 }
 
 export function wireTraceFromPeerLog({
@@ -297,6 +298,7 @@ export function wireTraceFromPeerLog({
   controls = [],
   clientCapture = [],
   requests,
+  source,
 }: PeerWireInput): LifecycleWireTrace {
   const endpoint = `${issuer}${FIXTURE_AS_PATHS.lifecycle}`;
   const sends = clientCapture.filter(
@@ -398,7 +400,7 @@ export function wireTraceFromPeerLog({
     ],
     instructions: [],
     proofWindowMs: 0,
-    provenance: { captureId, origin: "suite-peer-observed" },
+    provenance: { captureId, origin: "suite-peer-observed", ...(source && { source }) },
     recoveryRequests: clientCapture.flatMap((row, index) =>
       row.kind === "recovery" && row.url === `${accountOrigin}${ACCOUNT_PAR_PATH}` && row.clientId === clientId
         ? [
