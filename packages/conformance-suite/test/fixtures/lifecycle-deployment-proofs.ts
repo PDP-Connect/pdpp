@@ -4,6 +4,9 @@
 import type { LifecycleDefect } from "./lifecycle-deployment.ts";
 
 export const LIFECYCLE_PROOFS = [
+  ["P1-keep-permits-held-data", "withdrawal-erases"],
+  ["P6-expired-grant-permits-held-data", "expiry-erases"],
+  ["P6-advance-election-effective-at-expiry", "advance-election-wrong-effective-at"],
   ["persisted-reader-rejects-unknown-version", "continue-on-unvalidated-record"],
   ["persisted-reader-rejects-unsupported-shape", "continue-on-unvalidated-record"],
   ["persisted-reader-rejects-missing-binding", "continue-on-unvalidated-record"],

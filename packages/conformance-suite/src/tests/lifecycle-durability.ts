@@ -1170,6 +1170,65 @@ const decommissionStages = lifecycleCase(
   }
 );
 
+/** Section 9 records get independent lifecycle verdicts instead of inheriting an aggregate result. */
+const keptGrant = lifecycleCase(
+  "AS-42",
+  "P1-keep-permits-held-data",
+  "A grant withdrawn with keep answers permitted.",
+  "protocol-visible",
+  async (fixture, query) => {
+    const grant = await fixture.issue({});
+    if (!(grant && matches(entry(await query(grant), grant), "active", "permitted"))) {
+      return unverified("No observable live grant to withdraw.");
+    }
+    const endedAt = T0 + HOUR;
+    await fixture.advanceTo(endedAt);
+    if (!(await fixture.ownerEnd([grant.grantId], { [grant.grantId]: "keep" })).acknowledged) {
+      return unverified("No acknowledged keep withdrawal.");
+    }
+    const response = await query(grant);
+    const answer = entry(response, grant);
+    if (isNonDecision(response.status) || Object.keys(answer).length === 0) {
+      return unverified("No attributable lifecycle answer for the kept grant.");
+    }
+    return answer.held_data === "permitted"
+      ? pass([response.evidence])
+      : fail("The withdrawn grant did not report that retained data remained permitted.", [response.evidence]);
+  }
+);
+
+const heldDataAtExpiry = (elected: boolean) =>
+  lifecycleCase(
+    "AS-42",
+    elected ? "P6-advance-election-effective-at-expiry" : "P6-expired-grant-permits-held-data",
+    elected
+      ? "An advance deletion election answers erase at the original expiry."
+      : "An expired grant with no election answers expired and permitted.",
+    "protocol-visible",
+    async (fixture, query) => {
+      const deadline = T0 + DAY;
+      const grant = await fixture.issue({ expiresAt: deadline, tokenExpiresAt: deadline });
+      if (!grant || grant.expiresAt !== deadline || !matches(entry(await query(grant), grant), "active", "permitted")) {
+        return unverified("No observable active grant with a controlled expiry.");
+      }
+      if (elected && !(await fixture.ownerErase(grant.grantId, "at-end")).acknowledged) {
+        return unverified("No acknowledged advance deletion election.");
+      }
+      await fixture.advanceTo(deadline);
+      const response = await query(grant);
+      const answer = entry(response, grant);
+      if (isNonDecision(response.status) || Object.keys(answer).length === 0) {
+        return unverified("No attributable lifecycle answer at grant expiry.");
+      }
+      const correct = elected
+        ? answer.held_data === "erase" && time(object(answer.erasure).effective_at) === deadline
+        : answer.read_state === "expired" && answer.held_data === "permitted";
+      return correct
+        ? pass([response.evidence])
+        : fail("The expiry answer or effective time contradicted the election.", [response.evidence]);
+    }
+  );
+
 export const LIFECYCLE_DURABILITY_CASES = [
   withdrawalReview,
   distinctWithdrawal,
@@ -1177,6 +1236,9 @@ export const LIFECYCLE_DURABILITY_CASES = [
   withdrawThenErase,
   expiry(false),
   expiry(true),
+  keptGrant,
+  heldDataAtExpiry(false),
+  heldDataAtExpiry(true),
   lifecycleAuthentication,
   recovery,
   recoveryTokenIsNotReadAuthority,

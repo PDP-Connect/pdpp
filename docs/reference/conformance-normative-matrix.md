@@ -36,12 +36,12 @@ locked PDPP text. A separate profile or standard requires its own named plan.
 
 ## Totals
 
-Clauses enumerated: **789**.
+Clauses enumerated: **792**.
 
 | MUST clauses | Count |
 | --- | --- |
-| Total | **719** |
-| With an AS, RS or client case | **646** |
+| Total | **722** |
+| With an AS, RS or client case | **649** |
 | With a separate Source declaration check | **12** |
 | With a separate report publisher check | **2** |
 | With a separate profile publisher check | **3** |
@@ -57,20 +57,20 @@ These are plan counts before a target runs. Each row includes conditional clause
 
 | Core role | MUST clauses | Fully mapped to cases | Partly mapped to cases | No case for this role |
 | --- | ---: | ---: | ---: | ---: |
-| authorization-server | 371 | 94 | 255 | 22 |
+| authorization-server | 374 | 97 | 255 | 22 |
 | resource-server | 201 | 23 | 173 | 5 |
 | client | 132 | 44 | 86 | 2 |
 
 | Level | Clauses |
 | --- | --- |
-| MUST | 719 |
+| MUST | 722 |
 | MAY | 28 |
 | SHOULD | 42 |
 
 | Role | Clauses |
 | --- | --- |
 | resource-server | 223 |
-| authorization-server | 395 |
+| authorization-server | 398 |
 | client | 153 |
 | source-declaration | 25 |
 | profile-publisher | 26 |
@@ -84,7 +84,7 @@ above the clause total.
 
 | Observable | Clauses |
 | --- | --- |
-| black-box-http | 386 |
+| black-box-http | 389 |
 | adapter-observed | 160 |
 | review-only | 80 |
 | client-capture | 138 |
@@ -735,6 +735,9 @@ Records each erasure instruction durably before acknowledging it and preserves i
 | `7.21-25` | 1748 | MUST | black-box-http | `AS-42/C9-retained-until-accepts-only-three-forms` | — | — |
 | `7.21-26` | 1748 | MUST | client-capture | `AS-42/C9-legal-hold-display-and-correction-history`<br>`AS-43/D5-deletion-date-only-after-authenticated-receipt` | — | — |
 | `7.21-27` | 1748 | MUST | client-capture | `AS-42/C9-legal-hold-display-and-correction-history` | — | — |
+| `P1-4` | 2666 | MUST | black-box-http | `AS-42/P1-keep-permits-held-data` | — | — |
+| `P6-2` | 2672 | MUST | black-box-http | `AS-42/P6-expired-grant-permits-held-data` | — | — |
+| `P6-3` | 2672 | MUST | black-box-http | `AS-42/P6-advance-election-effective-at-expiry` | — | — |
 
 ### AS-43 (authorization-server, MUST)
 

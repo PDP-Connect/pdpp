@@ -6,6 +6,7 @@ import { it } from "node:test";
 import type { TargetAdapter } from "../src/harness/adapter.ts";
 import type { LifecycleFixture } from "../src/harness/lifecycle-deployment.ts";
 import { makeContext, runCase } from "../src/harness/runner.ts";
+import { buildAssessmentPlan, legacyAssertionResults } from "../src/report/plan.ts";
 import { LIFECYCLE_CACHE_CASES } from "../src/tests/lifecycle-cache.ts";
 import { LIFECYCLE_DURABILITY_CASES } from "../src/tests/lifecycle-durability.ts";
 import { LIFECYCLE_ELECTION_CASES } from "../src/tests/lifecycle-election.ts";
@@ -79,6 +80,35 @@ for (const scenario of [
     assert.doesNotMatch(defective.detail ?? "", CASE_THREW);
   });
 }
+
+it("held-data lifecycle records cite their own observed answer and isolate each fault", async () => {
+  const records = [
+    ["P1-4", "AS-42/P1-keep-permits-held-data", "withdrawal-erases"],
+    ["P6-2", "AS-42/P6-expired-grant-permits-held-data", "expiry-erases"],
+    ["P6-3", "AS-42/P6-advance-election-effective-at-expiry", "advance-election-wrong-effective-at"],
+  ] as const;
+  const plan = buildAssessmentPlan({ roles: ["authorization-server"] });
+  await Promise.all(
+    records.map(async ([id, caseId]) => {
+      const planned = plan.entries.find(({ record }) => record.id === id);
+      assert.ok(planned?.kind === "cases");
+      const assertionId = `${caseId}@${id}`;
+      assert.deepEqual(
+        planned.cases.map((item) => item.caseId),
+        [assertionId]
+      );
+      const scenario = LIFECYCLE_DURABILITY_CASES.find((item) => item.caseId === caseId);
+      assert.ok(scenario);
+      await Promise.all(
+        records.map(async ([faultedRecord, , fault]) => {
+          const result = await runCase(scenario, makeContext(createTarget(fault), []));
+          const assertion = legacyAssertionResults(plan, [result]).find((item) => item.caseId === assertionId);
+          assert.equal(assertion?.outcome, faultedRecord === id ? "fail" : "pass", `${id}: ${fault}`);
+        })
+      );
+    })
+  );
+});
 
 for (const scenario of LIFECYCLE_RECORDED_EVENT_CASES) {
   for (const [, defect] of LIFECYCLE_PROOFS.filter(([suffix]) => scenario.caseId.endsWith(`/${suffix}`))) {
