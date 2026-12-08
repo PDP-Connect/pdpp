@@ -257,7 +257,7 @@ export function runsUnderPlan(
  * The subject is published as digests; `nameSubject` keeps the raw limit text for a publisher who names it.
  */
 export async function assessFamilies(
-  adapter: Pick<TargetAdapter, "families" | "targetId" | "targetVersion">,
+  adapter: Pick<TargetAdapter, "declarations" | "families" | "targetId" | "targetVersion">,
   roles: ConformanceReport["target"]["roles"],
   options: {
     readonly nameSubject?: boolean;
@@ -267,7 +267,11 @@ export async function assessFamilies(
 ): Promise<AssessmentReport> {
   // A supplied declaration puts the source-declaration records in scope, assessed against it.
   const artifacts = adapter.families?.sourceArtifacts ? (["source-declaration"] as const) : [];
-  const plan = buildAssessmentPlan({ roles: [...roles, ...artifacts], artifacts });
+  const plan = buildAssessmentPlan({
+    roles: [...roles, ...artifacts],
+    artifacts,
+    declarations: adapter.declarations,
+  });
   const planned = new Set(plan.cases.map(({ caseId }) => caseId));
   // One case at a time: a target holds one set of retained state (grants, declarations) the cases share.
   const groups: (readonly AssertionResult[])[] = [];

@@ -1,0 +1,98 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+//
+// What a deployment declares about its own outcomes, and the plan entry each declaration makes. A declaration never
+// decides an observed verdict: the plan keeps the cases it would have run, and a Pass, Fail or Not applicable
+// those cases observe stands. A declaration fills only what no case observed.
+
+import type { AssertionEvidence } from "../report/result.ts";
+import type { CoreCondition, RequirementRecord } from "./catalog.ts";
+import type { HostedClientService, OtherPartyDuty } from "./other-party.ts";
+import { otherPartyDuty } from "./other-party.ts";
+
+/**
+ * A duty whose Core condition the maker shows to be false for the deployment. The condition and its line must be the
+ * record's own, and the evidence must name its source, as a case result for Not applicable must.
+ */
+export interface DeclaredInapplicability {
+  readonly condition: CoreCondition;
+  readonly evidence: readonly [AssertionEvidence, ...AssertionEvidence[]];
+  readonly recordId: string;
+}
+
+/** The statement a maker must sign before this duty can be settled. It is text the report shows, never a verdict. */
+export interface RequiredStatement {
+  readonly recordId: string;
+  readonly statement: string;
+}
+
+/** What a target declares for the plan. A target that declares nothing is planned exactly as before. */
+export interface TargetDeclarations {
+  /** Records whose duty falls on the party that holds the data. */
+  readonly hostedClientService?: HostedClientService;
+  /** Records whose Core condition the maker shows to be false. */
+  readonly inapplicable?: readonly DeclaredInapplicability[];
+  /** Records settled only by a signed statement with this text. */
+  readonly requiredStatements?: readonly RequiredStatement[];
+}
+
+/** The outcome a declaration would give a record no case observed. */
+export type PlannedDeclaration =
+  | { readonly kind: "other-party"; readonly duty: OtherPartyDuty }
+  | {
+      readonly condition: CoreCondition;
+      readonly evidence: readonly [AssertionEvidence, ...AssertionEvidence[]];
+      readonly kind: "not-applicable";
+    }
+  | { readonly kind: "statement"; readonly statement: string };
+
+const nonBlank = (value: unknown): value is string => typeof value === "string" && value.trim().length > 0;
+
+/** Why a declared inapplicability cannot stand for this record, or undefined when it can. */
+export function inapplicabilityProblem(
+  record: RequirementRecord,
+  declared: DeclaredInapplicability
+): string | undefined {
+  const { trigger } = record;
+  if (trigger.kind === "unconditional") {
+    return `${record.id} is an unconditional duty: no Core condition can be absent.`;
+  }
+  if (trigger.kind !== "core-condition") {
+    return `${record.id} is gated by ${trigger.kind}, which a declaration cannot show absent.`;
+  }
+  if (declared.condition.coreLine !== trigger.coreLine || declared.condition.condition !== trigger.condition) {
+    return `The declared condition is not the planned Core condition of ${record.id} (line ${trigger.coreLine}).`;
+  }
+  return declared.evidence.every(({ source, observation }) => nonBlank(source) && nonBlank(observation))
+    ? undefined
+    : `Sourced evidence that the condition of ${record.id} does not hold is missing.`;
+}
+
+/**
+ * The declaration that applies to a record, if any. A shown-false Core condition outranks a required statement,
+ * which outranks placing the duty on the data holder. An invalid declaration is not applied: the record stays
+ * Not verified with what it needs, as an invalid case result would.
+ */
+export function declarationFor(
+  record: RequirementRecord,
+  declarations: TargetDeclarations | undefined
+): PlannedDeclaration | undefined {
+  if (!declarations) {
+    return undefined;
+  }
+  const inapplicable = declarations.inapplicable?.find(({ recordId }) => recordId === record.id);
+  if (inapplicable && !inapplicabilityProblem(record, inapplicable)) {
+    return { kind: "not-applicable", condition: inapplicable.condition, evidence: inapplicable.evidence };
+  }
+  const required = declarations.requiredStatements?.find(({ recordId }) => recordId === record.id);
+  if (required && nonBlank(required.statement)) {
+    return { kind: "statement", statement: required.statement };
+  }
+  if (record.role === "client") {
+    const duty = otherPartyDuty(record.id, declarations.hostedClientService);
+    if (duty) {
+      return { kind: "other-party", duty };
+    }
+  }
+  return undefined;
+}

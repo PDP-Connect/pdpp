@@ -54,10 +54,32 @@ function gapLines(gap: View["roles"][number]["gaps"][number]): string[] {
     `NOT VERIFIED · ${gap.requirementId} · Core line ${gap.coreLine} · ${gap.basis}`,
     `  Core: ${gap.coreText}`,
     ...gap.missingInputs.map((input) => `  Missing input (${who} must supply): ${input}`),
+    ...(gap.requiredStatement === undefined ? [] : [`  Statement to sign: ${gap.requiredStatement}`]),
     gap.cause === "suite"
       ? "  Next step: A suite maintainer must add the missing case or observation; a target change alone cannot establish this duty."
       : "  Next step: Supply the named input using README.md or REVIEW.md, then rerun the assessment.",
     ...(gap.blockedBy.length > 0 ? [`  Blocked by: ${gap.blockedBy.join(", ")}`] : []),
+  ];
+}
+
+function otherPartyLines(record: View["roles"][number]["otherParty"][number]): string[] {
+  return [
+    `OTHER PARTY · ${record.requirementId} · Core line ${record.coreLine}`,
+    `  Core: ${record.coreText}`,
+    `  Duty of: ${record.dataHolder}`,
+    `  Core lines that place the duty on the party that holds the data: ${record.coreLines.join(", ")}`,
+    `  Why: ${record.basis}`,
+    `  Deployment declaration: ${record.declaration}`,
+    "  Counted apart: no case observed this duty, and it is never counted as a pass.",
+  ];
+}
+
+function declaredInapplicableLines(record: View["roles"][number]["declaredInapplicable"][number]): string[] {
+  return [
+    `NOT APPLICABLE · ${record.requirementId} · Core line ${record.coreLine} · declared by the target`,
+    `  Core: ${record.coreText}`,
+    `  Core condition (line ${record.condition.coreLine}): ${record.condition.condition}`,
+    ...record.evidence.map(({ source, observation }) => `  Evidence: ${observation} (source: ${source})`),
   ];
 }
 
@@ -83,10 +105,12 @@ function roleLines(role: View["roles"][number]): string[] {
   const c = role.counts;
   return [
     "",
-    `${role.role}: pass ${c.pass}, fail ${c.fail}, not applicable ${c.notApplicable}, not verified ${c.notVerified}, not tested ${c.notTested}, attested ${c.attested}`,
+    `${role.role}: pass ${c.pass}, fail ${c.fail}, not applicable ${c.notApplicable}, not verified ${c.notVerified}, not tested ${c.notTested}, other party ${c.otherParty}, attested ${c.attested}`,
     ...role.assertions.flatMap(findingLines),
+    ...role.declaredInapplicable.flatMap(declaredInapplicableLines),
     ...role.gaps.flatMap(gapLines),
     ...role.notTested.flatMap(notTestedLines),
+    ...role.otherParty.flatMap(otherPartyLines),
   ];
 }
 
@@ -99,6 +123,11 @@ export function renderAssessmentText(report: AssessmentReport): string {
     `Core: ${view.spec.document} ${view.spec.version} (${view.spec.revision})`,
     `Verdict: ${view.verdict}`,
     `Scope: ${view.scope.inScope} in scope, ${view.scope.outOfScope} belong to unclaimed roles and are listed apart`,
+    ...(view.scope.otherParty > 0
+      ? [
+          `Duties of another party in this deployment: ${view.scope.otherParty} (counted apart from pass, fail and not applicable; never a pass)`,
+        ]
+      : []),
     "",
     "Required assertions",
   ];

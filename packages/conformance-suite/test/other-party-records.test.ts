@@ -1,0 +1,255 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+//
+// A hosted client service's report says whose each duty is: its own, the app's that holds the data, or none.
+//
+// Protected risk: a declaration hides an observed failure, or a duty of the app is counted as the service's pass.
+// Other party is neither Pass nor Not applicable, is counted on its own, cites the Core lines and the declaration, and
+// never replaces an outcome a case observed.
+
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { renderAssessmentMarkdown } from "../src/report/assessment-markdown.ts";
+import { renderAssessmentText } from "../src/report/assessment-text.ts";
+import { assessPlan, buildAssessmentPlan } from "../src/report/plan.ts";
+import type { AssertionEvidence, AssertionResult } from "../src/report/result.ts";
+import type { RequirementRecord } from "../src/requirements/catalog.ts";
+import type { TargetDeclarations } from "../src/requirements/declared-outcomes.ts";
+import { inapplicabilityProblem } from "../src/requirements/declared-outcomes.ts";
+import { HOLDER_DUTY_GROUPS, hostedClientServiceProblem } from "../src/requirements/other-party.ts";
+import { CORE_RECORDS } from "../src/requirements/records/index.ts";
+import { UU_API_DECLARATIONS } from "../src/targets/uu-api-declarations.ts";
+
+const OTHER_PARTY_ROW = /OTHER PARTY · 4\.4-8 · Core line \d+/u;
+const NOT_VERIFIED_ROW = /NOT VERIFIED · 4\.4-8/u;
+const RANGE = /^\d+(?:-\d+)?$/u;
+const subject = { id: "hosted service", version: "0", limits: [] };
+const byId = new Map(CORE_RECORDS.map((entry) => [entry.id, entry]));
+const record = (id: string): RequirementRecord => {
+  const found = byId.get(id);
+  assert.ok(found, id);
+  return found;
+};
+const HOLDER = "the app that uses the service";
+const hosted: TargetDeclarations = {
+  hostedClientService: { dataHolder: HOLDER, holdsRecordPayload: false, source: "the maker's declaration, test" },
+};
+const evidence: readonly [AssertionEvidence, ...AssertionEvidence[]] = [
+  { source: "stand-in", observation: "observed" },
+];
+const pass = (caseId: string): AssertionResult => ({ caseId, outcome: "pass", evidence });
+const fail = (caseId: string): AssertionResult => ({
+  caseId,
+  outcome: "fail",
+  detail: "The duty was broken.",
+  evidence,
+});
+const unresolved = (caseId: string): AssertionResult => ({
+  caseId,
+  outcome: "not-verified",
+  missingInput: "An input only the app holds",
+  cause: "target",
+});
+
+/** A client record with a case, planned alone so one outcome is all that decides it. */
+function planFor(id: string, declarations: TargetDeclarations | undefined) {
+  const found = record(id);
+  const cases = [{ caseId: `case-${id}`, requirement: found }];
+  return buildAssessmentPlan({ roles: ["client"], records: [found], cases, notTested: [], declarations });
+}
+
+const assess = (id: string, declarations: TargetDeclarations | undefined, results: readonly AssertionResult[]) =>
+  assessPlan({ subject, plan: planFor(id, declarations), results });
+
+test("a record the holder owns is Other party when no case observed it, counted on its own", () => {
+  const report = assess("4.4-8", hosted, [unresolved("case-4.4-8")]);
+  const [row] = report.records;
+  assert.equal(row?.outcome, "other-party");
+  assert.equal(row?.basis, "other-party");
+  assert.equal(report.counts.otherParty, 1);
+  assert.equal(report.counts.pass, 0);
+  assert.equal(report.counts.notApplicable, 0);
+  assert.equal(report.counts.notVerified.suite + report.counts.notVerified.target, 0);
+  assert.deepEqual(row?.otherParty?.coreLines, ["2622-2624", "2629-2630"]);
+  assert.equal(row?.otherParty?.dataHolder, HOLDER);
+  assert.equal(row?.otherParty?.declarationSource, "the maker's declaration, test");
+});
+
+test("a target that does not declare it is planned as before", () => {
+  const plan = planFor("4.4-8", undefined);
+  assert.deepEqual(
+    plan.entries.map(({ kind }) => kind),
+    ["cases"]
+  );
+  const report = assessPlan({ subject, plan, results: [unresolved("case-4.4-8")] });
+  assert.equal(report.counts.otherParty, 0);
+  assert.equal(report.records[0]?.outcome, "not-verified");
+});
+
+test("an invalid hosted-service declaration places no duty elsewhere", () => {
+  for (const bad of [
+    { dataHolder: HOLDER, holdsRecordPayload: true, source: "x" },
+    { dataHolder: " ", holdsRecordPayload: false, source: "x" },
+    { dataHolder: HOLDER, holdsRecordPayload: false, source: "" },
+  ]) {
+    const declarations = { hostedClientService: bad } as unknown as TargetDeclarations;
+    assert.ok(hostedClientServiceProblem(declarations.hostedClientService));
+    assert.equal(assess("4.4-8", declarations, [unresolved("case-4.4-8")]).counts.otherParty, 0);
+  }
+});
+
+test("an observed failure always wins over a declaration, and an observed pass stays a pass", () => {
+  const failed = assess("4.4-8", hosted, [fail("case-4.4-8")]);
+  assert.equal(failed.records[0]?.outcome, "fail");
+  assert.equal(failed.counts.otherParty, 0);
+  assert.equal(failed.exitCode, 1);
+  const passed = assess("4.4-8", hosted, [pass("case-4.4-8")]);
+  assert.equal(passed.records[0]?.outcome, "pass");
+  assert.equal(passed.counts.otherParty, 0);
+});
+
+test("another party's duty never completes a verdict and never fails one", () => {
+  // Only other-party records: nothing the subject owns was judged, so the verdict is incomplete, not clean.
+  const report = assess("4.4-8", hosted, [unresolved("case-4.4-8")]);
+  assert.equal(report.exitCode, 2);
+  // Beside a passing record of the service's own, the verdict is clean and says what it left apart.
+  const own = record("CL-1");
+  const holderOwned = record("4.4-8");
+  const plan = buildAssessmentPlan({
+    roles: ["client"],
+    records: [own, holderOwned],
+    cases: [
+      { caseId: "own-case", requirement: own },
+      { caseId: "held-case", requirement: holderOwned },
+    ],
+    notTested: [],
+    declarations: hosted,
+  });
+  const both = assessPlan({ subject, plan, results: [pass("own-case"), unresolved("held-case")] });
+  assert.equal(both.exitCode, 0);
+  assert.equal(both.counts.pass, 1);
+  assert.equal(both.counts.otherParty, 1);
+  assert.ok(renderAssessmentText(both).includes("1 duties belong to another party in this deployment"));
+});
+
+test("the report counts add up and the text and Markdown name the Core lines and the declaration", () => {
+  const report = assess("4.4-8", hosted, [unresolved("case-4.4-8")]);
+  const { counts } = report;
+  assert.equal(
+    counts.pass +
+      counts.fail +
+      counts.notApplicable +
+      counts.notTested +
+      counts.optional +
+      counts.otherParty +
+      counts.notVerified.suite +
+      counts.notVerified.target,
+    counts.inScope
+  );
+  const text = renderAssessmentText(report);
+  assert.match(text, OTHER_PARTY_ROW);
+  assert.ok(text.includes(`Duty of: ${HOLDER}`));
+  assert.ok(text.includes("Core lines that place the duty on the party that holds the data: 2622-2624, 2629-2630"));
+  assert.ok(text.includes("Deployment declaration: the maker's declaration, test"));
+  assert.ok(text.includes("Duties of another party in this deployment: 1"));
+  assert.ok(!NOT_VERIFIED_ROW.test(text), "an unobserved case of another party's duty is not listed as missing work");
+  assert.ok(renderAssessmentMarkdown(report).includes("OTHER PARTY"));
+  assert.ok(JSON.stringify(report).includes('"outcome":"other-party"'));
+});
+
+test("every holder duty names a Core client record once and cites real Core lines", () => {
+  const seen = new Set<string>();
+  for (const group of HOLDER_DUTY_GROUPS) {
+    assert.ok(group.coreLines.length > 0 && group.basis.trim() && group.title.trim(), group.id);
+    for (const range of group.coreLines) {
+      assert.match(range, RANGE, `${group.id} ${range}`);
+    }
+    for (const id of group.recordIds) {
+      assert.equal(record(id).role, "client", id);
+      assert.ok(!seen.has(id), `${id} is in two groups`);
+      seen.add(id);
+    }
+  }
+  assert.equal(seen.size, 143);
+});
+
+test("UU's declarations are valid: each inapplicable condition is its record's own, and nothing is both", () => {
+  const inapplicable = UU_API_DECLARATIONS.inapplicable ?? [];
+  assert.equal(inapplicable.length, 16);
+  for (const declared of inapplicable) {
+    assert.equal(inapplicabilityProblem(record(declared.recordId), declared), undefined, declared.recordId);
+  }
+  const holder = new Set(HOLDER_DUTY_GROUPS.flatMap(({ recordIds }) => recordIds));
+  assert.ok(inapplicable.every(({ recordId }) => !holder.has(recordId)));
+  assert.deepEqual(
+    (UU_API_DECLARATIONS.requiredStatements ?? []).map(({ recordId }) => recordId),
+    ["CL-8a", "CL-8b"]
+  );
+  assert.equal(UU_API_DECLARATIONS.hostedClientService?.holdsRecordPayload, false);
+});
+
+test("a declared Not applicable needs the record's own condition and evidence, and never removes an unconditional duty", () => {
+  const found = record("7.21-7");
+  const { trigger } = found;
+  assert.ok(trigger.kind === "core-condition");
+  const good = {
+    recordId: found.id,
+    condition: { coreLine: trigger.coreLine, condition: trigger.condition },
+    evidence,
+  } as const;
+  const run = (
+    declared: typeof good | { recordId: string; condition: typeof good.condition; evidence: typeof evidence }
+  ) => assess(found.id, { inapplicable: [declared] }, [unresolved(`case-${found.id}`)]);
+  assert.equal(run(good).records[0]?.outcome, "not-applicable");
+  assert.equal(run(good).records[0]?.basis, "declared-inapplicable");
+  assert.equal(
+    run({ ...good, condition: { ...good.condition, condition: "Another condition." } }).records[0]?.outcome,
+    "not-verified"
+  );
+  assert.equal(run({ ...good, evidence: [{ source: " ", observation: "x" }] }).records[0]?.outcome, "not-verified");
+  const unconditional = CORE_RECORDS.find(
+    (candidate) => candidate.role === "client" && candidate.trigger.kind === "unconditional"
+  );
+  assert.ok(unconditional);
+  assert.ok(inapplicabilityProblem(unconditional, { ...good, recordId: unconditional.id }));
+});
+
+test("an observed failure of a record the target declares inapplicable still fails the report", () => {
+  const found = record("7.21-7");
+  assert.ok(found.trigger.kind === "core-condition");
+  const declarations: TargetDeclarations = {
+    inapplicable: [
+      {
+        recordId: found.id,
+        condition: { coreLine: found.trigger.coreLine, condition: found.trigger.condition },
+        evidence,
+      },
+    ],
+  };
+  const report = assess(found.id, declarations, [fail(`case-${found.id}`)]);
+  assert.equal(report.records[0]?.outcome, "fail");
+  assert.equal(report.exitCode, 1);
+});
+
+test("a required statement is a slot with its text; an observed failure under it still fails", () => {
+  const declarations: TargetDeclarations = { requiredStatements: [{ recordId: "CL-8a", statement: "Sign this." }] };
+  const open = assess("CL-8a", declarations, [unresolved("case-CL-8a")]);
+  assert.equal(open.records[0]?.basis, "signed-statement");
+  assert.equal(open.records[0]?.outcome, "not-verified");
+  assert.equal(open.records[0]?.requiredStatement, "Sign this.");
+  assert.ok(renderAssessmentText(open).includes("Statement to sign: Sign this."));
+  assert.equal(assess("CL-8a", declarations, [fail("case-CL-8a")]).records[0]?.outcome, "fail");
+});
+
+test("UU's plan marks 143 records other party and 16 not applicable, leaving no duty of its own unnamed", () => {
+  const plan = buildAssessmentPlan({ roles: ["client"], declarations: UU_API_DECLARATIONS });
+  const report = assessPlan({ subject, plan, results: [] });
+  assert.equal(report.counts.otherParty, 143);
+  assert.equal(report.counts.notApplicable, 16);
+  assert.equal(report.counts.pass, 0);
+  assert.equal(report.counts.inScope, 278);
+  for (const id of ["CL-8a", "CL-8b"]) {
+    const row = report.records.find((entry) => entry.record.id === id);
+    assert.ok(row?.requiredStatement?.includes("grant.source.kind"), id);
+  }
+});
