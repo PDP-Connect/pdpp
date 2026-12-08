@@ -10,7 +10,7 @@ import { isDeepStrictEqual } from "node:util";
 import { PreconditionFailed } from "../harness/adapter.ts";
 import type { ClientFixtureResponse, ClientRequest, ClientUnderTest, SyncRecord } from "../harness/client-adapter.ts";
 import { captureClientSessions, registerCapturedClientSession } from "../harness/client-adapter.ts";
-import { requestedDetail } from "../harness/client-oauth.ts";
+import { FIXTURE_AS_PATHS } from "../harness/client-oauth.ts";
 import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
 import { fail, pass, unverified } from "../harness/runner.ts";
 import { CLIENT_AUTHORIZATION_RESULT_CASES } from "./client-authorization-results.ts";
@@ -23,9 +23,11 @@ import {
   capturedExchangeEvidence,
   completedAuthorizationEvidence,
   cursorContext,
+  dataAccessDetails,
   givenSelection,
   observedRecordReads,
   requestAfter,
+  requestParams,
   sameObservedGrant,
   selectionAttempts,
   surfacedHandlingInput,
@@ -44,8 +46,29 @@ function observedReadPass(requests: ReturnType<typeof recordReadsAfter>, facts: 
 }
 
 const UNREACHED = "A client read that reached the peer's record route (the peer saw no record request).";
-const PARAMETER_OFFENCE = /declaration|authority|source/iu;
-const MEMBER_OFFENCE = /declaration|authority/iu;
+const SOURCE_PARAMETER_NAMES = new Set(["source", "source.id", "source_id", "source.kind", "source_kind"]);
+const DECLARATION_MEMBER_NAMES = new Set([
+  "declaration",
+  "declaration_uri",
+  "source_declaration",
+  "authority",
+  "declaration_authority",
+]);
+const APPENDIX_A_PURPOSES = new Set(
+  ["personalization", "analytics", "export", "agent_context", "research"].map(
+    (name) => `https://pdpp.dev/purpose/${name}`
+  )
+);
+const hasMember = (value: unknown, names: ReadonlySet<string>): boolean =>
+  typeof value === "object" && value !== null && Object.keys(value).some((name) => names.has(name));
+
+function introducesDeclaration(detail: Record<string, unknown>) {
+  return (
+    hasMember(detail, DECLARATION_MEMBER_NAMES) ||
+    (Array.isArray(detail.streams) && detail.streams.some((row) => hasMember(row, DECLARATION_MEMBER_NAMES)))
+  );
+}
+const DISPLAY_MEMBERS = new Set(["display", "description"]);
 const CHANGES_SINCE = "changes-since-fixture-token";
 const RECOVERED_CHECKPOINT = "changes-since-after-full-resync";
 const NEXT_CURSOR = "opaque-page-cursor-fixture-token";
@@ -150,6 +173,24 @@ const CLIENT_CASE_LIST: readonly ConformanceCase[] = [
       if (!client) {
         return unverified("Requires a ClientUnderTest adapter with a fixture request log.");
       }
+      client.fixture.configure({ kind: "page", records: [INITIAL_RECORD] });
+      const start = client.fixture.requestLog().length;
+      await attempt(client.readPage(STREAM));
+      const control = recordReadsAfter(client, start);
+      const issued = new Set(
+        [
+          client.fixture.accessToken,
+          ...(client.fixture.issuedAuthorizations?.() ?? []).map(({ accessToken }) => accessToken),
+        ].flatMap((token) => (token ? [`Bearer ${token}`] : []))
+      );
+      const bearers = new Set(
+        control.flatMap(({ headers, responseStatus }) =>
+          responseStatus === 200 && issued.has(headers.authorization) ? [headers.authorization] : []
+        )
+      );
+      if (bearers.size !== 1) {
+        return unverified("A completed control read identifying one fixture-issued bearer for the grant under test.");
+      }
       client.fixture.configure({
         challenge: 'Bearer error="invalid_token"',
         code: "grant_revoked",
@@ -163,12 +204,7 @@ const CLIENT_CASE_LIST: readonly ConformanceCase[] = [
       if (requests.length === 0) {
         return unverified(UNREACHED);
       }
-      // The peer issued these tokens; a grant identifier or any other credential is not one of them.
-      const accepted = new Set([
-        client.fixture.accessToken ?? "client-fixture-access-token",
-        ...(client.fixture.issuedAuthorizations?.() ?? []).map(({ accessToken }) => accessToken),
-      ]);
-      const usedAccessToken = requests.every(({ headers }) => accepted.has(headers.authorization?.slice(7) ?? ""));
+      const usedAccessToken = requests.every(({ headers }) => bearers.has(headers.authorization));
       if (requests.length !== 1 || !usedAccessToken) {
         return fail(
           `Expected one record request bearing the access token the peer issued; observed ${requests.length} request(s)${usedAccessToken ? "" : " and a bearer that is not the peer's access token"}.`
@@ -723,42 +759,32 @@ const CLIENT_CASE_LIST: readonly ConformanceCase[] = [
       const before = client.fixture.requestLog().length;
       const issued = client.fixture.issuedAuthorizations().length;
       const authorized = await client.authorize(givenSelection(client));
-      const requests = requestAfter(client, before).filter(({ path }) => path === "/authorize" || path === "/par");
-      if (requests.length === 0) {
-        return unverified("The client sent no authorization request to the fixture.");
-      }
-      let decodedSelection = false;
-      const offences = requests.flatMap((request) => {
-        const params =
-          request.method === "GET"
-            ? new URLSearchParams(request.query)
-            : new URLSearchParams(typeof request.body === "string" ? request.body : "");
-        const found: string[] = [];
-        for (const name of params.keys()) {
-          if (PARAMETER_OFFENCE.test(name)) {
-            found.push(`parameter ${name}`);
-          }
-        }
-        const requested = requestedDetail(params);
-        decodedSelection ||= requested !== undefined;
-        if (
-          requested &&
-          !isDeepStrictEqual(requested.source, (givenSelection(client) as { source?: unknown }).source)
-        ) {
-          found.push("a source other than the one it was given");
-        }
-        for (const name of Object.keys(requested ?? {})) {
-          if (MEMBER_OFFENCE.test(name)) {
-            found.push(`detail member ${name}`);
-          }
-        }
-        return found;
+      const requests = requestAfter(client, before);
+      const selected = dataAccessDetails(requests);
+      const requestedSource = (givenSelection(client) as { source?: { id?: string } }).source;
+      const introducedBinding = requests.some((request) => {
+        const params = requestParams(request);
+        const relevant =
+          params.has("authorization_details") ||
+          request.path === FIXTURE_AS_PATHS.authorization ||
+          request.path === FIXTURE_AS_PATHS.par;
+        return (
+          relevant &&
+          [...params.keys()].some((name) => SOURCE_PARAMETER_NAMES.has(name) || DECLARATION_MEMBER_NAMES.has(name))
+        );
       });
-      if (offences.length > 0) {
-        return fail("The authorization request introduced a source binding or forbidden declaration/authority member.");
+      if (
+        introducedBinding ||
+        selected.some(
+          (detail) => !isDeepStrictEqual(detail.source, { id: requestedSource?.id }) || introducesDeclaration(detail)
+        )
+      ) {
+        return fail(
+          "The authorization request introduced a different source or a client-supplied declaration binding."
+        );
       }
       const evidence = completedAuthorizationEvidence(client, before, issued, authorized);
-      return decodedSelection && evidence
+      return selected.length && evidence
         ? pass([evidence])
         : unverified("The peer did not observe a completed supported fixture authorization.");
     },
@@ -783,7 +809,11 @@ const CLIENT_CASE_LIST: readonly ConformanceCase[] = [
       const completed = client.fixture.issuedAuthorizations().slice(issued);
       const issuedGrant = completed.length === 1 ? completed[0] : undefined;
       if (
-        selectionAttempts(client, before).some((d) => Object.hasOwn(d, "display") || Object.hasOwn(d, "description"))
+        dataAccessDetails(requestAfter(client, before)).some(
+          (detail) =>
+            hasMember(detail, DISPLAY_MEMBERS) ||
+            (Array.isArray(detail.streams) && detail.streams.some((row) => hasMember(row, DISPLAY_MEMBERS)))
+        )
       ) {
         return fail("The captured selection included a prohibited client-authored field.");
       }
@@ -1001,12 +1031,18 @@ const CLIENT_CASE_LIST: readonly ConformanceCase[] = [
         purpose_code: code,
         purpose_description: description,
       });
-      const selected = selectionAttempts(client, start).find((d) => d.purpose_code === code);
-      if (!selected) {
-        return unverified("The client did not send this custom purpose.");
+      const details = dataAccessDetails(requestAfter(client, start));
+      const custom = details.filter(
+        (detail) => typeof detail.purpose_code === "string" && !APPENDIX_A_PURPOSES.has(detail.purpose_code)
+      );
+      if (
+        custom.some((detail) => typeof detail.purpose_description !== "string" || !detail.purpose_description.trim())
+      ) {
+        return fail("A custom-purpose request had no nonempty description.");
       }
-      if (typeof selected.purpose_description !== "string" || !selected.purpose_description.trim()) {
-        return fail("The custom-purpose request had no nonempty description.");
+      const selected = custom.find((detail) => detail.purpose_code === code);
+      if (typeof selected?.purpose_description !== "string") {
+        return unverified("The client did not send this custom purpose.");
       }
       if (selected.purpose_description.trim() !== description) {
         return unverified(

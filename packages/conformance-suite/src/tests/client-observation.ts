@@ -11,7 +11,12 @@ import type {
   ClientUnderTest,
 } from "../harness/client-adapter.ts";
 import { issuedTokenMatches } from "../harness/client-adapter.ts";
-import { FIXTURE_AS_PATHS, FIXTURE_SELECTION, requestedDetail } from "../harness/client-oauth.ts";
+import {
+  FIXTURE_AS_PATHS,
+  FIXTURE_SELECTION,
+  parseAuthorizationDetails,
+  requestedDetail,
+} from "../harness/client-oauth.ts";
 import { captureHeaders } from "../harness/http-evidence-shape.ts";
 import type { Evidence } from "../report/result.ts";
 
@@ -110,7 +115,7 @@ export function completedAuthorizationEvidence(
  * The request's parameters in every form the fixture records them: the query (kept on a POST too),
  * a form-encoded body, or a JSON object body whose members are strings or the structure itself.
  */
-function requestParams(request: ClientRequest): URLSearchParams {
+export function requestParams(request: ClientRequest): URLSearchParams {
   const params = new URLSearchParams(request.queryString ?? request.query);
   const { body } = request;
   if (typeof body === "string") {
@@ -123,6 +128,16 @@ function requestParams(request: ClientRequest): URLSearchParams {
     }
   }
   return params;
+}
+
+export function authorizationDetails(request: ClientRequest) {
+  return requestParams(request)
+    .getAll("authorization_details")
+    .flatMap((raw) => parseAuthorizationDetails(raw) ?? []);
+}
+
+export function dataAccessDetails(requests: readonly ClientRequest[]) {
+  return requests.flatMap(authorizationDetails).filter(({ type }) => type === FIXTURE_SELECTION.type);
 }
 
 /** The selection a case hands `authorize`: the client's own when it can name only its catalog's sources, else the fixture's. */

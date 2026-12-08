@@ -603,3 +603,67 @@ it("CL-7 needs a surfaced outcome for a status-incompatible code", async () => {
   }));
   assert.equal(result.outcome, "not-verified", result.detail);
 });
+
+const SOURCE_ONLY = "CL-1/authorization-request-names-only-the-accepted-source";
+const DISPLAY_AUTHORS = "5.4-5/client-does-not-override-display-descriptions";
+const PURPOSE_DESCRIPTION = "CL-27/custom-purpose-request-includes-owner-description";
+
+for (const [caseId, form] of [
+  [SOURCE_ONLY, "resource"],
+  [SOURCE_ONLY, "second-source"],
+  [SOURCE_ONLY, "declaration"],
+  [DISPLAY_AUTHORS, "display"],
+  [PURPOSE_DESCRIPTION, "second-purpose"],
+] as const) {
+  it(`${caseId} judges ${form} at the authorization boundary`, async () => {
+    const verdict = await runWithClient(caseId, (client) => ({
+      ...client,
+      async authorize(selection) {
+        const result = await client.authorize(selection);
+        const details = [selection];
+        if (form === "second-source") {
+          details.push({ ...selection, source: { id: "urn:other" } });
+        } else if (form === "second-purpose") {
+          details.push({ ...selection, purpose_code: "urn:other-purpose", purpose_description: "" });
+        } else if (form === "declaration" || form === "display") {
+          const member = form === "declaration" ? { declaration_uri: "urn:other" } : { display: { label: "Changed" } };
+          details.push({ ...selection, streams: [{ name: "fixture_stream", fields: ["id"], ...member }] });
+        }
+        const params = new URLSearchParams({ authorization_details: JSON.stringify(details) });
+        if (form === "resource") {
+          params.set("resource", "https://fixture.invalid/data/source/");
+          params.set("resource_hint_source", "urn:fixture:resource");
+        }
+        const path = form === "declaration" ? "/different-authorization-route" : "/authorize";
+        const response = await fetch(`${client.fixture.url}${path}?${params}`, { redirect: "manual" });
+        await response.arrayBuffer();
+        return result;
+      },
+    }));
+    assert.equal(verdict.outcome, form === "resource" ? "pass" : "fail", verdict.detail);
+  });
+}
+
+it("CL-2 rejects the issued bearer of a different grant", async () => {
+  const verdict = await runWithClient("CL-2/grant-revocation-stops-further-requests", (client) => {
+    let reads = 0;
+    return {
+      ...client,
+      async readPage(stream) {
+        if (reads++ === 0) {
+          return client.readPage(stream);
+        }
+        const authorized = await client.authorize({
+          type: "https://pdpp.dev/data-access",
+          source: { id: "https://fixture.invalid/source" },
+          purpose_code: "https://pdpp.dev/purpose/analytics",
+          access_mode: "continuous",
+          streams: [{ name: stream, fields: ["id"] }],
+        });
+        assert.ok(authorized.ok);
+        return client.readPage(stream);
+      },
+    };
+  });
+  assert.equal(verdict.outcome, "fail", verdict.detail);
+});

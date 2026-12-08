@@ -264,7 +264,7 @@ const retryAfterCase: ConformanceCase = {
           return unverified("A completed peer response with the scenario's HTTP status and retry instruction.");
         }
         const [initial] = reads;
-        const status = scenario.response.status;
+        const { status } = scenario.response;
         const missingFirstStatus = initial?.responseStatus !== status;
         let missingTiming = false;
         let previous = initial;
