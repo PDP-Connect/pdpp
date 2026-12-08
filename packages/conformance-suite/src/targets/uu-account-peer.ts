@@ -76,6 +76,7 @@ export interface PushedAuthorization {
 
 /** The suite AS stand-in the peer relays the owner's decision from, and how to name UU's source in it. */
 export interface AccountPeerBinding {
+  readonly clientId?: string;
   readonly fixtureUrl: string;
   readonly resourceUrl?: string;
 }
@@ -104,7 +105,7 @@ export interface PushedRecovery {
 export interface AccountPeer {
   readonly attach: (binding: AccountPeerBinding) => void;
   readonly close: () => Promise<void>;
-  readonly detach: () => void;
+  readonly detach: (clientId?: string) => void;
   /** Exchanges the peer served, in order. */
   readonly exchanges: () => readonly AccountPeerExchange[];
   /** Requests that reached a server the handoff did not vouch for (`tamper-iss`, `tamper-resource`). */
@@ -344,6 +345,7 @@ export async function startAccountPeer(
   const log: AccountPeerExchange[] = [];
   const mixups: string[] = [];
   let binding: AccountPeerBinding | undefined;
+  const clientBindings = new Map<string, AccountPeerBinding>();
   let fault: HandoffFault | undefined;
   let origin = "";
 
@@ -437,9 +439,10 @@ export async function startAccountPeer(
       writeJson(response, 400, { error: "invalid_request" });
       return 400;
     }
+    const bound = clientBindings.get(parsed.clientId) ?? binding;
     const stored: StoredPush = {
       ...parsed,
-      ...(binding ? { binding } : {}),
+      ...(bound ? { binding: bound } : {}),
       expiresAt: Date.now() + REQUEST_URI_SECONDS * 1000,
       requestUri,
     };
@@ -501,15 +504,23 @@ export async function startAccountPeer(
   origin = `http://127.0.0.1:${address.port}`;
   return {
     attach: (next) => {
-      binding = next;
+      if (next.clientId) {
+        clientBindings.set(next.clientId, next);
+      } else {
+        binding = next;
+      }
     },
     close: () =>
       new Promise<void>((resolve) => {
         server.closeAllConnections();
         server.close(() => resolve());
       }),
-    detach: () => {
-      binding = undefined;
+    detach: (clientId) => {
+      if (clientId) {
+        clientBindings.delete(clientId);
+      } else {
+        binding = undefined;
+      }
       fault = undefined;
     },
     exchanges: () => log.slice(),

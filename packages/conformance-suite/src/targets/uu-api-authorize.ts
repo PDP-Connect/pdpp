@@ -60,6 +60,47 @@ export interface PushedRegistration {
   readonly redirectUri: string;
 }
 
+/** Register independently from the document an AS would retrieve for this app. */
+export async function loadCimdRegistration(baseUrl: string, appId: string): Promise<PushedRegistration> {
+  const expected = new URL(`/app/api/pdpp/clients/${encodeURIComponent(appId)}`, baseUrl);
+  const response = await fetch(expected, { redirect: "manual" });
+  const body: unknown = await response.json().catch(() => undefined);
+  if (
+    !(response.ok && isObject(body)) ||
+    typeof body.client_id !== "string" ||
+    !Array.isArray(body.redirect_uris) ||
+    body.redirect_uris.length !== 1 ||
+    typeof body.redirect_uris[0] !== "string" ||
+    body.token_endpoint_auth_method !== "none"
+  ) {
+    throw new PreconditionFailed("UU's public client metadata for the test application and its callback.");
+  }
+  const client = URL.parse(body.client_id);
+  const callback = URL.parse(body.redirect_uris[0]);
+  if (
+    !(client && callback) ||
+    client.protocol !== expected.protocol ||
+    client.pathname !== expected.pathname ||
+    client.search ||
+    client.hash ||
+    client.username ||
+    client.password ||
+    !LOOPBACK_HOSTS.has(client.hostname) ||
+    client.port !== expected.port ||
+    callback.origin !== client.origin ||
+    callback.search ||
+    callback.hash ||
+    callback.username ||
+    callback.password ||
+    callback.pathname !== "/app/connect/callback"
+  ) {
+    throw new PreconditionFailed(
+      "A UU client metadata document with this application's identity and the local UU callback."
+    );
+  }
+  return { clientId: client.href, redirectUri: callback.href };
+}
+
 /** The catalog source one run authorizes against, chosen once and shared by every application the run opens. */
 export interface CatalogChoice extends CatalogRow {
   /** The client id and redirect URI UU API pushed for it, read from the pushed request and not assumed. */
@@ -149,6 +190,7 @@ export interface AccountAuthorizerInput {
   readonly baseUrl: string;
   /** Receives private run diagnostics: shapes only, never a credential or a body. */
   readonly diagnose?: (event: Readonly<Record<string, boolean | number | string | undefined>>) => void;
+  readonly loadRegistration?: () => Promise<PushedRegistration>;
   readonly peer: AccountPeer;
   /** A catalog choice an earlier application of this run already made; UU API's catalog does not depend on the app. */
   readonly shared?: { choice?: Promise<CatalogChoice> };
@@ -175,12 +217,14 @@ export function createAccountAuthorizer({
   baseUrl,
   diagnose = () => undefined,
   peer,
+  loadRegistration,
   shared = {},
   testSources = [],
 }: AccountAuthorizerInput): AccountAuthorizer {
   const [testSource] = testSources;
   const sessionBudget = sessionBudgetFor(baseUrl);
   let sessions = 0;
+  let configuredRegistration: Promise<PushedRegistration> | undefined;
   let lastCallback: string | undefined;
   const auth = { Authorization: `Bearer ${appKey}` };
 
@@ -297,10 +341,12 @@ export function createAccountAuthorizer({
     );
   }
 
-  const catalogChoice = () => {
+  async function catalogChoice(): Promise<CatalogChoice> {
     shared.choice ??= choose();
-    return shared.choice;
-  };
+    configuredRegistration ??= loadRegistration?.();
+    const [catalog, configured] = await Promise.all([shared.choice, configuredRegistration]);
+    return configured ? { ...catalog, registration: configured } : catalog;
+  }
 
   /** Deliver one callback as the owner's browser and read UU API's own answer. */
   async function deliver(location: string): Promise<AuthorizedResult> {
@@ -353,6 +399,7 @@ export function createAccountAuthorizer({
 
   async function authorizeMany(selections: readonly ClientSelection[]): Promise<AuthorizedResult> {
     const body = await sessionFor(selections);
+    const { registration: expected } = await catalogChoice();
     if (sessions >= sessionBudget) {
       throw new PreconditionFailed(SESSION_LIMIT);
     }
@@ -380,6 +427,8 @@ export function createAccountAuthorizer({
       .slice(pushedBefore)
       .find(
         (candidate) =>
+          candidate.clientId === expected.clientId &&
+          candidate.redirectUri === expected.redirectUri &&
           candidate.sourceIds.length === selections.length &&
           selections.every(
             (selection, index) => isObject(selection.source) && selection.source.id === candidate.sourceIds[index]

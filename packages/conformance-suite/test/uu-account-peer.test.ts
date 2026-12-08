@@ -26,6 +26,7 @@ import {
   startAccountPeer,
 } from "../src/targets/uu-account-peer.ts";
 import { createUuApiAdapter, issueGrantAtPeer } from "../src/targets/uu-api-adapter.ts";
+import { loadCimdRegistration } from "../src/targets/uu-api-authorize.ts";
 import { judgeHandoffProbe, probeHandoffTrust } from "../src/targets/uu-api-handoff-probe.ts";
 import { SUITE_TEST_CATALOG_SOURCE, SUITE_TEST_CATALOG_SOURCES } from "../src/targets/uu-api-test-catalog.ts";
 import { CLIENT_CASES } from "../src/tests/client.ts";
@@ -464,6 +465,27 @@ const peerExchangeCount = (client: { fixture: { requestLog: () => readonly unkno
 
 const redemptions = (log: readonly { method: string; path: string }[]) =>
   log.filter(({ method, path }) => method === "POST" && path === "/token").length;
+
+test("the fixture registers each app using its own public metadata", async (t) => {
+  let base = "";
+  const server = createServer((request, response) => {
+    json(response, 200, {
+      client_id: `${base}${request.url === "/app/api/pdpp/clients/wrong" ? "/app/api/pdpp/clients/a" : request.url}`,
+      redirect_uris: [`${base}/app/connect/callback`],
+      token_endpoint_auth_method: "none",
+    });
+  });
+  t.after(() => new Promise<void>((resolve) => server.close(() => resolve())));
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address();
+  assert.ok(address && typeof address === "object");
+  base = `http://127.0.0.1:${address.port}`;
+  const [a, b] = await Promise.all([loadCimdRegistration(base, "a"), loadCimdRegistration(base, "b")]);
+  assert.equal(a.clientId, `${base}/app/api/pdpp/clients/a`);
+  assert.equal(b.clientId, `${base}/app/api/pdpp/clients/b`);
+  assert.equal(a.redirectUri, b.redirectUri);
+  await assert.rejects(loadCimdRegistration(base, "wrong"), PreconditionFailed);
+});
 
 test("a valid handoff completes UU API's authorization and the stand-in redeems the code once", async () => {
   const { family, peer, close } = await arrange();

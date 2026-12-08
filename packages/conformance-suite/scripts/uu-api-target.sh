@@ -33,7 +33,7 @@ if [[ "${1:-}" == inner ]]; then
   export UU_PDPP_TEST_CATALOG_SOURCE='[{"name":"Fixture","source":"fixture","sourceUri":"https://fixture.invalid/source","streams":[{"fields":["id","title","target"],"name":"fixture_stream"},{"fields":["id","title"],"name":"other_stream"},{"fields":["id"],"name":"media"}]},{"name":"Second fixture","source":"fixture-two","sourceUri":"https://fixture.invalid/shared-source","streams":[{"fields":["id","title"],"name":"fixture_stream"},{"fields":["id"],"name":"second_stream"}]}]'
   port=$(node -e 'const s=require("net").createServer().listen(0,"127.0.0.1",()=>{console.log(s.address().port);s.close()})')
   # The suite's Account-shaped peer listens here, in the suite process started below. UU API reads its Account origin
-  # and pinned PDPP client from the environment at start, so both are set for this boot only, never exported earlier.
+  # from the environment at start, so set it only for this boot. Each app uses its own public client metadata.
   peer_port=$(node -e 'const s=require("net").createServer().listen(0,"127.0.0.1",()=>{console.log(s.address().port);s.close()})')
   uu_pid=
   cleanup() { if [[ -n "$uu_pid" ]]; then kill -TERM "$uu_pid" 2>/dev/null || true; wait "$uu_pid" 2>/dev/null || true; fi; }
@@ -46,7 +46,7 @@ if [[ "${1:-}" == inner ]]; then
     const client = new pg.Client({ connectionString: process.env.DATABASE_URL }); await client.connect();
     await migrate(drizzle(client), { migrationsFolder: "drizzle" }); await client.end();' > "$UU_DIAGNOSTICS/migrate.log" 2>&1
   UU_WIRE_CAPTURE="$UU_DIAGNOSTICS/uu-wire.jsonl" NODE_OPTIONS="--import=$here/src/targets/uu-api-wire-trace.ts" \
-    VANA_MOKSHA_ACCOUNT_ORIGIN="http://127.0.0.1:$peer_port" VANA_MOKSHA_PDPP_CLIENT_ID=fixture-client \
+    VANA_MOKSHA_ACCOUNT_ORIGIN="http://127.0.0.1:$peer_port" \
     ./node_modules/.bin/next dev --webpack --hostname 127.0.0.1 --port "$port" > "$UU_DIAGNOSTICS/uu-api.log" 2>&1 &
   uu_pid=$!
   for _ in $(seq 1 120); do
@@ -62,8 +62,20 @@ if [[ "${1:-}" == inner ]]; then
   # One run assesses and writes the four-outcome report; a Fail or an unverified duty is a result, not a script error.
   rc=0
   UU_BASE_URL="http://127.0.0.1:$port" UU_COMMIT=$UU_TARGET_COMMIT UU_ENC_KEY=$APP_KEY_ENCRYPTION_KEY \
-    UU_SYNTHETIC_PG_OBSERVER=1 UU_ACCOUNT_PEER_PORT=$peer_port node --import tsx src/cli.ts --target src/targets/uu-api-target.ts --quiet \
+    UU_CLIENT_METADATA=1 UU_SYNTHETIC_PG_OBSERVER=1 UU_ACCOUNT_PEER_PORT=$peer_port node --import tsx src/cli.ts --target src/targets/uu-api-target.ts --quiet \
       --assessment-json "$UU_OUT/uu-api.report.json" --assessment-markdown "$UU_OUT/uu-api.report.md" || rc=$?
+  # Count the same-day test sessions as UU's per-account admission check.
+  psql -X -q -A -t -v ON_ERROR_STOP=1 > "$UU_DIAGNOSTICS/session-counts.json" <<'SQL' || true
+WITH by_account AS (
+  SELECT count(*) AS sessions
+  FROM connect_sessions JOIN apps ON apps.id = connect_sessions.app_id
+  WHERE connect_sessions.mode = 'test' AND connect_sessions.created_at >= date_trunc('day', now(), 'UTC')
+  GROUP BY apps.account_id
+)
+SELECT json_build_object('accounts_with_sessions', count(*), 'sessions', coalesce(sum(sessions), 0),
+                         'max_per_account', coalesce(max(sessions), 0))
+FROM by_account;
+SQL
   [[ -s "$UU_OUT/uu-api.report.json" ]] || exit 70
   case "$rc" in 0|1|2) exit "$rc" ;; *) exit 70 ;; esac
 fi

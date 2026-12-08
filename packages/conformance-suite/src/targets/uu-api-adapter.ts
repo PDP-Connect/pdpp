@@ -140,8 +140,7 @@ export interface UuApiGrantSeed {
 export interface UuApiEnvironment {
   /**
    * The suite's Vana Account-shaped peer, listening on the origin this UU API was started with
-   * (`VANA_<NETWORK>_ACCOUNT_ORIGIN`, set for this run only) and pinned to the client id `fixture-client`
-   * (`VANA_<NETWORK>_PDPP_CLIENT_ID`). Absent means `authorize` has no Account to complete against.
+   * (`VANA_<NETWORK>_ACCOUNT_ORIGIN`, set for this run only). Absent means `authorize` has no Account to complete against.
    */
   readonly accountPeer?: AccountPeer;
   /** The app key (`uu_test_sk_...`) of the seeded app. */
@@ -154,6 +153,7 @@ export interface UuApiEnvironment {
   readonly diagnose?: AccountAuthorizerInput["diagnose"];
   /** Base64 `APP_KEY_ENCRYPTION_KEY` of the running service, for the stored token ciphertext. */
   readonly encryptionKey: string;
+  readonly loadRegistration?: AccountAuthorizerInput["loadRegistration"];
   /**
    * Let the access token UU API holds for a connection reach the end of its life, as waiting out its `expires_in`
    * would. Absent when the suite cannot reach the service's database.
@@ -161,7 +161,10 @@ export interface UuApiEnvironment {
   readonly makeTokenDue?: (connectionId: string) => Promise<void>;
   readonly observer?: ReturnType<typeof createUuLocalObserver>;
   /** Another application of the same product, with its own account and key, that holds no grant. */
-  readonly otherApp?: () => Promise<{ readonly appKey: string }>;
+  readonly otherApp?: () => Promise<{
+    readonly appKey: string;
+    readonly loadRegistration?: AccountAuthorizerInput["loadRegistration"];
+  }>;
   /** Store the grant and return the connection that reads it. Seeding is a test hook, not a UU API route. */
   readonly seedGrant: (
     seed: UuApiGrantSeed,
@@ -417,6 +420,7 @@ export function createUuApiAdapter(
         baseUrl: environment.baseUrl,
         ...(environment.diagnose ? { diagnose: environment.diagnose } : {}),
         peer: accountPeer,
+        ...(environment.loadRegistration ? { loadRegistration: environment.loadRegistration } : {}),
         ...(environment.sharedCatalog ? { shared: environment.sharedCatalog } : {}),
         testSources,
       })
@@ -455,17 +459,22 @@ export function createUuApiAdapter(
         undefined,
         sources ? { sources } : undefined
       );
+      const bind = (fixtureUrl: string) =>
+        accountPeer?.attach({
+          ...(environment.loadRegistration && entry ? { clientId: entry.registration.clientId } : {}),
+          fixtureUrl,
+        });
       const fixture = account
         ? {
             ...realFixture,
             close: async () => {
-              accountPeer?.detach();
+              accountPeer?.detach(environment.loadRegistration ? entry?.registration.clientId : undefined);
               await realFixture.close();
             },
           }
         : realFixture;
       if (entry) {
-        accountPeer?.attach({ fixtureUrl: fixture.url });
+        bind(fixture.url);
       }
       /** One grant the peer issued, stored in UU API's disposable database and read through its own connection. */
       interface SeededGrant {
@@ -607,7 +616,7 @@ export function createUuApiAdapter(
           throw missing(NO_AUTHORIZE);
         }
         const first = accountPeer.recoveries().length;
-        accountPeer.attach({ fixtureUrl });
+        bind(fixtureUrl);
         try {
           const posted = await postRecovery(grant);
           const pushed = accountPeer.recoveries().at(first);
@@ -616,7 +625,7 @@ export function createUuApiAdapter(
           }
           return await account.completeRecovery(pushed.requestUri);
         } finally {
-          accountPeer.attach({ fixtureUrl: fixture.url });
+          bind(fixture.url);
         }
       }
 
@@ -778,12 +787,12 @@ export function createUuApiAdapter(
         if (!(account && accountPeer && entry && testSource)) {
           throw missing(NO_READER);
         }
-        accountPeer.attach({ fixtureUrl });
+        bind(fixtureUrl);
         let authorized: AuthorizedResult;
         try {
           authorized = await account.authorize(selection ?? entry.selection);
         } finally {
-          accountPeer.attach({ fixtureUrl: fixture.url });
+          bind(fixture.url);
         }
         return {
           close: () => Promise.resolve(),
@@ -871,7 +880,7 @@ export function createUuApiAdapter(
         });
         const sentBefore = environment.wireCapture?.().length ?? 0;
         const choices = new Map<string, { at: number; disposition: "keep" | "delete" }>();
-        accountPeer.attach({ fixtureUrl: issuer.url });
+        bind(issuer.url);
         try {
           const kept = await authorizeGrant(entry.selection, issuer);
           if (!kept) {
@@ -922,7 +931,7 @@ export function createUuApiAdapter(
             requests: issuer.requestLog(),
           });
         } finally {
-          accountPeer.attach({ fixtureUrl: fixture.url });
+          bind(fixture.url);
           await issuer.close();
         }
       };
@@ -973,11 +982,11 @@ export function createUuApiAdapter(
           return selected;
         };
         async function approve(url: string, selection: ClientSelection) {
-          accountPeer?.attach({ fixtureUrl: url });
+          bind(url);
           try {
             return await account?.authorize(selection);
           } finally {
-            accountPeer?.attach({ fixtureUrl: fixture.url });
+            bind(fixture.url);
           }
         }
         return Promise.resolve({
@@ -1064,6 +1073,37 @@ export function createUuApiAdapter(
         }
         return result;
       };
+      async function registerSeparateApp(other: {
+        readonly appKey: string;
+        readonly loadRegistration?: AccountAuthorizerInput["loadRegistration"];
+      }) {
+        if (!(accountPeer && entry && sources && other.loadRegistration)) {
+          return;
+        }
+        const registration = await other.loadRegistration();
+        if (registration.clientId === entry.registration.clientId) {
+          throw missing("A distinct client metadata identity for the second UU app.");
+        }
+        const isolated = await startClientFixture(undefined, registration, undefined, undefined, { sources });
+        accountPeer.attach({ clientId: registration.clientId, fixtureUrl: isolated.url });
+        try {
+          const authorizer = createAccountAuthorizer({
+            appKey: other.appKey,
+            baseUrl: environment.baseUrl,
+            loadRegistration: () => Promise.resolve(registration),
+            peer: accountPeer,
+            ...(environment.sharedCatalog ? { shared: environment.sharedCatalog } : {}),
+            testSources,
+          });
+          const result = await authorizer.authorize(entry.selection);
+          if (!(result.ok && isolated.issuedAuthorizations().length === 1)) {
+            throw missing("A successful grant approval through the second UU app's own client identity.");
+          }
+        } finally {
+          accountPeer.detach(registration.clientId);
+          await isolated.close();
+        }
+      }
       const { otherApp } = environment;
       return {
         appFacingOutput: () => appOutput.slice(),
@@ -1081,10 +1121,10 @@ export function createUuApiAdapter(
         ...(otherApp
           ? {
               openUngrantedCaller: async () => {
-                const { appKey } = await otherApp();
-                // The grant is the seeded one: this caller names its connection and holds no key for it.
+                const other = await otherApp();
+                await registerSeparateApp(other);
                 const grant = await seeded();
-                return { readPage: (stream: string) => readThrough(grant, stream, undefined, appKey) };
+                return { readPage: (stream: string) => readThrough(grant, stream, undefined, other.appKey) };
               },
             }
           : {}),

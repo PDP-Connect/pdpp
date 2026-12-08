@@ -11,11 +11,12 @@
 //   PG*           the disposable database (psql)
 //   UU_ACCOUNT_PEER_PORT  loopback port of the suite's Account-shaped peer. The launcher started UU API with
 //                 VANA_<NETWORK>_ACCOUNT_ORIGIN pointing at it (this run only); absent, `authorize` has no Account.
+//   UU_CLIENT_METADATA  when 1, independently register each app through its public client metadata.
 //   UU_DIAGNOSTICS  a private directory the launcher made; the peer and the authorizer write shape-only notes there.
-//   UU_PDPP_TEST_CATALOG_SOURCE  the fixture source UU API's test catalog names (docs/targets/uu-api.md), the same value UU API
-//                 was started with. Equal to the suite's fixture source, it enables the isolated-reader cases; unset, they name it.
+//   UU_PDPP_TEST_CATALOG_SOURCE  the fixture sources shared with UU's test catalog (docs/targets/uu-api.md).
+//                 Enables the isolated-reader cases for those sources.
 //
-// One run has one peer and one catalog choice, because UU API was started with one Account origin and one client id.
+// One run has one peer and one catalog choice, because UU API was started with one Account origin.
 // Each client case still gets its own application and account (`createClientTarget`), so no case spends another's
 // connect sessions or reads another's grant.
 
@@ -28,6 +29,7 @@ import type { AccountPeer, AccountPeerDiagnostic } from "./uu-account-peer.ts";
 import { startAccountPeer } from "./uu-account-peer.ts";
 import { createUuApiAdapter } from "./uu-api-adapter.ts";
 import type { CatalogChoice } from "./uu-api-authorize.ts";
+import { loadCimdRegistration } from "./uu-api-authorize.ts";
 import { createUuLocalObserver } from "./uu-api-observer.ts";
 import type { RunSql } from "./uu-api-seed.ts";
 import { grantSeeder, runPsql, seedApp, tokenDueMaker } from "./uu-api-seed.ts";
@@ -106,12 +108,21 @@ async function openTarget(run: RunSql, encryptionKey: string, peerPort: number |
     PORT.test(process.env.PGPORT ?? "") &&
     DATABASE_NAME.test(process.env.PGDATABASE ?? "");
   const accountPeer = peerPort === undefined ? undefined : await holdPeer(peerPort);
+  const baseUrl = need("UU_BASE_URL");
+  const useCimd = process.env.UU_CLIENT_METADATA === "1";
   return createUuApiAdapter({
     ...(accountPeer ? { accountPeer, diagnose: diagnoser(), sharedCatalog } : {}),
     appKey,
-    baseUrl: need("UU_BASE_URL"),
+    baseUrl,
+    ...(useCimd ? { loadRegistration: () => loadCimdRegistration(baseUrl, appId) } : {}),
     ...(process.env.UU_PDPP_TEST_CATALOG_SOURCE ? { testCatalogSource: process.env.UU_PDPP_TEST_CATALOG_SOURCE } : {}),
-    otherApp: async () => ({ appKey: (await seedApp(run, encryptionKey)).appKey }),
+    otherApp: async () => {
+      const other = await seedApp(run, encryptionKey);
+      return {
+        appKey: other.appKey,
+        ...(useCimd ? { loadRegistration: () => loadCimdRegistration(baseUrl, other.appId) } : {}),
+      };
+    },
     commit: need("UU_COMMIT"),
     encryptionKey,
     seedGrant: grantSeeder(run, appId),
