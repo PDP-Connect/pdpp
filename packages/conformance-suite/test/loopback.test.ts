@@ -8,7 +8,8 @@ import { createServer } from "node:http";
 import type { Socket } from "node:net";
 import { connect, createServer as createTcpServer } from "node:net";
 import { test } from "node:test";
-import { closeLoopback, listenLoopback } from "../src/harness/loopback.ts";
+import { setTimeout as delay } from "node:timers/promises";
+import { closeLoopback, listenLoopback, resetLoopbackConnections } from "../src/harness/loopback.ts";
 
 test("binding an occupied loopback port rejects with EADDRINUSE", { timeout: 2000 }, async (t) => {
   const owner = createServer();
@@ -83,6 +84,75 @@ test("closing a loopback server discards its pooled fetch socket before returnin
   const socket = await client.promise;
   await closeLoopback(server);
   assert.equal(socket.destroyed, true);
+});
+
+test("a loopback HTTP server leaves an idle connection open for its client to close", { timeout: 2000 }, async (t) => {
+  // Runner and fixture share one event loop. After a stall longer than a server's idle timeout, the server can close
+  // a connection the runner has just sent its next request on, and the runner reads a reset instead of a response.
+  const server = createServer({ keepAliveTimeout: 20, keepAliveTimeoutBuffer: 0 }, (_request, outgoing) =>
+    outgoing.end()
+  );
+  const { port } = await listenLoopback(server);
+  const socket = connect(port, "127.0.0.1");
+  t.after(async () => {
+    socket.destroy();
+    await closeLoopback(server);
+  });
+  let received = "";
+  let ended = false;
+  const responses = (count: number) =>
+    new Promise<void>((resolve, reject) => {
+      const check = () => {
+        if (received.split("HTTP/1.1 200").length > count) {
+          socket.off("data", check);
+          resolve();
+        }
+      };
+      socket.on("data", check);
+      socket.once("close", () => reject(new Error("The server closed the connection.")));
+      check();
+    });
+  socket.setEncoding("ascii");
+  socket.on("data", (chunk: string) => {
+    received += chunk;
+  });
+  socket.on("end", () => {
+    ended = true;
+  });
+  await once(socket, "connect");
+
+  socket.write("GET / HTTP/1.1\r\nHost: localhost\r\n\r\n");
+  await responses(1);
+  await delay(200);
+  assert.equal(ended, false, "the server ended an idle connection its client still held");
+  socket.write("GET / HTTP/1.1\r\nHost: localhost\r\n\r\n");
+  await responses(2);
+});
+
+test("resetting a loopback server's connections discards its pooled fetch socket and keeps it listening", {
+  timeout: 2000,
+}, async (t) => {
+  const server = createServer((_request, outgoing) => outgoing.end("complete"));
+  const { port } = await listenLoopback(server);
+  const client = Promise.withResolvers<Socket>();
+  const connected = channel("undici:client:connected");
+  const capture = (message: unknown) => {
+    const { socket } = message as { socket: Socket };
+    if (socket.remotePort === port) {
+      client.resolve(socket);
+    }
+  };
+  connected.subscribe(capture);
+  t.after(async () => {
+    connected.unsubscribe(capture);
+    await closeLoopback(server);
+  });
+
+  assert.equal(await (await fetch(`http://127.0.0.1:${port}`)).text(), "complete");
+  const socket = await client.promise;
+  resetLoopbackConnections(server);
+  assert.equal(socket.destroyed, true);
+  assert.equal(await (await fetch(`http://127.0.0.1:${port}`)).text(), "complete");
 });
 
 test("a TCP loopback closes idle sockets and can listen again", { timeout: 2000 }, async (t) => {
