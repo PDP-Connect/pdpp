@@ -153,7 +153,14 @@ export type {
 } from "./harness/held-data-pass-through.ts";
 export type { PdppResponse } from "./harness/http.ts";
 /** Send one request and keep the captured exchange (`pdppRequest`), or send it bare (`requestCore`). */
-export { request as pdppRequest, requestCore } from "./harness/http.ts";
+export {
+  CORE_HTTP_VERSION,
+  capturedExchanges,
+  isNonDecision,
+  PDPP_VERSION_HEADER,
+  request as pdppRequest,
+  requestCore,
+} from "./harness/http.ts";
 export type { CapturedRequest } from "./harness/http-evidence-shape.ts";
 export { captureBodyShape } from "./harness/http-evidence-shape.ts";
 export type { InstructionRecord, InstructionRecordProbe } from "./harness/instruction-record.ts";
@@ -177,6 +184,7 @@ export type {
 export { claimsDigest, evaluateWire } from "./harness/lifecycle-wire-trace.ts";
 export type { LiveUpstreamScopeEvidence } from "./harness/live-upstream-scope.ts";
 export { closeLoopback, listenLoopback } from "./harness/loopback.ts";
+export { ObservedConformanceFailure } from "./harness/observed-conformance-failure.ts";
 export type { OperatorHttpFixture } from "./harness/operator-http.ts";
 export type { OwnerDeleteTranscript } from "./harness/owner-delete-transcript.ts";
 export type {
@@ -240,7 +248,12 @@ export {
   runFamilyCase,
   unverified,
 } from "./harness/runner.ts";
-export type { DisclosureStatement, SelectionFixture } from "./harness/selection-fixture.ts";
+export type {
+  DisclosureStatement,
+  OwnerSelection,
+  SelectionDecision,
+  SelectionFixture,
+} from "./harness/selection-fixture.ts";
 export { DECLARATION_SELECTION_FIXTURE, SELECTION_FIXTURE } from "./harness/selection-fixture.ts";
 export type { SeparatedIntrospectionFixture } from "./harness/separated-introspection.ts";
 export { INTROSPECTION_TIME_VECTORS } from "./harness/separated-introspection.ts";
@@ -250,7 +263,7 @@ export { openRecordReaderWith } from "./harness/standins/client-readers.ts";
 export { createHeldDataStandIn } from "./harness/standins/held-data-stand-in.ts";
 export { startResourceStandIn } from "./harness/standins/resources.ts";
 /** The resource family's fixture cast and records, as the suite's stand-in seeds them. */
-export { resourceData } from "./harness/standins/resources-data.ts";
+export { DEFAULT_NAMES, resourceData } from "./harness/standins/resources-data.ts";
 export { cleanSourceDeclaration, createSourceArtifactStandIn } from "./harness/standins/source-artifacts.ts";
 export type { RecordedListExchange, SyncExpansionTranscript } from "./harness/sync-expansion-transcript.ts";
 export type { WithheldRecordCapture } from "./harness/withheld-record-evidence.ts";
@@ -315,6 +328,7 @@ export type { ProcessingSupportEvidence, Section9ScenarioEvidence } from "./repo
 export type { ReviewReceipt, ShareableReport } from "./report/shareable.ts";
 export { shareableReport } from "./report/shareable.ts";
 export type { DeploymentScope, ProductionRelease, SubjectPins } from "./report/subject.ts";
+export type { ApplicabilityDeclarations } from "./requirements/applicability.ts";
 export { parseApplicabilityDeclarations } from "./requirements/applicability.ts";
 export type {
   CoreCondition,
@@ -351,7 +365,7 @@ export {
   SOURCE_DECLARATION_STATEMENT_DUTIES,
   SOURCE_SIGNED_STATEMENT_DUTIES,
 } from "./source/family-statements.ts";
-export { ALL_CASES, coveredRequirementIds, runAssessedSuite, runSuite, SUITE } from "./suite.ts";
+export { ALL_CASES, assessFamilies, coveredRequirementIds, runAssessedSuite, runSuite, SUITE } from "./suite.ts";
 export { AUTHORIZATION_CASES, AUTHORIZATION_EVIDENCE_GAPS } from "./tests/authorization-family.ts";
 /** The authorization-family case helpers a target's own tests drive its family with. */
 export {
@@ -370,6 +384,7 @@ export {
   TARGET_STREAM as CLIENT_FIXTURE_TARGET_STREAM,
 } from "./tests/client-records.ts";
 export { hasDecision } from "./tests/declaration-admission.ts";
+export { FAMILY_CASES } from "./tests/family-registry.ts";
 export { GRANT_LIFECYCLE_CASES } from "./tests/grant-lifecycle.ts";
 export { HELD_DATA_CASES } from "./tests/held-data.ts";
 export { HELD_DATA_FAMILY_CASES } from "./tests/held-data-family.ts";

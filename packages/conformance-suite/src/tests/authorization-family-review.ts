@@ -617,7 +617,7 @@ export const AUTHORIZATION_REVIEW_CASES = [
               "The limited review states its limit; the unlimited review lets the owner decline the grant.",
               "A final review did not let the owner decline a grant with no limit, or did not state the limit."
             ),
-            // Core 6.R1299-1: the "if" is part of the statement (Core 1652 shows it as fixed text); the AS cannot know
+            // Core 6.R1299-1: the "if" is part of the statement (Core 1652 shows it in an example); the AS cannot know
             // whether the app offers deletion, so both reviews state it.
             "6.R1299-1": verdictFor(
               bothVariants((rows) =>
