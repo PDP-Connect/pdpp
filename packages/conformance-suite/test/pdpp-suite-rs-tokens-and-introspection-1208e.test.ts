@@ -3,15 +3,23 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import type { ResourcesFamily } from "../src/harness/families/resources.ts";
 import { runFamilyAssertions } from "../src/harness/runner.ts";
+import { startResourceStandIn } from "../src/harness/standins/resources.ts";
+import type { SeparatedResourceFault } from "../src/harness/standins/resources-separated.ts";
 import { buildAssessmentPlan } from "../src/report/plan.ts";
+import type { AssertionResult } from "../src/report/result.ts";
 import { FAMILY_CASES } from "../src/tests/family-registry.ts";
+import { SEPARATED_RESOURCE_CASES } from "../src/tests/resource-family-separated.ts";
 import { bearer, behind, json, parsed, rowsOf } from "./fixtures/resource-front.ts";
 
 const ID = "8.L2014c";
 const CASE = "8.L2014c/owner-list-follows-remaining-bindings";
 const CAPTURED_OMISSION = /captured AS answer omitted the tested binding/u;
 const HTTP_REPLY = /HTTP 200/u;
+const LOOKUP = /RS-to-AS introspection/u;
+const PROTECTED_READ = /GET .* → HTTP/u;
+const MISSING_SEPARATED = /Target exposes no separated resource fixture/u;
 
 test("the resource plan judges omitted owner bindings on the list response", () => {
   const plan = buildAssessmentPlan({ roles: ["resource-server"] });
@@ -67,5 +75,131 @@ for (const fault of [false, true]) {
         assert.equal(other?.outcome, "pass", JSON.stringify(other));
       }
     );
+  });
+}
+
+const separatedIds = SEPARATED_RESOURCE_CASES.flatMap(({ requirements }) => requirements.map(({ id }) => id));
+
+async function runSeparated(family: ResourcesFamily, cases = SEPARATED_RESOURCE_CASES) {
+  const decisions: AssertionResult[] = [];
+  for (const probe of cases) {
+    assert.ok(FAMILY_CASES.resources?.includes(probe));
+    // biome-ignore lint/performance/noAwaitInLoops: each case owns the clock and captures in turn.
+    decisions.push(...(await runFamilyAssertions(probe, { families: { resources: family } })));
+  }
+  return decisions;
+}
+
+test("the separated capability gives every record a case and evidence from the proper boundary", async () => {
+  const plan = buildAssessmentPlan({ roles: ["resource-server"] });
+  assert.equal(separatedIds.length, 13);
+  for (const id of separatedIds) {
+    const entry = plan.entries.find(({ record }) => record.id === id);
+    assert.equal(entry?.kind, "cases", id);
+  }
+  const fixture = await startResourceStandIn();
+  try {
+    const decisions = await runSeparated(fixture);
+    for (const result of decisions) {
+      if (result.caseId.endsWith("@RS-3b")) {
+        assert.equal(result.outcome, "not-applicable", JSON.stringify(result));
+        assert.equal(result.condition.coreLine, 2581);
+        continue;
+      }
+      assert.equal(result.outcome, "pass", JSON.stringify(result));
+      const evidence = JSON.stringify(result.evidence);
+      assert.match(evidence, LOOKUP);
+      assert.match(evidence, PROTECTED_READ);
+      assert.ok(!evidence.includes(fixture.ownerToken ?? "fixture-missing-owner-token"));
+      assert.ok(!evidence.includes(fixture.fixture.cast.records.shared));
+    }
+  } finally {
+    await fixture.close();
+  }
+});
+
+test("a target without separated controls names the missing input and a known co-located target uses Core conditions", async () => {
+  const fixture = await startResourceStandIn();
+  try {
+    const { openSeparatedResources: _open, ...absent } = fixture;
+    for (const result of await runSeparated(absent)) {
+      assert.equal(result.outcome, "not-verified");
+      assert.match(result.missingInput, MISSING_SEPARATED);
+      assert.notEqual(result.cause, "suite");
+    }
+    const decisions = await runSeparated({ ...absent, resourceTopology: "co-located" });
+    const inapplicable = decisions.filter(({ outcome }) => outcome === "not-applicable");
+    assert.deepEqual(
+      inapplicable.map(({ caseId }) => caseId.split("@").at(-1)),
+      ["RS-3a", "S10-token-security-1", "S10-token-security-2", "RS-24a"]
+    );
+    assert.ok(
+      decisions.some(
+        (result) =>
+          result.caseId.endsWith("@RS-3b") &&
+          result.outcome === "not-verified" &&
+          result.missingInput.includes("local-equivalent")
+      )
+    );
+  } finally {
+    await fixture.close();
+  }
+});
+
+const faults: readonly {
+  fault: SeparatedResourceFault;
+  fails: readonly string[];
+  sibling: string;
+}[] = [
+  { fault: "authenticate-protected-token", fails: ["RS-3a", "S10-token-security-1"], sibling: "S10-token-security-2" },
+  { fault: "enforce-issued-grant", fails: ["RS-3a", "S10-token-security-1"], sibling: "S10-token-security-2" },
+  { fault: "lookup-again", fails: ["RS-3a", "S10-token-security-2"], sibling: "S10-token-security-1" },
+  { fault: "derive-kind-locally", fails: ["8.L1958a", "RS-4"], sibling: "8.L2028b" },
+  { fault: "accept-unknown-kind", fails: ["RS-4"], sibling: "8.L1958a" },
+  { fault: "accept-client-basic", fails: ["8.L2028b"], sibling: "8.L1958a" },
+  { fault: "accept-owner-basic", fails: ["8.L2028b"], sibling: "8.L1958a" },
+  { fault: "interpret-declaration-version", fails: ["7-1469-1"], sibling: "8.L2028b" },
+  { fault: "ignore-grant-version", fails: ["7-1469-1"], sibling: "8.L2028b" },
+  { fault: "ignore-http-version", fails: ["7-1469-1"], sibling: "8.L2028b" },
+  { fault: "ignore-client-binding", fails: ["RS-24a"], sibling: "RS-24b" },
+  { fault: "ignore-owner-binding", fails: ["RS-24a"], sibling: "RS-24c" },
+  { fault: "ignore-missing-owner-binding", fails: ["RS-24c"], sibling: "RS-24a" },
+  { fault: "ignore-missing-client-binding", fails: ["RS-24b"], sibling: "RS-24c" },
+  { fault: "ignore-unstored-client-binding", fails: ["RS-24b"], sibling: "RS-24a" },
+  { fault: "trust-jwt-after-revocation", fails: ["8.L2018c"], sibling: "S10-token-security-5" },
+  { fault: "use-expired-answer", fails: ["S10-token-security-5"], sibling: "8.L2018c" },
+  { fault: "age-answer-from-receipt", fails: ["S10-token-security-5"], sibling: "8.L2018c" },
+];
+const isolatedArms: Partial<Record<SeparatedResourceFault, string>> = {
+  "accept-client-basic": "client credential",
+  "accept-owner-basic": "owner credential",
+  "ignore-client-binding": "client handle",
+  "ignore-owner-binding": "owner handle",
+  "ignore-missing-client-binding": "missing client binding",
+  "ignore-unstored-client-binding": "unstored instance",
+  "use-expired-answer": "exp bound",
+  "age-answer-from-receipt": "60 seconds bound",
+};
+for (const { fault, fails, sibling } of faults) {
+  test(`the separated probe detects ${fault} and preserves an unaffected sibling`, async () => {
+    const fixture = await startResourceStandIn(undefined, undefined, { separated: fault });
+    try {
+      const ids = [...fails, sibling];
+      const cases = SEPARATED_RESOURCE_CASES.filter(({ requirements }) =>
+        requirements.some(({ id }) => ids.includes(id))
+      );
+      const decisions = await runSeparated(fixture, cases);
+      for (const result of decisions.filter(({ caseId }) => ids.includes(caseId.split("@").at(-1) ?? ""))) {
+        const id = result.caseId.split("@").at(-1) ?? "";
+        assert.equal(result.outcome, id === sibling ? "pass" : "fail", JSON.stringify(result));
+        const failedArm = isolatedArms[fault];
+        if (result.outcome === "fail" && failedArm) {
+          assert.ok(result.detail.includes(failedArm), JSON.stringify(result));
+          assert.ok(result.evidence.some(({ observation }) => LOOKUP.test(observation)));
+        }
+      }
+    } finally {
+      await fixture.close();
+    }
   });
 }

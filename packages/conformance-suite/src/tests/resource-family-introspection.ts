@@ -176,7 +176,7 @@ async function agesOut(
 ): Promise<void> {
   const facet = facetOf(family);
   const token = await freshGrant(family);
-  facet.answer(token, change);
+  await facet.answer(token, change);
   const { primary } = family.fixture.cast.streams;
   const first = await readIntrospected(family, seen, token, primary);
   const call = onlyCall(seen, first, "the first read");
@@ -187,7 +187,7 @@ async function agesOut(
   if (seconds === undefined) {
     throw new MissingFamilyInput(`An active answer whose exp lets the ${rule} be told apart`);
   }
-  facet.advance(seconds);
+  await facet.advance(seconds);
   const later = await readIntrospected(family, seen, token, primary);
   for (const each of later.calls) {
     seen.cite(describeIntrospectionCall(each));
@@ -253,7 +253,7 @@ async function changedRead(
   try {
     const seen = new Observation(source);
     const token = await freshGrant(family);
-    facetOf(family).answer(token, change, stream);
+    await facetOf(family).answer(token, change, stream);
     const result = await readIntrospected(family, seen, token, family.fixture.cast.streams.primary);
     onlyCall(seen, result, `a read whose introspection answer was changed (${change})`);
     return { response: result.response, seen, calls: result.calls };
@@ -472,7 +472,7 @@ async function ownerBindingReads(
   const token = input(family.ownerToken, "Owner bearer with two distinct stored instance bindings");
   const { instances } = family.fixture.cast;
   const read = async (firstBound: boolean) => {
-    facet.advance(CACHE_SECONDS + 1);
+    await facet.advance(CACHE_SECONDS + 1);
     const cursor = facet.calls().length;
     const handled = facet.requests().length;
     const response = await seen.get(family, path, { token, query });
@@ -497,12 +497,12 @@ async function ownerBindingReads(
   };
 
   const before = await read(true);
-  facet.answer(token, "binding-missing", instances.first);
+  await facet.answer(token, "binding-missing", instances.first);
   try {
     return { before, after: await read(false) };
   } finally {
-    restore(token);
-    facet.advance(CACHE_SECONDS + 1);
+    await restore(token);
+    await facet.advance(CACHE_SECONDS + 1);
   }
 }
 

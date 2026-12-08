@@ -192,6 +192,7 @@ export type IntrospectionAnswerChange =
   /** `pdpp_token_kind` "Client", which is not "client". */
   | "kind-case"
   | "kind-absent"
+  | "kind-client"
   /** Active and of kind client, without `authorization_details`. */
   | "grant-absent"
   /** The grant without the named stream. */
@@ -204,6 +205,10 @@ export type IntrospectionAnswerChange =
   | "binding-missing"
   /** Every binding names a storage instance the store does not hold. */
   | "binding-unstored"
+  /** Exchange the storage targets of the first two bindings without changing their handles. */
+  | "binding-swap"
+  | "grant-major"
+  | "declaration-revision"
   /** Each stream's `required_fields` is a string, not an array. */
   | "floor-not-array"
   /** Each stream's `required_fields` names a field the stream does not grant. */
@@ -218,21 +223,40 @@ export interface ResourceIntrospectionCall {
   readonly active: boolean;
   /** Resource-server clock, in seconds, when the call was made. */
   readonly at: number;
+  /** Whether the AS authenticated the RS for this lookup. */
+  readonly authenticated?: boolean;
   /** Fixture handle IDs from the decoded answer for local comparisons. Never include values in report evidence. */
   readonly bindingHandles?: readonly string[];
   /** Shape of the decoded answer (captureBodyShape): no body text but closed enums. */
   readonly body: string;
+  /** Decoded fixture facts for local comparisons only. Never include their values in reports. */
+  readonly context?: {
+    readonly grantVersion?: string;
+    readonly hasGrant: boolean;
+    readonly streamNames?: readonly string[];
+    readonly declarationVersion?: string;
+    readonly bindings: readonly {
+      readonly source_id: string;
+      readonly stream?: string;
+      readonly instance_id: string;
+      readonly rs_instance: string;
+    }[];
+  };
   /** Whole seconds from the call to the answer's `exp`, when it has one. */
   readonly expiresIn?: number;
   /** The protected request this call served. */
   readonly inbound: number;
   /** `pdpp_token_kind`, compared exactly: anything other than "client" or "owner" is "other". */
   readonly kind: "client" | "owner" | "other" | "absent";
+  /** RS clock when the complete reply arrived. */
+  readonly receivedAt?: number;
   /** Method, configured endpoint (never its query) and header names; never a header value. */
   readonly request: CapturedRequest;
   /** Public media type of the request body, when it sent one. */
   readonly requestMedia?: string;
   readonly status: number;
+  /** Whether the looked-up token is the bearer from the correlated protected request. */
+  readonly tokenMatched?: boolean;
 }
 
 /** One protected request the resource server answered. */
@@ -249,13 +273,20 @@ export interface ResourceProtectedRequest {
  */
 export interface ResourceIntrospectionFacet {
   /** Move the resource server's clock forward, so cached introspection results age. */
-  advance: (seconds: number) => void;
+  advance: (seconds: number) => void | Promise<void>;
   /** Change later answers for this bearer. The optional selector names the stream or instance binding to omit. */
-  answer: (token: string, change: IntrospectionAnswerChange, selector?: string) => void;
+  answer: (token: string, change: IntrospectionAnswerChange, selector?: string) => void | Promise<void>;
   calls: () => readonly ResourceIntrospectionCall[];
+  readonly clientTokenFormat?: "opaque" | "self-contained-jwt";
+  /** Stall the next answer after validation starts, then change later answers to inactive. */
+  delayNext?: (token: string, seconds: number) => void | Promise<void>;
   requests: () => readonly ResourceProtectedRequest[];
   /** Restore the original answer after a case changes a reusable fixture bearer. */
-  restore?: (token: string) => void;
+  restore?: (token: string) => void | Promise<void>;
+  /** Revoke the issued grant at the AS while its signed token is still valid by signature and exp. */
+  revoke?: (grant: ResourceGrant) => Promise<void>;
+  /** Identity the fixture operator reserved but did not provision in RS storage, used by binding-unstored. */
+  readonly unstoredInstance?: string;
 }
 
 /** Witnesses in a disposable owner-query store. Each scoped bearer is supplied by the adapter. */
@@ -357,6 +388,15 @@ export interface ResourcesFamily extends ConformanceFamily<"resources", Resource
     readonly ownerBefore: boolean | null;
     readonly ownerAfter: boolean | null;
   } | null>;
+  /**
+   * Open controls for an isolated, separated deployment. The ordinary resource URLs and bearers on
+   * this family must exercise the configured issuer over HTTP and support owner self-export and client
+   * reads. Capture every AS lookup attributable
+   * to each protected request, with the actual AS authentication and presented-token match, RS
+   * send/receive times, decoded context, and protected response. Mutate only the cooperating AS's
+   * replies, and keep the resource store available for independent controls.
+   */
+  readonly openSeparatedResources?: () => Promise<ResourceIntrospectionFacet>;
   /** Owner bearer for this store, when the adapter issues one. */
   readonly ownerToken?: string;
   /** An ordinary protected endpoint for testing the authentication challenge. */
@@ -369,6 +409,8 @@ export interface ResourcesFamily extends ConformanceFamily<"resources", Resource
   readonly requireCoreVersion?: true;
   /** Resource identifier, used to derive the RFC 9728 metadata location. */
   readonly resource: string;
+  /** Explicit topology evidence for Core-conditioned rows when the separated probe is unavailable. */
+  readonly resourceTopology?: "separated" | "co-located";
   /**
    * Submit one exact RECORD envelope through the target's producer interface. Return the
    * captured response, including refusals. In particular, do not derive key from data or

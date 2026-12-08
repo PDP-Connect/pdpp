@@ -402,7 +402,7 @@ test("a sampled client case with no recorded examples cannot pass the record", (
   assert.equal(verified.testedOn?.[0]?.exchanges[0]?.operation, "POST /token");
 });
 
-test("the assessment plan leaves 62 authorization-server, 96 resource-server and no client records without cases", () => {
+test("the assessment plan leaves 62 authorization-server, 83 resource-server and no client records without cases", () => {
   // Before the bridge: 635 and 424. The bridge took them to 370 and 305; the family cases that
   // decide records directly took them to 325 and 294. Reporting a MAY record with no case as optional took them to 280
   // and 271. The second round of record groups (selection, request validation, metadata, grant shape, consent display,
@@ -422,7 +422,8 @@ test("the assessment plan leaves 62 authorization-server, 96 resource-server and
   // The current-authentication lifecycle write has a deciding case.
   assert.equal(gaps("authorization-server"), 62);
   // Producer writes, declaration revisions and owner filters decide twelve more resource-server records.
-  assert.equal(gaps("resource-server"), 96);
+  // Separated token authority and enforceable bindings give thirteen more records a deciding case.
+  assert.equal(gaps("resource-server"), 83);
   assert.equal(gaps("client"), 0);
 });
 

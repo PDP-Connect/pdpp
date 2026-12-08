@@ -99,8 +99,8 @@ function fieldOrder(record: "4.7-14a" | "4.7-14b" | "4.7-14c", slug: string): Fa
       });
     const baseline = await read(streams.primary, "body");
     if (introspection) {
-      introspection.answer(token, "inactive");
-      introspection.advance(61);
+      await introspection.answer(token, "inactive");
+      await introspection.advance(61);
     }
     const deciding =
       record === "4.7-14a"

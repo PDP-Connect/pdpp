@@ -209,7 +209,8 @@ export function createFixtureGrants(
   clock: () => number,
   client: ReturnType<typeof clientCredentials>,
   accessSeconds = ACCESS_SECONDS,
-  mintToken: (kind: "access" | "refresh") => string = () => randomUUID()
+  mintToken: (kind: "access" | "refresh") => string = () => randomUUID(),
+  encodeAccessToken?: (grant: FixtureGrant, expires: number) => string
 ) {
   if (!Number.isSafeInteger(accessSeconds) || accessSeconds <= 0) {
     throw new Error("Access-token lifetime must be a positive integer in seconds.");
@@ -250,20 +251,22 @@ export function createFixtureGrants(
   }
 
   /** S10-token-security-3 issues a self-contained-looking token, so the introspection check has a JWT-shaped token to judge. */
-  function mintAccessToken(): string {
-    return faultEnabled("S10-token-security-3") ? selfContainedLookingToken() : mintToken("access");
+  function mintAccessToken(grant: FixtureGrant, expires: number): string {
+    return faultEnabled("S10-token-security-3")
+      ? selfContainedLookingToken()
+      : (encodeAccessToken?.(grant, expires) ?? mintToken("access"));
   }
 
   /** `presented` returns the refresh credential the caller sent instead of minting a successor. */
   function accessResult(state: GrantState, family?: Family, presented?: string) {
     const now = clock();
-    const accessToken = mintAccessToken();
     const { grant, readUntil } = state;
     const tokenDeadline =
       (grant.access_mode === "continuous" && faultEnabled("AS-35")) || (family && faultEnabled("S10-token-security-6"))
         ? Number.POSITIVE_INFINITY
         : now + accessSeconds * 1000;
     const expires = Math.min(tokenDeadline, expiryOf(grant.expires_at), readUntil);
+    const accessToken = mintAccessToken(grant, expires);
     credentials.set(digest(accessToken), { kind: "access", state, ...(family ? { family } : {}), expires });
     return {
       access_token: accessToken,
