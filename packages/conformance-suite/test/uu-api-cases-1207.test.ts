@@ -9,14 +9,19 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
+import { createPdppClientUnderTest } from "../src/harness/client-adapter.ts";
+import type { HeldDataClient, HeldDataFamily } from "../src/harness/families/held-data.ts";
 import { evaluateWire } from "../src/harness/lifecycle-wire-trace.ts";
 import { makeContext, runFamilyCase } from "../src/harness/runner.ts";
+import { openRecordReaderWith } from "../src/harness/standins/client-readers.ts";
 import type { PushedRecovery } from "../src/targets/uu-account-peer.ts";
 import { createUuApiAdapter } from "../src/targets/uu-api-adapter.ts";
 import { SUITE_TEST_CATALOG_SOURCE, TEST_CATALOG_VARIABLE } from "../src/targets/uu-api-test-catalog.ts";
 import { wireTraceFromPeerLog } from "../src/targets/uu-api-wire-trace.ts";
 import { CLIENT_CASES } from "../src/tests/client.ts";
+import { observeHostedProvenanceTransit } from "../src/tests/client-records.ts";
 import { HELD_DATA_FAMILY_CASES } from "../src/tests/held-data-family.ts";
+import { HOSTED_CLIENT_PROTOCOL_CASES } from "../src/tests/hosted-client-protocol.ts";
 import { LIFECYCLE_WIRE_OBSERVATION_CASES } from "../src/tests/lifecycle-wire-observation.ts";
 import type { ModelDefect } from "./fixtures/uu-route-model.ts";
 import { MODEL_APP_KEY, MODEL_KEY, MODEL_OTHER_APP_KEY, startUuRouteModel } from "./fixtures/uu-route-model.ts";
@@ -37,7 +42,9 @@ async function outcomeOf(caseId: string, defect?: ModelDefect) {
   try {
     const heldData = adapter.families?.heldData;
     assert.ok(heldData);
-    const family = HELD_DATA_FAMILY_CASES.find((candidate) => candidate.caseId === caseId);
+    const family = [...HELD_DATA_FAMILY_CASES, ...HOSTED_CLIENT_PROTOCOL_CASES].find(
+      (candidate) => candidate.caseId === caseId
+    );
     if (family) {
       return await runFamilyCase(family, { families: { heldData } });
     }
@@ -60,6 +67,11 @@ async function outcomeOf(caseId: string, defect?: ModelDefect) {
 
 /** Each row: the case, the model defect that must make it fail, and the clauses it answers for. */
 const JUDGEMENTS: readonly (readonly [caseId: string, defect: ModelDefect])[] = [
+  ["UU/list-forwards-sync-tokens", "rewrite-cursor"],
+  ["UU/list-preserves-continuation-context", "drop-continuation-context"],
+  ["UU/list-restarts-without-old-cursor", "send-stale-cursor-on-restart"],
+  ["UU/list-restarts-without-old-cursor", "hide-invalid-cursor"],
+  ["UU/disconnect-requires-an-explicit-choice", "default-disconnect-choice"],
   // T1: the token never leaves UU API, and no other application reads through this application's grant.
   ["3.0-2/token-is-not-given-to-the-application", "echo-token"],
   ["3.0-2/ungranted-caller-cannot-exercise-the-token", "serve-other-app"],
@@ -151,3 +163,76 @@ test("the launcher sets UU API's test catalog source to exactly the suite's fixt
   const script = readFileSync(new URL("../scripts/uu-api-target.sh", import.meta.url), "utf8");
   assert.ok(script.includes(`export ${TEST_CATALOG_VARIABLE}='${JSON.stringify(SUITE_TEST_CATALOG_SOURCE)}'`));
 });
+
+test("UU provenance transit distinguishes a future kind from both known kinds", async () => {
+  const client = await createPdppClientUnderTest();
+  try {
+    const verdict = (defects: ReadonlySet<string>) =>
+      observeHostedProvenanceTransit({ ...client, openRecordReader: openRecordReaderWith(defects) });
+    assert.equal((await verdict(new Set())).outcome, "not-applicable");
+    assert.equal((await verdict(new Set(["normalize-unknown-source-kind"]))).outcome, "fail");
+    assert.equal((await verdict(new Set(["withhold-unknown-source-kind"]))).outcome, "not-verified");
+  } finally {
+    await client.fixture.close();
+  }
+});
+
+async function testHostedClient(): Promise<HeldDataClient> {
+  const client = await createPdppClientUnderTest();
+  return {
+    ...client,
+    ordinaryCopy: () => Promise.resolve([]),
+    ordinaryRead: client.readPage,
+  };
+}
+
+function runHostedCase(caseId: string, openClient: HeldDataFamily["openClient"]) {
+  const found = HOSTED_CLIENT_PROTOCOL_CASES.find((candidate) => candidate.caseId === caseId);
+  assert.ok(found, caseId);
+  return runFamilyCase(found, { families: { heldData: { kind: "heldData", limits: [], openClient } } });
+}
+
+test("UU record addressing needs the instance as well as the ID", async () => {
+  const verdict = (defects: ReadonlySet<string>) =>
+    runHostedCase("UU/detail-forwards-paired-identity", async () => ({
+      ...(await testHostedClient()),
+      openRecordReader: openRecordReaderWith(defects),
+    }));
+  assert.equal((await verdict(new Set())).outcome, "pass");
+  assert.equal((await verdict(new Set(["drop-record-instance-id"]))).outcome, "fail");
+});
+
+for (const [id, fault] of [
+  [
+    "UU/selection-defaults-to-an-appendix-a-purpose",
+    {
+      purpose_code: "urn:fixture:purpose:custom",
+      purpose_description: "A permitted custom purpose when explicitly selected",
+    },
+  ],
+  ["UU/selection-preserves-purpose-description", { purpose_description: "Substituted description" }],
+  ["UU/selection-preserves-explicit-projection", { streams: [{ name: "fixture_stream", fields: ["*"] }] }],
+  ["UU/selection-relays-retention-terms", { retention: { max_duration: "P30D", on_expiry: "delete" } }],
+] as const) {
+  test(`${id} catches an altered selection at the peer`, async () => {
+    const verdict = (mutation = {}) =>
+      runHostedCase(id, async () => {
+        const client = await testHostedClient();
+        return {
+          ...client,
+          authorize: (selection) => {
+            if (selection.purpose_description === " ") {
+              return Promise.resolve({ ok: false, status: 400 });
+            }
+            return client.authorize({
+              purpose_code: "https://pdpp.dev/purpose/personalization",
+              ...selection,
+              ...mutation,
+            });
+          },
+        };
+      });
+    assert.equal((await verdict()).outcome, "pass");
+    assert.equal((await verdict(fault)).outcome, "fail");
+  });
+}

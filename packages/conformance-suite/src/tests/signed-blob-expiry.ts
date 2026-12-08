@@ -147,7 +147,7 @@ export const SIGNED_BLOB_EXPIRY_CASES: readonly ConformanceCase[] = DEADLINES.ma
   requirementId: "RS-18",
   observation: { kind: "adapter-observed" },
   assertion: `An independently reachable fixture signed URL expires by the binding ${kind} deadline.`,
-  appliesWhen: (adapter) => adapter.capabilities.blobs,
+  appliesWhen: (adapter) => adapter.capabilities.blobs === true,
   async run({ adapter, path }) {
     const fixture = await adapter.signedBlobExpiryFixture?.(kind);
     if (!fixture) {

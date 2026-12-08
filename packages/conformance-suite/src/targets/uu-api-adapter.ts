@@ -31,7 +31,7 @@ import type {
 import type { AccountPeer } from "./uu-account-peer.ts";
 import type { AccountAuthorizer, AccountAuthorizerInput, AuthorizedResult } from "./uu-api-authorize.ts";
 import { createAccountAuthorizer, FIXTURE_CLIENT_ID } from "./uu-api-authorize.ts";
-import { UU_API_DECLARATIONS } from "./uu-api-declarations.ts";
+import { uuApiDeclarations } from "./uu-api-declarations.ts";
 import type { createUuLocalObserver, UuSeededGrantScope } from "./uu-api-observer.ts";
 import { parseTestCatalog } from "./uu-api-test-catalog.ts";
 import { wireTraceFromPeerLog } from "./uu-api-wire-trace.ts";
@@ -655,28 +655,31 @@ export function createUuApiAdapter(
         }
         accountPeer.attach({ fixtureUrl });
         const authorized = await account.authorize(entry.selection, undefined);
+        const grantDetails = async () => {
+          if (!(authorized.ok && authorized.connectionId)) {
+            return;
+          }
+          const { body } = await callApp(
+            new URL(`/app/api/v1/connections/${encodeURIComponent(authorized.connectionId)}`, environment.baseUrl)
+          );
+          const grants = typeof body === "object" && body !== null ? (body as { grants?: unknown }).grants : undefined;
+          return Array.isArray(grants)
+            ? grants.filter((row): row is Record<string, unknown> => typeof row === "object" && row !== null)
+            : [];
+        };
         return {
           close: () => {
             accountPeer.attach({ fixtureUrl: fixture.url });
             return Promise.resolve();
           },
-          /**
-           * The fields UU API itself will hold back a record for, read from its own connection detail: what it stored
-           * from the grant it was issued, before it asked the resource server for anything.
-           */
+          noEvidenceProfile: true,
+          observedSourceKind: async () => {
+            const [grant] = (await grantDetails()) ?? [];
+            return typeof grant?.source_kind === "string" ? grant.source_kind : undefined;
+          },
           observedRequiredFields: async (stream) => {
-            if (!(authorized.ok && authorized.connectionId)) {
-              return;
-            }
-            const { body } = await callApp(
-              new URL(`/app/api/v1/connections/${encodeURIComponent(authorized.connectionId)}`, environment.baseUrl)
-            );
-            const grants =
-              typeof body === "object" && body !== null ? (body as { grants?: unknown }).grants : undefined;
-            const streams = (Array.isArray(grants) ? grants : []).flatMap((row: unknown) =>
-              typeof row === "object" && row !== null && Array.isArray((row as { streams?: unknown }).streams)
-                ? ((row as { streams: unknown[] }).streams as { name?: unknown; required_fields?: unknown }[])
-                : []
+            const streams = ((await grantDetails()) ?? []).flatMap(({ streams: grantStreams }) =>
+              Array.isArray(grantStreams) ? (grantStreams as { name?: unknown; required_fields?: unknown }[]) : []
             );
             const found = streams.find((row) => row.name === stream);
             return Array.isArray(found?.required_fields) &&
@@ -684,8 +687,6 @@ export function createUuApiAdapter(
               ? found.required_fields
               : undefined;
           },
-          // UU API's code has no evidence handling: it verifies no item, states no provenance and fetches no URI.
-          noEvidenceProfile: true,
           readPage: (stream) => readIsolated(authorized, stream),
           readRecord: (stream, id, instanceId) => readIsolatedRecord(authorized, stream, id, instanceId),
           /**
@@ -752,6 +753,9 @@ export function createUuApiAdapter(
           ? (selection) => account.authorize(selection, advertised.detailTypes)
           : () => Promise.reject(missing(NO_AUTHORIZE)),
         coreOperations,
+        disconnectAtApi: async (disposition) =>
+          postJson(await seeded(), "disconnect", disposition === undefined ? {} : { disposition }),
+        readPageInContext: (stream, query) => routeOperation(`records/${encodeURIComponent(stream)}?${query}`),
         fixture,
         heldDataPassThrough,
         lifecycleWireTrace,
@@ -787,20 +791,19 @@ export function createUuApiAdapter(
       };
     },
   };
+  const declarations = uuApiDeclarations(environment.commit);
   return {
     ...(account ? { accountAuthorizer: account } : {}),
     baseUrl: environment.baseUrl,
     capabilities: {
-      blobs: false,
       incrementalSync: false,
       ownerTokens: false,
-      refreshTokens: false,
       selfExport: false,
       separatedDeployment: false,
       singleUseGrants: false,
       views: false,
     },
-    declarations: UU_API_DECLARATIONS,
+    ...(declarations && { declarations }),
     families: { heldData },
     issueGrant: () =>
       Promise.reject(missing("Role: UU API is a client; grant issuance is an AS duty out of scope here.")),

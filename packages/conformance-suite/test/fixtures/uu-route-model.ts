@@ -44,7 +44,11 @@ export type ModelDefect =
   /** A revocation reports the time the call arrived, not the time the owner chose. */
   | "revocation-reports-arrival-time"
   /** A page-level member Core does not define that looks like paging is followed. */
-  | "follow-page-hint";
+  | "follow-page-hint"
+  | "drop-continuation-context"
+  | "send-stale-cursor-on-restart"
+  | "default-disconnect-choice"
+  | "hide-invalid-cursor";
 
 interface Entry {
   erasure?: { instruction_id?: string };
@@ -210,6 +214,12 @@ export async function startUuRouteModel(defects: ReadonlySet<ModelDefect> = new 
     if (has("rewrite-cursor") && params.has("cursor")) {
       params.set("cursor", Buffer.from(params.get("cursor") ?? "").toString("base64"));
     }
+    if (has("drop-continuation-context") && params.has("cursor")) {
+      params.delete("order");
+    }
+    if (has("send-stale-cursor-on-restart") && params.get("limit") === "3") {
+      params.set("cursor", "stale-cursor");
+    }
     const path = `/streams/${stream}/records${params.size ? `?${params}` : ""}`;
     let outcome = await call(g, path, false);
     if (
@@ -219,6 +229,9 @@ export async function startUuRouteModel(defects: ReadonlySet<ModelDefect> = new 
       (outcome.body as { error?: string }).error === "cursor_expired"
     ) {
       outcome = await call(g, `/streams/${stream}/records`, false);
+    }
+    if (has("hide-invalid-cursor") && "status" in outcome && outcome.status === 400) {
+      return refuse(400, "invalid_request");
     }
     if (!("rs" in outcome)) {
       return outcome;
@@ -308,18 +321,19 @@ export async function startUuRouteModel(defects: ReadonlySet<ModelDefect> = new 
   }
 
   async function disconnect(g: Stored, input: Record<string, unknown>): Promise<Result> {
-    if (input.disposition !== "keep" && input.disposition !== "delete") {
+    const disposition = input.disposition ?? (has("default-disconnect-choice") ? "keep" : undefined);
+    if (disposition !== "keep" && disposition !== "delete") {
       return refuse(400, "disposition_required");
     }
     g.status = "revoked";
-    g.disposition = input.disposition;
+    g.disposition = disposition;
     // The route carries the owner's own time of choice to the AS as `reported_at`; it defaults to now.
     const reportedAt =
       typeof input.reported_at === "string" && !has("revocation-reports-arrival-time")
         ? input.reported_at
         : new Date().toISOString();
     try {
-      if (input.disposition === "delete") {
+      if (disposition === "delete") {
         await postForm(
           g.seed.lifecycleEndpoint,
           {
@@ -336,7 +350,7 @@ export async function startUuRouteModel(defects: ReadonlySet<ModelDefect> = new 
         client_id: g.seed.clientId,
         token: g.token,
         token_type_hint: "access_token",
-        ...(input.disposition === "delete" && !has("omit-disposition-on-revocation")
+        ...(disposition === "delete" && !has("omit-disposition-on-revocation")
           ? { pdpp_disposition: "delete", reported_at: reportedAt }
           : {}),
       });

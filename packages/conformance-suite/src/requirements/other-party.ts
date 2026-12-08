@@ -34,6 +34,17 @@ export interface HolderDutyGroup {
   readonly title: string;
 }
 
+/** The app's part and, for a shared duty, the assertions that decide the service's part. */
+export interface HostedClientDuty {
+  readonly basis: string;
+  readonly coreLines: readonly string[];
+  readonly service?: {
+    readonly basis: string;
+    readonly caseIds: readonly string[];
+    readonly missingInput?: string;
+  };
+}
+
 /** The Core line citation and basis that put one record's duty on the holder. */
 export interface OtherPartyDuty {
   readonly basis: string;
@@ -276,18 +287,171 @@ export function hostedClientServiceProblem(declaration: HostedClientService | un
  */
 export function otherPartyDuty(
   recordId: string,
-  declaration: HostedClientService | undefined
+  declaration: HostedClientService | undefined,
+  allocation?: HostedClientDuty
 ): OtherPartyDuty | undefined {
   const group = GROUP_BY_RECORD.get(recordId);
-  if (!(group && declaration) || hostedClientServiceProblem(declaration)) {
+  const duty = allocation ?? group;
+  if (!(declaration && duty) || hostedClientServiceProblem(declaration)) {
     return undefined;
   }
   return {
-    basis: group.basis,
-    coreLines: group.coreLines,
+    basis: duty.basis,
+    coreLines: duty.coreLines,
     dataHolder: declaration.dataHolder,
     declarationSource: declaration.source,
-    groupId: group.id,
-    groupTitle: group.title,
+    groupId: group?.id ?? "app",
+    groupTitle: group?.title ?? "Duties of the app",
   };
 }
+
+const ERASURE_RULING =
+  "Owner ruling on whether delivery of a read already in flight when UU learns of authenticated erasure counts as stop-use or read cessation, and which event and deadline decide it.";
+const DASHBOARD_RULING = "Owner ruling on whether UU's developer dashboard is in scope as an owner disconnect surface.";
+
+const appDuty = (coreLine: string, basis: string): HostedClientDuty => ({ basis, coreLines: [coreLine] });
+
+const sharedDuty = (
+  coreLine: string,
+  basis: string,
+  assessedPart: string,
+  caseIds: readonly string[],
+  missingInput?: string
+): HostedClientDuty => ({
+  ...appDuty(coreLine, basis),
+  service: { basis: assessedPart, caseIds, ...(missingInput === undefined ? {} : { missingInput }) },
+});
+
+const syncTokens = (line: string, id: string) =>
+  sharedDuty(
+    line,
+    "The app chooses which checkpoint or continuation to supply.",
+    "UU forwards changes_since and cursor as distinct inputs, preserving the opaque token values.",
+    [`UU/list-forwards-sync-tokens@${id}`]
+  );
+const recordAddress = (line: string, id: string) =>
+  sharedDuty(
+    line,
+    "The app indexes held copies by instance and record together.",
+    "UU uses both the record ID and instance ID on a detail read.",
+    [`UU/detail-forwards-paired-identity@${id}`]
+  );
+const projection = (line: string, id: string) =>
+  sharedDuty(
+    line,
+    "The app decides which data its purpose actually needs.",
+    "UU forwards the app's explicit projection without widening it.",
+    [`UU/selection-preserves-explicit-projection@${id}`]
+  );
+const stopUse = (line: string) =>
+  sharedDuty(
+    line,
+    "The app stops its jobs and use of any held data under the grant.",
+    "UU stops disclosure after learning of authenticated erasure, including the treatment of in-flight reads.",
+    [],
+    ERASURE_RULING
+  );
+
+export const UU_APP_DUTIES: Readonly<Record<string, HostedClientDuty>> = {
+  "7.13-1": appDuty(
+    "1540",
+    "The app decides how to use its acquired copy after the grant ends. UU gates later reads separately."
+  ),
+  "7-1542-0": sharedDuty(
+    "1542",
+    "The app applies the surviving purpose and retention terms to ordinary held data.",
+    "UU carries the app's purpose and retention commitment in the authorization selection.",
+    ["UU/selection-relays-retention-terms"]
+  ),
+  "7-1543-1": appDuty(
+    "1543",
+    "The app would keep any acquired data under a processing grant. UU holds no copy and refuses processing requests."
+  ),
+  "7-1646-0": appDuty(
+    "1646",
+    "The app decides what the law requires it to retain and limits use of its copy. UU relays and persists reported retention state."
+  ),
+  "7.L1648-2": appDuty(
+    "1648",
+    "The app owns the next interaction with the owner and prompts for recovery. UU runs the recovery exchange when the app asks."
+  ),
+  "7-1650-2": appDuty(
+    "1650",
+    "The app would exercise any pre-existing processing authority. This configuration has no registered processing profile or consumed processing grant."
+  ),
+  "7-1658-0": appDuty("1658", "The app imposes its obligations on any parties it engages to hold or process its copy."),
+  "7.20-5": appDuty(
+    "1674",
+    "The app controls release of its held data to the owner. UU delivers the read to the requesting grantee."
+  ),
+  "7.20-6": appDuty("1674", "The app may make its downstream holders perform duties on its held data."),
+  "4.4-13": syncTokens("323", "4.4-13"),
+  "CL-3b": syncTokens("2622", "CL-3b"),
+  "4.6-11": recordAddress("408", "4.6-11"),
+  "CL-10a": recordAddress("2629", "CL-10a"),
+  "8.L2247c": sharedDuty(
+    "2247",
+    "The app selects the context and chooses to continue with the cursor issued for it.",
+    "UU preserves the grant, path, query context and version when forwarding continuation.",
+    ["UU/list-preserves-continuation-context"]
+  ),
+  "8.L2247d": sharedDuty(
+    "2247",
+    "The app restarts pagination without the old cursor when it changes context.",
+    "UU sends the new context without reusing the preceding cursor.",
+    ["UU/list-restarts-without-old-cursor"]
+  ),
+  "7.16-1": sharedDuty(
+    "1582",
+    "The app explains the consequences for its acquired copy in any owner disconnect flow it offers.",
+    "UU's disconnect explanation, if the developer dashboard is in scope as an owner surface.",
+    ["CL-25/disconnect-states-held-data-consequences"],
+    DASHBOARD_RULING
+  ),
+  "7.16-2": sharedDuty(
+    "1582",
+    "The app offers keep and delete with neither preselected in its owner flow.",
+    "UU's disconnect API accepts an explicit keep or delete and refuses omitted disposition.",
+    ["UU/disconnect-requires-an-explicit-choice@7.16-2"],
+    DASHBOARD_RULING
+  ),
+  "CL-25a": sharedDuty(
+    "2644",
+    "The app explains held-data effects and offers the owner both choices without a default.",
+    "UU's disconnect API accepts an explicit keep or delete and refuses omitted disposition.",
+    ["UU/disconnect-requires-an-explicit-choice@CL-25a"],
+    DASHBOARD_RULING
+  ),
+  "6.L1090-2": sharedDuty(
+    "1090",
+    "The app judges which Appendix A purpose is semantically adequate.",
+    "UU sends its Appendix A fallback when the app omits a purpose.",
+    ["UU/selection-defaults-to-an-appendix-a-purpose"]
+  ),
+  "6.L1091-1": sharedDuty(
+    "1091",
+    "The app writes a meaningful owner-facing description and decides whether to supply one for a standard purpose.",
+    "UU carries standard-purpose descriptions unchanged and refuses a blank custom-purpose description.",
+    ["UU/selection-preserves-purpose-description"]
+  ),
+  "6.11-21": projection("1210", "6.11-21"),
+  "S11-data-minimization-1": projection("2799", "S11-data-minimization-1"),
+  "CL-21c": sharedDuty(
+    "1599-1604",
+    "The data-holding app runs the schedule and starts a due attempt on resume. UU checks lifecycle inline while serving requests and has no scheduled attempt that can fall due while suspended.",
+    "UU starts a lifecycle query after a read or refresh failure indicating the grant may have ended.",
+    [
+      "CL-9/before-use-after-token-expiry@CL-21c",
+      "CL-9/before-use-after-family-loss@CL-21c",
+      "CL-9/before-use-after-grant-revoked@CL-21c",
+    ]
+  ),
+  "7-1633-0": stopUse("1633"),
+  "7.18-6": stopUse("1633"),
+  "7.18-7": stopUse("1633"),
+  "CL-22a": stopUse("2641"),
+  "C2-1": stopUse("2678"),
+  "C2-4": stopUse("2678"),
+  "C2-5": stopUse("2678"),
+  "C2-6": stopUse("2678"),
+};

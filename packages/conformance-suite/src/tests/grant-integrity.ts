@@ -421,7 +421,7 @@ export const GRANT_INTEGRITY_CASES: readonly ConformanceCase[] = [
   {
     caseId: "AS-20/refresh-reuse-revokes-the-family",
     requirementId: "AS-20",
-    appliesWhen: (adapter) => adapter.capabilities.refreshTokens,
+    appliesWhen: (adapter) => adapter.capabilities.refreshTokens === true,
     assertion:
       "A refresh token rotates on use, and replaying the superseded token returns invalid_grant and revokes the family's access tokens.",
     // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: one rotation, replay and family-revocation sequence judges each observed leg in order.

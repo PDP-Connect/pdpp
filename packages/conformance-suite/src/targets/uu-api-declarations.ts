@@ -1,113 +1,155 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 //
-// What UU API declares about its own outcomes. UU is a hosted client service: it runs the protocol for the apps that
-// use it, and each such app is the Core client, with its own client_id, grant and purpose, and holds its own data.
-//
-// A declaration fills only what no case observed. An observed Pass, Fail or Not applicable stands over every entry
-// here. Sources name UU API's own code; the suite does not read them, so each entry is the maker's statement.
+// Implementation conformance statement in the sense of ISO/IEC 9646-1 and EUDI FCAF.
+// Test configuration (endpoints, synthetic catalog, clocks) stays with the launcher and driver.
 
 import type { AssertionEvidence } from "../report/result.ts";
 import type {
   DeclaredInapplicability,
-  RequiredStatement,
+  ImplementationStatement,
   TargetDeclarations,
 } from "../requirements/declared-outcomes.ts";
+import { UU_APP_DUTIES } from "../requirements/other-party.ts";
 
 type Evidence = readonly [AssertionEvidence, ...AssertionEvidence[]];
+
+export const UU_AUDITED_REVISION = "d75f4acb201e50802a01685aa7240504b81c1149";
+
+const fact = (source: string, observation: string): Evidence => [{ source, observation }];
+
+const PUBLIC_CLIENT = fact(
+  "src/server/pdpp/cimd.ts:99; src/server/pdpp/wire-client.ts:536,641,1001",
+  "UU publishes token_endpoint_auth_method none and uses public-client token and lifecycle forms."
+);
+const NO_DPOP = fact(
+  "src/server/pdpp/wire-client.ts:455,563,687,1001",
+  "UU accepts Bearer token responses, sends Bearer on protected reads and puts the opaque token in lifecycle forms without a DPoP proof."
+);
+const NO_ASSERTION = fact(
+  "src/server/pdpp/cimd.ts:99; src/server/pdpp/wire-client.ts:536,609,641,1001",
+  "UU sends no JWT client assertion for authorization-code, recovery, refresh or lifecycle exchanges."
+);
+const NO_VIEW = fact(
+  "src/server/connect/sessions.ts:255,278; src/server/pdpp/consent.ts:67,199",
+  "UU accepts stream and field selections. Its public input and outgoing selection do not carry a view URI."
+);
+const NO_PROCESSING = fact(
+  "src/server/connect/sessions.ts:212,221,262; src/server/pdpp/selection.ts:238",
+  "UU refuses processing permissions in requests. Core 0.1.0 registers no permission profile, so this configuration has no usable processing authority."
+);
+const UU_PROVENANCE_POLICY = fact(
+  "src/server/pdpp/wire-client.ts:419; src/server/pdpp/consent.ts:713,884; src/server/pdpp/access.ts:531; src/server/connect/reads.ts:222",
+  "UU parses source.kind as a string, stores and exposes it unchanged, and makes read decisions from grant state rather than source kind. The app owns its provenance policy."
+);
+const CUSTODY = fact(
+  "src/server/connect/reads.ts:196,211,222,255,262,281; src/app/app/api/v1/connections/[id]/blobs/[blobId]/route.ts:26; src/server/db/schema.ts:287,418",
+  "The source serves payloads through UU to the requesting app. UU holds payloads and bytes in memory for the response and persists no record payloads or derivatives. The app owns any retained copies and derivatives."
+);
+
+const STATEMENT: ImplementationStatement = {
+  schemaVersion: 1,
+  implementation: "vana-com/uu-api 0.1.0",
+  revision: UU_AUDITED_REVISION,
+  facts: {
+    build: fact(
+      "package.json:2",
+      "The UU API package version is 0.1.0. This source review identifies the assessed Git revision."
+    ),
+    clientAuthentication: PUBLIC_CLIENT,
+    dpop: NO_DPOP,
+    clientAssertions: NO_ASSERTION,
+    views: NO_VIEW,
+    processingPermissions: NO_PROCESSING,
+    provenancePolicy: UU_PROVENANCE_POLICY,
+    custody: CUSTODY,
+    refresh: fact(
+      "src/server/pdpp/access.ts:531,543; src/server/pdpp/wire-client.ts:627",
+      "UU consumes and rotates refresh tokens on its read-triggered credential path."
+    ),
+    blobReads: fact(
+      "src/server/connect/reads.ts:272; src/app/app/api/v1/connections/[id]/blobs/[blobId]/route.ts:26",
+      "UU fetches blob bytes and returns them to the requesting app."
+    ),
+    grantState: fact(
+      "src/server/db/schema.ts:287,315; src/server/pdpp/consent.ts:705; src/server/pdpp/lifecycle.ts:139,643,872",
+      "UU persists grant artifacts and terms, issuer and endpoints, encrypted credentials and grant and erasure state, including first receipt and reported disposition."
+    ),
+    operationalLogs: fact(
+      "src/server/connect/reads.ts:189,211,221,238; src/server/db/schema.ts:410; src/server/connect/read-telemetry.ts:13,238; src/server/analytics.ts:19; src/server/connect/connections.ts:81",
+      "UU stores read counts and billing metadata in its database and emits read telemetry without record fields. Analytics goes to its configured sink and operational errors go to server logs. The app keeps its processing, disclosure and erasure records."
+    ),
+    selectionAndApproval: fact(
+      "src/server/connect/sessions.ts:221,255,450,454,783; src/server/pdpp/consent.ts:199,741",
+      "The app asks to connect and selects sources, scope and terms. UU validates and constructs the request, sends it to Account, redeems the owner-approved handoff and persists replacement grants."
+    ),
+    deliveryAndSync: fact(
+      "src/server/connect/reads.ts:181,204,222,245,272; src/server/pdpp/access.ts:264,286,531",
+      "The app initiates reads, selects sync checkpoints or restarts and decides how to use delivered data. UU addresses records and blobs, forwards the read context and pagination inputs, and gates delivery on grant state."
+    ),
+    reconciliation: fact(
+      "src/server/connect/connections.ts:74; src/server/pdpp/access.ts:489,531; src/server/pdpp/lifecycle.ts:354,949",
+      "UU queries lifecycle inline in response to requests or qualifying read and refresh failures. The data-holding app schedules reconciliation and retries, and resumes due attempts after suspension or power-off."
+    ),
+    erasureAndDisconnect: fact(
+      "src/server/connect/connections.ts:156,202,227; src/server/pdpp/lifecycle.ts:643,668,786; src/components/app/connections/disconnect-grant.tsx:9,41",
+      "The app obtains and relays owner choices and acts on held data. UU requires explicit disposition, sends lifecycle or revocation exchanges, and persists the resulting grant state. The developer dashboard has a separate disconnect control."
+    ),
+    lifecycleRecovery: fact(
+      "src/server/connect/sessions.ts:748; src/server/pdpp/lifecycle.ts:584,610; src/app/app/api/v1/connections/[id]/lifecycle-recovery/route.ts:1",
+      "The app initiates recovery and handles the next owner interaction. UU constructs the recovery request and redeems the approved handoff for a lifecycle credential."
+    ),
+  },
+};
 
 const row = (recordId: string, coreLine: number, condition: string, evidence: Evidence): DeclaredInapplicability => ({
   recordId,
   condition: { coreLine, condition },
   evidence,
 });
-
-const PUBLIC_CLIENT: AssertionEvidence = {
-  source: "UU API client metadata: cimd.ts:99",
-  observation:
-    "UU API publishes token_endpoint_auth_method `none`: it is a public client, so no UU request authenticates as a confidential client or with a client assertion.",
-};
-
-const NO_DPOP_CODE: AssertionEvidence = {
-  source: "UU API source tree (src)",
-  observation: "The source holds no DPoP code: UU API presents no DPoP-bound token and sends no DPoP proof.",
-};
-
-const NO_ASSERTION_CODE: AssertionEvidence = {
-  source: "UU API source tree (src)",
-  observation: "The source holds no client_assertion code: UU API signs and sends no JWT assertion.",
-};
-
-const NO_VIEW: AssertionEvidence = {
-  source: "UU API source: sessions.ts, consent.ts (StreamInput)",
-  observation:
-    "UU API's session input has no `view` member: it sends no view, so it never meets a view URI it does not recognize.",
-};
-
-const NO_PROCESSING_PERMISSION: AssertionEvidence = {
-  source: "UU API source: sessions.ts:195, selection.ts",
-  observation:
-    "UU API refuses the processing_permissions member in a session: no UU API detail asks for a processing permission and no UU API grant carries one.",
-};
-
-const NO_REGISTERED_PROFILE: AssertionEvidence = {
-  source: "Core v0.1.0 (cases C7 and O9a)",
-  observation:
-    "Core v0.1.0 registers no processing permission profile, so no processing authority and no defining profile exist for UU API to hold or exercise.",
-};
-
-const STATEMENT =
-  "No UU API decision, response or stored state depends on grant.source.kind, except that UU API echoes it as source_kind (consent.ts:709, lifecycle.ts:260).";
-
-/**
- * The Core conditions UU API shows false. Each condition is the record's own, with its Core line: the plan refuses a
- * declaration whose condition or line differs from the record's.
- */
 const INAPPLICABLE: readonly DeclaredInapplicability[] = [
-  row("5.8-4-cl", 920, "A client meets a view URI it does not recognize.", [NO_VIEW]),
-  row("7.21-7", 1713, "A confidential client sends a lifecycle query.", [PUBLIC_CLIENT]),
-  row("7.21-8", 1713, "A lifecycle request presents a DPoP-bound token.", [NO_DPOP_CODE]),
-  row("7.21-12", 1715, "A lifecycle request carries a DPoP proof.", [NO_DPOP_CODE]),
-  row("7.21-13", 1715, "A lifecycle request carries a DPoP proof and `token` is an access token.", [NO_DPOP_CODE]),
-  row("7-1715-0", 1715, "A client authenticates with a JWT assertion.", [PUBLIC_CLIENT, NO_ASSERTION_CODE]),
-  row("7-1715-0b", 1715, "A client authenticates with a JWT assertion.", [PUBLIC_CLIENT, NO_ASSERTION_CODE]),
-  row("6.6-4", 1091, "A detail that carries the AI training permission", [NO_PROCESSING_PERMISSION]),
+  row("5.8-4-cl", 920, "A client meets a view URI it does not recognize.", [...NO_VIEW]),
+  row("7.21-7", 1713, "A confidential client sends a lifecycle query.", [...PUBLIC_CLIENT]),
+  row("7.21-8", 1713, "A lifecycle request presents a DPoP-bound token.", [...NO_DPOP]),
+  row("7.21-12", 1715, "A lifecycle request carries a DPoP proof.", [...NO_DPOP]),
+  row("7.21-13", 1715, "A lifecycle request carries a DPoP proof and `token` is an access token.", [...NO_DPOP]),
+  row("7-1715-0", 1715, "A client authenticates with a JWT assertion.", [...PUBLIC_CLIENT, ...NO_ASSERTION]),
+  row("7-1715-0b", 1715, "A client authenticates with a JWT assertion.", [...PUBLIC_CLIENT, ...NO_ASSERTION]),
+  row("6.6-4", 1091, "A detail that carries the AI training permission", [...NO_PROCESSING]),
   row("6.8-12b", 1148, "A processor receives input acquired under a grant not named by the credential.", [
-    NO_PROCESSING_PERMISSION,
-    NO_REGISTERED_PROFILE,
+    ...NO_PROCESSING,
   ]),
-  row("6.8-19", 1154, "A client requests a processing permission in its own detail", [NO_PROCESSING_PERMISSION]),
-  row("6.10-1", 1172, "A detail that carries the AI training permission", [NO_PROCESSING_PERMISSION]),
-  row("7.13-2", 1543, "The grant carries a processing permission.", [NO_PROCESSING_PERMISSION]),
+  row("6.8-19", 1154, "A client requests a processing permission in its own detail", [...NO_PROCESSING]),
+  row("6.10-1", 1172, "A detail that carries the AI training permission", [...NO_PROCESSING]),
+  row("7.13-2", 1543, "The grant carries a processing permission.", [...NO_PROCESSING]),
   row(
     "7.18-21",
     1650,
     "The client exercises processing authority issued before an erasure instruction's effective time.",
-    [NO_PROCESSING_PERMISSION, NO_REGISTERED_PROFILE]
+    [...NO_PROCESSING]
   ),
   row("CL-19b", 2638, "The client holds data only under a grant that carries a processing permission.", [
-    NO_PROCESSING_PERMISSION,
+    ...NO_PROCESSING,
   ]),
   row("CL-26b", 2645, "The client exercises already-issued processing authority after effective erasure.", [
-    NO_PROCESSING_PERMISSION,
-    NO_REGISTERED_PROFILE,
+    ...NO_PROCESSING,
   ]),
-  row("O9a-2", 2707, "A supported registered profile can supply valid processing authority", [NO_REGISTERED_PROFILE]),
+  row("O9a-2", 2707, "A supported registered profile can supply valid processing authority", [...NO_PROCESSING]),
 ];
 
-const REQUIRED_STATEMENTS: readonly RequiredStatement[] = [
-  { recordId: "CL-8a", statement: STATEMENT },
-  { recordId: "CL-8b", statement: STATEMENT },
-];
-
-export const UU_API_DECLARATIONS: TargetDeclarations = {
-  hostedClientService: {
-    dataHolder:
-      "the app that uses UU API: it is the Core client, with its own client_id, grant and purpose, and it holds the data",
-    holdsRecordPayload: false,
-    source:
-      "UU API runs the protocol for each app it serves and keeps no record payload of its own (maker's declaration)",
-  },
-  inapplicable: INAPPLICABLE,
-  requiredStatements: REQUIRED_STATEMENTS,
-};
+/** Apply the reviewed source claims only to the revision they cite. */
+export function uuApiDeclarations(revision: string): TargetDeclarations | undefined {
+  if (revision !== UU_AUDITED_REVISION) {
+    return;
+  }
+  return {
+    implementationStatement: STATEMENT,
+    hostedClientService: {
+      dataHolder: "the app that uses UU API",
+      holdsRecordPayload: false,
+      source: CUSTODY[0].source,
+    },
+    hostedClientDuties: UU_APP_DUTIES,
+    inapplicable: INAPPLICABLE,
+  };
+}

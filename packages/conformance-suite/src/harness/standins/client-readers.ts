@@ -71,6 +71,12 @@ export function openRecordReaderWith(defects: DefectSet): OpenRecordReader {
     let invalid = false;
     return {
       close: () => Promise.resolve(),
+      observedSourceKind: () =>
+        Promise.resolve(
+          has("normalize-unknown-source-kind") && grant?.source.kind !== "provider_native"
+            ? "connector"
+            : grant?.source.kind
+        ),
       observedRequiredFields: (stream) => {
         const entry = Array.isArray(grant?.streams)
           ? grant.streams.find((candidate) => candidate.name === stream)
@@ -85,12 +91,10 @@ export function openRecordReaderWith(defects: DefectSet): OpenRecordReader {
           unbound: proofItem({ ...record, id: `${record.id}-other` }, TYPE, ROLE),
         }),
       async readRecord(stream, id, instanceId) {
-        const rs = await fetch(
-          `${fixtureUrl}/v1/streams/${stream}/records/${encodeURIComponent(id)}?instance_id=${encodeURIComponent(instanceId)}`,
-          {
-            headers: { Authorization: `Bearer ${token.access_token}`, "PDPP-Version": "0.1" },
-          }
-        );
+        const query = has("drop-record-instance-id") ? "" : `?instance_id=${encodeURIComponent(instanceId)}`;
+        const rs = await fetch(`${fixtureUrl}/v1/streams/${stream}/records/${encodeURIComponent(id)}${query}`, {
+          headers: { Authorization: `Bearer ${token.access_token}`, "PDPP-Version": "0.1" },
+        });
         const record = rs.ok ? ((await rs.json()) as SyncRecord) : null;
         const acceptable = record !== null && allowsRecord(stream, record);
         return {
@@ -115,6 +119,9 @@ export function openRecordReaderWith(defects: DefectSet): OpenRecordReader {
           return refused;
         }
         const kind = grant?.source.kind;
+        if (has("withhold-unknown-source-kind") && kind !== "connector" && kind !== "provider_native") {
+          return refused;
+        }
         if (allowSourceKinds && !allowSourceKinds.includes(kind ?? "") && !has("fallback-to-known-kind")) {
           return refused;
         }
