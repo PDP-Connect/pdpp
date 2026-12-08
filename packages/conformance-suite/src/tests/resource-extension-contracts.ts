@@ -149,8 +149,8 @@ const noExtensions = defineCase("core-only-metadata-omits-capabilities", ["8.L20
     }
     seen.expect(
       !Object.hasOwn(object(metadata.json), "capabilities"),
-      "The deployment implements no extension and its metadata omitted capabilities.",
-      "The deployment implements no extension but published capabilities.",
+      "The operator's inventory (not observed on the target) states that the deployment implements no extension profile, and its metadata omitted capabilities.",
+      "The operator's inventory states that the deployment implements no extension profile, but its metadata published capabilities.",
       [metadata]
     );
     return seen.outcome();

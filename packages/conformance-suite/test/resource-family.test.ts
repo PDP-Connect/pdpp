@@ -29,8 +29,10 @@ import {
 } from "./fixtures/resource-front.ts";
 
 // Owner-query faults are tested per record across the full registered family in pdpp-suite-owner-query.test.ts.
+// A fault that leaves the wire undecided turns no case red; review-p1-1208q.test.ts proves it Not verified.
+const UNDECIDED_FAULTS: readonly ResourceFault[] = ["serves-unknown-kind-labelled-unknown"];
 const LEGACY_RESOURCE_FAULTS = RESOURCE_FAULTS.filter(
-  (fault) => !(OWNER_QUERY_FAULTS as readonly ResourceFault[]).includes(fault)
+  (fault) => !((OWNER_QUERY_FAULTS as readonly ResourceFault[]).includes(fault) || UNDECIDED_FAULTS.includes(fault))
 );
 
 /** The same store under other names: nothing a case may look up by its default spelling. */
@@ -223,6 +225,8 @@ const ALSO_FAILS: Readonly<Partial<Record<ResourceFault, readonly string[]>>> = 
   "8.L2251a": ["8.L2255b", "8.L2255a"],
   // The metadata route serves a stream outside the grant, so the refusals RS-6 and RS-11a read from that route fail too.
   "8.L2107a": ["RS-6", "RS-11a"],
+  // A combined metadata document keeps its own resource member, so only the one-document-per-source record fails.
+  "metadata-lists-every-source": ["8.L2038b"],
   // The composite discovery record also checks identifier and default contract values.
   "8.L2038a": ["RS-16a"],
   "8.L2047a": ["RS-16a"],
