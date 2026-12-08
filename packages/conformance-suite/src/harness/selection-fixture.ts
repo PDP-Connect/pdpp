@@ -23,6 +23,8 @@ export const SELECTION_FIXTURE = {
   removable: "note",
   outside: "private_note",
   timeField: "event_date",
+  /** The retained format of `timeField`: a bound on it is a date, and a date-time bound is the wrong type. */
+  timeFieldFormat: "date",
   instantField: "event_at",
 } as const;
 
@@ -43,6 +45,32 @@ export const DECLARATION_SELECTION_FIXTURE = {
     removable: "edition_notes",
   },
 } as const;
+
+/**
+ * Whose state the acceptance of the fixture's source declaration is. Core 1214 makes private source-declaration
+ * acceptance protected owner state, so a server that holds it per owner must defer every check that needs the declaration
+ * to the owner's review (Core 1220, 1222, 2543), while a server that accepts the declaration for every owner refuses a
+ * request that contradicts it as public invalidity. A run that does not know which holds cannot tell a deferral from an
+ * accepted invalid request, so the records that depend on it are Not verified.
+ */
+export interface DeclarationAcceptance {
+  /** `public`: accepted for every owner. `owner`: accepted privately, per owner. */
+  readonly scope: "public" | "owner";
+  /** Where the fact comes from: the target's own declaration of its registry, or an independent observation. */
+  readonly source: string;
+}
+
+/** What the target must say before a deferral to owner review can be told from an accepted invalid request. */
+export const DECLARATION_ACCEPTANCE_INPUT =
+  "Whose state the acceptance of the fixture source's declaration is (the authorization family's declarationAcceptance): a request that only the declaration makes invalid is refused in public when acceptance is public, and deferred to the owner's review when it is per owner (Core 1220, 1222, 2543), so without it a deferral cannot be told from an accepted invalid request";
+
+/**
+ * Why a declaration-dependent request that the owner's review deferred is never a Pass. Core 1216, 1228 and 1232 require
+ * the answers a client can observe to equal those of an ordinary owner decline on every supported entry point, including a
+ * noninteractive one; a suite that sees a few entry points cannot show that. `observed` names the entry points it saw.
+ */
+export const privacyEquivalenceGap = (observed: readonly string[]) =>
+  `Privacy equivalence (Core 1216, 1228, 1232) is not established by the suite: it does not show identical observable answers to an ordinary owner decline on every supported entry point, including a noninteractive one. Entry points observed: ${observed.length > 0 ? observed.join(", ") : "none"}.`;
 
 /** A declaration display value exactly as rendered, with the language the AS attributed to it (null for none). */
 export interface DeclarationLabel {
@@ -319,6 +347,8 @@ export interface SelectionFixture {
   };
   /** Count records in the main stream through an independent owner read. */
   readonly countItems?: () => Promise<number | null>;
+  /** Whose state the acceptance of this fixture's source declaration is. Omit when the target does not say. */
+  readonly declarationAcceptance?: DeclarationAcceptance;
   /** Snapshot the deployment's declaration trust record and its outbound declaration retrieval audit.
    * Read-only; the suite calls it before and after an ordinary request. */
   readonly declarationActivity?: () => Promise<DeclarationActivity | null>;

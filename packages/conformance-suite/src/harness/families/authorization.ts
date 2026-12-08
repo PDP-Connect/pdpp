@@ -6,6 +6,7 @@ import type { ClientFixtureOwnerChoice, FixtureStreamGrant } from "../client-sel
 import type { ConformanceFamily, FamilyControls, StandInFamily } from "../family.ts";
 import type { GrantorBinding } from "../representative-approval.ts";
 import type {
+  DeclarationAcceptance,
   DeclarationFetchScenario,
   DeclarationFetchTrace,
   DeclarationLabel,
@@ -115,6 +116,18 @@ export interface AuthorizationFamily extends ConformanceFamily<"authorization", 
     readonly id: string;
     readonly redirectUri: string;
   };
+  /**
+   * Whose state the acceptance of the fixture source's declaration is (Core 1214). With `owner`, a request that only the
+   * declaration makes invalid must be deferred to the owner's review and refused there as `access_denied`. With `public`
+   * it is refused as `invalid_authorization_details`. Without it those records are Not verified naming this input.
+   *
+   * With `owner` the suite sends each such request on every entry point the target offers, beside its own matched valid
+   * request, and fails it only for an observed violation: a client-visible declaration-dependent refusal before review while
+   * the matched request reached review, or a code issued in review. It never passes the deferral: the privacy equivalence of
+   * Core 1216, 1228 and 1232 is not established, so the record is Not verified. It needs `review` to open and approve an
+   * interaction reached from each entry point.
+   */
+  readonly declarationAcceptance?: DeclarationAcceptance;
   readonly declarations?: {
     readonly admit: (document: unknown, protectedResource?: string) => Promise<"accepted" | "rejected" | "violation">;
     readonly read: (source: string, revision: string) => Promise<unknown>;
