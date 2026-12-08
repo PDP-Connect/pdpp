@@ -34,8 +34,10 @@ import {
   SEPARATED_RESOURCE_CASES,
 } from "./resource-family-separated.ts";
 import { STORAGE_DECISION_CASES } from "./resource-family-storage-decisions.ts";
+import { PROVIDER_NATIVE_SOURCE_CASES } from "./source-provider-native.ts";
 import { withTargetInputs } from "./target-inputs.ts";
 import { TOKEN_LIFECYCLE_CASES } from "./token-family.ts";
+import { V1_10_SOURCE_ARTIFACT_CASES } from "./v1-10-migrate-sourceartifacts.ts";
 
 /**
  * Every registered family's cases. A family joins the assessment plan by adding
@@ -64,7 +66,7 @@ export const FAMILY_CASES: { readonly [Kind in keyof FamilyAdapters]?: readonly 
     ...FAILURE_PROBE_CASES,
     ...STORAGE_DECISION_CASES,
   ],
-  sourceArtifacts: SOURCE_ARTIFACT_CASES,
+  sourceArtifacts: [...SOURCE_ARTIFACT_CASES, ...V1_10_SOURCE_ARTIFACT_CASES, ...PROVIDER_NATIVE_SOURCE_CASES],
   tokens: [
     ...TOKEN_LIFECYCLE_CASES,
     ...OWNER_ENDING_CASES,

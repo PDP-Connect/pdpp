@@ -14,6 +14,12 @@ interface DeclarationArtifact {
 
 /** The parsed declaration under assessment, supplied by its publisher or reviewer. */
 export interface SourceArtifactsFamily extends ConformanceFamily<"sourceArtifacts">, DeclarationArtifact {
+  /**
+   * The protected-resource identifier the authorization server already accepted for this resource, read from the
+   * AS's own resource configuration. A declaration cannot show it, so a target supplies it for the provider-native
+   * binding check (Core line 936).
+   */
+  readonly acceptedResourceIdentifier?: string;
   /** Read both forms from a single snapshot, when the adapter can supply one. */
   captureArtifact?: (includeText: boolean) => DeclarationArtifact;
 }
